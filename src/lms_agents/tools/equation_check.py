@@ -10,6 +10,8 @@ import re
 from fractions import Fraction
 from typing import Any, Optional
 
+from src.lms_agents.tools.math_notation import MATH_SPAN, plain_math
+
 _TOKEN = re.compile(
     r"(?P<mixed>\d{1,6}\s+\d{1,4}\s?[/⁄]\s?\d{1,4}(?![\d.]))"
     r"|(?P<frac>\d{1,6}[/⁄]\d{1,6}(?![\d.]))"
@@ -104,9 +106,20 @@ def _compare(left: Fraction, relation: str, right: Fraction) -> bool:
             "!=": left != right}[relation]
 
 
+def _arithmetic_text(value: Any) -> str:
+    # An unknown operator ends a legacy prose number sentence. Inside a marked formula,
+    # checking just the preceding fragment can turn e.g. "120 = 5!" into a false finding.
+    def expression(match):
+        words = plain_math(match[0])
+        return words if re.fullmatch(r"[0-9.,+\-−×*·÷/⁄()=<>≤≥≠\s]+", words) else " [expression] "
+
+    text = str(value or "")
+    return MATH_SPAN.sub(expression, text) if r"\(" in text else text
+
+
 def number_sentences(text: Any) -> list[dict]:
     """Every number sentence in a text that code can work: [{"text", "true"}]."""
-    source = re.sub(r"(?<=[\d)])\s+[xX]\s+(?=[\d(])", " × ", str(text or "").replace("$", " "))
+    source = re.sub(r"(?<=[\d)])\s+[xX]\s+(?=[\d(])", " × ", _arithmetic_text(text).replace("$", " "))
     found = [(m.lastgroup, m.group(), m.start(), m.end()) for m in _TOKEN.finditer(source)]
     out: list[dict] = []
     run: list[tuple[str, str, int, int]] = []
@@ -164,7 +177,7 @@ def false_sentences(text: Any) -> list[str]:
 
 def holds(statement: Any) -> Optional[bool]:
     """True or False for a whole number sentence, None when code cannot read all of it."""
-    text = str(statement or "").strip().rstrip(".")
+    text = _arithmetic_text(statement).strip().rstrip(".")
     found = number_sentences(text)
     if len(found) != 1 or re.sub(r"\s", "", found[0]["text"]) != re.sub(r"\s", "", re.sub(
             r"(?<=[\d)])\s+[xX]\s+(?=[\d(])", " × ", text.replace("$", " "))):

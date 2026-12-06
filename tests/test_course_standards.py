@@ -115,6 +115,7 @@ def test_missing_state_catalog_requires_explicit_national_choice(catalog, lists,
     assert chosen['units'][0]['unit_id'] and chosen['units'][0]['name'] == 'Algebra I'
     picker = curriculum_generator.units_for_class(p2, '9', 'Math', 'ZZ')
     assert picker['is_fallback'] and picker['framework_name'] == selected['framework_name']
+    assert picker['available_tier'] == 'national'
     info = {'teacher_id': owner, 'state_code': 'ZZ', 'grade_level': '9', 'subject': 'Math'}
     assert [group['codes'] for group in year_plan._groups(p2, info, 'state', set())] == [[code]]
     week = week_focus.focus_options(p2)

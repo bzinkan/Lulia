@@ -122,6 +122,7 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
         "for visual teaching, especially science, ELA settings, and social studies or history. Omit it "
         "when the lesson needs an exact map, labeled diagram, graph or mathematical model instead."
     )
+    system += crew.math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
     if math:
         system += (
             " Also return an examples object with exactly one entry per question number. Each value is an array "

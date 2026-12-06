@@ -108,6 +108,10 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
         <h2 className="font-serif text-[18px]" style={{ color: 'var(--text-dark)' }}>Edit this sheet</h2>
         <button type="button" onClick={close} disabled={saving} aria-label="Close the editor" className={small} style={quiet}><X className="w-4 h-4" /></button>
       </header>
+      <details className="px-4 py-2 text-[13px]" style={quiet}>
+        <summary className="cursor-pointer">How to type an equation</summary>
+        <p className="mt-1">For a stacked fraction, type <code>{String.raw`\(\frac{x+1}{2}\)`}</code>. Use <code>{String.raw`\(\sqrt{x+1}\)`}</code> for a square root or <code>{String.raw`\(\ce{SO4^2-}\)`}</code> for a chemical formula.</p>
+      </details>
 
       <div className="flex items-center justify-between gap-3 px-4 py-3" style={{ borderBottom: '1px solid var(--border)', background: 'var(--cream)' }}>
         <span className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>Number of questions</span>

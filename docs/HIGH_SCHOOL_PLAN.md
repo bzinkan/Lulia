@@ -18,7 +18,19 @@ One more for this plan: **work that also helps grades 6 to 8 goes first.** Brian
 
 ## Where things stand
 
-At the time of the worksheet review, onboarding collected grade, subject and class name and opened the standard dashboard. The separate Studio environment below is planned work.
+The table below describes the original nine sheets. PRs #150 and #151 subsequently merged the print work and the separate Studio environment. Both teacher reviews are pending.
+
+### Corrected audit of the merged Studio
+
+| Area | What teachers could do at revision `16a7f7f` | Follow-up |
+|---|---|---|
+| Course standards | Ohio Algebra 1 and Geometry have course presets. Ohio science can match a named course strand. Teachers can choose other active high-school standards for their state and subject. The 173 standards in the baseline were from the Ohio math sample. | An unmapped course starts with an empty course scope, even if the state catalog has rows. Surface setup from Create and planning, identify the framework and distinguish missing catalog data from a search with no matches. Offer applicable national standards under their own names when available. Production coverage by state still needs an inventory. |
+| Math and science notation | The print path handles squares, cubes, four common chemical formulas and authored Unicode. Higher powers, grouped exponents, logarithm bases and other chemical formulas can remain raw or be partly transformed. Five graph families already support restricted domains, overlays and plotted features. | Build 4 covers expressions in questions, keys and exports. Additional graph families and discipline-specific schematics are separate work. |
+| Science figures | Four diagrams have approved anchors. Six Biology candidates await an anchor check. Tables, Punnett squares and other structured figures are available. | Keep the candidates staged until a person checks their anchors. The parallel science-drawings branch (Phase 173) already serves teaching slides as well as sheets. Work on guide and deck imagery and longer tutorials was also underway (Phase 174). Recheck its merge status before changing those surfaces. Exact circuits, force diagrams and chemical structures need validated geometry. |
+| Guides and decks | The guide uses teal except in ink-saver mode. Its two-illustration limit applies to generated artwork alongside structured figures. Teaching slides can illustrate the first eligible slide. The student deck uses a different teal, a short introductory tutorial, worked examples and practice, and at most one newly generated question scene. | Review a guide and both kinds of deck from the visual branch with teachers. Check the closing copy and the clarity of each worked example. The sample student deck had 19 slides and eight example/practice pairs. |
+| Formats and periods | Grade 9 uses Field Notes and grades 10–12 use Academic. The same saved sheet and key can be used across periods for free. Difficulty controls adjust the work. Section setup captures period and grade. The existing lab activity and lab report renderers are available outside ordinary Studio Create. | Ask teachers about style consistency across a mixed-grade course, labs, DBQs, essays and unit exams. A section track such as Honors or AP is a separate choice from scaffolding. Copying an approved week and deciding whether later changes travel with it belong to Build 7. |
+
+Ohio Algebra 1 and Geometry are candidates for a print pilot. For each pair ask, **“What would you have to fix before using this tomorrow?”** The two teacher reviews determine classroom readiness.
 
 The sample set came through Create's own route at commit `dabc355`, using production's models and one message per sheet. Three sheets are for Algebra 1 (grade 9), three for Geometry and three for Biology (grade 10). They cost 61 cents in all and took 69 to 167 seconds each. The sample inventory is in `review_set/high_school/README.md` in Brian's original local checkout. The handoff below gives its absolute path.
 
@@ -116,7 +128,7 @@ The run directory on Brian’s workstation is `D:\Codex\Staging\Lulia\high-schoo
 
 ## Part 2: builds
 
-Builds 1–3 precede Gate A. Their numbers identify the work. Choose their order from the edits the math and Biology teachers say they would have to make.
+Builds 1–3 supplied the changes for the nine regenerated pairs. Use the math and Biology teachers’ marked pages to prioritize further revisions. The six Biology candidates still need human anchor approval.
 
 ### Build 1. Graphs of functions (M)
 
@@ -150,18 +162,22 @@ After Part 1 and Builds 1–3, generate fresh worksheets on all nine original to
 
 Invite the same math and Biology teachers where possible, with the same subject split and the same review questions. Have them mark the new pairs first. Then compare the two verdicts for each topic and record which edits disappeared, which are still needed, and which problems are new. A fresh question may differ from the original, so compare the teacher's work at the topic level.
 
-Gate A stays open for the math and Biology teachers’ verdicts on the regenerated pairs. Brian authorized Builds 5 and 6 to run alongside this review. The original nine pairs remain the early-review baseline.
+Gate A stays open for the math and Biology teachers’ verdicts on the regenerated pairs. Brian authorized the standards fix first and Build 4 next while this review is pending. Builds 5 and 6 have merged. Keep the original nine pairs as the early-review baseline.
 
 ### Build 4. Typeset math (L)
 
-Needed from Algebra 2 on: stacked fractions, a radical over an expression, rational expressions. Algebra 1, Geometry and Biology can live on Part 1's fix 7 until then.
+The implementation uses inline, explicitly marked LaTeX in the existing editable question, choice, worked-step and key text. For example, `\(\frac{x+1}{x-1}\)` prints as a stacked fraction, and `\(\ce{SO4^2-}\)` prints sulfate with a subscript and superscript. Ordinary dollar amounts, prose and identifiers such as G1 retain their meaning. The editor retains the source. Unsupported expressions remain readable as entered.
+
+**Engine trial, December 6.** Native MathML and KaTeX 0.16.22 both printed the fraction, full radical and sulfate charge in Lulia’s Chromium 131 image. Both could produce pictures for Office. Median time for the warm page, PDF and one picture over four runs was 756 ms for native and 777 ms for KaTeX, with overlapping ranges. We chose native MathML because the print and image paths can share it without shipping a second rendering engine or font bundle. [Chromium MathML support](https://developer.chrome.com/blog/new-in-chrome-109/#mathml-core-support) · [KaTeX browser assets](https://katex.org/docs/browser.html)
+
+**Scope.** The typesetter draws notation. Graph families, new artwork, Biology anchor approval, symbolic grading and advanced physics diagrams have their own acceptance cases. Build 4 uses the existing guide/deck layouts and image pipeline. The Phase 173–174 owners retain the visual changes described in the audit. A three-way comparison with their local work merged the overlapping Python paths cleanly. Keep both sets of phase entries when reconciling the changelog and project guide.
 
 - **How math is stored:** inside the question's words, between markers, in a small set of LaTeX. Everything else about the content JSON stays as it is (decision 27).
 - **One function turns it into what each place needs:** typeset for the page and the PDF, plain text (x², √) for a Google Form, a game read aloud and the grader, a picture for Word, PowerPoint and Slides, the way drawings already travel (`visual_images`).
-- **A short trial first** to choose the engine: KaTeX bundled and hash-checked in the Docker image the way Mermaid is, or MathML that the PDF's browser prints by itself. Judged on the printed page, on speed, and on whether one engine can also make the pictures. Look the current tools up then; do not trust memory.
+- **Verification.** Use the same marked content for the printed student sheet and key, the editable export, and the textual answer. Check grouped numerators and denominators, radical extent, ion charge, choice mapping and teacher-only solutions. Include an unmarked elementary sheet and currency as controls.
 - **Everything it touches:** the writer's schema and the refine prompt, the sheet editor (how a teacher types math), `printed_view` for the checker, the grading key, Word, PowerPoint, Google Docs, Slides and Forms, student slides, teaching slides, the teacher guide's `equation_check`.
 
-The size is in that list, not in the PDF.
+**Offline acceptance evidence.** An Algebra 2 worksheet and key, and a chemistry worksheet and key, each fit on one page. The algebra key shows the quadratic formula, a fraction over a radical, a logarithm base and a worked power. Chemistry covers a parenthesized group, an ion charge and a balanced equation. The Word exports embed the equation pictures and their reading text. The Forms request contains plain text. The student and teacher PowerPoint proofs were opened in desktop PowerPoint. The student slide keeps its writable response boxes and the teacher slide shows the solution. The Google checks exercise the exported Office bytes and Forms request offline. The examples are in `D:\Codex\Staging\Lulia\studio-standards-math\print-proof\`; they are engineering proofs and the Gate A packets remain the nine regenerated pairs.
 
 <a id="build-5-a-course-m-to-l"></a>
 <a id="build-6-academic-studio-the-words-and-the-look-s-to-m"></a>
@@ -196,6 +212,10 @@ On the welcome screen the teacher chooses a workspace and confirms their name an
 - [x] **4. Scope planning to the course.** Give Curriculum, Next Week, the year plan and Create the teacher-reviewed course standards by default. Use Ohio’s course groups where the state supplies them. For math, provide a maintained, editable mapping and retain teacher-authored units and uploaded pacing guides. Generate the Ohio Algebra 1 equations unit again and verify its default omits the matrix standards previously observed. Then generate a week and a year from the same course. Show the course name on sheets and in the gradebook.
 - [x] **5. Let Create browse K–8 standards for a single assignment.** Alongside the course default, offer **Browse all grades**. Use the teacher’s state and selected subject, let the teacher choose a grade from K through 8, and show each result’s code, description and grade. If the catalog has no match, let the teacher change the search. Resolve the selected state standard by its catalog ID and framework so a matching code in another framework cannot replace it. Carry that selection into generation, QA, the saved assignment and later edits. The skill determines what students practice. The section’s grade determines the audience, examples and print style. Starting a new assignment returns to the course defaults.
 - [x] **6. Verify the complete teacher journey.** Onboard an Ohio teacher into Studio with grade 9 Algebra 1, Periods 2 and 4. In Period 2, select a grade 7 proportional-relationships standard, make a problem set, review its key, and assign it. Reopen and print both copies. Verify the task assesses the selected grade 7 standard, the published alignment identifies it accurately, and the presentation suits ninth graders. The assignment belongs to Period 2. Period 4’s materials and the Algebra 1 course plan are intact. Open Create again and confirm Algebra 1 standards appear first.
+
+#### Standards follow-up after the audit
+
+An Ohio preset still starts with its reviewed course scope. For other courses, open **Course standards** from Studio, Create or planning. The editor offers high-school rows for this subject in the selected state. Suggestions use the imported course strand or identifiable standard codes, and the teacher reviews and saves the selection. Where that state and subject have no usable high-school rows, a teacher can explicitly adopt loaded national rows from the named framework. A course with neither source can still use the teacher’s own curriculum. A saved choice is shared by the course’s periods. K–8 prerequisite choices remain specific to the assignment.
 
 #### Implementation references
 
@@ -257,7 +277,7 @@ Written so another agent or a person can start without the conversation this pla
 - Each phase gets tests in `tests/`, a row in `CLAUDE.md`'s phase table and an entry in `CHANGELOG.md`. Take the next free phase number from `CHANGELOG.md` when you start (167 was the newest on 2026-12-05).
 - Do not write to the main local database (`lulia-db-1`; it is at alembic 0018 and its API is stopped). Leave the other running stacks alone (`lulia-ci-plan-*`, `lulia-browser-preview-091-*`).
 - A change to the checker is measured before it is trusted: `scripts/rescore_stored_sheets.py`, normal and `--broken`.
-- Use the early teacher review to prioritize Builds 1–3. Keep **Gate A** open for Brian and the subject teachers to decide classroom readiness. Brian has separately authorized Builds 5 and 6.
+- Keep **Gate A** open for Brian and the subject teachers to decide classroom readiness on the nine regenerated pairs. Use the early review and Gate A feedback to prioritize revisions to Builds 1–3.
 
 **Where the evidence is** (on Brian's machine; `review_set/` is not in git)
 
@@ -304,6 +324,6 @@ In the isolated stack, `load_shared_data.sh` reads shared standards and passages
 ## Questions for Brian
 
 1. Which high-school math and Biology teachers can mark the original pairs and return for Gate A?
-2. When should Builds 4, 7 and 8 start relative to Gate A and the K–8 pilot?
+2. When should Builds 7 and 8 start relative to Gate A and the K–8 pilot?
 3. Once Studio has courses and periods, should Build 7 copy approved weeks on demand or keep later edits linked?
 4. Is Algebra 1, Geometry and Biology the right first three, or would you swap one?

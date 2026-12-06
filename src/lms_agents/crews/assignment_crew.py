@@ -25,6 +25,7 @@ import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.math_notation import plain_fields
 from src.lms_agents.tools.grade_levels import grade_label, grade_to_int, grade_overlap_sql, grade_overlap_named
 from src.lms_agents.tools.standards_match import match_topic, standards_subject
 from src.lms_agents.tools.pedagogy_director import (
@@ -522,12 +523,22 @@ def structured_visual_issues(content: dict, work_order: dict | None = None) -> l
     return issues
 
 
+def math_writing_guidance(grade, subject) -> str:
+    if (grade_to_int(grade_label(grade)) or 0) < 6 or standards_subject(subject) not in {"Math", "Science"}:
+        return ""
+    return (r" For stacked fractions, radicals, general powers or indices, put a small LaTeX expression "
+            r"between \( and \) in authored question, choice, explanation and key text. Examples: "
+            r"\(\frac{x+1}{x-1}\), \(\sqrt{x^2+4}\), \(\log_{2}(x)\), \(\ce{SO4^2-}\). "
+            r"Use braces around grouped arguments. Escape each backslash in JSON. Keep simple prose, "
+            r"currency, structured diagram data and identifiers such as G1 as written.")
+
+
 def secondary_visual_guidance(grade, subject) -> str:
     if (grade_to_int(grade_label(grade)) or 0) < 6:
         return ""
     subject = standards_subject(subject)
     if subject == "Math":
-        return MATH_VISUAL_GUIDE + "\nUse ² or ³ for powers and conventional sin, cos and tan in secondary trigonometry."
+        return MATH_VISUAL_GUIDE + math_writing_guidance(grade, subject) + "\nUse ² or ³ for powers and conventional sin, cos and tan in secondary trigonometry."
     if subject == "Science":
         return ("Use a punnett_square with parents such as [\"Aa\", \"aa\"] for a single-locus cross the learner "
                 "models. Write chemical formula subscripts (CO₂, H₂O), keeping identifiers such as G1 unchanged. "
@@ -535,7 +546,7 @@ def secondary_visual_guidance(grade, subject) -> str:
                 "include at least one labeled_diagram question that uses it. Ask the learner to use a visible "
                 "feature of the drawing as evidence. Use only listed drawing and part names. Use process charts "
                 "for relationships. In high school, pair any simple arithmetic in a data question with an "
-                "interpretation of the result in that same question.\n" + diagram_library.labeling_guide())
+                "interpretation of the result in that same question.\n" + diagram_library.labeling_guide() + math_writing_guidance(grade, subject))
     return ""
 
 
@@ -595,7 +606,7 @@ def printed_view(content_output: dict, rubric_output: dict | None, template_id: 
     if with_codes and isinstance(content.get("standards_glossary"), dict):
         view["section_headings"] = content["standards_glossary"]
     view["questions"] = questions
-    return view
+    return plain_fields(view)
 
 
 def fold_unprinted_options(content: dict) -> list[str]:
@@ -1073,7 +1084,7 @@ Generate a JSON object with this structure:
   "questions": [
     {
       "question_number": 1,
-      "question_text": "the question (NEVER include bracketed image refs)",
+      "question_text": "the question (NEVER include bracketed image refs); keep any marked math inside this string",
       "solution_work": "step-by-step derivation for quantitative items; the answer below MUST equal this result (omit/empty for non-quantitative)",
       "answer": "the correct answer",
       "difficulty": "easy|medium|hard",
@@ -1944,7 +1955,8 @@ def run_rubric_agent(client: anthropic.Anthropic, work_order: dict, content_outp
         if key is not None:
             return key
 
-    system = "You are an expert at creating answer keys and scoring rubrics for educational assessments."
+    system = ("You are an expert at creating answer keys and scoring rubrics for educational assessments."
+              + math_writing_guidance(work_order.get("grade_level"), work_order.get("subject")))
 
     user = f"""Create an answer key and scoring guide for this assignment:
 

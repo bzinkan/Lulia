@@ -284,7 +284,8 @@ def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
 
         slides.append(page(inner))
 
-    return slides
+    from src.lms_agents.tools.math_html import typeset_document
+    return [typeset_document(page_html) for page_html in slides]
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +315,8 @@ def _short(code) -> str:
 
 
 def _esc(s) -> str:
-    return _html.escape(str(s if s is not None else ""))
+    from src.lms_agents.tools.math_notation import html_math
+    return html_math(str(s if s is not None else ""))
 
 
 def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:

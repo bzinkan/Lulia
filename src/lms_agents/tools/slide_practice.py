@@ -97,6 +97,8 @@ def _fraction_operations(question: str) -> list[str]:
 def math_work_layout(question: str, topic: str = "", *, grade: str = "", structured: bool = True) -> MathWork:
     from src.lms_agents.tools.answer_rules import forms_asked
 
+    from src.lms_agents.tools.math_notation import plain_math
+    question = plain_math(question)
     prompts = math_steps(question, topic, grade=grade)
     denominators = _DENOMINATOR.findall(question)
     operations = _fraction_operations(question)

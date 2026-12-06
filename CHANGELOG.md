@@ -15,6 +15,14 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 176 — Typeset equations in classroom materials (2026-12-06)
+
+- Authors and teachers can mark fractions, roots, exponents, logarithm bases and chemical formulas inside editable text. Printed pages use native MathML. Office exports use equation pictures with a readable text fallback. Forms, games and grading use a linear version of the same expression.
+
+## Phase 175 — Course standards for unmapped Studio courses (2026-12-06)
+
+- Open Course standards from Studio, Create or planning. Review suggestions from the loaded catalog and save the standards shared by the course’s periods. Where the state has no usable high-school rows for the subject, teachers can explicitly choose a named national framework. Planning and Create retain the selected standard's identity.
+
 ## Phase 172 — Teacher credits and reuse across classes (2026-12-06)
 
 - Teachers on every plan can add all their K–8 classes or Studio periods, including when their balance is zero.

@@ -178,7 +178,7 @@ async def generate_accommodated(
             carry_worksheet_artwork(content, modified_content)
         saved_key = original.get("answer_key") if same_questions else {"accommodation": profile_id}
         corrections = (original.get("key_corrections") or {}) if same_questions else {}
-        rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")})} if same_questions else {}
+        rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")}, source=True)} if same_questions else {}
         student_html = render_python_view(template_id, modified_content, rubric, design_theme, False, work_order)
         answer_key_html = render_python_view(template_id, modified_content, rubric, design_theme, True, work_order)
 

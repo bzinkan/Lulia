@@ -1265,7 +1265,7 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
         from src.lms_agents.tools.answer_rules import grading_key
         render_rubric = {**rubric, "answer_key": [
             {**item, "question_number": item["question"].get("question_number")}
-            for item in grading_key(source)
+            for item in grading_key(source, source=True)
         ]}
     views = render_views(template_id, content, render_rubric, look, work_order=work_order)
     new_work_order = dict(work_order)

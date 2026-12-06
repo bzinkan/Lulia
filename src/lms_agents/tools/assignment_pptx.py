@@ -53,9 +53,10 @@ def deck_work_order(row: dict) -> dict:
 def slides_export_variant(row: dict, variant: str) -> str:
     """Use a fresh cached file for student decks that now include math work space."""
     content = row.get("content_json")
+    from src.lms_agents.tools.math_notation import contains_math
     if variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row)):
-        return variant + practice.MATH_DRIVE_SUFFIX
-    return variant
+        variant += practice.MATH_DRIVE_SUFFIX
+    return variant + "-eq1" if contains_math(content) else variant
 
 
 def build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
@@ -74,8 +75,9 @@ def build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
     workdir = tempfile.mkdtemp(prefix="pptx_")
     pngs = slides_html_to_pngs([d["html"] for d in docs], workdir, prefix="s")
     out_path = os.path.join(workdir, "deck.pptx")
+    from src.lms_agents.tools.math_notation import plain_math
     images_to_pptx(pngs, out_path, title=str(row.get("title") or "Slides"),
-                   notes=[d["notes"] for d in docs] if teacher else None)
+                   notes=[plain_math(d["notes"]) for d in docs] if teacher else None)
     with open(out_path, "rb") as f:
         data = f.read()
     for p in pngs + [out_path]:
@@ -482,8 +484,11 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
             else:
                 _place_art(slide, art, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
         if teacher and s["notes"]:
-            slide.notes_slide.notes_text_frame.text = s["notes"]
+            from src.lms_agents.tools.math_notation import plain_math
+            slide.notes_slide.notes_text_frame.text = plain_math(s["notes"])
 
+    from src.lms_agents.tools.slide_math import typeset_slide_math
+    typeset_slide_math(prs, pictures=pictures)
     out = io.BytesIO()
     prs.save(out)
     return out.getvalue(), len(outline)
@@ -532,8 +537,11 @@ def ensure_pptx(
     editable = style == "editable"
     version = row.get("version") or 1
     key = pptx_key(assignment_id, version, variant)
-    if slides_export_variant(row, variant) != variant:
+    export_variant = slides_export_variant(row, variant)
+    if practice.MATH_DRIVE_SUFFIX in export_variant:
         key = key.removesuffix(".pptx") + ".math2.pptx"
+    if export_variant.endswith("-eq1"):
+        key = key.removesuffix(".pptx") + ".eq1.pptx"
     from src.lms_agents.tools.sheet_text import secondary
     if secondary(deck_work_order(row).get("grade_level")):
         key = key.removesuffix(".pptx") + ".secondary.pptx"

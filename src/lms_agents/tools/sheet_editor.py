@@ -92,7 +92,7 @@ def _numbered(content: dict) -> dict[int, dict]:
 
 def _key(row: dict, content: dict) -> dict[int, dict]:
     """The key as the grader reads it, a teacher's own corrections included."""
-    return {item["question_number"]: item for item in grading_key({**row, "questions": content.get("questions")})}
+    return {item["question_number"]: item for item in grading_key({**row, "questions": content.get("questions")}, source=True)}
 
 
 def editor_view(row: dict) -> dict:

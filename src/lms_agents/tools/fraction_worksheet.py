@@ -35,7 +35,12 @@ def can_refresh(row: dict) -> bool:
 
 def fraction_text(value) -> str:
     """Stack numeric fractions without treating slash-separated dates as math."""
+    from src.lms_agents.tools.math_notation import math_runs
     text = str(value) if value is not None else ""
+    return "".join(markup or _numeric_fractions(words) for words, markup in math_runs(text))
+
+
+def _numeric_fractions(text):
     parts = []
     end = 0
     for match in _FRACTION.finditer(text):

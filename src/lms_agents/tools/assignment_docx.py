@@ -167,7 +167,7 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     teacher = normalize_variant(variant) == "teacher"
     template = template_of(row)
     meta = looks.meta_from(_work_order(row))
-    key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
+    key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content}, source=True)}
     from src.lms_agents.tools.sheet_text import display_content, math_course, notation, secondary
     content = display_content(content, meta.get("grade"))
     if secondary(meta.get("grade")):
@@ -544,6 +544,8 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     _run(footer, "Made with Lulia Lesson Lab" + (" · " + " · ".join(parts["standards"][:6]) if parts["standards"] else ""),
          size=8, color=GREY)
 
+    from src.lms_agents.tools.math_docx import add_word_equations
+    add_word_equations(doc, pictures=pictures)
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()
@@ -562,6 +564,9 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     layout = LAYOUT + 1 if uses_alternate_question_text(row) else LAYOUT
     from src.lms_agents.tools.sheet_text import secondary
     suffix = ".secondary" if secondary(_work_order(row).get("grade_level")) else ""
+    from src.lms_agents.tools.math_notation import contains_math
+    if contains_math([row.get("content_json"), row.get("answer_key"), fixes]):
+        suffix += ".math"
     return f"assignments/{assignment_id}/v{version}/{normalize_variant(variant)}.w{layout}{suffix}{mark}.docx"
 
 

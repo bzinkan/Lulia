@@ -607,7 +607,7 @@ def _short(text: str, most: int = 130) -> str:
 
 def write(work_order: dict, *, client=None) -> dict:
     """The guide's words and numbers, held to what code can check. Two model calls at most."""
-    from src.lms_agents.crews.assignment_crew import SONNET
+    from src.lms_agents.crews.assignment_crew import SONNET, math_writing_guidance
     from src.lms_agents.tools.standards_match import lookup_standard_descriptions
 
     shown = work_order["lesson"]        # what the page prints; what the model reads has no student's name in it
@@ -618,6 +618,7 @@ def write(work_order: dict, *, client=None) -> dict:
     meanings = {s["code"]: s["description"] for s in work_order.get("catalog_standards", [])}
     if lesson["standards"] and not meanings:
         meanings = lookup_standard_descriptions(None, lesson["standards"])
+    work_order["limits"] += math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
     change = _text(work_order.get("guide_change"), 600)
     editing = bool(before and change)
     user = _prompt(work_order, lesson, meanings, before if editing else None, change, _text(work_order.get("guide_avoid"), 300))

@@ -98,7 +98,7 @@ def build_prompt(content: dict, work_order: dict, *, constraints: dict, revision
     subject = str(work_order.get("subject") or "")
     system_blocks = [
         {"type": "text", "text": _CONTENT_STATIC_RULES, "cache_control": {"type": "ephemeral"}},
-        {"type": "text", "text": _DECK_RULES + "\n" + _constraints_block(constraints, grade, subject)},
+        {"type": "text", "text": _DECK_RULES + "\n" + _constraints_block(constraints, grade, subject) + crew.math_writing_guidance(grade, subject)},
     ]
     questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
     codes = sorted({str(q.get("standard_code")) for q in questions if q.get("standard_code")})
