@@ -482,7 +482,7 @@ function Curriculum() {
           </h2>
           <p className="text-[14px] mb-6 max-w-md mx-auto" style={{ color: 'var(--text-mid)' }}>
             Add your own units, upload your school&apos;s pacing guide, or let Lulia generate one from your
-            state standards. You can always edit, rearrange, and adjust later.
+            {studioCourse ? 'course' : 'state'} standards. You can always edit, rearrange, and adjust later.
           </p>
 
           {hmhLessons > 0 && (
@@ -512,7 +512,7 @@ function Curriculum() {
               onClick={openGenerate}
               className="action-primary px-6 py-3 rounded-xl font-semibold text-[14px]"
             >
-              Generate From State Standards
+              {studioCourse ? 'Generate From Course Standards' : 'Generate From State Standards'}
             </button>
           </div>
 
@@ -596,7 +596,7 @@ function Curriculum() {
 
             {unitsLoading && (
               <div className="flex items-center gap-2 text-[13px] mb-4" role="status" style={{ color: 'var(--text-mid)' }}>
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading {genState} units...
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading {studioCourse ? activeClass.course_name : genState} units...
               </div>
             )}
 
@@ -954,7 +954,7 @@ function Curriculum() {
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold"
               style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}
             >
-              <Sparkles className="w-4 h-4" /> Generate from state standards
+              <Sparkles className="w-4 h-4" /> {studioCourse ? 'Generate from course standards' : 'Generate from state standards'}
             </button>
           </div>
         </div>
