@@ -83,6 +83,14 @@ class WriteUnitRequest(BaseModel):
     today: date | None = None
 
 
+class TeachNowRequest(BaseModel):
+    class_id: UUID
+    now: bool = True
+    ticked: list[int] = Field(default_factory=list, max_length=year_plan.MAX_OWN_LESSONS)
+    days: int | None = Field(None, ge=1, le=year_plan.MAX_UNIT_DAYS)
+    today: date | None = None
+
+
 class TaughtRequest(BaseModel):
     class_id: UUID
     taught: bool = True
@@ -162,6 +170,17 @@ def put_unit_taught(key: str, req: TaughtRequest, teacher_id: str = Depends(requ
     review of it later when asked for; ``taught`` False puts it back. No model call."""
     return _run(year_plan.mark_taught, str(req.class_id), teacher_id, key[:80], req.taught, _today(req.today),
                 review_days=req.review_days, review_place=req.review_place)
+
+
+@router.put("/units/{key}/now")
+@limiter.limit("10/minute")
+def put_unit_now(request: Request, key: str, req: TeachNowRequest, teacher_id: str = Depends(require_teacher)):
+    """Teach it now (Phase 168): the unit's lessons go into the class's plan ahead of the written units nobody has
+    started. ``now`` False puts it back while nothing has used them. One model call at most."""
+    if req.now:
+        return _run(year_plan.teach_now, str(req.class_id), teacher_id, key[:80], _today(req.today),
+                    ticked=req.ticked, days=req.days)
+    return _run(year_plan.teach_later, str(req.class_id), teacher_id, key[:80], _today(req.today))
 
 
 @router.get("/unit-options")

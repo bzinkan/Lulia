@@ -127,6 +127,39 @@ export function taughtText(unit) {
   return `${marks} leaves the units still to come, so the units after it move up.`;
 }
 
+/** Names said as a list: "A", "A and B", "A, B and C". */
+export function namesText(names) {
+  const list = (names || []).filter(Boolean);
+  if (list.length <= 1) return list[0] || '';
+  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+}
+
+/** Teach it now, or Teach it next when the class is in the middle of another unit (Phase 168). */
+export function teachLabel(unit) {
+  return unit?.teach?.after ? 'Teach it next' : 'Teach it now';
+}
+
+/** What Teach it now will do to the year, said before the teacher presses it. */
+export function teachText(unit) {
+  const teach = unit?.teach || {};
+  const passes = teach.passes || [];
+  const ahead = [...passes, ...(teach.waiting || [])];
+  const out = [];
+  if (teach.after) out.push(`It comes right after ${teach.after}, which the class is on now.`);
+  if (ahead.length) out.push(`It goes ahead of ${namesText(ahead)}.`);
+  if (passes.length) out.push(`${namesText(passes)} ${passes.length === 1 ? 'keeps its' : 'keep their'} lessons and ${passes.length === 1 ? 'follows' : 'follow'} it.`);
+  return out.join(' ');
+}
+
+/** What Lulia writes lessons for when a unit taught now has no lessons of the teacher's. */
+export function teachLeftText(unit) {
+  const teach = unit?.teach || {};
+  const left = teach.left || [];
+  const taught = teach.taught || [];
+  if (!taught.length) return 'Lulia writes its lessons.';
+  return `${namesText(taught)} ${taught.length === 1 ? 'is' : 'are'} marked taught, so Lulia writes lessons for ${namesText(left)} only.`;
+}
+
 /** A unit moved up or down among the units on its side of the test. */
 export function moveUnit(units, key, direction) {
   const at = units.findIndex(unit => unit.key === key);
@@ -165,7 +198,8 @@ export function unitStatus(unit) {
     if (unit.state === 'taught') return 'Taught';
     const longer = unit.planned_days && unit.days !== unit.planned_days
       ? ` · ${daysText(Math.abs(unit.days - unit.planned_days))} ${unit.days > unit.planned_days ? 'longer' : 'shorter'} than planned` : '';
-    return `${unit.lessons.length} lessons written${longer}`;
+    const n = unit.lessons.length;
+    return `${n} ${n === 1 ? 'lesson' : 'lessons'} written${longer}`;
   }
   if (unit.beyond) return 'Past the last day of school';
   if (unit.review_of) {

@@ -15,6 +15,27 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 168 — Teach it now: a unit still to come, ahead of written lessons nobody has started (2026-12-05)
+
+Brian, the day Already taught went live: "im currently teaching cellular to multi cellular, on the last lesson and need to finsh. Then I will go to Matter and Motion. But i dont know how to change it". The year had written Matter and Motion's 15 lessons first, and the year always teaches written lessons first: its arrows move only units not written yet. It had also put Matter and Motion's first lesson on the past days of a week nobody built, so it said the class was on its lesson 2.
+
+- **Teach it now** on a unit still to come, on The year and on Lessons and units, whenever a written unit nobody has started (no lesson ticked, none in a week built with Lulia) or another unit still to come is ahead of it. The window says what will happen first ("It goes ahead of Matter and Motion. Matter and Motion keeps its lessons and follows it.").
+  - A unit with the teacher's own lessons brings them, with a tick for each lesson the class has had. Next Week starts at the first one not ticked. No model call.
+  - A unit with no lessons gets Lulia's, for its standards not marked taught only, on the school days the teacher says are left ("6.LS.1, 6.LS.2 and 6.LS.3 are marked taught, so Lulia writes lessons for 6.LS.4 only"). One model call.
+  - While the class is in the middle of a written unit, the button reads Teach it next and the unit goes right after it.
+  - Undo takes its lessons out of the plan and puts the unit back where it was, while no week built with Lulia holds one of its lessons and none was ticked since.
+- **A lesson nobody taught is not put on days already past.** In a plan of lessons in order, the next lesson starts today, or on the next school day, unless a week was built for the days before. The year, Plan ahead's weeks and the Calendar's month now start it where Next Week does. A built week keeps its days, and a calendar that dates its lessons is unchanged.
+
+What a reviewer should know:
+
+- `year_plan.teach_now` and `teach_later` behind `PUT /year-plan/units/{key}/now` (`now` false is Undo). `started(unit, made)` and `jump_at` put the unit after the last unit of the plan that has begun; `_made_lessons` reads the lessons the class's built weeks hold, and a preview holds none. `teach_options` is on every unit still to come in `year()` as `teach`, which `coming` passes to Lessons and units.
+- `_write`'s two ways of making lessons are now `_own_lessons` and `_lulia_lessons`, shared with Teach it now, and `_append_unit(ahead=True)` puts a unit before the units nobody has started. The year's unit keeps `taught_now` (its days, its side of the test, the lessons ticked) so Undo can restore it. No migration.
+- `plan_ahead.board` leaves out past days of an ordered plan unless a week was built for them, and `year()` counts its school days from the first day it plans. The test that asserted the old placement (the first lesson past on a previewed week) is now `test_a_week_being_planned_starts_the_year_this_week_but_not_on_its_past_days`.
+
+Checked in a browser: the dev models on a local stack, with a made-up 6th Grade Science class built like Brian's: 6.ESS.1 to 6.ESS.5 and 6.LS.1 to 6.LS.3 marked taught, Lulia's Matter and Changes of State written (10 lessons), and Cellular to Multicellular a unit of the teacher's own after it, with a preview of the week before. The year started Matter and Changes of State on Monday, Dec 7, not on the past Monday. Teach it now on Cellular to Multicellular said it goes ahead of Matter and Changes of State and that Lulia writes lessons for 6.LS.4 only. With 3 days, Lulia wrote 2 lessons for Dec 7 to 9, and Matter and Changes of State followed from Dec 10 with its lessons as they were; Undo put it back. The same from Lessons and units with 2 days gave one 2-day lesson, and Next Week's lessons for the week of Dec 7 were that lesson on Monday and Tuesday, then Matter and Changes of State. Not checked: Brian's real class, and in the browser a unit with the teacher's own lessons (the tests cover it).
+
+Tests: `tests/test_year_plan.py` (32), `dashboard/tests/yearPlan.test.mjs` (10).
+
 ## Phase 167 — Today, classes first, and a real sheet on the front page (2026-12-05)
 
 Brian asked for feedback on a redesign another agent had proposed for the whole teacher flow ("I dont want to implement 100 percent of this"). About a third of it was worth building; the rest undid things he had asked for by name (class tabs, Games in the menu, Curriculum's own page, Reteach retired the day before) or showed things Lulia does not do. On the welcome steps he chose: "adding the teachers classes first is the way to go."

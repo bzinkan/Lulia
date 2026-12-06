@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   UNIT_COLOURS, colourOf, daysOffSummary, dueLine, fitLine, fixLabel, localToday, longerThanPlanned, moveUnit, reviewPlaces,
-  shortDate, spanText, stepUnit, stripWeeks, taughtText, unitDayRange, unitStatus, waitingUnits, weekdayDate,
+  namesText, shortDate, spanText, stepUnit, stripWeeks, taughtText, teachLabel, teachLeftText, teachText, unitDayRange,
+  unitStatus, waitingUnits, weekdayDate,
 } from '../src/lib/yearPlan.mjs';
 import { classAddress } from '../src/lib/classRoutes.mjs';
 
@@ -133,5 +134,24 @@ test('a unit already taught says what it does, and its review waits late in the 
   assert.deepEqual(stepUnit(stepUnit(waiting, 'r', -1), 'r', -1).map(u => u.days), [1]);
   assert.equal(unitStatus({ written: false, review_of: 'Rocks, Minerals and Soil', state: 'later' }),
     'A review of Rocks, Minerals and Soil, taught earlier. Lulia writes its lessons when its turn comes.');
+});
+
+test('Teach it now says which units it goes ahead of and what Lulia writes (Phase 168)', () => {
+  assert.equal(namesText([]), '');
+  assert.equal(namesText(['A']), 'A');
+  assert.equal(namesText(['A', 'B', 'C']), 'A, B and C');
+  const cells = {
+    name: 'Cellular to Multicellular',
+    teach: { can: true, passes: ['Matter and Motion'], waiting: [], after: null, left: ['6.LS.4'], taught: ['6.LS.1', '6.LS.2', '6.LS.3'], days: 5, max_days: 21 },
+  };
+  assert.equal(teachLabel(cells), 'Teach it now');
+  assert.equal(teachText(cells), 'It goes ahead of Matter and Motion. Matter and Motion keeps its lessons and follows it.');
+  assert.equal(teachLeftText(cells), '6.LS.1, 6.LS.2 and 6.LS.3 are marked taught, so Lulia writes lessons for 6.LS.4 only.');
+  assert.equal(teachLeftText({ teach: { left: ['6.LS.4'], taught: [] } }), 'Lulia writes its lessons.');
+  assert.equal(unitStatus({ written: true, state: 'ahead', lessons: [{ title: 'Structure and function' }] }), '1 lesson written');
+  // In the middle of a unit, it is taught next, after that unit.
+  const next = { teach: { can: true, passes: [], waiting: ['Forces'], after: 'The Solar System' } };
+  assert.equal(teachLabel(next), 'Teach it next');
+  assert.equal(teachText(next), 'It comes right after The Solar System, which the class is on now. It goes ahead of Forces.');
 });
 
