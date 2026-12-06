@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, BookOpen, Check, Loader2, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { localToday, spanText, daysText } from '@/lib/yearPlan.mjs';
+import { localToday, namesText, spanText, daysText, teachLabel } from '@/lib/yearPlan.mjs';
 import { comingNote } from '@/lib/unitLessons.mjs';
 import AlreadyTaught from './AlreadyTaught';
+import TeachNow from './TeachNow';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import { createPacingDraft, moveEntry, pacingSaveBody } from './pacingDraft.mjs';
 import { reviewGooglePacing } from './googlePacingDraft.mjs';
@@ -308,9 +309,10 @@ function SavedLesson({ program, edition, unitName, lesson, busy, onProgress }) {
 }
 
 /** A unit of the year still to come: where it falls, and its lessons when they are the teacher's. */
-function ComingUnit({ unit, units, busy, writing, onWrite, taughtOpen, onTaughtOpen, onTaught }) {
+function ComingUnit({ unit, units, busy, writing, onWrite, taughtOpen, onTaughtOpen, onTaught, nowOpen, onNowOpen, onNow, moving }) {
   const lessons = unit.lessons || [];
   const canMarkTaught = !unit.review_of;
+  const canTeachNow = Boolean(unit.teach?.can);
   return (
     <details className="mb-2 rounded-xl px-4 py-2" style={{ border: '1px dashed #C5B29D', background: '#FFFCF7' }}>
       <summary className="cursor-pointer py-2 text-[14px] font-bold flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
@@ -331,13 +333,24 @@ function ComingUnit({ unit, units, busy, writing, onWrite, taughtOpen, onTaughtO
               {writing ? 'Writing its lessons...' : lessons.length ? 'Add its lessons to the plan now' : 'Write its lessons now'}
             </button>
           )}
+          {canTeachNow && (
+            <button type="button" disabled={busy} aria-expanded={nowOpen}
+              onClick={() => { onTaughtOpen(''); onNowOpen(nowOpen ? '' : unit.key); }}
+              className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+              {teachLabel(unit)}
+            </button>
+          )}
           {canMarkTaught && (
-            <button type="button" disabled={busy} aria-expanded={taughtOpen} onClick={() => onTaughtOpen(taughtOpen ? '' : unit.key)}
+            <button type="button" disabled={busy} aria-expanded={taughtOpen}
+              onClick={() => { onNowOpen(''); onTaughtOpen(taughtOpen ? '' : unit.key); }}
               className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
               Already taught
             </button>
           )}
         </p>
+        {canTeachNow && nowOpen && (
+          <TeachNow unit={unit} busy={moving} onConfirm={choice => onNow(unit, choice)} onCancel={() => onNowOpen('')} />
+        )}
         {canMarkTaught && taughtOpen && (
           <AlreadyTaught unit={unit} units={units} busy={busy} onConfirm={choice => onTaught(unit, choice)}
             onCancel={() => onTaughtOpen('')} />
@@ -374,7 +387,8 @@ export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
   const [comingRead, setComingRead] = useState(0);      // read again after a tick: the units still to come move
   const [comingTaught, setComingTaught] = useState([]);  // the year's units marked Already taught (Phase 166)
   const [taughtOpen, setTaughtOpen] = useState('');
-  const [taughtSaid, setTaughtSaid] = useState(null);    // { text, key, restore } for Undo
+  const [taughtSaid, setTaughtSaid] = useState(null);    // { text, key, restore, now } for Undo
+  const [nowOpen, setNowOpen] = useState('');            // the unit whose Teach it now window is open (Phase 168)
   const [marking, setMarking] = useState(false);
   const [writing, setWriting] = useState('');
 
@@ -406,6 +420,25 @@ export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
       setError(errorText(err));
     } finally {
       setWriting('');
+    }
+  }
+
+  /** Teach it now and its Undo (Phase 168): the same route as The year. */
+  async function putNow(key, now, choice, said) {
+    if (marking || busy || writing) return;
+    setMarking(true);
+    setError('');
+    try {
+      await apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(key)}/now`, {
+        method: 'PUT', body: JSON.stringify({ class_id: classId, now, ...choice, today: localToday() }),
+      });
+      setNowOpen('');
+      setTaughtSaid(said);
+      setReload(value => value + 1);       // its lessons are in the plan now, or out of it
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setMarking(false);
     }
   }
 
@@ -658,7 +691,7 @@ export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
               {taughtSaid.text}{' '}
               {taughtSaid.key && (
                 <button type="button" disabled={marking} className="font-extrabold underline" style={{ color: 'var(--coral)' }}
-                  onClick={() => putTaught(taughtSaid.key, taughtSaid.restore, {}, null)}>Undo</button>
+                  onClick={() => (taughtSaid.now ? putNow(taughtSaid.key, false, {}, null) : putTaught(taughtSaid.key, taughtSaid.restore, {}, null))}>Undo</button>
               )}
             </p>
           )}
@@ -666,7 +699,11 @@ export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
             <ComingUnit key={unit.key} unit={unit} units={coming} busy={busy || Boolean(writing) || marking} writing={writing === unit.key}
               onWrite={writeComing} taughtOpen={taughtOpen === unit.key} onTaughtOpen={setTaughtOpen}
               onTaught={(target, choice) => putTaught(target.key, true, choice,
-                { text: `${target.name} is marked taught.`, key: target.key, restore: false })} />
+                { text: `${target.name} is marked taught.`, key: target.key, restore: false })}
+              nowOpen={nowOpen === unit.key} onNowOpen={setNowOpen} moving={marking}
+              onNow={(target, choice) => putNow(target.key, true, choice,
+                { text: `${target.name} is in your plan now, ahead of ${namesText([...(target.teach?.passes || []), ...(target.teach?.waiting || [])]) || 'the units after it'}.`,
+                  key: target.key, now: true })} />
           ))}
           {comingTaught.length > 0 && (
             <p className="mt-1 text-[12.5px]" style={labelStyle}>

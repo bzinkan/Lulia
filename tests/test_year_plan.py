@@ -1,6 +1,7 @@
 """The rest of a class's year (Phase 164): units on school days to the last day of school, the review held to the
 finish date, spare days and what to do when the year runs behind; lessons written one unit at a time. A unit the class
-was taught before the year was planned is marked Already taught (Phase 166)."""
+was taught before the year was planned is marked Already taught (Phase 166), and a unit still to come can be taught now,
+ahead of written units nobody has started (Phase 168)."""
 import json
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -249,13 +250,17 @@ def test_planning_the_year_writes_the_first_units_lessons_and_dates_the_rest(sci
     assert cells["2027-01-25"]["unit"] == year["units"][1]["key"]
 
 
-def test_a_week_being_planned_starts_the_year_this_monday(science):
+def test_a_week_being_planned_starts_the_year_this_week_but_not_on_its_past_days(science):
     from tests.test_week_recap import _plan as _week
     teacher, class_id, headers = science
     _week(teacher, class_id, "2026-11-30", [], status="suggested")
     year, _ = _plan(teacher, class_id)
-    assert (year["units"][0]["from"], year["fit"]["from"]) == ("2026-11-30", "2026-11-30")
-    assert [l["state"] for l in year["units"][0]["lessons"][:2]] == ["past", "now"]
+    # Nobody taught the plan's first lesson on the days before today, so it starts today, where Next Week would put it
+    # (Phase 168): it was shown as past, and the year said the class was on lesson 2.
+    assert (year["units"][0]["from"], year["fit"]["from"]) == ("2026-12-04", "2026-12-04")
+    assert [l["state"] for l in year["units"][0]["lessons"][:2]] == ["now", "ahead"]
+    cells = {c["date"]: c for c in year["cells"]}
+    assert cells["2026-12-01"]["kind"] == "empty" and cells["2026-12-04"]["unit"] == year["units"][0]["id"]
 
 
 def test_lessons_are_written_one_unit_at_a_time_in_the_years_order(science):
@@ -671,4 +676,102 @@ def test_a_teachers_unit_already_taught_never_joins_the_plan(own):
     year_plan.write_unit(class_id, teacher["teacher_id"], force, FRIDAY, client=_Model(FORCE_LESSONS))
     from src.lms_agents.tools.class_pacing import load_pacing
     assert [u["name"] for u in load_pacing(class_id)["units"]] == ["The Solar System", "Forces and Motion"]
+
+
+# ---------------------------------------------------------------------------
+# Teach it now (Phase 168)
+# ---------------------------------------------------------------------------
+TWO_UNITS = json.dumps({"units": [
+    {"name": "The Solar System", "standards": ["5.ESS.1", "5.ESS.2", "5.ESS.3"], "days": 22},
+    {"name": "Forces, Light and Sound", "standards": ["5.PS.1", "5.PS.2"], "days": 20}]})
+
+
+def _live_units(class_id):
+    from src.lms_agents.tools.class_pacing import load_pacing
+    return [u["name"] for u in load_pacing(class_id)["units"] if any(not l.get("archived") for l in u["lessons"])]
+
+
+def test_a_unit_taught_now_goes_ahead_of_a_written_unit_nobody_started_with_lessons_for_what_is_left(marks):
+    from src.lms_agents.tools.class_standards import set_standard_taught
+    from src.lms_agents.tools.plan_ahead import board
+    teacher, class_id, headers = marks
+    year_plan.plan_year(class_id, teacher["teacher_id"], "state", FINISH, LAST, 5, FRIDAY,
+                        client=_Model(TWO_UNITS, SUN_LESSONS))
+    # Brian's class: the unit he is on is half taught, and the written unit after it has not started.
+    set_standard_taught(class_id, teacher["teacher_id"], "5.PS.1", True)
+    year = year_plan.year(class_id, teacher["teacher_id"], FRIDAY)
+    forces = year["units"][1]
+    assert forces["teach"] == {"can": True, "why": None, "passes": ["The Solar System"], "waiting": [], "after": None,
+                               "left": ["5.PS.2"], "taught": ["5.PS.1"], "days": 10, "max_days": 20}
+    model = _Model(_lessons_reply(("Sound waves", 2), ("Light and sound check", 1)))
+    out = year_plan.teach_now(class_id, teacher["teacher_id"], forces["key"], FRIDAY, days=3, client=model)
+    asked = model.calls[0]["messages"][0]["content"]
+    assert "SCHOOL DAYS TO PLAN: 3" in asked and "5.PS.2" in asked and "5.PS.1" not in asked
+    assert [(u["name"], u["written"], u["days"], u["from"], u["to"]) for u in out["units"]] == [
+        ("Forces, Light and Sound", True, 3, "2026-12-07", "2026-12-09"),
+        ("The Solar System", True, 22, "2026-12-10", "2027-01-25")]
+    # Its three days are what the teacher planned for what is left, so it is not "17 days shorter than planned".
+    assert out["units"][0]["planned_days"] == 3
+    assert _live_units(class_id) == ["Forces, Light and Sound", "The Solar System"]
+    # Next Week puts the same lesson on Monday.
+    monday = board(class_id, teacher["teacher_id"], date(2026, 12, 7), 1, FRIDAY)["weeks"][0]["days"][0]
+    assert (monday["unit"], monday["title"], monday["number"]) == ("Forces, Light and Sound", "Sound waves", 1)
+    # Undo: its lessons leave the plan and it is a unit still to come again, with its days.
+    client = _client(headers)
+    back = client.put(f"/api/v1/year-plan/units/{forces['key']}/now", json={"class_id": class_id, "now": False})
+    assert back.status_code == 200, back.text
+    assert [(u["name"], u["written"], u["days"], u["planned_days"], u["from"]) for u in back.json()["units"]] == [
+        ("The Solar System", True, 22, 22, "2026-12-07"), ("Forces, Light and Sound", False, 20, 20, "2027-01-21")]
+    assert _live_units(class_id) == ["The Solar System"]
+    again = client.put(f"/api/v1/year-plan/units/{forces['key']}/now", json={"class_id": class_id, "now": False})
+    assert again.status_code == 409
+
+
+def test_a_unit_of_the_teachers_lessons_taught_next_follows_the_unit_begun_and_keeps_its_ticks(own):
+    from src.lms_agents.tools.class_pacing import load_pacing, save_progress
+    from tests.test_print_for_class import _sql
+    from tests.test_week_recap import _plan as _week
+    teacher, class_id, headers = own
+    year, _ = _plan(teacher, class_id)
+    client = _client(headers)
+    force = year["units"][1]["key"]
+    added = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS, "place": f"after:{force}"})
+    assert added.status_code == 200, added.text
+    year = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    patterns = next(u for u in year["units"] if u["name"] == "Patterns in the Solar System")
+    assert patterns["teach"] == {"can": True, "why": None, "passes": ["The Solar System"], "waiting": ["Forces and Motion"],
+                                 "after": None}
+    # The Solar System's first lesson is ticked: it has begun, so a unit taught now comes after it.
+    sun = year["units"][0]["lessons"][0]
+    save_progress(class_id, teacher["teacher_id"], sun["lesson_id"],
+                  {"revision": year["revision"], "periods_taught": 0, "status": "completed"})
+    year = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    forces = next(u for u in year["units"] if u["key"] == force)
+    assert forces["teach"]["can"] is False and forces["teach"]["why"] == \
+        "Forces and Motion is next already. Write its lessons now instead."
+    with pytest.raises(year_plan.YearPlanProblem, match="is next already"):
+        year_plan.teach_now(class_id, teacher["teacher_id"], force, FRIDAY)
+    patterns = next(u for u in year["units"] if u["key"] == patterns["key"])
+    assert (patterns["teach"]["passes"], patterns["teach"]["after"]) == ([], "The Solar System")
+    # Its own lessons, the first already taught: no model call.
+    r = client.put(f"/api/v1/year-plan/units/{patterns['key']}/now", json={"class_id": class_id, "ticked": [0, 7]})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert [(u["name"], u["written"]) for u in out["units"]] == [
+        ("The Solar System", True), ("Patterns in the Solar System", True), ("Forces and Motion", False),
+        ("Light and Sound", False)]
+    assert [l["state"] for l in out["units"][1]["lessons"]] == ["taught", "ahead"]
+    assert _live_units(class_id) == ["The Solar System", "Patterns in the Solar System"]
+    seasons = next(l for u in load_pacing(class_id)["units"] for l in u["lessons"] if l["title"] == "Seasons")
+    # A week built with one of its lessons holds it in the plan: Undo is refused until that week is started over.
+    plan_id = _week(teacher, class_id, "2027-01-25", [
+        {"day": "mon", "date": "2027-01-25", "title": "Seasons", "pacing_lesson": {"lesson_id": seasons["id"]}}])
+    held = client.put(f"/api/v1/year-plan/units/{patterns['key']}/now", json={"class_id": class_id, "now": False})
+    assert held.status_code == 409 and "in a week you built" in held.json()["detail"]
+    _sql("UPDATE lesson_plans SET status = 'discarded' WHERE plan_id = %s::uuid", plan_id)
+    back = client.put(f"/api/v1/year-plan/units/{patterns['key']}/now", json={"class_id": class_id, "now": False}).json()
+    assert [(u["name"], u["written"], u["days"]) for u in back["units"]] == [
+        ("The Solar System", True, 22), ("Forces and Motion", False, 18), ("Patterns in the Solar System", False, 5),
+        ("Light and Sound", False, 20)]
+    assert _live_units(class_id) == ["The Solar System"]
 
