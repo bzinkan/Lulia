@@ -2928,7 +2928,10 @@ def _render_file_picture(v: dict) -> str:
             'style="display:block; max-width:100%; max-height:3.6in; height:auto; margin:4px 0;" />')
 
 
+from src.lms_agents.tools.humanities_maps import render as _render_historical_map
+
 VISUAL_HANDLERS = {
+    "historical_map": _render_historical_map,
     # K-2 math
     "ten_frame": _render_ten_frame,
     "number_bond": _render_number_bond,

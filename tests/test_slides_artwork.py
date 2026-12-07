@@ -15,7 +15,7 @@ def test_sunburst_cover_prompt_respects_style_without_changing_worksheet_artwork
     from src.lms_agents.tools import roster_privacy, slide_artwork
 
     image = io.BytesIO()
-    Image.new("RGB", (32, 32), "white").save(image, format="JPEG")
+    Image.effect_noise((1024, 1024), 100).convert("RGB").save(image, format="JPEG", quality=95)
     data = SimpleNamespace(b64_json=base64.b64encode(image.getvalue()).decode("ascii"))
     prompts = []
 
@@ -31,7 +31,18 @@ def test_sunburst_cover_prompt_respects_style_without_changing_worksheet_artwork
     assert slide_artwork.make_cover_art("teacher", "Soil erosion")
     assert slide_artwork.make_cover_art("teacher", "Soil erosion", image_style="photorealistic")
     assert slide_artwork.make_cover_art("teacher", "Soil erosion", printable=True, image_style="photorealistic")
-    standard, photo, worksheet = prompts
+    assert slide_artwork.make_cover_art("teacher", "A nineteenth-century canal town", printable=True, subject="History")
+    standard, photo, worksheet, history_photo = prompts
+    assert "photorealistic photograph" in history_photo and "grayscale" in history_photo
+    assert "charcoal outlines" not in history_photo
+    assert slide_artwork.image_style_for({"subject": "English Language Arts"}) == "photorealistic"
+    assert slide_artwork.image_style_for({"subject": "Social Studies", "slide_image_style": "standard"}) == "photorealistic"
+    assert slide_artwork.image_style_for({"subject": "General", "art_subject": "APUSH"}) == "photorealistic"
+    assert slide_artwork.artwork_caption({"subject": "General", "art_subject": "English"}) == "AI-generated literary illustration"
+    from src.lms_agents.tools.assignment_pptx import deck_work_order
+    plain = {"subject": "General", "art_subject": "History", "topic": "The Civil War"}
+    assert slide_artwork.artwork_caption(deck_work_order({"work_order": plain})) == "AI-generated historical reconstruction"
+    assert slide_artwork.image_style_for({"subject": "Biology"}) is None
     assert "editorial illustration" in standard and "photorealistic photograph" in photo
     assert "black-and-white copier" in worksheet and "photorealistic" not in worksheet
 

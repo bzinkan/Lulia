@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- ELA and social studies use photorealistic generated pictures in teaching slides, student slides, illustrated worksheets and teacher guides. Generated historical reconstructions and literary scenes carry captions.
+- Reading sources retain their attribution and numbered paragraphs or lines on paper, in Office files, and in the files sent to Google. Longer readings continue across slides and Forms sections.
+- The grades 6–12 humanities pilot adds teacher-private paired readings, historical corroboration, document inquiries, essay planning and teacher-scored rubrics in Create and Next Week. Four starter pairs and a seven-document AP U.S. History practice set await editorial review. [Pilot instructions](docs/HUMANITIES_PILOT.md)
+
 - Reteach has been retired from Grades, Lulia suggestions, Classroom recommendations, and automatic weekly materials. Old Reteach links open Grades. Billing is available from the account menu.
 - The dashboard isolates embedded HTML previews for Community, uploads, analytics, the legacy assignment form, and prebuilt activities. Dashboard images install the locked dependencies and no longer ship the retired report OCR assets.
 - Create offers standard Lulia images or photorealistic Sunburst images. Generated student slides start with a tutorial and include worked examples in math or an opening reading in other subjects.

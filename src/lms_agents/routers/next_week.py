@@ -15,7 +15,8 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
-from src.lms_agents.routers.plans import start_plan_generation
+from src.lms_agents.routers.plans import PlannedSourceActivity, start_plan_generation
+from src.lms_agents.tools import humanities_sources
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
     lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
@@ -104,6 +105,7 @@ class PracticeSitesRequest(BaseModel):
 
 
 class NextWeekPreviewRequest(BaseModel):
+    humanities_selections: list[PlannedSourceActivity] = Field(default_factory=list, max_length=5)
     class_id: str
     week_start: str | None = None
     days: int = Field(5, ge=1, le=5)
@@ -785,6 +787,7 @@ def preview_next_week(
         week_start_date=week_start,
         design_theme="retro_earth",
         material_types=_safe_include(req.include),
+        humanities_selections=[item.model_dump() for item in req.humanities_selections],
         content_source=req.content_source,
         custom_prompt=req.custom_prompt,
         standards_input=req.standards_input,
@@ -1117,6 +1120,8 @@ async def approve_next_week(
                    if req.illustrated_worksheet_days is not None else {})
         await start_plan_generation(str(plan_id), req.sync_to_classroom, **options)
         conn.commit()
+    except humanities_sources.SourceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
     except week_replace.WeekBusy as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except DailyCapReached as exc:

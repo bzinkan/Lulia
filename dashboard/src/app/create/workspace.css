@@ -174,3 +174,20 @@
   .cw-slide-kinds > div { grid-template-columns: minmax(0, 1fr); }
   .cw-today-use { width: 100%; min-height: 44px; }
 }
+
+.cw-humanities { padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; }
+.cw-humanities summary { cursor: pointer; font-weight: 600; }
+.cw-humanities > .humanities-fields, .humanities-fields fieldset, .humanities-fields label {
+  display: grid; gap: 6px; min-width: 0;
+}
+.cw-humanities > .humanities-fields { gap: 12px; margin-top: 12px; }
+.humanities-fields input, .humanities-fields select, .humanities-fields textarea {
+  width: 100%; min-width: 0; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--paper, white); color: inherit; font: inherit;
+}
+.humanities-fields fieldset { padding: 10px; border: 1px solid var(--border); }
+.humanities-fields legend { padding-inline: 4px; }
+.humanities-fields button { justify-self: start; }
+.humanities-source { border-inline-start: 3px solid var(--border); padding-inline-start: 10px; }
+.humanities-source > span { display: block; }
+.humanities-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }

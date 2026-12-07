@@ -47,12 +47,16 @@ def deck_work_order(row: dict) -> dict:
         "grade_level": wo.get("grade_level") or meta.get("grade") or "",
         "subject": wo.get("subject") or meta.get("subject") or "",
         "standards_ids": wo.get("standards_ids") or meta.get("codes") or [],
+        **{k: wo.get(k) or meta[k] for k in ("art_subject", "topic", "humanities_activity") if wo.get(k) or meta.get(k)},
     }
 
 
 def slides_export_variant(row: dict, variant: str) -> str:
     """Use a fresh cached file for student decks that now include math work space."""
     content = row.get("content_json")
+    from src.lms_agents.tools.humanities_export import revised_export
+    if revised_export(row):
+        return variant + "-evidence"
     if variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row)):
         return variant + practice.MATH_DRIVE_SUFFIX
     return variant
@@ -122,7 +126,7 @@ def _plain_visual(visual):
 
 def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> list[dict]:
     """The deck's slides as data, in ``deck_slides`` order: {kind, title, chip, notes, ...}."""
-    import re
+    from src.lms_agents.tools.humanities_export import cited_content, deck_readings, reading_label
     from src.lms_agents.tools.slide_artwork import question_art, teaching_art
     from src.lms_agents.tools.slide_html_builder import ANSWERS_PER_KEY_SLIDE, _short, shown_subject
 
@@ -132,6 +136,7 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
     from src.lms_agents.tools.sheet_text import display_content
     content = display_content(content, grade)
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    content = cited_content(content, teacher=teacher)
     questions = [q for q in content.get("questions") or [] if isinstance(q, dict)]
     subject = shown_subject(work_order.get("subject") or meta.get("subject"))
     codes: list[str] = []
@@ -157,33 +162,17 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
         add("objective", title="Our goal", chip=f"Today · {chip_meta}".strip(" ·"), text=objective,
             terms=[str(t) for t in terms if t][:4], notes=deck.get("objective_notes") or "")
 
-    passage = content.get("passage") if isinstance(content.get("passage"), dict) else None
-    if passage and str(passage.get("text") or "").strip():
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", str(passage["text"]).strip()) if p.strip()]
-        chunks, cur, words = [], [], 0
-        for i, p in enumerate(paragraphs, 1):
-            n = len(p.split())
-            if cur and words + n > 110:
-                chunks.append(cur)
-                cur, words = [], 0
-            cur.append((i, p))
-            words += n
-        if cur:
-            chunks.append(cur)
-        total = min(len(chunks), 4)
-        for k, chunk in enumerate(chunks[:4], 1):
-            label = f"Read {k} of {total}" if total > 1 else "Read"
-            add("passage", title=passage.get("title") or "Read", chip=f"{label} · {chip_meta}".strip(" ·"),
-                heading=(passage.get("title") or "") if k == 1 else "", paragraphs=chunk,
-                more=k == 4 and len(chunks) > 4,
-                notes=("Read aloud or have students read silently. " + str(passage.get("source") or "")).strip())
+    for page in deck_readings(content):
+        add("passage", title=page["heading"], chip=f"{reading_label(page)} · {chip_meta}".strip(" ·"),
+            heading=page["heading"], paragraphs=page["paragraphs"], attribution=page["credit"], breaks_before=page["breaks_before"],
+            notes=("Read aloud or have students read silently. " + page["credit"]).strip())
 
     teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]
     for i, t in enumerate(teach, 1):
         label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"
         add("teach", title=t.get("title") or f"Teach {i}", chip=f"{label} · {chip_meta}".strip(" ·"),
             heading=str(t.get("title") or ""), bullets=[str(b) for b in (t.get("bullets") or []) if b],
-            visual=_plain_visual(t.get("visual")), artwork=teaching_art(content, t), notes=t.get("notes") or "")
+            visual=_plain_visual(t.get("visual")), artwork=teaching_art(content, t), image_description=t.get("image_description", ""), notes=t.get("notes") or "")
 
     we = deck.get("worked_example") if isinstance(deck.get("worked_example"), dict) else {}
     if we.get("problem"):
@@ -201,7 +190,12 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
             note = (f"Answer: {q.get('answer')}. " if q.get("answer") else "") + note
         add("practice", title=f"Practice {n}", chip=f"Practice {n} · {chip_meta}".strip(" ·"),
             text=str(q.get("question_text") or q.get("text") or ""), answer=str(q.get("answer") or "") if teacher else "",
-            visual=_practice_visual(q.get("visual"), teacher), artwork=question_art(content, n), notes=note.strip())
+            visual=_practice_visual(q.get("visual"), teacher), artwork=question_art(content, n),
+            image_description=(content.get("instructional_image") or {}).get("description", ""), notes=note.strip())
+
+    from src.lms_agents.tools.humanities_export import rubric_pages, rubric_title
+    for page in rubric_pages(content):
+        add("rubric", title=page["label"], heading=page["label"], chip=rubric_title(content), bullets=page["lines"])
 
     closing = deck.get("closing") if isinstance(deck.get("closing"), dict) else {}
     prompt = closing.get("prompt") or ""
@@ -332,11 +326,14 @@ def _place_picture(slide, picture, x, y, w, h) -> None:
                              Inches(pw), Inches(ph))
 
 
-def _place_art(slide, art: str, x: float, y: float, w: float, h: float) -> None:
+def _place_art(slide, art: str, x: float, y: float, w: float, h: float, caption: str = "") -> None:
     import base64
     import io
     from pptx.util import Inches
 
+    if caption:
+        h -= 0.42
+        _textbox(slide, x, y + h, w, 0.42, [(caption, 12, False, GREY)], align="center")
     side = min(w, h)
     slide.shapes.add_picture(io.BytesIO(base64.b64decode(art)), Inches(x + (w - side) / 2),
                              Inches(y + (h - side) / 2), width=Inches(side))
@@ -383,6 +380,7 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
     content = row.get("content_json")
     if (row.get("output_template_id") or "") != DECK_TEMPLATE or not isinstance(content, dict) or not content.get("deck"):
         raise PptxUnavailable("Only a slide deck has a PowerPoint export. Say \"make slides for this\" on a sheet first.")
+    from src.lms_agents.tools.slide_artwork import artwork_caption
     teacher = normalize_variant(variant) == "teacher"
     work_order = deck_work_order(row)
     outline = deck_outline(content, work_order, teacher=teacher)
@@ -425,7 +423,7 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
             _textbox(slide, margin, 2.2, title_width, 2.4, [(s["title"], _size_for(s["title"], sizes), True, INK),
                                                     (s["sub"], 24, False, GREY)], align="center", anchor="middle")
             if cover_art:
-                slide.shapes.add_picture(io.BytesIO(base64.b64decode(cover_art)), Inches(7.8), Inches(0.9), width=Inches(4.8))
+                _place_art(slide, cover_art, 7.8, 0.9, 4.8, 5.3, artwork_caption(work_order, s["title"]))
             _textbox(slide, margin, 6.5, width, 0.5, [("Lulia Lesson Lab", 16, True, TEAL)], align="center")
         elif kind == "objective":
             paras = [("Our goal", 26, True, TEAL), (s["text"], _size_for(s["text"], ((90, 40), (160, 34), (999, 28))), False, INK)]
@@ -436,11 +434,14 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
             paras = [(s["heading"], 28, True, INK)] if s["heading"] else []
             words = sum(len(p.split()) for _, p in s["paragraphs"])
             size = 24 if words <= 80 else 21 if words <= 110 else 18
-            paras += [(f"{n}  {p}", size, False, INK) for n, p in s["paragraphs"]]
-            if s["more"]:
-                paras.append(("(the rest is on your sheet)", 16, False, GREY))
+            for n, text in s["paragraphs"]:
+                if n in s["breaks_before"]:
+                    paras.append(("", 8, False, INK))
+                paras.append((f"{n}  {text}", size, False, INK))
+            if s["attribution"]:
+                paras.insert(1, (s["attribution"], 15, False, GREY))
             _textbox(slide, margin, top, width, SLIDE_H - top - 0.4, paras)
-        elif kind == "teach":
+        elif kind in ("teach", "rubric"):
             size = _size_for(" ".join(s["bullets"]), ((160, 28), (260, 24), (999, 20)))
             paras = [(s["heading"], 36, True, INK)] + [("•  " + b, size, False, INK) for b in s["bullets"]]
             _textbox(slide, margin, top, text_w, SLIDE_H - top - 0.4, paras)
@@ -480,7 +481,8 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
             if picture:
                 _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
             else:
-                _place_art(slide, art, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
+                _place_art(slide, art, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top,
+                           artwork_caption(work_order, s.get("image_description", "")))
         if teacher and s["notes"]:
             slide.notes_slide.notes_text_frame.text = s["notes"]
 
@@ -532,8 +534,10 @@ def ensure_pptx(
     editable = style == "editable"
     version = row.get("version") or 1
     key = pptx_key(assignment_id, version, variant)
-    if slides_export_variant(row, variant) != variant:
-        key = key.removesuffix(".pptx") + ".math2.pptx"
+    edition = slides_export_variant(row, variant)
+    if edition != variant:
+        suffix = "evidence2" if edition.endswith("-evidence") else "math2"
+        key = key.removesuffix(".pptx") + f".{suffix}.pptx"
     from src.lms_agents.tools.sheet_text import secondary
     if secondary(deck_work_order(row).get("grade_level")):
         key = key.removesuffix(".pptx") + ".secondary.pptx"

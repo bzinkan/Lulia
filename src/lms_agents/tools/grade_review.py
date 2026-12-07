@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from psycopg2.extras import Json
 
-from src.lms_agents.tools.answer_rules import grading_key, has_key, score_answer, tidy
+from src.lms_agents.tools.answer_rules import grading_key, has_key, rubric_applies, score_answer, tidy
 
 # A student's own copy of a sheet, scanned or turned in on Google Classroom: one of them counts.
 PAPER_METHODS = ("scan_batch", "classroom_slides")
@@ -214,30 +214,57 @@ def _rescore(cur, grade: dict, item: dict, pending: Optional[list] = None) -> bo
         if pending is not None and tidy(grade["student_response"]):
             pending.append(for_the_judge(cur, grade, item, verdict))
     else:
-        share, decided_by, review, reason = verdict["share"], "rules", verdict["needs_review"], verdict["reason"]
+        share, decided_by, review, reason = verdict["share"], verdict["decided_by"], verdict["needs_review"], verdict["reason"]
     points = round(share * float(grade["points_possible"] or 1), 2)
     cur.execute(
         "UPDATE grades SET points_earned = %s, ai_points = %s, correct_answer = %s, reason = %s, feedback = %s, "
         "decided_by = %s, needs_review = %s WHERE grade_id = %s::uuid",
-        (points, points, item["correct_answer"], reason, reason, decided_by, review, grade["grade_id"]),
+        (points, None if item.get("analytic_rubric") else points, item["correct_answer"], reason, reason, decided_by, review, grade["grade_id"]),
     )
     return bool(review)
 
 
-def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Optional[str] = None) -> dict:
+def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Optional[str] = None,
+                 criterion_scores: dict | None = None) -> dict:
     """The teacher sets a mark, corrects what Lulia read, or both. Lulia's first score
     stays in ``ai_points``. A corrected reading is marked again by the rules unless a
     score came with it. An approved paper's mastery follows the change."""
     cur.execute(
         """SELECT g.grade_id::text, g.submission_id::text, g.question_number, g.student_response, g.points_earned,
-                  g.points_possible, g.decided_by AS was, s.assignment_id::text, s.student_id::text, s.approved_at
+                  g.points_possible, g.decided_by AS was, s.assignment_id::text, s.student_id::text, s.approved_at,
+                  a.content_json->'analytic_rubric' AS analytic
            FROM grades g JOIN submissions s ON s.submission_id = g.submission_id
+           JOIN assignments a ON a.assignment_id = s.assignment_id
            WHERE g.grade_id = %s::uuid FOR UPDATE OF g, s""",
         (grade_id,),
     )
     grade = _as_dict(cur, cur.fetchone())
     if not grade:
         raise LookupError("Grade not found")
+    analytic = grade.get("analytic")
+    if rubric_applies(analytic, grade["question_number"]):
+        from src.lms_agents.tools.humanities_rubrics import score_rubric
+        if points is not None:
+            raise ValueError("Choose a score for each writing criterion.")
+        if criterion_scores is None and (read is None or grade.get("approved_at")):
+            raise ValueError("Score each criterion, or reopen this paper to correct its reading.")
+        if criterion_scores is not None:
+            earned = score_rubric(analytic, criterion_scores)
+            reason, marked = "You scored the writing rubric.", True
+        else:
+            earned, reason, marked = 0, "Reading corrected. Score the writing rubric.", False
+        cur.execute("""UPDATE grades SET points_earned = %s, points_possible = %s, criterion_scores = %s, ai_points = NULL,
+                          student_response = COALESCE(%s, student_response), reason = %s, feedback = %s,
+                          decided_by = %s, needs_review = %s, teacher_override = %s WHERE grade_id = %s::uuid""",
+                    (earned, analytic["total_points"], Json(criterion_scores) if marked else None, read, reason, reason,
+                     "teacher" if marked else "none", not marked, marked, grade_id))
+        if grade.get("approved_at"):
+            write_mastery(cur, grade)
+        return {"grade_id": grade_id, "submission_id": grade["submission_id"], "points_earned": earned,
+                "points_possible": analytic["total_points"], "criterion_scores": criterion_scores,
+                "needs_review": not marked, "decided_by": "teacher" if marked else "none"}
+    if criterion_scores is not None:
+        raise ValueError("This question does not use a writing rubric.")
     possible = float(grade["points_possible"] or 1)
     if points is not None and not 0 <= points <= possible:
         raise ValueError(f"The mark must be between 0 and {possible:g}.")

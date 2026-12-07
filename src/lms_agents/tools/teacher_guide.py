@@ -706,24 +706,25 @@ def _jpeg(raw: bytes, size: tuple[int, int]) -> str:
     return ""
 
 
-def _draw(client, name: str, brief: Any) -> dict[str, str]:
+def _draw(client, name: str, brief: Any, *, photographic=False) -> dict[str, str]:
+    style = (" " + slide_artwork.PHOTO_STYLE) if photographic else _STYLE
     def made(result) -> bytes:
         return base64.b64decode(result.data[0].b64_json)
 
     if name == "piece":
         base = made(client.images.generate(model=slide_artwork.MODEL, n=1, size="1024x1024", quality="high", prompt=(
             f"A perfectly flat, straight-down view of one square of this, filling the whole image edge to edge: {brief['base']}. "
-            "Evenly lit, empty and plain: no border, no frame, no ornament, no shadow at the edges." + _STYLE)))
+            "Evenly lit, empty and plain: no border, no frame, no ornament, no shadow at the edges." + style)))
         source = io.BytesIO(base)
         source.name = "base.png"
         filled = made(client.images.edit(model=slide_artwork.MODEL, image=source, n=1, size="1024x1024", quality="high", prompt=(
             f"Add exactly one of this in the centre of the square, seen from straight above, filling about two thirds of the "
-            f"width: {brief['object']}. Keep the rest of the square exactly as it is." + _STYLE)))
+            f"width: {brief['object']}. Keep the rest of the square exactly as it is." + style)))
         return {"base": _jpeg(base, (320, 320)), "filled": _jpeg(filled, (320, 320))}
     what = ("A calm, uncluttered, wide scene with open space on the right: " if name == "scene"
             else "One clear, accurate picture for a class to look at together: ") + str(brief)
     return {name: _jpeg(made(client.images.generate(
-        model=slide_artwork.MODEL, n=1, size="1536x1024", quality="high", prompt=what + "." + _STYLE)), (1080, 720))}
+        model=slide_artwork.MODEL, n=1, size="1536x1024", quality="high", prompt=what + "." + style)), (1080, 720))}
 
 
 def art_is_kept(wanted: dict, before: Optional[dict], name: str) -> bool:
@@ -743,10 +744,13 @@ def draw(work_order: dict, guide: dict, *, client=None) -> dict:
     out: code's plain tiles and the words stand without it."""
     wanted = art_wanted(guide)
     before = work_order.get("guide_art") or {}
+    photo = slide_artwork.humanities_subject(slide_artwork.art_subject(work_order))
     art: dict[str, Any] = {"wanted": wanted}
+    if photo:
+        art.update({"image_style": "photorealistic", "caption": slide_artwork.artwork_caption(work_order)})
     to_make = {}
     for name, brief in wanted.items():
-        if art_is_kept(wanted, before, name):
+        if (not photo or before.get("image_style") == "photorealistic") and art_is_kept(wanted, before, name):
             art.update({k: before[k] for k in (("base", "filled") if name == "piece" else (name,))})
         else:
             to_make[name] = brief
@@ -767,7 +771,7 @@ def draw(work_order: dict, guide: dict, *, client=None) -> dict:
 
     def one(item):
         try:
-            return _draw(client, *item)
+            return _draw(client, *item, **({"photographic": True} if photo else {}))
         except Exception as exc:  # noqa: BLE001
             log.warning("[guide] Sunburst could not draw %s (%s)", item[0], type(exc).__name__)
             return {}

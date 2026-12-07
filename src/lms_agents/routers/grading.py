@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from psycopg2.extras import RealDictCursor
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submission, grade_manual_submission
 from src.lms_agents.tools import classroom_work, grade_review, lulia_watchers, paper_comments, storage
@@ -253,6 +253,7 @@ async def list_submissions(
 # Review: a grade is a draft until the teacher approves it
 # ---------------------------------------------------------------------------
 class GradeChange(BaseModel):
+    criterion_scores: Optional[dict[str, StrictInt]] = None
     points_earned: Optional[float] = None
     student_response: Optional[str] = Field(None, max_length=2000)
 
@@ -304,12 +305,17 @@ async def review_submission(
     cur.execute(
         """SELECT grade_id::text, question_number, student_response, correct_answer, points_earned, points_possible,
                   ai_points, reason, decided_by, needs_review, teacher_override, read_confidence,
-                  comment, comment_by, comment_basis
+                  comment, comment_by, comment_basis, criterion_scores
            FROM grades WHERE submission_id = %s::uuid ORDER BY question_number""",
         (str(submission_id),),
     )
     questions = [{**dict(r), "question_text": text_of.get(r["question_number"], "")} for r in cur.fetchall()]
-    for q in questions:                       # the comment the student will read, if it still fits the mark (Phase 137)
+    from src.lms_agents.tools.answer_rules import rubric_applies
+    rubric = (sub.get("content_json") or {}).get("analytic_rubric")
+    for q in questions:
+        if rubric_applies(rubric, q["question_number"]):
+            q["analytic_rubric"] = rubric
+        # the comment the student will read, if it still fits the mark (Phase 137)
         q.update(paper_comments.view(q))
         q.pop("comment_basis", None)
     comments_class = paper_comments.class_of_paper(cur, str(submission_id))
@@ -374,7 +380,8 @@ async def change_grade(
     _assert_grade_owner(grade_id, teacher_id, conn)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        out = grade_review.change_grade(cur, str(grade_id), points=body.points_earned, read=body.student_response)
+        out = grade_review.change_grade(cur, str(grade_id), points=body.points_earned, read=body.student_response,
+                                        criterion_scores=body.criterion_scores)
         lulia_watchers.touch(cur, teacher_id)
         conn.commit()
     except ValueError as exc:

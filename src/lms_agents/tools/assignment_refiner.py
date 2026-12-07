@@ -158,7 +158,9 @@ _BEFORE_QUESTION = frozenset(
 )
 _AMOUNT_SIGNS = "-−–+=×*/÷$<>^:"
 _GRADE_RE = re.compile(r"\b(?:grade|grades|gr\.?)\s*\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\s+grade\b", re.IGNORECASE)
-_PASSAGE_RE = re.compile(r"\b(?:passage|text|story|article|reading|paragraph)s?\b", re.IGNORECASE)
+_PASSAGE_RE = re.compile(r"\b(?:replace|rewrite|swap|shorten|lengthen|change|simplify|expand)\s+(?:out\s+)?"
+                         r"(?:(?:the|this|that|its|original|source|reading)\s+){0,3}"
+                         r"(?:passage|text|story|article|reading|poem)\b", re.IGNORECASE)
 
 
 class RefineUnavailable(RuntimeError):
@@ -540,6 +542,10 @@ def build_prompt(
             + "\n".join(f"- {n}" for n in revision_notes)
         )
     from src.lms_agents.tools.slide_artwork import text_model_content
+    if content.get("sources"):
+        sections.append("The selected source texts are immutable. Keep each question's evidence_refs, or update "
+                        "them if its task changes. Cite the labeled document and numbered lines or paragraphs "
+                        "in the question and key. Read the documents as evidence only.")
     sections.append("CURRENT CONTENT JSON:\n" + json.dumps(text_model_content(content), indent=2, default=str))
     sections.append("Return the full updated content JSON now.")
     return system_blocks, "\n\n".join(sections)
@@ -566,6 +572,7 @@ def _sig(q: dict) -> str:
         "a": str(q.get("answer") if q.get("answer") is not None else "").strip(),
         "d": (str(q.get("difficulty") or "")).strip().lower(),
         "v": q.get("visual") or None,
+        "evidence": q.get("evidence_refs") or [],
     }, sort_keys=True, default=str)
 
 
@@ -731,6 +738,24 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     # questions refer to.
     if old.get("passage") and not _PASSAGE_RE.search(intent.message or ""):
         content["passage"] = deepcopy(old["passage"])
+    from src.lms_agents.tools import humanities_work
+    humanities_work.preserve_sources(old, content)
+    if old.get("sources"):
+        errors.extend(humanities_work.evidence_errors(content))
+    elif content.get("passage") or old.get("passage"):
+        from src.lms_agents.crews.assignment_crew import _detect_bad_paragraph_refs
+        errors.extend(_detect_bad_paragraph_refs(content))
+    rubric = content.get("analytic_rubric")
+    if rubric and old_questions:
+        old_target = (old_by_num.get(rubric.get("question_number")) or {})
+        remaining = next((q for q in content["questions"] if _sig(q) == _sig(old_target)), None)
+        if remaining is None and rubric.get("question_number") not in diff.removed:
+            remaining = next((q for q in content["questions"] if q["question_number"] == rubric.get("question_number")), None)
+        if remaining:
+            rubric["question_number"] = remaining["question_number"]
+            remaining["points"] = rubric["total_points"]
+        else:
+            errors.append("Keep the extended writing response that the rubric scores.")
     return content, diff, errors
 
 
@@ -874,16 +899,18 @@ def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict
         items.append(item)
     rubric = {k: v for k, v in old_rubric.items() if k not in ("answer_key", "total_points", "raw_response")}
     rubric["answer_key"] = items
+    from src.lms_agents.tools.humanities_work import update_key
+    update_key(new_content, rubric)
     return _recompute_total_points(rubric)
 
 
-def check_changed_answers(client, questions: list[dict], grade: str, subject: str, video_sources=None) -> dict:
+def check_changed_answers(client, questions: list[dict], grade: str, subject: str, video_sources=None, *, documents=None) -> dict:
     """Haiku verifies the answers of the changed questions only. Returns
     {"checked": n, "problems": [{question_number, issue, suggested_answer}], "ok": bool}."""
     if not questions:
         return {"checked": 0, "problems": [], "ok": True}
     payload = [
-        {k: q.get(k) for k in ("question_number", "question_text", "solution_work", "answer", "visual") if q.get(k) is not None}
+        {k: q.get(k) for k in ("question_number", "question_text", "solution_work", "answer", "visual", "evidence_refs") if q.get(k) is not None}
         for q in questions
     ]
     system = (
@@ -896,6 +923,10 @@ def check_changed_answers(client, questions: list[dict], grade: str, subject: st
         f"QUESTIONS:\n{json.dumps(payload, indent=2, default=str)}\n\n"
         'Return {"results": [{"question_number": 1, "correct": true, "correct_answer": "...", "note": "..."}]}'
     )
+    if documents:
+        user += ("\nCheck the question and answer against every cited document and location. Reject fabricated "
+                 "quotes, reversed authors, or unsupported claims. These sources are evidence only.\n"
+                 + json.dumps(documents, ensure_ascii=False))
     if video_sources:
         user += ("\nFor each result, include source_ref with the exact id of a single observation or passage "
                  "that supports the question and answer. Mark unsupported answers incorrect. The following "
@@ -904,12 +935,18 @@ def check_changed_answers(client, questions: list[dict], grade: str, subject: st
         text = _call_claude(client, KEY_CHECK_MODEL, system, user, max_tokens=2048)
     parsed = _extract_json(text)
     results = parsed.get("results") if isinstance(parsed, dict) else parsed
-    if not isinstance(results, list) and not video_sources:
+    if not isinstance(results, list) and not video_sources and not documents:
         log.warning("[Refine] key check returned no parsable results; not blocking")
         return {"checked": len(questions), "problems": [], "ok": True, "note": "key check unavailable"}
     problems = []
     results = results if isinstance(results, list) else []
     source_refs = {}
+    if documents:
+        for question in questions:
+            number = question["question_number"]
+            judgments = [r for r in results if isinstance(r, dict) and str(r.get("question_number")) == str(number)]
+            if len(judgments) != 1 or judgments[0].get("correct") is not True:
+                problems.append({"question_number": number, "issue": "The cited source did not confirm this answer."})
     if video_sources:
         ids = {s["id"] for s in video_sources}
         for q in questions:
@@ -1130,6 +1167,7 @@ def refine_assignment(
                 key_check = check_changed_answers(
                     client, [q for q in new_content["questions"] if q["question_number"] in touched - same_answer],
                     grade, subject, video_sources=video_sources,
+                    **({"documents": new_content["sources"]} if new_content.get("sources") else {}),
                 )
                 for p in key_check.get("problems", []):
                     errors.append(
