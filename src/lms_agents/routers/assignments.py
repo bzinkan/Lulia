@@ -1078,12 +1078,14 @@ def assignment_board(
 ):
     """A teacher guide's board pictures (Phase 119) as one page, one picture above another, for the page to step
     through. Owner only. No model call."""
+    from src.lms_agents.tools import subject_themes
+    from src.lms_agents.tools.sheet_looks import theme_of_row
     from src.lms_agents.tools.teacher_guide import is_guide
     from src.lms_agents.tools.teacher_guide_pages import H, W, board_document, board_slides
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT teacher_id, title, status, output_template_id, content_json FROM assignments WHERE assignment_id = %s",
-                (str(assignment_id),))
+    cur.execute("SELECT teacher_id, title, status, output_template_id, content_json, work_order, design_theme "
+                "FROM assignments WHERE assignment_id = %s", (str(assignment_id),))
     row = cur.fetchone()
     cur.close()
     if not row:
@@ -1093,8 +1095,10 @@ def assignment_board(
     if not is_guide(row) or not content.get("guide"):
         return JSONResponse({"error": "This material has no board pictures.", "status": row.get("status")}, status_code=409)
     slides = board_slides(content)
+    with subject_themes.wearing(theme_of_row(row)):        # the guide's subject theme (Phase 178)
+        page = board_document(content)
     return {"assignment_id": str(assignment_id), "title": row["title"], "width": W, "height": H, "count": len(slides),
-            "notes": [s["notes"] for s in slides], "html": board_document(content)}
+            "notes": [s["notes"] for s in slides], "html": page}
 
 
 @router.get("/{assignment_id}/pptx")

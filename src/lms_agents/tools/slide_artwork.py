@@ -6,6 +6,7 @@ import io
 import logging
 import os
 import re
+from typing import Optional
 
 MODEL = "gpt-image-2.6-sunburst"
 FIELD = "slide_artwork"
@@ -13,6 +14,7 @@ WORKSHEET_FIELD = "worksheet_artwork"
 QUESTION_FIELD = "question_artwork"
 TUTORIAL_FIELD = "tutorial_artwork"
 TEACHING_FIELD = "teaching_artwork"
+TUTORIAL_PICTURES = "tutorial_pictures"     # {description: {key, w, h}}: the slides tutorial's pictures (Phase 174)
 log = logging.getLogger(__name__)
 _JPEG_DATA = re.compile(r"[A-Za-z0-9+/]+={0,2}\Z")
 
@@ -86,38 +88,102 @@ def question_art(content: dict, number) -> str:
 
 
 TEACHING_IMAGE_RULE = (
-    'When a real scene, object, setting, or historical reconstruction strengthens the instruction and an exact diagram '
-    'is not needed, add an "image_description" to the most useful teach slide without a structured visual. Describe '
-    'one specific scene with no text, labels, maps, exact measurements, or answers. Use structured diagrams, '
-    'charts, timelines, and mathematical models whenever accuracy depends on the details.'
+    'Give every teach slide without a structured visual an "image_description": what to paint for the class to look '
+    'at while that slide is taught. It shows the slide\'s own subject at the scale the slide is about: a cell or a '
+    'tissue as it looks under a classroom microscope, a place or a time as it looked, a process while it happens. Each '
+    'one shows something the slides before did not: a closer view, another angle, another kind. Describe one specific '
+    'picture with no text, labels, maps, exact measurements, or answers, and never call it a real photograph. Use '
+    'structured diagrams, charts, timelines, and mathematical models whenever accuracy depends on the details.'
 )
 
 
 def teaching_art(content: dict, slide: dict) -> str:
+    """The picture painted for a teach slide, as base64 JPEG, or "". A deck before Phase 174 kept one picture inline."""
+    from src.lms_agents.tools import lesson_photos
+
     art = content.get(TEACHING_FIELD)
-    if (isinstance(art, dict) and not slide.get("visual")
-            and art.get("description") == image_description(slide.get("image_description"))):
-        return encoded_art(art, "image")
-    return ""
+    description = image_description(slide.get("image_description"))
+    if not isinstance(art, dict) or slide.get("visual") or not description:
+        return ""
+    if isinstance(art.get("pictures"), dict) and (made := art["pictures"].get(description)):
+        return lesson_photos.art(made)
+    return encoded_art(art, "image") if art.get("description") == description else ""
 
 
-def make_teaching_art(work_order: dict, content: dict) -> dict:
-    """Illustrate the first suitable teaching slide, using the chosen cover style."""
-    for slide in content.get("deck", {}).get("teach") or []:
-        if not isinstance(slide, dict) or slide.get("visual"):
-            continue
-        if description := image_description(slide.get("image_description")):
-            image = make_cover_art(work_order["teacher_id"], description,
-                                   image_style=image_style_for(work_order), instructional=True)
-            return {"description": description, "image": image} if image else {}
-    return {}
+def _teaching_made(content: dict, slide: dict) -> Optional[dict]:
+    from src.lms_agents.tools import lesson_photos
+
+    art = content.get(TEACHING_FIELD)
+    description = image_description(slide.get("image_description"))
+    if not isinstance(art, dict) or slide.get("visual") or not description or not isinstance(art.get("pictures"), dict):
+        return None
+    return lesson_photos.made_of(art["pictures"].get(description))
+
+
+def painted_caption(work_order: dict | None, description: str = "") -> str:
+    """What prints under a picture Lulia painted: Lulia's own label on a reading or social studies picture
+    (``artwork_caption``), else "Illustration", so a painting is never passed off as a photograph (Phase 174)."""
+    return artwork_caption(work_order, description) or "Illustration"
+
+
+def teaching_caption(content: dict, slide: dict, work_order: dict | None = None) -> str:
+    """What prints under a teach slide's picture: a library photo's credit (Phase 177), else ``painted_caption``."""
+    from src.lms_agents.tools import lesson_photos
+
+    made = _teaching_made(content, slide)
+    if lesson_photos.is_photo(made):
+        return lesson_photos.caption(made)
+    return painted_caption(work_order, image_description(slide.get("image_description")))
+
+
+def teaching_notes(content: dict, slide: dict) -> str:
+    """A teach slide's notes, with a library photo's full credit after them (title, author, licence and source)."""
+    from src.lms_agents.tools import specimen_photos
+
+    notes = str(slide.get("notes") or "")
+    made = _teaching_made(content, slide) or {}
+    credit = specimen_photos.full_credit(made.get("photo")) if made.get("photo") else ""
+    return f"{notes}\n\nPhoto credit: {credit}".strip() if credit else notes
+
+
+def teaching_descriptions(content: dict) -> list[str]:
+    return list(dict.fromkeys(
+        d for slide in (content.get("deck") or {}).get("teach") or []
+        if isinstance(slide, dict) and not slide.get("visual") and (d := image_description(slide.get("image_description")))))
+
+
+def make_teaching_art(work_order: dict, content: dict, *, before: dict | None = None) -> dict:
+    """A picture for every teach slide that asks for one, painted at the same time and checked (``lesson_photos``),
+    in the style the teacher chose. A picture ``before`` already has is kept."""
+    from src.lms_agents.tools import lesson_photos
+
+    wanted = teaching_descriptions(content)
+    before = before if isinstance(before, dict) else {}
+    # A deck made before Phase 174 kept one picture inline; it stays while its slide still asks for it.
+    old = ({"description": before["description"], "image": before["image"]}
+           if before.get("description") in wanted and encoded_art(before, "image") else {})
+    kept = {}
+    if isinstance(before.get("pictures"), dict):
+        kept = {d: m for d, m in before["pictures"].items() if d in wanted and lesson_photos.made_of(m)}
+    missing = [d for d in wanted if d not in kept and d != old.get("description")]
+    if missing:
+        # Reading and social studies pictures are photographs, whatever the deck's style (``image_style_for``).
+        style = "photo" if humanities_subject(art_subject(work_order)) else lesson_photos.style_of(work_order)
+        kept.update(lesson_photos.paint(missing, teacher_id=str(work_order.get("teacher_id") or "") or None,
+                                        subject=art_subject(work_order), grade=work_order.get("grade_level"),
+                                        style=style))
+    pictures = {d: kept[d] for d in wanted if d in kept}
+    return {**old, **({"pictures": pictures} if pictures else {})}
 
 
 def text_model_content(content: dict) -> dict:
+    from src.lms_agents.tools import science_drawings
     from src.lms_agents.tools.student_slide_lesson import FIELD as LESSON_FIELD
 
-    media = {FIELD, WORKSHEET_FIELD, QUESTION_FIELD, TUTORIAL_FIELD, TEACHING_FIELD, LESSON_FIELD}
-    return {key: value for key, value in content.items() if key not in media}
+    from src.lms_agents.tools.week_figures import FIELD as FIGURES      # the week's figures: keys a model never sees
+
+    media = {FIELD, WORKSHEET_FIELD, QUESTION_FIELD, TUTORIAL_FIELD, TUTORIAL_PICTURES, TEACHING_FIELD, LESSON_FIELD, FIGURES}
+    return science_drawings.for_model({key: value for key, value in content.items() if key not in media})
 
 
 def carry_worksheet_artwork(original: dict, revised: dict) -> None:

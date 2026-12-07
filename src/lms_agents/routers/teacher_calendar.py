@@ -98,6 +98,9 @@ def _lesson_from_day(dp: dict, plan_id: str, status: str) -> dict:
     }
     if dp.get("pacing_lesson"):
         lesson["pacing_lesson"] = dp["pacing_lesson"]
+    from src.lms_agents.tools import week_story
+    if story := week_story.of_day(dp):
+        lesson["story"] = story        # the day's step and question in a science week's story (Phase 176)
     return lesson
 
 

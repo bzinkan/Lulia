@@ -78,7 +78,8 @@ async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
     def _draw():
         from src.lms_agents.crews.assignment_crew import set_stage
         set_stage(aid, "rendering")
-        return teacher_guide.draw(teacher_guide.with_source(wo), guide)
+        with _usage(wo, aid):       # a step's picture is checked by a vision call before it is used (Phase 174)
+            return teacher_guide.draw(teacher_guide.with_source(wo), guide)
 
     art = await step.run("draw", _draw)
 

@@ -30,7 +30,7 @@ Visual types currently supported:
   3-5 math:    fraction_bar, fraction_circle, array, bar_model, area_model
   6-8 math:    number_line, coordinate_grid, equation_box
   9-12 math:   coordinate_grid (extended), function_table
-  Science:     data_table, simple_diagram, labeled_diagram
+  Science:     data_table, simple_diagram, labeled_diagram, science_drawing (painted by Sunburst, Phase 173)
   Diagrams:    cycle_diagram, flow_chart, timeline, concept_map (drawn by
                Mermaid in headless Chromium, see mermaid_renderer.py; the
                only types that are not hand-written SVG)
@@ -117,6 +117,11 @@ def _caption(visual: dict, vtype: str) -> str:
         # answer. Several names ("triangle  circle  square") are choices.
         name = items[0]["name"] if len(items) == 1 else None
         if name and name in named and not {n for n in named if n not in name}:
+            return ""
+    elif vtype == "science_drawing":
+        # "Nerve cell" under a picture asking which cell it is: a caption naming the subject or a part is the answer.
+        named = [str(visual.get("subject") or "")] + [str(l) for l in visual.get("labels") or []]
+        if any(n.strip() and n.strip().lower() in low for n in named):
             return ""
     elif vtype in _PICTURE_TYPES and not visual.get("words"):
         # One picture whose caption says what it is ("A cat"): that is the answer.
@@ -1344,6 +1349,9 @@ def _render_labeled_diagram(v: dict) -> str:
     plan = _library_plan(subject, labels)
     if plan:
         return _render_library_diagram(plan, hide)
+    painted = _painted(v, hide)            # one Sunburst painted for this sheet (Phase 173)
+    if painted:
+        return painted
     if not labels:
         return (
             f'<div class="visual-placeholder">'
@@ -1405,6 +1413,51 @@ def _label_lines(label: str) -> list[str]:
     mid = len(label) / 2
     cut = min((i for i, ch in enumerate(label) if ch == " "), key=lambda i: abs(i - mid))
     return [label[:cut], label[cut + 1:]]
+
+
+def _render_science_drawing(v: dict) -> str:
+    """A science picture for this sheet (Phase 173): the diagram library's drawing when it has the subject and every
+    label (decision 48), else the one Sunburst painted when the sheet was made (`science_drawings`), with numbers and
+    their lines drawn here, never in the picture. Labels are hidden unless the copy reveals them (the key), so a
+    student copy never prints the names. A picture that was never made prints a plain note, never another picture."""
+    labels = [str(l) for l in (v.get("labels") or []) if str(l or "").strip()]
+    hide = bool(v.get("hide_labels", not v.get("reveal")))
+    plan = _library_plan(v.get("subject") or "", labels)
+    if plan:
+        return _render_library_diagram(plan, hide)
+    painted = _painted(v, hide)
+    if painted:
+        return painted
+    return (
+        '<div class="visual-placeholder science-drawing-missing">'
+        '<strong>Picture not drawn</strong>'
+        '<div>Lulia could not draw this picture. Ask to remake this question to try again.</div>'
+        '</div>'
+    )
+
+
+def _painted(v: dict, hide: bool) -> str:
+    """The Sunburst drawing a visual carries, drawn with code's numbers, or "" when it has none (never raises)."""
+    try:
+        from src.lms_agents.tools import science_drawings
+        plan = science_drawings.plan(v, hide=hide)
+    except Exception as exc:  # noqa: BLE001 - the caller prints what it printed before
+        log.warning(f"[VisualRenderer] science drawing could not be read: {exc}")
+        return ""
+    if not plan:
+        return ""
+    body = _render_library_diagram(plan, hide)
+    if plan["mode"] != "lines":
+        return body
+    # The numbers could not all be proved to sit on their parts, so the student draws the lines instead.
+    words = sorted(plan["labels"], key=str.lower)
+    chips = "".join(
+        f'<span style="display:inline-block;padding:2px 10px;margin:2px 4px 2px 0;border:1px solid {BORDER};'
+        f'border-radius:8px;background:{BG};font-weight:700;">{html.escape(w)}</span>' for w in words)
+    lead = ("Draw a line from each word to its part of the picture." if hide
+            else "Students draw a line from each word to its part of the picture.")
+    return (body + f'<div class="diagram-word-bank"><div style="font-size:0.85em;color:{TEXT_SECONDARY};">'
+            f'{html.escape(lead)}</div>{chips}</div>')
 
 
 def _library_plan(subject, labels) -> dict | None:
@@ -2976,6 +3029,7 @@ VISUAL_HANDLERS = {
     "punnett_square": render_punnett_square,
     "labeled_diagram": _render_labeled_diagram,
     "diagram": _render_labeled_diagram,           # alias
+    "science_drawing": _render_science_drawing,   # painted by Sunburst for the sheet (Phase 173)
     "hotspot_diagram": _render_hotspot_diagram,   # AI-generated image + coords
     # Diagrams drawn by Mermaid (any subject)
     "cycle_diagram": _render_mermaid_visual,
@@ -3000,7 +3054,10 @@ VISUAL_HANDLERS = {
 
 # Types whose answer-key view differs from the student copy: the key draws a
 # clock's missing hands and prints its time, and names each drawn shape.
-KEY_REVEAL_TYPES = {"punnett_square"} | _GRID_TYPES | _CLOCK_TYPES | _SHAPE_TYPES | _CHOICE_TYPES | _PICTURE_TYPES | {"shape", "polygon"}
+KEY_REVEAL_TYPES = {"punnett_square"} | _GRID_TYPES | _CLOCK_TYPES | _SHAPE_TYPES | _CHOICE_TYPES | _PICTURE_TYPES | {"shape", "polygon", "science_drawing"}
+# Drawings whose `labels` are the student's task: numbered lines and a word bank on the student copy, the names on the
+# key. Every renderer that shows a student copy hides their labels.
+LABEL_TASK_TYPES = frozenset({"labeled_diagram", "diagram", "science_drawing"})
 
 
 def for_answer_key(visual):
@@ -3028,6 +3085,9 @@ def answered_on_drawing(visual) -> bool:
         # A library drawing carries a write-on line at every callout.
         plan = _library_plan(visual.get("subject"), [l for l in (visual.get("labels") or []) if str(l or "").strip()])
         return bool(plan and plan["callouts"])
+    if vtype == "science_drawing":
+        # Labels are written on the picture's lines, or joined to it by lines the student draws.
+        return any(str(l or "").strip() for l in visual.get("labels") or [])
     if vtype not in _CLOCK_TYPES:
         return False
     try:
@@ -3090,7 +3150,7 @@ def supported_visual_types() -> list[str]:
         "ten_frame", "number_bond", "counting_objects", "base_ten_blocks", "clock", "shapes", "pictures",
         "fraction_bar", "fraction_circle", "array", "bar_model", "area_model",
         "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
-        "geometry_figure", "punnett_square", "data_table", "labeled_diagram",
+        "geometry_figure", "punnett_square", "data_table", "labeled_diagram", "science_drawing",
         "letter_box", "word_box", "handwriting_lines", "picture_choice",
         "cycle_diagram", "flow_chart", "timeline", "concept_map",
     ]

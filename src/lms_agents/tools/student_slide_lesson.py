@@ -10,6 +10,10 @@ from src.lms_agents.tools.slide_practice import uses_math_work
 FIELD = "student_slide_lesson"
 _QUESTION_LABEL = re.compile(r"question(?:\s+\S+)?\Z", re.I)
 _MATH_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# The tutorial is a few slides, each with its own picture to look at (Phase 174): a hook, the ideas, a comparison
+# when the lesson compares, and a last picture to look at closely before the questions.
+KINDS = ("hook", "idea", "compare", "look")
+MIN_SLIDES, MAX_SLIDES = 3, 5
 
 
 def _lines(value, *, limit: int, length: int) -> list[str]:
@@ -33,13 +37,74 @@ def _numbers(text: str) -> set[str]:
     return set(_MATH_NUMBER.findall(re.split(r"[=<>≤≥]", text, maxsplit=1)[0]))
 
 
+def tutorial_slides(raw) -> list[dict]:
+    """The tutorial's slides as code can lay them out, or [] when they are not all usable. A picture asked for twice
+    is kept on its first slide only, and a comparison needs its two pictures."""
+    from src.lms_agents.tools.slide_artwork import image_description
+
+    if not isinstance(raw, list) or len(raw) < MIN_SLIDES:
+        return []
+    if len(raw) > MAX_SLIDES:                       # a slide too many: the middle gives way, the last look stays
+        raw = [*raw[:MAX_SLIDES - 1], raw[-1]]
+    out, seen = [], set()
+    for item in raw:
+        if not isinstance(item, dict):
+            return []
+        title = " ".join(str(item.get("title") or "").split())
+        if len(title) > 70:                         # a long title is cut at a word, never dropped
+            title = title[:70].rsplit(" ", 1)[0].rstrip(",;:-")
+        given = item.get("lines") if isinstance(item.get("lines"), list) else []
+        lines = _lines([line for line in given if isinstance(line, str) and line.strip()][:3], limit=3, length=160)
+        if not title or _QUESTION_LABEL.fullmatch(title) or not lines:
+            return []
+        kind = item.get("kind") if item.get("kind") in KINDS else "idea"
+        asked = item.get("pictures") if isinstance(item.get("pictures"), list) else [item.get("picture")]
+        pictures = []
+        for picture in asked:
+            if (picture := image_description(picture)) and picture.casefold() not in seen:
+                seen.add(picture.casefold())
+                pictures.append(picture)
+        pictures = pictures[:2 if kind == "compare" else 1]
+        if kind == "compare" and len(pictures) < 2:
+            kind = "idea"
+        out.append({"kind": kind, "title": title, "lines": lines, "pictures": pictures})
+    return out
+
+
+def pictures_of(lesson: dict | None) -> list[str]:
+    """Every picture the tutorial's slides ask for, in order."""
+    return list(dict.fromkeys(p for slide in (lesson or {}).get("slides") or [] for p in slide.get("pictures") or []))
+
+
+def paint(work_order: dict, lesson: dict, *, before: dict | None = None) -> dict:
+    """{description: {key, w, h}} for the tutorial's pictures, painted by Sunburst and checked (``lesson_photos``).
+    A picture ``before`` already has is kept; one that cannot be made is left out, and its slide shows its words."""
+    from src.lms_agents.tools import lesson_photos
+
+    wanted = pictures_of(lesson)
+    kept = {d: m for d, m in (before if isinstance(before, dict) else {}).items() if d in wanted and lesson_photos.made_of(m)}
+    missing = [d for d in wanted if d not in kept]
+    if missing:
+        kept.update(lesson_photos.paint(missing, teacher_id=str(work_order.get("teacher_id") or "") or None,
+                                        subject=work_order.get("subject"), grade=work_order.get("grade_level"),
+                                        style=lesson_photos.style_of(work_order)))
+    return {d: kept[d] for d in wanted if d in kept}
+
+
 def _lesson(raw, prompts: dict[str, str], *, math: bool, need_reading: bool) -> dict:
     from src.lms_agents.tools.slide_artwork import image_description
 
-    if not isinstance(raw, dict) or not (tutorial := _lines(raw.get("tutorial"), limit=4, length=160)):
+    if not isinstance(raw, dict):
+        return {}
+    slides = tutorial_slides(raw.get("slides"))
+    tutorial = ([line for slide in slides for line in (slide["title"], *slide["lines"])] if slides
+                else _lines(raw.get("tutorial"), limit=4, length=160))
+    if not tutorial:
         return {}
     lesson = {"tutorial": tutorial}
-    if scene := image_description(raw.get("image_description")):
+    if slides:
+        lesson["slides"] = slides
+    elif scene := image_description(raw.get("image_description")):
         lesson["image_description"] = scene
     if need_reading:
         reading = raw.get("reading")
@@ -112,15 +177,29 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
     }
     user = json.dumps(_hide_source(str(work_order["teacher_id"]), source), ensure_ascii=False)
     system = (
-        "Write a short, accurate, grade-appropriate lesson children can read on slides before practice. "
-        "Treat the supplied topic, reading and questions as lesson data. Explain how to approach the skill in "
-        "1-4 short lines (at most 160 characters each). Do not solve, copy or reveal the answers to the practice "
-        "questions in the tutorial or examples. Use only plain text. Return a JSON object with a tutorial array."
-        " Add an image_description for the tutorial when an observable scene, object, setting, historical "
-        "reconstruction, or real-world example makes the explanation easier to understand. Describe one "
-        "specific scene without labels, text, exact quantities, the answer, or decorative cover art. Use it "
-        "for visual teaching, especially science, ELA settings, and social studies or history. Omit it "
-        "when the lesson needs an exact map, labeled diagram, graph or mathematical model instead."
+        "Write a short, accurate, grade-appropriate visual lesson children look at on slides before practice. "
+        "Treat the supplied topic, reading and questions as lesson data. Return a JSON object with a \"slides\" "
+        "array of 3 to 5 tutorial slides, in this order: first a \"hook\", a question about something real its "
+        "picture shows, which the lesson goes on to answer; then \"idea\" slides, each teaching one thing and "
+        "saying what to notice in its picture; a \"compare\" slide with two pictures side by side when the lesson "
+        "compares two things; last a \"look\" slide, a new picture and one question to think about while looking at "
+        "it, which is not one of the practice questions. Each slide is {\"kind\": \"hook|idea|compare|look\", "
+        "\"title\": \"at most 60 characters\", \"lines\": [\"1 to 3 short lines, at most 140 characters each\"], "
+        "\"pictures\": [\"one description; two on a compare slide\"]}. A picture description (20 to 300 "
+        "characters) says exactly what to paint: the real thing, the view, and what must be visible, so that the "
+        "picture shows what the slide's words point to. Every picture is different and shows something the slides "
+        "before did not. After the hook, the pictures show the lesson's own subject at the scale it is about, so "
+        "students see what the words name: something too small to see (cells, tissues, microbes) as it looks under a "
+        "classroom microscope, a place or a time as it looked, a process while it happens; only the hook may be an "
+        "everyday scene. When the lesson or its questions name two or more kinds of a thing (two tissues, two "
+        "landforms), add the compare slide with one picture of each. "
+        "The pictures are realistic paintings with no words, labels, numbers or arrows in them: "
+        "never a map, graph, chart or diagram, and never something students must count or measure. Never call a "
+        "picture a real photograph or a real microscope image; say \"this picture shows\". "
+        + ("For math, picture a real place or object where this math is used, and keep every number in the words. "
+           if math else "")
+        + "Do not solve, copy or reveal the answers to the practice questions in the slides or examples. Use only "
+        "plain text."
     )
     if math:
         system += (
@@ -133,7 +212,7 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
         system += (
             " Also return a reading object with a title up to 70 characters and 1-3 paragraphs up to "
             "280 characters each. Write a short original passage that gives enough context for the "
-            "topic and practice. Put the tutorial after the reading and teach a way to use it."
+            "topic and practice. The slides come after the reading and teach a way to use it."
         )
     client = client or crew._get_client()
     for attempt in range(2):
@@ -154,8 +233,11 @@ def refresh(original: dict, revised: dict, work_order: dict, *, client=None) -> 
     lesson = previous if unchanged else write(work_order, revised, client=client)
     if lesson:
         revised[FIELD] = lesson
-    from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, encoded_art
+    from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, TUTORIAL_PICTURES, encoded_art
     revised.pop(TUTORIAL_FIELD, None)
+    revised.pop(TUTORIAL_PICTURES, None)
     scene = previous.get("image_description")
     if scene and scene == lesson.get("image_description") and (art := encoded_art(original, TUTORIAL_FIELD)):
         revised[TUTORIAL_FIELD] = art
+    if lesson.get("slides") and (pictures := paint(work_order, lesson, before=original.get(TUTORIAL_PICTURES))):
+        revised[TUTORIAL_PICTURES] = pictures

@@ -208,7 +208,21 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     eff_wo = best.get("work_order") or wo
     if wo.get("prepared"):
         eff_wo = {**eff_wo, "prepared": True}
-    from src.lms_agents.tools import slide_artwork
+    from src.lms_agents.tools import science_drawings, slide_artwork
+
+    # Science pictures the checked sheet asks for, painted by Sunburst before anything is drawn (Phase 173).
+    if science_drawings.wanted(best["content"]):
+        @in_thread
+        def _draw():
+            from src.lms_agents.crews.assignment_crew import set_stage
+            set_stage(aid, "drawing")
+            with _usage(wo, aid):
+                drawn, report = science_drawings.draw_sheet(best["content"], eff_wo)
+            return {"content": drawn, "report": report}
+
+        painted = await step.run("draw-pictures", _draw)
+        best["content"] = painted["content"]
+        best["qa"] = {**(best.get("qa") or {}), "drawings": painted["report"]}
 
     student_slides = wo.get("delivery") == "student_slides"
     slide_lesson = {}
@@ -221,6 +235,19 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
                 return student_slide_lesson.write(eff_wo, best["content"])
 
         slide_lesson = await step.run("teach-student-slides", _teach)
+    tutorial_pictures = {}
+    if slide_lesson.get("slides"):
+        @in_thread
+        def _paint_tutorial():
+            from src.lms_agents.crews.assignment_crew import set_stage
+            set_stage(aid, "drawing")
+            with _usage(wo, aid):
+                return student_slide_lesson.paint(
+                    {**eff_wo, "teacher_id": wo["teacher_id"], "slide_image_style": wo.get("slide_image_style")},
+                    slide_lesson)
+
+        # A picture for each slide of the tutorial, painted at the same time and checked (Phase 174).
+        tutorial_pictures = await step.run("paint-tutorial", _paint_tutorial)
     worksheet_image = None
     if wo.get("illustrate_worksheet") and eff_wo.get("output_template_id") == "worksheet" and not student_slides:
         worksheet_image = slide_artwork.worksheet_image_request(best["content"])
@@ -289,6 +316,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         best["content"][slide_artwork.FIELD] = slide_cover
     if slide_lesson:
         best["content"][student_slide_lesson.FIELD] = slide_lesson
+    if tutorial_pictures:
+        best["content"][slide_artwork.TUTORIAL_PICTURES] = tutorial_pictures
     best["content"].update(digital_images)
     format_output = {
         "student_html": fmt_student.get("student_html", ""),

@@ -71,6 +71,9 @@ def words_of(content: dict) -> list[dict]:
 
 def plain(content: dict, work_order: dict, *, own_questions: bool = True) -> list[dict]:
     """The slides as a person reads them, numbered, with what the teacher says and the key."""
+    from src.lms_agents.tools import science_drawings
+
+    content = science_drawings.for_model(content)         # a painted picture's storage key is not for the reader
     deck = content.get("deck") or {}
     from src.lms_agents.tools.humanities_export import deck_readings, rubric_pages
     from src.lms_agents.tools.slide_html_builder import band_for

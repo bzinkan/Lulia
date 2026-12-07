@@ -64,6 +64,15 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
     plan_id = ctx.event.data["plan_id"]
     sync_to_classroom = ctx.event.data.get("sync_to_classroom", False)
 
+    # Step 0: a science week's figures, chosen and drawn once, before any material is written (Phase 175). Kept on the
+    # plan, so a retry of this step or of the next one finds them and draws nothing again; never raises.
+    @in_thread
+    def _figures():
+        from src.lms_agents.tools import week_figures
+        return week_figures.ensure_for_plan(plan_id)
+
+    await step.run("week-figures", _figures)
+
     # Step 1: create pending rows + fan out one durable generation per material.
     # The row work blocks on psycopg2, so it runs on a worker thread;
     # the event sends stay on the loop because the client's send is async.

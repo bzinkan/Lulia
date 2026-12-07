@@ -171,7 +171,7 @@ def test_a_missing_teacher_file_picture_is_not_uploaded_as_a_placeholder(monkeyp
 
 
 def test_teaching_scene_uses_selected_style_and_is_embedded_in_export(monkeypatch):
-    from src.lms_agents.tools import slide_artwork
+    from src.lms_agents.tools import lesson_photos, slide_artwork
     from src.lms_agents.tools.assignment_pptx import build_editable_pptx_bytes
     from src.lms_agents.tools.slide_html_builder import deck_slides
 
@@ -181,15 +181,24 @@ def test_teaching_scene_uses_selected_style_and_is_embedded_in_export(monkeypatc
     stop = {"title": "A rail depot", "bullets": ["Goods moved quickly."],
             "image_description": "A nineteenth-century freight depot with crates"}
     content = {"title": "Railways", "deck": {"title": "Railways", "teach": [stop]}}
-    work_order = {"teacher_id": "teacher", "subject": "Social Studies", "slide_image_style": "photorealistic"}
+    work_order = {"teacher_id": "teacher", "subject": "Social Studies", "slide_image_style": "standard"}
+    made = {"key": "photos/" + "a" * 32 + ".jpg", "w": 1100, "h": 733}
+    styles = []
 
-    def make(teacher_id, scene, *, image_style, instructional):
-        assert teacher_id == "teacher" and scene == stop["image_description"]
-        assert image_style == "photorealistic" and instructional
-        return art
+    # Each teach slide's picture is painted and checked by lesson_photos (Phase 174), in the style chosen on Create.
+    def paint(shows, *, teacher_id, subject, grade=None, style="photo"):
+        assert teacher_id == "teacher" and list(shows) == [stop["image_description"]]
+        styles.append(style)
+        return {stop["image_description"]: made}
 
-    monkeypatch.setattr(slide_artwork, "make_cover_art", make)
+    monkeypatch.setattr(lesson_photos, "paint", paint)
+    monkeypatch.setattr(lesson_photos, "art", lambda value: art if value == made else "")
     content[slide_artwork.TEACHING_FIELD] = slide_artwork.make_teaching_art(work_order, content)
+    # Reading and social studies pictures are photographs whatever the style chosen (`image_style_for`); another
+    # subject keeps the teacher's standard illustration.
+    assert styles == ["photo"]
+    slide_artwork.make_teaching_art({**work_order, "subject": "Science"}, {"deck": {"teach": [stop]}})
+    assert styles == ["photo", "illustration"]
     row = {"title": "Railways", "output_template_id": "slide_deck", "work_order": work_order, "content_json": content}
     slides = deck_slides(content, work_order)
     assert "data:image/jpeg;base64," in [s["body"] for s in slides if s["kind"] == "teach"][0]

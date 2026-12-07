@@ -13,7 +13,7 @@ from datetime import date
 from html import escape
 from typing import Optional
 
-from src.lms_agents.tools import sheet_looks
+from src.lms_agents.tools import sheet_looks, subject_themes, week_figures, week_story
 from src.lms_agents.tools.fraction_worksheet import fraction_text as _t
 from src.lms_agents.tools.teacher_guide import MAX_STRIP, slide_artwork_ok
 from src.lms_agents.tools.visual_renderer import for_answer_key, get_visual_css, render_visual
@@ -109,12 +109,14 @@ def picture_html(picture: Optional[dict], art: dict, denominators: set[int] = fr
         return _strips(picture, wrong)
     if picture["type"] == "illustration":
         code = art.get(f"step{step}")
-        if not painted or not slide_artwork_ok(code):
+        if not (painted and slide_artwork_ok(code)):
             return ""
-        image = f'<img class="painted" alt="{_t(picture.get("show") or "")}" src="data:image/jpeg;base64,{code}">'
-        if art.get("caption"):
-            return f'<figure>{image}<figcaption>{_t(art["caption"])}</figcaption></figure>'
-        return image
+        # A painted picture is never passed off as a photograph (Phase 174): a real photo says whose it is (Phase 177),
+        # a reading or social studies picture carries Lulia's own label, anything else says Illustration.
+        credit = (art.get("credits") or {}).get(f"step{step}") if isinstance(art.get("credits"), dict) else None
+        caption = credit if isinstance(credit, str) and credit else (art.get("caption") or "Illustration")
+        return (f'<figure class="painted-fig"><img class="painted" alt="{_t(picture.get("show") or "")}" '
+                f'src="data:image/jpeg;base64,{code}"><figcaption>{escape(caption)}</figcaption></figure>')
     if large and picture["type"] in ("data_table", "function_table"):     # drawn at a sheet's size, so made readable from the back
         rows = len(picture.get("rows") or [])
         zoom = 2.4 if rows <= 4 else 1.8 if rows <= 6 else 1.35
@@ -170,6 +172,21 @@ def board_slides(content: dict) -> list[dict]:
         else:
             html = f'<div class="slide plain"><h1 style="font-size:{size + 18}px">{_t(hook)}</h1></div>'
         slides.append({"html": html, "notes": "Let the class think about the question before you begin.", "step": 0})
+    # The day's question in the week's story, which the class's sheets carry as their title (Phase 176).
+    story = week_story.of_content(content)
+    if story and not week_story.same_question(guide.get("hook"), story["question"]):      # an opening that asks it already shows it
+        line = week_story.step_line(story)
+        kick = f'<p class="qkick">{escape(line)}</p>' if line else ""
+        slides.append({"html": f'<div class="slide plain"><div>{kick}<h1 style="font-size:66px">{_t(story["question"])}</h1></div></div>',
+                       "notes": "Today's question. It is the title of the class's sheets; come back to it at the end, "
+                                "when students answer it in their own words.",
+                       "step": "question"})
+    # The week's figures the day's sheets print, in colour, by their letters (Phase 175).
+    if plates := week_figures.content_plates(content, size="screen", colour=True):
+        shown = ", ".join(f"Figure {f['letter']}: {f['caption']}" for f in week_figures.of_content(content))
+        slides.append({"html": f'<div class="slide"><h1 style="font-size:52px">Today’s figures</h1><div class="mid figs">{plates}</div></div>',
+                       "notes": f"The class has these on their sheets. {shown}. Point to a figure by its letter as you teach.",
+                       "step": "figures"})
     for i, step in enumerate(guide.get("steps") or [], start=1):
         middle = picture_html(step.get("picture"), art, denominators, large=True, step=i)
         if not middle and not step.get("write"):
@@ -195,6 +212,7 @@ _BOARD_CSS = f"""
 html,body{{width:{W}px}} body{{font-size:20px}}
 .slide{{width:{W}px;height:{H}px;position:relative;overflow:hidden;background:#fff;padding:46px 80px;display:flex;flex-direction:column;justify-content:center;gap:30px}}
 .slide.plain{{background:#F1F8F9;align-items:center;text-align:center}}
+.qkick{{font-weight:700;font-size:24px;letter-spacing:.12em;text-transform:uppercase;color:#2F7F8C;margin:0 0 16px}}
 .slide h1{{font-weight:800;line-height:1.1;letter-spacing:-.02em}} .full{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}}
 .cap{{position:absolute;right:56px;bottom:56px;max-width:640px;background:rgba(255,255,255,.95);border-radius:18px;padding:30px 34px}}
 .line{{font-weight:600;line-height:1.2}} .mid{{min-height:0;flex:0 1 auto;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:14px}}
@@ -203,16 +221,20 @@ html,body{{width:{W}px}} body{{font-size:20px}}
 .strip{{height:82px;border-width:4px}} .strip div{{border-right-width:3px}} .bar{{gap:26px}} .slabel{{font-size:32px;color:{INK};margin:6px 0 14px}} .beside{{margin-bottom:14px;grid-template-columns:110px 1fr}} .beside .slabel{{font-size:40px}}
 .many .strip{{height:54px}} .many .slabel{{font-size:27px;margin:3px 0 8px}} .many .beside{{margin-bottom:9px}} .many .beside .slabel{{font-size:32px;margin:0}} .many .strips+.strips{{margin-top:4px}}
 .painted{{display:block;max-width:100%;max-height:430px;margin:0 auto;border-radius:14px;object-fit:contain}}
+.painted-fig{{margin:0}} .painted-fig figcaption{{font-size:20px;color:#7A736C;text-align:center;margin-top:6px}}
 .question-visual{{font-size:25px}} .question-visual table{{margin:0 auto}} .visual-label{{font-size:24px;font-style:normal}}
 .mid.drawn{{flex:1 1 0;flex-direction:row;gap:40px;align-items:stretch}} .mid.drawn>*{{flex:1 1 0;min-width:0}} .mid.drawn .question-visual{{min-width:0;min-height:0;height:100%;display:flex;justify-content:center;align-items:center}}
 .mid.drawn .question-visual svg,.mid.drawn .mermaid-visual{{width:100%;height:100%;max-width:100%;min-height:0;flex:1 1 0}} .mid.drawn .mermaid-visual svg{{max-width:100%!important}}
 .library-diagram .diagram-colour{{display:inline}} .library-diagram .diagram-ink{{display:none}}
+.mid.figs{{flex:1 1 0;min-height:0;display:block}} .mid.figs .fig-plates{{height:100%}} .fig-plates.screen .fig-img img{{max-height:100%}}
 """
 
 
 def _board_page(body: str, art: dict, extra: str = "") -> str:
-    return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{BASE}{get_visual_css()}{_BOARD_CSS}{_tile_css(art)}{extra}</style></head>'
-            f"<body>{body}</body></html>")
+    """A board page, in the subject theme the caller wears (`subject_themes.wearing`, Phase 178)."""
+    return subject_themes.worn(
+        f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{BASE}{get_visual_css()}{_BOARD_CSS}{_tile_css(art)}{extra}</style></head>'
+        f"<body>{body}</body></html>")
 
 
 def board_document(content: dict) -> str:
@@ -260,7 +282,7 @@ h2{{font:800 13.5pt/1.2 'Lexend';margin:0 0 5px}} .sec{{padding:9px 0;border-bot
 .cols{{display:grid;grid-template-columns:1fr 1fr;gap:14px 20px}} .ans{{font:600 12pt/1.35 'Lexend';margin-bottom:5px}} .ans.long{{font-size:10pt}} .ans em{{font-style:normal;color:{TEAL}}} .note{{margin-top:4px;font-size:9.4pt}}
 ul{{padding-left:15px}} li{{margin:2px 0}} .rule{{border-bottom:1px solid #C9D6D8;height:.36in}}
 .foot{{font-size:7.8pt;color:#5d6b6e;padding-top:7px;break-inside:avoid}}
-.painted{{display:block;max-width:100%;max-height:1.9in;border-radius:8px;margin-left:auto}} .question-visual{{font-size:9pt}} .question-visual svg{{max-height:1.9in;width:auto}}
+.painted{{display:block;max-width:100%;max-height:1.9in;border-radius:8px;margin-left:auto}} .painted-fig{{margin:0}} .painted-fig figcaption{{font-size:7pt;color:#7A736C;text-align:right;margin-top:2px}} .question-visual{{font-size:9pt}} .question-visual svg{{max-height:1.9in;width:auto}}
 .end{{break-inside:avoid}}
 .cutpage{{break-before:page}} .cut{{border:1.4px dashed #7c8c8f;padding:.13in .12in;margin-bottom:.14in;break-inside:avoid}} .cut .strip{{height:.62in}} .cut .strip div{{display:flex;align-items:center;justify-content:center;font-size:12pt}}
 """
@@ -342,7 +364,11 @@ def render_guide(content: dict, work_order: dict | None = None) -> str:
     ready += guide.get("have_ready") or []
     goals = lesson.get("learning_objectives") or ([lesson["objective"]] if lesson.get("objective") else [])
     codes = guide.get("standards") or [{"code": c, "text": ""} for c in lesson.get("standards") or []]
-    facts = [("Objectives" if len(goals) != 1 else "Objective", "<br>".join(_t(g) for g in goals)),
+    story = week_story.of_content(content)      # the day's question in the week's story (Phase 176)
+    asked = (_t(story["question"]) + (f'<br><span class="kick">{escape(week_story.step_line(story))}</span>'
+                                      if week_story.step_line(story) else "")) if story else ""
+    facts = [("Today’s question", asked),
+             ("Objectives" if len(goals) != 1 else "Objective", "<br>".join(_t(g) for g in goals)),
              ("Standards" if len(codes) > 1 else "Standard", "<br>".join(escape(c["code"]) + (f": {_t(c['text'])}" if c.get("text") else "") for c in codes)),
              ("Have ready", "<br>".join(_t(r) for r in ready))]
     scene = ""
@@ -358,6 +384,10 @@ def render_guide(content: dict, work_order: dict | None = None) -> str:
     if guide.get("check_these"):
         parts.append('<div class="warn"><b>Check before you teach.</b> Lulia was not sure of this: '
                      + " ".join(_t(c if c.endswith(".") else c + ".") for c in guide["check_these"]) + "</div>")
+    if figures := week_figures.content_plates(content, colour=not ink_saver):     # Phase 175
+        onboard = f'<div class="onboard">Board picture {board["figures"]}</div>' if "figures" in board else ""
+        parts.append(f'<div class="sec"><h2>Today’s figures</h2><p class="note" style="margin:0 0 4px">The class has these '
+                     f'on their sheets, by the same letters.</p>{figures}{onboard}</div>')
     parts += steps
 
     mistake = guide.get("mistake")
@@ -401,7 +431,13 @@ def render_guide(content: dict, work_order: dict | None = None) -> str:
     doc = (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{escape(content.get("title") or "Teacher guide")}</title>'
            f"<style>{BASE}{get_visual_css()}{_GUIDE_CSS}{_PLAIN_CSS if ink_saver else _tile_css(art)}</style></head>"
            f'<body class="guide{" plainart" if ink_saver else ""}">{"".join(parts)}</body></html>')
-    return doc
+    if ink_saver:
+        return doc
+    # The guide wears its lesson's subject theme (Phase 178): the one being worn, else its work order's.
+    worn = subject_themes.active() or sheet_looks.subject_theme(sheet_looks.meta_from(work_order),
+                                                                 work_order.get("design_theme") or "retro_earth",
+                                                                 content.get("title"))
+    return subject_themes.recolour(doc, worn)
 
 
 def _sum(item: dict) -> bool:

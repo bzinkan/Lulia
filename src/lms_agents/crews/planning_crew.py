@@ -34,6 +34,7 @@ from src.lms_agents.config.feature_flags import generation_enabled, material_sou
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
 from src.lms_agents.tools import day_shape, pacing_week, practice_sites, sheet_counts, sheet_level, textbook_sheets, week_focus, week_materials
+from src.lms_agents.tools import week_story
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.student_slides import WRITER_NOTE as STUDENT_SLIDES_NOTE
 
@@ -584,7 +585,7 @@ CURRICULUM CALENDAR:{calendar_context}{reading_note}
 
 STANDARDS TO COVER:
 {standards_text}
-{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts, warm_up='warm_up' in [*(material_types or []), *own_kinds], lesson_before=(lesson_before or {}).get('topic', ''), guide='teacher_guide' in (material_types or []))}
+{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts, warm_up='warm_up' in [*(material_types or []), *own_kinds], lesson_before=(lesson_before or {}).get('topic', ''), guide='teacher_guide' in (material_types or []))}{week_story.prompt_section(subject)}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -768,11 +769,13 @@ Respond with ONLY the JSON object."""
     plan_data["daily_plans"] = day_shape.settle_days(
         plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson,
         counts=shape.get("counts"))
+    # A science week's story: each day's step and question, held by code (Phase 176).
+    plan_data["daily_plans"] = week_story.settle(plan_data["daily_plans"], subject)
     for week in plan_data.get("weeks") or []:
         if isinstance(week, dict) and week.get("daily_plans"):
-            week["daily_plans"] = day_shape.settle_days(
+            week["daily_plans"] = week_story.settle(day_shape.settle_days(
                 week["daily_plans"], period_len, shape["include"], by_lesson=materials_by_lesson,
-                counts=shape.get("counts"))
+                counts=shape.get("counts")), subject)
 
     if expected_dates is not None:
         try:
@@ -1117,6 +1120,7 @@ def _build_plan_work_orders(
     print_look = (plan_data.get("day_shape") or {}).get("print_look")
     counts = (plan_data.get("day_shape") or {}).get("counts")
     level = (plan_data.get("day_shape") or {}).get("level")      # how hard the class's work is (Phase 132)
+    from src.lms_agents.tools import week_figures
     from src.lms_agents.tools.teacher_guide import lesson_of
     illustrated_days = set(plan_data.get("illustrated_worksheet_days") or [])
     sources_enabled = plan_humanities.permitted(teacher_id, plan_grade, plan_subject)
@@ -1124,6 +1128,7 @@ def _build_plan_work_orders(
     for dp in plan_humanities.apply_days(plan_data.get("daily_plans", []), source_days):
         day = dp.get("day", "")
         paced = bool(dp.get("pacing_lesson"))
+        day_figures = week_figures.for_day(plan_data, day)       # the week's lettered figures this day uses (Phase 175)
         for i, wo in enumerate(dp.get("work_orders", [])):
             template = wo.get("output_template_id", "worksheet")
             variant = wo.get("variant")
@@ -1203,8 +1208,14 @@ def _build_plan_work_orders(
             shown = (dp.get("asked_pictures") or {}).get(week_materials.kind_of(wo)) if isinstance(dp.get("asked_pictures"), dict) else None
             if isinstance(shown, dict):
                 work_order["picture_notes"] = shown
+            if day_figures and week_figures.takes(effective_template):
+                work_order[week_figures.FIELD] = day_figures
+            # The day's step and question of the week's story: its question is the material's title (Phase 176).
+            if (story := week_story.for_day(dp)) and week_story.takes(effective_template) and template != "warm_up":
+                work_order[week_story.FIELD] = story
+            # A sheet that uses the week's figures is written for them, never swapped for a shelf sheet.
             fresh = illustrate or paced or teacher_note or template in ("warm_up", "teacher_guide", *textbook_sheets.JOBS) \
-                or bool(wo_config.get("teacher_changed")) or isinstance(shown, dict)
+                or bool(wo_config.get("teacher_changed")) or isinstance(shown, dict) or bool(work_order.get(week_figures.FIELD))
             source_fields = plan_humanities.for_order(dp, wo, source_days, plan_grade, plan_subject, enabled=sources_enabled)
             if source_fields:
                 source_template = "quiz_test" if template == "quiz_test" else "worksheet"

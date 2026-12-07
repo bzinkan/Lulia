@@ -60,6 +60,14 @@ test('slides say the steps slides have while they are made', () => {
   assert.equal(stagesFor({ delivery: 'student_slides' }).at(-1).label, 'Laying out the slides');
   assert.equal(stagesFor({ output_template_id: 'worksheet' }), SHEET_STAGES);
 });
+
+test('painting science pictures is a step only while it happens', () => {
+  const ids = (a) => stagesFor(a).map((s) => s.id);
+  assert.deepEqual(ids({ output_template_id: 'worksheet', stage: 'drawing' }), ['brief', 'writing', 'checking', 'drawing', 'rendering']);
+  assert.deepEqual(ids({ output_template_id: 'slide_deck', stage: 'drawing' }), ['writing', 'checking', 'drawing', 'rendering']);
+  assert.equal(stagesFor({ stage: 'drawing' }).find((s) => s.id === 'drawing').label, 'Drawing the pictures');
+  assert.deepEqual(ids({ output_template_id: 'worksheet', stage: 'checking' }), SHEET_STAGES.map((s) => s.id));
+});
 test('a reprinted sheet opened from the Library keeps the class that opened it', () => {
   const id = '22222222-2222-4222-8222-222222222222';
   const view = backLink(`?from=library&class=${id}`);

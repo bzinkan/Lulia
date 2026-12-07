@@ -17,8 +17,8 @@ import re
 
 from src.lms_agents.tools.template_renderer import THEMES
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
-from src.lms_agents.tools.visual_renderer import choices_are_drawn, for_answer_key, get_visual_css, render_visual
-from src.lms_agents.tools import sheet_looks as looks, slide_practice as practice
+from src.lms_agents.tools.visual_renderer import LABEL_TASK_TYPES, choices_are_drawn, for_answer_key, get_visual_css, render_visual
+from src.lms_agents.tools import sheet_looks as looks, slide_practice as practice, subject_themes
 
 
 def _fit_svg(svg_html: str) -> str:
@@ -53,7 +53,7 @@ _BIG_VISUALS = {
     "fraction_bar", "fraction_circle", "array", "bar_model", "area_model", "number_line",
     "coordinate_grid", "function_table", "polygon", "angle", "data_table", "labeled_diagram",
     "letter_box", "word_box", "cycle_diagram", "flow_chart", "timeline", "concept_map",
-    "clock", "shapes", "pictures",
+    "clock", "shapes", "pictures", "science_drawing",
 }
 _CHOICE_VISUALS = {"picture_choice", "picture_options"}
 _WRITING_VISUALS = {"handwriting_lines"}
@@ -325,9 +325,8 @@ def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
     deck reveals answers; a teach slide shows its labels."""
     if not isinstance(visual, dict) or not visual.get("type"):
         return ""
-    if task and not reveal and str(visual.get("type") or "").strip().lower() in ("labeled_diagram", "diagram") \
-            and visual.get("labels"):
-        visual = {**visual, "hide_labels": True}
+    if str(visual.get("type") or "").strip().lower() in LABEL_TASK_TYPES and visual.get("labels"):
+        visual = {**visual, "hide_labels": bool(task and not reveal)}   # a teach slide names the parts
     if reveal and visual.get("blanks") and str(visual.get("type") or "").lower() in MERMAID_TYPES:
         visual = {**visual, "reveal": True}   # the teacher deck shows a diagram's blanks
     elif reveal:
@@ -336,12 +335,25 @@ def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
     return f'<div class="vcol">{_fit_svg(svg)}</div>' if svg else ""
 
 
-def _art_col(art: str, caption: str = "") -> str:
-    if not art:
-        return ""
-    credit = f'<figcaption style="font-size:22px;text-align:center">{_esc(caption)}</figcaption>' if caption else ""
-    return (f'<figure class="vcol" style="flex-direction:column;margin:0"><img alt="Instructional illustration" '
-            f'src="data:image/jpeg;base64,{art}" style="width:100%;max-height:88%;object-fit:contain">{credit}</figure>')
+def _art_col(art: str, caption: str = "Illustration") -> str:
+    # A painted picture is never passed off as a photograph: it says Illustration, or Lulia's own label on a reading or
+    # social studies picture, under it (Phase 174). A real photo from the specimen library says whose it is (Phase 177).
+    painted = caption == "Illustration" or caption.startswith("Lulia generated")
+    alt = "Instructional illustration" if painted else "Photograph"
+    return (f'<div class="vcol" style="flex-direction:column;gap:8px"><img alt="{alt}" '
+            f'src="data:image/jpeg;base64,{art}" style="display:block;max-width:100%;max-height:calc(100% - 40px);'
+            'width:auto;height:auto;min-height:0;object-fit:contain;border-radius:10px">'
+            f'<div style="font-size:18px;color:#7A736C;flex:none">{_esc(caption)}</div></div>') if art else ""
+
+
+def _figure_col(content: dict, text) -> str:
+    """The week's figures a practice question names, with their letters, as the sheet prints them (Phase 175)."""
+    from src.lms_agents.tools import week_figures
+    art = week_figures.question_art(content, text)
+    shown = " and ".join(f"Figure {f['letter']}" for f in week_figures.named(content, text))
+    return (f'<div class="vcol"><img alt="{_esc(shown)}" src="data:image/jpeg;base64,{art}" style="display:block;'
+            'max-width:100%;max-height:100%;width:auto;height:auto;min-height:0;object-fit:contain;border-radius:10px">'
+            '</div>') if art else ""
 
 
 _VIEWBOX_RE = re.compile(r'viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"')
@@ -464,7 +476,8 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         slides.append(slide)
 
     # Title
-    from src.lms_agents.tools.slide_artwork import artwork_caption, encoded_art, question_art, teaching_art
+    from src.lms_agents.tools.slide_artwork import (
+        artwork_caption, encoded_art, painted_caption, question_art, teaching_art, teaching_caption, teaching_notes)
     art = encoded_art(content)
     cover = (f'<img alt="" src="data:image/jpeg;base64,{art}" '
              'style="position:absolute;right:5%;top:14%;width:39%;border-radius:4%;">') if art else ""
@@ -510,14 +523,14 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]
     for i, t in enumerate(teach, 1):
         bullets = "".join(f"<li>{_esc(b)}</li>" for b in (t.get("bullets") or []) if b)
-        vcol = _visual_col(t.get("visual")) or _art_col(teaching_art(content, t), artwork_caption(work_order, t.get("image_description") or ""))
+        vcol = _visual_col(t.get("visual")) or _art_col(teaching_art(content, t), teaching_caption(content, t, work_order))
         text_col = (f'<div class="teach-title">{_esc(t.get("title") or "")}</div><ul class="bullets">{bullets}</ul>')
         label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"      # slides that are not a lesson (Phase 130)
         body = (f'<div class="wrap">{_chip(label, chip_meta)}'
                 + (_body(text_col, vcol) if vcol
                    else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
                 + "</div>")
-        add("teach", body, title=t.get("title") or f"Teach {i}", notes=t.get("notes") or "", n=i)
+        add("teach", body, title=t.get("title") or f"Teach {i}", notes=teaching_notes(content, t), n=i)
 
     # Worked example
     we = deck.get("worked_example") if isinstance(deck.get("worked_example"), dict) else {}
@@ -542,7 +555,10 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     for q in questions:
         n = q.get("question_number")
         prompt = _esc(q.get("question_text") or "")
-        vcol = _visual_col(q.get("visual"), reveal=teacher, task=True) or _art_col(question_art(content, n), artwork_caption(work_order, (content.get("instructional_image") or {}).get("description", "")))
+        vcol = (_visual_col(q.get("visual"), reveal=teacher, task=True)
+                or _art_col(question_art(content, n),
+                            painted_caption(work_order, (content.get("instructional_image") or {}).get("description", "")))
+                or _figure_col(content, q.get("question_text")))
         if teacher:
             box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(q.get("answer") or "")}</div>')
         else:
@@ -626,14 +642,22 @@ def current_student_deck_preview(row: dict, stored_html: str, *, teacher: bool =
 
 def deck_documents(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
     """[{kind, title, notes, html}] with a standalone document per slide."""
-    grade = work_order.get("grade_level") or ((content.get("deck") or {}).get("meta") or {}).get("grade")
+    meta = (content.get("deck") or {}).get("meta") or {} if isinstance(content.get("deck"), dict) else {}
+    grade = work_order.get("grade_level") or meta.get("grade")
     band, worn = band_for(grade), look_band_for(grade)
+    # The deck's subject theme (Phase 178): the one set around this build, else the deck's own.
+    dressed = subject_themes.active() or looks.subject_theme(
+        {"grade": grade, "subject": work_order.get("subject") or meta.get("subject"),
+         "topic": work_order.get("topic") or meta.get("topic"), "codes": work_order.get("standards_ids") or meta.get("codes") or ()},
+        theme, content.get("title"))
     theme = looks.slide_theme(worn, theme)      # the look the deck wears is the theme its diagrams are drawn in
     from src.lms_agents.tools import template_renderer as _tr
     _tr._current_theme = theme
     from src.lms_agents.tools.mermaid_renderer import warm
     warm(content, theme)
     out = []
-    for s in deck_slides(content, work_order, theme, teacher=teacher):
-        out.append({"kind": s["kind"], "title": s["title"], "notes": s["notes"], "html": slide_document(s, theme, band, worn)})
+    with subject_themes.wearing(dressed):
+        for s in deck_slides(content, work_order, theme, teacher=teacher):
+            html = looks.wear(slide_document(s, theme, band, worn), looks.LOOK_FOR_BAND.get(worn), dressed)
+            out.append({"kind": s["kind"], "title": s["title"], "notes": s["notes"], "html": html})
     return out

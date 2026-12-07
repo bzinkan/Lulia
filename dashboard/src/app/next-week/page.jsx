@@ -39,6 +39,7 @@ import { dayList, weekSlots } from '@/lib/weekRecap.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import { fromNextWeek } from '@/lib/materialView.mjs';
 import { LEVELS, dayTarget } from '@/lib/makeChoices.mjs';
+import { dayStory, storyHeading } from '@/lib/weekStory.mjs';
 import { firstPlanningDay, iso, mondayOf, planningWeek, schoolDay, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import { guideForDay } from '@/lib/boardPictures.mjs';
@@ -1503,6 +1504,16 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, sourcePilot, wee
                   <h3 className="font-serif text-[17px] mt-1" style={{ color: 'var(--text-dark)' }}>
                     {day.title || 'Lesson day'}
                   </h3>
+                  {dayStory(day) && (
+                    <p className="text-[12px] mt-1" style={{ color: 'var(--text-dark)' }}>
+                      {dayStory(day).step && (
+                        <span className="text-[10px] font-bold uppercase tracking-wider mr-1" style={{ color: 'var(--sage, #6BA08A)' }}>
+                          {dayStory(day).step}
+                        </span>
+                      )}
+                      {dayStory(day).question}
+                    </p>
+                  )}
                   {day.pacing_lesson && day.pacing_lesson.title !== day.title && (
                     <p className="text-[12px] mt-1 font-bold" style={{ color: 'var(--text-mid)' }}>{day.pacing_lesson.title}</p>
                   )}
@@ -1589,6 +1600,15 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, sourcePilot, wee
                 </h3>
                 {shownDay.topic && shownDay.topic !== shownDay.title && (
                   <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{shownDay.topic}</p>
+                )}
+                {dayStory(shownDay) && (
+                  <div className="mt-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--sage, #6BA08A)' }}>
+                      {storyHeading(dayStory(shownDay))}
+                    </p>
+                    <p className="text-[15px] font-semibold" style={{ color: 'var(--text-dark)' }}>{dayStory(shownDay).question}</p>
+                    <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>The title of this day’s sheets.</p>
+                  </div>
                 )}
               </div>
               <button type="button" aria-label="Close" onClick={() => setOpenDay(null)} className="p-1 rounded-lg" style={{ color: 'var(--text-mid)' }}>
