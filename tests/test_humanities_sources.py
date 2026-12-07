@@ -38,7 +38,10 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(self.sources.validate_evidence(content), [])
         question["question_text"] = "Explain ‘a fabricated quotation’."
         self.assertTrue(self.sources.validate_evidence(content))
+        # A straight apostrophe is the same quotation as the document's curly one; other words are not.
         question["question_text"] = "Explain “The room's light”."
+        self.assertEqual(self.sources.validate_evidence(content), [])
+        question["question_text"] = "Explain “The room's lamp”."
         self.assertTrue(self.sources.validate_evidence(content))
 
     def test_legacy_passage_remains_readable(self):

@@ -212,6 +212,40 @@ def _plain(text):
     return " ".join(text.split())
 
 
+# A quotation is the reading's words however a writer or a teacher types them: a straight or a curly
+# apostrophe, a capital letter at the start, a hyphen or a dash, and the full stop that ends the sentence
+# around it. An ellipsis or a bracketed word marks words left out or put in, so the parts on either side
+# must each be in the reading, in order.
+_SAME_MARKS = str.maketrans({"‘": "'", "’": "'", "‛": "'", "′": "'", "`": "'", "“": '"', "”": '"', "„": '"',
+                             "″": '"', "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "―": "-", " ": " "})
+_LEFT_OUT = re.compile(r"\s*(?:\.\s*\.\s*\.|…|\[[^\]]*\])\s*")
+_EDGE_MARKS = " .,;:!?'\"()-"
+
+
+def _comparable(text):
+    return _plain(str(text or "").translate(_SAME_MARKS)).casefold()
+
+
+def same_words(a, b):
+    """Two titles or phrases that differ only in marks, spacing and capitals."""
+    return bool(a and b) and _comparable(a).strip(_EDGE_MARKS) == _comparable(b).strip(_EDGE_MARKS)
+
+
+def quote_in(quote, text):
+    """Whether a quotation is the reading's own words, allowing for how quotations are typed."""
+    reading = _comparable(text)
+    at = 0
+    for part in _LEFT_OUT.split(_comparable(quote)):
+        part = part.strip(_EDGE_MARKS)
+        if not part:
+            continue
+        found = reading.find(part, at)
+        if found < 0:
+            return False
+        at = found + len(part)
+    return True
+
+
 def validate_evidence(content):
     activity = content.get("humanities_activity")
     if not activity:
@@ -246,7 +280,7 @@ def validate_evidence(content):
                 issues.append(f"Question {index} cites an unavailable document or location.")
                 continue
             bounded_text = _plain(" ".join(source["units"][start-1:end]))
-            if ref.get("quote") and _plain(str(ref["quote"])) not in bounded_text:
+            if ref.get("quote") and not quote_in(ref["quote"], bounded_text):
                 issues.append(f"Question {index} attaches a quotation outside the referenced document.")
             spans.append((key, bounded_text))
             used.add(key)
@@ -274,7 +308,8 @@ def validate_evidence(content):
                     issues.append(f"Question {index} names a document outside its citations.")
             for match in _QUOTE.finditer(field):
                 quote = _plain(next(part for part in match.groups() if part is not None))
-                if not any(key in attributed_ids(match.start()) and quote in span for key, span in spans) and not any(quote == s["title"] for s in sources):
+                if not any(key in attributed_ids(match.start()) and quote_in(quote, span) for key, span in spans) \
+                        and not any(same_words(quote, s["title"]) for s in sources):
                     issues.append(f"Question {index} uses a quotation outside its cited text.")
             for m in _LOCATION.finditer(field):
                 unit = "line" if m[0].lower().startswith("line") else "paragraph"

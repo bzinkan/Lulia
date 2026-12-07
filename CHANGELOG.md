@@ -4,6 +4,7 @@
 
 - ELA and social studies use photorealistic generated pictures in teaching slides, student slides, illustrated worksheets and teacher guides. Generated historical reconstructions and literary scenes carry captions.
 - Reading sources retain their attribution and numbered paragraphs or lines on paper, in Office files, and in the files sent to Google. Longer readings continue across slides and Forms sections.
+- A quotation in a question matches its reading however it is typed: a straight or curly apostrophe, a capital letter, a dash, an ellipsis or a bracketed word. A reading slip on an ordinary sheet is sent back by the checker but never stops the sheet being saved, so a generated sheet, a teacher's edit and a file quiz whose reading was a picture are all kept. A change by message is refused only for a slip it adds itself. Pilot source activities still refuse a sheet whose evidence does not check.
 - The grades 6–12 humanities pilot adds teacher-private paired readings, historical corroboration, document inquiries, essay planning and teacher-scored rubrics in Create and Next Week. Four starter pairs and a seven-document AP U.S. History practice set await editorial review. [Pilot instructions](docs/HUMANITIES_PILOT.md)
 
 - Reteach has been retired from Grades, Lulia suggestions, Classroom recommendations, and automatic weekly materials. Old Reteach links open Grades. Billing is available from the account menu.

@@ -728,7 +728,7 @@ def _detect_bad_paragraph_refs(content_output: dict) -> list[str]:
     """Check student-facing references and quotations against the particular reading on the sheet."""
     if not isinstance(content_output, dict) or content_output.get("sources"):
         return []  # Ordered source activities have their own document-specific checks.
-    from src.lms_agents.tools.humanities_sources import _QUOTE, read_sources
+    from src.lms_agents.tools.humanities_sources import _QUOTE, quote_in, read_sources, same_words
     shared = next(iter(read_sources(content_output)), {})
     found = []
     for q in content_output.get("questions") or []:
@@ -766,7 +766,7 @@ def _detect_bad_paragraph_refs(content_output: dict) -> list[str]:
             if _QUOTE_OPTIONS.search(before + quote[0] + after):
                 continue
             words = " ".join(next(part for part in quote.groups() if part is not None).split())
-            if words and words != doc.get("title") and words not in evidence:
+            if words and not same_words(words, doc.get("title")) and not quote_in(words, evidence):
                 found.append(f"{name} uses a quotation outside its cited reading: {words!r}.")
     return found
 
@@ -3527,8 +3527,8 @@ def _store_assignment(
             raise ValueError("The selected map and keyed answers need an independent review.")
     if issues := humanities_work.requested_map_errors(work_order, content_output, rubric_output):
         raise ValueError(" ".join(issues))
-    if _detect_bad_paragraph_refs(content_output):
-        raise ValueError("A question refers to a paragraph missing from the reading.")
+    # A reading reference on an ordinary sheet is the checker's to send back, never a reason to lose the sheet:
+    # generation keeps its best attempt with the note, and a teacher's own edit or file quiz is theirs to save.
     if (work_order.get("browser_material") or {}).get("video"):
         # The normal crew can retain its best attempt after exhausting QA retries.
         # A video worksheet still needs a complete key before it becomes gradable.

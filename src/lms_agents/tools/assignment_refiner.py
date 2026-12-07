@@ -743,8 +743,11 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     if old.get("sources"):
         errors.extend(humanities_work.evidence_errors(content))
     elif content.get("passage") or old.get("passage"):
+        # Only what the change adds: an untouched question is copied through as stored, so a slip it already
+        # had cannot be fixed here and must not refuse the teacher's change.
         from src.lms_agents.crews.assignment_crew import _detect_bad_paragraph_refs
-        errors.extend(_detect_bad_paragraph_refs(content))
+        had = set(_detect_bad_paragraph_refs(old))
+        errors.extend(e for e in _detect_bad_paragraph_refs(content) if e not in had)
     rubric = content.get("analytic_rubric")
     if rubric and old_questions:
         old_target = (old_by_num.get(rubric.get("question_number")) or {})
