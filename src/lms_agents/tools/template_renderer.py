@@ -949,7 +949,8 @@ _CODE_PREFIX_RE = re.compile(r"^CCSS\.(Math\.Content\.|ELA-Literacy\.|Math\.|ELA
 DAY_LABELS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday Review")
 PACKET_DAYS = 5
 GLOSSARY_TEMPLATES = ("homework_packet", "study_guide")
-SHEET_FAMILY = ("worksheet", "warm_up", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide")
+SHEET_FAMILY = ("worksheet", "warm_up", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide",
+                "reading_comprehension", "graphic_organizer", "writing_prompts")
 
 
 def short_code(code) -> str:
@@ -1097,27 +1098,78 @@ def shape_brief(template_id: str, question_count: int, *, subject=None, grade=No
 def passage_paragraphs(passage) -> tuple[str, str, list[str]]:
     """(title, source, paragraphs) from a passage object or a plain string."""
     if isinstance(passage, dict):
-        text = str(passage.get("text") or "")
-        title, source = str(passage.get("title") or ""), str(passage.get("source") or "")
+        title, source = str(passage.get("title") or ""), str(passage.get("source") or passage.get("attribution") or "")
     else:
-        text, title, source = str(passage or ""), "", ""
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
-    return title, source, paragraphs
+        title, source = "", ""
+    from src.lms_agents.tools.humanities_sources import read_sources
+    sources = read_sources({"passage": passage})
+    return title, source, sources[0]["units"] if sources else []
 
 
 def _passage_html(content: dict) -> str:
     """The reading, as a numbered-paragraph box above the questions."""
     from html import escape as esc
+    from src.lms_agents.tools.humanities_export import source_credit, source_heading
+    from src.lms_agents.tools.humanities_sources import read_sources
+    if content.get("sources"):
+        blocks = []
+        for source in read_sources(content):
+            breaks = source.get("breaks_before", [])
+            lines = "".join(f'<p class="{"stanza-break" if n in breaks else "source-unit"}">'
+                            f'<span class="pnum">{n}</span>{esc(value)}</p>'
+                            for n, value in enumerate(source["units"], 1))
+            credit = source_credit(source)
+            blocks.append(f'<section class="passage reading evidence-text" data-source-layout="2"><h2>{esc(source_heading(source))}</h2>'
+                          f'<p class="passage-source">{esc(credit)}</p><div class="annotation-copy {source["unit"]}">{lines}</div>'
+                          '<div class="annotation-margin">Annotations</div></section>')
+        return "".join(blocks)
     passage = content.get("passage") if isinstance(content, dict) else None
     if not passage:
         return ""
     title, source, paragraphs = passage_paragraphs(passage)
     if not paragraphs:
         return ""
-    body = "".join(f'<p><span class="pnum">{i}</span>{esc(p)}</p>' for i, p in enumerate(paragraphs, 1))
+    doc = read_sources(content)[0]
+    def unit_html(number, value):
+        stanza = ' class="stanza-break"' if number in doc["breaks_before"] else ""
+        return f'<p{stanza}><span class="pnum">{number}</span>{esc(value)}</p>'
+    body = "".join(unit_html(i, value) for i, value in enumerate(paragraphs, 1))
     head = f'<div class="passage-title">{esc(title)}</div>' if title else ""
     tail = f'<div class="passage-source">{esc(source)}</div>' if source else ""
-    return f'<div class="passage reading">{head}{body}{tail}</div>'
+    return f'<div class="passage reading" data-unit="{doc["unit"]}" data-source-layout="2">{head}{body}{tail}</div>'
+
+
+def _writing_support(content: dict, template: str) -> str:
+    from html import escape
+    from src.lms_agents.tools.humanities_export import planner_prompts, rubric_criteria, rubric_lines, rubric_title
+
+    prompts = planner_prompts(content, template)
+    planner = ""
+    if prompts:
+        rows = "".join(f'<div class="planning-line"><strong>{escape(prompt)}</strong></div>' for prompt in prompts)
+        planner = f'<section class="writing-planner"><h2>Essay planner</h2>{rows}</section>'
+    criteria = rubric_criteria(content)
+    if not criteria:
+        return planner
+    rows = "".join(f'<section class="rubric-criterion"><h3>{escape(item["label"])}</h3>'
+                   + "".join(f'<p>{escape(level)}</p>' for level in rubric_lines(item)) + '</section>'
+                   for item in criteria)
+    return planner + f'<section class="writing-rubric"><h2>{escape(rubric_title(content))}</h2>{rows}</section>'
+
+
+_HUMANITIES_STYLE = """<style>\n.passage[data-unit="line"] p { white-space: pre-wrap; } .passage .stanza-break { margin-top: 1.1em; }
+.evidence-text { position: relative; break-inside: auto !important; }
+.evidence-text h2, .writing-planner h2, .writing-rubric h2 { font-size: 1.25em; break-after: avoid; }
+.annotation-copy { padding-right: 25%; }
+.annotation-copy p { break-inside: auto; white-space: pre-wrap; }
+.annotation-copy.line p { margin: 0; }
+.annotation-copy.line p.stanza-break { margin-top: 1em; }
+.annotation-margin { position: absolute; top: 4em; bottom: 0; right: 0; width: 22%;
+ border-left: 1px solid #777; padding-left: .5em; color: #444; font-size: .8em; }
+.planning-line { min-height: .65in; border-bottom: 1px solid #777; padding-top: .12in; break-inside: avoid; }
+.rubric-criterion { break-inside: avoid; border-top: 1px solid #777; }
+.rubric-criterion h3, .rubric-criterion p { margin: .25em 0; }
+</style>"""
 
 
 def _cer_frame_html(cer: dict, answer_key: bool = False) -> str:
@@ -1358,7 +1410,13 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
 
         visual_html = render_visual(_visual_for(q, answer_key))
         if art and str(num) == str(image_request["question_number"]):
-            visual_html += f'<img class="worksheet-artwork" alt="" src="data:image/jpeg;base64,{art}">'
+            from html import escape
+            from src.lms_agents.tools.slide_artwork import artwork_caption
+            description = image_request["description"]
+            caption = artwork_caption(config.get("work_order_meta") or looks.meta(), description)
+            visual_html += f'<img class="worksheet-artwork" alt="{escape(description)}" src="data:image/jpeg;base64,{art}">'
+            if caption:
+                visual_html += f'<small class="artwork-caption">{escape(caption)}</small>'
 
         answer_html = ""
         if answer_key:
@@ -1367,7 +1425,9 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
                 ans = fractions.fraction_text(ans)
             answer_html = f'<div style="margin-top:4px;margin-left:20px;"><span class="answer-key-answer">{ans}</span></div>'
         else:
-            if written:
+            if num is not None and (content.get("analytic_rubric") or {}).get("question_number") == num:
+                answer_html = '<div class="answer-lines-multi">' + '<div class="line"></div>' * 8 + '</div>'
+            elif written:
                 answer_html = '<div class="math-work-space"></div>'
             elif not answers_on_picture(q) and (not grid or not re.match(r"\s*(?:graph|plot|draw)\b", text, re.I)
                     or re.search(r"\b(?:write|find|state|choose|identify)\b", text, re.I)):
@@ -1517,7 +1577,7 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     # The K-2 look prints large: one ticket to a page there.
     twice = (not answer_key and looks.current() != "cut_paper"
              and not (_accommodation_font_min(content) or content.get("_extra_answer_space"))
-             and ticket_fits_twice(questions, has_passage=bool(content.get("passage"))))
+             and ticket_fits_twice(questions, has_passage=bool(content.get("sources") or content.get("passage"))))
 
     def ticket(is_key: bool) -> str:
         qs = "".join(_q_block(q, is_key) for q in questions)
@@ -1627,10 +1687,17 @@ def render_graphic_organizer(content: dict, config: dict, answer_key: bool = Fal
     layout = content.get("layout_type", config.get("layout_type", "tchart"))
     questions = content.get("questions", [])
 
+    from html import escape
+    from src.lms_agents.tools.humanities_export import source_heading
+    from src.lms_agents.tools.humanities_sources import read_sources
+
+    headings = [source_heading(source) for source in read_sources(content)]
+    first = headings[0] if headings else "Category A"
+    second = headings[1] if len(headings) > 1 else "Interpretation" if headings else "Category B"
     body = ""
     if layout == "venn":
-        left = content.get("venn_left", "Category A")
-        right = content.get("venn_right", "Category B")
+        left = escape(str(content.get("venn_left") or first))
+        right = escape(str(content.get("venn_right") or second))
         body = f"""
         <div class="go-venn">
           <div class="go-circle" style="background:rgba(249,115,22,0.05);">{left}</div>
@@ -1644,8 +1711,8 @@ def render_graphic_organizer(content: dict, config: dict, answer_key: bool = Fal
           <div><div class="go-tchart-header">L — What I Learned</div><div class="go-tchart-cell"></div></div>
         </div>"""
     else:  # tchart
-        left = content.get("tchart_left", "Category A")
-        right = content.get("tchart_right", "Category B")
+        left = escape(str(content.get("tchart_left") or first))
+        right = escape(str(content.get("tchart_right") or second))
         body = f"""
         <div class="go-tchart">
           <div class="go-tchart-header">{left}</div>
@@ -1654,14 +1721,12 @@ def render_graphic_organizer(content: dict, config: dict, answer_key: bool = Fal
           <div class="go-tchart-cell"></div>
         </div>"""
 
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">
-  <div class="header"><div class="header-left"><h1>{title}</h1></div>
-    <div class="header-right"><div class="field-line"><span class="field-label">Name:</span><span class="field-blank"></span></div></div>
-  </div>
-  {body}
-  <div class="footer">Generated by Lulia AI</div>
-</div></body></html>"""
+    heading = _sheet_band(escape(str(title)), "Graphic organizer", "", answer_key=answer_key)
+    directions = escape(str(content.get("instructions") or ""))
+    practice = "".join(_q_block(q, answer_key, lines=3) for q in questions if isinstance(q, dict))
+    page = (f'<div class="page sheet">{heading}{_NAMEBAR}<p class="instructions">{directions}</p>'
+            f'{_passage_html(content)}{body}{practice}<div class="footer">Made with Lulia Lesson Lab</div></div>')
+    return _sheet_doc(escape(str(title)), page, answer_key=answer_key)
 
 
 def render_morning_work(content: dict, config: dict, answer_key: bool = False) -> str:
@@ -1776,35 +1841,12 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
 def render_reading_comprehension(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render reading comprehension — passage with line numbers + questions."""
     title = content.get("title", "Reading Comprehension")
+    if content.get("sources"):
+        return render_worksheet(content, {"name": "Close reading"}, answer_key)
     raw_passage = content.get("passage", content.get("instructions", ""))
-    passage_title = ""
-    if isinstance(raw_passage, dict):   # Phase 4 passage object
-        passage_title = str(raw_passage.get("title") or "")
-        passage = str(raw_passage.get("text") or "")
-    else:
-        passage = str(raw_passage or "")
     questions = content.get("questions", [])
     vocabulary = content.get("vocabulary", [])
-
-    # Add line numbers to passage
-    lines = passage.split("\n") if passage else []
-    if len(lines) <= 1 and passage:
-        # Split long text into ~80 char lines
-        words = passage.split()
-        lines = []
-        current = ""
-        for w in words:
-            if len(current) + len(w) > 80:
-                lines.append(current.strip())
-                current = w + " "
-            else:
-                current += w + " "
-        if current.strip():
-            lines.append(current.strip())
-
-    passage_html = f'<div class="passage-title">{passage_title}</div>' if passage_title else ""
-    for i, line in enumerate(lines, 1):
-        passage_html += f'<div><span class="line-number">{i}</span>{line}</div>'
+    passage_html = _passage_html({"passage": raw_passage}).replace('class="pnum"', 'class="line-number"')
 
     vocab_html = ""
     if vocabulary:
@@ -2464,12 +2506,14 @@ def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> 
     work_order = {
         "grade_level": meta.get("grade") or "",
         "subject": meta.get("subject") or "",
+        **{k: meta[k] for k in ("art_subject", "topic", "humanities_activity") if meta.get(k)},
         "standards_ids": meta.get("codes") or _codes_in(content.get("questions") or []),
     }
     theme = _current_theme
     band = band_for(work_order["grade_level"])
     slides = deck_slides(content, work_order, theme, teacher=answer_key)
-    title = content.get("title") or deck.get("title") or "Slides"
+    from html import escape
+    title = escape(str(content.get("title") or deck.get("title") or "Slides"))
     css = slide_css(theme, band, standalone=False, look_band=look_band_for(work_order["grade_level"]))
     n = len(slides)
 
@@ -2495,16 +2539,16 @@ def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> 
       }
         """
         return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title}</title><style>{css}{doc_css}</style></head>'
-                f'<body><div class="deck">{pages}</div></body></html>')
+                f'<body><div class="deck" data-reading-version="2">{pages}</div></body></html>')
 
     pages = ""
     for i, s in enumerate(slides, 1):
         notes = s.get("notes") or ""
-        notes_html = "".join(f"<p>{line}</p>" for line in str(notes).split("\n") if line.strip()) or '<p class="muted">No notes for this slide.</p>'
+        notes_html = "".join(f"<p>{escape(line)}</p>" for line in str(notes).split("\n") if line.strip()) or '<p class="muted">No notes for this slide.</p>'
         pages += (
             f'<section class="notes-page" data-kind="{s["kind"]}">'
             f'<div class="slide-frame"><div class="slide"><div class="accent"></div>{s["body"]}</div></div>'
-            f'<div class="notes"><div class="notes-head"><span class="num">{i} / {n}</span><span class="kind">{s.get("title") or s["kind"]}</span></div>{notes_html}</div>'
+            f'<div class="notes"><div class="notes-head"><span class="num">{i} / {n}</span><span class="kind">{escape(str(s.get("title") or s["kind"]))}</span></div>{notes_html}</div>'
             f'<div class="notes-footer">Made with Lulia Lesson Lab · {title} · teacher notes</div>'
             "</section>"
         )
@@ -2531,11 +2575,12 @@ def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> 
       }
     """
     return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title} — Teacher Notes</title><style>{css}{doc_css}</style></head>'
-            f'<body><div class="notes-deck">{pages}</div></body></html>')
+            f'<body><div class="notes-deck" data-reading-version="2">{pages}</div></body></html>')
 
 
 RENDERERS = {
     "worksheet": render_worksheet,
+    "writing_prompts": render_worksheet,
     "task_cards": render_task_cards,
     "exit_ticket": render_exit_ticket,
     "warm_up": render_exit_ticket,          # the same half page; its name and length come from its config
@@ -2604,20 +2649,29 @@ def render_template(
         log.warning(f"Unknown template: {template_id}, falling back to worksheet")
         renderer = render_worksheet
 
-    config = get_template_config(template_id)
+    config = {**get_template_config(template_id), "work_order_meta": meta or {}}
     # Draw every Mermaid diagram of the sheet in one browser session up front
     # (cached afterwards, so a re-render needs no browser).
     from src.lms_agents.tools.mermaid_renderer import warm
     from src.lms_agents.tools.sheet_text import display_content, has_print_lines, secondary
     grade = (meta or {}).get("grade")
     if template_id in SHEET_FAMILY:
-        content = display_content(content, grade)
+        from src.lms_agents.tools.humanities_export import cited_content
+        content = cited_content(display_content(content, grade), teacher=answer_key)
     warm(content, theme)
     token = looks.activate(meta if template_id in SHEET_FAMILY else None, theme if not look else "retro_earth")
     try:
         doc = renderer(content, config, answer_key)
     finally:
         looks.deactivate(token)
+    if template_id in SHEET_FAMILY and (content.get("passage") or content.get("sources") or content.get("analytic_rubric") or template_id == "writing_prompts"):
+        doc = doc.replace("</head>", _HUMANITIES_STYLE + "</head>", 1)
+        support = _writing_support(content, template_id)
+        if support:
+            end = doc.rfind("</div></body>")
+            if end < 0:
+                end = doc.rfind("</body>")
+            doc = doc[:end] + support + doc[end:]
     if template_id in SHEET_FAMILY:
         if secondary(grade) and has_print_lines(content):
             text_css = "<style>.question-text, .answer-key-answer, .scaffold > div, .scaffold ol li, .study-box.example > div, .study-box ol li, .fraction-example-problem, .fraction-example ol li { white-space: pre-line; }</style>"

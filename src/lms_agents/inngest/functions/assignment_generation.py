@@ -141,6 +141,9 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     # Preserve the step name so in-flight runs retain their historical reservation.
     @in_thread
     def _charge():
+        from src.lms_agents.tools.humanities_sources import preflight
+        if issues := preflight(wo):
+            raise ValueError(" ".join(issues))
         return check_funds_for(wo, aid)
 
     charge = await step.run("charge-credits", _charge)
@@ -228,7 +231,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         @in_thread
         def _illustrate():
             return slide_artwork.make_cover_art(wo["teacher_id"], topic, printable=bool(worksheet_image),
-                                                image_style=wo.get("slide_image_style"))
+                                                image_style=slide_artwork.image_style_for(wo), subject=slide_artwork.art_subject(wo))
 
         if cover := await step.run("illustrate-material", _illustrate):
             if worksheet_image:
@@ -249,7 +252,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
             }
             for field, scene in targets.items():
                 if scene and (picture := slide_artwork.make_cover_art(
-                        wo["teacher_id"], scene, image_style=wo.get("slide_image_style"), instructional=True)):
+                        wo["teacher_id"], scene, image_style=slide_artwork.image_style_for(wo), instructional=True)):
                     pictures[field] = picture
             return pictures
 

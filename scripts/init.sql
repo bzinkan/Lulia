@@ -539,6 +539,7 @@ CREATE TABLE grades (
     reason TEXT,                  -- why Lulia marked it this way; for the teacher only (alembic 0015)
     decided_by VARCHAR,           -- rules, model, none or teacher
     ai_points DECIMAL,            -- the score Lulia first gave, kept when the teacher changes it
+    criterion_scores JSONB,       -- confirmed teacher-selected scores for this writing response
     read_confidence DECIMAL,      -- how sure the reader was of this answer
     comment TEXT,                 -- for the student: the teacher's own, or Lulia's draft (alembic 0060)
     comment_by VARCHAR,           -- lulia or teacher

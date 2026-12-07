@@ -45,7 +45,19 @@ def html_for(row: dict, variant: str) -> str:
     if not isinstance(fp, dict):
         return ""
     key = "answer_key_html" if normalize_variant(variant) == "teacher" else "student_html"
-    return fp.get(key) or ""
+    html = fp.get(key) or ""
+    if html and row.get("output_template_id") == "slide_deck":
+        from src.lms_agents.tools.slide_html_builder import current_student_deck_preview
+        return current_student_deck_preview(row, html, teacher=normalize_variant(variant) == "teacher")
+    if (html and row.get("output_template_id") in ("worksheet", "reading_comprehension")
+            and 'data-source-layout="2"' not in html and (row.get("content_json") or {}).get("passage")
+            and (row.get("content_json") or {}).get("questions") and not fp.get("source")):
+        from src.lms_agents.crews.assignment_crew import render_python_view
+        from src.lms_agents.tools.answer_rules import grading_key
+        return render_python_view(row["output_template_id"], row["content_json"], {"answer_key": grading_key(row)},
+                                  row.get("design_theme") or "retro_earth", normalize_variant(variant) == "teacher",
+                                  row.get("work_order"))
+    return html
 
 
 def html_to_pdf_bytes(html: str, *, timeout_ms: int = 60_000) -> bytes:
@@ -95,6 +107,10 @@ def ensure_pdf(
         raise PdfUnavailable("This assignment has no rendered copy yet.")
     version = row.get("version") or 1
     key = pdf_key(assignment_id, version, variant)
+    if row.get("output_template_id") == "slide_deck" and 'data-reading-version="2"' in html:
+        key = key.removesuffix(".pdf") + ".slides2.pdf"
+    elif 'data-source-layout="2"' in html:
+        key = key.removesuffix(".pdf") + ".reading2.pdf"
     bucket = bucket_name()
     cached = (not force) and storage.exists(bucket, key)
     if not cached:

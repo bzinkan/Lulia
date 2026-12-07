@@ -621,6 +621,9 @@ def score_answer(question: dict, key_item: dict, response: Any, confidence: Opti
     no reading to doubt). A blank, a skipped question or an unclear read is
     flagged, never a silent zero.
     """
+    if key_item.get("analytic_rubric"):
+        # This score waits for the teacher's criterion selections, including an apparently blank response.
+        return {"share": 0.0, "decided_by": "none", "needs_review": True, "reason": "Score the writing rubric."}
     read = tidy(response)
     if not read or _norm(read) in _BLANK_WORDS:
         return _decided(0.0, "Lulia found no answer here. Check the page in case it is written lightly.", True)
@@ -643,6 +646,12 @@ def _question_number(value: Any) -> Optional[int]:
         return int(str(value).strip())
     except (TypeError, ValueError):
         return None
+
+
+def rubric_applies(rubric, number) -> bool:
+    """Stored sheets may use a numeric string for their question number."""
+    target = _question_number(rubric.get("question_number")) if isinstance(rubric, dict) else None
+    return target is not None and target == _question_number(number)
 
 
 def _points(value: Any) -> float:
@@ -680,6 +689,8 @@ def grading_key(assignment: dict) -> list[dict]:
         if number is not None:
             rubric.setdefault(number, entry)
 
+    content = assignment.get("content_json") or {}
+    analytic = content.get("analytic_rubric") if isinstance(content, dict) else None
     corrections = assignment.get("key_corrections")
     corrections = corrections if isinstance(corrections, dict) else {}
     out: list[dict] = []
@@ -701,6 +712,8 @@ def grading_key(assignment: dict) -> list[dict]:
             "points": _points(entry.get("points", question.get("points"))),
             "scoring_notes": str(entry.get("scoring_notes") or ""),
         })
+        if rubric_applies(analytic, number):
+            out[-1].update(analytic_rubric=analytic, points=analytic["total_points"])
     return out
 
 

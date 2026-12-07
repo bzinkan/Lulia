@@ -142,7 +142,7 @@ def _store_without_key(assignment_id: str, key_items: list[dict], *, student_id:
         "student_response": str(responses.get(str(item["question_number"])) or ""),
         "correct_answer": "", "points_earned": 0.0, "points_possible": item["points"],
         "feedback": NO_KEY_REASON, "reason": NO_KEY_REASON, "decided_by": "none",
-        "ai_points": 0.0, "read_confidence": None, "needs_review": True,
+        "ai_points": None if item.get("analytic_rubric") else 0.0, "read_confidence": None, "needs_review": True,
     } for item in key_items]
     submission_id = _store_submission(assignment_id, student_id, student_name, method, file_url,
                                       responses, {}, [], "needs_review",
@@ -357,10 +357,19 @@ def grade_manual_submission(
 
     key_items = {item["question_number"]: item for item in grading_key(assignment)}
     grades_list = []
-    for qnum_str, pts in scores.items():
-        qnum = int(qnum_str)
+    # An overall manual mark cannot substitute for the writing rubric. Keep that response
+    # on the review page even if the teacher only entered the other questions' marks.
+    writing = {n: item for n, item in key_items.items() if item.get("analytic_rubric")}
+    manual_scores = {int(number): value for number, value in scores.items()}
+    for qnum, pts in {**dict.fromkeys(writing, 0), **manual_scores}.items():
         item = key_items.get(qnum)
         possible = item["points"] if item else max(float(pts), 1.0)
+        if qnum in writing:
+            grades_list.append({"question_number": qnum, "student_response": "", "correct_answer": item["correct_answer"],
+                                "points_earned": 0, "points_possible": possible, "reason": "Score the writing rubric.",
+                                "feedback": "Score the writing rubric.", "decided_by": "none", "ai_points": None,
+                                "needs_review": True})
+            continue
         earned = min(max(float(pts), 0.0), possible)
         grades_list.append({
             "question_number": qnum,
@@ -375,12 +384,13 @@ def grade_manual_submission(
             "needs_review": False,
         })
 
+    status = "needs_review" if writing else "graded"
     submission_id = _store_submission(
         assignment_id, student_id, student_name, "manual",
-        None, scores, None, None, "graded", None, _class_of(student_id, assignment),
+        None, scores, None, None, status, None, _class_of(student_id, assignment),
     )
     _store_grades(submission_id, grades_list)
-    if student_id:              # the teacher entered these marks, so they count now
+    if student_id and not writing:  # numeric teacher-entered marks can count immediately
         conn = get_connection()
         cur = conn.cursor()
         try:
@@ -393,7 +403,7 @@ def grade_manual_submission(
     earned, possible, percentage = _totals(grades_list)
     return {
         "submission_id": submission_id,
-        "status": "graded",
+        "status": status,
         "total_earned": earned,
         "total_possible": possible,
         "percentage": percentage,
@@ -498,7 +508,7 @@ def _grade_responses(
             "feedback": reason,
             "reason": reason,
             "decided_by": decided_by,
-            "ai_points": points,
+            "ai_points": None if item.get("analytic_rubric") else points,
             "read_confidence": read_conf,
             "needs_review": bool(review),
         })

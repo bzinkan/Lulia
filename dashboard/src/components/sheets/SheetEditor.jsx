@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Loader2, Minus, Pencil, Plus, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import EvidenceReferences from './EvidenceReferences';
 import { apiError } from '@/components/calendar/calendarShared';
 import { useLeaveGuard } from '@/components/ClassContext';
 import {
@@ -40,6 +41,7 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
   const [startWords] = useState(() => ({ title: editor.title, instructions: editor.instructions }));
   const [rows, setRows] = useState(start);
   const [words, setWords] = useState(startWords);
+  const [criteria, setCriteria] = useState(editor.analytic_rubric?.criteria || null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const panel = useRef(null);
@@ -47,7 +49,8 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
   const count = countOf(rows);
   const numbers = numbersOf(rows);
   const byLulia = rows.filter((row) => row.kind === 'lulia').length;
-  const isDirty = dirty(rows, start, words, startWords);
+  const rubricChanged = JSON.stringify(criteria) !== JSON.stringify(editor.analytic_rubric?.criteria || null);
+  const isDirty = dirty(rows, start, words, startWords) || rubricChanged;
   const stopped = rows.some(problem) || !words.title.trim();
   const full = count >= editor.max_questions;
 
@@ -92,7 +95,7 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
     if (saving || !isDirty || stopped) return;
     setSaving(true); setError(null);
     try {
-      const r = await apiFetch(`/api/v1/assignments/${assignmentId}/edit`, { method: 'POST', body: JSON.stringify(payload(rows, words)) });
+      const r = await apiFetch(`/api/v1/assignments/${assignmentId}/edit`, { method: 'POST', body: JSON.stringify({ ...payload(rows, words), ...(rubricChanged ? { rubric_criteria: criteria } : {}) }) });
       if (r?.applied && r.assignment_id) { onSaved(r); return; }
       setError(r?.note || 'That could not be saved. Nothing has changed.');
     } catch (e) {
@@ -125,6 +128,18 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
         <Words id="sheet-instructions" text="Directions" value={words.instructions} disabled={saving}
           onChange={(instructions) => setWords((w) => ({ ...w, instructions }))} />
 
+        {criteria && <details className="mt-4">
+          <summary className="cursor-pointer font-bold">Edit writing rubric</summary>
+          {criteria.map((criterion, i) => <fieldset key={criterion.id} className="mt-3">
+            <legend className="text-sm font-semibold">{criterion.label}</legend>
+            <Words id={`criterion-${i}`} text="Criterion name" rows={1} value={criterion.label} disabled={saving}
+              onChange={(label) => setCriteria((all) => all.map((row, j) => i === j ? { ...row, label } : row))} />
+            {criterion.levels.map((value, score) => <Words key={score} id={`criterion-${i}-score-${score}`}
+              text={`${score} ${score === 1 ? 'point' : 'points'}`} rows={2} value={value} disabled={saving}
+              onChange={(text) => setCriteria((all) => all.map((row, j) => i === j
+                ? { ...row, levels: row.levels.map((old, n) => n === score ? text : old) } : row))} />)}
+          </fieldset>)}
+        </details>}
         <ul className="mt-4 space-y-3">
           {rows.map((row) => {
             const n = numbers[row.key];
@@ -170,6 +185,8 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
                       <Words id={`${base}-choices`} text="Choices, one on each line" value={row.choices} rows={3} disabled={saving} onChange={(choices) => set(row.key, { choices })} />
                     )}
                     <Words id={`${base}-answer`} text="Answer (on the key only)" value={row.answer} rows={1} disabled={saving} onChange={(answer) => set(row.key, { answer })} />
+                    {!!editor.sources?.length && <EvidenceReferences sources={editor.sources} refs={row.evidence || []}
+                      question={n} disabled={saving} onChange={(evidence) => set(row.key, { evidence })} />}
                     <div className="mt-1 flex flex-wrap gap-3 text-[12px] font-bold" style={{ color: 'var(--coral)' }}>
                       {row.choices === null && !row.drawing && (
                         <button type="button" disabled={saving} onClick={() => set(row.key, { choices: '' })}>Add choices to pick from</button>

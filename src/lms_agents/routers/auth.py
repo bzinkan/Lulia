@@ -72,6 +72,7 @@ class MeResponse(BaseModel):
     workspace_environment: str | None = None
     is_super_admin: bool = False
     browser_assistant_enabled: bool = False
+    humanities_sources_enabled: bool = False
     browser_assistant_extension_ids: list[str] = Field(default_factory=list)
     has_password: bool = False
     signs_in_with_google: bool = False
@@ -278,7 +279,9 @@ async def me(response: Response, teacher_id: str = Depends(require_teacher)):
             (teacher_id,),
         )
         row = cur.fetchone()
+        from src.lms_agents.tools.humanities_sources import pilot_enabled
         entitled = bool(row) and browser_assistant_enabled(teacher_id, cur=cur)
+        source_pilot = bool(row) and pilot_enabled(teacher_id, cur=cur)
     finally:
         cur.close()
         conn.close()
@@ -297,6 +300,7 @@ async def me(response: Response, teacher_id: str = Depends(require_teacher)):
         workspace_environment=row.get("workspace_environment"),
         is_super_admin=can_administer(row["email"], row.get("google_sub"), row.get("google_hd")),
         browser_assistant_enabled=entitled,
+        humanities_sources_enabled=source_pilot,
         browser_assistant_extension_ids=report_share_extension_ids(pilot_teacher=True) if entitled else [],
         has_password=bool(row.get("has_password")),
         signs_in_with_google=bool(row.get("google_sub")),

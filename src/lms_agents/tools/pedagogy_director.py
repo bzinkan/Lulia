@@ -93,11 +93,11 @@ def _normalize_subject(subject: str) -> str:
     #    Note: "statistic" (not bare "stat") so "State History" doesn't match math.
     if any(k in s for k in ("math", "algebra", "geometry", "calculus", "trig", "statistic", "precalc", "pre-calc")):
         return "math"
-    if any(k in s for k in ("english", "ela", "language art", "reading", "writing", "literature", "grammar")):
+    if any(k in s for k in ("english", "ela", "language art", "reading", "writing", "literature", "grammar", "composition", "rhetoric", "humanities")):
         return "ela"
     if any(k in s for k in ("science", "biology", "physics", "chemistry", "earth", "anatomy", "physiology", "geology", "astronomy")):
         return "science"
-    if any(k in s for k in ("social", "history", "civic", "geograph", "economic", "government")):
+    if any(k in s for k in ("social", "history", "civic", "geograph", "economic", "government", "apush")):
         return "social"
     return "generalist"
 

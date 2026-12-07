@@ -21,7 +21,7 @@ export default function CourseStandards({ classId, courseName, state, onSaved })
     apiFetch(endpoint + '&include_available=true').then(result => {
       if (!current) return;
       setData(result);
-      setSelected(new Set(result.standards.map(row => row.standard_id)));
+      setSelected(new Set(result.recommendation_candidates ?? result.standards.map(row => row.standard_id)));
     }).catch(() => {
       if (current) setNotice('Couldn’t load course standards.');
     });
@@ -63,7 +63,15 @@ export default function CourseStandards({ classId, courseName, state, onSaved })
       {open && data && (
         <div className="mt-3 space-y-3">
           <p className="text-sm">These {state} standards guide new work for every period of {courseName}.
-            {data.source === 'recommended' ? ' The initial selections follow the state’s course list.' : ''}</p>
+            {data.source === 'recommended' && (data.recommendation_source
+              ? <> Initial selections follow Ohio’s <a className="underline" href={data.recommendation_source} target="_blank" rel="noreferrer">
+                {data.recommendation_basis === 'grade_band' ? 'grade-band standards' : 'course standards'}</a>.</>
+              : ' The initial selections follow the state’s course list.')}
+            {data.recommendation_review_status === 'pending_human_review' &&
+              <> This pilot preview awaits curriculum review. Check the proposed selections against{' '}
+                <a className="underline" href={data.recommendation_source} target="_blank" rel="noreferrer">Ohio’s standards</a>.
+                Save the selections you want to use for this course.</>}
+            {data.source === 'teacher' && ' You saved the selections for this course.'}</p>
           <label className="block text-sm font-bold">Find a standard
             <input className="mt-1 block w-full rounded-lg border bg-white px-3 py-2 font-normal" value={query}
               onChange={event => setQuery(event.target.value)} placeholder="Search code or wording" />

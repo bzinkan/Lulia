@@ -6,6 +6,8 @@ from psycopg2.extras import RealDictCursor
 from src.lms_agents.tools.curriculum_units import MAX_FULL_YEAR_STANDARDS, _fetch_rows, clean_standards, group_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.standards_match import standards_subject
+from src.lms_agents.tools.humanities_sources import pilot_enabled
+from src.lms_agents.tools.ohio_humanities import ohio_humanities_defaults, preset_review
 
 # Ohio's High School Mathematics Standards by Course, A1 and G columns.
 # https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Mathematics/Ohio-s-Learning-Standards-in-Mathematics/High-School-Mathematics-Standards-by-Course.xlsx.aspx
@@ -36,7 +38,7 @@ def _recommended(name, subject, state, standards):
         return [s for s in standards if s["code"] in codes]
     if subject == "Science":
         return [s for s in standards if s["strand"].casefold() == name]
-    return []
+    return ohio_humanities_defaults(name, subject, standards)
 
 
 def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_available=False):
@@ -57,12 +59,21 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     cur.execute("SELECT standard_ids::text[] AS ids FROM course_standard_selections WHERE course_id = %s AND state_code = %s",
                 (course["course_id"], state))
     saved = cur.fetchone()
+    recommendation = {}
     if saved:
         ids = set(saved["ids"])
         selected = [s for s in available if s["standard_id"] in ids]
         source = "teacher"
     else:
         selected = _recommended(course["name"], subject, state, available)
+        if selected and subject in {"ELA", "Social Studies"}:
+            review = preset_review(course["name"], subject, selected)
+            if review["recommendation_review_status"] == "reviewed":
+                recommendation = review
+            else:
+                if include_available and pilot_enabled(teacher_id, cur=cur):
+                    recommendation = {**review, "recommendation_candidates": [s["standard_id"] for s in selected]}
+                selected = []
         source = "recommended" if selected else "unmapped"
     result = {
         "course_id": str(course["course_id"]), "course_name": course["name"], "source": source,
@@ -70,7 +81,7 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
         "framework_name": selected[0]["framework_name"] if selected else None, "is_fallback": False,
         "note": None if selected else "Choose this course’s standards in Curriculum under State Standards.",
         "full_year_available": 0 < len(selected) <= MAX_FULL_YEAR_STANDARDS,
-        "standards": selected, "units": group_units(selected),
+        "standards": selected, "units": group_units(selected), **recommendation,
     }
     if include_available:
         result["available_standards"] = available

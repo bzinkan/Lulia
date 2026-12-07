@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- ELA and social studies use photorealistic generated pictures in teaching slides, student slides, illustrated worksheets and teacher guides. Generated historical reconstructions and literary scenes carry captions.
+- Reading sources retain their attribution and numbered paragraphs or lines on paper, in Office files, and in the files sent to Google. Longer readings continue across slides and Forms sections.
+- A quotation in a question matches its reading however it is typed: a straight or curly apostrophe, a capital letter, a dash, an ellipsis or a bracketed word. A reading slip on an ordinary sheet is sent back by the checker but never stops the sheet being saved, so a generated sheet, a teacher's edit and a file quiz whose reading was a picture are all kept. A change by message is refused only for a slip it adds itself. Pilot source activities still refuse a sheet whose evidence does not check.
+- A reading's slides are filled to the type size of the class's grade, not about 40 words each: a 365-word story is 6 slides in kindergarten, 4 in grade 4 and 3 in grades 6–12, where every grade had 8. Every slide was rendered in Chromium at six grades with seven texts, and the PowerPoint copies were opened in PowerPoint; all text stayed inside its box. The editable PowerPoint picks the largest type, up to 24 pt, that fits the page. Student slides fit up to 13 rows of their 17 pt type.
+- The grades 6–12 humanities pilot adds teacher-private paired readings, historical corroboration, document inquiries, essay planning and teacher-scored rubrics in Create and Next Week. Four starter pairs and a seven-document AP U.S. History practice set await editorial review. [Pilot instructions](docs/HUMANITIES_PILOT.md)
+
 - Reteach has been retired from Grades, Lulia suggestions, Classroom recommendations, and automatic weekly materials. Old Reteach links open Grades. Billing is available from the account menu.
 - The dashboard isolates embedded HTML previews for Community, uploads, analytics, the legacy assignment form, and prebuilt activities. Dashboard images install the locked dependencies and no longer ship the retired report OCR assets.
 - Create offers standard Lulia images or photorealistic Sunburst images. Generated student slides start with a tutorial and include worked examples in math or an opening reading in other subjects.

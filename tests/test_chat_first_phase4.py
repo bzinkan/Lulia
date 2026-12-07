@@ -115,12 +115,13 @@ def test_deck_reads_the_passage_before_teaching():
     read = [s for s in shb.deck_slides(content, WO) if s["kind"] == "passage"][0]
     assert read["body"].count('class="pn"') == 3 and "The Lighthouse Keeper" in read["body"] and "Read" in read["body"]
     assert read["notes"].startswith("Read aloud") and "Lulia original" in read["notes"]
-    # a long text: a slide per ~110 words, at most four, the rest stays on the sheet
+    # A long text stays usable when the class only has the deck.
     long_text = "\n\n".join(" ".join(f"word{j}" for j in range(100)) for _ in range(6))
     content["passage"] = {"title": "Long", "text": long_text}
     slides = shb.deck_slides(content, WO)
     reads = [s for s in slides if s["kind"] == "passage"]
-    assert len(reads) == 4 and "Read 1 of 4" in reads[0]["body"] and "the rest is on your sheet" in reads[-1]["body"]
+    assert len(reads) >= 6 and f"Read 1 of {len(reads)}" in reads[0]["body"]
+    assert 'class="pn">6</span>' in reads[-1]["body"] and "word99" in reads[-1]["body"]
 
 
 def test_cer_frame_and_labeled_diagram_task():

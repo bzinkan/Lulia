@@ -2,7 +2,7 @@
 import logging
 import os
 from datetime import date
-from typing import Optional
+from typing import Annotated, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -10,7 +10,8 @@ from fastapi.responses import JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from psycopg2.extras import Json, RealDictCursor
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from src.lms_agents.tools import humanities_sources, plan_humanities
 
 from src.lms_agents.crews.planning_crew import run_planner, approve_plan
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
@@ -44,9 +45,15 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
     conn = _pool_get_connection()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT teacher_id::text, status, approved_at FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        cur.execute("SELECT p.teacher_id::text, p.status, p.approved_at, p.plan_data, c.grade_level, c.subject "
+                    "FROM lesson_plans p LEFT JOIN classes c ON p.class_id = c.class_id WHERE p.plan_id = %s", (plan_id,))
         before = cur.fetchone()
         if before:
+            data = before[3] or {}
+            grade = data.get("grade_level") or before[4]
+            subject = data.get("subject") or before[5]
+            plan_humanities.validate_plan({**data, "grade_level": grade, "subject": subject},
+                                          enabled=plan_humanities.permitted(before[0], grade, subject))
             check_pack_cap(before[0], plan_id, conn)
         cur.execute(
             """UPDATE lesson_plans SET status = 'generating', approved_at = NOW(),
@@ -91,7 +98,16 @@ def get_db_conn():
     return _pool_get_connection()
 
 
+class PlannedSourceActivity(BaseModel):
+    day: Literal["mon", "tue", "wed", "thu", "fri"]
+    activity: str = Field(max_length=50)
+    source_ids: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=7)
+    source_set_id: str | None = Field(default=None, max_length=100)
+    prompt: str = Field(default="", max_length=1500)
+
+
 class SuggestPlanRequest(BaseModel):
+    humanities_selections: list[PlannedSourceActivity] = Field(default_factory=list, max_length=5)
     class_id: str | None = None
     teacher_id: str = "00000000-0000-0000-0000-000000000001"
     duration_type: str = "week"
@@ -153,6 +169,7 @@ def suggest_plan(
         week_start_date=week_start,
         design_theme=req.design_theme,
         material_types=req.material_types,
+        humanities_selections=[item.model_dump() for item in req.humanities_selections],
         content_source=req.content_source,
         custom_prompt=req.custom_prompt,
         standards_input=req.standards_input,
@@ -195,6 +212,8 @@ async def approve(
     from src.lms_agents.tools.launch_limits import DailyCapReached
     try:
         await start_plan_generation(plan_id_str, req.sync_to_classroom)
+    except humanities_sources.SourceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
     except DailyCapReached as exc:
         return JSONResponse({"error": str(exc)}, status_code=429)
 
