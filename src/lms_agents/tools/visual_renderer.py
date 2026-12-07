@@ -975,6 +975,7 @@ def _render_number_line(v: dict) -> str:
 # is the same drawing scaled by the same steps, and never wider than the grid's full size.
 GRID_SIDES = {"large": 380, "full": 640}
 GRID_MIN_BOX = 17       # px, a little over a sixth of an inch: about the 5 mm of squared paper
+GRID_MARGIN = 18        # px round a grid's boxes, for its letters and numbers
 SIZE_SCALE ={"large": 380 / 280, "full": 640 / 280}
 WIDEST_PX = 640
 _SIZE_WORDS = {
@@ -1111,7 +1112,7 @@ def _render_coordinate_grid(v: dict) -> str:
         functions.extend(function_graphs.sequence(v.get("answer_functions") or [], 8))
 
     size = drawing_size(v)
-    margin = 18
+    margin = GRID_MARGIN
     # A box a student counts is never smaller than GRID_MIN_BOX: a grid with many boxes (-10 to 10 is twenty across)
     # grows from the usual 280 px to fit them, up to the "large" size, which still prints two questions to a page.
     most = max(x_max - x_min, y_max - y_min)
@@ -3142,6 +3143,29 @@ def natural_size(visual) -> tuple[float, float] | None:
         return (float(w.group(1)), float(h.group(1))) if w and h else None
     except Exception:  # noqa: BLE001 - a layout hint must never break a render
         return None
+
+
+def is_grid(visual) -> bool:
+    return isinstance(visual, dict) and str(visual.get("type") or "").strip().lower() in _GRID_TYPES
+
+
+def grid_floor(visual) -> float | None:
+    """The smallest height in px a coordinate grid may print at (Phase 183): the height at which its boxes are
+    GRID_MIN_BOX, because students plot and count on them. A page may draw a grid smaller than it is drawn (a
+    worksheet's graphs two across), never smaller than this. Its own height when its boxes are no bigger than that
+    already (twenty boxes or more across), and None for any other drawing or a grid that cannot be drawn."""
+    if not is_grid(visual):
+        return None
+    size = natural_size(visual)
+    try:
+        x_min, x_max, y_min, y_max = function_graphs.bounds(visual)
+    except (TypeError, ValueError):
+        return None
+    span = max(x_max - x_min, y_max - y_min)
+    if size is None or span <= 0:
+        return None
+    box = (max(size) - GRID_MARGIN * 2) / span
+    return round(size[1] * min(1.0, GRID_MIN_BOX / box), 1) if box > 0 else None
 
 
 def supported_visual_types() -> list[str]:
