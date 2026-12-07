@@ -18,6 +18,7 @@
 ## Phase 176 — Typeset equations in classroom materials (2026-12-06)
 
 - Authors and teachers can mark fractions, roots, exponents, logarithm bases and chemical formulas inside editable text. Printed pages use native MathML. Office exports use equation pictures with a readable text fallback. Forms, games and grading use a linear version of the same expression.
+- After review: mixed numbers, angles and degrees, segments, means, cube roots, congruence and parallel marks, state symbols such as (aq) and the electron now typeset; a key written as x = ¾ or 2½ cups is marked by rule again, as the same key typed plainly is; a sheet that would print LaTeX as written is sent back by the checker and a refine that writes it is refused; a writer's lost backslashes are put back; chemical formulas have no gap after a subscript (TeX Gyre Termes Math in the image); and Word equation pictures no longer cover the text before them. Tests: `tests/test_math_notation_checks.py`, `tests/test_math_print_exports.py`.
 
 ## Phase 175 — Course standards for unmapped Studio courses (2026-12-06)
 

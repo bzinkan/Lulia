@@ -676,6 +676,12 @@ def _points(value: Any) -> float:
     return points if points > 0 else 1.0
 
 
+# A number, a fraction or a mixed number, with an optional "x =" before it and an optional unit after.
+_PLAIN_NUMBER_KEY = re.compile(
+    r"(?:[A-Za-z]\s*=\s*)?[+−-]?\$?(?:\d+\s+(?=\d+/))?(?:\d+(?:\.\d+)?|\.\d+)(?:/[+−-]?\d+)?"
+    r"(?:\s*(?:%|°[CF]?|[A-Za-z][A-Za-z ]*))?")
+
+
 def grading_key(assignment: dict, *, source: bool = False) -> list[dict]:
     """One entry per question, the same way for every kind of sheet.
 
@@ -727,8 +733,10 @@ def grading_key(assignment: dict, *, source: bool = False) -> list[dict]:
         if not source:
             symbolic = has_math(item["correct_answer"]) or any(has_math(str(a)) for a in item["acceptable_alternatives"])
             item = plain_fields(item)
-            # The legacy number parser strips sentence punctuation; "5!" is not the number 5.
-            if symbolic and not re.fullmatch(r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:/[+−-]?\d+)?", item["correct_answer"]):
+            # A key whose math only wrote a number ("x = \(\frac{3}{4}\)", "\(2\frac{1}{2}\) cups") is marked
+            # by the number rules as the same key typed plainly is. Anything else is an expression the
+            # number parser would misread (it strips sentence punctuation, and "5!" is not 5).
+            if symbolic and not _PLAIN_NUMBER_KEY.fullmatch(item["correct_answer"]):
                 item["symbolic_answer"] = True
         out.append(item)
     return out

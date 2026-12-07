@@ -48,6 +48,7 @@ from src.lms_agents.crews.assignment_crew import (
     _recompute_total_points,
 )
 from src.lms_agents.tools.llm_usage import usage_context
+from src.lms_agents.tools.math_notation import unreadable_fields
 from src.lms_agents.tools.template_renderer import (
     GLOSSARY_TEMPLATES,
     PAGE_LAYOUT_TEMPLATES,
@@ -699,6 +700,11 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     changed_content = {"questions": [q for q in clean if q["question_number"] in touched]}
     errors.extend(_detect_missing_visuals(changed_content))
     errors.extend(crew.structured_visual_issues(changed_content, work_order))
+    for q in changed_content["questions"]:
+        bad = unreadable_fields(q)
+        if bad:
+            errors.append(f"question {q['question_number']} would print raw LaTeX ({', '.join(bad[:3])}); put math "
+                          "between \\( and \\), use only the listed commands and escape each backslash in JSON")
     # A grid moved to "all four quadrants" must still hold what it draws: a point outside the range is not drawn.
     for q in clean:
         outside = off_grid(q.get("visual")) if q["question_number"] in touched else []

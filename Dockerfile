@@ -56,12 +56,15 @@ FROM python:3.12.7-slim-bookworm AS runtime
 # Runtime apt deps only:
 #   - libpq5    : the psycopg2 shared lib at runtime
 #   - ffmpeg    : video pipeline (slide+TTS composition)
-#   - fonts-*   : worksheet/slide rendering
+#   - fonts-*   : worksheet/slide rendering; fonts-texgyre-math is an
+#                 OpenType MATH font, so typeset equations and chemical
+#                 formulas are spaced by the font (math_notation.MATH_FONTS)
 #   - curl      : used by HEALTHCHECK below. Tiny, worth the 1 MB.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libpq5 \
       ffmpeg \
       fonts-liberation \
+      fonts-texgyre-math \
       curl \
       && rm -rf /var/lib/apt/lists/*
 

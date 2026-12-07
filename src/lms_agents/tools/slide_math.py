@@ -52,7 +52,7 @@ def typeset_slide_math(prs, *, pictures):
     if not jobs:
         return
     images = visual_images.draw(fragments, width_px=round(prs.slide_width.inches * visual_images.PX_PER_INCH),
-                                css="<style>.vx.vx{padding:0}math{font-family:math}</style>")
+                                css="<style>.vx.vx{padding:0}</style>")
     for slide, shape, width, start in jobs:
         frame = shape.text_frame
         paragraphs = frame.paragraphs

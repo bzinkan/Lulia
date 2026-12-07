@@ -96,6 +96,24 @@ def test_word_equations_sit_on_the_text_baseline_at_each_font_size():
     assert all(abs(big - 2 * small) <= 1 for small, big in zip(*shifts))
 
 
+def test_word_equation_pictures_let_the_line_show_through():
+    # Word's PDF export draws text a little right of where it laid it out; a white picture hid
+    # the ", " before "SO₄²⁻". The picture has no paper of its own.
+    from PIL import Image
+    from src.lms_agents.tools.math_docx import add_word_equations
+
+    doc = Document()
+    doc.add_paragraph().add_run(r"The sulfate ion, \(\ce{SO4^2-}\), has a charge.")
+    add_word_equations(doc)
+    blob = BytesIO()
+    doc.save(blob)
+    with ZipFile(blob) as archive:
+        png = next(archive.read(n) for n in archive.namelist() if n.startswith("word/media/"))
+    picture = Image.open(BytesIO(png))
+    assert picture.mode == "RGBA" and picture.getpixel((0, 0))[3] == 0
+    assert max(alpha for *_, alpha in picture.getdata()) == 255
+
+
 def test_word_equations_have_images_and_linear_alternatives(monkeypatch):
     from PIL import Image
     from src.lms_agents.tools import math_docx, visual_images

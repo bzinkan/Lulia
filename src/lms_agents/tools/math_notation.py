@@ -11,19 +11,46 @@ from functools import lru_cache
 from html import escape
 
 MATH_SPAN = re.compile(r"\\\(((?:(?!\\[()])[\s\S]){1,1024})\\\)")
+# A font with an OpenType MATH table spaces scripts, fractions and radicals by its own
+# metrics; without one Chromium falls back to about 0.2em after every script ("H₂ SO₄").
+# The image installs TeX Gyre Termes Math; Windows has Cambria Math and macOS STIX Two Math.
+MATH_FONTS = "'TeX Gyre Termes Math','STIX Two Math','Cambria Math',math"
 _NAME = re.compile(r"[A-Za-z]+")
 _NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)")
 _SYMBOLS = {
     "pm": "±", "mp": "∓", "times": "×", "cdot": "·", "div": "÷", "le": "≤", "leq": "≤",
-    "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "infty": "∞",
-    "to": "→", "rightarrow": "→", "leftrightarrow": "↔", "degree": "°",
+    "ge": "≥", "geq": "≥", "ne": "≠", "neq": "≠", "approx": "≈", "infty": "∞", "lt": "<", "gt": ">",
+    "to": "→", "rightarrow": "→", "Rightarrow": "⇒", "leftarrow": "←", "leftrightarrow": "↔",
+    "degree": "°", "circ": "∘", "angle": "∠", "triangle": "△", "cong": "≅", "sim": "∼",
+    "perp": "⊥", "parallel": "∥", "cdots": "⋯", "ldots": "…", "dots": "…",
 }
-_GREEK = dict(zip("alpha beta gamma delta theta lambda mu pi rho sigma phi omega Delta Omega".split(),
-                  "αβγδθλμπρσφωΔΩ"))
-_FUNCTIONS = {"log", "ln", "sin", "cos", "tan", "sec", "csc", "cot"}
-_SUPER = dict(zip("0123456789+−-()", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁽⁾"))
+_GREEK = dict(zip(("alpha beta gamma delta epsilon varepsilon eta theta kappa lambda mu nu xi pi rho sigma "
+                   "tau phi chi psi omega Gamma Delta Theta Lambda Sigma Pi Phi Psi Omega").split(),
+                  "αβγδεεηθκλμνξπρστφχψωΓΔΘΛΣΠΦΨΩ"))
+_FUNCTIONS = {"log", "ln", "exp", "sin", "cos", "tan", "sec", "csc", "cot", "min", "max"}
+# A mark over a group: the MathML accent, and the combining character the plain text puts after each letter.
+_ACCENTS = {"overline": ("‾", "\u0305"), "bar": ("¯", "\u0304"), "vec": ("→", "\u20d7"), "hat": ("^", "\u0302")}
+_ROOTS = {"2": "√", "3": "∛", "4": "∜"}
+_LITERALS = {"frac", "dfrac", "tfrac", "sqrt", "mathrm", "text", "ce", "left", "right", "quad", "qquad"}
+# Every command name the parser reads: the closed vocabulary the writer is told to use.
+GREEK = frozenset(_GREEK)
+COMMANDS = frozenset(_LITERALS | set(_SYMBOLS) | set(_GREEK) | _FUNCTIONS | set(_ACCENTS))
+# The degree sign is a raised ring: "45^\circ" reads 45° in plain text.
+_SUPER = dict(zip("0123456789+−-()∘", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁽⁾°"))
 _SUB = dict(zip("0123456789+−-()", "₀₁₂₃₄₅₆₇₈₉₊₋₋₍₎"))
 _MAX_DEPTH = 20
+# A writer that escapes \( but not \frac sends "\f" + "rac": JSON reads a form feed. Each of
+# JSON's letter escapes, with the letter it ate.
+_LOST = {"\x0c": "f", "\x08": "b", "\t": "t", "\r": "r", "\n": "n"}
+_LOST_RE = re.compile("([\x0c\x08\t\r\n])([A-Za-z]*)")
+
+
+def _repair(source: str) -> str:
+    """Give a command its backslash back when JSON turned it into a control character
+    ("\\x0crac" is \\frac), but only where the letters then spell a command the parser knows."""
+    if not any(char in source for char in _LOST):
+        return source
+    return _LOST_RE.sub(lambda m: "\\" + _LOST[m[1]] + m[2] if _LOST[m[1]] + m[2] in COMMANDS else m[0], source)
 
 
 @dataclass(frozen=True)
@@ -35,7 +62,17 @@ class _Part:
 
 
 def _leaf(tag: str, value: str) -> _Part:
+    if tag == "mo" and value in _FENCES:
+        # With a math font Chromium stretches a bracket to its row, which spaced "Ca ( OH )₂" and
+        # dropped the ")" of "(x+1)²"; a bar mid-row took operator space ("= | x − 3|"). Only
+        # \left and \right ask for brackets that grow.
+        return _Part(f'<mo stretchy="false" lspace="0" rspace="0">{escape(value)}</mo>', value)
     return _Part(f"<{tag}>{escape(value)}</{tag}>", value)
+
+
+_FENCES = frozenset("()[]{}|")
+_OPENERS = ("(", "[", "|")
+_RIGHT = re.compile(r"\\right\s*([)\]|])")
 
 
 def plain_fields(value):
@@ -83,17 +120,22 @@ def _row(parts: list[_Part]) -> _Part:
         if part.fraction:
             before = parts[i - 1].plain[-1:] if i else ""
             after = parts[i + 1].plain[:1] if i + 1 < len(parts) else ""
-            if before.isalnum() or before in (")", "/", "÷") or after.isalnum() or after == "(":
+            if (parts[i - 1].plain.isdigit() if i else False) and re.fullmatch(r"\d+/\d+", word) \
+                    and not (after.isalnum() or after == "("):
+                word = " " + word                  # a mixed number, 2½: "2 1/2", which the grader reads
+            elif before.isalnum() or before in (")", "/", "÷") or after.isalnum() or after == "(":
                 word = f"({word})"
         words.append(word)
     return _Part("<mrow>" + "".join(p.html for p in parts) + "</mrow>", "".join(words))
 
 
-_CHEM_TOKEN = re.compile(r"[A-Z][a-z]?|[0-9]+|\^(?:\{[0-9]*[+-]\}|[0-9]*[+-])|<=>|->|[()+-]|\s+")
+_CHEM_TOKEN = re.compile(r"\((?:aq|s|l|g)\)|e(?:\^\{-\}|\^?-)|[A-Z][a-z]?|[0-9]+"
+                         r"|\^(?:\{[0-9]*[+-]\}|[0-9]*[+-])|<=>|->|[()+-]|\s+")
 
 
 def _chem(source: str) -> _Part:
-    """Chemical element counts, coefficients, groups, reaction arrows and explicit charges."""
+    """Chemical element counts, coefficients, groups, reaction arrows, explicit charges,
+    state symbols such as (aq) and the electron e⁻."""
     parts = []
     previous = ""
     counted_base = None
@@ -106,6 +148,14 @@ def _chem(source: str) -> _Part:
             raise ValueError("unsupported chemistry")
         value = token[0]
         at = token.end()
+        if value.startswith("(") and value.endswith(")") and len(value) > 2 and previous in ("element", "group", "count", "charge"):
+            parts.append(_leaf("mtext", value))         # a state symbol stays on the line: NaCl(aq)
+            previous = "state"
+            continue
+        if value.startswith("e") and value.endswith(("-", "-}")):
+            parts.append(_scripts(_Part('<mi mathvariant="normal">e</mi>', "e"), None, _leaf("mo", "−")))
+            previous = "charge"
+            continue
         if value in ("+", "-") and previous in ("element", "group", "count"):
             following = source[at:].lstrip()
             if not following or following.startswith(("+", "->", "<=>")):
@@ -164,11 +214,14 @@ class _Parser:
             self.at += 1
         return self.source[self.at:self.at + 1]
 
+    def at_right(self) -> bool:
+        return self.peek() == "\\" and _RIGHT.match(self.source, self.at) is not None
+
     def sequence(self, depth: int = 0) -> _Part:
         if depth > _MAX_DEPTH:
             raise ValueError("nesting")
         parts = []
-        while self.peek() not in ("", "}"):
+        while self.peek() not in ("", "}") and not self.at_right():
             base = self.atom(depth)
             scripts = {}
             while self.peek() in ("_", "^"):
@@ -209,20 +262,30 @@ class _Parser:
                 return _leaf("mn", char)
             self.at = number.end()
             return _leaf("mn", number[0])
-        if char in "+-−=*/()[]|<>!,;:±×·÷≤≥≠≈∞→°":
+        if char in "+-−=*/()[]|<>!,;:.±×·÷≤≥≠≈∞→°∠△≅⊥∥":
             return _leaf("mo", "−" if char == "-" else char)
+        if char == "'":
+            return _Part("<mo>′</mo>", "'")            # f'(x)
+        if char == "%":
+            return _leaf("mtext", char)                # 50% as a writer types it, though TeX wants \%
         raise ValueError("unsupported character")
 
     def command(self, depth: int) -> _Part:
         match = _NAME.match(self.source, self.at)
         if not match:
             char = self.source[self.at:self.at + 1]
-            if char in (",", ";", " "):
+            if char in (",", ";", ":", " "):
                 self.at += 1
                 return _Part('<mspace width="0.2em"/>', " ")
-            if char in ("{", "}", "%"):
+            if char == "!":
+                self.at += 1
+                return _Part("", "")
+            if char in ("{", "}"):
                 self.at += 1
                 return _leaf("mo", char)
+            if char in ("%", "$"):
+                self.at += 1
+                return _leaf("mtext", char)       # not an operator: no space between 5 and %
             raise ValueError("missing command")
         name = match[0]
         self.at = match.end()
@@ -230,8 +293,26 @@ class _Parser:
             top, bottom = self.group(depth), self.group(depth)
             return _Part(f"<mfrac>{top.html}{bottom.html}</mfrac>", f"{_factor(top.plain)}/{_factor(bottom.plain)}", True)
         if name == "sqrt":
+            index = None
+            if self.peek() == "[":
+                closing = self.source.find("]", self.at)
+                index = _parse(self.source[self.at + 1:closing]) if closing > self.at + 1 else None
+                if index is None:
+                    raise ValueError("unreadable root index")
+                self.at = closing + 1
             root = self.group(depth)
-            return _Part(f"<msqrt>{root.html}</msqrt>", f"√({root.plain})")
+            if index is None or index.plain == "2":
+                return _Part(f"<msqrt>{root.html}</msqrt>", f"√({root.plain})")
+            sign = _ROOTS.get(index.plain) or _script_text(index.plain, True) + "√"
+            return _Part(f"<mroot>{root.html}{index.html}</mroot>", f"{sign}({root.plain})")
+        if name in _ACCENTS:
+            mark, combining = _ACCENTS[name]
+            under = self.group(depth)
+            plain = "".join(char + combining if not char.isspace() else char for char in under.plain)
+            if name == "overline":
+                # No overline character stretches across "AB" in the math font: draw the line.
+                return _Part(f'<mrow style="border-top:0.06em solid currentColor;padding-top:0.06em">{under.html}</mrow>', plain)
+            return _Part(f'<mover accent="true">{under.html}<mo>{escape(mark)}</mo></mover>', plain)
         if name in ("mathrm", "text", "ce"):
             # Only charge groups can nest inside the otherwise literal chemistry argument.
             literal = re.compile(r"\{((?:[^{}\\]|\{[0-9]*[+-]\})+)\}").match(self.source, self.at)
@@ -245,8 +326,20 @@ class _Parser:
             return _leaf("mo", _SYMBOLS[name])
         if name in _GREEK:
             return _leaf("mi", _GREEK[name])
-        if name in ("left", "right") and self.peek() in ("(", ")", "[", "]", "|"):
-            return self.atom(depth + 1)
+        if name == "left" and self.peek() in _OPENERS:
+            # \left( … \right) is one group, so its brackets grow together and a script after
+            # \right belongs to the whole of it, as in TeX.
+            opening = self.source[self.at]
+            self.at += 1
+            inside = self.sequence(depth + 1)
+            right = _RIGHT.match(self.source, self.at)
+            if not right:
+                raise ValueError("\\left without \\right")
+            self.at = right.end()
+            closing = right[1]
+            html = (f'<mrow><mo lspace="0" rspace="0">{escape(opening)}</mo>{inside.html}'
+                    f'<mo lspace="0" rspace="0">{escape(closing)}</mo></mrow>')
+            return _Part(html, opening + inside.plain + closing)
         if name in ("quad", "qquad"):
             return _Part(f'<mspace width="{1 if name == "quad" else 2}em"/>', " ")
         raise ValueError("unsupported command")
@@ -271,11 +364,11 @@ def math_runs(text: str) -> list[tuple[str, str | None]]:
     runs = []
     kept = 0
     for marker in MATH_SPAN.finditer(text):
-        part = _parse(marker[1])
+        part = _parse(_repair(marker[1]))
         if part:
             if kept < marker.start():
                 runs.append((text[kept:marker.start()], None))
-            markup = ('<math xmlns="http://www.w3.org/1998/Math/MathML" style="math-style:normal">'
+            markup = (f'<math xmlns="http://www.w3.org/1998/Math/MathML" style="math-style:normal;font-family:{MATH_FONTS}">'
                       + part.html + "</math>")
             runs.append((part.plain, markup))
             kept = marker.end()
@@ -305,3 +398,43 @@ def plain_math(text: str) -> str:
 
 def html_math(text: str) -> str:
     return "".join(markup or escape(words) for words, markup in math_runs(text))
+
+
+# LaTeX the page would print as it is: a command outside \( \), an unmatched marker, or
+# TeX between dollar signs. A price ("$5 and $6") has no command, script or brace in it.
+_STRAY = re.compile(r"\\(?:[A-Za-z]+|[()\[\]])")
+_DOLLAR_TEX = re.compile(r"\$[^$\n]{0,80}?(?:\\[A-Za-z]|[\^_{}])[^$\n]{0,80}?\$")
+
+
+def _show(text: str) -> str:
+    shown = "".join("\\" + _LOST[c] if c in "\x0c\x08" else c for c in text)
+    return shown if len(shown) <= 60 else shown[:57] + "…"
+
+
+def unreadable_math(text) -> list[str]:
+    """What in this text would print as raw LaTeX: a marked span outside the closed
+    vocabulary (or broken), LaTeX written outside \\( \\), or a backslash JSON ate
+    from a command. Empty when every expression typesets. No model."""
+    if not isinstance(text, str) or not any(c in text for c in "\\$\x0c\x08\t\r\n"):
+        return []
+    found, outside, kept = [], [], 0
+    for marker in MATH_SPAN.finditer(text):
+        outside.append(text[kept:marker.start()])
+        kept = marker.end()
+        if _parse(_repair(marker[1])) is None:
+            found.append(_show(marker[0]))
+    outside.append(text[kept:])
+    rest = " ".join(outside)
+    found += [m[0] for m in _STRAY.finditer(rest)]
+    found += [_show(m[0]) for m in _DOLLAR_TEX.finditer(rest)]
+    # Outside a span a tab or a line break before "an" is prose; a form feed or a backspace never is.
+    found += ["\\" + _LOST[m[1]] + m[2] for m in _LOST_RE.finditer(rest) if m[1] in "\x0c\x08"]
+    return list(dict.fromkeys(found))
+
+
+def unreadable_fields(value) -> list[str]:
+    """``unreadable_math`` over every string in a JSON value, each found once."""
+    if isinstance(value, str):
+        return unreadable_math(value)
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ()
+    return list(dict.fromkeys(found for item in items for found in unreadable_fields(item)))

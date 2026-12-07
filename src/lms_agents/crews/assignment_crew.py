@@ -25,7 +25,7 @@ import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.math_notation import plain_fields
+from src.lms_agents.tools.math_notation import plain_fields, unreadable_fields
 from src.lms_agents.tools.grade_levels import grade_label, grade_to_int, grade_overlap_sql, grade_overlap_named
 from src.lms_agents.tools.standards_match import match_topic, standards_subject
 from src.lms_agents.tools.pedagogy_director import (
@@ -36,7 +36,7 @@ from src.lms_agents.tools.pedagogy_director import (
     video_comprehension_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
-from src.lms_agents.tools import chat_pictures, create_catalog, grade_line, picture_library, sheet_level, textbook_sheets
+from src.lms_agents.tools import chat_pictures, create_catalog, grade_line, math_notation, picture_library, sheet_level, textbook_sheets
 from src.lms_agents.tools.math_figures import MATH_QA_GUIDE, MATH_VISUAL_GUIDE, math_visual_issues
 from src.lms_agents.tools.punnett_square import valid_parents
 from src.lms_agents.tools import diagram_library
@@ -85,6 +85,7 @@ QA_BLOCKING_KINDS = frozenset({
 QA_FIXED_CHECKS = frozenset({
     "implied_visual_missing", "visual_format", "structured_visual", "topic_range",
     "question_count", "banned_terms", "paragraph_reference", "result_drawn", "video_answer_key", "video_evidence",
+    "unreadable_math",
 })
 # The check each kind of defect is filed under in `qa_report.checks` (what the
 # assignment page and the stored report show).
@@ -526,11 +527,18 @@ def structured_visual_issues(content: dict, work_order: dict | None = None) -> l
 def math_writing_guidance(grade, subject) -> str:
     if (grade_to_int(grade_label(grade)) or 0) < 6 or standards_subject(subject) not in {"Math", "Science"}:
         return ""
-    return (r" For stacked fractions, radicals, general powers or indices, put a small LaTeX expression "
-            r"between \( and \) in authored question, choice, explanation and key text. Examples: "
-            r"\(\frac{x+1}{x-1}\), \(\sqrt{x^2+4}\), \(\log_{2}(x)\), \(\ce{SO4^2-}\). "
-            r"Use braces around grouped arguments. Escape each backslash in JSON. Keep simple prose, "
+    return (r" For stacked fractions, mixed numbers, radicals, general powers or indices, chemical formulas and "
+            r"geometry marks, put a small LaTeX expression between \( and \) in authored question, choice, "
+            r"explanation and key text. Examples: \(\frac{x+1}{x-1}\), \(2\frac{1}{2}\), \(\sqrt[3]{x^2+4}\), "
+            r"\(\log_{2}(x)\), \(m\angle A = 45^\circ\), \(\overline{AB}\), \(\bar{x}\), "
+            r"\(\ce{2H2(g) + O2(g) -> 2H2O(l)}\), \(\ce{SO4^2-}\). Only these commands typeset, and any other "
+            r"prints exactly as written, so spell it in words: " + _MATH_COMMAND_LIST + r". "
+            r"Use braces around grouped arguments. Escape each backslash in JSON (\\frac). Keep simple prose, "
             r"currency, structured diagram data and identifiers such as G1 as written.")
+
+
+_MATH_COMMAND_LIST = ", ".join("\\" + name for name in sorted(math_notation.COMMANDS - set(math_notation.GREEK))) \
+    + r" and Greek letters by name (\alpha, \Delta)"
 
 
 def secondary_visual_guidance(grade, subject) -> str:
@@ -553,7 +561,30 @@ def secondary_visual_guidance(grade, subject) -> str:
 def printed_view(content_output: dict, rubric_output: dict | None, template_id: str = "worksheet") -> dict:
     """The student copy and the answer key as the templates print them: the key
     answer is the rubric's (as in render_python_view), paragraphs carry the
-    numbers the page gives them, and nothing unprinted is included."""
+    numbers the page gives them, and nothing unprinted is included. Math is in
+    its plain spelling; ``_printed_source`` keeps the \\( \\) markup."""
+    return plain_fields(_printed_source(content_output, rubric_output, template_id))
+
+
+def _detect_unreadable_math(content_output: dict, rubric_output: dict | None, template_id: str = "worksheet") -> list[str]:
+    """Places on the printed page that would show LaTeX as it was written: a
+    \\( \\) expression outside the commands the page can typeset, LaTeX outside
+    \\( \\), or a command whose backslash JSON turned into a control character.
+    One line per question (or box) that has any."""
+    view = _printed_source(content_output, rubric_output, template_id)
+    found = []
+    for q in view.get("questions") or []:
+        bad = unreadable_fields(q)
+        if bad:
+            found.append(f"Question {q.get('question_number', '?')}: {', '.join(bad[:4])}")
+    for key, value in view.items():
+        bad = unreadable_fields(value) if key != "questions" else []
+        if bad:
+            found.append(f"The {key.replace('_', ' ')}: {', '.join(bad[:4])}")
+    return found
+
+
+def _printed_source(content_output: dict, rubric_output: dict | None, template_id: str = "worksheet") -> dict:
     content = content_output if isinstance(content_output, dict) else {}
     key = {}
     answer_key = rubric_output.get("answer_key") if isinstance(rubric_output, dict) else None
@@ -606,7 +637,7 @@ def printed_view(content_output: dict, rubric_output: dict | None, template_id: 
     if with_codes and isinstance(content.get("standards_glossary"), dict):
         view["section_headings"] = content["standards_glossary"]
     view["questions"] = questions
-    return plain_fields(view)
+    return view
 
 
 def fold_unprinted_options(content: dict) -> list[str]:
@@ -827,18 +858,34 @@ def _call_claude(client: anthropic.Anthropic, model: str, system, user: str, max
     return response_text(resp)
 
 
+_ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|[\s\S])")
+
+
+def _loads_json(text: str):
+    """json.loads, and when only a backslash escape is wrong, again with each one JSON
+    does not know doubled: a writer that puts \\( \\sqrt{x} \\) in a string without
+    escaping it meant the backslash, and the whole reply was lost to one character.
+    (\\frac and \\times are escapes JSON does know; math_notation gives them back.)"""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        if "escape" not in exc.msg:
+            raise
+    return json.loads(_ESCAPE.sub(lambda m: m[0] if m[1][0] in '"\\/bfnrt' or len(m[1]) == 5 else "\\\\" + m[1], text))
+
+
 def _extract_json(text: str) -> dict | list | None:
     """Extract JSON from a Claude response that may have markdown fences."""
     # Try the whole thing first
     try:
-        return json.loads(text)
+        return _loads_json(text)
     except json.JSONDecodeError:
         pass
     # Try extracting from code fences
     match = re.search(r"```(?:json)?\s*\n?([\s\S]*?)\n?```", text)
     if match:
         try:
-            return json.loads(match.group(1))
+            return _loads_json(match.group(1))
         except json.JSONDecodeError:
             pass
     # Try finding first { or [
@@ -854,7 +901,7 @@ def _extract_json(text: str) -> dict | list | None:
                     depth -= 1
                     if depth == 0:
                         try:
-                            return json.loads(text[start:i + 1])
+                            return _loads_json(text[start:i + 1])
                         except json.JSONDecodeError:
                             break
     return None
@@ -2383,6 +2430,22 @@ At most 6 minor defects; list every blocking one."""
         log.info(
             f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(bracket_violations)} bracketed visuals — forcing rejection"
         )
+
+    # Post-check: math the page would print as raw LaTeX ("\(\overrightarrow{AB}\)", "\frac{1}{2}"
+    # outside the markers, "rac{1}{2}" after JSON ate a backslash). The judge reads the plain
+    # spelling and cannot see it, so code decides.
+    unreadable = _detect_unreadable_math(content_output, rubric_output, template_id)
+    if unreadable:
+        _fail_fixed_check(
+            result, "unreadable_math",
+            f"{len(unreadable)} place(s) would print math as raw LaTeX",
+            [f"Math that cannot be typeset: {u}" for u in unreadable],
+            "These places would print LaTeX exactly as written. Put every expression between \\( and \\), "
+            "use only the commands the writing rules list, escape each backslash in JSON (\\\\frac), and spell "
+            "anything else in words or plain symbols. " + "; ".join(unreadable[:6])
+            + (f" (and {len(unreadable) - 6} more)" if len(unreadable) > 6 else ""),
+        )
+        log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(unreadable)} place(s) with unreadable math")
 
     # Post-check: the Topic names its own number range ("adding within 20") and
     # a question's numbers leave it. A teacher would send that sheet back, so it

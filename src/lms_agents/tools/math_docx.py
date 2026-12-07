@@ -25,7 +25,7 @@ def add_word_equations(doc, *, pictures=True):
     if pictures and markup:
         # Capture every distinct expression once at 12pt, the normal Word text size.
         outputs = draw([f'<span style="font-size:12pt">{m}</span>' for m in markup],
-                       css="<style>.vx-row .vx{padding:0;background:transparent}</style>", measure_baseline=True)
+                       css="<style>.vx-row .vx{padding:0}</style>", measure_baseline=True, transparent=True)
         markup.update(zip(markup, outputs))
     for original, fragments in jobs:
         font_size = original.font.size
