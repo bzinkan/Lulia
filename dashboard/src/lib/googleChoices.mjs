@@ -18,6 +18,8 @@ export function googleChoicesFor(templateId) {
   if (NOT_SHEETS.has(template)) return [];
   // A teacher guide's board pictures (Phase 119); the guide itself stays a page to print.
   if (template === 'teacher_guide') return [{ kind: 'slides', label: 'Google Slides' }];
+  // Key terms (Phase 184) are a page of words and what they mean: a Doc, never a Form or slides.
+  if (template === 'key_terms') return [{ kind: 'doc', label: 'Google Doc' }];
   if (template === 'slide_deck') return [{ kind: 'slides', label: 'Google Slides' }];
   if (template === 'student_slides') return [{ kind: 'student_slides', label: 'Google Slides' }];
   return [

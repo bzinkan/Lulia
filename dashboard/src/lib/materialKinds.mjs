@@ -5,7 +5,8 @@
 export const KINDS = {
   warm_up:         { label: 'Warm-up',         colour: '#C9822B', group: 'warm_up' },
   teacher_guide:   { label: 'Teacher guide',   colour: '#2F7F8C', group: 'guide' },
-  slides:          { label: 'Slides',          colour: '#C79A2C', group: 'slides' },
+  key_terms:       { label: 'Key terms',       colour: '#6A7F3A', group: 'other' },
+  slides:         { label: 'Slides',          colour: '#C79A2C', group: 'slides' },
   worksheet:       { label: 'Worksheet',       colour: '#5E9A80', group: 'worksheet' },
   student_slides:  { label: 'Student slides',  colour: '#B0832A', group: 'slides' },
   reteach:         { label: 'Reteach',         colour: '#4F7F6B', group: 'worksheet' },

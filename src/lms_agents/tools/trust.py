@@ -38,8 +38,16 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
     slides = qa.get("deck_check") if isinstance(qa.get("deck_check"), dict) else None
     guide = qa.get("guide") if isinstance(qa.get("guide"), dict) else None          # a teacher guide on Create (Phase 132)
     from_file = qa.get("from_file") if isinstance(qa.get("from_file"), dict) else None    # a quiz read from the teacher's file (Phase 162)
+    terms = qa.get("key_terms") if isinstance(qa.get("key_terms"), dict) else None      # key terms (Phase 184)
     look_at = []
-    if guide is not None:
+    if terms is not None:
+        # Every definition was given a verdict by a checker of the other family; what it held back was taken out.
+        checked, score_int, has_content = bool(terms.get("checked")), None, False
+        look_at = [{"slide": None, "what": str(c)} for c in terms.get("check_these") or [] if c]
+        problems = len(look_at)
+        label = ("Definitions not checked. Read them before class" if not checked
+                 else f"Definitions checked · {problems} to look at" if problems else "Definitions checked")
+    elif guide is not None:
         checked, score_int = bool(guide.get("checked")), None
         look_at = [{"slide": None, "what": str(c)} for c in guide.get("check_these") or [] if c]
         problems = len(look_at)

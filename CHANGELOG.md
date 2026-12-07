@@ -22,6 +22,17 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 184 — Key terms and what they mean, for a unit and its lessons (2026-12-07)
+
+Brian asked Create for "key terms and definitions of the force and motion unit" and got a worksheet of ten questions on "key terms and definitions". Lulia had no material that is a list of words, so the request fell to a worksheet.
+
+- **Key terms is a material of its own.** Typed on Create ("key terms for this unit", "vocabulary for the friction lesson", "a word wall for photosynthesis"), chosen under More, or made from a standard or an HMH lesson in the Make window. A message that names another format, such as "a vocabulary quiz", still makes that format.
+- **The unit's own lessons.** Lulia finds the unit the words name in the class's plan (its calendar, HMH or Lulia's lessons, else its curriculum), with the lessons in order and their standards, and groups the words under the lesson that first needs them: five a lesson, up to forty, or the number the teacher asks for. "This unit" is the one the class is on. One lesson, or any topic, makes one list.
+- **Checked word by word.** Code holds the definition's length for the grade, a term used in its own definition, a term listed twice and the grade's banned words. The checker reads every definition; what it holds back is rewritten once, and anything still wrong is taken out and listed under the list. A list nobody could check says so.
+- **Changed by message.** "Use simpler words", "add friction and gravity" or "take out 7" changes only those words, and every other word stays exactly as it was. "Leave the definitions blank" gives students lines to write the meanings in at once, with no model call, and the teacher's copy keeps them. "Put the definitions back" undoes it.
+- **Where it goes.** It prints plain, with a teacher copy that shows each term's standard, and downloads as Word or saves as a Google Doc. Materials, the Calendar and Create call it Key terms, with a book icon and "For students to keep".
+- Not built: games that use key terms, and key terms planned by Next Week. Tried with stand-in models only: no real model has written or checked a list yet.
+
 ## Phase 183 — Coordinate grids print at the size the Word copy draws them (2026-12-07)
 
 Brian printed a coordinate-plane warm-up and its grids were small. The same sheet exported to Word had grids "the right size". The Word copy draws each grid at its own size. The printed page drew every picture on a warm-up or exit ticket at 60%, a rule meant for two tickets on one page that also applied when only one printed. Grade 6-12 math worksheets also held each graph to 198 px. Both printed boxes of 11 to 15 px, under the 17 px a student can count (Phase 161).

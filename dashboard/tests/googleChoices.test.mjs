@@ -11,6 +11,7 @@ test('a sheet offers a Form, a Doc and Slides; a deck and student slides offer S
   assert.deepEqual(googleChoicesFor('teacher_guide'), [{ kind: 'slides', label: 'Google Slides' }]);
   assert.deepEqual(googleChoicesFor('student_slides').map((c) => c.kind), ['student_slides']);
   assert.deepEqual(googleChoicesFor('label_diagram'), []);
+  assert.deepEqual(googleChoicesFor('key_terms'), [{ kind: 'doc', label: 'Google Doc' }]);
   assert.deepEqual(googleChoicesFor(undefined).map((c) => c.kind), ['form', 'doc', 'slides']);
 });
 

@@ -12,6 +12,7 @@ import PrintDialog from '@/components/PrintDialog';
 import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
+import { keyTermsChips, termCountLine } from '@/lib/keyTerms.mjs';
 import ClassroomDraftButton from '@/components/integrations/ClassroomDraftButton';
 import { stagesFor } from '@/lib/materialView.mjs';
 import { LEVELS, fileShownFirst } from '@/lib/makeChoices.mjs';
@@ -81,6 +82,7 @@ export const GUIDE_CHIPS = ['Make it shorter', 'Use simpler words', 'Use a diffe
 // An online activity is drawn from the library and not edited at all.
 function chipsFor(templateId, assignment, delivery) {
   if (templateId === 'teacher_guide') return GUIDE_CHIPS.map((text) => ({ text }));
+  if (templateId === 'key_terms') return keyTermsChips(assignment);
   if (templateId === 'slide_deck') return DECK_CHIPS.filter((text) => assignment?.question_count !== 0 || !/questions/.test(text)).map((text) => ({ text }));
   if (templateId === ACTIVITY_TEMPLATE) return [];
   return CHIPS.filter((c) => (!c.template || (c.template !== templateId && c.template !== delivery)) && (!c.needs || assignment?.[c.needs]));
@@ -105,6 +107,7 @@ function artifactMeta(artifact) {
   if (artifact.look === 'ink_saver') bits.push('Ink saver');
   if (artifact.level && artifact.level !== 'on_grade') bits.push(LEVELS.find((l) => l.id === artifact.level)?.label);
   if (artifact.slide_count) bits.push(`${artifact.slide_count} slides`);
+  else if (artifact.output_template_id === 'key_terms') bits.push(termCountLine(artifact.term_count));
   else if (artifact.question_count) bits.push(`${artifact.question_count} questions`);
   if (artifact.output_template_id === 'homework_packet' && artifact.question_count) {
     const nights = Math.min(5, artifact.question_count);
@@ -231,6 +234,8 @@ export default function ArtifactPane({
   const showSlides = isStudentSlides && artifact?.status === 'complete';
   // A teacher guide (Phase 119, on Create since Phase 132) is one page for the teacher: no student copy and no key.
   const isGuide = artifact?.output_template_id === 'teacher_guide';
+  // Key terms (Phase 184): the student copy and the teacher's, which names the standard each word serves. No answer key.
+  const isKeyTerms = artifact?.output_template_id === 'key_terms';
   useEffect(() => { setTab(isStudentSlides ? 'slides' : isGuide ? 'teacher' : 'student'); }, [artifactId, isStudentSlides, isGuide]);
   useEffect(() => {
     if (!showSlides || tab !== 'slides' || slidesView?.id === artifactId) return undefined;
@@ -479,7 +484,7 @@ export default function ArtifactPane({
             )}
             <button type="button" onClick={() => setTab('student')} className={toggle(tab === 'student')} style={{ background: tab === 'student' ? 'var(--teal)' : 'var(--cream)', color: tab === 'student' ? 'white' : 'var(--text-dark)' }}>{isStudentSlides ? 'As a sheet' : 'Student'}</button>
             <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')} style={{ background: tab === 'teacher' ? 'var(--teal)' : 'var(--cream)', color: tab === 'teacher' ? 'white' : 'var(--text-dark)' }}>
-              <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
+              <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : isKeyTerms ? 'Teacher copy' : 'With key'}
             </button>
           </div>
           {tab !== 'slides' && <button type="button" disabled={!!busy} onClick={printStudent} className={btn} style={btnStyle}>
@@ -490,8 +495,8 @@ export default function ArtifactPane({
             {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
           </button>}
           <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
-            studentSlidesOnly={tab === 'slides'} wanted={wanted}
-            label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides' : 'Export worksheet'} className={btn} style={btnStyle} />
+            studentSlidesOnly={tab === 'slides'} wanted={wanted} keyTerms={isKeyTerms}
+            label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides' : isKeyTerms ? 'Export key terms' : 'Export worksheet'} className={btn} style={btnStyle} />
           <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
             <ExternalLink className="w-3.5 h-3.5" /> Open
           </Link>

@@ -1011,7 +1011,7 @@ DAY_LABELS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday Review")
 PACKET_DAYS = 5
 GLOSSARY_TEMPLATES = ("homework_packet", "study_guide")
 SHEET_FAMILY = ("worksheet", "warm_up", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide",
-                "reading_comprehension", "graphic_organizer", "writing_prompts")
+                "reading_comprehension", "graphic_organizer", "writing_prompts", "key_terms")
 
 
 def short_code(code) -> str:
@@ -1978,6 +1978,63 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
     return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 
+_KEY_TERMS_CSS = """<style>
+      .sheet .kt-group { margin: 0 0 16px; }
+      .sheet .kt-list { width: 100%; border-collapse: collapse; }
+      .sheet .kt-list tr { break-inside: avoid; page-break-inside: avoid; }
+      .sheet .kt-list td { border-bottom: 1px solid var(--t-border, #d9cfc2); padding: 8px 6px; vertical-align: top; }
+      .sheet .kt-n { width: 26px; font-weight: 700; color: var(--t-band, #2F6F78); }
+      .sheet .kt-term { width: 30%; font-family: var(--t-heading-font); font-size: 1.08em; font-weight: 700; color: var(--t-text, #2b2622); }
+      .sheet .kt-code { display: block; margin-top: 3px; font: 600 9.5px var(--t-body-font, sans-serif); color: var(--t-text-muted, #8a8078); }
+      .sheet .kt-def { line-height: 1.45; }
+      .sheet .kt-ex { margin-top: 3px; font-style: italic; color: var(--t-text-secondary, #6b625b); }
+      .sheet .kt-line { border-bottom: 1px solid #9a918a; height: 26px; }
+      .sheet .kt-note { font-size: 11px; color: var(--t-text-secondary, #6b625b); margin: 0 0 10px; }
+    </style>"""
+
+
+def render_key_terms(content: dict, config: dict, answer_key: bool = False) -> str:
+    """The key terms of a unit or a lesson (Phase 184): a group a lesson, each term beside what it means and an example.
+    With `layout.definitions` "blank" the student copy has lines to write the meaning in, and the teacher's copy (the
+    key) keeps them. The teacher's copy shows the standard each term serves."""
+    import html as _html
+
+    title = _html.escape(str(content.get("title") or "Key Terms"))
+    blank = ((content.get("layout") or {}).get("definitions") == "blank")
+    lines = blank and not answer_key
+    groups = [g for g in content.get("groups") or [] if isinstance(g, dict) and g.get("terms")]
+    codes = sorted({str(t.get("standard_code")) for g in groups for t in g["terms"] if t.get("standard_code")})
+    count = sum(len(g["terms"]) for g in groups)
+    kicker = config.get("name") or "Key Terms"
+    body = _sheet_band(title, kicker, _code_chips(codes, [f"{count} terms"]), answer_key=blank and answer_key)
+    if not answer_key and not looks.current():
+        body += _NAMEBAR
+    if answer_key and not blank:
+        body += '<div class="kt-note">Teacher copy · the standard each term serves is under it.</div>'
+    elif lines:
+        body += '<div class="instructions">Write what each term means in your own words.</div>'
+    for group in groups:
+        rows = ""
+        for term in group["terms"]:
+            code = (f'<span class="kt-code">{_html.escape(short_code(term["standard_code"]))}</span>'
+                    if answer_key and term.get("standard_code") else "")
+            if lines:
+                meaning = '<div class="kt-line"></div><div class="kt-line"></div>'
+            else:
+                meaning = _html.escape(str(term.get("definition") or ""))
+                if term.get("example"):
+                    meaning += f'<div class="kt-ex">Example: {_html.escape(str(term["example"]))}</div>'
+            rows += (f'<tr><td class="kt-n">{term.get("n", "")}</td>'
+                     f'<td class="kt-term">{_html.escape(str(term.get("term") or ""))}{code}</td>'
+                     f'<td class="kt-def">{meaning}</td></tr>')
+        head = (f'<div class="day-head"><div class="day-name">{_html.escape(str(group["title"]))}</div></div>'
+                if group.get("title") and len(groups) > 1 else "")
+        body += f'<div class="kt-group">{head}<table class="kt-list">{rows}</table></div>'
+    body += _keep(f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>')
+    doc = _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=blank and answer_key)
+    return doc.replace("</head>", _KEY_TERMS_CSS + "</head>", 1)
+
+
 def render_reading_comprehension(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render reading comprehension — passage with line numbers + questions."""
     title = content.get("title", "Reading Comprehension")
@@ -2730,6 +2787,7 @@ RENDERERS = {
     "graphic_organizer": render_graphic_organizer,
     "morning_work": render_morning_work,
     "study_guide": render_study_guide,
+    "key_terms": render_key_terms,          # a unit's or a lesson's words and what they mean (Phase 184)
     "reading_comprehension": render_reading_comprehension,
     "word_search": render_word_search,
     "crossword": render_crossword,
