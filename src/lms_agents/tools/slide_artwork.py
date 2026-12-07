@@ -46,9 +46,9 @@ def artwork_caption(work_order, description=""):
         context = " ".join(str(s or "") for s in (art_subject(work_order), work_order.get("topic"), description))
         if (work_order.get("humanities_activity") in ("historical_corroboration", "ap_us_history_dbq") or
                 re.search(r"histor|century|ancient|medieval|colonial|reconstruction|revolution|civil war|suffrage|\b1\d{3}\b", context, re.I)):
-            return "AI-generated historical reconstruction"
-        return "AI-generated illustration of the setting"
-    return "AI-generated literary illustration" if subject == "ela" else ""
+            return "Lulia generated historical reconstruction"
+        return "Lulia generated illustration of the setting"
+    return "Lulia generated literary illustration" if subject == "ela" else ""
 
 
 def encoded_art(content: dict | None, field: str = FIELD) -> str:

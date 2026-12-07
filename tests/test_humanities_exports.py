@@ -204,17 +204,15 @@ def test_poem_lines_keep_the_stanza_break_and_indentation():
     assert any("First line\n\n2.     One indented line" in item.get("description", "") for item in forms)
 
 
-def test_generated_images_are_captioned_as_illustrations(monkeypatch):
+def test_generated_images_are_captioned_as_illustrations():
     import base64
     from PIL import Image
-    from src.lms_agents.tools import slide_artwork
 
     picture = io.BytesIO()
     Image.new("RGB", (8, 8), "gray").save(picture, "JPEG")
     encoded = base64.b64encode(picture.getvalue()).decode()
     scene = "A reconstructed scene inside the town council chamber."
-    caption = "AI-generated historical reconstruction"
-    monkeypatch.setattr(slide_artwork, "artwork_caption", lambda *args: caption, raising=False)
+    caption = "Lulia generated historical reconstruction"
     row = material()
     content = row["content_json"]
     content.update(slide_artwork=encoded, question_artwork=encoded, worksheet_artwork=encoded,

@@ -38,10 +38,11 @@ def test_sunburst_cover_prompt_respects_style_without_changing_worksheet_artwork
     assert slide_artwork.image_style_for({"subject": "English Language Arts"}) == "photorealistic"
     assert slide_artwork.image_style_for({"subject": "Social Studies", "slide_image_style": "standard"}) == "photorealistic"
     assert slide_artwork.image_style_for({"subject": "General", "art_subject": "APUSH"}) == "photorealistic"
-    assert slide_artwork.artwork_caption({"subject": "General", "art_subject": "English"}) == "AI-generated literary illustration"
+    assert slide_artwork.artwork_caption({"subject": "General", "art_subject": "English"}) == "Lulia generated literary illustration"
     from src.lms_agents.tools.assignment_pptx import deck_work_order
     plain = {"subject": "General", "art_subject": "History", "topic": "The Civil War"}
-    assert slide_artwork.artwork_caption(deck_work_order({"work_order": plain})) == "AI-generated historical reconstruction"
+    assert slide_artwork.artwork_caption(deck_work_order({"work_order": plain})) == "Lulia generated historical reconstruction"
+    assert slide_artwork.artwork_caption({"subject": "Civics"}) == "Lulia generated illustration of the setting"
     assert slide_artwork.image_style_for({"subject": "Biology"}) is None
     assert "editorial illustration" in standard and "photorealistic photograph" in photo
     assert "black-and-white copier" in worksheet and "photorealistic" not in worksheet
