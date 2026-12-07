@@ -714,11 +714,11 @@ def _insert_page(conn, batch_id: str, seq: int, **f) -> None:
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO scan_pages (batch_id, seq, code, page_number, page_count, assignment_id, student_id, "
-        "class_number, status, note, storage_key, submission_id, file_id, file_page) "
-        "VALUES (%s::uuid, %s, %s, %s, %s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s::uuid, %s::uuid, %s)",
+        "class_number, status, note, storage_key, submission_id, file_id, file_page, name_key) "
+        "VALUES (%s::uuid, %s, %s, %s, %s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s::uuid, %s::uuid, %s, %s)",
         (batch_id, seq, f.get("code"), f.get("page"), f.get("pages"), f.get("assignment_id"), f.get("student_id"),
          f.get("class_number"), f.get("status", "matched"), f.get("note"), f.get("storage_key"),
-         f.get("submission_id"), f.get("file_id"), f.get("file_page")),
+         f.get("submission_id"), f.get("file_id"), f.get("file_page"), f.get("name_key")),
     )
     cur.close()
 
@@ -761,6 +761,7 @@ class Stack:
     def __init__(self, files: list[dict], storage):
         self.files, self.storage = files, storage
         self._open: dict[int, ScanFile] = {}
+        self.plain_sheet: dict | None = None             # the sheet its pages with no code are (plain_pages)
 
     def bytes_of(self, i: int) -> bytes:
         buf = io.BytesIO()
@@ -776,7 +777,11 @@ class Stack:
 
     def upright(self, p: dict):
         """A matched page redrawn upright."""
-        return redraw(self.file(p["file"]).page(p["file_page"] - 1), np.array(p["m"]))
+        img = self.file(p["file"]).page(p["file_page"] - 1)
+        if p.get("plain"):
+            from src.lms_agents.tools import plain_pages
+            return plain_pages.upright(img, p["plain"], plain_pages.page_of(self.plain_sheet, p["page"]))
+        return redraw(img, np.array(p["m"]))
 
     def close(self) -> None:
         for f in self._open.values():
@@ -846,10 +851,20 @@ def read_stack(conn, batch_id: str, stack: Stack) -> dict:
     return {"pages": pages, "files": files, "duplicate_files": sum(f["duplicate"] for f in files)}
 
 
-def sort_stack(conn, batch: dict, pages: list[dict]) -> dict:
+def read_and_place(conn, batch: dict, stack: Stack) -> dict:
+    """``read_stack``, then the pages with no code placed on the sheet the teacher said they are
+    (``plain_pages.place_stack``, kept as ``read["plain"]``). Needs the stack's files open."""
+    from src.lms_agents.tools import plain_pages
+    read = read_stack(conn, batch["batch_id"], stack)
+    plain_pages.place_stack(conn, batch, stack, read)
+    return read
+
+
+def sort_stack(conn, batch: dict, pages: list[dict], plain: dict | None = None) -> dict:
     """Which pages are whose: ``{"codes", "copies", "problems", "offers", "sides"}``. A problem is a page
-    with the ``status``, ``note`` and ``assignment_id`` it is kept with. Nothing is stored or graded."""
-    from src.lms_agents.tools import scan_sides
+    with the ``status``, ``note`` and ``assignment_id`` it is kept with. Nothing is stored or graded.
+    ``plain`` is ``read["plain"]``: the sheet the pages with no code were placed on."""
+    from src.lms_agents.tools import plain_pages, scan_sides
 
     problems: list[dict] = []
 
@@ -864,10 +879,17 @@ def sort_stack(conn, batch: dict, pages: list[dict]) -> dict:
             problem(p, "blank", None)
         else:
             problem(p, "unreadable", f"Could not open {p.get('filename')}: {p['error']}"[:200] if p.get("why") == "file"
-                    else NOTES[p.get("why") or "no_code"])
-    codes = sc.lookup_codes(conn, [p["code"] for p in read])
+                    else plain_pages.unread_note(p) or NOTES[p.get("why") or "no_code"])
+
+    def lookup():
+        found = sc.lookup_codes(conn, [p["code"] for p in read if p["code"] != plain_pages.PLAIN])
+        if (plain or {}).get("info"):
+            found[plain_pages.PLAIN] = plain["info"]
+        return found
+
+    codes = lookup()
     if _look_at_own_sheets(conn, codes, batch["teacher_id"]):      # copies printed sideways are marked now
-        codes = sc.lookup_codes(conn, [p["code"] for p in read])
+        codes = lookup()
     known: list[dict] = []
     for p in read:
         info = codes.get(p["code"])
@@ -911,6 +933,20 @@ def sort_stack(conn, batch: dict, pages: list[dict]) -> dict:
                 + [{**p, "status": "needs_pairing"} for p in known if unnamed(p["code"])]
     for p in leftovers:
         problem(p, p["status"], NOTES[p["status"]], assignment_id=codes[p["code"]]["assignment_id"])
+    if len((plain or {}).get("versions") or []) > 1:
+        # Printed without codes, then the sheet was changed: each copy is marked against the version it shows.
+        kept = []
+        for c in copies:
+            if c["code"] == plain_pages.PLAIN:
+                version = plain_pages.version_of(c, plain["versions"])
+                if version is None:
+                    for p in c["pages"].values():
+                        problem(p, "unreadable", plain_pages.NOTES["plain_mixed"].format(title=plain.get("title") or "this sheet"))
+                    continue
+                if version[0] != c["assignment_id"]:
+                    c.update(assignment_id=version[0], earlier=version[1])
+            kept.append(c)
+        copies = kept
     return {"codes": codes, "copies": copies, "problems": problems, "offers": offers, "sides": sides}
 
 
@@ -983,7 +1019,7 @@ def _clear_previous_run(conn, batch_id: str) -> None:
 
 
 def load_batch(cur, batch_id: str) -> tuple[dict | None, list[dict]]:
-    cur.execute("SELECT batch_id::text, teacher_id::text, class_id::text, assignment_id::text, sides "
+    cur.execute("SELECT batch_id::text, teacher_id::text, class_id::text, assignment_id::text, sides, plain "
                 "FROM scan_batches WHERE batch_id = %s::uuid", (batch_id,))
     row = cur.fetchone()
     cur.execute("SELECT file_id::text, storage_key, filename, reading FROM scan_files WHERE batch_id = %s::uuid "
@@ -1058,10 +1094,12 @@ def _where(p: dict) -> dict:
 
 
 def _grade_stack(conn, batch: dict, stack: Stack, counts: dict, bucket: str, RealDictCursor) -> dict:
+    from src.lms_agents.tools import plain_pages
+
     batch_id, storage = batch["batch_id"], stack.storage
-    read = read_stack(conn, batch_id, stack)
+    read = read_and_place(conn, batch, stack)
     counts["pages"] = len(read["pages"])
-    found = sort_stack(conn, batch, read["pages"])
+    found = sort_stack(conn, batch, read["pages"], read.get("plain"))
     codes, copies = found["codes"], found["copies"]
     for p in sorted(found["problems"], key=lambda x: x["seq"]):
         counts[p["status"]] += 1
@@ -1080,6 +1118,9 @@ def _grade_stack(conn, batch: dict, stack: Stack, counts: dict, bucket: str, Rea
     for n, copy in enumerate(copies, 1):
         _beat(conn, batch_id)
         info = codes[copy["code"]]
+        if copy["code"] == plain_pages.PLAIN:
+            _grade_plain(conn, cur, batch, stack, n, copy, info, only_class, counts, tally)
+            continue
         names = names_to_cover(conn, info, sheet_names)
         if names is None:                               # decision 10: nothing of it is kept or read
             for i in sorted(copy["pages"]):
@@ -1118,7 +1159,11 @@ def _grade_stack(conn, batch: dict, stack: Stack, counts: dict, bucket: str, Rea
 
 
 def whose(cur, copy: dict, class_id: str | None) -> tuple[str | None, str | None, str | None, list[str]]:
-    """``(student_id, label, class_id, notes)`` for one copy: its code's student, else its class number."""
+    """``(student_id, label, class_id, notes)`` for one copy: its code's student, else its class number. A copy
+    printed without codes is nobody's until the teacher says (``plain_pages``)."""
+    from src.lms_agents.tools import plain_pages
+    if copy["code"] == plain_pages.PLAIN:
+        return None, None, class_id, [plain_pages.WHOSE]
     notes: list[str] = []
     student_id, label = copy["student_id"], None
     if not student_id:
@@ -1219,13 +1264,39 @@ def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info
         _insert_page(conn, batch_id, p["seq"] if p else first_seq, code=copy["code"], page=i, pages=expected,
                      assignment_id=copy["assignment_id"], student_id=student_id,
                      class_number=copy["class_number"], status=status, note=note, storage_key=key,
-                     submission_id=submission_id, **(_where(p) if p else {}))
+                     submission_id=submission_id, name_key=(p or {}).get("name_key"), **(_where(p) if p else {}))
     if submission_id:                       # only a copy that was graded takes the place of an earlier one
         for e in earlier:
             if not e["corrected"]:
                 replace_scan(cur, e["submission_id"])
                 tally["replaced"] += 1
     conn.commit()
+
+
+def _grade_plain(conn, cur, batch: dict, stack: Stack, n: int, copy: dict, info: dict, only_class: str | None,
+                 counts: dict, tally: dict) -> None:
+    """A copy printed without codes: each page redrawn on the sheet's own page, every Name box and the blank top
+    painted white with room for how sure the placement is, and the name kept as a picture for the teacher alone.
+    It is graded with no student, and the teacher says whose it is."""
+    from src.lms_agents.tools import plain_pages
+
+    batch_id, storage, bucket = batch["batch_id"], stack.storage, scans_bucket()
+    sheets: dict[int, tuple[bytes, str, dict | None]] = {}
+    for i in sorted(copy["pages"]):
+        p = copy["pages"][i]
+        ref = plain_pages.page_of(stack.plain_sheet, i)
+        page = stack.upright(p)
+        clean = jpeg(plain_pages.cover(page, ref, p["plain"].get("doubt") or 0.0))
+        key = f"scan-batches/{batch_id}/copy{n:03d}/p{i}.jpg"
+        storage.put_bytes(bucket, key, clean, content_type="image/jpeg")
+        if i == 1:                                        # never sent to a model; deleted after two weeks
+            name = plain_pages.name_picture(page, ref)
+            if name:
+                p["name_key"] = f"scan-batches/{batch_id}/copy{n:03d}/name.jpg"
+                storage.put_bytes(bucket, p["name_key"], name, content_type="image/jpeg")
+        sheets[i] = (clean, key, p)
+    class_id = info.get("class_id") or batch.get("class_id") or only_class
+    _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally, {})
 
 
 def resolve_class(batch_id: str, code: str, class_id: str) -> dict:

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canGrade, fileLine, headline, pagesWords, papersToGrade, scanTip } from '../src/lib/scanCheck.mjs';
+import {
+  canGrade, fileLine, headline, pagesWords, papersToGrade, scanTip, sheetGroups, startingClass, uncodedLine,
+} from '../src/lib/scanCheck.mjs';
 
 const sheet = (more) => ({ assignment_id: 'a', title: 'Fractions', pages: 4, papers: 20, complete: 20, missing_from_all: [], classes: ['5 Math'], ...more });
 const check = (more) => ({ pages: 80, papers: 20, complete: 20, sheets: [sheet()], problems: [], sides: { offers: [], chosen: null, waiting: 0 }, ...more });
@@ -72,4 +74,60 @@ test('a black-and-white scan gets a tip for next time, and grading is not held u
   assert.equal(scanTip(check({ files: [file({ black_white: true, duplicate: true })] })), null);
   assert.equal(fileLine(file({ black_white: true })), '40 pages · every code read · black and white');
   assert.equal(canGrade(check({ files: [file({ black_white: true })] })), true);
+});
+
+// Pages with no Lulia code (Phase 181).
+const uncoded = (more) => ({ pages: 6, placed: 0, papers: 0, error: null, chosen: null, ...more });
+const chosen = { assignment_id: 'q', title: 'Simple solutions quiz', class_id: 'c5', class_name: '5th Grade Science' };
+
+test('pages with no code ask which sheet they are, and cannot be graded yet', () => {
+  const loose = check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: uncoded() });
+  const line = headline(loose);
+  assert.equal(line.tone, 'wait');
+  assert.equal(line.title, '6 pages with no Lulia code');
+  assert.match(line.detail, /which sheet/);
+  assert.equal(line.card, true);               // the card asks it, so the page shows the card alone
+  assert.equal(canGrade(loose), false);
+  assert.equal(uncodedLine(uncoded()).title, '6 pages have no Lulia code');
+  assert.match(uncodedLine(uncoded()).detail, /whose each paper is/);
+  assert.equal(uncodedLine(uncoded({ pages: 1 })).title, '1 page has no Lulia code');
+  assert.equal(uncodedLine(uncoded({ pages: 0 })), null);
+  assert.equal(uncodedLine(null), null);
+});
+
+test('pages lined up with the chosen sheet are papers to grade, and the rest are counted', () => {
+  const all = uncoded({ placed: 6, papers: 3, chosen });
+  assert.equal(uncodedLine(all).detail, 'Every page lined up with “Simple solutions quiz” for 5th Grade Science, 3 papers.');
+  assert.match(uncodedLine(uncoded({ placed: 6, papers: 3, earlier: 1, chosen })).detail,
+    /3 papers\. 1 paper was printed before the sheet was changed, so it is marked against the version on it\.$/);
+  const some = uncoded({ placed: 4, papers: 2, chosen });
+  assert.equal(uncodedLine(some).detail, '4 of 6 pages lined up with “Simple solutions quiz” for 5th Grade Science, 2 papers. The others are listed below with why.');
+  const stack = check({ pages: 6, papers: 3, complete: 3, sheets: [sheet({ title: 'Simple solutions quiz', pages: 2, papers: 3 })], uncoded: all });
+  assert.equal(headline(stack).tone, 'good');
+  assert.equal(canGrade(stack), true);
+  assert.equal(fileLine({ pages: 6, read: 6, blank: 0, lined: 6 }), '6 pages · 6 lined up with the sheet');
+  assert.equal(fileLine({ pages: 6, read: 4, blank: 0, lined: 4 }), '6 pages · 4 lined up with the sheet · 2 not read');
+});
+
+test('a sheet that could not be opened says so', () => {
+  const broken = uncoded({ chosen, error: 'This sheet’s pages could not be read. Upload it again.' });
+  assert.equal(uncodedLine(broken).detail, 'This sheet’s pages could not be read. Upload it again.');
+  const line = headline(check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: broken }));
+  assert.equal(line.tone, 'bad');
+  assert.equal(line.title, 'This sheet’s pages could not be read. Upload it again.');
+});
+
+test('the sheet picker puts the class first, and the class follows the sheet', () => {
+  const sheets = [
+    { assignment_id: 'a', title: 'A', in_class: true }, { assignment_id: 'b', title: 'B', in_class: false },
+  ];
+  assert.deepEqual(sheetGroups(sheets).map((g) => [g.label, g.sheets.map((s) => s.assignment_id)]), [['This class', ['a']], ['Other sheets', ['b']]]);
+  assert.deepEqual(sheetGroups([sheets[1]]).map((g) => g.label), ['Your sheets']);
+  assert.deepEqual(sheetGroups([]), []);
+  const classes = [{ class_id: 'c5' }, { class_id: 'c6' }];
+  assert.equal(startingClass({ chosen, sheet: { class_id: 'c6' }, openClassId: 'c6', classes }), 'c5');
+  assert.equal(startingClass({ sheet: { class_id: 'c6' }, openClassId: 'c5', classes }), 'c6');
+  assert.equal(startingClass({ sheet: { class_id: null }, openClassId: 'c5', classes }), 'c5');
+  assert.equal(startingClass({ sheet: { class_id: 'gone' }, openClassId: null, classes }), '');
+  assert.equal(startingClass({ classes: [{ class_id: 'only' }] }), 'only');
 });

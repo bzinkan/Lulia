@@ -398,6 +398,9 @@ export default function ReviewPaper() {
               {paper.open_questions.length === 1 ? ' still needs' : ' still need'} your mark.
             </span>
           )}
+          {needsStudent && paper.name_picture && (
+            <img src={paper.name_picture} alt="Where the name is written on this paper" className="ml-2 inline-block align-middle h-14 max-w-[280px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+          )}
           {needsStudent && roster.length > 0 && (
             <select aria-label="Whose paper is this?" defaultValue="" onChange={(e) => whose(e.target.value)} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field}>
               <option value="">Whose paper is this?</option>

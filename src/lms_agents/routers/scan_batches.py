@@ -21,7 +21,8 @@ from fastapi.security import HTTPAuthorizationCredentials
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.tools import class_list, grade_review, lulia_watchers, scan_check, scan_ingest, sheet_codes, storage
+from src.lms_agents.tools import (class_list, grade_review, lulia_watchers, plain_pages, scan_check, scan_ingest,
+                                 sheet_codes, storage)
 from src.lms_agents.tools.auth import _bearer, assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
@@ -110,7 +111,8 @@ def _batch_for(conn, batch_id: str, actor: dict) -> dict:
     conn.commit()
     cur.execute(
         "SELECT batch_id::text, teacher_id::text, class_id::text, assignment_id::text, device_id::text, "
-        "source, status, summary, checked, sides, created_at, completed_at FROM scan_batches WHERE batch_id = %s::uuid",
+        "source, status, summary, checked, sides, plain, created_at, completed_at FROM scan_batches "
+        "WHERE batch_id = %s::uuid",
         (str(batch_id),),
     )
     row = cur.fetchone()
@@ -547,6 +549,68 @@ async def check_batch(batch_id: UUID, background: BackgroundTasks, body: Optiona
     return {"batch_id": str(batch_id), "status": "checking"}
 
 
+@router.get("/scan-batches/{batch_id}/plain-sheets")
+def plain_sheets(batch_id: UUID, class_id: Optional[UUID] = None, teacher_id: str = Depends(require_teacher),
+                 conn=Depends(get_db)):
+    """The sheets a stack's copies printed without codes can be graded as, the class's own first, each with
+    ``ready`` and why not; and the teacher's classes to choose from."""
+    batch = _batch_for(conn, str(batch_id), {"teacher_id": teacher_id, "device_id": None})
+    choice = plain_pages.chosen(batch) or {}
+    if class_id:
+        _assert_class_owner(conn, str(class_id), teacher_id)
+    near = str(class_id) if class_id else choice.get("class_id") or batch.get("class_id")
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    cur.execute("SELECT class_id::text, name FROM classes WHERE teacher_id = %s::uuid AND archived_at IS NULL "
+                "ORDER BY name", (teacher_id,))
+    classes = [dict(r) for r in cur.fetchall()]
+    cur.close()
+    return {"sheets": plain_pages.sheet_choices(conn, teacher_id, near), "classes": classes, "chosen": choice or None}
+
+
+class PlainIn(BaseModel):
+    assignment_id: Optional[UUID] = None     # None: the pages with no code are not graded
+    class_id: Optional[UUID] = None
+
+
+@router.put("/scan-batches/{batch_id}/plain")
+def choose_plain(batch_id: UUID, body: PlainIn, background: BackgroundTasks, teacher_id: str = Depends(require_teacher),
+                 conn=Depends(get_db)):
+    """Say which sheet a stack's pages with no code are, and for which class, then look at the stack again. Lulia
+    lines each page up with the sheet's own pages and grades only what lines up exactly; whose paper each is stays
+    the teacher's to say. SYNC: a sheet that cannot be graded this way is refused with why."""
+    batch = _batch_for(conn, str(batch_id), {"teacher_id": teacher_id, "device_id": None})
+    if batch["status"] == "checking":
+        raise HTTPException(status_code=409, detail="Lulia is still reading these files. Try again in a moment.")
+    if batch["status"] != "open":
+        raise HTTPException(status_code=409, detail="This batch is already being read.")
+    plain = None
+    if body.assignment_id:
+        aid = str(body.assignment_id)
+        _assert_assignment_owner(conn, aid, teacher_id)
+        if batch.get("assignment_id") and batch["assignment_id"] != aid:
+            raise HTTPException(status_code=409, detail="This stack is for another sheet. Start a new stack for these copies.")
+        row = plain_pages.sheet_row(conn, aid)
+        reason = plain_pages.why_not(row) if row else "That sheet is not in Lulia any more."
+        if reason:
+            raise HTTPException(status_code=422, detail=reason)
+        class_id = str(body.class_id) if body.class_id else (row.get("class_id") or scan_ingest._only_class(conn, teacher_id))
+        if not class_id:
+            raise HTTPException(status_code=422, detail="Say which class these copies are from.")
+        _assert_class_owner(conn, class_id, teacher_id)
+        plain = {"assignment_id": aid, "class_id": class_id}
+    cur = conn.cursor()
+    cur.execute("UPDATE scan_batches SET plain = %s, status = 'checking', heartbeat_at = NOW() "
+                "WHERE batch_id = %s::uuid AND status = 'open' RETURNING batch_id",
+                (Json(plain) if plain else None, str(batch_id)))
+    won = cur.fetchone() is not None
+    conn.commit()
+    cur.close()
+    if not won:
+        raise HTTPException(status_code=409, detail="Lulia is still reading these files. Try again in a moment.")
+    background.add_task(scan_check.check_batch, str(batch_id))
+    return {"batch_id": str(batch_id), "status": "checking", "plain": plain}
+
+
 class CompleteIn(BaseModel):
     assignment_id: Optional[UUID] = None     # grade this sheet only; a page of any other is held
     sides: Optional[Literal["reverse", "same"]] = None
@@ -632,7 +696,10 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
                   s.approved_at, s.class_id::text AS class_id, cl.name AS class_name, a.title AS assignment_title,
                   COALESCE(SUM(g.points_earned), 0) AS earned, COALESCE(SUM(g.points_possible), 0) AS possible,
                   (SELECT MIN(p.note) FROM scan_pages p WHERE p.submission_id = s.submission_id) AS note,
-                  (SELECT MIN(p.seq) FROM scan_pages p WHERE p.submission_id = s.submission_id) AS first_seq
+                  (SELECT MIN(p.seq) FROM scan_pages p WHERE p.submission_id = s.submission_id) AS first_seq,
+                  (SELECT MIN(p.name_key) FROM scan_pages p WHERE p.submission_id = s.submission_id) AS name_key,
+                  EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id
+                          AND p.code = %s) AS plain
            FROM submissions s
            JOIN assignments a ON a.assignment_id = s.assignment_id
            LEFT JOIN classes cl ON cl.class_id = s.class_id
@@ -640,18 +707,25 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
            WHERE s.submission_id IN (SELECT submission_id FROM scan_pages WHERE batch_id = %s::uuid
                                      AND submission_id IS NOT NULL)
            GROUP BY s.submission_id, a.title, cl.name ORDER BY first_seq""",
-        (batch["batch_id"],),
+        (plain_pages.PLAIN, batch["batch_id"]),
     )
     copies = []
     for r in cur.fetchall():
         earned, possible = float(r["earned"]), float(r["possible"])
+        name_picture = None
+        if r["name_key"]:                    # the teacher's alone, to say whose a copy printed without codes is
+            try:
+                name_picture = storage.presigned_get(scan_ingest.scans_bucket(), r["name_key"], expires=900)
+            except Exception:  # noqa: BLE001 - the paper is still shown without it
+                name_picture = None
         copies.append({"submission_id": r["submission_id"], "assignment_id": r["assignment_id"],
                        "assignment_title": r["assignment_title"], "student_id": r["student_id"],
                        "student_name": r["student_name"], "status": r["status"], "note": r["note"],
                        "class_id": r["class_id"], "class_name": r["class_name"],
                        "review_state": grade_review.review_state(r["status"], r["approved_at"]),
                        "earned": round(earned, 1), "possible": round(possible, 1),
-                       "percentage": round(earned / possible * 100, 1) if possible else None})
+                       "percentage": round(earned / possible * 100, 1) if possible else None,
+                       "plain": bool(r["plain"]), "name_picture": name_picture})
     out["copies"] = copies
     cur.execute(
         "SELECT p.seq, p.status, p.note, p.code, p.page_number, p.file_page, f.filename FROM scan_pages p "
@@ -699,12 +773,16 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
         size = 0
         for class_id in class_ids:
             students = sheet_codes.roster(conn, class_id)
-            missing = [{"student_id": s["student_id"], "label": sheet_codes.student_label(s), "class_id": class_id}
-                       for s in students if s["student_id"] not in seen]
+            # Copies printed without codes are nobody's until the teacher says: until then nobody is missing.
+            unnamed = sum(1 for c in copies if c["class_id"] == class_id and c["plain"] and not c["student_id"])
+            missing = [] if unnamed else [
+                {"student_id": s["student_id"], "label": sheet_codes.student_label(s), "class_id": class_id}
+                for s in students if s["student_id"] not in seen]
             size += len(students)
             out["missing"] += missing
             out["classes"].append({"class_id": class_id, "name": names.get(class_id), "roster_size": len(students),
-                                   "copies": sum(1 for c in copies if c["class_id"] == class_id), "missing": missing})
+                                   "copies": sum(1 for c in copies if c["class_id"] == class_id), "missing": missing,
+                                   "unnamed": unnamed})
         if class_ids:
             out["roster_size"] = size
     cur.close()
@@ -792,9 +870,13 @@ async def assign_student(submission_id: UUID, body: AssignStudentIn, teacher_id:
                 (student["student_id"], label, student["class_id"], str(submission_id)))
     cur.execute("UPDATE scan_pages SET student_id = %s::uuid WHERE submission_id = %s::uuid",
                 (student["student_id"], str(submission_id)))
+    grade_review.named(cur, str(submission_id))
+    cur.execute("SELECT status, approved_at FROM submissions WHERE submission_id = %s::uuid", (str(submission_id),))
+    paper = cur.fetchone()
     conn.commit()
     cur.close()
-    return {"submission_id": str(submission_id), "student_id": student["student_id"], "student_name": label}
+    return {"submission_id": str(submission_id), "student_id": student["student_id"], "student_name": label,
+            "status": paper["status"], "review_state": grade_review.review_state(paper["status"], paper["approved_at"])}
 
 
 # ---------------------------------------------------------------------------

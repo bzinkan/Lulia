@@ -191,6 +191,26 @@ def forced(cur, submission_id: str) -> bool:
     return bool(row.get("forced"))
 
 
+WHOSE_NOTES = ("This paper has no Lulia code. Say whose it is.", "The class number was not filled in clearly.")
+
+
+def named(cur, submission_id: str) -> None:
+    """The teacher said whose a scanned paper is: what its pages said about not knowing goes, and a draft that
+    nothing else holds back is ready for "Approve the N" (Phase 181)."""
+    for note in WHOSE_NOTES:
+        cur.execute("UPDATE scan_pages SET note = NULLIF(BTRIM(REPLACE(note, %s, '')), '') "
+                    "WHERE submission_id = %s::uuid AND note IS NOT NULL", (note, submission_id))
+    cur.execute("UPDATE scan_pages SET note = NULLIF(BTRIM(REGEXP_REPLACE(note, 'No student has class number [0-9]+[.]', '')), '') "
+                "WHERE submission_id = %s::uuid AND note IS NOT NULL", (submission_id,))
+    cur.execute("SELECT approved_at, (SELECT BOOL_OR(needs_review) FROM grades g WHERE g.submission_id = s.submission_id) "
+                "AS flagged FROM submissions s WHERE s.submission_id = %s::uuid", (submission_id,))
+    row = _as_dict(cur, cur.fetchone()) or {}
+    if row.get("approved_at"):
+        return
+    status = "needs_review" if row.get("flagged") or forced(cur, submission_id) else "graded"
+    cur.execute("UPDATE submissions SET status = %s WHERE submission_id = %s::uuid", (status, submission_id))
+
+
 def for_the_judge(cur, grade: dict, item: dict, verdict: dict) -> dict:
     """An answer the rules could not settle, as ``grading_crew.judge_stack`` takes it."""
     from src.lms_agents.crews.grading_crew import judge_item

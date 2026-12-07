@@ -476,8 +476,8 @@ def test_forty_bad_pages_are_one_line_with_a_reason(room):
     _add(room, batch, "other.pdf", [busy] * 5)
     check = _check(room, batch)["checked"]
     assert check["papers"] == 0
-    assert [(p["count"], p["where"]) for p in check["problems"]] == [(5, "other.pdf, pages 1–5")]
-    assert "no Lulia code" in check["problems"][0]["note"]
+    # pages with no code are counted on their own card, where the teacher can say which sheet they are (Phase 181)
+    assert check["problems"] == [] and check["uncoded"]["pages"] == 5
     si.process_batch(batch)
     groups = _view(room, batch)["problem_groups"]
     assert [(g["count"], g["where"]) for g in groups] == [(5, "other.pdf, pages 1–5")]

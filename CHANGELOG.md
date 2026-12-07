@@ -21,6 +21,13 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 181 — Grading copies printed without codes (2026-12-07)
+
+- Scan grades copies printed without Lulia's codes. When a stack has pages with no code, Scan asks which sheet they are and which class: a Lulia sheet, or a worksheet of your own uploaded in Materials. Lulia lines each page up with that sheet without AI and reads only a page that lines up exactly. A page of another sheet, or of a sheet that looks the same with other words, is not read, and Scan says why.
+- A copy printed before its sheet was changed is marked against the version on it. A copy whose pages come from different versions is held.
+- Names and the blank top of every page are covered before grading. Each paper is graded with no student, and you say whose it is from a picture of where the name is written, on Results or on the paper's page. Only you see that picture, and it is deleted after two weeks. Nobody is called missing from the stack until every paper has a name.
+- A Lulia sheet whose Name line cannot be found, slides, teacher guides, sheets printed two students to a page and sheets with no usable key cannot be chosen, and the window says why.
+
 ## Phase 180 — Typeset equations in classroom materials (2026-12-06)
 
 - Authors and teachers can mark fractions, roots, exponents, logarithm bases and chemical formulas inside editable text. Printed pages use native MathML. Office exports use equation pictures with a readable text fallback. Forms, games and grading use a linear version of the same expression.
