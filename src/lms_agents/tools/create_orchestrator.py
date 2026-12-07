@@ -29,6 +29,7 @@ from uuid import uuid4
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
+from src.lms_agents.tools import humanities_sources as humanities
 from src.lms_agents.tools import chat_pictures, create_catalog, create_slides, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.trust import trust_summary
@@ -413,6 +414,8 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: 
         "Return exactly:\n"
         '{"action": "find" | "make" | "refine" | "slides" | "clarify" | "none", "topic": "<the skill in a few words or null>", '
         f'"template_id": one of {json.dumps(list(MAKE_TEMPLATES))} or null, "question_count": <int or null>, '
+        '"required_text": "<exact title from the message, only when questions need the text of a specific '
+        'published or historical work; null for background on a topic or an original passage>", '
         '"slides": "teach" | "student" | null, '
         '"grade": "K".."12" or null, "subject": "Mathematics" | "English Language Arts" | "Science" | "Social Studies" | null, '
         '"question": "<one short question when action is clarify, else null>", "confidence": <0..1>}\n\n'
@@ -897,6 +900,10 @@ async def run_turn(
     no_standards: bool | None = None,
     pictures: list[str] | None = None,
     upload: dict | None = None,
+    humanities_activity: str | None = None,
+    humanities_map_id: str | None = None,
+    source_ids: list[str] | None = None,
+    source_set_id: str | None = None,
     client=None,
 ) -> dict:
     """One Create turn. Returns {thread_id, title, message (the reply), context,
@@ -940,6 +947,55 @@ async def run_turn(
         selected = artifact_id if artifact_id and str(artifact_id) in thread["artifact_ids"] else None
         current_id = selected or ctx.get("artifact_id")
         current = artifacts.get(str(current_id)) if current_id else None
+
+        # Keep only source IDs in an unfinished conversation. Source text is read by ownership
+        # immediately before the material is made, independently of chat interpretation.
+        if humanities_map_id:
+            from src.lms_agents.tools.humanities_maps import available_maps
+            selected_map = next((m for m in available_maps() if m["id"] == humanities_map_id), None)
+            if not selected_map or not humanities.pilot_enabled(teacher_id, cur=cur):
+                raise CreateError("Choose an available map activity for this pilot class.")
+            action = "make"
+            ctx["topic"] = selected_map["title"]
+        prior_selection = ctx.pop("pending_humanities", None) or {}
+        continued = (ctx.get("pending") == "grade_subject" or action == "make" or source_ids is not None or source_set_id)
+        explicit_sources = source_ids is not None or bool(source_set_id)
+        if not humanities_activity and continued:
+            humanities_activity = prior_selection.get("activity")
+        requested_explicitly = bool(humanities_activity or explicit_sources or source_set_id)
+        requested_titles = humanities.requested_titles(message) or (prior_selection.get("required_titles", []) if continued else [])
+        if not humanities_activity and action in (None, "make") and (
+                not ctx.get("grade") or not ctx.get("subject") or humanities.supported_class(ctx["grade"], ctx["subject"])):
+            humanities_activity = humanities.requested_activity(message)
+        if continued and not explicit_sources:
+            source_ids = prior_selection.get("source_ids")
+            source_set_id = prior_selection.get("source_set_id")
+        if (humanities_activity or source_set_id or explicit_sources) and not humanities.pilot_enabled(teacher_id, cur=cur):
+            if requested_explicitly:
+                raise CreateError(humanities.PILOT_MESSAGE)
+            humanities_activity = None
+        if source_set_id and not humanities_activity:
+            try:
+                humanities_activity = humanities.resolve_set(source_set_id)["activity"]
+            except humanities.SourceError as exc:
+                raise CreateError(str(exc)) from exc
+        if explicit_sources and not humanities_activity:
+            humanities_activity = "paired_texts" if len(source_ids or []) > 1 else "close_reading"
+        if humanities_activity:
+            _grade_subject_said(ctx, thread, message)
+            if humanities_activity not in humanities.ACTIVITIES:
+                raise CreateError("Choose a supported humanities activity.")
+            if artifact_id and not selected:
+                raise CreateError("The original material was not found in this thread.")
+            if not artifact_id and continued:
+                artifact_id = prior_selection.get("replace_id")
+            ctx["pending_humanities"] = {"activity": humanities_activity, "source_ids": source_ids or [],
+                                         "source_set_id": source_set_id, "replace_id": artifact_id, "required_titles": requested_titles}
+            if message and (explicit_sources or humanities.requested_activity(message)) and ctx.get("pending") != "grade_subject":
+                ctx["topic"] = strip_request_words(message) or message
+            # An explicit source task should not be rewritten as a generic find or a shelf search.
+            if action is None and ctx.get("pending") != "grade_subject":
+                action = "make"
 
         if action == "from_file":       # a quiz the teacher already has, read from their file (Phase 162)
             return await _file_quiz_turn(conn, cur, teacher_id, thread, ctx, artifacts, upload or {}, client=client)
@@ -1172,6 +1228,18 @@ async def run_turn(
                 decided = "find"   # the topic and its standards are read there, and the sheet is made
             if shelf_asked and decided in ("make", "refine", "none"):
                 decided = "find"
+
+        required_text = intent.get("required_text")
+        if (not humanities_activity and not shelf_asked and decided in ("make", "find")
+                and isinstance(required_text, str) and 2 <= len(required_text.strip()) <= 200
+                and required_text.strip().casefold() in message.casefold()
+                and humanities.supported_class(ctx.get("grade"), ctx.get("subject"))
+                and humanities.pilot_enabled(teacher_id, cur=cur)):
+            humanities_activity = "close_reading"
+            requested_titles = [required_text.strip()]
+            ctx["pending_humanities"] = {"activity": humanities_activity, "required_titles": requested_titles}
+            ctx["topic"] = intent.get("topic") or message
+            decided = "make"
 
         if decided == "none":
             text = "Say what to change, or name a topic for something new." if current else \
@@ -1454,6 +1522,38 @@ async def run_turn(
 
         if decided == "make":
             topic = ctx.get("topic") or (intent.get("topic") if intent else None) or strip_request_words(message)
+            source_snapshots = []
+            if humanities_activity and not humanities.supported_class(ctx.get("grade"), ctx.get("subject")):
+                if requested_explicitly:
+                    reply = _message("lulia", "Source activities are available for grades 6–12 English and social studies.",
+                                     kind="clarify")
+                    thread["messages"].append(reply)
+                    return _finish(conn, thread, ctx, reply, artifacts)
+                humanities_activity = None
+                ctx.pop("pending_humanities", None)
+            if humanities_activity:
+                try:
+                    chosen_set = humanities.resolve_set(source_set_id) if source_set_id else None
+                    if not explicit_sources and not source_ids and not source_set_id and humanities_activity == "close_reading":
+                        named = {s["id"] for entry in humanities.catalog_sets() for s in entry["sources"]
+                                 if s["title"].casefold() in (message or topic or "").casefold()}
+                        if len(named) == 1:
+                            source_ids = list(named)
+                    source_snapshots = humanities.select_sources(cur, teacher_id, source_ids or [], source_set_id)
+                    problem = humanities.source_count_error(humanities_activity, source_snapshots)
+                    if not problem and source_snapshots:
+                        problem = humanities.named_source_error(message, source_snapshots, required_titles=requested_titles)
+                    if chosen_set and chosen_set["activity"] == "ap_us_history_dbq" and humanities_activity != "ap_us_history_dbq":
+                        problem = "Select AP U.S. History DBQ for this seven-document set."
+                    if humanities_activity == "ap_us_history_dbq" and (not chosen_set or chosen_set["activity"] != "ap_us_history_dbq"):
+                        problem = "This activity needs a reviewed seven-document AP U.S. History set. A classroom DBQ can use your own texts."
+                    if problem:
+                        raise humanities.SourceError(problem)
+                except humanities.SourceError as exc:
+                    reply = _message("lulia", str(exc), kind="clarify", pending="humanities_sources")
+                    thread["messages"].append(reply)
+                    return _finish(conn, thread, ctx, reply, artifacts)
+                topic = topic or (chosen_set or {}).get("prompt") or " and ".join(s["title"] for s in source_snapshots)
             if not topic:
                 raise CreateError("Tell me the topic first.")
             tid = template_id or intent.get("template_id") or sheet_named or ctx.get("template_id") or "worksheet"
@@ -1514,6 +1614,29 @@ async def run_turn(
                 "original_prompt": message or topic,
                 "create_thread_id": thread["thread_id"],
             }
+            if plain and cls and cls.get("subject"):
+                payload["art_subject"] = cls["subject"]
+            if humanities_map_id:
+                payload.update(humanities_map_id=humanities_map_id, topic=selected_map["title"],
+                               subject=ctx.get("subject") or (cls or {}).get("subject") or "General")
+                if reasons := humanities.preflight(payload):
+                    raise CreateError(" ".join(reasons))
+            if humanities_activity:
+                payload["subject"] = ctx.get("subject") or (cls or {}).get("subject") or "General"
+                payload["humanities_activity"] = humanities_activity
+                payload["humanities_sources"] = source_snapshots
+                if source_set_id:
+                    payload["source_set_id"] = source_set_id
+                if reasons := humanities.preflight(payload):
+                    reply = _message("lulia", " ".join(reasons), kind="clarify", pending="humanities_sources")
+                    thread["messages"].append(reply)
+                    return _finish(conn, thread, ctx, reply, artifacts)
+                if artifact_id:
+                    parent = artifacts.get(str(artifact_id))
+                    if not parent or parent.get("status") != "complete":
+                        raise CreateError("The original material must be complete.")
+                    payload["source_assignment_id"] = str(artifact_id)
+                    payload["source_version"] = int(parent.get("version") or 1) + 1
             if ctx.get("studio_course"):
                 payload["course_name"] = cls.get("course_name")
                 payload["period"] = cls.get("period")
@@ -1587,6 +1710,7 @@ async def run_turn(
             from src.lms_agents.tools.credit_manager import InsufficientCredits
             try:
                 new_id = await enqueue_generation(payload)
+                ctx.pop("pending_humanities", None)
             except InsufficientCredits as exc:
                 reply = _message("lulia", str(exc), kind="error", cost=exc.cost, balance=exc.balance)
                 thread["messages"].append(reply)

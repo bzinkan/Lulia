@@ -309,7 +309,9 @@ def test_every_teach_slide_gets_its_own_picture_and_an_older_deck_keeps_its_one(
     assert asked == [([depot["image_description"], bridge["image_description"]], "teacher", "Social Studies", "photo")]
     teach = [s["body"] for s in deck_slides(content, order) if s["kind"] == "teach"]
     assert ["data:image/jpeg;base64," in body for body in teach] == [True, True, False]
-    assert all(">Illustration<" in body for body in teach[:2])
+    # A social studies picture carries Lulia's own label (`slide_artwork.painted_caption`), never "Illustration" alone.
+    assert ">Lulia generated historical reconstruction<" in teach[0]
+    assert ">Lulia generated illustration of the setting<" in teach[1]
     row = {"title": "Railways", "output_template_id": "slide_deck", "work_order": order, "content_json": content}
     raw, _ = build_editable_pptx_bytes(row, pictures=False)
     slides = list(Presentation(io.BytesIO(raw)).slides)

@@ -111,10 +111,12 @@ def picture_html(picture: Optional[dict], art: dict, denominators: set[int] = fr
         code = art.get(f"step{step}")
         if not (painted and slide_artwork_ok(code)):
             return ""
-        # A painted picture is never passed off as a photograph (Phase 174); a real photo says whose it is (Phase 177).
+        # A painted picture is never passed off as a photograph (Phase 174): a real photo says whose it is (Phase 177),
+        # a reading or social studies picture carries Lulia's own label, anything else says Illustration.
         credit = (art.get("credits") or {}).get(f"step{step}") if isinstance(art.get("credits"), dict) else None
-        return (f'<figure class="painted-fig"><img class="painted" alt="" src="data:image/jpeg;base64,{code}">'
-                f'<figcaption>{escape(credit) if isinstance(credit, str) and credit else "Illustration"}</figcaption></figure>')
+        caption = credit if isinstance(credit, str) and credit else (art.get("caption") or "Illustration")
+        return (f'<figure class="painted-fig"><img class="painted" alt="{_t(picture.get("show") or "")}" '
+                f'src="data:image/jpeg;base64,{code}"><figcaption>{escape(caption)}</figcaption></figure>')
     if large and picture["type"] in ("data_table", "function_table"):     # drawn at a sheet's size, so made readable from the back
         rows = len(picture.get("rows") or [])
         zoom = 2.4 if rows <= 4 else 1.8 if rows <= 6 else 1.35
@@ -164,8 +166,9 @@ def board_slides(content: dict) -> list[dict]:
     if guide.get("hook") or slide_artwork_ok(art.get("scene")):
         hook, size = guide.get("hook") or (guide.get("lesson") or {}).get("title") or "", 50 if len(guide.get("hook") or "") <= 60 else 40
         if slide_artwork_ok(art.get("scene")):
+            caption = f'<small>{_t(art["caption"])}</small>' if art.get("caption") else ""
             html = (f'<div class="slide"><img class="full" alt="" src="data:image/jpeg;base64,{art["scene"]}">'
-                    f'<div class="cap"><h1 style="font-size:{size}px">{_t(hook)}</h1></div></div>')
+                    f'<div class="cap"><h1 style="font-size:{size}px">{_t(hook)}</h1>{caption}</div></div>')
         else:
             html = f'<div class="slide plain"><h1 style="font-size:{size + 18}px">{_t(hook)}</h1></div>'
         slides.append({"html": html, "notes": "Let the class think about the question before you begin.", "step": 0})
@@ -266,7 +269,7 @@ _GUIDE_CSS = f"""
 .head{{display:flex;gap:14px;align-items:flex-start;border-bottom:3px solid {INK};padding-bottom:9px}}
 .tab{{background:{TEAL};color:#fff;text-align:center;border-radius:0 0 9px 9px;width:.9in;padding:13px 4px 9px;margin-top:-.02in;flex:none}} .tab b{{display:block;font:800 25pt/1 'Lexend'}} .tab span{{font:600 8.2pt/1.15 'Lexend';display:block;margin-top:2px}}
 .head h1{{font:800 18pt/1.12 'Lexend';letter-spacing:-.015em;margin:2px 0}} .kick{{color:{TEAL};font-weight:400;font-size:10.6pt}}
-.head .scene{{width:2.05in;height:1.1in;object-fit:cover;border-radius:8px;margin-left:auto;flex:none}}
+.head .scene-photo{{margin:0 0 0 auto;max-width:36%}}.scene-photo figcaption{{font-size:7pt;color:#444}}.head .scene{{width:2.05in;height:1.1in;object-fit:cover;border-radius:8px;margin-left:auto;flex:none}}
 .facts{{display:grid;grid-template-columns:1.15fr 1fr 1.1fr;gap:16px;padding:8px 0 9px;border-bottom:1.2px solid #A9D1D6;font-size:9.2pt}} .facts h4{{font:600 8.4pt 'Lexend';color:{TEAL};margin-bottom:2px}}
 .warn{{border:1.6px solid {CORAL};border-radius:6px;padding:7px 11px;margin-top:9px;font-size:9.4pt;break-inside:avoid}}
 .step{{display:grid;grid-template-columns:.55in 1fr 3.2in;gap:12px;padding:8px 0;border-bottom:1.2px solid #A9D1D6;break-inside:avoid}} .step.nopic{{grid-template-columns:.55in 1fr}} .step.wide{{grid-template-columns:.55in 1fr 3.9in}}
@@ -368,10 +371,15 @@ def render_guide(content: dict, work_order: dict | None = None) -> str:
              ("Objectives" if len(goals) != 1 else "Objective", "<br>".join(_t(g) for g in goals)),
              ("Standards" if len(codes) > 1 else "Standard", "<br>".join(escape(c["code"]) + (f": {_t(c['text'])}" if c.get("text") else "") for c in codes)),
              ("Have ready", "<br>".join(_t(r) for r in ready))]
+    scene = ""
+    if slide_artwork_ok(art.get("scene")) and not ink_saver:
+        scene = f'<img class="scene" alt="" src="data:image/jpeg;base64,{art["scene"]}">'
+        if art.get("caption"):
+            scene = f'<figure class="scene-photo">{scene}<figcaption>{_t(art["caption"])}</figcaption></figure>'
     parts = [f"""<div class="head"><div class="tab"><b>{escape(grade or 'T')}</b><span>{escape(subject)}</span></div>
 <div><div class="kick">{escape(' · '.join(p for p in ('Teacher guide', _when(lesson)) if p))}</div><h1>{_t(lesson.get('title') or 'Lesson')}</h1>
 <div class="kick">{escape(lesson.get('phase') or 'Direct instruction')} · {sum(s['minutes'] for s in guide.get('steps') or [])} minutes</div></div>
-{f'<img class="scene" alt="" src="data:image/jpeg;base64,{art["scene"]}">' if slide_artwork_ok(art.get("scene")) and not ink_saver else ''}</div>
+{scene}</div>
 <div class="facts">{''.join(f'<div><h4>{name}</h4>{body}</div>' for name, body in facts if body)}</div>"""]
     if guide.get("check_these"):
         parts.append('<div class="warn"><b>Check before you teach.</b> Lulia was not sure of this: '

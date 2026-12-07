@@ -141,12 +141,15 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=Non
     number = q.get("question_number")
     entry = key.get(str(number)) or {}
     visual = _visual_for(q, teacher) if isinstance(q.get("visual"), dict) else None
+    lines = 0 if teacher or answers_on_picture(q, grade=grade) else (4 if math_work and needs_written_work(q) else 1)
+    if entry.get("analytic_rubric") and not teacher:
+        lines = 8
     return {
         "number": number,
         "text": _text(q.get("question_text")) or _text(q.get("text")),
         "visual": visual,
-        "write_lines": 0 if teacher or answers_on_picture(q, grade=grade) else (4 if math_work and needs_written_work(q) else 1),
-        "answer": (entry.get("correct_answer") or _text(q.get("answer"))) if teacher else "",
+        "write_lines": lines,
+        "answer": _text(q.get("answer")) if teacher else "",
         "explanation": _text(q.get("explanation")) if teacher else "",
         "points": entry.get("points") if show_points else None,
     }
@@ -162,6 +165,8 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     from src.lms_agents.tools import sheet_looks as looks
     from src.lms_agents.tools.answer_rules import grading_key
     from src.lms_agents.tools.template_renderer import organizer_wants_lines, packet_days, passage_paragraphs
+    from src.lms_agents.tools.humanities_export import cited_content, planner_prompts, rubric_criteria, rubric_lines, rubric_title
+    from src.lms_agents.tools.humanities_sources import read_sources
 
     content = check_exportable(row)
     teacher = normalize_variant(variant) == "teacher"
@@ -170,9 +175,11 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
     from src.lms_agents.tools.sheet_text import display_content, math_course, notation, secondary
     content = display_content(content, meta.get("grade"))
-    if secondary(meta.get("grade")):
+    if secondary(meta.get("grade")) and not content.get("sources"):
         key = {n: {**entry, "correct_answer": notation(str(entry.get("correct_answer") or ""), meta.get("grade"))}
                for n, entry in key.items()}
+    answers = {n: entry.get("correct_answer") for n, entry in key.items()} if teacher else None
+    content = cited_content(content, teacher=teacher, answers=answers)
     questions = [q for q in content.get("questions") or [] if isinstance(q, dict)]
 
     shown = content
@@ -235,6 +242,10 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
         groups.append({"heading": "", "note": "", "questions": [_question(q, key, teacher, show_points, grade=meta.get("grade"), math_work=math_course(meta)) for q in questions]})
 
     title, source, paragraphs = passage_paragraphs(content.get("passage")) if content.get("passage") else ("", "", [])
+    for prompt in planner_prompts(content, template):
+        after.append(_box(prompt, write_lines=2))
+    for criterion in rubric_criteria(content):
+        after.append(_box(rubric_title(content) + " — " + criterion["label"], lines=rubric_lines(criterion)))
     total = sum(float(key.get(str(q.get("question_number")), {}).get("points") or 1) for q in questions) if show_points else None
     return {
         "template": template,
@@ -248,6 +259,7 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
         "instructions": _text(content.get("instructions")),
         "score_total": total if not teacher else None,
         "passage": {"title": _text(title), "source": _text(source), "paragraphs": paragraphs} if paragraphs else None,
+        "sources": read_sources(content),
         "word_bank": [_text(w) for w in content.get("word_bank") or [] if _text(w)],
         "before": before,
         "groups": groups,
@@ -374,6 +386,13 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
         _run(p, f"  ({points:g} pt{'s' if points != 1 else ''})", size=size - 2, color=GREY)
     _picture(container, pictures.get(q.get("picture")), max_width_in, indent,
              keep=teacher or q["write_lines"] > 0)
+    if q.get("generated_image"):
+        import base64
+        image = container.add_paragraph()
+        image.add_run().add_picture(io.BytesIO(base64.b64decode(q["generated_image"])), width=Inches(min(max_width_in, 3)))
+        if q.get("caption"):
+            image.paragraph_format.keep_with_next = True
+            _run(container.add_paragraph(), q["caption"], size=size - 2, italic=True, color=GREY)
     if teacher:
         a = container.add_paragraph()
         a.paragraph_format.left_indent = Inches(indent)
@@ -428,6 +447,14 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     teacher = parts["answer_key"]
     size = SIZES.get(parts["band"] or "", 12)
     drawn = _pictures_for(parts, row) if pictures else {}
+    if pictures:
+        from src.lms_agents.tools.slide_artwork import artwork_caption, question_art
+        content = row["content_json"]
+        for group in parts["groups"]:
+            for question in group["questions"]:
+                if image := question_art(content, question["number"]):
+                    question["generated_image"] = image
+                    question["caption"] = artwork_caption(_work_order(row), content["instructional_image"]["description"])
 
     doc = Document()
     section = doc.sections[0]
@@ -477,8 +504,9 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.add_run().add_picture(io.BytesIO(figures), width=Inches(min(6.5, wide / 210)))
 
-    if parts["passage"]:
-        passage = parts["passage"]
+    from src.lms_agents.tools.humanities_export import source_credit, source_heading
+    for source in parts["sources"]:
+        passage = {"title": source_heading(source), "source": source_credit(source), "paragraphs": source["units"]}
         if passage["title"]:
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(8)
@@ -486,8 +514,12 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
         for i, paragraph in enumerate(passage["paragraphs"], 1):
             p = doc.add_paragraph()
             p.paragraph_format.left_indent = Inches(0.3)
+            if source.get("origin") != "legacy":
+                p.paragraph_format.right_indent = Inches(1.4)  # annotation margin
             p.paragraph_format.first_line_indent = Inches(-0.3)
-            p.paragraph_format.space_after = Pt(6)
+            p.paragraph_format.space_after = Pt(0 if source["unit"] == "line" else 6)
+            if i in source.get("breaks_before", []):
+                p.paragraph_format.space_before = Pt(size)
             _run(p, f"{i}\t", size=size - 1, bold=True, color=TEAL)
             _run(p, paragraph, size=size)
         if passage["source"]:
@@ -572,6 +604,9 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     layout = LAYOUT + 1 if uses_alternate_question_text(row) else LAYOUT
     from src.lms_agents.tools.sheet_text import secondary
     suffix = ".secondary" if secondary(_work_order(row).get("grade_level")) else ""
+    from src.lms_agents.tools.humanities_export import revised_export
+    if revised_export(row):
+        suffix += ".evidence2"
     return f"assignments/{assignment_id}/v{version}/{normalize_variant(variant)}.w{layout}{suffix}{mark}.docx"
 
 

@@ -220,7 +220,9 @@ def build_content(raw: Any, work_order: dict, counts: dict) -> tuple[dict, list[
         deck["objective_notes"] = deck_patch.words_note(words)
     deck["title"] = deck.get("title") or str(work_order.get("topic") or "Lesson")[:60]
     deck["meta"] = {"grade": str(work_order.get("grade_level") or ""), "subject": str(work_order.get("subject") or ""),
-                    "codes": codes, "model": DECK_MODEL, "from": "topic"}
+                    "codes": codes, "model": DECK_MODEL, "from": "topic",
+                    "art_subject": work_order.get("art_subject") or work_order.get("subject"),
+                    "topic": work_order.get("topic")}
     if not counts["goal"]:
         deck["meta"].update(plain=True, subject="")
     content["deck"] = deck

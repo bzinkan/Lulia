@@ -1,4 +1,6 @@
 'use client';
+import PlannedHumanities from '@/components/next-week/PlannedHumanities';
+import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -123,7 +125,7 @@ function orderLabel(order) {
 const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday' };
 
 function templateLabel(id) {
-  return TEMPLATE_LABELS[id] || String(id || 'Material').replace(/_/g, ' ');
+  return TEMPLATE_LABELS[id] || humanitiesActivities[id]?.[0] || String(id || 'Material').replace(/_/g, ' ');
 }
 
 // What is left to teach in a unit. A finished unit offers all of it again.
@@ -195,11 +197,13 @@ function NextWeek() {
   }, [weekStart, params]);
 
   return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
+    sourcePilot={Boolean(teacher?.humanities_sources_enabled)}
     weekStart={weekStart} setWeekStart={setWeekStart} firstDay={firstDay} setFirstDay={setFirstDay} cameBackTo={cameBackTo}
     days={days} setDays={setDays} include={include} setInclude={setInclude} savedPlan={savedPlan} />;
 }
 
-function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
+function ClassNextWeek({ teacherId, activeClassId, activeClass, sourcePilot, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
+  const [sourceDays, setSourceDays] = useState({});
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -371,6 +375,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
       const materials = (restored.day_shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
       if (materials.length) setInclude(materials);
+      setSourceDays(Object.fromEntries(Object.entries(restored.humanities_days || restored.plan_data?.humanities_days || {})
+        .map(([day, item]) => [day, { day, activity: item.humanities_activity, source_ids: item.source_ids || [],
+          source_set_id: item.source_set_id || null, prompt: item.prompt || '' }])));
       setPracticeLines(linesFromEntries(restored.practice));
       setPlan(restored);
       if (data.pack) {
@@ -562,6 +569,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     resetPreview();
     setFocus(null);
     setFirstDay(first);
+    setSourceDays({});
     setWeekStart(next);
     reopenWeek({ week_start: iso(next) }, first);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -594,6 +602,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     resetPreview();
     if (iso(next) === weekDate) return;
     setFocus(null);
+    setSourceDays({});
     setWeekStart(next);
     reopenWeek({ week_start: iso(next) }, iso(day));
   }
@@ -911,6 +920,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           week_start: weekDate,
           days: paced ? target.span.span : previewDayLimit(weekDate, target.dates),
           include: materials,
+          humanities_selections: sourcePilot && supportsHumanities(activeClass) ? plannedDays(target.dates)
+            .map(d => sourceDays[d.key]).filter(item => item && !keptKeys.has(item.day)) : [],
           content_source: 'curriculum',
           period_length_minutes: (proposal ? savedShape?.period : null) || periodLength || undefined,
           grouping: (proposal ? savedShape?.grouping : null) || grouping,
@@ -1346,6 +1357,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
             Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
           </p>
+          {sourcePilot && supportsHumanities(activeClass) && <PlannedHumanities days={practiceDays} grade={activeClass.grade_level} subject={activeClass.subject}
+            busy={planningBusy} selections={sourceDays} onChange={next => { setSourceDays(next); resetPreview(); }} />}
           {counts && countIds.length > 0 && (
             <fieldset className="mt-4" disabled={planningBusy}>
               <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each</legend>

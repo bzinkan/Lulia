@@ -444,6 +444,9 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
                                         by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
         new_days = [fresh if str(day.get("day") or "").strip().lower()[:3] in changed else day
                     for day, fresh in zip(new_days, settled)]
+    if data.get("humanities_days"):
+        from src.lms_agents.tools import plan_humanities
+        new_days = plan_humanities.apply_days(new_days, data["humanities_days"])
     shown_for: list[tuple[str, str]] = []
     if picture_notes:
         # The sheets the picture is for, held to the days and kinds the message names, once the sheets are settled.

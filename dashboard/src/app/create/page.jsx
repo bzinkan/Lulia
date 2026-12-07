@@ -11,6 +11,8 @@ import { previewWorksheet, downloadWorksheet, openInNewTab, friendlyError, works
 import WorksheetPreviewModal from '@/components/worksheets/WorksheetPreviewModal';
 import { ClassMenuActions } from '@/components/AppShell';
 import { classStarters } from '@/components/create/classStarters';
+import HumanitiesComposer from '@/components/create/HumanitiesComposer';
+import { supportsHumanities, usesPhotographicArt } from '@/lib/humanities.mjs';
 import './workspace.css';
 import ThreadRail from '@/components/create/ThreadRail';
 import TurnMessage from '@/components/create/TurnMessage';
@@ -420,10 +422,10 @@ export default function CreatePage() {
     return r?.trust || null;
   }
 
-  async function onReport(assignmentId, message, questionNumber) {
+  async function onReport(assignmentId, message, questionNumber, category) {
     return apiFetch(`/api/v1/assignments/${assignmentId}/report`, {
       method: 'POST',
-      body: JSON.stringify({ message, question_number: questionNumber || null }),
+      body: JSON.stringify({ message, question_number: questionNumber || null, category }),
     });
   }
 
@@ -474,7 +476,8 @@ export default function CreatePage() {
   const viewing = !!artifactId && sheetOpen;
   const starters = classStarters(activeClass);
   const level = levelOf(activeClass);
-  const firstTurn = choiceTurn(choice, driveOn);
+  const photoClass = usesPhotographicArt(activeClass?.subject);
+  const firstTurn = choiceTurn(photoClass ? { ...choice, imageStyle: 'photorealistic' } : choice, driveOn);
   const moreItem = choice.kind !== 'worksheet' && choice.kind !== 'slides' ? itemFor(choice.kind) : null;
   const card = fresh && activeClassId && today?.classId === activeClassId ? todayCard(today.lesson, activeClass?.name) : null;
   const onDayNow = fresh ? dayTurn(usingDay, input) : null;
@@ -571,10 +574,10 @@ export default function CreatePage() {
           </fieldset>}
           {fresh && choice.kind === 'slides' && choice.slides && <fieldset className="cw-slide-kinds">
             <legend>Image style</legend>
-            <div>{SLIDE_IMAGE_STYLES.map(style => (
+            <div>{SLIDE_IMAGE_STYLES.filter(style => !photoClass || style.id === 'photorealistic').map(style => (
               <label key={style.id}>
                 <input type="radio" name="cw-slide-image-style" value={style.id} disabled={busy}
-                  checked={(choice.imageStyle || 'standard') === style.id}
+                  checked={(photoClass ? 'photorealistic' : choice.imageStyle || 'standard') === style.id}
                   onChange={() => setChoice((current) => ({ ...current, imageStyle: style.id }))} />
                 <span><strong>{style.label}</strong></span>
               </label>
@@ -623,6 +626,12 @@ export default function CreatePage() {
                 <Link href={`/assignments/${brought.assignment_id}`} className="cw-link">Open the sheet</Link></span>
             </p>
           )}
+          {teacher?.humanities_sources_enabled && supportsHumanities(activeClass) && (fresh || assignment?.content_json?.sources?.length > 0 || context.pending_humanities || messages.at(-1)?.pending === 'humanities_sources') &&
+            <HumanitiesComposer key={scope + ':' + (artifactId || 'new')} grade={activeClass.grade_level} subject={activeClass.subject}
+              initialActivity={context.pending_humanities?.activity || assignment?.content_json?.humanities_activity}
+              replace={!!artifactId && !!assignment?.content_json?.sources?.length} busy={busy}
+              onMake={body => sendTurn({ ...body, ...(selectedStandard ? { action: 'from_catalog',
+                catalog_standard_id:selectedStandard.row.standard_id, catalog_grade:selectedStandard.grade, no_standards:false } : {}) })} />}
           <form onSubmit={submit} className={`cw-composer${pics.dropping ? ' chat-dropping' : ''}`} {...pics.drop}>
             {fresh && <label htmlFor="cw-topic" className="cw-topic-label">Topic</label>}
             <PictureTray pics={pics} disabled={busy} />

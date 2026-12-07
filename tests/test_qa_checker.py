@@ -341,7 +341,7 @@ def test_a_paragraph_that_is_not_there():
         "Question 2 cites paragraph 6 but the passage has 3",
         "Question 3 cites paragraph 14 but the passage has 3",
     ]
-    assert crew._detect_bad_paragraph_refs({"questions": content["questions"]}) == []    # no passage, nothing to count
+    assert len(crew._detect_bad_paragraph_refs({"questions": content["questions"]})) == 3
 
 
 def test_a_storys_own_chart_is_not_a_missing_picture():

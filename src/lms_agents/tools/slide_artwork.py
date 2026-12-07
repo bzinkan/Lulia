@@ -19,6 +19,40 @@ log = logging.getLogger(__name__)
 _JPEG_DATA = re.compile(r"[A-Za-z0-9+/]+={0,2}\Z")
 
 
+PHOTO_STYLE = ("Use a photorealistic photograph with natural lighting, realistic materials and a clear focal point. "
+               "For historical scenes reconstruct the stated period and place. For literature illustrate the setting "
+               "as a staged scene. Avoid archival document imitations, lettering, maps, dates and signatures.")
+
+
+def humanities_subject(subject):
+    from src.lms_agents.tools.pedagogy_director import _normalize_subject
+    return _normalize_subject(str(subject or "")) in ("ela", "social")
+
+
+def art_subject(work_order):
+    order = work_order or {}
+    return order.get("art_subject") or order.get("subject")
+
+
+def image_style_for(work_order):
+    if humanities_subject(art_subject(work_order)):
+        return "photorealistic"
+    return (work_order or {}).get("slide_image_style")
+
+
+def artwork_caption(work_order, description=""):
+    from src.lms_agents.tools.pedagogy_director import _normalize_subject
+    work_order = work_order or {}
+    subject = _normalize_subject(str(art_subject(work_order) or ""))
+    if subject == "social":
+        context = " ".join(str(s or "") for s in (art_subject(work_order), work_order.get("topic"), description))
+        if (work_order.get("humanities_activity") in ("historical_corroboration", "ap_us_history_dbq") or
+                re.search(r"histor|century|ancient|medieval|colonial|reconstruction|revolution|civil war|suffrage|\b1\d{3}\b", context, re.I)):
+            return "Lulia generated historical reconstruction"
+        return "Lulia generated illustration of the setting"
+    return "Lulia generated literary illustration" if subject == "ela" else ""
+
+
 def encoded_art(content: dict | None, field: str = FIELD) -> str:
     value = (content or {}).get(field)
     return value if (isinstance(value, str) and value.startswith("/9j/") and len(value) <= 300_000
@@ -86,10 +120,20 @@ def _teaching_made(content: dict, slide: dict) -> Optional[dict]:
     return lesson_photos.made_of(art["pictures"].get(description))
 
 
-def teaching_caption(content: dict, slide: dict) -> str:
-    """What prints under a teach slide's picture: a library photo's credit (Phase 177), else "Illustration"."""
+def painted_caption(work_order: dict | None, description: str = "") -> str:
+    """What prints under a picture Lulia painted: Lulia's own label on a reading or social studies picture
+    (``artwork_caption``), else "Illustration", so a painting is never passed off as a photograph (Phase 174)."""
+    return artwork_caption(work_order, description) or "Illustration"
+
+
+def teaching_caption(content: dict, slide: dict, work_order: dict | None = None) -> str:
+    """What prints under a teach slide's picture: a library photo's credit (Phase 177), else ``painted_caption``."""
     from src.lms_agents.tools import lesson_photos
-    return lesson_photos.caption(_teaching_made(content, slide))
+
+    made = _teaching_made(content, slide)
+    if lesson_photos.is_photo(made):
+        return lesson_photos.caption(made)
+    return painted_caption(work_order, image_description(slide.get("image_description")))
 
 
 def teaching_notes(content: dict, slide: dict) -> str:
@@ -123,9 +167,11 @@ def make_teaching_art(work_order: dict, content: dict, *, before: dict | None = 
         kept = {d: m for d, m in before["pictures"].items() if d in wanted and lesson_photos.made_of(m)}
     missing = [d for d in wanted if d not in kept and d != old.get("description")]
     if missing:
+        # Reading and social studies pictures are photographs, whatever the deck's style (``image_style_for``).
+        style = "photo" if humanities_subject(art_subject(work_order)) else lesson_photos.style_of(work_order)
         kept.update(lesson_photos.paint(missing, teacher_id=str(work_order.get("teacher_id") or "") or None,
-                                        subject=work_order.get("subject"), grade=work_order.get("grade_level"),
-                                        style=lesson_photos.style_of(work_order)))
+                                        subject=art_subject(work_order), grade=work_order.get("grade_level"),
+                                        style=style))
     pictures = {d: kept[d] for d in wanted if d in kept}
     return {**old, **({"pictures": pictures} if pictures else {})}
 
@@ -158,7 +204,7 @@ def carry_worksheet_artwork(original: dict, revised: dict) -> None:
 
 
 def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, image_style: str | None = None,
-                   instructional: bool = False) -> str:
+                   instructional: bool = False, subject: str | None = None) -> str:
     if not (topic and os.environ.get("OPENAI_API_KEY")):
         return ""
     try:
@@ -176,9 +222,14 @@ def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, imag
         )
         job = ("Create a clear teaching illustration of the described scene to place beside a worksheet question."
                if printable else "Create one polished editorial illustration for the cover of a school lesson.")
-        if not printable and image_style == "photorealistic":
+        if humanities_subject(subject):
+            image_style = "photorealistic"
+        if (not printable or humanities_subject(subject)) and image_style == "photorealistic":
             job = "Create one photorealistic photograph for the cover of a school lesson."
-            style = "Use natural lighting, realistic materials and a simple composition, like a school textbook photograph."
+            style = PHOTO_STYLE
+            if printable:
+                job = "Create one photorealistic photograph for a classroom worksheet."
+                style += " Compose for a grayscale photocopy with separated tones and a light background."
         if instructional:
             medium = "photorealistic photograph" if image_style == "photorealistic" else "clear educational illustration"
             job = f"Create one {medium} that students can observe while learning. Focus on the requested subject."
@@ -194,9 +245,15 @@ def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, imag
         with Image.open(io.BytesIO(base64.b64decode(result.data[0].b64_json))) as image:
             image = image.convert("RGB")
             image.thumbnail((840, 840))
+            for quality in (84, 74, 62, 50):
+                output = io.BytesIO()
+                image.save(output, format="JPEG", quality=quality, optimize=True)
+                if len(output.getvalue()) <= 225_000:
+                    return base64.b64encode(output.getvalue()).decode("ascii")
+            image.thumbnail((480, 480))
             output = io.BytesIO()
-            image.save(output, format="JPEG", quality=84, optimize=True)
-        return encoded_art({FIELD: base64.b64encode(output.getvalue()).decode("ascii")})
+            image.save(output, format="JPEG", quality=65, optimize=True)
+            return encoded_art({FIELD: base64.b64encode(output.getvalue()).decode("ascii")})
     except Exception as exc:
         log.warning("Sunburst could not generate artwork (%s)", type(exc).__name__)
         return ""
@@ -210,7 +267,7 @@ def ensure_saved_cover(teacher_id: str, row: dict) -> dict:
     if encoded_art(content) or not content.get("questions"):
         return row
     artwork = make_cover_art(teacher_id, content.get("title") or row.get("title"),
-                             image_style=(row.get("work_order") or {}).get("slide_image_style"))
+                             image_style=image_style_for(row.get("work_order") or {}))
     if not artwork:
         return row
     with transaction() as cur:

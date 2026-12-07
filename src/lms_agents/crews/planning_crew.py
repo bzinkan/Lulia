@@ -24,6 +24,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.course_standards import load_course_catalog
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools import humanities_sources, plan_humanities
 from src.lms_agents.tools.generation_history import query_history, build_exclusion_prompt
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
@@ -199,6 +200,7 @@ def run_planner(
     question_counts: dict | None = None,
     level: str | None = None,
     expected_dates: list[date] | None = None,
+    humanities_selections: list[dict] | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -272,6 +274,32 @@ def run_planner(
     if focus and focus.get("pacing_days") and set(days) != focus["pacing_days"].keys():
         return {"error": "The school days changed. Review the available dates before building a preview.",
                 "pacing_conflict": True}
+
+    source_days = {}
+    if humanities_selections:
+        if duration_type not in {"day", "week"}:
+            return {"error": "Choose a single week for these source activities."}
+        conn = get_connection()
+        try:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                source_days = plan_humanities.resolve(cur, teacher_id, grade, subject, days, humanities_selections)
+        except humanities_sources.SourceError as exc:
+            return {"error": str(exc)}
+        finally:
+            conn.close()
+    sources_enabled = bool(source_days) or plan_humanities.permitted(teacher_id, grade, subject)
+    requested_topic = " ".join([custom_prompt or "", (focus or {}).get("note") or ""])
+    requested_reading = plan_humanities.inferred_activity(requested_topic, enabled=sources_enabled)
+    if source_days:
+        documents = [doc for selected in source_days.values() for doc in selected["humanities_sources"]]
+        if issue := humanities_sources.named_source_error(requested_topic, documents):
+            return {"error": issue + " " + plan_humanities.HELP}
+    if humanities_sources.supported_class(grade, subject) and not source_days:
+        if not sources_enabled and any(kind in humanities_sources.ACTIVITIES for kind in material_types or []):
+            return {"error": plan_humanities.PILOT_ONLY}
+        kinds = [requested_reading, *(material_types or [])]
+        if any(kind in humanities_sources.ACTIVITIES and humanities_sources.ACTIVITIES[kind][0] for kind in kinds):
+            return {"error": plan_humanities.HELP if sources_enabled else plan_humanities.PILOT_ONLY}
 
     # Get curriculum calendar for context
     calendar = _get_calendar_week(class_id, week_start)
@@ -539,6 +567,11 @@ def run_planner(
             "  assign one different type per day (Mon=worksheet, Tue=slides, Wed=video, Thu=interactive, Fri=forms)."
         )
 
+    selected_texts = [{"day": day, "activity": spec["humanities_activity"], "question": spec["prompt"],
+                       "texts": [doc["title"] for doc in spec["humanities_sources"]]} for day, spec in source_days.items()]
+    reading_note = ("\nThe teacher selected these activities and texts for the named days. "
+                    "Use their titles when planning. Code supplies their contents. "
+                    + json.dumps(selected_texts, ensure_ascii=False)) if selected_texts else ""
     user = f"""Create a {duration_type} lesson plan for:
 
 CLASS: {class_info.get('name', 'Class')}
@@ -548,7 +581,7 @@ WEEK START: {week_start.isoformat()}
 SELECTED DAYS: {json.dumps(days)}
 CLASS PERIOD LENGTH: {period_len} minutes per day (procedures must fill this exactly)
 
-CURRICULUM CALENDAR:{calendar_context}
+CURRICULUM CALENDAR:{calendar_context}{reading_note}
 
 STANDARDS TO COVER:
 {standards_text}
@@ -754,6 +787,16 @@ Respond with ONLY the JSON object."""
             return schedule_conflict
         if expected_dates[0] > week_start:
             plan_data["replace_from"] = expected_dates[0].isoformat()
+
+    # A model cannot add text to, choose documents for, or replace a teacher's selections.
+    plan_data.pop("humanities_days", None)
+    if source_days:
+        plan_data["humanities_days"] = source_days
+        plan_data["daily_plans"] = plan_humanities.apply_days(plan_data["daily_plans"], source_days)
+    try:
+        plan_humanities.validate_plan(plan_data, enabled=sources_enabled)
+    except humanities_sources.SourceError as exc:
+        return {"error": str(exc)}
 
     # Store plan in database
     plan_id = _store_plan(
@@ -1080,7 +1123,9 @@ def _build_plan_work_orders(
     from src.lms_agents.tools import week_figures
     from src.lms_agents.tools.teacher_guide import lesson_of
     illustrated_days = set(plan_data.get("illustrated_worksheet_days") or [])
-    for dp in plan_data.get("daily_plans", []):
+    sources_enabled = plan_humanities.permitted(teacher_id, plan_grade, plan_subject)
+    source_days = plan_data.get("humanities_days") or {}
+    for dp in plan_humanities.apply_days(plan_data.get("daily_plans", []), source_days):
         day = dp.get("day", "")
         paced = bool(dp.get("pacing_lesson"))
         day_figures = week_figures.for_day(plan_data, day)       # the week's lettered figures this day uses (Phase 175)
@@ -1171,6 +1216,12 @@ def _build_plan_work_orders(
             # A sheet that uses the week's figures is written for them, never swapped for a shelf sheet.
             fresh = illustrate or paced or teacher_note or template in ("warm_up", "teacher_guide", *textbook_sheets.JOBS) \
                 or bool(wo_config.get("teacher_changed")) or isinstance(shown, dict) or bool(work_order.get(week_figures.FIELD))
+            source_fields = plan_humanities.for_order(dp, wo, source_days, plan_grade, plan_subject, enabled=sources_enabled)
+            if source_fields:
+                source_template = "quiz_test" if template == "quiz_test" else "worksheet"
+                work_order.update(source_fields, output_template_id=source_template, variant=source_template,
+                                  refinement_config={"question_count": count})
+                fresh = True
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials
 
@@ -1715,6 +1766,14 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
         plan_grade = plan_grade or class_info.get("grade_level") or "4"
         plan_subject = plan_subject or class_info.get("subject") or "Mathematics"
 
+    source_days = plan_data.get("humanities_days") or {}
+    plan_data["daily_plans"] = plan_humanities.apply_days(plan_data.get("daily_plans") or [], source_days)
+    sources_enabled = plan_humanities.permitted(teacher_id, plan_grade, plan_subject)
+    try:
+        plan_humanities.validate_plan({**plan_data, "grade_level": plan_grade, "subject": plan_subject}, enabled=sources_enabled)
+    except humanities_sources.SourceError as exc:
+        return {"error": str(exc)}
+
     # Update status to generating
     conn = get_connection()
     cur = conn.cursor()
@@ -1836,7 +1895,14 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
             # Pull a hand-built material from the library instead of generating.
             # The full AI-generate path below is preserved but gated; flip
             # LULIA_MATERIAL_SOURCE=generate to turn it back on. See feature_flags.
-            if not generation_enabled():
+            source_fields = plan_humanities.for_order(dp, wo, source_days, plan_grade, plan_subject, enabled=sources_enabled)
+            if source_fields:
+                source_template = "quiz_test" if template == "quiz_test" else "worksheet"
+                work_order.update(source_fields, output_template_id=source_template, variant=source_template,
+                                  refinement_config={"question_count": work_order["question_count"]})
+                if not work_order.get("topic"):
+                    work_order["topic"] = dp.get("topic") or dp.get("title") or ""
+            if not generation_enabled() and not source_fields:
                 library_entry = _attach_library_material(work_order, day, plan_id)
                 if library_entry.get("assignment_id"):
                     assignment_ids.append(library_entry)

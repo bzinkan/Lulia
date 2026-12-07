@@ -160,11 +160,11 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
         return {}
     from src.lms_agents.crews import assignment_crew as crew
     from src.lms_agents.tools.deck_generator import DECK_MODEL
-    from src.lms_agents.tools.template_renderer import passage_paragraphs
+    from src.lms_agents.tools.humanities_export import model_readings
 
     math = uses_math_work(content, work_order)
-    title, _, paragraphs = passage_paragraphs(content.get("passage")) if content.get("passage") else ("", "", [])
-    need_reading = not math and not paragraphs
+    sources = model_readings(content)
+    need_reading = not math and not sources
     prompts = _prompts(content)
     if not prompts:
         return {}
@@ -173,7 +173,7 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
         "subject": work_order.get("subject"),
         "grade": work_order.get("grade_level"),
         "questions": prompts,
-        **({"reading": {"title": title, "paragraphs": paragraphs}} if paragraphs else {}),
+        "sources": sources,
     }
     user = json.dumps(_hide_source(str(work_order["teacher_id"]), source), ensure_ascii=False)
     system = (
@@ -229,7 +229,7 @@ def refresh(original: dict, revised: dict, work_order: dict, *, client=None) -> 
     revised.pop(FIELD, None)
     if work_order.get("delivery") != "student_slides" or not previous:
         return
-    unchanged = all(original.get(key) == revised.get(key) for key in ("title", "passage", "questions"))
+    unchanged = all(original.get(key) == revised.get(key) for key in ("title", "passage", "sources", "questions"))
     lesson = previous if unchanged else write(work_order, revised, client=client)
     if lesson:
         revised[FIELD] = lesson

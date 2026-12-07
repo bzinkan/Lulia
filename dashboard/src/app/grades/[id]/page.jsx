@@ -1,4 +1,5 @@
 'use client';
+import WritingScores from '@/components/grades/WritingScores';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -170,7 +171,7 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
             )}
           </div>
         </div>
-        <div className="shrink-0 text-right">
+        {!grade.analytic_rubric && <div className="shrink-0 text-right">
           <div className="flex items-center justify-end gap-1">
             <input
               aria-label={`Points for question ${grade.question_number}`} type="number" min="0" max={possible} step="0.5" value={points} disabled={busy}
@@ -184,8 +185,9 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
             <button type="button" disabled={busy} style={smallBtn} onClick={() => savePoints('0', true)}>None</button>
             <button type="button" disabled={busy} style={smallBtn} onClick={() => savePoints(String(possible), true)}>Full</button>
           </div>
-        </div>
+        </div>}
       </div>
+      {grade.analytic_rubric && <WritingScores grade={grade} busy={busy} onSave={save} />}
       {grade.reason && (
         <p className="text-[12.5px] mt-2 pt-2 flex items-start gap-1.5" style={{ color: 'var(--text-mid)', borderTop: '1px dashed var(--border)' }}>
           {flagged && <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--amber)' }} />}

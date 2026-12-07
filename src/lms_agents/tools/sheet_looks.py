@@ -189,6 +189,7 @@ def meta_from(work_order) -> dict:
     subject = get("subject")
     return {"grade": get("grade_level"), "subject": None if subject == "General" else subject,     # a subject nobody named is not printed
             "topic": get("topic") or get("original_prompt"),
+            **({"art_subject": get("art_subject")} if get("art_subject") else {}),
             **({"class_name": get("course_name") or get("class_name")} if get("class_name") or get("course_name") else {}),
             **({"catalog_standards": get("catalog_standards")} if get("standards_origin") == "catalog" else {}),
             **({"codes": [str(c) for c in list(get("standards_ids"))[:6]]} if get("standards_ids") else {})}

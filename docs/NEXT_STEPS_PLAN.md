@@ -32,6 +32,8 @@ Three rules for choosing work:
 
 ## The steps
 
+For grades 6–12 ELA and history, the next release decision depends on four classroom trials and the editorial review of the starter collection. [Humanities pilot](HUMANITIES_PILOT.md)
+
 The browser assistant pilot has two workflows to evaluate with five teachers. The [pilot guide](LULIA_FOR_CHROME_PLAN.md) lists the tasks, evidence to collect, and checks before enabling it in production.
 
 The [dashboard adjustments plan](DASHBOARD_ADJUSTMENTS_PLAN.md) records the approved Create workspace, searchable thread history, Accommodations, account navigation, classroom icons and Billing & Credits.

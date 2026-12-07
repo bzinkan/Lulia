@@ -110,12 +110,16 @@ def build_prompt(content: dict, work_order: dict, *, constraints: dict, revision
         "title": content.get("title"),
         "instructions": content.get("instructions"),
         "questions": [
-            {k: q.get(k) for k in ("question_number", "question_text", "answer", "difficulty", "standard_code", "visual") if q.get(k) is not None}
+            {k: q.get(k) for k in ("question_number", "question_text", "answer", "difficulty", "standard_code", "visual", "evidence_refs") if q.get(k) is not None}
             for q in questions
         ],
         "scaffolds": content.get("scaffolds") or {},
         "word_bank": content.get("word_bank") or [],
     }
+    from src.lms_agents.tools.humanities_export import model_readings
+    sources = model_readings(content)
+    if sources:
+        sheet["sources"] = sources
     sections = [
         "LESSON\n"
         f"- Grade: {grade or '?'}  Subject: {subject or '?'}\n"
@@ -337,8 +341,15 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
             "This sheet was generated before slides existed and has no stored content. "
             "Regenerate it once, then make slides from the new copy."
         )
+    if content.get("sources"):
+        from src.lms_agents.tools.answer_rules import grading_key
+        content = deepcopy(content)
+        key = {entry["question_number"]: entry["correct_answer"] for entry in grading_key(source)}
+        for q in content["questions"]:
+            q["answer"] = key.get(q["question_number"], q.get("answer"))
     source_id = str(source.get("assignment_id"))
     work_order = _work_order_from_row(source)
+    work_order["teacher_id"] = str(teacher_id)
     grade = str(work_order.get("grade_level") or "")
     subject = str(work_order.get("subject") or "")
     constraints = pack_constraints(grade, subject)
@@ -356,6 +367,8 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
         for attempt in range(MAX_ATTEMPTS):
             system_blocks, user = build_prompt(content, work_order, constraints=constraints, revision_notes=notes or None)
             try:
+                if content.get("sources") or content.get("passage"):
+                    user = hidden(teacher_id, user)
                 text = _call_claude(client, DECK_MODEL, system_blocks, user, max_tokens=4096)
             except Exception as exc:  # noqa: BLE001
                 raise DeckFailed(f"the model call failed: {exc}") from exc
@@ -384,12 +397,14 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
                 codes.append(str(q["standard_code"]))
         new_content = deepcopy(content)
         deck["meta"] = {"grade": grade, "subject": subject, "codes": codes, "model": DECK_MODEL,
-                        "source_assignment_id": source_id}
+                        "source_assignment_id": source_id,
+                        **{k: work_order[k] for k in ("art_subject", "topic", "humanities_activity") if work_order.get(k)}}
         deck["title"] = deck.get("title") or f"{content.get('title') or 'Lesson'}"
         new_content["deck"] = deck
         # The cover picture and the check take about as long as each other, so they run side by side.
         with ThreadPoolExecutor(max_workers=1) as pool:
-            art = pool.submit(slide_artwork.make_cover_art, teacher_id, deck["title"])
+            style = slide_artwork.image_style_for(work_order)
+            art = pool.submit(slide_artwork.make_cover_art, teacher_id, deck["title"], **({"image_style": style} if style else {}))
             new_content, report = deck_check.checked(
                 work_order, new_content, deck_patch.rewriter(work_order, constraints, own_questions=False, client=client),
                 own_questions=False, client=client)
@@ -416,6 +431,9 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
 
     theme = base_theme(source.get("design_theme") or work_order.get("design_theme") or "retro_earth")
     rubric = deepcopy(source.get("answer_key")) if isinstance(source.get("answer_key"), dict) else {"answer_key": []}
+    if new_content.get("sources"):
+        from src.lms_agents.tools.humanities_work import adapted_key
+        rubric = adapted_key(new_content, {"answer_key": grading_key(source)})
     views = views_for(new_content, rubric, theme)
     new_work_order = dict(work_order)
     new_work_order.pop("delivery", None)            # slides made from student slides are the teacher's

@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.tools import create_orchestrator as orch
+from src.lms_agents.tools import create_orchestrator as orch, humanities_sources as humanities
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
@@ -65,7 +65,50 @@ class TurnRequest(BaseModel):
     plan_id: Optional[UUID] = None          # from_day: the week open on Next Week, a preview included (Phase 160)
     file: Optional[Literal["pdf", "docx", "pptx"]] = None               # the file the teacher wants once it is ready
     google: Optional[Literal["form", "slides", "doc"]] = None  # the material is for Google (Phase 90): a Form quiz, Slides or a Doc
+    humanities_activity: Optional[Literal["close_reading", "paired_texts", "historical_corroboration",
+                                          "classroom_dbq", "essay_planner", "ap_us_history_dbq"]] = None
+    source_ids: Optional[List[Annotated[str, Field(min_length=1, max_length=100)]]] = Field(default=None, max_length=7)
+    source_set_id: Optional[str] = Field(default=None, max_length=100)
+    humanities_map_id: Optional[str] = Field(default=None, max_length=100)
     pictures: Optional[List[UUID]] = Field(default=None, max_length=4)  # pictures pasted with the message (Phase 144)
+
+
+class SourcePaste(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=humanities.MAX_SOURCE_CHARS)
+    attribution: str = Field(default="", max_length=500)
+    unit: Literal["line", "paragraph"] = "paragraph"
+
+
+@router.get("/sources/catalog")
+def source_catalog(teacher_id: str = Depends(require_teacher)):
+    from src.lms_agents.tools.humanities_maps import available_maps
+    enabled = humanities.pilot_enabled(teacher_id)
+    return {"enabled": enabled, "sets": humanities.catalog_sets() if enabled else [], "maps": available_maps() if enabled else []}
+
+
+@router.post("/sources", status_code=201)
+@limiter.limit("60/minute")
+def paste_source(request: Request, req: SourcePaste, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools.roster_privacy import load_roster
+
+    if not req.title.strip() or not req.text.strip():
+        raise HTTPException(422, "Enter a title and a reading.")
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        if not humanities.pilot_enabled(teacher_id, cur=cur):
+            raise HTTPException(403, humanities.PILOT_MESSAGE)
+        roster = load_roster(cur, str(teacher_id))
+        # Preserve quotations exactly. Ask for a redacted copy if a roster name or an email is present
+        # rather than silently changing an attributed source or sending student identifiers to a writer.
+        if humanities.has_personal_details(roster, req.title, req.attribution, req.text):
+            raise HTTPException(422, "A student name or email appeared in this reading or its description. Remove it and paste again.")
+        attribution = req.attribution.strip() or "Teacher-supplied excerpt (attribution unavailable)"
+        cur.execute("""INSERT INTO humanities_private_sources (teacher_id, title, attribution, text, unit)
+                       VALUES (%s::uuid,%s,%s,%s,%s) RETURNING source_id::text AS id, title, attribution, unit""",
+                    (teacher_id, req.title.strip(), attribution, req.text, req.unit))
+        saved = dict(cur.fetchone())
+    conn.commit()
+    return {"source": {**saved, "origin": "teacher", "reuse": "private"}}
 
 
 class SendRequest(BaseModel):
@@ -145,6 +188,7 @@ async def post_turn(
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
             slide_image_style=req.slide_image_style,
             pictures=[str(p) for p in req.pictures or []],
+            humanities_map_id=req.humanities_map_id, humanities_activity=req.humanities_activity, source_ids=req.source_ids, source_set_id=req.source_set_id,
         )
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400

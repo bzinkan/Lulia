@@ -417,18 +417,20 @@ async def duplicate_assignment(
         assert_owner_or_403(teacher_id, target_cls["teacher_id"])
 
     new_id = str(uuid4())
-    target = target_class_id or str(orig["class_id"])
+    target = target_class_id or (str(orig["class_id"]) if orig.get("class_id") else None)
     cur2 = conn.cursor()
     cur2.execute(
         """INSERT INTO assignments
            (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
-            design_theme, standards_ids, questions, answer_key, status)
-           VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'complete')""",
+            design_theme, standards_ids, questions, answer_key, status, content_json, work_order, source_assignment_id, rubric, file_paths, qa_report, key_corrections)
+           VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s, %s, %s::uuid, %s, %s, %s, %s)""",
         (new_id, target, str(orig["teacher_id"]), f"{orig['title']} (Copy)",
          orig["output_template_id"], orig.get("output_format", "html"),
          orig.get("design_theme", "modern_clean"),
          Json(orig.get("standards_ids", [])), Json(orig.get("questions", [])),
-         Json(orig.get("answer_key", {}))),
+         Json(orig.get("answer_key", {})), Json(orig["content_json"]) if orig.get("content_json") is not None else None,
+         Json({**(orig.get("work_order") or {}), "class_id": target}), str(assignment_id), Json(orig.get("rubric")),
+         Json(orig.get("file_paths") or {}), Json(orig.get("qa_report") or {}), Json(orig.get("key_corrections") or {})),
     )
     conn.commit()
     cur.close(); cur2.close()

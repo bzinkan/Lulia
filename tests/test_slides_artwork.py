@@ -15,7 +15,7 @@ def test_sunburst_cover_prompt_respects_style_without_changing_worksheet_artwork
     from src.lms_agents.tools import roster_privacy, slide_artwork
 
     image = io.BytesIO()
-    Image.new("RGB", (32, 32), "white").save(image, format="JPEG")
+    Image.effect_noise((1024, 1024), 100).convert("RGB").save(image, format="JPEG", quality=95)
     data = SimpleNamespace(b64_json=base64.b64encode(image.getvalue()).decode("ascii"))
     prompts = []
 
@@ -31,7 +31,19 @@ def test_sunburst_cover_prompt_respects_style_without_changing_worksheet_artwork
     assert slide_artwork.make_cover_art("teacher", "Soil erosion")
     assert slide_artwork.make_cover_art("teacher", "Soil erosion", image_style="photorealistic")
     assert slide_artwork.make_cover_art("teacher", "Soil erosion", printable=True, image_style="photorealistic")
-    standard, photo, worksheet = prompts
+    assert slide_artwork.make_cover_art("teacher", "A nineteenth-century canal town", printable=True, subject="History")
+    standard, photo, worksheet, history_photo = prompts
+    assert "photorealistic photograph" in history_photo and "grayscale" in history_photo
+    assert "charcoal outlines" not in history_photo
+    assert slide_artwork.image_style_for({"subject": "English Language Arts"}) == "photorealistic"
+    assert slide_artwork.image_style_for({"subject": "Social Studies", "slide_image_style": "standard"}) == "photorealistic"
+    assert slide_artwork.image_style_for({"subject": "General", "art_subject": "APUSH"}) == "photorealistic"
+    assert slide_artwork.artwork_caption({"subject": "General", "art_subject": "English"}) == "Lulia generated literary illustration"
+    from src.lms_agents.tools.assignment_pptx import deck_work_order
+    plain = {"subject": "General", "art_subject": "History", "topic": "The Civil War"}
+    assert slide_artwork.artwork_caption(deck_work_order({"work_order": plain})) == "Lulia generated historical reconstruction"
+    assert slide_artwork.artwork_caption({"subject": "Civics"}) == "Lulia generated illustration of the setting"
+    assert slide_artwork.image_style_for({"subject": "Biology"}) is None
     assert "editorial illustration" in standard and "photorealistic photograph" in photo
     assert "black-and-white copier" in worksheet and "photorealistic" not in worksheet
 
@@ -182,7 +194,11 @@ def test_teaching_scene_uses_selected_style_and_is_embedded_in_export(monkeypatc
     monkeypatch.setattr(lesson_photos, "paint", paint)
     monkeypatch.setattr(lesson_photos, "art", lambda value: art if value == made else "")
     content[slide_artwork.TEACHING_FIELD] = slide_artwork.make_teaching_art(work_order, content)
-    assert styles == ["illustration"]
+    # Reading and social studies pictures are photographs whatever the style chosen (`image_style_for`); another
+    # subject keeps the teacher's standard illustration.
+    assert styles == ["photo"]
+    slide_artwork.make_teaching_art({**work_order, "subject": "Science"}, {"deck": {"teach": [stop]}})
+    assert styles == ["photo", "illustration"]
     row = {"title": "Railways", "output_template_id": "slide_deck", "work_order": work_order, "content_json": content}
     slides = deck_slides(content, work_order)
     assert "data:image/jpeg;base64," in [s["body"] for s in slides if s["kind"] == "teach"][0]

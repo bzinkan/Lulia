@@ -109,7 +109,19 @@ def check_assignment_key(row: dict, *, client=None, conn=None) -> dict:
     subject = str(wo.get("subject") or row.get("class_subject") or "")
     client = client or crew._get_client()
     with usage_context(agent="key_check", assignment_id=str(row.get("assignment_id")), teacher_id=str(row.get("teacher_id") or "") or None):
-        verdict = check_changed_answers(client, questions, grade, subject)
+        if content.get("sources") or content.get("passage"):
+            from src.lms_agents.tools.answer_rules import grading_key
+            from src.lms_agents.tools.humanities_sources import read_sources
+            from src.lms_agents.tools.humanities_work import evidence_errors, update_key
+            key = {"answer_key": grading_key(row)}
+            update_key(content, key)
+            if problems := evidence_errors(content, key):
+                raise ValueError(" ".join(problems))
+            keyed = {str(k["question_number"]): k["correct_answer"] for k in key["answer_key"]}
+            questions = [{**q, "answer": keyed.get(str(q.get("question_number")), q.get("answer"))} for q in questions]
+            verdict = check_changed_answers(client, questions, grade, subject, documents=read_sources(content))
+        else:
+            verdict = check_changed_answers(client, questions, grade, subject)
     verdict["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     qa = dict(row.get("qa_report") or {}) if isinstance(row.get("qa_report"), dict) else {}
     qa["key_check"] = verdict

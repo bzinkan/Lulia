@@ -79,7 +79,7 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         from src.lms_agents.tools import slide_artwork
         set_stage(aid, "rendering")
         return slide_artwork.make_cover_art(wo["teacher_id"], read["content"]["deck"]["title"],
-                                            image_style=wo.get("slide_image_style"))
+                                            image_style=slide_artwork.image_style_for(wo))
 
     cover = await step.run("illustrate", _illustrate)
 
