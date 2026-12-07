@@ -15,6 +15,7 @@ from typing import Optional
 
 from src.lms_agents.tools import sheet_looks, subject_themes, week_figures, week_story
 from src.lms_agents.tools.fraction_worksheet import fraction_text as _t
+from src.lms_agents.tools.math_notation import plain_math
 from src.lms_agents.tools.teacher_guide import MAX_STRIP, slide_artwork_ok
 from src.lms_agents.tools.visual_renderer import for_answer_key, get_visual_css, render_visual
 
@@ -191,14 +192,15 @@ def board_slides(content: dict) -> list[dict]:
         middle = picture_html(step.get("picture"), art, denominators, large=True, step=i)
         if not middle and not step.get("write"):
             continue
-        notes = "\n".join(f"{label}: {step[key]}" for label, key in (("Say", "say"), ("Write", "write"), ("Ask", "ask"), ("Listen for", "listen"))
+        # Notes are plain text (the board view, PowerPoint and Google Slides): math in its plain spelling.
+        notes = "\n".join(f"{label}: {plain_math(step[key])}" for label, key in (("Say", "say"), ("Write", "write"), ("Ask", "ask"), ("Listen for", "listen"))
                           if step.get(key))
         slides.append({"html": _slide(step["name"], middle, step.get("write") or ""), "notes": notes, "step": i})
     mistake = guide.get("mistake")
     if mistake:
         shown = mistake.get("pictures") or []
         middle = "".join(picture_html(p, art, denominators, large=True, wrong=_result(mistake["wrong"]), beside=len(shown) > 1) for p in shown)
-        notes = "\n".join(f"{label}: {mistake[key]}" for label, key in (("Why they say it", "why"), ("Say", "say"), ("Ask", "ask"), ("Listen for", "listen"))
+        notes = "\n".join(f"{label}: {plain_math(mistake[key])}" for label, key in (("Why they say it", "why"), ("Say", "say"), ("Ask", "ask"), ("Listen for", "listen"))
                           if mistake.get(key))
         line = mistake["wrong"]
         size = _size(line, ((24, 64), (40, 52), (64, 40), (9999, 32)))

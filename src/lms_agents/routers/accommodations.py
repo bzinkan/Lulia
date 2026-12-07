@@ -183,10 +183,11 @@ async def generate_accommodated(
             carry_worksheet_artwork(content, modified_content)
         saved_key = original.get("answer_key") if same_questions else {"accommodation": profile_id}
         corrections = (original.get("key_corrections") or {}) if same_questions else {}
-        rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")})} if same_questions else {}
+        rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")}, source=True)} if same_questions else {}
         if modified_content.get("sources"):
             from src.lms_agents.tools.humanities_work import adapted_key
-            current_key = {"answer_key": grading_key({**original, "questions": questions})}
+            # The adapted key is stored, so it keeps its math as written, as the rubric above does.
+            current_key = {"answer_key": grading_key({**original, "questions": questions}, source=True)}
             try:
                 saved_key = rubric = adapted_key(modified_content, current_key)
             except ValueError as exc:

@@ -21,6 +21,15 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 180 — Typeset equations in classroom materials (2026-12-06)
+
+- Authors and teachers can mark fractions, roots, exponents, logarithm bases and chemical formulas inside editable text. Printed pages use native MathML. Office exports use equation pictures with a readable text fallback. Forms, games and grading use a linear version of the same expression.
+- After review: mixed numbers, angles and degrees, segments, means, cube roots, congruence and parallel marks, state symbols such as (aq) and the electron now typeset; a key written as x = ¾ or 2½ cups is marked by rule again, as the same key typed plainly is; a sheet that would print LaTeX as written is sent back by the checker and a refine that writes it is refused; a writer's lost backslashes are put back; chemical formulas have no gap after a subscript (TeX Gyre Termes Math in the image); and Word equation pictures no longer cover the text before them. Then: Word's own Save as PDF lines a word up with the equation after it (a Word file with equation pictures turns kerning on, as Word's own files do), and slides and teacher guides get the LaTeX check too: the slides go back once and what stays is taken out or listed for the teacher, a change by message that writes it is refused, a guide is mended or loses that line, a guide keeps the backslashes JSON ate, and its board notes are plain text. Tests: `tests/test_math_notation_checks.py`, `tests/test_math_print_exports.py`.
+
+## Phase 179 — Course standards for unmapped Studio courses (2026-12-06)
+
+- Open Course standards from Studio, Create or planning. Review suggestions from the loaded catalog and save the standards shared by the course’s periods. Where the state has no usable high-school rows for the subject, teachers can explicitly choose a named national framework. Planning and Create retain the selected standard's identity.
+
 ## Phase 178 — Colours from the subject, and a photo tutorial with a layout for each slide (2026-12-06)
 
 Brian asked why his worksheets still looked the same after Gemini 4 Neon's redesign, then showed its "No More Turquoise Lock-In" themes and its six-slide photo tutorial. Nothing of that redesign had been built in Lulia: it was only in Gemini's own sandbox. This phase builds it.

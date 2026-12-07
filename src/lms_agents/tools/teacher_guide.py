@@ -29,6 +29,7 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from src.lms_agents.tools import create_catalog, diagram_library, equation_check, grade_line, sheet_level, slide_artwork
+from src.lms_agents.tools.math_notation import restore_backslashes, unreadable_fields
 from src.lms_agents.tools.visual_renderer import supported_visual_types
 
 log = logging.getLogger(__name__)
@@ -275,7 +276,8 @@ and what has to change with it. If it is not something about this guide, reply {
 # Holding it to what code can check
 # ---------------------------------------------------------------------------
 def _text(value: Any, limit: int) -> str:
-    text = " ".join(str(value).split()) if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ""
+    # A backslash JSON ate is a form feed or a tab, which squeezing whitespace would make "\frac" into " rac".
+    text = " ".join(restore_backslashes(str(value)).split()) if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ""
     return text.replace("**", "")[:limit].strip()
 
 
@@ -486,7 +488,29 @@ def problems(guide: dict, subject: Any = None) -> list[dict]:
     for i, item in enumerate(guide.get("ready") or [], start=1):
         for wrong in equation_check.false_sentences(f"{item['ask']} {item['answer']}"):
             found.append({"where": f"ready.{i}", "what": f"ready: \"{wrong}\" is not true"})
+    for where, value in _printed_places(guide):
+        bad = unreadable_fields(value)
+        if bad:
+            shown = where.replace("steps.", "step ").replace(".", " ")
+            found.append({"where": where, "what": f"{shown}: {', '.join(bad[:3])} would show as code, not as math",
+                          "fix": "write it with only the math commands that typeset, or in words"})
     return found
+
+
+def _printed_places(guide: dict) -> list[tuple[str, Any]]:
+    """Every part of a guide that prints, on the page or the board, as a path ``without`` can take out."""
+    places: list[tuple[str, Any]] = [("hook", guide.get("hook"))]
+    places += [(f"have_ready.{i}", v) for i, v in enumerate(guide.get("have_ready") or [], start=1)]
+    for i, step in enumerate(guide.get("steps") or [], start=1):
+        places += [(f"steps.{i}.{field}", step.get(field)) for field in ("name", "say", "write", "ask", "listen", "picture")]
+    places.append(("mistake", guide.get("mistake")))
+    for name in ("practice", "check"):
+        section = guide.get(name) or {}
+        places += [(f"{name}.{i}", item) for i, item in enumerate(section.get("items") or [], start=1)]
+        places.append((f"{name}.{'who' if name == 'practice' else 'if_not'}", section.get("who" if name == "practice" else "if_not")))
+    for name in ("stuck", "ready", "words"):
+        places += [(f"{name}.{i}", v) for i, v in enumerate(guide.get(name) or [], start=1)]
+    return places
 
 
 def without(guide: dict, found: list[dict]) -> dict:
@@ -496,16 +520,21 @@ def without(guide: dict, found: list[dict]) -> dict:
         head, *rest = where.split(".")
         if head == "steps" and len(rest) == 2:
             step = guide["steps"][int(rest[0]) - 1]
-            step[rest[1]] = None if rest[1] == "picture" else ""
+            step[rest[1]] = None if rest[1] == "picture" else f"Step {rest[0]}" if rest[1] == "name" else ""
+        elif head in ("practice", "check") and rest and not rest[0].isdigit():
+            guide[head][rest[0]] = ""                   # who works together, what to do if most miss it
         elif head in ("practice", "check") and rest:
             guide[head]["items"][int(rest[0]) - 1] = None
-        elif head == "ready" and rest:
-            guide["ready"][int(rest[0]) - 1] = None
+        elif head in ("ready", "have_ready", "stuck", "words") and rest:
+            guide[head][int(rest[0]) - 1] = None
         elif head == "mistake":
             guide["mistake"] = None
+        elif head == "hook":
+            guide["hook"] = ""
     for name in ("practice", "check"):
         guide[name]["items"] = [i for i in guide[name]["items"] if i]
-    guide["ready"] = [i for i in guide["ready"] if i]
+    for name in ("ready", "have_ready", "stuck", "words"):
+        guide[name] = [i for i in guide.get(name) or [] if i]
     guide["steps"] = [s for s in guide["steps"] if s["say"] or s["write"]]
     return guide
 
@@ -640,7 +669,7 @@ def _short(text: str, most: int = 130) -> str:
 
 def write(work_order: dict, *, client=None) -> dict:
     """The guide's words and numbers, held to what code can check. Two model calls at most."""
-    from src.lms_agents.crews.assignment_crew import SONNET
+    from src.lms_agents.crews.assignment_crew import SONNET, math_writing_guidance
     from src.lms_agents.tools.standards_match import lookup_standard_descriptions
 
     shown = work_order["lesson"]        # what the page prints; what the model reads has no student's name in it
@@ -651,6 +680,7 @@ def write(work_order: dict, *, client=None) -> dict:
     meanings = {s["code"]: s["description"] for s in work_order.get("catalog_standards", [])}
     if lesson["standards"] and not meanings:
         meanings = lookup_standard_descriptions(None, lesson["standards"])
+    work_order["limits"] += math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
     change = _text(work_order.get("guide_change"), 600)
     editing = bool(before and change)
     user = _prompt(work_order, lesson, meanings, before if editing else None, change, _text(work_order.get("guide_avoid"), 300))

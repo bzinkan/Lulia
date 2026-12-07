@@ -1107,10 +1107,10 @@ def _own_lessons(class_id: str, teacher_id: str, unit: dict) -> list[dict]:
 
 def _lulia_lessons(info: dict, teacher_id: str, unit: dict, codes: list[str], days: int, client=None) -> list[dict]:
     """Lulia's lessons for a unit's ``codes`` on ``days`` school days. One model call (and one retry)."""
-    from src.lms_agents.tools.curriculum_units import standard_wordings
+    from src.lms_agents.tools.class_standards import details_for_class
     from src.lms_agents.tools.plan_ahead import PlanAheadProblem, write_lessons
-    words = standard_wordings(codes, info.get("state_code"), info.get("grade_level"), info.get("subject"), teacher_id)
-    chosen = [{"code": code, "description": words.get(code, "")} for code in codes]
+    details = details_for_class(info["class_id"], info, codes)
+    chosen = [{"code": code, "description": details.get(code, {}).get("description", "")} for code in codes]
     note = lessons_note(info, codes)
     if unit.get("review_of"):
         note = f"{REVIEW_NOTE} {note}"

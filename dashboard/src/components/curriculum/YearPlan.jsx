@@ -156,9 +156,9 @@ function DatesForm({ settings, busy, onSave, onCancel, saveLabel = 'Save' }) {
   );
 }
 
-function Setup({ year, classId, busy, onPlanned, run }) {
+function Setup({ year, classId, courseName, onCourseStandards, busy, onPlanned, run }) {
   const setup = year.setup || {};
-  const sources = setup.sources || [];
+  const sources = (setup.sources || []).filter(item => !courseName || item.id !== 'state' || item.all_units?.length);
   const [source, setSource] = useState(sources.find(s => s.id === 'curriculum') ? 'curriculum' : 'state');
   const [finish, setFinish] = useState(year.settings.finish || '');
   const [last, setLast] = useState(year.settings.last_day || '');
@@ -166,6 +166,8 @@ function Setup({ year, classId, busy, onPlanned, run }) {
   const chosen = sources.find(s => s.id === source) || sources[0];
   const off = daysOffSummary(setup.days_off, last);
   const state = setup.state_code ? stateName(setup.state_code) : 'Your state';
+  const topicLabel = courseName ? `${courseName} topics` : `${state}'s topics`;
+  const noCourseStandards = courseName && !sources.some(item => item.id === 'state');
   const own = year.kind === 'calendar' || year.kind === 'hmh';
 
   async function plan() {
@@ -193,12 +195,16 @@ function Setup({ year, classId, busy, onPlanned, run }) {
       {!own && (
         <>
           <h3 className="text-[13.5px] font-extrabold mt-5 mb-2" style={{ color: 'var(--text-dark)' }}>What&apos;s left to teach</h3>
+          {noCourseStandards && <p className="text-sm">
+            Choose standards to plan from {courseName} topics.{' '}
+            <button type="button" className="font-bold underline" onClick={onCourseStandards}>Open course standards</button>
+          </p>}
           {chosen ? (
             <p className="text-[13px] leading-7" style={{ color: 'var(--text-mid)' }}>
               {setup.taught?.length > 0 && <>Taught:<Codes codes={setup.taught} taught /> <br /></>}
               To plan:<Codes codes={chosen.codes} />
             </p>
-          ) : (
+          ) : !courseName && (
             <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
               Lulia has no standards for this class&apos;s grade and subject yet. Add your own units on Curriculum first.
             </p>
@@ -213,10 +219,10 @@ function Setup({ year, classId, busy, onPlanned, run }) {
                   <button key={item.id} type="button" role="radio" aria-checked={source === item.id} onClick={() => setSource(item.id)}
                     className="text-left rounded-xl px-4 py-3 bg-white"
                     style={{ border: `2px solid ${source === item.id ? 'var(--coral)' : 'var(--border)'}` }}>
-                    <b className="block text-[14px]" style={{ color: 'var(--text-dark)' }}>{item.id === 'state' ? `${state}'s topics` : 'My units'}</b>
+                    <b className="block text-[14px]" style={{ color: 'var(--text-dark)' }}>{item.id === 'state' ? topicLabel : 'My units'}</b>
                     <span className="block text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
                       {item.id === 'state'
-                        ? `Lulia puts ${state}'s topics for this grade in order and may split a big one. ${item.units.length} ${item.units.length === 1 ? 'topic has' : 'topics have'} standards left.`
+                        ? `Lulia puts ${topicLabel} in order and may split a big one. ${item.units.length} ${item.units.length === 1 ? 'topic has' : 'topics have'} standards left.`
                         : `The units you made on Curriculum, in your order. ${item.units.length} ${item.units.length === 1 ? 'has' : 'have'} standards left.`}
                     </span>
                   </button>
@@ -364,7 +370,7 @@ function Row({ colour, swatch, name, codes, status, when, days, children, tail, 
   );
 }
 
-export default function YearPlan({ classId, onAddUnit }) {
+export default function YearPlan({ classId, courseName, onCourseStandards, onAddUnit }) {
   const [year, setYear] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -518,7 +524,7 @@ export default function YearPlan({ classId, onAddUnit }) {
         {replanning && !year.setup ? (
           <ReplanLoader classId={classId} year={year} onLoaded={setup => setYear(prev => ({ ...prev, setup }))} onFail={setProblem} />
         ) : (
-          <Setup year={year} classId={classId} busy={busy} run={run} onPlanned={() => setReplanning(false)} />
+          <Setup year={year} classId={classId} courseName={courseName} onCourseStandards={onCourseStandards} busy={busy} run={run} onPlanned={() => setReplanning(false)} />
         )}
         {replanning && (
           <button type="button" onClick={() => setReplanning(false)} className="text-[13px] font-bold underline" style={{ color: 'var(--text-mid)' }}>

@@ -21,6 +21,7 @@ import logging
 import re
 from uuid import uuid4
 
+from src.lms_agents.tools.math_notation import has_math, plain_math
 from src.lms_agents.tools.google_integration_sync import SyncError, api_for, transaction
 
 log = logging.getLogger(__name__)
@@ -135,6 +136,10 @@ def _norm(text) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
 
 
+def _math_choice(text) -> str:
+    return "".join(str(text or "").replace("−", "-").split())
+
+
 def _option_text(option) -> str:
     if isinstance(option, str):
         return option.strip()
@@ -157,7 +162,9 @@ def _choices(q: dict) -> list[str] | None:
         if any(isinstance(o, dict) and (o.get("clock") is not None or o.get("time") is not None) for o in raw or []):
             return None
     texts = [_option_text(o) for o in raw or []]
-    if len(texts) < 2 or not all(texts) or len({_norm(t) for t in texts}) != len(texts):
+    if len(texts) < 2 or not all(texts):
+        return None
+    if not any(has_math(t) for t in texts) and len({_norm(t) for t in texts}) != len(texts):
         return None
     return texts[:10]
 
@@ -183,33 +190,33 @@ def _choice_answer(options: list[str], answer: str) -> str | None:
     return inside[0] if len(inside) == 1 else None
 
 
-def _choice_answers(options: list[str], answer: str) -> list[str] | None:
+def _choice_answers(options: list[str], answer: str, normalize=_norm) -> list[str] | None:
     """Which options a "select all that apply" key names, in the options' order. None when any
     part of the key matches no option, so the Form never marks by half a key."""
     text = str(answer or "")
-    whole = _named_choice(options, text)
+    whole = _named_choice(options, text, normalize)
     if whole:
         return [whole]
     for separators in (r"\s*;\s*|\s*\n\s*", r"\s*,\s*|\s+and\s+|\s*&\s*"):
         parts = [p.strip() for p in re.split(separators, text) if p.strip()]
         if len(parts) >= 2:
-            found = [_named_choice(options, p) for p in parts]
+            found = [_named_choice(options, p, normalize) for p in parts]
             return [o for o in options if o in found] if all(found) else None
     return None
 
 
-def _named_choice(options: list[str], answer: str) -> str | None:
+def _named_choice(options: list[str], answer: str, normalize=_norm) -> str | None:
     """The option a key names by its own words or its letter. Never "an option the answer happens
     to contain": with several right answers, half a match would mark a student wrong."""
-    key = _norm(answer)
+    key = normalize(answer)
     for option in options:
-        if key and _norm(option) == key:
+        if key and normalize(option) == key:
             return option
     letter = re.match(r"^\s*\(?([A-Ja-j])[\).:]?(?:\s+(.*))?$", str(answer))
     if letter:
         index = ord(letter.group(1).upper()) - 65
-        rest = _norm(letter.group(2) or "")
-        if 0 <= index < len(options) and (not rest or rest == _norm(options[index])):
+        rest = normalize(letter.group(2) or "")
+        if 0 <= index < len(options) and (not rest or rest == normalize(options[index])):
             return options[index]
     return None
 
@@ -232,12 +239,12 @@ def form_plan(row: dict) -> dict:
 
     content = check_exportable(row)
     key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
-    title = str(content.get("title") or row.get("title") or "Quiz").strip()[:300]
+    title = plain_math(str(content.get("title") or row.get("title") or "Quiz")).strip()[:300]
     items: list[dict] = [{
         "title": "Your name",
         "questionItem": {"question": {"required": True, "textQuestion": {"paragraph": False}}},
     }]
-    instructions = str(content.get("instructions") or "").strip()
+    instructions = plain_math(str(content.get("instructions") or "")).strip()
     for start in range(TEXT_LIMIT, len(instructions), TEXT_LIMIT):
         items.append({"title": "Directions (continued)", "textItem": {},
                       "description": instructions[start:start + TEXT_LIMIT]})
@@ -246,22 +253,23 @@ def form_plan(row: dict) -> dict:
     # Reserve space for unit numbers; one text item per page keeps every cited unit in the Form.
     for page in reading_pages(read_sources(content), max_chars=TEXT_LIMIT - 300, max_units=14):
         separator = "\n" if page["unit"] == "line" else "\n\n"
-        verses = [("\n" if i in page["breaks_before"] else "") + f"{i}. {p}" for i, p in page["paragraphs"]]
+        verses = [("\n" if i in page["breaks_before"] else "") + f"{i}. {plain_math(p)}" for i, p in page["paragraphs"]]
         description = separator.join(verses)
-        heading = page["heading"]
+        heading = plain_math(page["heading"])
         if page["pages"] > 1:
             heading += f" ({page['page']} of {page['pages']})"
-        if page["credit"] and page["page"] == 1:
-            if len(description) + len(page["credit"]) + 2 <= TEXT_LIMIT:
-                description = page["credit"] + "\n\n" + description
+        credit = plain_math(page["credit"])
+        if credit and page["page"] == 1:
+            if len(description) + len(credit) + 2 <= TEXT_LIMIT:
+                description = credit + "\n\n" + description
             else:
-                for start in range(0, len(page["credit"]), TEXT_LIMIT):
+                for start in range(0, len(credit), TEXT_LIMIT):
                     items.append({"title": heading[:300], "textItem": {},
-                                  "description": page["credit"][start:start + TEXT_LIMIT]})
+                                  "description": credit[start:start + TEXT_LIMIT]})
         items.append({"title": heading[:300], "textItem": {}, "description": description})
     for criterion in rubric_criteria(content):
-        items.append({"title": (rubric_title(content) + " — " + criterion["label"])[:300], "textItem": {},
-                      "description": "\n".join(rubric_lines(criterion))})
+        items.append({"title": plain_math(rubric_title(content) + " — " + criterion["label"])[:300], "textItem": {},
+                      "description": plain_math("\n".join(rubric_lines(criterion)))})
 
     pictures: list[tuple[int, dict]] = []
     graded = manual = 0
@@ -279,9 +287,17 @@ def form_plan(row: dict) -> dict:
         stem = str(q.get("question_text") or q.get("text") or "").strip()
         kind = str(q.get("question_type") or "")
         options = _choices(q)
+        math_options = any(has_math(option) for option in options or [])
         stem = question_lines(stem, options, form=True)
         if secondary(work_order.get("grade_level")) and not content.get("sources"):
             stem = notation(stem, work_order.get("grade_level"))
+        stem = plain_math(stem)
+        if options:
+            options = [plain_math(option) for option in options]
+        duplicate_labels = math_options and len({_math_choice(o) for o in options}) < len(options)
+        if duplicate_labels:
+            # Forms requires unique values. Preserve position and send the ambiguous key to teacher review.
+            options = [f"{chr(65 + i)}. {label}" for i, label in enumerate(options)]
         title_text = f"{number}. {stem}" if number not in (None, "") else stem
         if len(title_text) > 2000:
             heading = f"Question {number}" if number is not None else "Question"
@@ -289,12 +305,14 @@ def form_plan(row: dict) -> dict:
                 items.append({"title": heading, "description": stem[start:start + TEXT_LIMIT], "textItem": {}})
             title_text = f"{heading} — response"
         item: dict = {"title": title_text}
-        right = _choice_answer(options, answer) if options else None
+        right = None
+        if options and not duplicate_labels:
+            right = _named_choice(options, answer, _math_choice) if math_options else _choice_answer(options, answer)
         if entry.get("analytic_rubric"):
             question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
             manual += 1
         elif options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key
-            rights = _choice_answers(options, answer)
+            rights = _choice_answers(options, answer, _math_choice if math_options else _norm) if not duplicate_labels else None
             question = {"required": True, "choiceQuestion": {"type": "CHECKBOX", "options": [{"value": o} for o in options]}}
             if rights:
                 question["grading"] = {"pointValue": points, "correctAnswers": {"answers": [{"value": r} for r in rights]}}
@@ -308,6 +326,10 @@ def form_plan(row: dict) -> dict:
                 graded += 1
             else:          # the key names no single choice: the teacher marks it in Forms
                 manual += 1
+        elif kind != "open_response" and entry.get("symbolic_answer"):
+            # Forms compares literal strings and cannot recognize equivalent typed expressions.
+            question = {"required": True, "textQuestion": {"paragraph": False}, "grading": {"pointValue": points}}
+            manual += 1
         elif kind != "open_response" and answer and len(answer) <= SHORT_ANSWER and "\n" not in answer \
                 and not LONG_ANSWER_WORDS.search(stem):
             # A key the teacher fixed keeps only the fixed answer: the old alternatives were for the old one.

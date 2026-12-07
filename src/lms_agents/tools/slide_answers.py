@@ -178,6 +178,9 @@ def _flatten(shapes, width: int, height: int, scale=(1.0, 1.0), offset=(0.0, 0.0
         text = _shape_text(shape)
         if kind in (MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.LINKED_PICTURE):
             what = "picture"
+            # A question containing a typeset equation keeps its readable prompt on the picture.
+            if shape.name == "Typeset mathematics":
+                text = shape._element.nvPicPr.cNvPr.get("descr", "")
         elif text or kind == MSO_SHAPE_TYPE.TEXT_BOX or (getattr(shape, "has_text_frame", False) and kind != MSO_SHAPE_TYPE.FREEFORM):
             what = "text"
         else:
@@ -262,7 +265,8 @@ def template_questions(data: bytes, numbers: list[int], *, from_file: bool = Tru
         boxes = [(shape, _prompt_kind(shape.text)) for shape in slide if shape.kind == "text"]
         legacy_answer = next((shape for shape, kind in boxes if kind == ANSWER), None)
         static = [shape for shape, kind in boxes if kind is None and shape.text]
-        prompt = max((shape.text for shape in static if not _LABEL.match(_norm(shape.text))
+        prompts = static + [shape for shape in slide if shape.kind == "picture" and shape.text]
+        prompt = max((shape.text for shape in prompts if not _LABEL.match(_norm(shape.text))
                       and shape.y < practice.FRACTION_QUESTION_BOTTOM / practice.SLIDE_H),
                      key=len, default="")
         if legacy_answer is not None:

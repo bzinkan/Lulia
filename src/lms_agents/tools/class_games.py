@@ -39,6 +39,7 @@ from html import unescape
 from typing import Any, Optional
 
 from src.lms_agents.tools import print_shelf
+from src.lms_agents.tools.math_notation import plain_math
 from src.lms_agents.tools.answer_rules import grading_key, has_key, parse_number, second_ask
 
 WAYS = ("laptop", "paper")
@@ -146,7 +147,7 @@ def plain(value: Any) -> str:
     text = _BREAK.sub(" ", text)
     text = _SUP.sub(lambda m: "^" + m.group(1), text)
     text = _MARKUP.sub("", text)
-    return " ".join(unescape(text).split())
+    return " ".join(plain_math(unescape(text)).split())
 
 
 # Words that point at the page ("the table below"), and tasks done with a pencil on it.

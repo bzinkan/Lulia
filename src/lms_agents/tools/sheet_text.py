@@ -4,8 +4,10 @@ import re
 from src.lms_agents.tools.grade_levels import grade_to_int
 
 
-_FORMULAS = {"CO2": "CO₂", "H2O": "H₂O", "O2": "O₂", "C6H12O6": "C₆H₁₂O₆"}
-_FORMULA = re.compile(r"(?<![\w])(\d*)(CO2|H2O|O2|C6H12O6)(?!\w)")
+# Recognizable whole formulas in stored work. New chemistry uses explicit equation spans.
+_FORMULAS = {"CO2": "CO₂", "H2O": "H₂O", "O2": "O₂", "C6H12O6": "C₆H₁₂O₆", "H2SO4": "H₂SO₄",
+             "NH3": "NH₃", "Fe2O3": "Fe₂O₃", "Ca(OH)2": "Ca(OH)₂", "SO4^2-": "SO₄²⁻"}
+_FORMULA = re.compile(r"(?<!\w)(\d*)(" + "|".join(map(re.escape, _FORMULAS)) + r")(?!\w|\^)")
 _POWER = re.compile(r"(?<=[\w)])\^([23])(?!\w|\.\d)")
 _TRIG = re.compile(r"\b(sine|cosine|tangent)(?=\s+(?:[A-Zθ]\b|\d+(?:\.\d+)?\s*°))")
 _LETTER = re.compile(r"(?<!\S)([A-Z])[.)](?=\s+\S)")
@@ -19,8 +21,20 @@ def secondary(grade, *, minimum=6):
 
 
 def notation(text, grade=9):
-    text = _POWER.sub(lambda m: "²" if m[1] == "2" else "³", text)
+    from src.lms_agents.tools.math_notation import MATH_SPAN
+    if r"\(" in text:
+        # Legacy word substitutions apply only outside explicitly authored expressions.
+        parts, end = [], 0
+        for span in MATH_SPAN.finditer(text):
+            parts.extend((_legacy_notation(text[end:span.start()], grade), span[0]))
+            end = span.end()
+        return "".join(parts) + _legacy_notation(text[end:], grade)
+    return _legacy_notation(text, grade)
+
+
+def _legacy_notation(text, grade):
     text = _FORMULA.sub(lambda m: m[1] + _FORMULAS[m[2]], text)
+    text = _POWER.sub(lambda m: "²" if m[1] == "2" else "³", text)
     if not secondary(grade, minimum=9):
         return text
     return _TRIG.sub(lambda m: {"sine": "sin", "cosine": "cos", "tangent": "tan"}[m[1]], text)

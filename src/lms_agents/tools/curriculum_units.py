@@ -91,7 +91,7 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
-def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool = False) -> list[dict]:
+def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool = False, preferred_ids: set[str] | None = None) -> list[dict]:
     """One row per real standard, each with its strand and, where the state names one, its topic."""
     rows = [dict(r) for r in rows]
     by_id = {str(r["standard_id"]): r for r in rows}
@@ -146,7 +146,7 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
                     break
 
         has_ladder = any(is_support(c) for c in children.get(str(row["standard_id"]), []))
-        rank = (bool(topic), not has_ladder)
+        rank = (str(row["standard_id"]) in (preferred_ids or ()), bool(topic), not has_ladder)
         if code not in best or rank > best[code][0]:
             best[code] = (rank, {
                 "code": code,
@@ -204,12 +204,14 @@ def group_units(standards: list[dict]) -> list[dict]:
 
 
 def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tuple, *, high_school: bool = False) -> list[dict]:
-    grade_sql, grade_params = grade_overlap_sql("s.grade_level", grade_level)
+    grade_col = "translate(trim(s.grade_level), '–—', '--')" if high_school else "s.grade_level"
+    grade_sql, grade_params = grade_overlap_sql(grade_col, grade_level)
     if high_school:
-        # Any section of this course sees the same grade 9–12 catalog.
-        grade_sql = f"({grade_sql} OR s.grade_level ~ '^(10|11|12)($|-)')"
+        # Any section of a course sees the whole secondary band, including explicitly named HS bands.
+        grade_sql = (f"({grade_sql} OR {grade_col} ~ '^(10|11|12)($|-)' "
+                     f"OR upper({grade_col}) IN ('HS', 'HIGH SCHOOL', 'HIGH SCHOOL (9-12)'))")
     canonical = standards_subject(subject) or subject
-    if canonical in STANDARDS_SUBJECTS.values():
+    if high_school or canonical in STANDARDS_SUBJECTS.values():
         subject_sql, subject_param = "s.subject = %s", canonical
     else:
         subject_sql, subject_param = "s.subject ILIKE %s", f"%{subject}%"
@@ -229,7 +231,9 @@ def grade_fits(label: Optional[str], grade: Optional[str]) -> bool:
     """Whether a standard's grade label ("6", "6-8", "K-2") includes the class's grade."""
     if not label or not grade:
         return True
-    label, grade = str(label).strip(), str(grade).strip()
+    label, grade = str(label).strip().replace("–", "-").replace("—", "-"), str(grade).strip()
+    if label.upper() in ("HS", "HIGH SCHOOL", "HIGH SCHOOL (9-12)"):
+        label = "9-12"
     if label.upper() == grade.upper():
         return True
     wanted = grade_to_int(grade)

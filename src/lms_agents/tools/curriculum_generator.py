@@ -346,6 +346,7 @@ def units_for_class(class_id: str, grade_level: str, subject: str, state_code: s
         "framework_name": available["framework_name"],
         "is_fallback": available["is_fallback"],
         "note": available["note"],
+        "available_tier": available.get("available_tier"),
         "full_year_available": available["full_year_available"],
         "units": [
             {

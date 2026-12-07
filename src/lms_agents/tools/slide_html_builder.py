@@ -286,7 +286,8 @@ def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
 
         slides.append(page(inner))
 
-    return slides
+    from src.lms_agents.tools.math_html import typeset_document
+    return [typeset_document(page_html) for page_html in slides]
 
 
 # ---------------------------------------------------------------------------
@@ -316,7 +317,8 @@ def _short(code) -> str:
 
 
 def _esc(s) -> str:
-    return _html.escape(str(s if s is not None else ""))
+    from src.lms_agents.tools.math_notation import html_math
+    return html_math(str(s if s is not None else ""))
 
 
 def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
@@ -624,7 +626,12 @@ def current_student_deck_preview(row: dict, stored_html: str, *, teacher: bool =
     from src.lms_agents.tools.template_renderer import render_template
 
     edition = slides_export_variant(row, "teacher" if teacher else "student")
-    already_current = 'data-reading-version="2"' in stored_html if edition.endswith("-evidence") else practice.MATH_LAYOUT_MARKER in stored_html
+    # A preview is current when it carries the marker of every change in its edition: source readings their
+    # own, math work space and drawn equations the math layout's (a deck of equations alone has none, so it
+    # is drawn again from its content).
+    needed = (['data-reading-version="2"'] if "-evidence" in edition else []) + (
+        [practice.MATH_LAYOUT_MARKER] if practice.MATH_DRIVE_SUFFIX in edition or edition.endswith("-eq1") else [])
+    already_current = all(marker in stored_html for marker in needed)
     if already_current or edition in ("student", "teacher"):
         return stored_html
     content = row.get("content_json")

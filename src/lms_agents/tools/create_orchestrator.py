@@ -705,12 +705,15 @@ def match_codes(cur, topic: str, ctx: dict, teacher_id: str, limit: int = CODE_L
     if ctx.get("studio_course"):
         from src.lms_agents.tools.course_standards import course_catalog
 
-        course = course_catalog(cur, teacher_id, ctx["class_id"])
+        course = course_catalog(cur, teacher_id, ctx["class_id"]) or {}
         result = topic_standards.match(topic, subject=ctx.get("subject"), grade=ctx.get("grade"),
                                        state_code=ctx.get("state_code"), teacher_id=teacher_id,
-                                       candidates=(course or {}).get("standards", []))
+                                       candidates=course.get("standards", []))
         if not result["matches"]:
-            ctx["codes_note"] = "No course standard matched this topic."
+            ctx["codes_note"] = ("No course standard matched this topic." if course.get("standards")
+                                 else course.get("note") or "No standards are set for this course.")
+        elif course.get("is_fallback"):
+            ctx["codes_note"] = course["note"]
         return [create_catalog.reference(row) for row in result["matches"][:limit]]
     result = None
     try:        # the state's own clean list (Phase 130); None when Lulia does not have it
@@ -1316,8 +1319,11 @@ async def run_turn(
                 standard = class_standard(str(cls["class_id"]), (standard_code or "").strip())
                 if not standard:
                     raise CreateError("That standard is not in this class's curriculum.")
-                pinned_codes = [{"code": standard["code"], "short": normalize_standard_code(standard["code"]) or standard["code"],
-                                 "description": standard["description"], "standard_id": None}]
+                if standard.get("framework_id"):
+                    pinned_codes = [{**standard, "catalog_selected": True}]
+                else:
+                    pinned_codes = [{"code": standard["code"], "short": normalize_standard_code(standard["code"]) or standard["code"],
+                                     "description": standard["description"], "standard_id": None}]
                 topic = topic_from_wording(standard["description"]) or standard["code"]
             _set_no_standards(ctx, False)
             ctx.pop("codes_note", None)

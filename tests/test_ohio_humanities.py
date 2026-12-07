@@ -20,7 +20,7 @@ class OhioHumanitiesTests(unittest.TestCase):
 
         course = {"course_id": "english", "name": course_name, "subject": "English Language Arts",
                   "state_code": "OH", "grade_level": "9"}
-        row = {"code": code, "description": wording, "standard_id": "one", "framework_name": framework}
+        row = {"code": code, "description": wording, "standard_id": "one", "framework_name": framework, "tier": "state"}
         cur = MagicMock()
         cur.fetchone.side_effect = [course, saved]
         with patch.object(course_standards, "_fetch_rows", return_value=[]), \
@@ -40,6 +40,9 @@ class OhioHumanitiesTests(unittest.TestCase):
         self.assertEqual(preview["standards"], [])
         self.assertEqual(preview["recommendation_candidates"], ["one"])
         self.assertEqual(preview["recommendation_review_status"], "pending_human_review")
+        # An unreviewed preset is never offered by "Select suggested standards" either.
+        self.assertEqual(preview["suggested_standard_ids"], [])
+        self.assertEqual(self.catalog(editor=True)["suggested_standard_ids"], [])
 
     def test_review_releases_only_the_inspected_preset_and_edition(self):
         preview = self.catalog(pilot=True, editor=True)
@@ -50,6 +53,7 @@ class OhioHumanitiesTests(unittest.TestCase):
         self.assertEqual(reviewed["source"], "recommended")
         self.assertEqual(reviewed["recommendation_review_status"], "reviewed")
         self.assertEqual([s["standard_id"] for s in reviewed["standards"]], ["one"])
+        self.assertEqual(self.catalog(receipt=receipt, editor=True)["suggested_standard_ids"], ["one"])
         self.assertEqual(self.catalog(receipt=receipt, course_name="Honors English I")["source"], "recommended")
         for changed in ({"wording": "Revised wording."}, {"code": "RI.9-10.2"},
                         {"framework": "Ohio ELA, new edition"}, {"course_name": "English III", "code": "RL.11-12.1"}):

@@ -2733,4 +2733,5 @@ def render_template(
         doc = apply_page_layout(doc, content, template_id)
         if not answer_key:
             doc = _apply_accommodation_layout(doc, content)
-    return looks.apply_print_look(doc, print_look)
+    from src.lms_agents.tools.math_html import typeset_document
+    return typeset_document(looks.apply_print_look(doc, print_look))

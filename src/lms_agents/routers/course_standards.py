@@ -1,5 +1,5 @@
 """Edit a single course's standards from any of its teacher's periods."""
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -16,6 +16,7 @@ router = APIRouter(prefix="/classes", tags=["Courses"])
 
 class CourseSelection(BaseModel):
     standard_ids: list[UUID]
+    tier: Literal["state", "national"] = "state"
 
 
 def _catalog(cur, teacher_id, class_id, state_code, include_available):
@@ -40,8 +41,10 @@ def set_course_standards(class_id: UUID, selection: CourseSelection, state_code:
         selected = {str(key) for key in selection.standard_ids}
         if not catalog["state_code"]:
             raise HTTPException(422, "Choose a state before saving course standards.")
+        if selected and selection.tier != catalog["available_tier"]:
+            raise HTTPException(422, "Choose the available framework for this course’s standards.")
         if selected.difference(row["standard_id"] for row in catalog["available_standards"]):
-            raise HTTPException(422, "Choose standards from this course’s state and subject.")
+            raise HTTPException(422, "Choose high school standards from the available framework and subject.")
         cur.execute("""
             INSERT INTO course_standard_selections (course_id, state_code, standard_ids)
             VALUES (%s, %s, %s::uuid[])

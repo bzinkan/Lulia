@@ -144,6 +144,9 @@ def _layout(row: dict) -> int:
     if secondary((row.get("work_order") or {}).get("grade_level")):
         layout += 1000
     content = row.get("content_json") or {}
+    from src.lms_agents.tools.math_notation import contains_math
+    if contains_math(content):
+        layout += 100
     from src.lms_agents.tools.humanities_export import revised_export
     if revised_export(row):
         layout += 2000
@@ -466,6 +469,8 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
     _textbox(done, 0.6, 2.2, width, 2.5, [("You're done!", 44, True, INK),
                                          ("Check each answer, then turn it in on Google Classroom.", 24, False, GREY)],
              align="center")
+    from src.lms_agents.tools.slide_math import typeset_slide_math
+    typeset_slide_math(prs, pictures=pictures)
     buffer = io.BytesIO()
     prs.save(buffer)
     return buffer.getvalue(), len(prs.slides)
@@ -671,7 +676,8 @@ def _student_slides_html(row: dict) -> tuple[str, int]:
         ".ss-num{position:absolute;right:1.4cqw;bottom:1cqw;font-size:1.2cqw;color:#9C948C;}</style></head>"
         f'<body class="{escape(body)}"><div class="ss-deck">{deck}</div></body></html>'
     )
-    return page, total
+    from src.lms_agents.tools.math_html import typeset_document
+    return typeset_document(page), total
 
 
 def slides_key(assignment_id: str, row: dict) -> str:

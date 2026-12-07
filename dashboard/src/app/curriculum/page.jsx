@@ -48,6 +48,7 @@ function Curriculum() {
   const { teacher } = useAuth();
   const activeClass = classes.find(c => c.class_id === activeClassId);
 
+  const studioCourse = teacher?.workspace_environment === 'high_school' && Boolean(activeClass?.course_id);
   const params = useSearchParams();
   const asked = params.get('tab');
   const [tab, setTabState] = useState(TABS.includes(asked) ? asked : 'plan');
@@ -388,7 +389,7 @@ function Curriculum() {
       </div>
 
       <div className="flex flex-wrap gap-x-1.5 mb-5" role="tablist" aria-label="Curriculum" style={{ borderBottom: '1px solid var(--border)' }}>
-        {[['plan', 'My Plan'], ['hmh', 'HMH'], ['state', `${shownState ? stateName(shownState) : 'State'} Standards`], ['own', 'My Standards']].map(([id, label]) => (
+        {[['plan', 'My Plan'], ['hmh', 'HMH'], ['state', studioCourse ? 'Course Standards' : `${shownState ? stateName(shownState) : 'State'} Standards`], ['own', 'My Standards']].map(([id, label]) => (
           <button key={id} id={`curriculum-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`curriculum-panel-${id}`}
             onClick={() => setTab(id)} className="px-3.5 pt-2 pb-2.5 text-[14px] font-extrabold flex items-center gap-2"
             style={{ color: tab === id ? 'var(--text-dark)' : 'var(--text-mid)', borderBottom: tab === id ? '3px solid var(--coral)' : '3px solid transparent', marginBottom: -1 }}>
@@ -411,12 +412,12 @@ function Curriculum() {
       </div>
 
       <div id="curriculum-panel-state" role="tabpanel" aria-labelledby="curriculum-tab-state" hidden={tab !== 'state'}>
-        {tab === 'state' && shownState && activeClass?.course_id && teacher?.workspace_environment === 'high_school' && (
+        {tab === 'state' && studioCourse && (
           <CourseStandards key={`${activeClassId}-${shownState}`} classId={activeClassId} courseName={activeClass.course_name}
             state={shownState} onSaved={() => { setMarks(n => n + 1); setPlanVersion(n => n + 1); }} />
         )}
         {tab === 'state' && (
-          <StateStandards key={activeClassId} classId={activeClassId} className={activeClass?.name} state={shownState} onState={pickState}
+          <StateStandards key={activeClassId} classId={activeClassId} className={activeClass?.name} courseName={studioCourse ? activeClass.course_name : null} state={shownState} onState={pickState}
             version={marks} onOpen={openPanel} onMark={setStandardTaught} marking={markingCode} />
         )}
       </div>
@@ -446,7 +447,7 @@ function Curriculum() {
       {planNotice && (
         <p role="status" className="mb-3 text-[13px] rounded-lg px-3 py-2" style={{ background: '#E3F0E9', color: 'var(--text-dark)' }}>{planNotice}</p>
       )}
-      {tab === 'plan' && view === 'year' && <YearPlan key={`${activeClassId}-${planVersion}`} classId={activeClassId} onAddUnit={addUnit} />}
+      {tab === 'plan' && view === 'year' && <YearPlan key={`${activeClassId}-${planVersion}`} classId={activeClassId} courseName={studioCourse ? activeClass.course_name : null} onCourseStandards={() => setTab('state')} onAddUnit={addUnit} />}
       <div hidden={view === 'year'}>
       <PacingMap key={`${activeClassId}-${planVersion}`} classId={activeClassId} onAddUnit={() => addUnit(null)} shown={lessonsShown} />
 
@@ -481,7 +482,7 @@ function Curriculum() {
           </h2>
           <p className="text-[14px] mb-6 max-w-md mx-auto" style={{ color: 'var(--text-mid)' }}>
             Add your own units, upload your school&apos;s pacing guide, or let Lulia generate one from your
-            state standards. You can always edit, rearrange, and adjust later.
+            {studioCourse ? 'course' : 'state'} standards. You can always edit, rearrange, and adjust later.
           </p>
 
           {hmhLessons > 0 && (
@@ -511,7 +512,7 @@ function Curriculum() {
               onClick={openGenerate}
               className="action-primary px-6 py-3 rounded-xl font-semibold text-[14px]"
             >
-              Generate From State Standards
+              {studioCourse ? 'Generate From Course Standards' : 'Generate From State Standards'}
             </button>
           </div>
 
@@ -595,7 +596,7 @@ function Curriculum() {
 
             {unitsLoading && (
               <div className="flex items-center gap-2 text-[13px] mb-4" role="status" style={{ color: 'var(--text-mid)' }}>
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading {genState} units...
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading {studioCourse ? activeClass.course_name : genState} units...
               </div>
             )}
 
@@ -605,7 +606,11 @@ function Curriculum() {
               </p>
             )}
 
-            {unitOptions && unitChoices.length === 0 && (
+            {unitOptions?.available_tier && unitChoices.length === 0 && studioCourse && (
+              <CourseStandards key={`${activeClassId}-${genState}`} classId={activeClassId} courseName={activeClass.course_name}
+                state={genState} label="Choose course standards" onSaved={() => { setMarks(n => n + 1); setPlanVersion(n => n + 1); }} />
+            )}
+            {unitOptions && unitChoices.length === 0 && !studioCourse && (
               <p className="text-[13px] rounded-lg px-3 py-2 mb-4" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>
                 Lulia doesn&apos;t have {genState} standards for this class yet. Choose another state or upload a pacing guide.
               </p>
@@ -613,7 +618,7 @@ function Curriculum() {
 
             {unitOptions && !unitOptions.full_year_available && unitChoices.length > 0 && (
               <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
-                These standards span several courses, so build one unit at a time.
+                {studioCourse ? 'Build one unit at a time for this course selection.' : 'These standards span several courses, so build one unit at a time.'}
               </p>
             )}
 
@@ -949,7 +954,7 @@ function Curriculum() {
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold"
               style={{ background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}
             >
-              <Sparkles className="w-4 h-4" /> Generate from state standards
+              <Sparkles className="w-4 h-4" /> {studioCourse ? 'Generate from course standards' : 'Generate from state standards'}
             </button>
           </div>
         </div>

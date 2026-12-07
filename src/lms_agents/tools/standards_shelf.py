@@ -76,6 +76,7 @@ def coverage(cur, class_id: str, teacher_id: str, codes: list[str]) -> dict[str,
 
 def _view(standard: dict, cover: dict[str, dict]) -> dict:
     return {"code": standard["code"], "description": standard["description"], "grade_level": standard.get("grade_level"),
+            "tier": standard.get("tier"), "framework_name": standard.get("framework_name"),
             **cover[code_key(standard["code"])]}
 
 
@@ -110,7 +111,7 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
         conn.close()
     units = [{"unit_id": unit["unit_id"], "name": unit["name"], "strand": unit["strand"],
               "standards": [_view(s, cover) for s in unit["standards"]]} for unit in loaded["units"]]
-    return {**base, "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
+    return {**base, "available_tier": loaded.get("available_tier"), "is_fallback": loaded["is_fallback"], "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
 
 
 def own_shelf(class_id: str, *, everything: bool = False) -> dict[str, Any]:

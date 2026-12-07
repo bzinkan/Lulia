@@ -201,6 +201,7 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
         + "Do not solve, copy or reveal the answers to the practice questions in the slides or examples. Use only "
         "plain text."
     )
+    system += crew.math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
     if math:
         system += (
             " Also return an examples object with exactly one entry per question number. Each value is an array "
