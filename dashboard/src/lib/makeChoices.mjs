@@ -25,6 +25,7 @@ export const MAKE_GROUPS = [
     { id: 'task_cards', template: 'task_cards', label: 'Task cards', hint: 'Cards to cut out, with a recording sheet' },
     { id: 'homework_packet', template: 'homework_packet', label: 'Homework packet', hint: 'A page for each night' },
     { id: 'study_guide', template: 'study_guide', label: 'Study guide', hint: 'Examples, words and practice' },
+    { id: 'key_terms', template: 'key_terms', label: 'Key terms', hint: 'The words and what they mean' },
   ] },
   { id: 'teach', label: 'Teach', items: [
     { id: 'slide_deck', template: 'slide_deck', label: 'Slides to teach from', hint: 'PowerPoint or Google Slides' },
@@ -60,7 +61,8 @@ export function filesFor(item, driveOn) {
     : item?.id === 'slide_deck' ? ['pptx', 'slides']
       : item?.id === 'student_slides' ? ['slides', 'pptx']
         : item?.id === 'teacher_guide' ? ['pdf', 'pptx', 'slides']
-          : item ? ['pdf', 'docx', 'doc', 'form'] : [];
+          : item?.id === 'key_terms' ? ['pdf', 'docx', 'doc']
+            : item ? ['pdf', 'docx', 'doc', 'form'] : [];
   return ids.map((id) => FILES[id]).filter((file) => driveOn || !file.google);
 }
 

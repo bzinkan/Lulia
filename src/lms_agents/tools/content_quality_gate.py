@@ -8,6 +8,11 @@ from typing import Any
 PASSING_SCORE = 80
 REVIEW_SCORE = 60
 
+# A repeat found since 2026-12-07 carries this on its issue. Before it, a sheet's own
+# earlier versions counted, so an edited sheet whose question wording did not change
+# "repeated" itself; a stored repeat without it is scored again (needs_rescore).
+FRESHNESS_RULE = 2
+
 
 def score_assignment_payload(assignment: dict, dna: dict | None = None, history: list[dict] | None = None) -> dict:
     """Pure scoring function used by the API and tests."""
@@ -129,7 +134,10 @@ def _freshness_score(questions: list, history: list[dict], issues: list[dict]) -
     digest = hashlib.sha256(json.dumps(texts, sort_keys=True).encode()).hexdigest()[:32]
     for h in history:
         if h.get("content_fingerprint") == digest:
-            issues.append(_issue("duplicate_content", "blocker", "This appears to repeat recently generated content."))
+            repeat = _issue("duplicate_content", "blocker", "This appears to repeat recently generated content.")
+            repeat.update(rule=FRESHNESS_RULE,
+                          repeats=str(h["assignment_id"]) if h.get("assignment_id") else None)
+            issues.append(repeat)
             return 20
     if len(texts) != len(set(texts)):
         issues.append(_issue("duplicate_questions", "warning", "Some questions repeat inside this artifact."))
@@ -195,6 +203,9 @@ def _fetch_assignment(assignment_id: str, teacher_id: str) -> dict | None:
 
 
 def _fetch_history(assignment: dict) -> list[dict]:
+    """The teacher's recent sheets, leaving out this sheet and every version it was made
+    from (`source_assignment_id`, back to the first). An edit, a change by message or a new
+    look copies questions through word for word, so those versions are the sheet itself."""
     if not assignment.get("teacher_id"):
         return []
     from psycopg2.extras import RealDictCursor
@@ -204,13 +215,21 @@ def _fetch_history(assignment: dict) -> list[dict]:
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
         cur.execute(
-            """SELECT content_fingerprint
+            """WITH RECURSIVE own(id, source, depth) AS (
+                   SELECT assignment_id, source_assignment_id, 0
+                     FROM assignments WHERE assignment_id = %s::uuid
+                   UNION ALL
+                   SELECT a.assignment_id, a.source_assignment_id, own.depth + 1
+                     FROM assignments a JOIN own ON a.assignment_id = own.source
+                    WHERE own.depth < 50
+               )
+               SELECT assignment_id, content_fingerprint
                FROM generation_history
                WHERE teacher_id = %s::uuid
-                 AND (%s::uuid IS NULL OR assignment_id <> %s::uuid)
+                 AND assignment_id NOT IN (SELECT id FROM own)
                ORDER BY created_at DESC
                LIMIT 50""",
-            (str(assignment["teacher_id"]), str(assignment["assignment_id"]), str(assignment["assignment_id"])),
+            (str(assignment["assignment_id"]), str(assignment["teacher_id"])),
         )
         rows = [dict(r) for r in cur.fetchall()]
         cur.close()
@@ -280,6 +299,27 @@ def latest_quality_for_assignment(assignment_id: str, teacher_id: str) -> dict |
         return dict(row) if row else None
     finally:
         conn.close()
+
+
+def needs_rescore(quality: dict | None) -> bool:
+    """A stored score (a row or a pack's summary of one) that called the sheet a repeat
+    before FRESHNESS_RULE: it may have matched the sheet's own earlier version."""
+    if not isinstance(quality, dict):
+        return False
+    issues = quality.get("issues_json") or quality.get("issues") or []
+    return any(isinstance(i, dict) and i.get("code") == "duplicate_content" and i.get("rule") != FRESHNESS_RULE
+               for i in issues)
+
+
+def current_quality(assignment_id: str, teacher_id: str) -> dict | None:
+    """The sheet's latest score, scored again once when it is a repeat found by the old rule."""
+    existing = latest_quality_for_assignment(assignment_id, teacher_id)
+    if needs_rescore(existing):
+        try:
+            return run_quality_for_assignment(assignment_id, teacher_id)
+        except ValueError:
+            return existing
+    return existing
 
 
 def set_assignment_approval(assignment_id: str, teacher_id: str, status: str) -> dict:

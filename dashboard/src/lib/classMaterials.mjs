@@ -109,6 +109,7 @@ export function editedWords(edited, today) {
 
 const WHAT_IT_IS = {
   teacher_guide: 'For you, to teach from',
+  key_terms: 'For students to keep',
   slides: 'To teach from',
   student_slides: 'Students type their answers',
   activity: 'Students do it online',

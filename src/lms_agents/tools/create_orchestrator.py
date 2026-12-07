@@ -30,7 +30,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
 from src.lms_agents.tools import humanities_sources as humanities
-from src.lms_agents.tools import chat_pictures, create_catalog, create_slides, sheet_level, today_lesson, topic_standards
+from src.lms_agents.tools import chat_pictures, create_catalog, create_slides, key_terms, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.trust import trust_summary
 from src.lms_agents.tools.sheet_looks import TEACHER_LOOKS
@@ -52,7 +52,9 @@ WARM_UP = "warm_up"
 STUDIO_FORMATS = {"worksheet": "Problem set", "warm_up": "Bell ringer"}
 # What a "make" can name: a sheet, slides to teach from, slides students fill in, or a teacher guide (Phase 132).
 GUIDE = "teacher_guide"
-MAKE_KINDS = (*MAKE_TEMPLATES, *create_slides.KINDS, GUIDE)
+# A unit's or a lesson's key terms and what they mean (Phase 184): a list, not a sheet of questions, with its own job.
+KEY_TERMS = key_terms.TEMPLATE
+MAKE_KINDS = (*MAKE_TEMPLATES, *create_slides.KINDS, GUIDE, KEY_TERMS)
 # What makes something for a standard, an HMH lesson or a day's lesson (Phases 61, 132, 140), the kind chosen on the page.
 FROM_ACTIONS = ("from_catalog", "from_standard", "from_lesson", "from_day")
 # The file a teacher asked for, shown first once the material is ready. Google's are `GOOGLE_TARGETS`.
@@ -66,6 +68,8 @@ TEMPLATE_PHRASES: dict[str, tuple[str, ...]] = {
     GUIDE: ("teacher guide", "teacher's guide", "teacher’s guide", "teaching guide"),
     "study_guide": ("study guide", "review guide"),
     "worksheet": ("worksheet", "work sheet", "practice sheet"),
+    # Read last: "a vocabulary quiz" is a quiz on the words, "key terms for the unit" is the list (Phase 184).
+    KEY_TERMS: key_terms.KEY_PHRASES,
 }
 # What a material can become in the teacher's Google Drive (Phase 90). The save itself
 # happens in the browser, on the teacher's tap: it may have to ask Google for permission.
@@ -97,6 +101,8 @@ STAGE_LABELS = {
     "rendering": "Laying out the sheet",
 }
 STAGES = tuple(STAGE_LABELS)
+KEY_TERMS_STAGE_LABELS = {"writing": "Choosing the words", "checking": "Checking the definitions",
+                          "rendering": "Laying out the list"}
 SLIDE_STAGE_LABELS = {"writing": "Writing the slides", "checking": "Checking the slides", "drawing": "Drawing the pictures",
                       "rendering": "Laying out the slides"}
 
@@ -104,7 +110,8 @@ _GRADE_RE = re.compile(
     r"\b(?:(k|kindergarten|kinder)|(?:grade\s*(\d{1,2}))|(?:(\d{1,2})(?:st|nd|rd|th)?[\s-]*grade(?:rs)?))\b",
     re.IGNORECASE,
 )
-_COUNT_RE = re.compile(r"\b(\d{1,2})\s*(?:questions?|problems?|items?|cards?)\b", re.IGNORECASE)
+_COUNT_RE = re.compile(r"\b(\d{1,2})\s*(?:questions?|problems?|items?|cards?|(?:key\s+|vocabulary\s+|vocab\s+)?terms?"
+                       r"|(?:vocabulary|vocab|key)\s+words?)\b", re.IGNORECASE)
 _MAKE_RE = re.compile(
     r"\b(?:make|create|generate|build|write|design|produce|draft|whip up|put together)\b|\b(?:i need|i want|give me|can i get|could i get)\b",
     re.IGNORECASE,
@@ -179,13 +186,22 @@ def parse_grade_subject(text: str) -> tuple[str | None, str | None]:
     return grade, subject
 
 
+# A format named as what something is for or from ("for this worksheet", "from the quiz"), not as what to make.
+_WHAT_FOR = r"\b(?:for|of|from|on|in|to|with|about)\s+(?:this|that|the|my|our|its|their|today['’]?s)\s+(?:[a-z0-9'’-]+\s+)?"
+
+
 def template_from_text(text: str) -> str | None:
     low = (text or "").lower()
-    candidates = sorted(((tid, p) for tid, ps in TEMPLATE_PHRASES.items() for p in ps), key=lambda x: -len(x[1]))
+    candidates = sorted(((tid, p) for tid, ps in TEMPLATE_PHRASES.items() if tid != KEY_TERMS for p in ps),
+                        key=lambda x: -len(x[1]))
+    terms = key_terms.asks_for_key_terms(low)
     for tid, phrase in candidates:
         if re.search(r"\b" + re.escape(phrase) + r"s?\b", low):
+            if terms and re.search(_WHAT_FOR + re.escape(phrase) + r"s?\b", low):
+                continue            # "key terms for this worksheet": the sheet is what they are for, not the format
             return tid
-    return None
+    # Key terms only when no other format is named: "a vocabulary quiz" is a quiz on the words (Phase 184).
+    return KEY_TERMS if key_terms.asks_for_key_terms(low) else None
 
 
 def google_target_from_text(text: str) -> str | None:
@@ -252,6 +268,13 @@ def look_from_text(text: str) -> str | None:
 def looks_like_edit(text: str) -> bool:
     t = (text or "").strip()
     return bool(_EDIT_RE.search(t) or _EDIT_ANYWHERE_RE.search(t))
+
+
+def asks_for_copies(text: str) -> bool:
+    """Whether a message asks how many copies of the sheet on screen a page prints (Phase 182): "one per page", "do
+    not split the warm up". The refiner reads the same words, with no model call."""
+    from src.lms_agents.tools.assignment_refiner import detect_copies
+    return bool(detect_copies(text or ""))
 
 
 def looks_like_make(text: str) -> bool:
@@ -394,7 +417,7 @@ def strip_request_words(text: str) -> str:
 # ---------------------------------------------------------------------------
 _INTENT_SYSTEM = (
     "You route one message from a K-12 teacher in Lulia's Create chat, where every reply is a teaching "
-    "material (a worksheet, warm-up, exit ticket, quiz, task cards, homework packet or study guide, or slides). Return JSON only."
+    "material (a worksheet, warm-up, exit ticket, quiz, task cards, homework packet or study guide, key terms, or slides). Return JSON only."
 )
 
 
@@ -413,7 +436,7 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: 
         + f"\nMESSAGE\n{message}\n\n"
         "Return exactly:\n"
         '{"action": "find" | "make" | "refine" | "slides" | "clarify" | "none", "topic": "<the skill in a few words or null>", '
-        f'"template_id": one of {json.dumps(list(MAKE_TEMPLATES))} or null, "question_count": <int or null>, '
+        f'"template_id": one of {json.dumps([*MAKE_TEMPLATES, KEY_TERMS])} or null, "question_count": <int or null>, '
         '"required_text": "<exact title from the message, only when questions need the text of a specific '
         'published or historical work; null for background on a topic or an original passage>", '
         '"slides": "teach" | "student" | null, '
@@ -432,7 +455,9 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: 
         "- none: the message asks for nothing to be made or changed (a thank you, a comment, a question about Lulia). "
         "Naming a topic is always a request, so it is never none.\n"
         "- grade and subject only when the message states them; template_id only when the message names a "
-        "format; question_count only when stated."
+        "format; question_count only when stated.\n"
+        "- key_terms: the teacher asks for key terms, vocabulary, a word list or terms and definitions. topic = what "
+        "they are for (the unit, the lesson or the topic), never the words \"key terms\" or \"definitions\"."
         + ("\n- A picture shows what they want made or how it should look. topic = what their words name; when "
            "their words name no topic of their own, the picture's topic." if picture else "")
     )
@@ -445,7 +470,7 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: 
     if action not in ("find", "make", "refine", "slides", "clarify", "none"):
         action = "find"
     parsed["action"] = action
-    if parsed.get("template_id") not in MAKE_TEMPLATES:
+    if parsed.get("template_id") not in (*MAKE_TEMPLATES, KEY_TERMS):
         parsed["template_id"] = None
     try:
         parsed["question_count"] = int(parsed["question_count"]) if parsed.get("question_count") else None
@@ -488,6 +513,10 @@ ARTIFACT_COLUMNS = (
     "work_order->'browser_material'->>'selected_at' AS generation_started_at, "
     "work_order->>'delivery' AS delivery, work_order->>'deck_from' AS deck_from, work_order->>'level' AS level, "
     "work_order->>'course_name' AS course_name, content_json->'deck'->>'slide_count' AS slide_count, "
+    # Key terms (Phase 184): every term is also in the vocabulary box, which is how they are counted.
+    "CASE WHEN output_template_id = 'key_terms' AND jsonb_typeof(content_json->'scaffolds'->'vocabulary_box') = 'array' "
+    "THEN jsonb_array_length(content_json->'scaffolds'->'vocabulary_box') END AS term_count, "
+    "content_json->'layout'->>'definitions' AS definitions, "
     "(content_json IS NOT NULL) AS has_content"
 )
 
@@ -521,7 +550,9 @@ def _artifact_summary(row: dict) -> dict:
         "title": row.get("title"),
         "status": row.get("status"),
         "stage": row.get("stage"),
-        "stage_label": (SLIDE_STAGE_LABELS.get(stage) if slides else None) or STAGE_LABELS.get(stage),
+        "stage_label": (SLIDE_STAGE_LABELS.get(stage) if slides else None)
+        or (KEY_TERMS_STAGE_LABELS.get(stage) if row.get("output_template_id") == KEY_TERMS else None)
+        or STAGE_LABELS.get(stage),
         "output_template_id": row.get("output_template_id"),
         "delivery": delivery,
         "template_label": studio_label or template_label(row.get("output_template_id"), delivery),
@@ -533,6 +564,8 @@ def _artifact_summary(row: dict) -> dict:
         "assigned_date": row["assigned_date"].isoformat() if row.get("assigned_date") else None,
         "question_count": len(qs) if isinstance(qs, list) else 0,
         "slide_count": int(row["slide_count"]) if str(row.get("slide_count") or "").isdigit() else None,
+        "term_count": int(row["term_count"]) if row.get("term_count") is not None else None,
+        "definitions": row.get("definitions"),      # "blank": lines in place of the definitions on the student copy
         "editable": bool(row.get("has_content")),
         "look": (row.get("design_theme") or "retro_earth") if (row.get("design_theme") or "retro_earth") in TEACHER_LOOKS else None,
         "looks": ([{"id": k, "label": v} for k, v in TEACHER_LOOKS.items()]
@@ -831,9 +864,10 @@ def slide_actions() -> list[dict]:
 
 
 def make_actions(primary: str) -> list[dict]:
-    actions = [{"type": "make", "template_id": primary, "label": f"Make a fresh {_label(primary)}", "primary": True}]
+    fresh = "Make new key terms" if primary == KEY_TERMS else f"Make a fresh {_label(primary)}"
+    actions = [{"type": "make", "template_id": primary, "label": fresh, "primary": True}]
     actions += slide_actions()
-    for tid in MAKE_TEMPLATES:
+    for tid in (*MAKE_TEMPLATES, KEY_TERMS):
         if tid != primary:
             actions.append({"type": "make", "template_id": tid, "label": _label(tid).capitalize()})
     actions.append({"type": "make", "template_id": "worksheet", "illustrate_worksheet": True,
@@ -1013,8 +1047,10 @@ async def run_turn(
                 thread["title"] = _title_for(message)
         if template_id and template_id not in MAKE_KINDS:
             raise CreateError(f"Unknown template '{template_id}'")
-        if template_id in (*create_slides.KINDS, GUIDE) and action not in (None, "make", *FROM_ACTIONS):
-            raise CreateError("Say what to change on the slides." if template_id != GUIDE else "Say what to change on the guide.")
+        if template_id in (*create_slides.KINDS, GUIDE, KEY_TERMS) and action not in (None, "make", *FROM_ACTIONS):
+            raise CreateError("Say what to change on the guide." if template_id == GUIDE
+                              else "Say what to change on the key terms." if template_id == KEY_TERMS
+                              else "Say what to change on the slides.")
         # The file asked for stays until another is, or a new topic is made into something else.
         if file in FILE_TARGETS:
             ctx["file"] = file
@@ -1198,6 +1234,19 @@ async def run_turn(
             decided = "answer_grade_subject"
         elif current and look_from_text(message):
             decided, look = "look", look_from_text(message)   # a look change is never a model edit
+        elif current and asks_for_copies(message):
+            decided = "refine"   # "one per page", "do not split the warm up": the refiner reads it with no model
+        elif current and key_terms.is_key_terms(current) and not slides_kind and sheet_named in (None, KEY_TERMS) \
+                and (key_terms.layout_from_text(said) or looks_like_edit(message)
+                     or (key_terms.asks_to_change(said) and not looks_like_make(said))):
+            decided = "refine"          # the key terms on screen, changed (Phase 184)
+        elif sheet_named == KEY_TERMS and not slides_kind and not (
+                current and looks_like_edit(message) and not looks_like_make(message)):
+            # Key terms (Phase 184): read here, with no model call. What they are for is settled in "find". With another
+            # sheet on screen, "add key terms to this worksheet" or "add a vocabulary box" changes that sheet.
+            decided = "find"
+            intent = {"action": "find", "topic": key_terms.wanted_topic(strip_request_words(message), message),
+                      "template_id": KEY_TERMS, "question_count": count_from_text(message), "confidence": 1}
         elif deck_change:
             decided = "refine"
         elif deck_on_screen and slides_kind in (create_slides.TEACH, create_slides.ASK) and not create_slides.names_topic(said):
@@ -1256,7 +1305,8 @@ async def run_turn(
         code_note: str | None = None
         also: dict = {}          # what a made sheet's reply carries beside it: ready-made sheets, other formats
         if decided == "want_slides":
-            sheet = current if current and current.get("output_template_id") not in (create_slides.TEACH, "label_diagram", GUIDE) else None
+            sheet = current if current and current.get("output_template_id") not in (
+                create_slides.TEACH, "label_diagram", GUIDE, KEY_TERMS) else None
             # A sheet still on its way is not waited for: the slides are made from the same topic.
             if sheet and sheet.get("status") != "complete" and ctx.get("topic"):
                 sheet = None
@@ -1389,6 +1439,8 @@ async def run_turn(
         # The intent classifier sometimes calls an explicitly requested teaching guide a worksheet.
         if sheet_named == GUIDE and not template_id:
             template_id = GUIDE
+        if sheet_named == KEY_TERMS and not template_id and decided != "refine":
+            template_id = KEY_TERMS     # "add key terms to this worksheet" changes the worksheet, never makes a list of it
         reply: dict
         # 3. Grade and subject are needed before standards mean anything; without standards the grade is enough.
         typed_one = bool(decided == "find" and topic_standards.typed_codes(said))
@@ -1397,6 +1449,9 @@ async def run_turn(
             topic = intent.get("topic") or strip_request_words(message) or message or ctx.get("topic")
             if template_id in create_slides.KINDS:
                 topic = ctx.get("topic") or topic
+            if (template_id or intent.get("template_id") or sheet_named) == KEY_TERMS:
+                topic = key_terms.wanted_topic(topic, message) or ctx.get("topic") or "key terms"
+                ctx["key_terms_said"] = said[:300]
             ctx["pending"] = "grade_subject"
             ctx["pending_topic"] = topic
             ctx["pending_template"] = template_id or intent.get("template_id") or sheet_named
@@ -1440,6 +1495,31 @@ async def run_turn(
                 pinned_codes, code_note, typed = typed_standards(cur, f"{said} {message}", ctx, teacher_id)
             topic = topic_standards.topic_without(topic, typed) or topic_standards.topic_without(strip_request_words(message), typed) \
                 or _topic_of(pinned_codes)
+            terms = (template_id or (intent or {}).get("template_id") or sheet_named) == KEY_TERMS
+            if terms and action not in FROM_ACTIONS:
+                # Key terms (Phase 184): for a unit or a lesson of the class's when the words name one ("this unit" is the
+                # one the class is on), else for the topic. The unit's own standards are the match.
+                if said and not answered_pending:
+                    ctx["key_terms_said"] = said[:300]
+                terms_said = ctx.get("key_terms_said") or said
+                this_unit = key_terms.asks_for_current_unit(terms_said)
+                topic = key_terms.wanted_topic(topic, strip_request_words(message))
+                if cls and (topic or this_unit):
+                    plan = await asyncio.to_thread(key_terms.plan_for, teacher_id, str(cls["class_id"]), topic,
+                                                   terms_said, codes=[])
+                    if plan["scope"] in ("unit", "lesson"):
+                        topic = plan["name"]
+                        if pinned_codes is None and plan["codes"] and not ctx.get("no_standards"):
+                            pinned_codes = _codes_of(teacher_id, str(cls["class_id"]), plan["codes"])
+                if not topic and not this_unit:
+                    topic = ctx.get("topic") or ""          # "key terms for this" with a sheet on screen
+                if not topic:
+                    text = ("I could not tell which unit the class is on. Say the unit or the topic, for example "
+                            "\"key terms for force and motion\"." if this_unit else
+                            "Which unit, lesson or topic are the key terms for? For example \"key terms for force and motion\".")
+                    reply = _message("lulia", text, kind="clarify")
+                    thread["messages"].append(reply)
+                    return _finish(conn, thread, ctx, reply, artifacts)
             if not topic:
                 reply = _message("lulia", f"{code_note or ''} What is the topic?".strip(), kind="clarify")
                 thread["messages"].append(reply)
@@ -1462,7 +1542,12 @@ async def run_turn(
             if not named and ctx.get("template_id") in MAKE_TEMPLATES and action not in FROM_ACTIONS:
                 named = ctx["template_id"]              # slides made before are not what the next topic is for
             ctx["template_id"] = named or "worksheet"
-            if question_count or intent.get("question_count") or count_from_text(message):
+            if not terms:
+                ctx.pop("key_terms_said", None)
+            if terms:
+                # How many words, kept apart from a sheet's question count so neither carries into the other.
+                ctx["key_terms_count"] = question_count or intent.get("question_count") or count_from_text(said or message)
+            elif question_count or intent.get("question_count") or count_from_text(message):
                 ctx["question_count"] = question_count or intent.get("question_count") or count_from_text(message)
             elif pic and pic.get("count") and ctx["template_id"] in ("worksheet", "quiz_test", "task_cards"):
                 ctx["question_count"] = pic["count"]        # as long as the sheet in the picture
@@ -1472,7 +1557,8 @@ async def run_turn(
             else:
                 codes = pinned_codes if pinned_codes is not None else match_codes(cur, topic, ctx, teacher_id)
             ctx["codes"] = codes
-            cards = shelf_cards(conn, teacher_id, [c["code"] for c in codes], ctx.get("grade"), ctx.get("subject"))
+            # Ready-made worksheets are no answer to a request for key terms.
+            cards = [] if terms else shelf_cards(conn, teacher_id, [c["code"] for c in codes], ctx.get("grade"), ctx.get("subject"))
             # A topic is made right away (Phase 130), and the ready-made sheets that match are a note beside it. Only a
             # teacher who asks for ready-made sheets is shown those instead, and a message nobody could read is asked about.
             ctx.pop("make_after_find", None)
@@ -1480,7 +1566,7 @@ async def run_turn(
                 sure = float((intent or {}).get("confidence") or 1) >= SURE_ENOUGH
             except (TypeError, ValueError):
                 sure = True
-            make_now = not shelf_asked and (sure or looks_like_make(message) or ctx["template_id"] in (*create_slides.KINDS, GUIDE))
+            make_now = not shelf_asked and (sure or looks_like_make(message) or ctx["template_id"] in (*create_slides.KINDS, GUIDE, KEY_TERMS))
             extra, beside = [], ""
             # A topic that names a library drawing can also be labelled on
             # screen: offered as a button, made only when pressed.
@@ -1579,6 +1665,9 @@ async def run_turn(
             elif guide:
                 count = 0
                 ctx["template_id"], ctx["topic"] = GUIDE, topic
+            elif tid == KEY_TERMS:
+                count = 0                   # words, not questions: how many is the plan's (Phase 184)
+                ctx["template_id"], ctx["topic"] = KEY_TERMS, topic
             elif tid == WARM_UP:
                 # The class's own count (Phase 109), never a count left over from a sheet: a warm-up is a half page.
                 count = _warm_up_count(asked_count, ctx, cls)
@@ -1671,7 +1760,17 @@ async def run_turn(
                 if on_day.get("story") and week_story.takes(tid):
                     payload[week_story.FIELD] = on_day["story"]         # the day's question as its title (Phase 176)
             slide_total = None
-            if guide:
+            if tid == KEY_TERMS:
+                # What the list is for: the unit and its lessons, the lesson, or the topic. A standard chosen on Curriculum,
+                # or no standards, keeps it to the topic: no unit or lesson words reach the writer then.
+                terms_said = said if said and template_from_text(said) == KEY_TERMS else ctx.get("key_terms_said") or ""
+                by_class = thread.get("class_id") if action not in ("from_standard", "from_catalog") and not plain else None
+                terms_asked = asked_count or ctx.get("key_terms_count")
+                plan = await asyncio.to_thread(key_terms.plan_for, teacher_id, by_class, topic, terms_said, codes=codes,
+                                               asked=int(terms_asked) if terms_asked else None, day=on_day, lesson=lesson)
+                payload[key_terms.FIELD] = plan
+                payload["question_count"] = 0
+            elif guide:
                 from src.lms_agents.tools.teacher_guide import lesson_for_topic
                 payload["lesson"] = lesson_for_topic(topic, objective=(lesson or {}).get("i_can") or "",
                                                      standards=[c["code"] for c in codes])
@@ -1692,7 +1791,7 @@ async def run_turn(
                 payload["slide_image_style"] = ctx["slide_image_style"]
             if tid == "worksheet" and illustrate_worksheet:
                 payload["illustrate_worksheet"] = True
-            if ctx.get("google") == "form" and not slides:
+            if ctx.get("google") == "form" and not slides and tid != KEY_TERMS:
                 payload["google_quiz"] = True
             if picture_notes:       # what the teacher showed, in words, for the writer (Phase 144)
                 payload["picture_notes"] = picture_notes
@@ -1744,6 +1843,8 @@ async def run_turn(
                 size = f", {slide_total} slides." if slides == create_slides.TEACH else f", {int(count)} questions."
             elif guide:
                 what, size = f"Requested a teacher guide on {topic}", "."
+            elif tid == KEY_TERMS:
+                what, size = key_terms.reply_line(payload[key_terms.FIELD])
             else:
                 said_topic = topic[0].lower() + topic[1:] if topic.startswith("Earlier skills") else topic
                 label = STUDIO_FORMATS.get(tid, "").lower() if ctx.get("studio_course") else None
@@ -1758,7 +1859,8 @@ async def run_turn(
                 (f"{chat_pictures.line(pic)} " if picture_notes else "")
                 + what + (f" ({codes_line})" if codes_line else "") + size + (f" {code_note}" if code_note else "")
                 + (f" {_note_shown(note)}" if note else "") + _level_line(payload) + also.get("beside", "")
-                + _google_line(ctx, google_note, slides=bool(slides) or guide) + _file_line(ctx, tid),
+                + (_terms_google_line(ctx, google_note) if tid == KEY_TERMS
+                   else _google_line(ctx, google_note, slides=bool(slides) or guide)) + _file_line(ctx, tid),
                 kind="make", artifact_id=new_id, cards=also.get("cards") or None,
                 # The same topic in another format, for a teacher who meant something else.
                 actions=[a for a in make_actions(tid) if not a.get("primary") and a.get("template_id") != slides] + also["extra"]
@@ -1785,6 +1887,11 @@ async def run_turn(
             shown = {"picture_notes": picture_notes} if picture_notes else {}
             if target.get("output_template_id") == GUIDE:
                 reply = await _change_guide(thread, ctx, teacher_id, source, said, picture_notes)
+                thread["messages"].append(reply)
+                artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
+                return _finish(conn, thread, ctx, reply, artifacts)
+            if target.get("output_template_id") == KEY_TERMS:
+                reply = await _change_key_terms(thread, ctx, teacher_id, source, said, picture_notes)
                 thread["messages"].append(reply)
                 artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
                 return _finish(conn, thread, ctx, reply, artifacts)
@@ -1900,8 +2007,9 @@ async def run_turn(
                                           "\"make slide 4 simpler\".", kind="info")
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
-            if target.get("output_template_id") in ("label_diagram", GUIDE):
-                what = "a teacher guide" if target.get("output_template_id") == GUIDE else "an online activity"
+            if target.get("output_template_id") in ("label_diagram", GUIDE, KEY_TERMS):
+                what = {GUIDE: "a teacher guide", KEY_TERMS: "a list of key terms"}.get(
+                    target.get("output_template_id"), "an online activity")
                 reply = _message("lulia", f"This is {what}, so slides are made from its topic.", kind="info",
                                  actions=slide_actions() if ctx.get("topic") else None)
                 thread["messages"].append(reply)
@@ -1933,7 +2041,7 @@ async def run_turn(
         if decided == "student_slides":
             target = current
             made_from_topic = [a for a in slide_actions() if a["template_id"] == create_slides.STUDENT] if ctx.get("topic") else None
-            if not target or target.get("output_template_id") in (create_slides.TEACH, "label_diagram", GUIDE):
+            if not target or target.get("output_template_id") in (create_slides.TEACH, "label_diagram", GUIDE, KEY_TERMS):
                 reply = _message("lulia", "Slides students fill in are made from a sheet or a topic.", kind="info", actions=made_from_topic)
             elif target.get("status") != "complete":
                 reply = _message("lulia", "Still making that one. Ask for slides once it is on the right.", kind="info")
@@ -1972,6 +2080,10 @@ async def run_turn(
             elif target.get("output_template_id") == "label_diagram":
                 reply = _message("lulia", "This is an online activity, so it has no Google copy. Copy its student "
                                           "link instead.", kind="info")
+            elif target.get("output_template_id") == KEY_TERMS and kind != "doc":
+                reply = _message("lulia", "Key terms go to Google as a Doc.", kind="info",
+                                 actions=[{"type": "google", "kind": "doc", "assignment_id": target["assignment_id"],
+                                           "label": GOOGLE_BUTTONS["doc"], "primary": True}])
             elif target.get("output_template_id") == GUIDE and kind != "slides":
                 reply = _message("lulia", "A teacher guide prints as a page, and its board pictures go to Google Slides.", kind="info",
                                  actions=[{"type": "google", "kind": "slides", "assignment_id": target["assignment_id"],
@@ -2216,6 +2328,18 @@ def _google_line(ctx: dict, note: str | None = None, *, slides: bool = False) ->
     return ""
 
 
+def _terms_google_line(ctx: dict, note: str | None = None) -> str:
+    """Key terms go to Google as a Doc, whatever Google file was asked for (Phase 184)."""
+    if note:
+        return f" {note}"
+    kind = ctx.get("google")
+    if kind == "doc":
+        return " When they are ready, tap Google Doc above them."
+    if kind:
+        return " Key terms go to Google as a Doc: when they are ready, tap Google Doc above them."
+    return ""
+
+
 def _level_line(payload: dict) -> str:
     """Said when the work is not on grade, so nobody wonders why it reads the way it does."""
     level = payload.get("level")
@@ -2269,6 +2393,52 @@ async def _change_guide(thread: dict, ctx: dict, teacher_id: str, source: dict, 
     thread["artifact_ids"].append(new_id)
     ctx["artifact_id"] = new_id
     return _message("lulia", "Changing the guide. The one you had is kept.", kind="refine", artifact_id=new_id)
+
+
+async def _change_key_terms(thread: dict, ctx: dict, teacher_id: str, source: dict, change: str,
+                            picture_notes: dict | None = None) -> dict:
+    """Key terms changed by message (Phase 184). Lines in place of the definitions, or the definitions back, are a new
+    version at once with no model call; anything else is their own job writing only what was asked for, the rest kept."""
+    from src.lms_agents.routers.assignments import dispatch_generation
+    from src.lms_agents.crews.assignment_crew import create_pending_assignment, mark_assignment_failed
+
+    if not change.strip():
+        return _message("lulia", "Say what to change on the key terms.", kind="info")
+    wanted = key_terms.layout_from_text(change)
+    if wanted:
+        try:
+            result = await asyncio.to_thread(key_terms.change_layout, {**source, "teacher_id": teacher_id}, teacher_id, wanted)
+        except key_terms.KeyTermsProblem as exc:
+            return _message("lulia", str(exc), kind="info")
+        if not result.get("applied"):
+            return _message("lulia", result["note"], kind="info")
+        thread["artifact_ids"].append(result["assignment_id"])
+        ctx["artifact_id"] = result["assignment_id"]
+        return _message("lulia", f"Done. {result['note']} The earlier one is kept.", kind="refine",
+                        artifact_id=result["assignment_id"])
+    try:
+        work_order = key_terms.again({**source, "teacher_id": teacher_id}, change=change.strip()[:600])
+        if picture_notes:
+            work_order["picture_notes"] = picture_notes
+    except key_terms.KeyTermsProblem as exc:
+        return _message("lulia", str(exc), kind="info")
+    from src.lms_agents.tools.credit_manager import InsufficientCredits, check_generation_funds
+    work_order.pop("prepared", None)
+    try:
+        check_generation_funds(work_order)
+    except InsufficientCredits as exc:
+        return _message("lulia", str(exc), kind="error", cost=exc.cost, balance=exc.balance)
+    new_id = create_pending_assignment(work_order)
+    try:
+        await dispatch_generation(new_id, work_order)
+    except Exception as exc:  # noqa: BLE001
+        log.error(f"[Create] key terms change could not start: {exc}")
+        mark_assignment_failed(new_id, "could not start")
+        return _message("lulia", "I could not start that change. Try again.", kind="error")
+    thread["artifact_ids"].append(new_id)
+    ctx["artifact_id"] = new_id
+    return _message("lulia", "Changing the key terms. Every word you did not name stays as it is, and the list you had "
+                             "is kept.", kind="refine", artifact_id=new_id)
 
 
 def _finish(conn, thread: dict, ctx: dict, reply: dict, artifacts: dict) -> dict:

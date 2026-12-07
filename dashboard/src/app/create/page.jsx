@@ -674,7 +674,7 @@ export default function CreatePage() {
           <ThreadRail studio={studio} scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
-              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
+              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : currentArtifact.output_template_id === 'key_terms' ? 'Key terms' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
                   {previewToggleText(currentArtifact, viewing)}
                 </button> : <p>{threadId ? 'Nothing has been made in this thread yet.'

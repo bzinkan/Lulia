@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A sheet that was edited or changed after it was made no longer fails its quality check as a repeat of itself (2026-12-07; Brian saw "Quality failed 81: This appears to repeat recently generated content." on a Monday warm-up that looked sound). The repeat test compared a sheet's question wording with the teacher's recent sheets and left out only the sheet itself. A new version that keeps every question's words (an edit of the answers, a new look, a word bank) takes the old one's place in the pack, so it matched its own first version. The test now leaves out every version the sheet was made from (`source_assignment_id`), and a repeat names the sheet it repeats. A score stored under the old rule is scored again the next time Next Week or the quality route reads it. Tests: `tests/test_quality_own_versions.py`.
 - ELA and social studies use photorealistic generated pictures in teaching slides, student slides, illustrated worksheets and teacher guides. Generated historical reconstructions and literary scenes carry captions.
 - Reading sources retain their attribution and numbered paragraphs or lines on paper, in Office files, and in the files sent to Google. Longer readings continue across slides and Forms sections.
 - A quotation in a question matches its reading however it is typed: a straight or curly apostrophe, a capital letter, a dash, an ellipsis or a bracketed word. A reading slip on an ordinary sheet is sent back by the checker but never stops the sheet being saved, so a generated sheet, a teacher's edit and a file quiz whose reading was a picture are all kept. A change by message is refused only for a slip it adds itself. Pilot source activities still refuse a sheet whose evidence does not check.
@@ -20,6 +21,27 @@
 
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
+
+## Phase 184 — Key terms and what they mean, for a unit and its lessons (2026-12-07)
+
+Brian asked Create for "key terms and definitions of the force and motion unit" and got a worksheet of ten questions on "key terms and definitions". Lulia had no material that is a list of words, so the request fell to a worksheet.
+
+- **Key terms is a material of its own.** Typed on Create ("key terms for this unit", "vocabulary for the friction lesson", "a word wall for photosynthesis"), chosen under More, or made from a standard or an HMH lesson in the Make window. A message that names another format, such as "a vocabulary quiz", still makes that format.
+- **The unit's own lessons.** Lulia finds the unit the words name in the class's plan (its calendar, HMH or Lulia's lessons, else its curriculum), with the lessons in order and their standards, and groups the words under the lesson that first needs them: five a lesson, up to forty, or the number the teacher asks for. "This unit" is the one the class is on. One lesson, or any topic, makes one list.
+- **Checked word by word.** Code holds the definition's length for the grade, a term used in its own definition, a term listed twice and the grade's banned words. The checker reads every definition; what it holds back is rewritten once, and anything still wrong is taken out and listed under the list. A list nobody could check says so.
+- **Changed by message.** "Use simpler words", "add friction and gravity" or "take out 7" changes only those words, and every other word stays exactly as it was. "Leave the definitions blank" gives students lines to write the meanings in at once, with no model call, and the teacher's copy keeps them. "Put the definitions back" undoes it.
+- **Where it goes.** It prints plain, with a teacher copy that shows each term's standard, and downloads as Word or saves as a Google Doc. Materials, the Calendar and Create call it Key terms, with a book icon and "For students to keep".
+- Not built: games that use key terms, and key terms planned by Next Week. Tried with stand-in models only: no real model has written or checked a list yet.
+
+## Phase 183 — Coordinate grids print at the size the Word copy draws them (2026-12-07)
+
+Brian printed a coordinate-plane warm-up and its grids were small. The same sheet exported to Word had grids "the right size". The Word copy draws each grid at its own size. The printed page drew every picture on a warm-up or exit ticket at 60%, a rule meant for two tickets on one page that also applied when only one printed. Grade 6-12 math worksheets also held each graph to 198 px. Both printed boxes of 11 to 15 px, under the 17 px a student can count (Phase 161).
+
+- A warm-up or exit ticket prints its pictures at their own size. Only two tickets sharing a page are drawn at 60%, and a ticket with a coordinate grid prints one to a page. On Brian's warm-up the boxes went from 12 px to 20 px, and the sheet is still 2 pages.
+- A graph on a grade 6-12 worksheet is never drawn with boxes under 17 px. A grade 6 sheet of four -6 to 6 grids went from 14.7 px boxes to 17, still 2 pages. The high-school review's sheet of ten graphs went from 10.7 px to 17.3 and from 2 pages to 3, inside its three-page limit.
+- A sheet already stored is drawn again from its content for the screen and for print, the way reading sheets are. One exception: if copies of that version were already printed with scan codes, it keeps the page the class has, so a reprint still matches their codes and covered names. Any change makes a new version, drawn fresh.
+- Not changed: graphs in a homework packet (still 14.7 px boxes), and quizzes and task cards, which already printed full size.
+- Tests: `tests/test_grids_print_full_size.py` (9).
 
 ## Phase 181 — Grading copies printed without codes (2026-12-07)
 

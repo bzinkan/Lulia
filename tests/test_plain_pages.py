@@ -459,5 +459,9 @@ def test_only_the_teachers_own_sheet_and_class_and_a_sheet_that_can_be_graded(ro
 def test_a_sheet_whose_name_line_cannot_be_found_is_refused(room):
     no_name = SHEET.replace("<div>Name ____________________ &nbsp; Date __________</div>", "")
     aid = _new_assignment(room["a"]["teacher_id"], room["cid"], html=no_name)
-    with pytest.raises(pp.PlainUnavailable, match="Name line"):
-        pp.layout(_conn(), aid)
+    conn = _conn()
+    try:                    # the connection goes back to the pool when layout refuses, or the pool tests see it
+        with pytest.raises(pp.PlainUnavailable, match="Name line"):
+            pp.layout(conn, aid)
+    finally:
+        conn.close()

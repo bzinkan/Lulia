@@ -176,6 +176,8 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
         guide = row.get("output_template_id") == "teacher_guide"
         if guide and req.kind != "slides":
             raise _unavailable("A teacher guide saves its board pictures to Google Slides.")
+        if row.get("output_template_id") == "key_terms" and req.kind != "doc":
+            raise _unavailable("Key terms go to Google as a Doc.")
         if req.kind == "student_slides":
             return await _save_student_slides(conn, teacher_id, aid, row, deck, again=req.again)
         variant = "student" if req.kind == "form" else req.variant

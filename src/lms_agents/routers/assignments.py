@@ -561,8 +561,10 @@ async def get_assignment(
     fp = d.get("file_paths") or {}
     if isinstance(fp, dict):
         from src.lms_agents.tools.assignment_pdf import html_for
-        d["student_html"] = await asyncio.to_thread(html_for, dict(row), "student")
-        d["answer_key_html"] = await asyncio.to_thread(html_for, dict(row), "teacher")
+        from src.lms_agents.tools.sheet_codes import redraws_grids
+        redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page it prints (Phase 183)
+        d["student_html"] = await asyncio.to_thread(html_for, dict(row), "student", redraw_grids=redraw)
+        d["answer_key_html"] = await asyncio.to_thread(html_for, dict(row), "teacher", redraw_grids=redraw)
         if fp.get("error"):
             d["error"] = fp["error"]
     qr = d.get("qa_report") or {}
@@ -625,13 +627,21 @@ async def revise_assignment(
     if source["status"] != "complete":
         return JSONResponse({"error": "Only completed assignments can be revised."}, status_code=400)
 
-    from src.lms_agents.tools import teacher_guide
+    from src.lms_agents.tools import key_terms, teacher_guide
     if teacher_guide.is_guide(source):
         notes = (req.notes or "").strip()[:600]
         change = notes or ("" if action == "regenerate" else REVISION_ACTIONS[action])
         try:
             work_order = teacher_guide.again(_sheet_source(conn, assignment_id) or {}, change=change)
         except teacher_guide.GuideProblem as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+    elif key_terms.is_key_terms(source):
+        # Key terms (Phase 184): a change writes only what it names; "regenerate" writes the list again for the same plan.
+        notes = (req.notes or "").strip()[:600]
+        change = notes or ("" if action == "regenerate" else REVISION_ACTIONS[action])
+        try:
+            work_order = key_terms.again(_sheet_source(conn, assignment_id) or {}, change=change)
+        except key_terms.KeyTermsProblem as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)
     else:
         work_order = build_revision_work_order(dict(source), action, req.notes)
@@ -820,6 +830,8 @@ async def refine_assignment_endpoint(
         if req.refresh_fraction_layout:
             from src.lms_agents.tools.fraction_worksheet import REFRESH_LOOK
             result = await asyncio.to_thread(change_look, dict(source), str(teacher_id), REFRESH_LOOK)
+        elif source.get("output_template_id") == "key_terms":       # words, not questions (Phase 184)
+            return await _refine_key_terms(dict(source), str(teacher_id), req.message)
         elif source.get("output_template_id") == "slide_deck":      # slides change by message too (Phase 130)
             from src.lms_agents.tools.deck_generator import DeckFailed, DeckUnavailable, change_deck
             try:
@@ -847,6 +859,44 @@ async def refine_assignment_endpoint(
     return result
 
 
+async def _refine_key_terms(source: dict, teacher_id: str, message: str):
+    """Key terms changed on their own page (Phase 184): lines in place of the definitions, or the definitions back, are
+    a new version at once; anything else is their job, which writes only what the message names."""
+    from src.lms_agents.tools import key_terms
+    from src.lms_agents.tools.credit_manager import InsufficientCredits, check_generation_funds
+
+    message = (message or "").strip()
+    if not message:
+        return JSONResponse({"error": "Say what to change on the key terms."}, status_code=400)
+    if source.get("status") != "complete":
+        return JSONResponse({"error": "Wait until these key terms are finished.", "status": source.get("status")}, status_code=409)
+    try:
+        if wanted := key_terms.layout_from_text(message):
+            result = await asyncio.to_thread(key_terms.change_layout, source, teacher_id, wanted)
+            if result.get("applied"):
+                result.update(version=int(source.get("version") or 1) + 1, summary=result["note"],
+                              source_assignment_id=str(source["assignment_id"]))
+            return result
+        work_order = key_terms.again(source, change=message[:600])
+    except key_terms.KeyTermsProblem as exc:
+        return JSONResponse({"error": str(exc), "status": source.get("status")}, status_code=409)
+    work_order.pop("prepared", None)
+    try:
+        check_generation_funds(work_order)
+    except InsufficientCredits as exc:
+        return JSONResponse({"error": str(exc), "cost": exc.cost, "balance": exc.balance, "needed": exc.cost}, status_code=402)
+    new_id = create_pending_assignment(work_order)
+    try:
+        await dispatch_generation(new_id, work_order)
+    except Exception as exc:  # noqa: BLE001
+        mark_assignment_failed(new_id, f"could not enqueue key terms change: {exc}")
+        log.error(f"[Assignments] key terms change could not start for {source['assignment_id']}: {exc}")
+        return JSONResponse({"error": "Lulia couldn't start that change. Try again."}, status_code=502)
+    return {"applied": True, "assignment_id": new_id, "source_assignment_id": str(source["assignment_id"]),
+            "version": work_order["source_version"], "status": "generating",
+            "summary": "Changing the key terms. Every word you did not name stays as it is."}
+
+
 @router.get("/{assignment_id}/preview")
 async def preview_assignment(
     assignment_id: UUID,
@@ -859,7 +909,7 @@ async def preview_assignment(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT teacher_id, visibility, status, file_paths, output_template_id, design_theme, content_json, work_order,
-                  answer_key, key_corrections
+                  answer_key, key_corrections, version
            FROM assignments WHERE assignment_id = %s""",
         (str(assignment_id),),
     )
@@ -871,10 +921,12 @@ async def preview_assignment(
     if not is_owner and row.get("visibility") != "public":
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.assignment_pdf import html_for, normalize_variant
+    from src.lms_agents.tools.sheet_codes import redraws_grids
     variant = normalize_variant(version)
     if variant == "teacher" and not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
-    html = await asyncio.to_thread(html_for, dict(row), variant)
+    redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page it prints (Phase 183)
+    html = await asyncio.to_thread(html_for, dict(row), variant, redraw_grids=redraw)
     if not html.strip():
         return JSONResponse(
             {"error": "This assignment has no rendered copy yet", "status": row.get("status")},
@@ -1226,11 +1278,15 @@ async def assignment_pdf(
     the assignment's visibility."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
+        # The content of a sheet the PDF may be drawn again from: a deck, a reading sheet, and a sheet with a
+        # coordinate grid whose stored page printed it small (Phase 183, `assignment_pdf.grids_redrawn`).
         "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id, design_theme, "
-        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' THEN content_json END AS content_json, "
-        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' THEN work_order END AS work_order, "
-        "CASE WHEN content_json ? 'passage' THEN answer_key END AS answer_key, key_corrections "
-        "FROM assignments WHERE assignment_id = %s",
+        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN content_json END AS content_json, "
+        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN work_order END AS work_order, "
+        "CASE WHEN content_json ? 'passage' OR redrawn THEN answer_key END AS answer_key, key_corrections "
+        "FROM assignments, LATERAL (SELECT output_template_id IN ('warm_up', 'exit_ticket', 'worksheet') "
+        "AND content_json::text LIKE '%%coordinate_%%' AS redrawn) AS r "
+        "WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
@@ -1250,9 +1306,11 @@ async def assignment_pdf(
         download_name = f"{safe_title} - {'Answer Key' if variant == 'teacher' else 'Student'}.pdf"
         if row["output_template_id"] == "teacher_guide":
             download_name = f"{safe_title}.pdf"
+    from src.lms_agents.tools.sheet_codes import redraws_grids
+    redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page its coded copies print (Phase 183)
     try:
         info = await asyncio.to_thread(
-            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name
+            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name, redraw_grids=redraw
         )
     except PdfUnavailable as exc:
         return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)

@@ -28,7 +28,8 @@ import re
 from pathlib import Path
 
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
-from src.lms_agents.tools.visual_renderer import LABEL_TASK_TYPES, for_answer_key, get_visual_css, render_visual
+from src.lms_agents.tools.visual_renderer import (LABEL_TASK_TYPES, for_answer_key, get_visual_css, grid_floor, is_grid,
+                                                  natural_size, render_visual)
 from src.lms_agents.tools import sheet_looks as looks
 from src.lms_agents.tools import week_story
 from src.lms_agents.tools import subject_themes
@@ -384,7 +385,13 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .ticket .question-text { font-size: max(13.5px, var(--accommodation-font-min, 0pt)); }
       .sheet .ticket .qnum { width: 25px; height: 25px; font-size: 13px; }
       .sheet .ticket .answer-line { height: 22px; margin-top: 6px; }
-      .sheet .ticket .question-visual { zoom: .6; margin: 2px 0 4px 38px; padding: 0; }
+      /* One ticket to a page the teacher asked for (Phase 182): the page's spare room goes over each answer line. */
+      .sheet .ticket .once .question > .answer-line { height: calc(22px + var(--ticket-room, 0in)); }
+      /* A drawing prints at its own size, as in the Word copy (Phase 183). Only two tickets that share a page, with
+         the cut line between them, draw theirs at 60%: a coded copy keeps one ticket and no cut line
+         (`sheet_codes.one_ticket`), and a ticket with a coordinate grid never prints twice (`ticket_fits_twice`). */
+      .sheet .ticket .question-visual { margin: 2px 0 4px 38px; padding: 0; }
+      .sheet .ticket:has(+ .sheet-cut) .question-visual, .sheet .sheet-cut + .ticket .question-visual { zoom: .6; }
       .sheet .sheet-cut { border-top: 2px dashed var(--t-border); margin: 14px 0 16px; }
       .sheet .answer-lines-multi { margin: 10px 0 0 38px; }
       .sheet .answer-lines-multi .line { height: 28px; border-bottom: 2px solid var(--t-border); }
@@ -720,35 +727,86 @@ FIRST_DRAWING_MIN_PX = 300      # less room than this and the question starts on
 # What a teacher may ask of the page itself (`content.layout`, Phase 161): bigger print and room to work. Both are a
 # stylesheet added after the render, as the ink saver is, so every look takes them and no template changes.
 PAGE_LAYOUT_TEMPLATES = ("worksheet", "quiz_test")
+# A warm-up and an exit ticket are half pages, two to a sheet with a cut line when they fit. A teacher may ask for one
+# to a page (`layout.copies` "one", Phase 182); bigger print or room to work on one also prints it one to a page,
+# because the estimate that puts two on a sheet (`ticket_fits_twice`) is for the half page as it is. Their drawings
+# keep one size: only worksheets and quizzes take a drawing's `size`.
+TICKET_TEMPLATES = ("exit_ticket", "warm_up")
+LAYOUT_TEMPLATES = PAGE_LAYOUT_TEMPLATES + TICKET_TEMPLATES
 TEXT_SIZES = {"large": 1.2, "extra_large": 1.45}
 WORK_SPACES = {"medium": "1.1in", "large": "2.4in"}
 _LAYOUT_WORDS = {
     "text_size": {"large": "large", "big": "large", "bigger": "large", "larger": "large",
                   "extra_large": "extra_large", "extra large": "extra_large", "xl": "extra_large", "largest": "extra_large"},
     "work_space": {"medium": "medium", "more": "medium", "some": "medium", "large": "large", "most": "large", "lots": "large"},
+    "copies": {"one": "one", "1": "one", "single": "one"},
 }
 
 
 def page_layout(content, template_id: str = "worksheet") -> dict:
-    """The page settings a sheet carries, cleaned: {"text_size": large | extra_large, "work_space": medium | large}
-    with only the keys that are set. Empty for a template whose page has no room to give (a half-page ticket, a
-    packet's boxes, task cards) and for anything not on the lists."""
+    """The page settings a sheet carries, cleaned: {"text_size": large | extra_large, "work_space": medium | large,
+    "copies": one} with only the keys that are set. `copies` is a warm-up's or an exit ticket's only. Empty for a
+    template whose page has no room to give (a packet's boxes, task cards) and for anything not on the lists."""
     layout = content.get("layout") if isinstance(content, dict) else None
-    if not isinstance(layout, dict) or template_id not in PAGE_LAYOUT_TEMPLATES:
+    if not isinstance(layout, dict) or template_id not in LAYOUT_TEMPLATES:
         return {}
     out = {}
     for key, words in _LAYOUT_WORDS.items():
+        if key == "copies" and template_id not in TICKET_TEMPLATES:
+            continue
         value = words.get(str(layout.get(key) or "").strip().lower().replace("-", "_"))
         if value:
             out[key] = value
     return out
 
 
+def ticket_once(content) -> bool:
+    """Whether a warm-up or an exit ticket prints one to a page because of what the teacher asked of it: one copy, or
+    bigger print or room to work, which a half page has no room for."""
+    return bool(page_layout(content, "exit_ticket"))
+
+
+# One ticket on a page the teacher asked for: the room the page has left goes under its questions as room to work,
+# worked out from the words as `ticket_fits_twice` is, never measured. The same estimate, plus the directions, which
+# a single copy prints, against a page held a little short so a slip in the estimate never adds a blank page.
+ONCE_PAGE_IN = 9.2
+ONCE_DIRECTIONS_IN = 0.5
+ONCE_ROOM_MAX_IN = 2.0
+
+
+def ticket_room(content, questions, figures: bool = False, look: str | None = None) -> float:
+    """Inches of room to work over each answer line of a ticket printed one to a page, or 0 (it prints as before).
+    0 as well when the teacher set the room themselves, when a reading passage of unknown length shares the page, and
+    in the K-2 look, whose large boxes already fill the page it prints one to (printed with more, a page spilled)."""
+    layout = page_layout(content, "exit_ticket")
+    if (not layout or layout.get("work_space") or content.get("passage") or content.get("sources")
+            or look == "cut_paper"):
+        return 0.0
+    lines = [q for q in questions or [] if isinstance(q, dict) and not answers_on_picture(q)]
+    if not lines:
+        return 0.0
+    zoom = TEXT_SIZES.get(layout.get("text_size"), 1)
+    words = (ONCE_DIRECTIONS_IN if content.get("instructions") else 0) + 0.58 * len(questions)
+    est = 1.25 + zoom * words + sum(_visual_inches(q.get("visual") if isinstance(q, dict) else None) for q in questions)
+    est += SMALL_PLATES_IN if figures else 0
+    room = (ONCE_PAGE_IN - est) / len(lines)
+    return round(min(ONCE_ROOM_MAX_IN, room), 2) if room >= 0.3 else 0.0
+
+
+def ticket_page_room(content, template_id: str, look: str | None = None) -> float:
+    """`ticket_room` for a stored warm-up or exit ticket, as `render_exit_ticket` works it out: the questions it prints,
+    whether the week's figures are on it, and the look it prints in (`sheet_looks.look_for`)."""
+    if template_id not in TICKET_TEMPLATES or not isinstance(content, dict):
+        return 0.0
+    questions = (content.get("questions") or [])[:int(get_template_config(template_id).get("max_questions") or 5)]
+    return ticket_room(content, questions, figures=bool(_figure_plates(content, size="small")), look=look)
+
+
 def apply_page_layout(html_doc: str, content, template_id: str) -> str:
     """Bigger print and room to work, on top of a rendered sheet. Last in <head>, so it wins in every look. The
     print grows by zoom, which carries the number circle and the line height with the words."""
     layout = page_layout(content, template_id)
-    if not layout or 'id="page-layout"' in html_doc:
+    if not (layout.get("text_size") or layout.get("work_space")) or 'id="page-layout"' in html_doc:
         return html_doc
     rules = []
     if layout.get("text_size"):
@@ -953,7 +1011,7 @@ DAY_LABELS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday Review")
 PACKET_DAYS = 5
 GLOSSARY_TEMPLATES = ("homework_packet", "study_guide")
 SHEET_FAMILY = ("worksheet", "warm_up", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide",
-                "reading_comprehension", "graphic_organizer", "writing_prompts")
+                "reading_comprehension", "graphic_organizer", "writing_prompts", "key_terms")
 
 
 def short_code(code) -> str:
@@ -1449,8 +1507,11 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
                 answer_html = fractions.WORK_SPACE if fraction_layout else '<div class="answer-line"></div>'
 
         graph_class = " graph-item" if grid and not (q.get("visual") or {}).get("size") else ""
+        # A graph drawn small to print two across keeps boxes a student can count (Phase 183): `grid_floor`.
+        floor = grid_floor(q.get("visual")) if graph_class else None
+        graph_style = f' style="--grid-floor:{floor:g}px"' if floor else ""
         blocks.append(f"""
-        <div class="question{graph_class}">
+        <div class="question{graph_class}"{graph_style}>
           <div><span class="qnum">{num}</span><span class="question-text">{text}</span>{diff_badge}{pts_html}</div>
           {visual_html}
           {answer_html}
@@ -1498,7 +1559,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         .sheet .math-work-space {{ min-height: {room}; margin: 6px 0; border-bottom: 1px solid var(--t-border); }}
         .sheet .q-row > .question.graph-item {{ padding: 4px 0 !important; margin: 2px 0 !important; }}
         .sheet .graph-item > .question-visual {{ padding: 0 !important; margin: 2px 0 !important; }}
-        .sheet .graph-item > .question-visual > svg {{ width: auto; max-width: 100%; height: auto; max-height: {grid_height}px; }}
+        .sheet .graph-item > .question-visual > svg {{ width: auto; max-width: 100%; height: auto; max-height: max({grid_height}px, var(--grid-floor, 0px)); }}
         .sheet .graph-item:has(.math-work-space) {{ display: flow-root; }}
         .sheet .graph-item:has(.math-work-space) > .question-visual {{ float: left; margin: 4px 16px 0 0 !important; }}
         .sheet .graph-item > .math-work-space {{ overflow: hidden; }}
@@ -1574,8 +1635,9 @@ def ticket_fits_twice(questions, has_passage: bool = False, figures: bool = Fals
     """Whether two copies of an exit ticket share one Letter page. A deterministic
     estimate in inches (band + name bar, a line per question, more for a visual,
     the week's figure plates) against the printable height; past it the sheet
-    prints one copy per page instead of clipping or spilling."""
-    if has_passage:
+    prints one copy per page instead of clipping or spilling. A coordinate grid is
+    never drawn at the 60% two copies need (Phase 183): a ticket with one prints once."""
+    if has_passage or any(is_grid(q.get("visual")) for q in questions or [] if isinstance(q, dict)):
         return False
     est = 1.25 + sum(0.58 + _visual_inches(q.get("visual") if isinstance(q, dict) else None) for q in questions or [])
     est += SMALL_PLATES_IN if figures else 0
@@ -1595,6 +1657,26 @@ def _figure_plates(content: dict, *, size: str = "sheet") -> str:
     return week_figures.content_plates(content, size=size)
 
 
+# Until Phase 183 a stored page printed its coordinate grids smaller than a student can count on: every drawing of a
+# warm-up or exit ticket at 60%, and a grade 6-12 math worksheet's graphs held to 198 px (184 on the key). The page
+# carries the rule that did it, so a page drawn before can be told from one drawn since.
+_OLD_TICKET_ZOOM = ".sheet .ticket .question-visual { zoom: .6; margin: 2px 0 4px 38px; padding: 0; }"
+_OLD_GRAPH_CAP = re.compile(r"\.graph-item > \.question-visual > svg \{[^}]*max-height: \d+px; \}")
+
+
+def shrank_grids(template_id: str, content, html: str) -> bool:
+    """Whether `html`, a stored page of this sheet, prints its coordinate grids smaller than Phase 183 allows. Only a
+    page that has a grid and the rule that shrank it: drawn again it changes, and every other page is left alone."""
+    if not html or template_id not in ("warm_up", "exit_ticket", "worksheet") or not isinstance(content, dict):
+        return False
+    questions = content.get("questions")
+    if not isinstance(questions, list) or not any(isinstance(q, dict) and is_grid(q.get("visual")) for q in questions):
+        return False
+    if template_id == "worksheet":
+        return bool(_OLD_GRAPH_CAP.search(html))
+    return _OLD_TICKET_ZOOM in html
+
+
 # A drawing printed in the diagram box (a library diagram, a painted science picture, Phase 173) is about 3 inches tall.
 _DRAWING_TYPES = ("science_drawing", "labeled_diagram", "diagram")
 
@@ -1603,7 +1685,13 @@ def _visual_inches(visual) -> float:
     if not visual:
         return 0.0
     kind = str(visual.get("type") or "").strip().lower() if isinstance(visual, dict) else ""
-    return 3.3 if kind in _DRAWING_TYPES else 0.65
+    if kind in _DRAWING_TYPES:
+        return 3.3
+    if is_grid(visual):            # a ticket prints its grid at its own size (Phase 183), up to 4 inches
+        size = natural_size(visual)
+        if size:
+            return round(size[1] / 96 + 0.1, 2)
+    return 0.65
 
 
 def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) -> str:
@@ -1618,16 +1706,22 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     kicker = config.get("name") or "Exit Ticket"
     chips = _code_chips(codes, [f"{len(questions)} questions"])
     plates = _figure_plates(content, size="small")
-    # The K-2 look prints large: one ticket to a page there.
-    twice = (not answer_key and looks.current() != "cut_paper"
+    # The K-2 look prints large: one ticket to a page there. So does a ticket the teacher asked for one to a page.
+    once = ticket_once(content)
+    twice = (not answer_key and looks.current() != "cut_paper" and not once
              and not (_accommodation_font_min(content) or content.get("_extra_answer_space"))
              and ticket_fits_twice(questions, has_passage=bool(content.get("sources") or content.get("passage")),
                                    figures=bool(plates)))
+    room = ticket_room(content, questions, figures=bool(plates), look=looks.current()) if once and not answer_key else 0.0
 
     def ticket(is_key: bool) -> str:
         qs = "".join(_q_block(q, is_key) for q in questions)
         instr = f'<div class="instructions">{instructions}</div>' if instructions and not twice else ""
         reading = _passage_html(content) if not twice else ""
+        if room and not is_key:
+            # Its room is a variable the stylesheet reads, on a box of its own round the questions, so the ticket keeps
+            # the markup the scan stamp looks for (`sheet_codes._TICKET_OPEN`).
+            qs = f'<div class="once" style="--ticket-room: {room:g}in">{qs}</div>'
         return (f'<div class="half-page ticket">{_sheet_band(title, kicker, chips, answer_key=is_key, slim=True)}'
                 f'{_NAMEBAR_SLIM}{instr}{plates}{reading}{qs}</div>')
 
@@ -1882,6 +1976,63 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
         closing = f'<div class="study-box"><div class="box-title">Check Yourself</div><div>{text}</div></div>'
     body += _keep(closing, f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>')
     return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
+
+
+_KEY_TERMS_CSS = """<style>
+      .sheet .kt-group { margin: 0 0 16px; }
+      .sheet .kt-list { width: 100%; border-collapse: collapse; }
+      .sheet .kt-list tr { break-inside: avoid; page-break-inside: avoid; }
+      .sheet .kt-list td { border-bottom: 1px solid var(--t-border, #d9cfc2); padding: 8px 6px; vertical-align: top; }
+      .sheet .kt-n { width: 26px; font-weight: 700; color: var(--t-band, #2F6F78); }
+      .sheet .kt-term { width: 30%; font-family: var(--t-heading-font); font-size: 1.08em; font-weight: 700; color: var(--t-text, #2b2622); }
+      .sheet .kt-code { display: block; margin-top: 3px; font: 600 9.5px var(--t-body-font, sans-serif); color: var(--t-text-muted, #8a8078); }
+      .sheet .kt-def { line-height: 1.45; }
+      .sheet .kt-ex { margin-top: 3px; font-style: italic; color: var(--t-text-secondary, #6b625b); }
+      .sheet .kt-line { border-bottom: 1px solid #9a918a; height: 26px; }
+      .sheet .kt-note { font-size: 11px; color: var(--t-text-secondary, #6b625b); margin: 0 0 10px; }
+    </style>"""
+
+
+def render_key_terms(content: dict, config: dict, answer_key: bool = False) -> str:
+    """The key terms of a unit or a lesson (Phase 184): a group a lesson, each term beside what it means and an example.
+    With `layout.definitions` "blank" the student copy has lines to write the meaning in, and the teacher's copy (the
+    key) keeps them. The teacher's copy shows the standard each term serves."""
+    import html as _html
+
+    title = _html.escape(str(content.get("title") or "Key Terms"))
+    blank = ((content.get("layout") or {}).get("definitions") == "blank")
+    lines = blank and not answer_key
+    groups = [g for g in content.get("groups") or [] if isinstance(g, dict) and g.get("terms")]
+    codes = sorted({str(t.get("standard_code")) for g in groups for t in g["terms"] if t.get("standard_code")})
+    count = sum(len(g["terms"]) for g in groups)
+    kicker = config.get("name") or "Key Terms"
+    body = _sheet_band(title, kicker, _code_chips(codes, [f"{count} terms"]), answer_key=blank and answer_key)
+    if not answer_key and not looks.current():
+        body += _NAMEBAR
+    if answer_key and not blank:
+        body += '<div class="kt-note">Teacher copy · the standard each term serves is under it.</div>'
+    elif lines:
+        body += '<div class="instructions">Write what each term means in your own words.</div>'
+    for group in groups:
+        rows = ""
+        for term in group["terms"]:
+            code = (f'<span class="kt-code">{_html.escape(short_code(term["standard_code"]))}</span>'
+                    if answer_key and term.get("standard_code") else "")
+            if lines:
+                meaning = '<div class="kt-line"></div><div class="kt-line"></div>'
+            else:
+                meaning = _html.escape(str(term.get("definition") or ""))
+                if term.get("example"):
+                    meaning += f'<div class="kt-ex">Example: {_html.escape(str(term["example"]))}</div>'
+            rows += (f'<tr><td class="kt-n">{term.get("n", "")}</td>'
+                     f'<td class="kt-term">{_html.escape(str(term.get("term") or ""))}{code}</td>'
+                     f'<td class="kt-def">{meaning}</td></tr>')
+        head = (f'<div class="day-head"><div class="day-name">{_html.escape(str(group["title"]))}</div></div>'
+                if group.get("title") and len(groups) > 1 else "")
+        body += f'<div class="kt-group">{head}<table class="kt-list">{rows}</table></div>'
+    body += _keep(f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>')
+    doc = _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=blank and answer_key)
+    return doc.replace("</head>", _KEY_TERMS_CSS + "</head>", 1)
 
 
 def render_reading_comprehension(content: dict, config: dict, answer_key: bool = False) -> str:
@@ -2636,6 +2787,7 @@ RENDERERS = {
     "graphic_organizer": render_graphic_organizer,
     "morning_work": render_morning_work,
     "study_guide": render_study_guide,
+    "key_terms": render_key_terms,          # a unit's or a lesson's words and what they mean (Phase 184)
     "reading_comprehension": render_reading_comprehension,
     "word_search": render_word_search,
     "crossword": render_crossword,

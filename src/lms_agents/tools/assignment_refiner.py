@@ -51,12 +51,16 @@ from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.math_notation import unreadable_fields
 from src.lms_agents.tools.template_renderer import (
     GLOSSARY_TEMPLATES,
+    LAYOUT_TEMPLATES,
     PAGE_LAYOUT_TEMPLATES,
+    TICKET_TEMPLATES,
     get_template_config,
     packet_day_plan,
     page_layout,
     shape_brief,
     standards_glossary,
+    ticket_once,
+    ticket_page_room,
 )
 from src.lms_agents.tools.file_quiz import PICTURE_TYPE as FILE_PICTURE, picture_keys
 from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS, can_resize, drawing_size, layout_keys, off_grid
@@ -163,6 +167,74 @@ _PASSAGE_RE = re.compile(r"\b(?:replace|rewrite|swap|shorten|lengthen|change|sim
                          r"(?:(?:the|this|that|its|original|source|reading)\s+){0,3}"
                          r"(?:passage|text|story|article|reading|poem)\b", re.IGNORECASE)
 
+# How many copies of a warm-up or an exit ticket a page prints (Phase 182), read by code: the model never decides it.
+# Brian, under a warm-up printed two to a page with a cut line: "do not split the warm up on one sheet."
+_COPY_NOUN = r"(?:cop(?:y|ies)|tickets?|warm[\s-]?ups?|exit\s+tickets?|exit\s+slips?|bell\s+ringers?|versions?|sheets?)"
+_A_PAGE = r"(?:per|a|to\s+a|on\s+(?:a|an|each|every|one|the|its\s+own)|for\s+(?:a|each|every))\s+(?:page|sheet|piece\s+of\s+paper)s?\b"
+_NOT = r"\b(?:do\s*n[o']?t|don'?t|never|stop|no|not|without|instead\s+of)\s+"
+_ONE_COPY_RES = (
+    # "one per page", "1 per sheet", "one warm-up to a page", "a single copy on each sheet"
+    re.compile(rf"\b(?:one|1|a\s+single|single|only\s+one|just\s+one)\s+(?:{_COPY_NOUN}\s+)?{_A_PAGE}", re.IGNORECASE),
+    # "do not split the warm up", "don't split it", "stop splitting" (never "don't split question 3")
+    re.compile(rf"{_NOT}(?:\w+\s+){{0,2}}?split\w*\b(?!\s+(?:up\s+)?(?:questions?|problems?|items?|numbers?|q\s*\d|#|into|the\s+(?:questions?|problems?|steps?|words?|fractions?)))",
+               re.IGNORECASE),
+    # "not two per page", "I don't want two on a sheet", "instead of 2 copies to a page"
+    re.compile(rf"{_NOT}(?:\w+\s+){{0,3}}?(?:two|2|double|both)\s+(?:{_COPY_NOUN}\s+)?{_A_PAGE}", re.IGNORECASE),
+    # "no cut line", "without the dashed line", "not half a page", "instead of half sheets"
+    re.compile(r"\b(?:no|not|without|instead\s+of|remove|drop|take\s+out|get\s+rid\s+of)\s+(?:the\s+|a\s+)?"
+               r"(?:cut[\s-]?lines?|dashed\s+lines?|half[\s-]+(?:a\s+)?(?:page|sheet)s?)\b", re.IGNORECASE),
+)
+# "its own page", "a full page", "the whole sheet": only when the words name no drawing ("make the grid a full page").
+_WHOLE_PAGE_RE = re.compile(r"\b(?:its\s+own|a\s+full|the\s+full|full|a\s+whole|the\s+whole|whole|an?\s+entire|the\s+entire)"
+                            r"[\s-]+(?:page|sheet|piece\s+of\s+paper)\b", re.IGNORECASE)
+_DRAWING_WORDS_RE = re.compile(r"\b(?:drawings?|pictures?|images?|grids?|graphs?|diagrams?|models?|bars?|number\s+lines?|"
+                               r"visuals?|clocks?|shapes?|charts?|tables?|maps?|arrays?|width)\b", re.IGNORECASE)
+_TWO_COPIES_RE = re.compile(
+    rf"\b(?:two|2|both)\s+(?:{_COPY_NOUN}\s+)?{_A_PAGE}"
+    r"|\bsplit\s+(?:it|them|this|the\s+\w+(?:[\s-]\w+)?)\s+(?:again|back)\b"
+    r"|\bhalf[\s-]+(?:a\s+)?(?:page|sheet)s?\s+again\b|\bback\s+to\s+(?:two|2|half)\b",
+    re.IGNORECASE,
+)
+# What a message that asks only for the copies a page prints may hold besides: the fast path is taken only then.
+_COPIES_FILLER = frozenset(
+    "please pls can could would you u lulia i we want need it it's its this that these them they the a an on onto in "
+    "to of for each every per one two single just only so make put print printed printing have has keep do dont don't "
+    "not no should be is are again back instead and with all whole full entire own warm up warmup warm-up warmups "
+    "exit ticket tickets slip slips bell ringer ringers sheet sheets page pages paper piece copy copies version "
+    "student students kid kids class gets get give me my our thanks thank ok okay".split()
+)
+
+
+def detect_copies(message: str) -> str | None:
+    """"one" when the message asks for a warm-up or an exit ticket one to a page, "two" when it asks for two again,
+    else None. One wins: "not two to a page" asks for one."""
+    text = message or ""
+    if any(rx.search(text) for rx in _ONE_COPY_RES):
+        return "one"
+    if _WHOLE_PAGE_RE.search(text) and not _DRAWING_WORDS_RE.search(text):
+        return "one"
+    if _TWO_COPIES_RE.search(text):
+        return "two"
+    return None
+
+
+def _without_copies(message: str) -> str:
+    """The message with what it says about copies taken out, so "1 per page" is never read as a count or a question."""
+    text = message or ""
+    for rx in (*_ONE_COPY_RES, _TWO_COPIES_RE):
+        text = rx.sub(" ", text)
+    if not _DRAWING_WORDS_RE.search(message or ""):
+        text = _WHOLE_PAGE_RE.sub(" ", text)
+    return text
+
+
+def only_copies(message: str) -> bool:
+    """Whether the message asks for nothing but how many copies a page prints."""
+    if not detect_copies(message):
+        return False
+    words = re.findall(r"[a-z0-9']+(?:-[a-z]+)?", _without_copies(message).lower())
+    return all(w in _COPIES_FILLER for w in words)
+
 
 class RefineUnavailable(RuntimeError):
     """The row cannot be refined (no stored content, not complete)."""
@@ -186,6 +258,7 @@ class RefineIntent:
     named_questions: list[int] = field(default_factory=list)
     scope_all: bool = False
     adds_questions: bool = False
+    copies: str | None = None       # "one" | "two": a warm-up's or an exit ticket's copies to a page (Phase 182)
 
     @property
     def template_id(self) -> str:
@@ -294,6 +367,11 @@ def parse_intent(
     text = (message or "").strip()
     intent = RefineIntent(message=text, current_template=current_template or "worksheet",
                           current_count=int(current_count or 0))
+    intent.copies = detect_copies(text)
+    if intent.copies:
+        # "make it 1 per page" is not a count, "put 1 on each page" names no question and "make it one warm-up per
+        # page" does not turn an exit ticket into a warm-up.
+        text = _without_copies(text)
 
     if target_template:
         if target_template not in SWITCHABLE_TEMPLATES:
@@ -403,20 +481,33 @@ RULES
 7. Student-facing sentences stay at or below the grade band's sentence ceiling given below. Scaffold boxes and the answer key are exempt.
 8. Respect the banned terms, banned contexts and hard bans given below.
 9. Output ONLY the JSON object. No preamble, no markdown fences, no commentary.
-10. How the page looks can change only through the fields the schema above gives for it: a drawing's `size` (bigger drawings), a coordinate grid's x / y range, and `layout` (`text_size` for bigger print, `work_space` for room to show work). A request about the drawings in general ("make the grids bigger", "show all four quadrants") applies to every question that has that drawing; a request about one question's drawing applies to that question. Keep a `size` or a `layout` the sheet already has unless the request changes it. When the request asks only for something this JSON cannot hold (another font, colours, margins, columns, a sheet that fits one page), return the JSON exactly as it is. Never change something else instead.
+10. How the page looks can change only through the fields the schema above gives for it: a drawing's `size` (bigger drawings), a coordinate grid's x / y range, and `layout` (`text_size` for bigger print, `work_space` for room to show work, and on a warm-up or an exit ticket `copies`: "one" prints one to a page instead of two with a cut line). A request about the drawings in general ("make the grids bigger", "show all four quadrants") applies to every question that has that drawing; a request about one question's drawing applies to that question. Keep a `size` or a `layout` the sheet already has unless the request changes it. When the request asks only for something this JSON cannot hold (another font, colours, margins, columns, a sheet that fits one page), return the JSON exactly as it is. Never change something else instead.
 """
 
 # What the teacher is told when a change left the sheet as it was (Phase 161): no new version, and no "Done".
 NOTHING_CHANGED = (
     "That did not change anything on the sheet, so there is no new version. I can change the questions, their "
-    "numbers and what a drawing shows, make drawings bigger, make the print bigger and leave more room to show "
-    "work. The font, the colours, the margins and how many columns a sheet has are set by the page."
+    "numbers and what a drawing shows, make drawings bigger, make the print bigger, leave more room to show "
+    "work and print a warm-up or an exit ticket one to a page. The font, the colours, the margins and how many "
+    "columns a sheet has are set by the page."
 )
-# A packet's boxes, a half-page ticket and task cards hold a drawing at one size and have no room to give.
+# A packet's boxes and task cards hold a drawing at one size and have no room to give.
 FIXED_PAGE = (
     "This kind of sheet keeps its drawings, its print and its spacing as they are. Turn it into a worksheet first, "
     "then ask again."
 )
+# A warm-up or an exit ticket takes bigger print, room to work and one to a page, but its drawings keep one size.
+FIXED_DRAWINGS = (
+    "{article} {name} keeps its drawings at one size. I can print it one to a page, with bigger print or more room to work; "
+    "for bigger drawings, turn it into a worksheet first, then ask again."
+)
+
+
+def _fixed_page_note(template_id: str) -> str:
+    if template_id in TICKET_TEMPLATES:
+        name = ((get_template_config(template_id) or {}).get("name") or "warm-up").lower()
+        return FIXED_DRAWINGS.format(article="An" if name[:1] in "aeiou" else "A", name=name)
+    return FIXED_PAGE
 
 
 def _constraints_block(constraints: dict, grade: str, subject: str) -> str:
@@ -740,6 +831,10 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     # only what this template can print is kept.
     asked = content.get("layout") if isinstance(content.get("layout"), dict) else {}
     merged = {**page_layout(old, intent.current_template), **asked}
+    if intent.copies == "one":              # the copies a page prints are read by code, whatever the model wrote
+        merged["copies"] = "one"
+    elif intent.copies == "two":
+        merged.pop("copies", None)
     layout = page_layout({"layout": merged}, intent.template_id)
     content.pop("layout", None)
     if layout:
@@ -789,11 +884,13 @@ def nothing_changed(old: dict, new: dict, diff: Diff) -> bool:
     return rest(old) == rest(new)
 
 
-def _asks_of_the_page(candidate) -> bool:
-    """Whether the model's answer set a drawing's size or a page setting (before any of it was dropped)."""
+def _asks_of_the_page(candidate, template_id: str = "") -> bool:
+    """Whether the model's answer set a drawing's size or a page setting (before any of it was dropped) that this
+    template cannot print. A warm-up or an exit ticket prints its page settings; only a drawing's size is beyond it."""
     if not isinstance(candidate, dict):
         return False
-    if isinstance(candidate.get("layout"), dict) and any(candidate["layout"].values()):
+    if (template_id not in LAYOUT_TEMPLATES and isinstance(candidate.get("layout"), dict)
+            and any(candidate["layout"].values())):
         return True
     return any(isinstance(q, dict) and isinstance(q.get("visual"), dict) and q["visual"].get("size")
                for q in candidate.get("questions") or [])
@@ -1006,9 +1103,30 @@ _LAYOUT_SAID = {
 }
 
 
-def _layout_bits(old: dict, new: dict, template_id: str, old_template: str) -> list[str]:
+def _look_of(source: dict, work_order: dict) -> str | None:
+    """The grade look a stored sheet prints in, picked as `render_template` picks it."""
+    from src.lms_agents.tools import sheet_looks
+    theme = sheet_looks.base_theme(source.get("design_theme") or work_order.get("design_theme") or "retro_earth")
+    return sheet_looks.look_for(sheet_looks.meta_from(work_order), theme)
+
+
+def _prints_once(content: dict, look: str | None) -> bool:
+    """Whether a warm-up or an exit ticket prints one to a page: asked for, or the K-2 look, which always does."""
+    return ticket_once(content) or look == "cut_paper"
+
+
+def _layout_bits(old: dict, new: dict, template_id: str, old_template: str, look: str | None = None) -> list[str]:
     was, now = page_layout(old, old_template), page_layout(new, template_id)
-    return [_LAYOUT_SAID[(key, now.get(key))] for key in ("text_size", "work_space") if was.get(key) != now.get(key)]
+    bits = [_LAYOUT_SAID[(key, now.get(key))] for key in ("text_size", "work_space") if was.get(key) != now.get(key)]
+    if template_id in TICKET_TEMPLATES:
+        # Bigger print or room to work prints a ticket one to a page too, so the teacher is told whenever that changes.
+        was_once = old_template in TICKET_TEMPLATES and _prints_once(old, look)
+        if _prints_once(new, look) and not was_once:
+            room = ticket_page_room(new, template_id, look)
+            bits.append("one copy to a page" + (", with room to work under each question" if room else ""))
+        elif was_once and not _prints_once(new, look):
+            bits.append("two copies to a page again where they fit")
+    return bits
 
 
 def _which(numbers: list[int], count: int) -> str:
@@ -1043,7 +1161,9 @@ def _drawing_bits(old_by_num: dict, questions: list[dict], same_answer: set[int]
 
 def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int, layout: list[str] | None = None,
              drawings: list[str] | None = None, same_answer: set[int] | None = None) -> str:
-    bits = list(layout or []) + list(drawings or [])
+    copies = [b for b in layout or [] if b.startswith(("one copy", "two copies"))]
+    layout = [b for b in layout or [] if b not in copies]
+    bits = list(layout) + list(drawings or [])
     changed = [n for n in diff.changed if n not in (same_answer or ())]     # those are said by `drawings`
     if len(changed) == count > 3 and not diff.added:
         bits.append(f"changed all {count} questions")
@@ -1053,10 +1173,11 @@ def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int, lay
         bits.append(f"added {len(diff.added)}")
     if diff.removed:
         bits.append(f"removed {len(diff.removed)}")
-    if not bits:
+    if not bits and not copies:
         bits.append("updated the sheet text")
     if layout and len(bits) == len(layout):
         bits = ["the page now has " + " and ".join(layout)]
+    bits += [f"it now prints {c}" for c in copies]
     text = "; ".join(bits)
     if intent.switches_template:
         name = (get_template_config(template_id) or {}).get("name") or template_id
@@ -1127,6 +1248,9 @@ def refine_assignment(
     constraints = pack_constraints(grade, subject)
     work_order.pop("prepared", None)
     work_order.pop("accommodation_versions", None)
+    if (intent.copies and only_copies(intent.message) and not picture_notes
+            and not (intent.switches_template or intent.profile_id or intent.question_count)):
+        return change_copies(source, intent, work_order, current_template)     # nothing to write: no model call
     model = choose_model(intent, content)
     client = client or crew._get_client()
     version = int(source.get("version") or 1)
@@ -1163,7 +1287,8 @@ def refine_assignment(
                 # Handed back as it was. Once more with the stronger model; twice, and the teacher is told so
                 # instead of getting a second copy of the same sheet called "Done".
                 # A packet, a ticket or task cards asked for bigger drawings or print: this page cannot give them.
-                fixed_page = intent.template_id not in PAGE_LAYOUT_TEMPLATES and _asks_of_the_page(candidate)
+                fixed_page = (intent.template_id not in PAGE_LAYOUT_TEMPLATES
+                              and _asks_of_the_page(candidate, intent.template_id))
                 if attempt + 1 < MAX_ATTEMPTS and not fixed_page:
                     notes = ["you returned the sheet unchanged. Make the change the request asks for wherever the "
                              "schema has a field for it (rule 10); return it unchanged again only if it has none"]
@@ -1173,7 +1298,7 @@ def refine_assignment(
                 return {
                     "applied": False, "unchanged": True, "assignment_id": source_id, "source_assignment_id": source_id,
                     "version": version, "template": current_template,
-                    "note": FIXED_PAGE if fixed_page else NOTHING_CHANGED, "errors": [],
+                    "note": _fixed_page_note(intent.template_id) if fixed_page else NOTHING_CHANGED, "errors": [],
                     "model": used_model, "intent": _intent_public(intent),
                 }
             if not errors:
@@ -1266,7 +1391,7 @@ def refine_assignment(
     )
     count = len(new_content["questions"])
     summary = _summary(intent, diff, template_id, count,
-                       _layout_bits(content, new_content, template_id, current_template),
+                       _layout_bits(content, new_content, template_id, current_template, _look_of(source, work_order)),
                        _drawing_bits(old_by_num, new_content["questions"], same_answer, count), same_answer)
     if science_drawings.missing_note(drawing_report):
         summary = f"{summary} {science_drawings.missing_note(drawing_report)}"
@@ -1287,6 +1412,74 @@ def refine_assignment(
         "intent": _intent_public(intent),
         "student_html": views["student_html"],
         "answer_key_html": views["answer_key_html"],
+    }
+
+
+def change_copies(source: dict, intent: RefineIntent, work_order: dict, current_template: str) -> dict:
+    """A warm-up or an exit ticket one to a page, or two again (Phase 182): no model call, because nothing on the sheet
+    is written. The stored content gets `layout.copies`, the page is drawn again and stored as a NEW row (version + 1),
+    and the questions, the key, its corrections and the checker's report are copied through as they are."""
+    source_id = str(source.get("assignment_id"))
+    version = int(source.get("version") or 1)
+    content = source["content_json"]
+    base = {"applied": False, "unchanged": True, "assignment_id": source_id, "source_assignment_id": source_id,
+            "version": version, "template": current_template, "errors": [], "model": None,
+            "intent": _intent_public(intent)}
+    if current_template not in TICKET_TEMPLATES:
+        return {**base, "note": "This sheet already prints one to a page. Only a warm-up or an exit ticket prints two "
+                                "to a page."}
+    layout = dict(page_layout(content, current_template))
+    if intent.copies == "one":
+        layout["copies"] = "one"
+    else:
+        layout.pop("copies", None)
+    new_content = deepcopy(content)
+    new_content.pop("layout", None)
+    if layout:
+        new_content["layout"] = layout
+    look = _look_of(source, work_order)
+    if _prints_once(new_content, look) == _prints_once(content, look):
+        if intent.copies == "one":
+            note = "It already prints one to a page."
+        elif look == "cut_paper":
+            note = "Sheets for kindergarten to 2nd grade print one to a page, for their large print."
+        elif ticket_once(new_content):
+            note = ("It prints one to a page because of its bigger print or room to work. Ask for the usual print and "
+                    "room first, then two to a page.")
+        else:
+            note = "It already prints two to a page when two fit. A longer one prints one to a page."
+        return {**base, "note": note}
+
+    rubric = source.get("answer_key") if isinstance(source.get("answer_key"), dict) else {"answer_key": []}
+    corrections = source.get("key_corrections")
+    render_rubric = rubric
+    if corrections:
+        from src.lms_agents.tools.answer_rules import grading_key
+        render_rubric = {**rubric, "answer_key": [
+            {**item, "question_number": item["question"].get("question_number")}
+            for item in grading_key(source, source=True)
+        ]}
+    theme = source.get("design_theme") or work_order.get("design_theme") or "retro_earth"
+    views = render_views(current_template, new_content, render_rubric, theme, work_order=work_order)
+    new_work_order = {**work_order, "work_order_id": f"COPIES-{source_id[:8]}-{uuid4().hex[:6]}",
+                      "output_template_id": current_template, "source_assignment_id": source_id,
+                      "refine_message": intent.message}
+    qa_report = dict(source.get("qa_report") or {}) if isinstance(source.get("qa_report"), dict) else {}
+    new_id = crew._store_assignment(
+        new_work_order, new_content, rubric, qa_report, views, generated=False,
+        version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id"),
+        **({"key_corrections": corrections} if corrections else {}),
+    )
+    count = len(new_content.get("questions") or [])
+    summary = _summary(intent, Diff(), current_template, count,
+                       _layout_bits(content, new_content, current_template, current_template, look))
+    log.info(f"[Refine] {source_id} -> {new_id} v{version + 1} (no model): {summary}")
+    return {
+        "applied": True, "assignment_id": new_id, "source_assignment_id": source_id, "version": version + 1,
+        "template": current_template, "title": new_content.get("title"), "question_count": count,
+        "changed_questions": [], "removed_questions": [], "summary": summary, "model": None, "key_check": {},
+        "intent": _intent_public(intent),
+        "student_html": views["student_html"], "answer_key_html": views["answer_key_html"],
     }
 
 
@@ -1313,7 +1506,8 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
     if (source.get("output_template_id") or "") == "label_diagram":   # Label the Diagram (Phase 49): a live page, never printed
         raise RefineUnavailable("This is an online activity, not a printed sheet, so it has no look to change.")
     content = source.get("content_json")
-    if not isinstance(content, dict) or not content.get("questions"):
+    terms = (source.get("output_template_id") or "") == "key_terms"     # words, not questions (Phase 184)
+    if not isinstance(content, dict) or not (content.get("groups") if terms else content.get("questions")):
         raise RefineUnavailable("This sheet is a fixed copy with no stored content, so its look cannot change.")
     source_id = str(source.get("assignment_id"))
     version = int(source.get("version") or 1)
@@ -1409,4 +1603,5 @@ def _intent_public(intent: RefineIntent) -> dict:
         "question_count": intent.question_count,
         "named_questions": intent.named_questions,
         "scope_all": intent.scope_all,
+        "copies": intent.copies,
     }

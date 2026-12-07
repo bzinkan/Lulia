@@ -70,6 +70,8 @@ def why_not(row: dict) -> str | None:
         return "This is a slide deck. Edit the sheet it came from, then make slides again."
     if template == "teacher_guide":
         return "This is a teacher guide. Say what to change and Lulia changes it."
+    if template == "key_terms":
+        return "These are key terms. Say what to change on Create and Lulia changes only those words."
     if template not in EDITABLE:
         return "This kind of material can't be edited here."
     content = row.get("content_json")

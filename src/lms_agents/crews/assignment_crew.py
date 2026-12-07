@@ -1249,7 +1249,7 @@ Generate a JSON object with this structure:
   },
   "standards_glossary": {"<standard_code>": "one plain sentence a parent can read (at most 20 words)"},
   "passage": {"title": "...", "text": "the reading itself, paragraphs separated by blank lines", "source": "optional author or source"},
-  "layout": {"text_size": "large", "work_space": "medium"}
+  "layout": {"text_size": "large", "work_space": "medium", "copies": "one"}
 }
 
 `scaffolds` is OPTIONAL: include only the entries the Pedagogy Brief's
@@ -1269,6 +1269,8 @@ standard asks students to explain or argue; its `exemplar` appears only on the k
 otherwise. "text_size": "large" (or "extra_large") prints the directions and questions
 bigger. "work_space": "medium" leaves about an inch of blank room over every answer line
 for showing work, "large" about two and a half inches. "normal" takes either off again.
+"copies": "one" is for a warm-up or an exit ticket only: it prints one to a page instead of
+two copies with a cut line between; "two" puts two back.
 
 === STRUCTURED VISUALS — REQUIRED FOR VISUAL CONTENT ===
 

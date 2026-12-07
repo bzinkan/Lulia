@@ -238,8 +238,10 @@ class PrintIn(BaseModel):
 def _sheet_for_print(conn, assignment_id: str, teacher_id: str) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
+        # work_order, design_theme and key_corrections: a page drawn again prints in its own look (Phase 183)
         "SELECT teacher_id, class_id::text AS class_id, status, title, version, file_paths, output_template_id, "
-        "questions, answer_key, content_json FROM assignments WHERE assignment_id = %s::uuid",
+        "questions, answer_key, content_json, work_order, design_theme, key_corrections "
+        "FROM assignments WHERE assignment_id = %s::uuid",
         (assignment_id,),
     )
     row = cur.fetchone()
