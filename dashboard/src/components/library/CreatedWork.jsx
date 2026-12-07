@@ -3,15 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
+import { CATEGORIES, PAGE_SIZE, moreLabel, workSections } from '@/lib/createdWork.mjs';
 
-const CATEGORIES = [
-  ['print', 'Worksheets and print materials'],
-  ['slides', 'Slides'],
-  ['plans', 'Lesson plans'],
-  ['activities', 'Online activities'],
-  ['games', 'Games'],
-];
-const PAGE_SIZE = 12;
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const deletePaths = { assignment: '/assignments', plan: '/library/work/plans', game: '/class-games' };
 
@@ -48,7 +41,7 @@ function WorkList({ classId, className }) {
   const [attempt, setAttempt] = useState(0);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [shown, setShown] = useState({});
   const [busy, setBusy] = useState(null);
   const [message, setMessage] = useState(null);
   useEffect(() => {
@@ -103,17 +96,14 @@ function WorkList({ classId, className }) {
   </div>;
   if (!items) return <p role="status" className="mt-3 text-sm text-[var(--text-mid)]">Loading created work…</p>;
 
-  const words = search.trim().toLowerCase();
-  const matching = items.filter(item => (!category || item.category === category)
-    && `${item.title} ${item.label}`.toLowerCase().includes(words));
-  const visible = matching.slice(0, limit);
+  const { matching, sections } = workSections(items, { category, search, shown });
   return (
     <div className="mt-3 space-y-4">
       {items.length > 0 && <div className="flex flex-wrap gap-2">
         <input type="search" aria-label="Search created work" placeholder="Search created work"
-          value={search} onChange={e => { setSearch(e.target.value); setLimit(PAGE_SIZE); }}
+          value={search} onChange={e => { setSearch(e.target.value); setShown({}); }}
           className="w-full max-w-md rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-sm" />
-        <select aria-label="Material type" value={category} onChange={e => { setCategory(e.target.value); setLimit(PAGE_SIZE); }}
+        <select aria-label="Material type" value={category} onChange={e => { setCategory(e.target.value); setShown({}); }}
           className="max-w-full rounded-lg border border-[var(--border)] bg-[var(--warm-card)] px-3 py-2 text-sm">
           <option value="">All types</option>
           {CATEGORIES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -123,11 +113,9 @@ function WorkList({ classId, className }) {
       {!items.length && <p className="text-sm text-[var(--text-mid)]">
         {classId ? `No created work for ${className || 'this class'} yet.` : 'No created work without a class yet.'}
       </p>}
-      {!!items.length && !matching.length && <p className="text-sm text-[var(--text-mid)]">No work matches your search.</p>}
-      {CATEGORIES.map(([category, heading]) => {
-        const entries = visible.filter(item => item.category === category);
-        if (!entries.length) return null;
-        return <div key={category}>
+      {!!items.length && !matching && <p className="text-sm text-[var(--text-mid)]">No work matches your search.</p>}
+      {sections.map(({ id, heading, entries, hidden }) => {
+        return <div key={id}>
           <h3 className="font-serif text-base text-[var(--text-dark)]">{heading}</h3>
           <ul className="mt-1 divide-y divide-[var(--border)] border-y border-[var(--border)]">
             {entries.map(item => {
@@ -154,9 +142,11 @@ function WorkList({ classId, className }) {
               </li>;
             })}
           </ul>
+          {hidden > 0 && <button type="button" aria-label={`${moreLabel({ hidden })} in ${heading}`}
+            onClick={() => setShown(previous => ({ ...previous, [id]: entries.length + PAGE_SIZE }))}
+            className="mt-2 text-sm font-bold underline">{moreLabel({ hidden })}</button>}
         </div>;
       })}
-      {limit < matching.length && <button type="button" onClick={() => setLimit(n => n + PAGE_SIZE)} className="text-sm font-bold underline">Show more</button>}
     </div>
   );
 }
