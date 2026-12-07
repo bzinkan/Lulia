@@ -13,6 +13,7 @@ from copy import deepcopy
 from typing import Any, Optional
 
 from src.lms_agents.tools import deck_check
+from src.lms_agents.tools.math_notation import unreadable_fields
 
 log = logging.getLogger(__name__)
 
@@ -197,6 +198,14 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
     cleaned, found = normalize_deck(deck, new, teach_range=(1, 24), need_worked=False,
                                     need_objective=bool((content.get("deck") or {}).get("objective")))
     new["deck"] = cleaned
+    # Math the change writes that would show as code goes back, as a sheet's refine does. What the slides had before
+    # is not the change's to fix.
+    before = set(unreadable_fields(content))
+    for path, bad in deck_check.unreadable_parts(new, own_questions=own_questions):
+        added = [b for b in bad if b not in before]
+        if added:
+            found.append(f"{deck_check.part_name(path)} would show {', '.join(added[:3])} as code, not as math: "
+                         "write it with only the commands that typeset, or in words")
     return new, errors + found
 
 

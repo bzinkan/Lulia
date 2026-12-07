@@ -45,12 +45,27 @@ _LOST = {"\x0c": "f", "\x08": "b", "\t": "t", "\r": "r", "\n": "n"}
 _LOST_RE = re.compile("([\x0c\x08\t\r\n])([A-Za-z]*)")
 
 
-def _repair(source: str) -> str:
+def _repair(source: str, lost: str = "".join(_LOST)) -> str:
     """Give a command its backslash back when JSON turned it into a control character
     ("\\x0crac" is \\frac), but only where the letters then spell a command the parser knows."""
-    if not any(char in source for char in _LOST):
+    if not any(char in source for char in lost):
         return source
-    return _LOST_RE.sub(lambda m: "\\" + _LOST[m[1]] + m[2] if _LOST[m[1]] + m[2] in COMMANDS else m[0], source)
+    return _LOST_RE.sub(lambda m: "\\" + _LOST[m[1]] + m[2] if m[1] in lost and _LOST[m[1]] + m[2] in COMMANDS
+                        else m[0], source)
+
+
+def restore_backslashes(text):
+    """The text with the backslashes JSON ate given back, for a reader that squeezes
+    whitespace (a form feed and a tab are whitespace, so "\\frac" would become " rac").
+    Inside \\( \\) every lost command comes back; outside only a form feed or a backspace,
+    which no writer means: a tab or a line break outside math is prose."""
+    if not isinstance(text, str) or not any(char in text for char in _LOST):
+        return text
+    out, kept = [], 0
+    for marker in MATH_SPAN.finditer(text):
+        out += [_repair(text[kept:marker.start()], "\x0c\x08"), "\\(" + _repair(marker[1]) + "\\)"]
+        kept = marker.end()
+    return "".join(out) + _repair(text[kept:], "\x0c\x08")
 
 
 @dataclass(frozen=True)

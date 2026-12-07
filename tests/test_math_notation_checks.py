@@ -9,7 +9,7 @@ import subprocess
 import pytest
 
 from src.lms_agents.tools.math_notation import (
-    COMMANDS, GREEK, MATH_FONTS, html_math, plain_math, unreadable_math,
+    COMMANDS, GREEK, MATH_FONTS, html_math, plain_math, restore_backslashes, unreadable_math,
 )
 
 
@@ -61,6 +61,13 @@ def test_backslashes_json_ate_are_given_back():
     assert unreadable_math(text) == []
     # A line break that spells no command stays a line break.
     assert plain_math("\\(x +\ny\\)") == "x+y"
+
+
+def test_lost_backslashes_come_back_before_whitespace_is_squeezed():
+    # A form feed and a tab are whitespace: squeezed first, "\frac" would be " rac" and "\times" " imes".
+    text = json.loads(r'{"q": "Write \\(\frac{1}{2} \times 4\\) and \\(x \neq 3\\), not \frac{1}{2}.\nThen\tstop."}')["q"]
+    assert restore_backslashes(text) == "Write \\(\\frac{1}{2} \\times 4\\) and \\(x \\neq 3\\), not \\frac{1}{2}.\nThen\tstop."
+    assert restore_backslashes("Plain words") == "Plain words" and restore_backslashes(None) is None
 
 
 def test_a_reply_with_unescaped_latex_still_reads():
@@ -176,3 +183,135 @@ def test_brackets_keep_their_size_and_place():
     assert abs(boxes[2][1] - boxes[3][1]) < 1, boxes          # the two brackets of (x+1) end on one line
     # \left and \right still grow around what they hold.
     assert '<mo lspace="0" rspace="0">(</mo>' in html_math(r"\(\left(\frac{1}{2}\right)\)")
+
+
+# ---------------------------------------------------------------------------
+# Word's own PDF, slides and teacher guides
+# ---------------------------------------------------------------------------
+def test_a_word_file_with_equation_pictures_turns_kerning_on(monkeypatch):
+    # Without kerning, Word's own Save as PDF drew each line's words wider than Word laid them out while the
+    # picture stayed put: "ion," ran 4.4pt under SO₄²⁻ and a gap opened after it. Measured in Word, 2026-12-06.
+    from io import BytesIO
+
+    from docx import Document
+    from docx.oxml.ns import qn
+    from PIL import Image
+
+    from src.lms_agents.tools import math_docx, visual_images
+
+    png = BytesIO()
+    Image.new("RGBA", (40, 20)).save(png, "PNG")
+    monkeypatch.setattr(math_docx, "draw", lambda htmls, **kw: [visual_images.Picture(png.getvalue(), 0.5, 0.25) for _ in htmls])
+
+    def kerning(doc):
+        properties = doc.styles.element.find(qn("w:docDefaults")).find(qn("w:rPrDefault")).find(qn("w:rPr"))
+        return [(child.tag.split("}")[1], child.get(qn("w:val"))) for child in properties if child.tag.endswith(("}kern", "}sz"))]
+
+    doc = Document()
+    doc.add_paragraph().add_run(r"The sulfate ion, \(\ce{SO4^2-}\), has a charge.")
+    math_docx.add_word_equations(doc)
+    math_docx.kern_text(doc)                              # once is enough, and it stays before the size
+    assert kerning(doc) == [("kern", "2"), ("sz", "22")]
+    plain = Document()
+    plain.add_paragraph().add_run(r"The sulfate ion, \(\ce{SO4^2-}\), has a charge.")
+    math_docx.add_word_equations(plain, pictures=False)   # no picture in a line, nothing to line up
+    assert kerning(plain) == [("sz", "22")]
+
+
+def _vector_deck():
+    from tests.test_create_slides import _topic_content
+    content = _topic_content()
+    deck = content["deck"]
+    deck["title"] = r"Vectors \(\mathbf{v}\)"
+    deck["teach"][0]["bullets"] = [r"\(\overrightarrow{AB}\) points from A to B", "Systems work together 1"]
+    deck["worked_example"]["steps"] = ["Muscles pull on bones", r"Then \(\boldsymbol{u}\) moves"]
+    content["questions"][1]["question_text"] = r"Is \(\mathbf{v}\) a vector?"
+    deck["practice_notes"]["3"] = r"Accept \(\overrightarrow{CD}\)."
+    return content
+
+
+def test_slides_that_would_show_math_as_code_are_mended_or_listed():
+    from src.lms_agents.tools import deck_check as dc
+    from tests.test_create_slides import SCIENCE, _Judge, CLEAN
+
+    content = _vector_deck()
+    found = [f for f in dc.problems(content, SCIENCE) if f["kind"] == "unreadable_math"]
+    assert [f["path"] for f in found] == [("title",), ("teach", 1), ("worked_example",), ("question", 2), ("question", 3)]
+    assert all(f["sure"] and "would show as code" in f["what"] for f in found)
+    mended, left = dc.without(content, found)
+    assert mended["deck"]["teach"][0]["bullets"] == ["Systems work together 1"]
+    assert mended["deck"]["worked_example"]["steps"] == ["Muscles pull on bones"]
+    assert [q["question_text"] for q in mended["questions"]] == [content["questions"][0]["question_text"], content["questions"][2]["question_text"]]
+    assert "2" not in mended["deck"]["practice_notes"]                       # question 3, now 2, kept without its note
+    assert [f["path"] for f in left] == [("title",)] and dc.unreadable_parts(mended) == [(("title",), [r"\(\mathbf{v}\)"])]
+    # The checker sends it back once; what the fix leaves is listed for the teacher.
+    asked = []
+    _, report = dc.checked(SCIENCE, content, lambda c, f: asked.append(f) or None, client=_Judge(CLEAN))
+    assert any("would show as code" in f["what"] and f["fix"] for f in asked[0])
+    assert any("would show as code" in line["what"] and line["slide"] == 1 for line in report["check_these"])
+    # A sheet's own questions were checked with the sheet; its teacher's notes were not.
+    sheet = [f["path"] for f in dc.problems(content, SCIENCE, own_questions=False) if f["kind"] == "unreadable_math"]
+    assert ("question", 2) not in sheet and ("question", 3) in sheet
+
+
+def test_a_change_that_writes_math_as_code_goes_back():
+    from src.lms_agents.tools import deck_patch as dp
+    from tests.test_create_slides import _topic_content
+
+    content = _topic_content()
+    slide = {"from": 1, "title": "Arrows", "bullets": [r"\(\overrightarrow{AB}\) is an arrow", "It has a size"], "notes": "n"}
+    _, errors = dp.apply_patch(content, {"teach": [slide]}, own_questions=True)
+    assert [e for e in errors if "would show" in e] == [
+        r"teach slide 1 would show \(\overrightarrow{AB}\) as code, not as math: write it with only the commands that typeset, or in words"]
+    _, errors = dp.apply_patch(content, {"teach": [{**slide, "bullets": [r"\(\vec{AB}\) is an arrow", "It has a size"]}]}, own_questions=True)
+    assert errors == []
+    # What the slides had before is not the change's to fix.
+    old = _vector_deck()
+    _, errors = dp.apply_patch(old, {"teach": [{"from": 2, "title": "Simpler", "bullets": ["Lungs take in air", "The heart pumps"],
+                                                "notes": "Say it."}]}, own_questions=True)
+    assert errors == []
+
+
+def test_a_guide_with_math_the_page_cannot_typeset_is_mended():
+    from src.lms_agents.tools import teacher_guide as tg
+    from tests.test_teacher_guide import _raw
+
+    raw = _raw(hook=r"What is \(\mathbf{v}\)?", stuck=[r"Draw \(\overrightarrow{AB}\).", "Count the parts aloud."],
+               words=[{"word": "Vector", "meaning": r"\(\boldsymbol{v}\) has a size"}])
+    raw["steps"][1]["say"] = r"Draw \(\overrightarrow{AB}\) on the bed."
+    raw["steps"][2]["name"] = r"Name \(\mathbf{u}\)"
+    raw["check"]["if_not"] = r"Show \(\overrightarrow{AB}\) again."
+    guide = tg.clean(raw)
+    found = [f for f in tg.problems(guide) if "would show as code" in f["what"]]
+    assert {f["where"] for f in found} == {"hook", "stuck.1", "words.1", "steps.2.say", "steps.3.name", "check.if_not"}
+    mended = tg.without(guide, found)
+    assert not [f for f in tg.problems(mended) if "would show as code" in f["what"]]
+    assert mended["hook"] == "" and mended["stuck"] == ["Count the parts aloud."] and mended["words"] == []
+    assert mended["steps"][1]["say"] == "" and mended["steps"][1]["write"] and mended["steps"][2]["name"] == "Step 3"
+    assert mended["check"]["if_not"] == "" and len(mended["steps"]) == 3
+
+
+def test_a_guide_keeps_the_math_json_ate_and_its_board_notes_are_plain(alone):
+    from src.lms_agents.tools import teacher_guide as tg
+    from src.lms_agents.tools import teacher_guide_pages as pages
+    from tests.test_teacher_guide import RAW, Model, _content, _raw, _work
+
+    raw = _raw()
+    raw["steps"][0]["say"] = "I plant \\(\x0crac{5}{8}\\) of the bed."      # the writer escaped \( but not \frac
+    guide = tg.clean(raw)
+    assert guide["steps"][0]["say"] == r"I plant \(\frac{5}{8}\) of the bed." and not tg.problems(guide)
+    content = _content(steps=[guide["steps"][0], *RAW["steps"][1:]])
+    assert "<mfrac>" in pages.render_guide(content, _work())
+    notes = pages.board_slides(content)[1]["notes"]
+    assert "Say: I plant 5/8 of the bed." in notes and "\\(" not in notes
+    # Math the page cannot typeset goes back once, and a fix that keeps it is taken out.
+    bad = _raw()
+    bad["steps"][1]["say"] = r"Draw \(\overrightarrow{AB}\) on the bed."
+    model = Model(bad, {"steps": RAW["steps"]})
+    assert tg.write(_work(), client=model)["steps"][1]["say"] == RAW["steps"][1]["say"]
+    assert "would show as code" in model.asked[1]
+    kept = tg.write(_work(), client=Model(bad, {"steps": bad["steps"]}))
+    assert kept["steps"][1]["say"] == "" and kept["steps"][1]["write"] == RAW["steps"][1]["write"]
+
+
+from tests.test_teacher_guide import alone  # noqa: E402,F401 - fixture
