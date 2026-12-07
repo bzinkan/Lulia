@@ -53,7 +53,7 @@ def slide_parts(content: dict, work_order: dict) -> list[tuple]:
     parts = []
     for slide in deck_slides(content, work_order, teacher=False):
         kind = {"worked": "worked_example", "practice": "question"}.get(slide["kind"], slide["kind"])
-        if kind in ("teach", "question", "passage"):
+        if kind in ("teach", "question", "passage", "rubric"):
             seen[kind] = seen.get(kind, 0) + 1
             parts.append((kind, seen[kind]))
         else:
@@ -72,7 +72,15 @@ def words_of(content: dict) -> list[dict]:
 
 def plain(content: dict, work_order: dict, *, own_questions: bool = True) -> list[dict]:
     """The slides as a person reads them, numbered, with what the teacher says and the key."""
+    from src.lms_agents.tools import science_drawings
+
+    content = science_drawings.for_model(content)         # a painted picture's storage key is not for the reader
     deck = content.get("deck") or {}
+    from src.lms_agents.tools.humanities_export import deck_readings, rubric_pages
+    from src.lms_agents.tools.slide_html_builder import band_for
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    pages = deck_readings(content, band_for(work_order.get("grade_level") or meta.get("grade")))   # as deck_slides pages it
+    criteria = rubric_pages(content)
     notes = deck.get("practice_notes") or {}
     questions = _questions(content)
     out: list[dict] = []
@@ -102,10 +110,14 @@ def plain(content: dict, work_order: dict, *, own_questions: bool = True) -> lis
                 row["picture"] = q["visual"]
             if notes.get(str(q.get("question_number"))):
                 row["teacher_note"] = notes[str(q.get("question_number"))]
-            if not own_questions:
+            if q.get("evidence_refs"):
+                row["evidence_refs"] = q["evidence_refs"]
+            if not own_questions and not content.get("sources"):
                 row["checked_before"] = True
         elif part[0] == "passage":
-            row["reading"] = "part of the sheet's passage"
+            row["reading"] = pages[part[1] - 1]
+        elif part[0] == "rubric":
+            row["rubric"] = criteria[part[1] - 1]
         elif part[0] == "closing":
             row["exit_question"] = (deck.get("closing") or {}).get("prompt")
         out.append({k: v for k, v in row.items() if v not in (None, "", [])})
@@ -358,6 +370,11 @@ def judge(work_order: dict, content: dict, *, own_questions: bool = True, client
     parts = slide_parts(content, work_order)
     user = (f"{_head(work_order)}\n\nTHE SLIDES:\n"
             f"{json.dumps(plain(content, work_order, own_questions=own_questions), ensure_ascii=False, default=str)}")
+    if content.get("sources") or content.get("passage"):
+        from src.lms_agents.tools.deck_generator import hidden
+        user = hidden(work_order["teacher_id"], user)
+        user += ("\nVerify quotations, attribution and location against the numbered readings. Check the "
+                 "evidence in the key for each document in a comparison. Report unsupported claims.")
     for _ in range(2):          # an empty or cut-off reply is asked for once more
         raw = _ask(_JUDGE, user, 4096, client=client)
         if isinstance(raw, dict) and isinstance(raw.get("problems"), list):
@@ -378,7 +395,7 @@ def judge(work_order: dict, content: dict, *, own_questions: bool = True, client
         except (TypeError, ValueError):
             number = 0
         path = parts[number - 1] if 1 <= number <= len(parts) else ("deck",)
-        if not own_questions and path[0] == "question" and kind != "false_statement":
+        if not own_questions and not content.get("sources") and path[0] == "question" and kind != "false_statement":
             continue            # the sheet's own questions and key were checked with the sheet
         out.append({"path": path, "kind": kind, "what": what, "right": right,
                     "fix": " ".join(p for p in (right, _text(item.get("fix"), 260)) if p), "sure": False})
@@ -397,6 +414,9 @@ def confirmed(work_order: dict, content: dict, found: list[dict], *, own_questio
             f"{json.dumps(plain(content, work_order, own_questions=own_questions), ensure_ascii=False, default=str)}\n\n"
             f"THE REPORTS:\n{reports}")
     try:
+        if content.get("sources") or content.get("passage"):
+            from src.lms_agents.tools.deck_generator import hidden
+            user = hidden(work_order["teacher_id"], user)
         raw = _ask(_CONFIRM, user, 1500, client=client)
         verdicts = {v.get("n"): v.get("wrong") for v in raw["verdicts"] if isinstance(v, dict)}
     except Exception as exc:  # noqa: BLE001 - nobody read them again, so they stay

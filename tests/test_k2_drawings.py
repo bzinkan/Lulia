@@ -386,7 +386,7 @@ def test_prompts_teach_the_clock_and_the_shapes():
     for name in ("circle", "square", "rectangle", "triangle", "hexagon", "trapezoid", "sphere", "cylinder"):
         assert name in rules and name in vr.supported_shapes()                   # the prompt lists only what draws
     assert "PRINTED on the student copy" in rules and "Never caption a clock with its time" in rules
-    assert "draws no picture" in rules                                           # labeled_diagram is not a picture
+    assert "NEVER let shapes, polygon, bar_model, array or a box stand in for a real thing" in rules     # Phase 173
     assert "Telling time" in rules and "never a description of a clock" in rules
 
     old = {"questions": [{"question_number": 1, "question_text": "What time is it?", "answer": "3:00",

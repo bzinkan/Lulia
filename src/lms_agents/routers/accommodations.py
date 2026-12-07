@@ -170,7 +170,12 @@ async def generate_accommodated(
             continue
 
         # Apply modifications via Claude
-        modified_content = apply_modifications(content, profile, subject, grade, model_content=model_content)
+        try:
+            modified_content = apply_modifications(content, profile, work_order.get("subject") or subject,
+                                                  work_order.get("grade_level") or grade, model_content=model_content)
+        except ValueError as exc:
+            results.append({"profile_id": profile_id, "error": str(exc)})
+            continue
 
         # A formatting-only adaptation keeps the teacher's saved answers and point values.
         same_questions = modified_content.get("questions") == questions
@@ -179,6 +184,15 @@ async def generate_accommodated(
         saved_key = original.get("answer_key") if same_questions else {"accommodation": profile_id}
         corrections = (original.get("key_corrections") or {}) if same_questions else {}
         rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")}, source=True)} if same_questions else {}
+        if modified_content.get("sources"):
+            from src.lms_agents.tools.humanities_work import adapted_key
+            # The adapted key is stored, so it keeps its math as written, as the rubric above does.
+            current_key = {"answer_key": grading_key({**original, "questions": questions}, source=True)}
+            try:
+                saved_key = rubric = adapted_key(modified_content, current_key)
+            except ValueError as exc:
+                results.append({"profile_id": profile_id, "error": str(exc)})
+                continue
         student_html = render_python_view(template_id, modified_content, rubric, design_theme, False, work_order)
         answer_key_html = render_python_view(template_id, modified_content, rubric, design_theme, True, work_order)
 

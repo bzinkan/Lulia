@@ -20,6 +20,14 @@ test('saved choices survive reopening the editor even when suggestions change', 
   assert.deepEqual(suggested, []);
 });
 
+test('a pilot preview starts with its unreviewed candidates ticked, and nothing is saved to clear', () => {
+  const { checked, current } = courseChoices({
+    standards: [], available_standards: [algebra, geometry], recommendation_candidates: ['g', 'absent'],
+  });
+  assert.deepEqual([...checked], ['g']);
+  assert.deepEqual([...current], []);
+});
+
 test('teachers can find a course standard by code, wording, strand or framework', () => {
   for (const term of ['ced', '  EQUATIONS ', 'algebra', 'Ohio']) assert.ok(standardMatches(algebra, term));
   assert.equal(standardMatches(geometry, 'equations'), false);

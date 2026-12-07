@@ -19,7 +19,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
-from src.lms_agents.tools import chat_pictures, sheet_counts, week_materials
+from src.lms_agents.tools import chat_pictures, sheet_counts, week_materials, week_story
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.week_focus import clean_note, hold_days_to_focus, missing_standards, scrub_students
 
@@ -171,7 +171,7 @@ def apply_changes(days: list[dict], changes: Any, focus: dict, allowed_days: set
             new_day["standards"] = raw["standards"]
         new_day["procedures"] = procedures
         new_day["work_orders"] = _checked_work_orders(raw.get("work_orders"), original.get("work_orders") or [], count_asked)
-        held = hold_days_to_focus([new_day], focus)[0]
+        held = week_story.revised(hold_days_to_focus([new_day], focus)[0], raw, original)
         if _comparable(held) == _comparable(original):
             continue
         for order in held.get("work_orders") or []:
@@ -267,6 +267,10 @@ def _prompts(data: dict, days_for_model: list[dict], hidden_message: str, allowe
         "under \"materials\" as an add when the day does not have it yet); code hands the picture to the sheet's "
         "writer. Leave \"picture_for\" empty when the picture is only about a lesson.")
     picture_block = f"\n{shown}\n" if shown else ""
+    # A science week's story (Phase 176): a changed lesson gets a question of its own.
+    story_field = ('\n      "step": "the day\'s step, as in the plan",'
+                   '\n      "question": "the question this day\'s lesson answers, in a student\'s words, ending with ?",'
+                   if any(isinstance(d, dict) and "question" in d for d in days_for_model) else "")
     picture_field = '\n  "picture_for": [{"day": "wed", "kind": "worksheet"}],' if shown else ""
     user = f"""THIS WEEK COVERS:
 Unit: {focus.get('unit_name') or 'as the teacher described'}
@@ -303,7 +307,7 @@ Return a JSON object:
     {{
       "day": "wed",
       "title": "specific lesson title",
-      "topic": "plain words, at most 10, naming what this day's material is about",
+      "topic": "plain words, at most 10, naming what this day's material is about",{story_field}
       "standards": ["code"],
       "procedures": [{{"phase": "Bell Ringer", "duration_minutes": 5, "description": "what happens", "standards_addressed": ["code"]}}]
     }}
@@ -322,6 +326,9 @@ def _model_view(days: list[dict], instruction: dict | None = None) -> list[dict]
             "date": d.get("date"),
             "title": d.get("title"),
             "topic": d.get("topic"),
+            # The day's step and question in the week's story (Phase 176).
+            **({"step": d["story"].get("step"), "question": d["story"].get("question")}
+               if isinstance(d.get("story"), dict) else {}),
             **({"assigned_lesson": instruction[_day_key(d.get("day"))]}
                if instruction and _day_key(d.get("day")) in instruction else {}),
             "standards": d.get("standards"),
@@ -437,6 +444,9 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
                                         by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
         new_days = [fresh if str(day.get("day") or "").strip().lower()[:3] in changed else day
                     for day, fresh in zip(new_days, settled)]
+    if data.get("humanities_days"):
+        from src.lms_agents.tools import plan_humanities
+        new_days = plan_humanities.apply_days(new_days, data["humanities_days"])
     shown_for: list[tuple[str, str]] = []
     if picture_notes:
         # The sheets the picture is for, held to the days and kinds the message names, once the sheets are settled.

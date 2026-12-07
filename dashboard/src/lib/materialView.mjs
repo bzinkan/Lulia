@@ -29,7 +29,17 @@ export const SHEET_STAGES = [
   { id: 'checking', label: 'Checking the answer key' },
   { id: 'rendering', label: 'Laying out the sheet' },
 ];
+/** Science pictures painted by Sunburst (Phase 173): a step only while a material that asked for them is at it. */
+const DRAWING = { id: 'drawing', label: 'Drawing the pictures' };
+
 export function stagesFor(artifact) {
+  const stages = baseStages(artifact);
+  if (artifact?.stage !== 'drawing' || stages.some((s) => s.id === 'drawing')) return stages;
+  const at = stages.findIndex((s) => s.id === 'rendering');
+  return [...stages.slice(0, at), DRAWING, ...stages.slice(at)];
+}
+
+function baseStages(artifact) {
   if (artifact?.output_template_id === 'teacher_guide') {
     return [
       { id: 'writing', label: 'Writing the guide' },

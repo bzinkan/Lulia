@@ -45,7 +45,7 @@ OPEN_URLS = {
     "form": "https://docs.google.com/forms/d/{id}/edit",
 }
 SHORT_ANSWER = 60            # a key answer this short can be matched by Forms
-TEXT_LIMIT = 4000            # Forms keeps item text short; a long passage stays on the sheet
+TEXT_LIMIT = 4000            # Longer sources span multiple text items.
 NO_ANSWER = ("(open response)", "(no answer yet)")      # what a sheet writes where its key has no answer
 LONG_ANSWER_WORDS = re.compile(r"\b(explain|describe|why|how do you know|justify|compare|show your work|tell how)\b", re.I)
 
@@ -234,7 +234,8 @@ def form_plan(row: dict) -> dict:
     from src.lms_agents.tools.assignment_docx import check_exportable
     from src.lms_agents.tools.slide_artwork import question_art
     from src.lms_agents.tools.sheet_text import notation, question_lines, secondary
-    from src.lms_agents.tools.template_renderer import passage_paragraphs
+    from src.lms_agents.tools.humanities_export import reading_pages, rubric_criteria, rubric_lines, rubric_title
+    from src.lms_agents.tools.humanities_sources import read_sources
 
     content = check_exportable(row)
     key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
@@ -243,17 +244,32 @@ def form_plan(row: dict) -> dict:
         "title": "Your name",
         "questionItem": {"question": {"required": True, "textQuestion": {"paragraph": False}}},
     }]
-    passage = content.get("passage")
-    if passage:
-        p_title, source, paragraphs = passage_paragraphs(passage)
-        if paragraphs:
-            text = "\n\n".join(f"{i}. {p}" for i, p in enumerate(paragraphs, 1))
-            if source:
-                text += f"\n\n{source}"
-            text = plain_math(text)
-            if len(text) > TEXT_LIMIT:
-                text = text[:TEXT_LIMIT].rsplit(" ", 1)[0] + " ... (The rest is on the printed sheet.)"
-            items.append({"title": plain_math(p_title or "Read")[:300], "textItem": {}, "description": text})
+    instructions = plain_math(str(content.get("instructions") or "")).strip()
+    for start in range(TEXT_LIMIT, len(instructions), TEXT_LIMIT):
+        items.append({"title": "Directions (continued)", "textItem": {},
+                      "description": instructions[start:start + TEXT_LIMIT]})
+    from src.lms_agents.tools.humanities_export import cited_content
+    content = cited_content(content)
+    # Reserve space for unit numbers; one text item per page keeps every cited unit in the Form.
+    for page in reading_pages(read_sources(content), max_chars=TEXT_LIMIT - 300, max_units=14):
+        separator = "\n" if page["unit"] == "line" else "\n\n"
+        verses = [("\n" if i in page["breaks_before"] else "") + f"{i}. {plain_math(p)}" for i, p in page["paragraphs"]]
+        description = separator.join(verses)
+        heading = plain_math(page["heading"])
+        if page["pages"] > 1:
+            heading += f" ({page['page']} of {page['pages']})"
+        credit = plain_math(page["credit"])
+        if credit and page["page"] == 1:
+            if len(description) + len(credit) + 2 <= TEXT_LIMIT:
+                description = credit + "\n\n" + description
+            else:
+                for start in range(0, len(credit), TEXT_LIMIT):
+                    items.append({"title": heading[:300], "textItem": {},
+                                  "description": credit[start:start + TEXT_LIMIT]})
+        items.append({"title": heading[:300], "textItem": {}, "description": description})
+    for criterion in rubric_criteria(content):
+        items.append({"title": plain_math(rubric_title(content) + " — " + criterion["label"])[:300], "textItem": {},
+                      "description": plain_math("\n".join(rubric_lines(criterion)))})
 
     pictures: list[tuple[int, dict]] = []
     graded = manual = 0
@@ -273,7 +289,7 @@ def form_plan(row: dict) -> dict:
         options = _choices(q)
         math_options = any(has_math(option) for option in options or [])
         stem = question_lines(stem, options, form=True)
-        if secondary(work_order.get("grade_level")):
+        if secondary(work_order.get("grade_level")) and not content.get("sources"):
             stem = notation(stem, work_order.get("grade_level"))
         stem = plain_math(stem)
         if options:
@@ -282,11 +298,20 @@ def form_plan(row: dict) -> dict:
         if duplicate_labels:
             # Forms requires unique values. Preserve position and send the ambiguous key to teacher review.
             options = [f"{chr(65 + i)}. {label}" for i, label in enumerate(options)]
-        item: dict = {"title": f"{number}. {stem}"[:2000] if number not in (None, "") else stem[:2000]}
+        title_text = f"{number}. {stem}" if number not in (None, "") else stem
+        if len(title_text) > 2000:
+            heading = f"Question {number}" if number is not None else "Question"
+            for start in range(0, len(stem), TEXT_LIMIT):
+                items.append({"title": heading, "description": stem[start:start + TEXT_LIMIT], "textItem": {}})
+            title_text = f"{heading} — response"
+        item: dict = {"title": title_text}
         right = None
         if options and not duplicate_labels:
             right = _named_choice(options, answer, _math_choice) if math_options else _choice_answer(options, answer)
-        if options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key
+        if entry.get("analytic_rubric"):
+            question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
+            manual += 1
+        elif options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key
             rights = _choice_answers(options, answer, _math_choice if math_options else _norm) if not duplicate_labels else None
             question = {"required": True, "choiceQuestion": {"type": "CHECKBOX", "options": [{"value": o} for o in options]}}
             if rights:
@@ -327,10 +352,19 @@ def form_plan(row: dict) -> dict:
         if visual.get("type") and not boxed_choices:
             pictures.append((len(items), visual))
         elif art := question_art(content, number):
+            from src.lms_agents.tools.slide_artwork import artwork_caption
+            caption = artwork_caption(work_order, content["instructional_image"]["description"])
+            pictures.append((len(items), {"artwork": art, **({"caption": caption} if caption else {})}))
+        elif art := _figure_art(content, q):         # the week's figures it names (Phase 175)
             pictures.append((len(items), {"artwork": art}))
         items.append(item)
-    return {"title": title, "description": plain_math(str(content.get("instructions") or "")).strip()[:TEXT_LIMIT],
+    return {"title": title, "description": instructions[:TEXT_LIMIT],
             "items": items, "pictures": pictures, "graded": graded, "manual": manual}
+
+
+def _figure_art(content: dict, q: dict) -> str:
+    from src.lms_agents.tools import week_figures
+    return week_figures.question_art(content, q.get("question_text") or q.get("text"))
 
 
 def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[str | None]:
@@ -381,6 +415,15 @@ def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[st
     return urls
 
 
+def source_export_fingerprint(row: dict) -> str | None:
+    from src.lms_agents.tools.humanities_export import revised_export
+    material = row.get("content_json") or {}
+    long_item = len(str(material.get("instructions") or "")) > TEXT_LIMIT or any(
+        isinstance(q, dict) and len(f"{q.get('question_number')}. {q.get('question_text') or q.get('text') or ''}") > 2000
+        for q in material.get("questions") or [])
+    return "source-and-art-v3" if revised_export(row) or long_item else None
+
+
 async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
     """Create the Form in the teacher's Drive. Returns {url, responder_url, graded, manual, pictures_missing}."""
     plan = await asyncio.to_thread(form_plan, row)
@@ -413,12 +456,17 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
         added = [(position, url) for (position, _), url in zip(plan["pictures"], urls) if url]
         missing = len(plan["pictures"]) - len(added)
         pictures = []
+        captions = {index: visual["caption"] for index, visual in plan["pictures"] if visual.get("caption")}
         for position, url in added:
             item = plan["items"][position]
             question_item = {**item["questionItem"], "image": {
-                "sourceUri": url, "altText": "Reference image for this question"}}
-            pictures.append({"updateItem": {"item": {**item, "questionItem": question_item},
-                                            "location": {"index": position}, "updateMask": "questionItem.image"}})
+                "sourceUri": url, "altText": captions.get(position, "Reference image for this question")}}
+            updated = {**item, "questionItem": question_item}
+            mask = "questionItem.image"
+            if position in captions:
+                updated["description"] = captions[position]
+                mask += ",description"
+            pictures.append({"updateItem": {"item": updated, "location": {"index": position}, "updateMask": mask}})
         if pictures:
             try:
                 await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": pictures})
@@ -438,6 +486,6 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
         responder = None
     url = OPEN_URLS["form"].format(id=form_id)
     await asyncio.to_thread(_record, teacher_id, "form", form_id, url, subject=subject, assignment_id=assignment_id,
-                            version=row.get("version"), responder_url=responder)
+                            version=row.get("version"), responder_url=responder, fingerprint=source_export_fingerprint(row))
     return {"url": url, "responder_url": responder, "graded": plan["graded"], "manual": plan["manual"],
             "pictures_missing": missing, "drawings_pending": drawings_pending, "existing": False}

@@ -61,7 +61,7 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
   }
 
   const matches = data?.available_standards.filter(row => standardMatches(row, query)) || [];
-  const { suggested = [], checked } = data ? courseChoices(data) : {};
+  const { suggested = [], current } = data ? courseChoices(data) : {};
   const national = data?.available_tier === 'national';
   const replacingNational = data?.is_fallback && data.available_tier === 'state';
 
@@ -79,7 +79,15 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
               : data.available_tier === 'state'
                 ? `Choose the ${stateName(data.state_code)} high school standards to use for every period of ${courseName}.`
                 : `Lulia has no state or national high school ${data.subject} standards available for this course. You can still use your own units or create work from a topic.`}
-              {data.source === 'recommended' && ' The initial selections follow the state’s course list.'}
+              {data.source === 'recommended' && (data.recommendation_source
+                ? <> Initial selections follow Ohio’s <a className="underline" href={data.recommendation_source} target="_blank" rel="noreferrer">
+                  {data.recommendation_basis === 'grade_band' ? 'grade-band standards' : 'course standards'}</a>.</>
+                : ' The initial selections follow the state’s course list.')}
+              {data.recommendation_review_status === 'pending_human_review' &&
+                <> This pilot preview awaits curriculum review. Check the proposed selections against{' '}
+                  <a className="underline" href={data.recommendation_source} target="_blank" rel="noreferrer">Ohio’s standards</a>.
+                  Save the selections you want to use for this course.</>}
+              {data.source === 'teacher' && ' You saved the selections for this course.'}
             </p>
             {replacingNational && <p className="text-sm">This course currently uses {data.framework_name}. Saving state standards replaces its national selections.</p>}
             {data.available_standards.length > 0 && <>
@@ -103,7 +111,7 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
               </fieldset>
               <div className="flex flex-wrap items-center gap-3">
                 <button type="button" className="rounded-lg px-4 py-2 font-bold disabled:opacity-50" style={{ background: 'var(--text-dark)', color: 'white' }}
-                  disabled={busy || (!selected.size && !checked.size)} onClick={save}>{busy ? 'Saving…' : national ? 'Save national standards' : 'Save course standards'}</button>
+                  disabled={busy || (!selected.size && !current.size)} onClick={save}>{busy ? 'Saving…' : national ? 'Save national standards' : 'Save course standards'}</button>
                 <span className="text-sm" aria-live="polite">{selected.size} selected</span>
               </div>
             </>}

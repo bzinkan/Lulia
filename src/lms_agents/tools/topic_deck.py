@@ -220,7 +220,9 @@ def build_content(raw: Any, work_order: dict, counts: dict) -> tuple[dict, list[
         deck["objective_notes"] = deck_patch.words_note(words)
     deck["title"] = deck.get("title") or str(work_order.get("topic") or "Lesson")[:60]
     deck["meta"] = {"grade": str(work_order.get("grade_level") or ""), "subject": str(work_order.get("subject") or ""),
-                    "codes": codes, "model": DECK_MODEL, "from": "topic"}
+                    "codes": codes, "model": DECK_MODEL, "from": "topic",
+                    "art_subject": work_order.get("art_subject") or work_order.get("subject"),
+                    "topic": work_order.get("topic")}
     if not counts["goal"]:
         deck["meta"].update(plain=True, subject="")
     content["deck"] = deck
@@ -286,7 +288,8 @@ def check(work_order: dict, content: dict, *, client=None) -> tuple[dict, dict]:
                               own_questions=True, client=client)
 
 
-def store(work_order: dict, content: dict, report: dict, cover: str, assignment_id: str) -> str:
+def store(work_order: dict, content: dict, report: dict, cover: str, assignment_id: str,
+          drawings: Optional[dict] = None) -> str:
     from src.lms_agents.crews import assignment_crew as crew
     from src.lms_agents.tools import slide_artwork
     from src.lms_agents.tools.assignment_refiner import pack_constraints
@@ -303,7 +306,10 @@ def store(work_order: dict, content: dict, report: dict, cover: str, assignment_
     rubric = rubric_for(content["questions"])
     constraints = pack_constraints(str(work_order.get("grade_level") or ""), str(work_order.get("subject") or ""))
     kept = {**work_order, "question_count": len(content["questions"]), "design_theme": theme}
-    return crew._store_assignment(kept, content, rubric, report_of(report, slides), views_for(content, rubric, theme),
+    qa_report = report_of(report, slides)
+    if drawings:            # what Sunburst painted for its science pictures, and what it could not (Phase 173)
+        qa_report["drawings"] = drawings
+    return crew._store_assignment(kept, content, rubric, qa_report, views_for(content, rubric, theme),
                                   assignment_id=assignment_id, generated=True, pack_id=constraints.get("pack_id"))
 
 

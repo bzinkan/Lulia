@@ -1,0 +1,300 @@
+{
+  "sources": {
+    "rossetti-wind": {
+      "id": "rossetti-wind",
+      "title": "Who Has Seen the Wind?",
+      "attribution": "Christina Rossetti, 1872",
+      "unit": "line",
+      "text": "Who has seen the wind?\nNeither I nor you:\nBut when the leaves hang trembling,\nThe wind is passing through.",
+      "provenance": {
+        "author": "Christina Rossetti",
+        "date": "1872",
+        "edition": "The Poetry Foundation, stanza 1",
+        "url": "https://www.poetryfoundation.org/poems/43197/who-has-seen-the-wind",
+        "context": "A speaker uses an everyday observation to answer a question about an invisible force.",
+        "rights_basis": "Underlying work published in 1872; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "burnett-garden": {
+      "id": "burnett-garden",
+      "title": "The Secret Garden",
+      "attribution": "Frances Hodgson Burnett, 1911",
+      "unit": "paragraph",
+      "text": "It's th' wind. Sometimes it sounds like as if some one was lost on th' moor an' wailin'.",
+      "provenance": {
+        "author": "Frances Hodgson Burnett",
+        "date": "1911",
+        "edition": "Project Gutenberg, illustrated edition, chapter V, Martha speaking",
+        "url": "https://www.gutenberg.org/files/17396/17396-h/17396-h.htm",
+        "context": "Mary hears crying in the manor. Martha offers an explanation that Mary doubts.",
+        "rights_basis": "Underlying work published in 1911; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "amend-14": {
+      "id": "amend-14",
+      "title": "Fourteenth Amendment",
+      "attribution": "Congress and ratifying states, 1868",
+      "unit": "paragraph",
+      "text": "nor deny to any person within its jurisdiction the equal protection of the laws.",
+      "provenance": {
+        "author": "Congress and ratifying states",
+        "date": "1868",
+        "edition": "National Archives, section 1, closing clause",
+        "url": "https://www.archives.gov/milestone-documents/14th-amendment",
+        "context": "Ratified during Reconstruction, the amendment sets limits on state power.",
+        "rights_basis": "Underlying work published in 1868; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "amend-15": {
+      "id": "amend-15",
+      "title": "Fifteenth Amendment",
+      "attribution": "Congress and ratifying states, 1870",
+      "unit": "paragraph",
+      "text": "shall not be denied or abridged by the United States or by any State on account of race, color, or previous condition of servitude.",
+      "provenance": {
+        "author": "Congress and ratifying states",
+        "date": "1870",
+        "edition": "National Archives, section 1, excerpt on the right to vote",
+        "url": "https://www.archives.gov/founding-docs/amendments-11-27",
+        "context": "Ratification followed the Civil War. This clause identifies restrictions on voting that governments could no longer impose.",
+        "rights_basis": "Underlying work published in 1870; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "shakespeare-sonnet55": {
+      "id": "shakespeare-sonnet55",
+      "title": "Sonnet 55",
+      "attribution": "William Shakespeare, 1609",
+      "unit": "line",
+      "text": "Not marble nor the gilded monuments\nOf princes shall outlive this powerful rhyme;",
+      "provenance": {
+        "author": "William Shakespeare",
+        "date": "1609",
+        "edition": "Academy of American Poets, lines 1–2",
+        "url": "https://poets.org/poem/not-marble-nor-gilded-monuments-sonnet-55",
+        "context": "The speaker addresses the person whose memory the poem promises to preserve.",
+        "rights_basis": "Underlying work published in 1609; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "shelley-ozymandias": {
+      "id": "shelley-ozymandias",
+      "title": "Ozymandias",
+      "attribution": "Percy Bysshe Shelley, 1818",
+      "unit": "line",
+      "text": "Nothing beside remains. Round the decay\nOf that colossal wreck, boundless and bare\nThe lone and level sands stretch far away.",
+      "provenance": {
+        "author": "Percy Bysshe Shelley",
+        "date": "1818",
+        "edition": "Academy of American Poets, closing three lines (excerpt ends before the traveller's closing quotation mark)",
+        "url": "https://poets.org/poem/ozymandias/print",
+        "context": "A traveller has just described a ruined statue whose inscription boasts about the ruler's works.",
+        "rights_basis": "Underlying work published in 1818; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "independence": {
+      "id": "independence",
+      "title": "Declaration of Independence",
+      "attribution": "Second Continental Congress, 1776",
+      "unit": "paragraph",
+      "text": "deriving their just powers from the consent of the governed,",
+      "provenance": {
+        "author": "Second Continental Congress",
+        "date": "1776",
+        "edition": "National Archives, Stone engraving transcription, second paragraph",
+        "url": "https://www.archives.gov/founding-docs/declaration-transcript",
+        "context": "Congress justified separation from Britain by explaining how governments obtain legitimate authority.",
+        "rights_basis": "Underlying work published in 1776; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "sentiments": {
+      "id": "sentiments",
+      "title": "Declaration of Sentiments",
+      "attribution": "Seneca Falls Convention, 1848",
+      "unit": "paragraph",
+      "text": "He has never permitted her to exercise her inalienable right to the elective franchise.",
+      "provenance": {
+        "author": "Seneca Falls Convention",
+        "date": "1848",
+        "edition": "National Park Service, first grievance",
+        "url": "https://www.nps.gov/wori/learn/historyculture/declaration-of-sentiments.htm",
+        "context": "At Seneca Falls, delegates adapted the language and structure of the Declaration of Independence to challenge women's legal position.",
+        "rights_basis": "Underlying work published in 1848; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "minor-waite": {
+      "id": "minor-waite",
+      "title": "Minor v. Happersett",
+      "attribution": "Chief Justice Morrison Waite for the US Supreme Court, 1875",
+      "unit": "paragraph",
+      "text": "If the law is wrong, it ought to be changed; but the power for that is not with us.",
+      "provenance": {
+        "author": "Chief Justice Morrison Waite for the US Supreme Court",
+        "date": "1875",
+        "edition": "United States Reports, 88 U.S. 162, 178",
+        "url": "https://supreme.justia.com/cases/federal/us/88/162/",
+        "context": "Virginia Minor challenged Missouri's refusal to register her to vote. The court distinguished citizenship from a constitutionally guaranteed vote.",
+        "rights_basis": "Underlying work published in 1875; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "nawsa-testimony": {
+      "id": "nawsa-testimony",
+      "title": "Arguments before the House Judiciary Committee",
+      "attribution": "National Woman Suffrage Association delegates, 1884",
+      "unit": "paragraph",
+      "text": "we demanded the enactment of a declaratory law that women had the right to vote under the first section of the fourteenth amendment,",
+      "provenance": {
+        "author": "National Woman Suffrage Association delegates",
+        "date": "1884",
+        "edition": "Library of Congress, Congressional action in the first session of the 48th Congress, p. 42 of scan",
+        "url": "https://tile.loc.gov/storage-services/service/rbc/rbnawsa/n8338/n8338.pdf#page=42",
+        "context": "An advocate recounted an earlier mass petition to lawmakers as evidence of the association's long campaign.",
+        "rights_basis": "Underlying work published in 1884; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "terrell-progress": {
+      "id": "terrell-progress",
+      "title": "The Progress of Colored Women",
+      "attribution": "Mary Church Terrell, 1898",
+      "unit": "paragraph",
+      "text": "rejoicing as I do, not only in the prospective enfranchisement of my sex but in the emancipation of my race.",
+      "provenance": {
+        "author": "Mary Church Terrell",
+        "date": "1898",
+        "edition": "University of Nebraska–Lincoln, transcript of the 1898 Washington address",
+        "url": "https://teachinglegalhistory.unl.edu/s/oer/item/2336",
+        "context": "Terrell, president of the National Association of Colored Women, addressed a national suffrage convention.",
+        "rights_basis": "Underlying work published in 1898; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "bassett-letter": {
+      "id": "bassett-letter",
+      "title": "Letter opposing the suffrage amendment",
+      "attribution": "Margaret P. Bassett, 1918",
+      "unit": "paragraph",
+      "text": "I therefore respectfully urge you to vote against the Susan B. Anthony Amendment!",
+      "provenance": {
+        "author": "Margaret P. Bassett",
+        "date": "1918",
+        "edition": "National Archives, NAID 74884398, closing paragraph",
+        "url": "https://www.archives.gov/files/legislative/resources/education/discussing-equality/station-documents.pdf#page=10",
+        "context": "The president of the New Jersey Association Opposed to Woman Suffrage lobbied Congress during World War I.",
+        "rights_basis": "Underlying work published in 1918; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "wilson-senate": {
+      "id": "wilson-senate",
+      "title": "Address to the Senate on the Nineteenth Amendment",
+      "attribution": "Woodrow Wilson, 1918",
+      "unit": "paragraph",
+      "text": "We have made partners of the women in this war;",
+      "provenance": {
+        "author": "Woodrow Wilson",
+        "date": "1918",
+        "edition": "American Presidency Project, address of September 30, 1918",
+        "url": "https://www.presidency.ucsb.edu/documents/address-the-senate-the-nineteenth-amendment",
+        "context": "Wilson asked senators to support a federal amendment, invoking women's wartime service.",
+        "rights_basis": "Underlying work published in 1918; US public-domain text only.",
+        "reviewed_at": null
+      }
+    },
+    "amend-19": {
+      "id": "amend-19",
+      "title": "Nineteenth Amendment",
+      "attribution": "Congress and ratifying states, 1920",
+      "unit": "paragraph",
+      "text": "shall not be denied or abridged by the United States or by any State on account of sex.",
+      "provenance": {
+        "author": "Congress and ratifying states",
+        "date": "1920",
+        "edition": "National Archives, constitutional amendment, first substantive paragraph",
+        "url": "https://www.archives.gov/milestone-documents/19th-amendment",
+        "context": "The amendment prohibited sex-based voting restrictions. Other barriers continued to limit access to the ballot.",
+        "rights_basis": "Underlying work published in 1920; US public-domain text only.",
+        "reviewed_at": null
+      }
+    }
+  },
+  "sets": [
+    {
+      "id": "wind-on-page",
+      "title": "Reading wind in a poem and a novel",
+      "grade_band": "6–8",
+      "subject": "ELA",
+      "activity": "paired_texts",
+      "prompt": "How do Rossetti and Burnett use the senses to give an invisible force a presence?",
+      "sources": [
+        "rossetti-wind",
+        "burnett-garden"
+      ],
+      "review": null
+    },
+    {
+      "id": "reconstruction-rights",
+      "title": "Equal protection and the vote",
+      "grade_band": "6–8",
+      "subject": "History",
+      "activity": "historical_corroboration",
+      "prompt": "How do two Reconstruction amendments limit the power of government in different ways?",
+      "sources": [
+        "amend-14",
+        "amend-15"
+      ],
+      "review": null
+    },
+    {
+      "id": "verse-and-stone",
+      "title": "What outlasts a monument?",
+      "grade_band": "9–12",
+      "subject": "ELA",
+      "activity": "paired_texts",
+      "prompt": "Compare how the speakers use stone monuments to make claims about what survives.",
+      "sources": [
+        "shakespeare-sonnet55",
+        "shelley-ozymandias"
+      ],
+      "review": null
+    },
+    {
+      "id": "consent-and-suffrage",
+      "title": "Consent and representation",
+      "grade_band": "9–12",
+      "subject": "History",
+      "activity": "historical_corroboration",
+      "prompt": "How did the Seneca Falls delegates use an earlier political principle to challenge exclusion from voting?",
+      "sources": [
+        "independence",
+        "sentiments"
+      ],
+      "review": null
+    },
+    {
+      "id": "suffrage-debate",
+      "title": "The campaign for a federal suffrage amendment",
+      "grade_band": "9–12",
+      "subject": "History",
+      "activity": "ap_us_history_dbq",
+      "prompt": "Evaluate the extent to which arguments for federal action on women's voting rights changed between 1848 and 1920.",
+      "sources": [
+        "sentiments",
+        "minor-waite",
+        "nawsa-testimony",
+        "terrell-progress",
+        "bassett-letter",
+        "wilson-senate",
+        "amend-19"
+      ],
+      "review": null
+    }
+  ]
+}

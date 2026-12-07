@@ -220,6 +220,7 @@ export default function ArtifactPane({
   const [reporting, setReporting] = useState(false);
   const [reportText, setReportText] = useState('');
   const [reportQ, setReportQ] = useState('');
+  const [reportCategory, setReportCategory] = useState('');
   const [printing, setPrinting] = useState(null); // { download } while the Print dialog is open
   const [slidesView, setSlidesView] = useState(null); // student slides as a page: { id, html } or { id, error }
   const [moreChips, setMoreChips] = useState(false);  // the lesser change chips, shown under More changes
@@ -275,9 +276,9 @@ export default function ArtifactPane({
     if (!artifact || !reportText.trim() || !onReport) return;
     setBusy('report'); setNotice(null);
     try {
-      const r = await onReport(artifact.assignment_id, reportText.trim(), reportQ ? Number(reportQ) : null);
+      const r = await onReport(artifact.assignment_id, reportText.trim(), reportQ ? Number(reportQ) : null, reportCategory || null);
       setNotice(r?.message || 'Thanks, filed.');
-      setReporting(false); setReportText(''); setReportQ('');
+      setReporting(false); setReportText(''); setReportQ(''); setReportCategory('');
     } catch (e) {
       setNotice(plainError(e, "Lulia couldn't file that report. Try again in a moment."));
     } finally {
@@ -620,6 +621,12 @@ export default function ArtifactPane({
             className="flex flex-col gap-2 p-2.5 rounded-lg"
             style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}
           >
+            {(assignment?.content_json?.sources?.length > 0 || assignment?.content_json?.passage) &&
+              <label>What needs correcting? <select value={reportCategory} onChange={e => setReportCategory(e.target.value)}>
+                <option value="">Other problem</option><option value="source_reference">Source or citation</option>
+                <option value="export_omission">Reading missing from an export</option><option value="key_correction">Answer key</option>
+                <option value="layout_correction">Page or slide layout</option>
+              </select></label>}
             <textarea
               value={reportText}
               onChange={(e) => setReportText(e.target.value)}

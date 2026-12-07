@@ -84,7 +84,7 @@ def has_print_lines(value):
 
 def display_content(content, grade):
     """Normalize only printable wording; visual specifications, keys/codes and image data keep their types."""
-    if not secondary(grade):
+    if not secondary(grade) or content.get("sources"):
         return content
 
     def words(value):

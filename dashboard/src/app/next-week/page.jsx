@@ -1,4 +1,6 @@
 'use client';
+import PlannedHumanities from '@/components/next-week/PlannedHumanities';
+import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -38,6 +40,7 @@ import { dayList, weekSlots } from '@/lib/weekRecap.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import { fromNextWeek } from '@/lib/materialView.mjs';
 import { LEVELS, dayTarget } from '@/lib/makeChoices.mjs';
+import { dayStory, storyHeading } from '@/lib/weekStory.mjs';
 import { firstPlanningDay, iso, mondayOf, planningWeek, schoolDay, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import { guideForDay } from '@/lib/boardPictures.mjs';
@@ -123,7 +126,7 @@ function orderLabel(order) {
 const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday' };
 
 function templateLabel(id) {
-  return TEMPLATE_LABELS[id] || String(id || 'Material').replace(/_/g, ' ');
+  return TEMPLATE_LABELS[id] || humanitiesActivities[id]?.[0] || String(id || 'Material').replace(/_/g, ' ');
 }
 
 // What is left to teach in a unit. A finished unit offers all of it again.
@@ -195,11 +198,13 @@ function NextWeek() {
   }, [weekStart, params]);
 
   return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} studio={teacher?.workspace_environment === 'high_school'} activeClassId={activeClassId} activeClass={activeClass}
+    sourcePilot={Boolean(teacher?.humanities_sources_enabled)}
     weekStart={weekStart} setWeekStart={setWeekStart} firstDay={firstDay} setFirstDay={setFirstDay} cameBackTo={cameBackTo}
     days={days} setDays={setDays} include={include} setInclude={setInclude} savedPlan={savedPlan} />;
 }
 
-function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
+function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePilot, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
+  const [sourceDays, setSourceDays] = useState({});
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -371,6 +376,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStar
       if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
       const materials = (restored.day_shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
       if (materials.length) setInclude(materials);
+      setSourceDays(Object.fromEntries(Object.entries(restored.humanities_days || restored.plan_data?.humanities_days || {})
+        .map(([day, item]) => [day, { day, activity: item.humanities_activity, source_ids: item.source_ids || [],
+          source_set_id: item.source_set_id || null, prompt: item.prompt || '' }])));
       setPracticeLines(linesFromEntries(restored.practice));
       setPlan(restored);
       if (data.pack) {
@@ -562,6 +570,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStar
     resetPreview();
     setFocus(null);
     setFirstDay(first);
+    setSourceDays({});
     setWeekStart(next);
     reopenWeek({ week_start: iso(next) }, first);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -594,6 +603,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStar
     resetPreview();
     if (iso(next) === weekDate) return;
     setFocus(null);
+    setSourceDays({});
     setWeekStart(next);
     reopenWeek({ week_start: iso(next) }, iso(day));
   }
@@ -911,6 +921,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStar
           week_start: weekDate,
           days: paced ? target.span.span : previewDayLimit(weekDate, target.dates),
           include: materials,
+          humanities_selections: sourcePilot && supportsHumanities(activeClass) ? plannedDays(target.dates)
+            .map(d => sourceDays[d.key]).filter(item => item && !keptKeys.has(item.day)) : [],
           content_source: 'curriculum',
           period_length_minutes: (proposal ? savedShape?.period : null) || periodLength || undefined,
           grouping: (proposal ? savedShape?.grouping : null) || grouping,
@@ -1353,6 +1365,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStar
           <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
             Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
           </p>
+          {sourcePilot && supportsHumanities(activeClass) && <PlannedHumanities days={practiceDays} grade={activeClass.grade_level} subject={activeClass.subject}
+            busy={planningBusy} selections={sourceDays} onChange={next => { setSourceDays(next); resetPreview(); }} />}
           {counts && countIds.length > 0 && (
             <fieldset className="mt-4" disabled={planningBusy}>
               <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each</legend>
@@ -1498,6 +1512,16 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStar
                   <h3 className="font-serif text-[17px] mt-1" style={{ color: 'var(--text-dark)' }}>
                     {day.title || 'Lesson day'}
                   </h3>
+                  {dayStory(day) && (
+                    <p className="text-[12px] mt-1" style={{ color: 'var(--text-dark)' }}>
+                      {dayStory(day).step && (
+                        <span className="text-[10px] font-bold uppercase tracking-wider mr-1" style={{ color: 'var(--sage, #6BA08A)' }}>
+                          {dayStory(day).step}
+                        </span>
+                      )}
+                      {dayStory(day).question}
+                    </p>
+                  )}
                   {day.pacing_lesson && day.pacing_lesson.title !== day.title && (
                     <p className="text-[12px] mt-1 font-bold" style={{ color: 'var(--text-mid)' }}>{day.pacing_lesson.title}</p>
                   )}
@@ -1584,6 +1608,15 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, weekStar
                 </h3>
                 {shownDay.topic && shownDay.topic !== shownDay.title && (
                   <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{shownDay.topic}</p>
+                )}
+                {dayStory(shownDay) && (
+                  <div className="mt-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--sage, #6BA08A)' }}>
+                      {storyHeading(dayStory(shownDay))}
+                    </p>
+                    <p className="text-[15px] font-semibold" style={{ color: 'var(--text-dark)' }}>{dayStory(shownDay).question}</p>
+                    <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>The title of this day’s sheets.</p>
+                  </div>
                 )}
               </div>
               <button type="button" aria-label="Close" onClick={() => setOpenDay(null)} className="p-1 rounded-lg" style={{ color: 'var(--text-mid)' }}>

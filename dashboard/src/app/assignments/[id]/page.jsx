@@ -506,6 +506,7 @@ export default function AssignmentDetail() {
               QA Score: {qaReport.score || 0}/100
             </span>
           </div>
+          {qaReport.readability?.review && <p>Review the reading level. The original prose has an estimated Flesch–Kincaid grade of {qaReport.readability.grade_estimate}.</p>}
           <p className={`text-xs ${qaReport.approved ? 'text-emerald-600' : 'text-amber-600'}`}>
             {qaReport.edit?.changed?.length || qaReport.edit?.added?.length ? 'You edited this sheet after it was checked'
               : qaReport.approved ? 'Content approved' : 'Content passed with notes'}

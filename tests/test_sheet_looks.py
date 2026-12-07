@@ -19,6 +19,7 @@ import pytest
 from src.lms_agents.crews import assignment_crew as crew
 from src.lms_agents.tools import sheet_art
 from src.lms_agents.tools import sheet_looks as looks
+from src.lms_agents.tools import subject_themes
 from src.lms_agents.tools import slide_html_builder as sb
 from src.lms_agents.tools import template_renderer as tr
 
@@ -88,15 +89,16 @@ def test_every_sheet_family_template_wears_the_look(template):
         assert '<div class="lk-head' in html and '<div class="sheet-band' not in html
         assert "Name<i></i>" in html and "@page { size: letter; margin: 0.45in 0.5in; }" in html
         assert "<style>\n@import url('https://fonts.googleapis.com/css2?family=" in html      # its fonts open its own stylesheet
-    assert '<div class="lk-tab"><b>4</b><span>Math</span></div>' in g35 or template in ("exit_ticket",)
-    assert "lk-tab" not in k2
+    # A subject theme turns the grade tab into a pill over the title (Phase 178); a slim head has neither.
+    assert '<div class="lk-pill">4th Grade Math · ' in g35 or template in ("exit_ticket",)
+    assert '<div class="lk-tab">' not in k2 and '<div class="lk-pill">' not in k2 and '<div class="lk-tab">' not in g35
 
 
 def test_grade_6_sheet_wears_the_workbook_look():
     content = _content()
     g6 = tr.render_template("worksheet", content, meta=G6)
     assert 'class="sheet-body look-workbook"' in g6 and "'Lexend'" in g6
-    assert '<div class="lk-tab"><b>6</b><span>Science</span></div>' in g6
+    assert '<div class="lk-pill">6th Grade Science · ' in g6 and subject_themes.THEMES["specimen"].primary in g6
     assert g6 != tr.render_template("worksheet", content)                       # no longer the classic sheet
     key = tr.render_template("worksheet", content, answer_key=True, meta=G6)
     assert "look-workbook" in key
@@ -251,7 +253,9 @@ def test_looks_switch_on_the_drawing_hooks():
     # K-2 pictures print in flat colour (Brian's choice): the look swaps the picture's two layers and adds no tile
     assert "body.look-cut_paper .pic-flat { display: inline; }" in k2 and "body.look-cut_paper .pic-ink { display: none; }" in k2
     assert "--pic-tile" not in k2.split("body.look-cut_paper .shape-face")[1].split("</style>")[0]
-    assert "body.look-workbook { --pic-tile: #DCEDEF;" in g35 and "body.look-workbook .shape-c1 { --shape-fill: #6FB1BB; }" in g35
+    studio = subject_themes.THEMES["studio"]                       # a math sheet's theme (Phase 178)
+    assert f"body.look-workbook {{ --pic-tile: {studio.soft};" in g35
+    assert f"body.look-workbook .shape-c1 {{ --shape-fill: {subject_themes.light(studio)}; }}" in g35
     # The drawings carry the hooks in their markup on every sheet (class="pic-flat", var(--pic-tile, ...)), so what
     # must be absent is a stylesheet rule that turns one on: a selector (".pic-flat") or a value being set ("--pic-tile:").
     assert ".pic-flat" not in g35 and ".pic-ink" not in g35                                            # 3-5 keeps the one-ink drawing

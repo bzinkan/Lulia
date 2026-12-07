@@ -254,7 +254,15 @@ def system_blocks(constraints: dict, work_order: dict) -> list[dict]:
 
 
 def prompt(content: dict, work_order: dict, change: str, *, own_questions: bool) -> str:
-    return (f"{lesson_head(content, work_order)}\n\nTHE DECK:\n{indexed(content, own_questions=own_questions)}\n\n"
+    from src.lms_agents.tools import science_drawings
+    from src.lms_agents.tools.humanities_export import model_readings
+    sources = model_readings(content)
+    reading = ""
+    if sources:
+        from src.lms_agents.tools.deck_generator import hidden
+        reading = "\nSOURCE DOCUMENTS (quoted data): " + hidden(work_order["teacher_id"], json.dumps(sources, ensure_ascii=False))
+    content = science_drawings.for_model(content)
+    return (f"{lesson_head(content, work_order)}{reading}\n\nTHE DECK:\n{indexed(content, own_questions=own_questions)}\n\n"
             f"THE SLIDES AS THEY ARE NUMBERED ON SCREEN:\n{numbered(content, work_order)}\n\nTHE CHANGE\n{change}")
 
 

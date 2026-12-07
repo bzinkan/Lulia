@@ -14,7 +14,7 @@ from copy import deepcopy
 from uuid import uuid4
 
 from src.lms_agents.crews import assignment_crew as crew
-from src.lms_agents.tools.answer_rules import grading_key
+from src.lms_agents.tools.answer_rules import grading_key, rubric_applies
 from src.lms_agents.tools.assignment_refiner import (
     SWITCHABLE_TEMPLATES, RefineUnavailable, _work_order_from_row, refine_assignment, render_views,
 )
@@ -100,6 +100,7 @@ def editor_view(row: dict) -> dict:
     reason = why_not(row)
     if reason:
         return {"can_edit": False, "reason": reason}
+    from src.lms_agents.tools.humanities_sources import read_sources
     content = row["content_json"]
     key = _key(row, content)
     questions = []
@@ -110,11 +111,15 @@ def editor_view(row: dict) -> dict:
             "question_text": str(question.get("question_text") or ""),
             "answer": (key.get(number) or {}).get("correct_answer") or "",
             "choices": plain_choices(question),
+            **({"evidence_refs": question.get("evidence_refs", [])} if content.get("sources") else {}),
             "drawing": str(visual.get("type") or "") if visual else None,
         })
     return {
         "can_edit": True, "title": str(content.get("title") or ""), "instructions": str(content.get("instructions") or ""),
         "questions": questions, "max_lulia_adds": MAX_LULIA_ADDS,
+        **({"sources": [{**{k: s[k] for k in ("id", "label", "title", "unit")}, "unit_count": len(s["units"])}
+                        for s in read_sources(content)]} if content.get("sources") else {}),
+        **({"analytic_rubric": content["analytic_rubric"]} if content.get("analytic_rubric") else {}),
         "max_questions": most_questions(row.get("output_template_id") or "worksheet"),
     }
 
@@ -258,12 +263,34 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
                                 acceptable_alternatives=known.get("acceptable_alternatives") or [],
                                 scoring_notes=known.get("scoring_notes") or "")
                 moved[came_from] = number
+        if entry.get("evidence_refs") is not None and content.get("sources"):
+            if question.get("evidence_refs") != entry["evidence_refs"]:
+                question["evidence_refs"] = deepcopy(entry["evidence_refs"])
+                if number not in added and number not in changed:
+                    changed.append(number)
         questions.append(question)
         items.append(item)
 
     new_content = deepcopy(content)
     new_content["questions"] = questions
     _keep_artwork(content, new_content, moved)
+    rubric_changed = False
+    writing = new_content.get("analytic_rubric")
+    if edit.get("rubric_criteria") is not None:
+        if not writing:
+            raise EditProblem("This sheet has no writing rubric to edit.")
+        from src.lms_agents.tools.humanities_rubrics import edited_rubric
+        try:
+            updated = edited_rubric(writing, edit["rubric_criteria"])
+        except ValueError as exc:
+            raise EditProblem(str(exc)) from exc
+        rubric_changed = updated != writing
+        writing = new_content["analytic_rubric"] = updated
+    if writing:
+        target = next((n for n, entry in enumerate(entries, 1) if rubric_applies(writing, entry.get("from"))), None)
+        if target is None:
+            raise EditProblem("Keep the writing prompt that the rubric scores.")
+        writing["question_number"] = target
     text_changed = False
     for field, name in (("title", "title"), ("instructions", "instructions")):
         if edit.get(field) is None or squash(edit[field]) == squash(content.get(field)):
@@ -277,11 +304,20 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
     reordered = [entry["from"] for entry in entries if entry.get("from") is not None] != [n for n in old if n in seen]
     record = {"changed": changed, "added": added, "removed": removed, "reordered": reordered,
               "text": text_changed, "by_lulia": adds}
-    if not (changed or added or removed or reordered or text_changed or adds):
+    if rubric_changed:
+        record["writing_rubric"] = True
+    if not (changed or added or removed or reordered or text_changed or rubric_changed or adds):
         raise EditProblem("Nothing has changed yet.")
     rubric = {k: v for k, v in (stored if isinstance(stored, dict) else {}).items()
               if k not in ("answer_key", "total_points", "raw_response")}
     rubric["answer_key"] = items
+    order = row.get("work_order") or {}
+    if new_content.get("humanities_activity") or order.get("humanities_map_id"):
+        from src.lms_agents.tools.humanities_work import evidence_errors, requested_map_errors, update_key
+        update_key(new_content, rubric)
+        errors = evidence_errors(new_content, rubric) + requested_map_errors(order, new_content, rubric)
+        if errors:
+            raise EditProblem(" ".join(errors))
     return new_content, crew._recompute_total_points(rubric), record
 
 
@@ -304,6 +340,8 @@ def summary(record: dict) -> str:
         bits.append("changed the order")
     if record["text"]:
         bits.append("changed the title or directions")
+    if record.get("writing_rubric"):
+        bits.append("edited the writing rubric")
     text = "; ".join(bits)
     return text[:1].upper() + text[1:] + "."
 
@@ -318,6 +356,21 @@ def edit_sheet(source: dict, teacher_id: str, edit: dict, *, client=None) -> dic
     qa_report["edit"] = record
     if record["changed"] or record["added"]:
         qa_report.pop("key_check", None)        # that check was of other words
+
+    if content.get("sources") and (changed_numbers := set(record["added"] + record["changed"])):
+        from src.lms_agents.tools.assignment_refiner import check_changed_answers
+        keyed = {item["question_number"]: item for item in rubric["answer_key"]}
+        changed = [{**q, "answer": keyed[q["question_number"]]["correct_answer"]} for q in content["questions"]
+                   if q["question_number"] in changed_numbers]
+        order = _work_order_from_row(source)
+        try:
+            verified = check_changed_answers(client or crew._get_client(), changed, order.get("grade_level"),
+                                             order.get("subject"), documents=content["sources"])
+        except Exception as exc:
+            raise RefineUnavailable("The evidence check is unavailable. Your original sheet is saved.") from exc
+        if not verified["ok"]:
+            raise EditProblem("Check the changed questions, their answers and their document references.")
+        qa_report["key_check"] = verified
 
     if record["by_lulia"]:
         adds = record["by_lulia"]

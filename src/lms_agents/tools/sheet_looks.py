@@ -33,6 +33,13 @@ count are the grade look's own. It is stored as the sheet's `design_theme`.
 The renderers call `activate()` around one render and read `current()` /
 `meta()`; the state is a ContextVar because durable steps render on worker
 threads. Grade, subject and topic come from the work order (`meta_from`).
+
+The grade decides a page's shape and the subject its colours (Phase 178): the
+workbook, field notes and academic looks wear one of `subject_themes`' six themes
+(`theme()`), chosen from the sheet's subject, topic and standard codes, and the
+workbook takes the theme's title type and a header with a coloured bar, a grade
+pill and a name card. K-2's cut paper keeps its own colours. A deck wears the
+theme `subject_themes.use()` set around its build (`slide_css`).
 """
 from __future__ import annotations
 
@@ -41,7 +48,7 @@ import os
 import re
 from contextvars import ContextVar
 
-from src.lms_agents.tools import sheet_art
+from src.lms_agents.tools import sheet_art, subject_themes, week_story
 
 INK = "#3b2a1e"
 SPOT = "#2F7F8C"
@@ -55,6 +62,9 @@ PRINT_LOOKS = tuple(TEACHER_LOOKS)
 LOOK_FOR_BAND = {"k2": "cut_paper", "g35": "workbook", "g79": "field_notes", "g1012": "academic"}
 ART_LOOKS = ("cut_paper", "workbook")                # the house art is for younger children
 EYEBROW_LOOKS = ("field_notes", "academic")         # a "Grade 8 · Science" line over the title
+# The looks a subject theme recolours (Phase 178), each with the table of its own colours.
+THEMED_LOOKS = {"workbook": subject_themes.TEAL_LOOK, "field_notes": subject_themes.FIELD_NOTES_LOOK,
+                "academic": subject_themes.ACADEMIC_LOOK}
 TWO_COLUMN_STEM = {"cut_paper": 75}      # large type: a stem of up to three lines still sits two across
 PLAIN_KICKERS = {"worksheet", "quiz", "exit ticket", "task cards", "study guide", "homework packet", "answer key"}
 
@@ -120,6 +130,8 @@ svg, img { filter: grayscale(1) contrast(1.15); }
 .pic-flat { display: none !important; }
 .pic-ink { display: inline !important; }
 img.lk-art { display: none !important; }
+.lk-bar { display: none !important; }
+.lk-pill { border: 1.4px solid #000 !important; }
 </style>
 """
 
@@ -142,6 +154,8 @@ _FULL_COLOUR_CSS = """
 .library-diagram .diagram-ink { display: none !important; }
 .pic-flat { display: inline !important; }
 .pic-ink { display: none !important; }
+.fig-plates .fig-colour { display: block !important; }   /* the week's figures (Phase 175) */
+.fig-plates .fig-ink { display: none !important; }
 </style>
 """
 
@@ -175,8 +189,10 @@ def meta_from(work_order) -> dict:
     subject = get("subject")
     return {"grade": get("grade_level"), "subject": None if subject == "General" else subject,     # a subject nobody named is not printed
             "topic": get("topic") or get("original_prompt"),
+            **({"art_subject": get("art_subject")} if get("art_subject") else {}),
             **({"class_name": get("course_name") or get("class_name")} if get("class_name") or get("course_name") else {}),
-            **({"catalog_standards": get("catalog_standards")} if get("standards_origin") == "catalog" else {})}
+            **({"catalog_standards": get("catalog_standards")} if get("standards_origin") == "catalog" else {}),
+            **({"codes": [str(c) for c in list(get("standards_ids"))[:6]]} if get("standards_ids") else {})}
 
 
 def look_for(meta: dict | None, theme) -> str | None:
@@ -185,9 +201,54 @@ def look_for(meta: dict | None, theme) -> str | None:
     return LOOK_FOR_BAND.get(look_band((meta or {}).get("grade")) or "")
 
 
+def _theme_for(look: str | None, m: dict, *texts) -> "subject_themes.Theme | None":
+    if look not in THEMED_LOOKS:
+        return None
+    return subject_themes.pick(m.get("subject"), m.get("topic"), *texts, codes=m.get("codes") or ())
+
+
+def subject_theme(meta: dict | None, theme="retro_earth", *texts) -> "subject_themes.Theme | None":
+    """The subject theme a sheet, deck, guide or board of this grade, subject, topic and codes wears (Phase 178), the
+    same rule a sheet's render uses: None for K-2, a missing grade or a theme picked on purpose."""
+    m = dict(meta or {})
+    return _theme_for(look_for(m, base_theme(theme)), m, *texts)
+
+
+def theme_of_row(row: dict | None) -> "subject_themes.Theme | None":
+    """The subject theme a stored row wears, from its work order (a deck's own meta when it has none) and title."""
+    import json
+    row = row or {}
+    wo = row.get("work_order")
+    if isinstance(wo, str):
+        try:
+            wo = json.loads(wo)
+        except ValueError:
+            wo = None
+    wo = wo if isinstance(wo, dict) else {}
+    content = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    dm = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    m = meta_from(wo) if wo else {}
+    m["grade"] = m.get("grade") or dm.get("grade")
+    m["subject"] = m.get("subject") or (None if dm.get("subject") == "General" else dm.get("subject"))
+    m["codes"] = m.get("codes") or [str(c) for c in (dm.get("codes") or [])][:6]
+    return subject_theme(m, row.get("design_theme") or "retro_earth", row.get("title"), content.get("title"))
+
+
+def wear(doc: str, look: str | None = None, worn=None) -> str:
+    """A whole rendered page in its subject theme: every colour of the look's own, `:root` and fallbacks included.
+    Reads the active sheet's look and theme unless given them."""
+    look = look or current()
+    worn = worn if worn is not None else theme()
+    table = THEMED_LOOKS.get(look or "")
+    # The teal every page shared before Phase 178 goes too, where a field notes or academic page still had it.
+    return subject_themes.recolour(doc, worn, {**subject_themes.TEAL_LOOK, **table}) if worn and table else doc
+
+
 def activate(meta: dict | None, theme):
     look = look_for(meta, theme)
-    return _ACTIVE.set({"look": look, "meta": dict(meta or {})} if look or meta else None)
+    m = dict(meta or {})
+    return _ACTIVE.set({"look": look, "meta": m, "theme": _theme_for(look, m)} if look or meta else None)
 
 
 def deactivate(token) -> None:
@@ -202,6 +263,12 @@ def current() -> str | None:
 def meta() -> dict:
     state = _ACTIVE.get()
     return state["meta"] if state else {}
+
+
+def theme() -> "subject_themes.Theme | None":
+    """The subject theme the sheet being rendered wears, or None (K-2, the classic sheet)."""
+    state = _ACTIVE.get()
+    return state.get("theme") if state else None
 
 
 def stem_limit(default: int) -> int:
@@ -263,8 +330,22 @@ def _eyebrow(m: dict) -> str:
     raw = " ".join(str(m.get("subject") or "").split())
     subject = _SUBJECT_NAMES.get(raw.lower(), raw[:40])
     subject = course_label(m) or subject
-    text = " · ".join(p for p in (f"Grade {n}" if n else "", subject) if p)
+    # A science week's day and step ride on the same line (Phase 176): "Grade 8 · Science · Tuesday · Compare".
+    text = " · ".join(p for p in (f"Grade {n}" if n else "", subject, week_story.step_line(m.get("story"))) if p)
     return f'<div class="lk-eyebrow">{html.escape(text)}</div>' if text else ""
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def _pill(m: dict, kicker: str) -> str:
+    """The workbook's grade pill over the title (Phase 178): "6th Grade Science · Worksheet"."""
+    n = _grade_number(m.get("grade"))
+    lead = " ".join(p for p in (f"{_ordinal(n)} Grade" if n else "", _subject_label(m.get("subject"))) if p)
+    kind = " ".join((kicker or "").split("·", 1)[0].split())
+    text = " · ".join(p for p in (lead, kind) if p)
+    return f'<div class="lk-pill">{html.escape(text)}</div>' if text else ""
 
 
 def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool = False, score: str | None = None) -> str:
@@ -281,25 +362,31 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
     name = '<span>Name<i></i></span><span>Date<i></i></span>'
     if score:
         name += f'<span class="lk-score">Score<i></i>/ {html.escape(str(score))}</span>'
-    art = ""
+    art, worn = "", theme()
     if not slim and cover and look in ART_LOOKS:
-        ink = SPOT if look == "workbook" else None
+        ink = (worn.primary if worn else SPOT) if look == "workbook" else None
         art = sheet_art.img(sheet_art.pick(title, m.get("topic"), m.get("subject")), ink)
     tab = ""
-    if look == "workbook" and not slim:
+    if look == "workbook" and not slim and not worn:
         grade, subject = _grade_label(m.get("grade")), _subject_label(m.get("subject"))
         tab = f'<div class="lk-tab"><b>{html.escape(grade)}</b><span>{html.escape(subject)}</span></div>' if grade else ""
+    # With a subject theme the workbook's grade tab is a pill over the title: "6th Grade Science · Worksheet".
+    pill = _pill(m, kicker) if look == "workbook" and worn and not slim else ""
     eyebrow = _eyebrow(m) if look in EYEBROW_LOOKS and not slim and cover else ""
+    # The day and step of a science week's story over the title, which is the day's question (Phase 176).
+    step = week_story.step_line(m.get("story")) if look not in EYEBROW_LOOKS and not slim and cover else ""
+    eyebrow += f'<div class="lk-step">{html.escape(step)}</div>' if step else ""
     if answer_key and not slim and cover and m.get("catalog_standards"):
         selected = m["catalog_standards"][0]
         detail = " · ".join(filter(None, (detail, selected["framework_name"],
                                           f"Grade {selected['grade_level']} standard {selected['code']}")))
     kick = f'<div class="lk-kicker">{html.escape(detail)}</div>' if detail else ""
     cls = "lk-head" + (" slim" if slim or not cover else "") + ("" if art else " no-art") + ("" if tab else " no-tab")
-    title_html = f'<div class="lk-title {size}">{eyebrow}<h1>{title}{ak}</h1>{kick}</div>'
+    title_html = f'<div class="lk-title {size}">{pill}{eyebrow}<h1>{title}{ak}</h1>{kick}</div>'
     name_html = "" if answer_key else f'<div class="lk-name">{name}</div>'
     if look == "workbook":
-        return f'<div class="{cls}">{tab}{title_html}{name_html}{art}</div>'
+        bar = '<div class="lk-bar"></div>' if worn and not slim else ""
+        return f'{bar}<div class="{cls}">{tab}{title_html}{name_html}{art}</div>'
     return f'<div class="{cls}">{art}{title_html}{name_html}</div>'
 
 
@@ -327,6 +414,7 @@ body.look-cut_paper .lk-title.t-s h1 { font-size: 46pt; }
 body.look-cut_paper .lk-title.t-l h1 { font-size: 26pt; line-height: 1.02; }
 body.look-cut_paper .lk-title.t-xl h1 { font-size: 21pt; line-height: 1.05; }
 body.look-cut_paper .lk-kicker { font: 800 13pt 'Baloo 2', sans-serif; color: #8a5a3a; margin-top: 3px; }
+body.look-cut_paper .lk-step { font: 800 12pt 'Baloo 2', sans-serif; color: #8a5a3a; margin: 0 0 1px; }
 body.look-cut_paper .lk-name { font: 800 12.5pt 'Baloo 2', sans-serif; display: grid; gap: 8px; align-self: start; padding-top: 4px; }
 body.look-cut_paper .lk-name span { display: flex; align-items: flex-end; gap: 8px; white-space: nowrap; }
 body.look-cut_paper .lk-name i { flex: 1; min-width: 40px; height: 24px; border-bottom: 3px solid #3b2a1e; }
@@ -407,6 +495,7 @@ body.look-workbook .lk-title h1 { font: 800 21pt/1.1 'Lexend', sans-serif; lette
 body.look-workbook .lk-title.t-s h1 { font-size: 30pt; } body.look-workbook .lk-title.t-m h1 { font-size: 25pt; }
 body.look-workbook .lk-title.t-xl h1 { font-size: 17pt; }
 body.look-workbook .lk-kicker { font: 400 12pt 'Lexend', sans-serif; color: #2F7F8C; }
+body.look-workbook .lk-step { font: 700 9pt 'Lexend', sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #2F7F8C; margin-top: 5px; }
 body.look-workbook .lk-name { font: 400 9.5pt 'Lexend', sans-serif; display: grid; gap: 4px; padding-top: 6px; }
 body.look-workbook .lk-name span { display: block; }
 body.look-workbook .lk-name i { display: block; width: 1.9in; height: 18px; border-bottom: 1.4px solid #111; }
@@ -594,10 +683,33 @@ body.look-academic .sheet .footer .standard-badge, body.look-academic .sheet .fo
 
 _CSS = {"cut_paper": _CUT_PAPER, "workbook": _WORKBOOK, "field_notes": _FIELD_NOTES, "academic": _ACADEMIC}
 
+# The workbook in a subject theme (Phase 178, from Gemini 4 Neon's sample sheet): a bar in the theme's colours over
+# the header, the grade pill, the theme's title type, the name and date in a card, square numbers.
+_THEMED_WORKBOOK = """
+body.look-workbook .lk-bar {{ height: 7px; border-radius: 4px; margin: 0 0 12px; background: linear-gradient(90deg, {dark}, {primary} 55%, {accent}); }}
+body.look-workbook .lk-head {{ border-bottom: 3px solid {dark}; }}
+body.look-workbook .lk-pill {{ display: inline-block; background: {primary}; color: #fff; border-radius: 5px; padding: 4px 11px 3px;
+  font: 700 8.5pt/1.4 'Lexend', sans-serif; letter-spacing: .08em; text-transform: uppercase; }}
+body.look-workbook .lk-title h1 {{ font-family: {display}; color: {dark}; letter-spacing: -.01em; margin-top: 8px; }}
+body.look-workbook .lk-head.slim .lk-title h1 {{ margin-top: 2px; }}
+body.look-workbook .lk-name {{ background: {surface}; border: 1.4px solid {border}; border-radius: 10px; padding: 6px 14px 10px; }}
+body.look-workbook .lk-head.slim .lk-name {{ background: none; border: none; padding: 0; }}
+body.look-workbook .sheet .qnum {{ border-radius: 6px; }}
+"""
+
 
 def css() -> str:
     look = current()
-    return f"<style>{_CSS[look]}</style>" if look else ""
+    if not look:
+        return ""
+    worn, table = theme(), THEMED_LOOKS.get(look)
+    if not (worn and table):
+        return f"<style>{_CSS[look]}</style>"
+    body = subject_themes.recolour(_CSS[look], worn, table)
+    if look == "workbook":
+        values = {**{k: getattr(worn, k) for k in ("primary", "dark", "accent", "surface", "border", "display")}}
+        body = "\n" + subject_themes.fonts_import(worn) + body + _THEMED_WORKBOOK.format(**values)   # imports first
+    return f"<style>{body}</style>"
 
 
 # ---------------------------------------------------------------------------
@@ -716,18 +828,30 @@ _SLIDE_FONTS = {
 }
 
 
+_SLIDE_TABLES = {"g35": subject_themes.TEAL_LOOK, "g79": subject_themes.FIELD_NOTES_LOOK,
+                 "g1012": subject_themes.ACADEMIC_LOOK}
+
+
 def slide_css(band: str, theme) -> str:
-    """Extra slide CSS for the deck's grade band; empty for other bands or a chosen theme."""
+    """Extra slide CSS for the deck's grade band; empty for other bands or a chosen theme. A deck built inside
+    `subject_themes.use()` wears that theme's colours, and on grades 3 to 6 its title type (Phase 178)."""
     if not _slide_on(band, theme):
         return ""
-    return _SLIDE_CSS.get(band, "")
+    css, worn = _SLIDE_CSS.get(band, ""), subject_themes.active()
+    if worn and band in _SLIDE_TABLES:
+        css = subject_themes.recolour(css, worn, _SLIDE_TABLES[band])
+        if band == "g35":
+            css += f".title-main,.teach-title,.passage-title{{font-family:{worn.display};color:{worn.dark};}}"
+    return css
 
 
 def slide_fonts(band: str, theme) -> str:
     """The look's font import. It must open the stylesheet: a late @import is ignored."""
     if not _slide_on(band, theme):
         return ""
-    return _SLIDE_FONTS.get(band, "")
+    worn = subject_themes.active()
+    extra = subject_themes.fonts_import(worn) if worn and band == "g35" else ""
+    return extra + _SLIDE_FONTS.get(band, "")
 
 
 def _slide_on(band: str, theme) -> bool:

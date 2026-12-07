@@ -5,6 +5,8 @@ from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.curriculum_units import MAX_FULL_YEAR_STANDARDS, _fetch_rows, clean_standards, group_units
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.humanities_sources import pilot_enabled
+from src.lms_agents.tools.ohio_humanities import ohio_humanities_defaults, preset_review
 from src.lms_agents.tools.standards_match import code_key, standards_subject
 
 # Ohio's High School Mathematics Standards by Course, A1 and G columns.
@@ -30,6 +32,10 @@ def _course_name(name):
     return " ".join(re.sub(r"\b(honors|on[- ]level)\b", "", name.casefold()).split())
 
 
+# Subjects whose Ohio presets wait for a curriculum reviewer before they are Lulia's recommendation.
+HUMANITIES = frozenset({"ELA", "Social Studies"})
+
+
 def _recommended(name, subject, state, standards):
     if state != "OH":
         return []
@@ -40,7 +46,7 @@ def _recommended(name, subject, state, standards):
         return [s for s in standards if s["code"] in codes]
     if subject == "Science":
         return [s for s in standards if s["strand"].casefold() == name]
-    return []
+    return ohio_humanities_defaults(name, subject, standards)
 
 
 # Starter topics for teacher review. These identify published strands, not a complete course sequence.
@@ -98,12 +104,21 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
         national_rows = options("f.tier = 'national'", ())
     available = state_rows or national_rows
     available_tier = available[0]["tier"] if available else None
+    recommendation = {}
     if saved:
         # Keep an explicit national choice when the state imports a new edition later.
         selected = [s for s in state_rows + national_rows if s["standard_id"] in ids]
         source = "teacher"
     else:
         selected = _recommended(course["name"], subject, state, state_rows)
+        if selected and subject in HUMANITIES:
+            review = preset_review(course["name"], subject, selected)
+            if review["recommendation_review_status"] == "reviewed":
+                recommendation = review
+            else:
+                if include_available and pilot_enabled(teacher_id, cur=cur):
+                    recommendation = {**review, "recommendation_candidates": [s["standard_id"] for s in selected]}
+                selected = []
         source = "recommended" if selected else "unmapped"
     fallback = bool(selected and selected[0]["tier"] == "national")
     framework = ", ".join(dict.fromkeys(s["framework_name"] for s in selected)) or None
@@ -134,14 +149,22 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
         "state_code": state, "grade_level": course["grade_level"], "subject": subject,
         "framework_name": framework, "is_fallback": fallback, "available_tier": available_tier, "note": note,
         "full_year_available": 0 < len(selected) <= MAX_FULL_YEAR_STANDARDS,
-        "standards": selected, "units": units,
+        "standards": selected, "units": units, **recommendation,
     }
     if include_available:
         result["available_standards"] = available
-        preset = _recommended(course["name"], subject, state, state_rows)
-        result["suggested_standard_ids"] = ([s["standard_id"] for s in preset] if preset else
-                                            _starter_ids(course["name"], subject, available))
+        result["suggested_standard_ids"] = _suggested_ids(course["name"], subject, state, state_rows, available)
     return result
+
+
+def _suggested_ids(name, subject, state, state_rows, available):
+    """What "Select suggested standards" adds. An Ohio humanities preset nobody has reviewed is never
+    offered here: a pilot teacher already sees it as `recommendation_candidates`, and nobody else sees it."""
+    preset = _recommended(name, subject, state, state_rows)
+    if preset and subject in HUMANITIES and \
+            preset_review(name, subject, preset)["recommendation_review_status"] != "reviewed":
+        return []
+    return [s["standard_id"] for s in preset] if preset else _starter_ids(name, subject, available)
 
 
 def load_course_catalog(class_id, state_code=None):
