@@ -1,0 +1,7 @@
+{
+  "template_id": "key_terms",
+  "name": "Key Terms",
+  "description": "The key terms of a unit or a lesson with what each means and an example, grouped by lesson (Phase 184)",
+  "default_question_count": 0,
+  "print_layout": "list"
+}

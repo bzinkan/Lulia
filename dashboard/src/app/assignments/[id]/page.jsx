@@ -22,6 +22,7 @@ import SheetEditor from '@/components/sheets/SheetEditor';
 import GuideView from '@/components/sheets/GuideView';
 import ExportMenu from '@/components/exports/ExportMenu';
 import VideoWorksheetSource, { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
+import { keyTermsChips } from '@/lib/keyTerms.mjs';
 
 // One-tap refines. Each is a plain message to POST /assignments/{id}/refine;
 // the backend reads the intent (template switch, accommodation, count) itself.
@@ -246,6 +247,8 @@ export default function AssignmentDetail() {
   const topic = shownTopic(assignment.work_order?.topic);
   const safeTitle = (assignment.title || 'assignment').replace(/[\\/:*?"<>|]+/g, ' ').trim();
   const isDeck = assignment.output_template_id === 'slide_deck';
+  // Key terms (Phase 184): a student copy and a teacher copy, no answer key; changed by message like a sheet.
+  const isKeyTerms = assignment.output_template_id === 'key_terms';
   const slideCount = assignment.content_json?.deck?.slide_count;
   // A shelf copy keeps its student page as a stored file instead of inline HTML.
   const hasStudentCopy = !!(studentHtml || assignment.file_paths?.pdf_url || assignment.file_paths?.asset_url
@@ -316,7 +319,7 @@ export default function AssignmentDetail() {
               {slidesMaterial ? 'As a sheet' : 'Student view'}
             </button>
             <button type="button" onClick={() => setTab('teacher')} className={toggle(tab === 'teacher')}>
-              <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : 'With key'}
+              <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : isKeyTerms ? 'Teacher copy' : 'With key'}
             </button>
           </div>}
           {canEdit && (
@@ -341,8 +344,9 @@ export default function AssignmentDetail() {
           {!ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
             <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
               initiallyOpen={studentSlidesRequested && !isDeck && tab === 'student'}
-              studentSlidesOnly={!isDeck && ((studentSlidesRequested && tab === 'student') || showingSlides)}
-              label={isDeck ? 'Export teaching slides' : (studentSlidesRequested && tab === 'student') || showingSlides ? 'Export student slides' : 'Export worksheet'} className={btn} />
+              studentSlidesOnly={!isDeck && !isKeyTerms && ((studentSlidesRequested && tab === 'student') || showingSlides)}
+              keyTerms={isKeyTerms}
+              label={isDeck ? 'Export teaching slides' : isKeyTerms ? 'Export key terms' : (studentSlidesRequested && tab === 'student') || showingSlides ? 'Export student slides' : 'Export worksheet'} className={btn} />
           )}
           <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent()} className={btn}>
             {busy === 'student' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
@@ -350,7 +354,7 @@ export default function AssignmentDetail() {
           </button>
           {!ownSheet && <button type="button" disabled={!keyHtml || !!busy} onClick={() => openPdf('teacher', { download: true })} className={btn}>
             {busy === 'teacher-download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-            PDF with key
+            {isKeyTerms ? 'Teacher PDF' : 'PDF with key'}
           </button>}
           <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent({ download: true })} className={btn}>
             {busy === 'student-download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
@@ -378,11 +382,12 @@ export default function AssignmentDetail() {
         <div className="mb-6 bg-white rounded-xl border border-gray-200 shadow-sm p-4">
           <div className="flex items-center gap-2 mb-3">
             <Sparkles className="w-4 h-4 text-indigo-600" />
-            <span className="text-sm font-medium text-gray-800">{isDeck ? 'Change these slides' : 'Refine this sheet'}</span>
+            <span className="text-sm font-medium text-gray-800">{isDeck ? 'Change these slides' : isKeyTerms ? 'Change these key terms' : 'Refine this sheet'}</span>
             <span className="text-xs text-gray-500">Say what to change. You get a new version; this one is kept.</span>
           </div>
           <div className="flex flex-wrap gap-2 mb-3">
-            {(isDeck ? DECK_REFINE_CHIPS.filter((chip) => questions.length || !/questions/.test(chip)) : REFINE_CHIPS).map((chip) => (
+            {(isDeck ? DECK_REFINE_CHIPS.filter((chip) => questions.length || !/questions/.test(chip))
+              : isKeyTerms ? keyTermsChips(assignment).map((c) => c.text) : REFINE_CHIPS).map((chip) => (
               <button
                 key={chip}
                 type="button"
@@ -403,7 +408,8 @@ export default function AssignmentDetail() {
               value={refineText}
               onChange={(e) => setRefineText(e.target.value)}
               placeholder={isDeck ? 'e.g. make slide 4 simpler · add a slide on the heart · shorten it to 8 slides'
-                : 'e.g. make 2 and 5 easier · add a word problem about pizza · make it 8 questions'}
+                : isKeyTerms ? 'e.g. say 3 more simply · add friction and gravity · take out 7'
+                  : 'e.g. make 2 and 5 easier · add a word problem about pizza · make it 8 questions'}
               disabled={refining}
               className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
             />
@@ -419,7 +425,8 @@ export default function AssignmentDetail() {
           {refining && (
             <p className="mt-2 text-xs text-gray-500">
               {isDeck ? 'Changing the slides and checking every one again. Usually under a minute.'
-                : 'Editing the stored questions and checking the changed answers. Usually a few seconds.'}
+                : isKeyTerms ? 'Starting the change. The words you did not name stay as they are.'
+                  : 'Editing the stored questions and checking the changed answers. Usually a few seconds.'}
             </p>
           )}
           {refineNote && (

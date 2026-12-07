@@ -17,7 +17,8 @@ import re
 from datetime import date, datetime
 from typing import Any, Optional
 
-# What a student hands in, so what can be printed with a scan code.
+# What a student hands in, so what can be printed with a scan code. Key terms (Phase 184) are kept, never handed in:
+# they print plain from their own page, and a plain copy is not recorded as printed, so they are not on this list.
 PRINTABLE = ("worksheet", "quiz_test", "homework_packet", "study_guide", "task_cards", "exit_ticket", "warm_up",
              "own_sheet")
 KIND = {"worksheet": "Worksheet", "exit_ticket": "Exit ticket", "warm_up": "Warm-up", "quiz_test": "Quiz",

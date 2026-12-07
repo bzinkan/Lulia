@@ -1506,7 +1506,8 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
     if (source.get("output_template_id") or "") == "label_diagram":   # Label the Diagram (Phase 49): a live page, never printed
         raise RefineUnavailable("This is an online activity, not a printed sheet, so it has no look to change.")
     content = source.get("content_json")
-    if not isinstance(content, dict) or not content.get("questions"):
+    terms = (source.get("output_template_id") or "") == "key_terms"     # words, not questions (Phase 184)
+    if not isinstance(content, dict) or not (content.get("groups") if terms else content.get("questions")):
         raise RefineUnavailable("This sheet is a fixed copy with no stored content, so its look cannot change.")
     source_id = str(source.get("assignment_id"))
     version = int(source.get("version") or 1)

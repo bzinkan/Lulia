@@ -26,7 +26,9 @@ test('everything can be had as a file, and Google’s only when Google is on', (
   assert.deepEqual(ids(filesFor(itemFor('student_slides'), false)), ['pptx']);
   assert.deepEqual(ids(filesFor(itemFor('google_form'), true)), ['form']);
   assert.equal(groupsFor(false).flatMap((g) => g.items).some((i) => i.id === 'google_form'), false);
-  assert.equal(groupsFor(true).flatMap((g) => g.items).length, 11);
+  assert.deepEqual(ids(filesFor(itemFor('key_terms'), true)), ['pdf', 'docx', 'doc'], 'a list of words is a Doc, never a Form');
+  assert.deepEqual(ids(filesFor(itemFor('key_terms'), false)), ['pdf', 'docx']);
+  assert.equal(groupsFor(true).flatMap((g) => g.items).length, 12);
   assert.deepEqual([filesFor(null, true), itemFor('nothing'), itemFor(null)], [[], null, null]);
 });
 
@@ -71,7 +73,8 @@ test('Create’s first screen: a worksheet adds nothing, slides say which, More 
   assert.deepEqual(choiceTurn({ kind: 'nothing' }, true), {});
   assert.deepEqual(SLIDE_KINDS.map((k) => k.id), ['slide_deck', 'student_slides']);
   assert.deepEqual(moreItems(false).map((i) => i.id),
-    ['warm_up', 'exit_ticket', 'quiz_test', 'task_cards', 'homework_packet', 'study_guide', 'teacher_guide']);
+    ['warm_up', 'exit_ticket', 'quiz_test', 'task_cards', 'homework_packet', 'study_guide', 'key_terms', 'teacher_guide']);
+  assert.deepEqual(choiceTurn({ kind: 'key_terms' }, true), { template_id: 'key_terms' });
   assert.equal(moreItems(true).at(-1).id, 'google_form');
 });
 

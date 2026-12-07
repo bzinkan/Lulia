@@ -27,7 +27,7 @@ export function errorText(error, fallback = 'That did not work. Try again.') {
  * save asks Google for permission on the spot and finishes after coming back.
  */
 export default function ExportMenu({ assignmentId, isDeck = false, variant = 'student', className = '', style, label = 'More',
-  studentSlidesOnly = false, initiallyOpen = false, wanted = null }) {
+  studentSlidesOnly = false, initiallyOpen = false, wanted = null, keyTerms = false }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
@@ -114,7 +114,11 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
     { key: 'student-slides', label: 'Student slides for Chromebooks (PowerPoint)', run: () => download('student_slides') },
     google && { key: 'student-slides-google', label: 'Student slides to Google Slides', run: () => saveToGoogle('student_slides') },
   ] : [];
-  const items = studentSlidesOnly ? studentSlides : isDeck
+  // Key terms (Phase 184) are words and what they mean: a Word file or a Google Doc, never a Form or student slides.
+  const items = keyTerms ? [
+    { key: 'docx', label: variant === 'teacher' ? 'Word file, teacher copy' : 'Word file', run: () => download('docx') },
+    google && { key: 'doc', label: 'Save to Google Docs', run: () => saveToGoogle('doc') },
+  ] : studentSlidesOnly ? studentSlides : isDeck
     ? [
       { key: 'pptx-edit', label: 'PowerPoint you can edit', run: () => download('pptx', 'editable') },
       { key: 'pptx-look', label: 'PowerPoint, exact look (pictures)', run: () => download('pptx', 'pictures') },

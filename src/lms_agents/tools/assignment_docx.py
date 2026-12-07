@@ -55,6 +55,11 @@ def check_exportable(row: dict) -> dict:
     if template in NOT_SHEETS:
         raise DocxUnavailable(NOT_SHEETS[template])
     content = row.get("content_json")
+    if template == "key_terms":         # a list of words, not questions (Phase 184)
+        from src.lms_agents.tools.key_terms import terms_of
+        if not isinstance(content, dict) or not terms_of(content):
+            raise DocxUnavailable("These key terms have nothing stored, so they have no Word file. Use the PDF.")
+        return content
     if not isinstance(content, dict) or not [q for q in content.get("questions") or [] if isinstance(q, dict)]:
         raise DocxUnavailable("This sheet is a fixed copy with no stored questions, so it has no Word file. Use the PDF.")
     return content
@@ -443,6 +448,9 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Inches, Pt
 
+    if template_of(row) == "key_terms":
+        from src.lms_agents.tools.key_terms import docx_bytes
+        return docx_bytes(row, variant)
     parts = sheet_parts(row, variant)
     teacher = parts["answer_key"]
     size = SIZES.get(parts["band"] or "", 12)

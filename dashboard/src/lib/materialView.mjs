@@ -47,6 +47,13 @@ function baseStages(artifact) {
       { id: 'rendering', label: 'Drawing the pictures' },
     ];
   }
+  if (artifact?.output_template_id === 'key_terms') {       // Phase 184: the server's KEY_TERMS_STAGE_LABELS
+    return [
+      { id: 'writing', label: 'Choosing the words' },
+      { id: 'checking', label: 'Checking the definitions' },
+      { id: 'rendering', label: 'Laying out the list' },
+    ];
+  }
   if (artifact?.output_template_id === 'slide_deck') {
     return [
       { id: 'writing', label: 'Writing the slides' },

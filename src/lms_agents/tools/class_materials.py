@@ -27,6 +27,7 @@ from src.lms_agents.tools.print_shelf import can_print, topic_of
 KINDS = {
     "warm_up": "Warm-up",
     "teacher_guide": "Teacher guide",
+    "key_terms": "Key terms",
     "slides": "Slides",
     "worksheet": "Worksheet",
     "student_slides": "Student slides",
@@ -45,7 +46,8 @@ KINDS = {
 ORDER = {kind: n for n, kind in enumerate(KINDS)}
 # The sheets whose title names a day with no planned lesson, best first. A deck is often titled "Slides".
 NAMES_A_DAY = ("worksheet", "student_slides", "own_sheet", "task_cards", "homework_packet", "study_guide", "quiz_test",
-               "exit_ticket", "reteach", "challenge", "fluency", "other", "game", "activity", "teacher_guide", "slides")
+               "exit_ticket", "reteach", "challenge", "fluency", "other", "game", "activity", "teacher_guide", "key_terms",
+               "slides")
 JOBS = ("reteach", "challenge", "fluency")              # a worksheet with a job of its own (decision 63)
 ACTIVITIES = ("label_diagram",)
 FINISHED = ("complete", "ready")

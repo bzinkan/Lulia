@@ -68,7 +68,7 @@ _PAYLOAD_RE = re.compile(r"^(LL[12])\.([A-Z2-9]{10})\.(\d{1,2})\.(\d{1,2})$")
 LAYOUT = PREFIX[2:]                       # in the name of every stored coded PDF, so none of an older layout is printed again
 
 # Templates a code cannot go on: a deck is not handed in, and a teacher guide is the teacher's.
-UNCODED_TEMPLATES = ("slide_deck", "teacher_guide")
+UNCODED_TEMPLATES = ("slide_deck", "teacher_guide", "key_terms")
 
 # An exit ticket prints two copies to a page when they fit. One code would then
 # cover two students, so a coded ticket prints one copy to a page (`one_ticket`).
@@ -487,6 +487,8 @@ def print_block(row: dict) -> str | None:
     if (row.get("output_template_id") or "") in UNCODED_TEMPLATES:
         if row["output_template_id"] == "teacher_guide":
             return "A teacher guide is for you, so it prints without a scan code."
+        if row["output_template_id"] == "key_terms":
+            return "Key terms are for students to keep, not to hand in, so they print without a scan code."
         return "Slides are not handed in, so they print without a scan code."
     if (row.get("output_template_id") or "") == "own_sheet":
         from src.lms_agents.tools import own_sheets
