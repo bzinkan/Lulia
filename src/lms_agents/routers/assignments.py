@@ -561,8 +561,10 @@ async def get_assignment(
     fp = d.get("file_paths") or {}
     if isinstance(fp, dict):
         from src.lms_agents.tools.assignment_pdf import html_for
-        d["student_html"] = await asyncio.to_thread(html_for, dict(row), "student")
-        d["answer_key_html"] = await asyncio.to_thread(html_for, dict(row), "teacher")
+        from src.lms_agents.tools.sheet_codes import redraws_grids
+        redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page it prints (Phase 183)
+        d["student_html"] = await asyncio.to_thread(html_for, dict(row), "student", redraw_grids=redraw)
+        d["answer_key_html"] = await asyncio.to_thread(html_for, dict(row), "teacher", redraw_grids=redraw)
         if fp.get("error"):
             d["error"] = fp["error"]
     qr = d.get("qa_report") or {}
@@ -859,7 +861,7 @@ async def preview_assignment(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT teacher_id, visibility, status, file_paths, output_template_id, design_theme, content_json, work_order,
-                  answer_key, key_corrections
+                  answer_key, key_corrections, version
            FROM assignments WHERE assignment_id = %s""",
         (str(assignment_id),),
     )
@@ -871,10 +873,12 @@ async def preview_assignment(
     if not is_owner and row.get("visibility") != "public":
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.assignment_pdf import html_for, normalize_variant
+    from src.lms_agents.tools.sheet_codes import redraws_grids
     variant = normalize_variant(version)
     if variant == "teacher" and not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
-    html = await asyncio.to_thread(html_for, dict(row), variant)
+    redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page it prints (Phase 183)
+    html = await asyncio.to_thread(html_for, dict(row), variant, redraw_grids=redraw)
     if not html.strip():
         return JSONResponse(
             {"error": "This assignment has no rendered copy yet", "status": row.get("status")},
@@ -1226,11 +1230,15 @@ async def assignment_pdf(
     the assignment's visibility."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
+        # The content of a sheet the PDF may be drawn again from: a deck, a reading sheet, and a sheet with a
+        # coordinate grid whose stored page printed it small (Phase 183, `assignment_pdf.grids_redrawn`).
         "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id, design_theme, "
-        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' THEN content_json END AS content_json, "
-        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' THEN work_order END AS work_order, "
-        "CASE WHEN content_json ? 'passage' THEN answer_key END AS answer_key, key_corrections "
-        "FROM assignments WHERE assignment_id = %s",
+        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN content_json END AS content_json, "
+        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN work_order END AS work_order, "
+        "CASE WHEN content_json ? 'passage' OR redrawn THEN answer_key END AS answer_key, key_corrections "
+        "FROM assignments, LATERAL (SELECT output_template_id IN ('warm_up', 'exit_ticket', 'worksheet') "
+        "AND content_json::text LIKE '%%coordinate_%%' AS redrawn) AS r "
+        "WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
@@ -1250,9 +1258,11 @@ async def assignment_pdf(
         download_name = f"{safe_title} - {'Answer Key' if variant == 'teacher' else 'Student'}.pdf"
         if row["output_template_id"] == "teacher_guide":
             download_name = f"{safe_title}.pdf"
+    from src.lms_agents.tools.sheet_codes import redraws_grids
+    redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page its coded copies print (Phase 183)
     try:
         info = await asyncio.to_thread(
-            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name
+            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name, redraw_grids=redraw
         )
     except PdfUnavailable as exc:
         return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)

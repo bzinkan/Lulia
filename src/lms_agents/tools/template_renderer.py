@@ -28,7 +28,8 @@ import re
 from pathlib import Path
 
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
-from src.lms_agents.tools.visual_renderer import LABEL_TASK_TYPES, for_answer_key, get_visual_css, render_visual
+from src.lms_agents.tools.visual_renderer import (LABEL_TASK_TYPES, for_answer_key, get_visual_css, grid_floor, is_grid,
+                                                  natural_size, render_visual)
 from src.lms_agents.tools import sheet_looks as looks
 from src.lms_agents.tools import week_story
 from src.lms_agents.tools import subject_themes
@@ -386,7 +387,11 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .ticket .answer-line { height: 22px; margin-top: 6px; }
       /* One ticket to a page the teacher asked for (Phase 182): the page's spare room goes over each answer line. */
       .sheet .ticket .once .question > .answer-line { height: calc(22px + var(--ticket-room, 0in)); }
-      .sheet .ticket .question-visual { zoom: .6; margin: 2px 0 4px 38px; padding: 0; }
+      /* A drawing prints at its own size, as in the Word copy (Phase 183). Only two tickets that share a page, with
+         the cut line between them, draw theirs at 60%: a coded copy keeps one ticket and no cut line
+         (`sheet_codes.one_ticket`), and a ticket with a coordinate grid never prints twice (`ticket_fits_twice`). */
+      .sheet .ticket .question-visual { margin: 2px 0 4px 38px; padding: 0; }
+      .sheet .ticket:has(+ .sheet-cut) .question-visual, .sheet .sheet-cut + .ticket .question-visual { zoom: .6; }
       .sheet .sheet-cut { border-top: 2px dashed var(--t-border); margin: 14px 0 16px; }
       .sheet .answer-lines-multi { margin: 10px 0 0 38px; }
       .sheet .answer-lines-multi .line { height: 28px; border-bottom: 2px solid var(--t-border); }
@@ -1502,8 +1507,11 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
                 answer_html = fractions.WORK_SPACE if fraction_layout else '<div class="answer-line"></div>'
 
         graph_class = " graph-item" if grid and not (q.get("visual") or {}).get("size") else ""
+        # A graph drawn small to print two across keeps boxes a student can count (Phase 183): `grid_floor`.
+        floor = grid_floor(q.get("visual")) if graph_class else None
+        graph_style = f' style="--grid-floor:{floor:g}px"' if floor else ""
         blocks.append(f"""
-        <div class="question{graph_class}">
+        <div class="question{graph_class}"{graph_style}>
           <div><span class="qnum">{num}</span><span class="question-text">{text}</span>{diff_badge}{pts_html}</div>
           {visual_html}
           {answer_html}
@@ -1551,7 +1559,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         .sheet .math-work-space {{ min-height: {room}; margin: 6px 0; border-bottom: 1px solid var(--t-border); }}
         .sheet .q-row > .question.graph-item {{ padding: 4px 0 !important; margin: 2px 0 !important; }}
         .sheet .graph-item > .question-visual {{ padding: 0 !important; margin: 2px 0 !important; }}
-        .sheet .graph-item > .question-visual > svg {{ width: auto; max-width: 100%; height: auto; max-height: {grid_height}px; }}
+        .sheet .graph-item > .question-visual > svg {{ width: auto; max-width: 100%; height: auto; max-height: max({grid_height}px, var(--grid-floor, 0px)); }}
         .sheet .graph-item:has(.math-work-space) {{ display: flow-root; }}
         .sheet .graph-item:has(.math-work-space) > .question-visual {{ float: left; margin: 4px 16px 0 0 !important; }}
         .sheet .graph-item > .math-work-space {{ overflow: hidden; }}
@@ -1627,8 +1635,9 @@ def ticket_fits_twice(questions, has_passage: bool = False, figures: bool = Fals
     """Whether two copies of an exit ticket share one Letter page. A deterministic
     estimate in inches (band + name bar, a line per question, more for a visual,
     the week's figure plates) against the printable height; past it the sheet
-    prints one copy per page instead of clipping or spilling."""
-    if has_passage:
+    prints one copy per page instead of clipping or spilling. A coordinate grid is
+    never drawn at the 60% two copies need (Phase 183): a ticket with one prints once."""
+    if has_passage or any(is_grid(q.get("visual")) for q in questions or [] if isinstance(q, dict)):
         return False
     est = 1.25 + sum(0.58 + _visual_inches(q.get("visual") if isinstance(q, dict) else None) for q in questions or [])
     est += SMALL_PLATES_IN if figures else 0
@@ -1648,6 +1657,26 @@ def _figure_plates(content: dict, *, size: str = "sheet") -> str:
     return week_figures.content_plates(content, size=size)
 
 
+# Until Phase 183 a stored page printed its coordinate grids smaller than a student can count on: every drawing of a
+# warm-up or exit ticket at 60%, and a grade 6-12 math worksheet's graphs held to 198 px (184 on the key). The page
+# carries the rule that did it, so a page drawn before can be told from one drawn since.
+_OLD_TICKET_ZOOM = ".sheet .ticket .question-visual { zoom: .6; margin: 2px 0 4px 38px; padding: 0; }"
+_OLD_GRAPH_CAP = re.compile(r"\.graph-item > \.question-visual > svg \{[^}]*max-height: \d+px; \}")
+
+
+def shrank_grids(template_id: str, content, html: str) -> bool:
+    """Whether `html`, a stored page of this sheet, prints its coordinate grids smaller than Phase 183 allows. Only a
+    page that has a grid and the rule that shrank it: drawn again it changes, and every other page is left alone."""
+    if not html or template_id not in ("warm_up", "exit_ticket", "worksheet") or not isinstance(content, dict):
+        return False
+    questions = content.get("questions")
+    if not isinstance(questions, list) or not any(isinstance(q, dict) and is_grid(q.get("visual")) for q in questions):
+        return False
+    if template_id == "worksheet":
+        return bool(_OLD_GRAPH_CAP.search(html))
+    return _OLD_TICKET_ZOOM in html
+
+
 # A drawing printed in the diagram box (a library diagram, a painted science picture, Phase 173) is about 3 inches tall.
 _DRAWING_TYPES = ("science_drawing", "labeled_diagram", "diagram")
 
@@ -1656,7 +1685,13 @@ def _visual_inches(visual) -> float:
     if not visual:
         return 0.0
     kind = str(visual.get("type") or "").strip().lower() if isinstance(visual, dict) else ""
-    return 3.3 if kind in _DRAWING_TYPES else 0.65
+    if kind in _DRAWING_TYPES:
+        return 3.3
+    if is_grid(visual):            # a ticket prints its grid at its own size (Phase 183), up to 4 inches
+        size = natural_size(visual)
+        if size:
+            return round(size[1] / 96 + 0.1, 2)
+    return 0.65
 
 
 def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) -> str:

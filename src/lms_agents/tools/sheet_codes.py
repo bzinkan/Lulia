@@ -498,9 +498,34 @@ def print_block(row: dict) -> str | None:
     return None
 
 
-def _source_pdf(row: dict, template: str) -> bytes:
+def printed_from_stored_page(conn, assignment_id: str, version: int) -> bool:
+    """Whether copies of this version were printed with scan codes from its stored page
+    rather than from the page drawn again with full-size grids (Phase 183). Rows stamped
+    before Phase 183 say nothing, so they are the stored page."""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT 1 FROM sheet_codes WHERE assignment_id = %s::uuid AND version = %s "
+                    "AND pages IS NOT NULL AND COALESCE(meta->>'page', 'stored') <> 'drawn' LIMIT 1",
+                    (str(assignment_id), int(version or 1)))
+        return cur.fetchone() is not None
+    finally:
+        cur.close()
+
+
+def redraws_grids(conn, assignment_id: str, row: dict) -> bool:
+    """Whether this sheet is shown and printed drawn again with full-size grids (Phase 183,
+    `assignment_pdf.grids_redrawn`). Not when copies of this version were already printed
+    with codes from its stored page: a reprint for a student who lost theirs, and the
+    page the teacher sees, stay the page the class has, so its codes, pages and covered
+    names still match. Any change to the sheet makes a new version, drawn afresh."""
+    from src.lms_agents.tools.assignment_pdf import grids_redrawn
+    return grids_redrawn(row) and not printed_from_stored_page(conn, assignment_id, row.get("version") or 1)
+
+
+def _source_pdf(row: dict, template: str, *, redraw_grids: bool = True) -> bytes:
     """The student page as a PDF. A shelf copy keeps its page as a stored file, and a
-    teacher's own sheet its uploaded pages in the private uploads bucket."""
+    teacher's own sheet its uploaded pages in the private uploads bucket. ``redraw_grids``
+    as in `assignment_pdf.html_for`."""
     from src.lms_agents.tools import own_sheets, storage
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable, html_for, html_to_pdf_bytes
 
@@ -510,7 +535,7 @@ def _source_pdf(row: dict, template: str) -> bytes:
         if data:
             return data
         raise PdfUnavailable("This sheet's pages could not be read. Upload it again.")
-    html = html_for(row, "student")
+    html = html_for(row, "student", redraw_grids=redraw_grids)
     if html.strip():
         return html_to_pdf_bytes(one_ticket(html) if template in ("exit_ticket", "warm_up") else html)
     paths = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
@@ -531,7 +556,7 @@ def _has_student_page(row: dict) -> bool:
     from src.lms_agents.tools.own_sheets import own_meta
 
     paths = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
-    return bool(html_for(row, "student").strip() or paths.get("pdf_url") or paths.get("asset_url")
+    return bool(html_for(row, "student", redraw_grids=False).strip() or paths.get("pdf_url") or paths.get("asset_url")
                 or own_meta(row).get("pdf_key"))
 
 
@@ -548,7 +573,9 @@ def names_of_stored_sheet(conn, assignment_id: str) -> dict[str, list[list[float
         row = cur.fetchone()
         if not row:
             return None
-        src = fitz.open(stream=upright(_source_pdf(dict(row), row.get("output_template_id") or "")), filetype="pdf")
+        # The copies were printed before their names were measured, so from the stored page (Phase 183).
+        src = fitz.open(stream=upright(_source_pdf(dict(row), row.get("output_template_id") or "", redraw_grids=False)),
+                        filetype="pdf")
         rects = find_name_rects(src)
         src.close()
         cur.execute("UPDATE sheet_codes SET meta = COALESCE(meta, '{}'::jsonb) || %s "
@@ -577,7 +604,8 @@ def tops_of_stored_sheet(conn, assignment_id: str) -> dict[str, float]:
         row = cur.fetchone()
         if not row:
             return {}
-        src = fitz.open(stream=upright(_source_pdf(dict(row), row.get("output_template_id") or "")), filetype="pdf")
+        src = fitz.open(stream=upright(_source_pdf(dict(row), row.get("output_template_id") or "", redraw_grids=False)),
+                        filetype="pdf")
         tops = find_tops(src)
         src.close()
         cur.execute("UPDATE sheet_codes SET meta = COALESCE(meta, '{}'::jsonb) || %s "
@@ -623,6 +651,10 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
     if not _has_student_page(row):
         raise PdfUnavailable("This assignment has no rendered copy yet.")
     version = int(row.get("version") or 1)
+    # A page stored with small grids is printed drawn again, unless this version's copies came from it (Phase 183).
+    from src.lms_agents.tools.assignment_pdf import grids_redrawn
+    old_page = grids_redrawn(row)
+    redraw = old_page and not printed_from_stored_page(conn, assignment_id, version)
     kind = kind or ("class_set" if class_id else "master")
     students = roster(conn, class_id) if class_id and kind in ("class_set", "students") else []
     if kind == "students":
@@ -660,15 +692,17 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
     pages = None
     if not cached:
         from src.lms_agents.tools.own_sheets import name_boxes, own_meta
-        pdf, meta = stamp_pdf(_source_pdf(row, template), copies, row.get("title") or "", duplex=duplex,
-                              name_box=name_boxes(own_meta(row)) if template == "own_sheet" else None)
+        pdf, meta = stamp_pdf(_source_pdf(row, template, redraw_grids=redraw), copies, row.get("title") or "",
+                              duplex=duplex, name_box=name_boxes(own_meta(row)) if template == "own_sheet" else None)
         storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
         pages = meta["pages"]
         from psycopg2.extras import Json
+        marks = {"name_rect": meta["name_rect"], "name_rects": meta["name_rects"], "tops": meta["tops"]}
+        if old_page:                                # which page these copies are: `printed_from_stored_page`
+            marks["page"] = "drawn" if redraw else "stored"
         cur = conn.cursor()
         cur.execute("UPDATE sheet_codes SET pages = %s, meta = meta || %s WHERE code = ANY(%s)",
-                    (pages, Json({"name_rect": meta["name_rect"], "name_rects": meta["name_rects"], "tops": meta["tops"]}),
-                     [c["code"] for c in copies]))
+                    (pages, Json(marks), [c["code"] for c in copies]))
         conn.commit()
         cur.close()
         log.info(f"[sheet_codes] stamped {key}: {len(copies)} copies x {pages} pages")

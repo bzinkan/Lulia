@@ -22,6 +22,16 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 183 — Coordinate grids print at the size the Word copy draws them (2026-12-07)
+
+Brian printed a coordinate-plane warm-up and its grids were small. The same sheet exported to Word had grids "the right size". The Word copy draws each grid at its own size. The printed page drew every picture on a warm-up or exit ticket at 60%, a rule meant for two tickets on one page that also applied when only one printed. Grade 6-12 math worksheets also held each graph to 198 px. Both printed boxes of 11 to 15 px, under the 17 px a student can count (Phase 161).
+
+- A warm-up or exit ticket prints its pictures at their own size. Only two tickets sharing a page are drawn at 60%, and a ticket with a coordinate grid prints one to a page. On Brian's warm-up the boxes went from 12 px to 20 px, and the sheet is still 2 pages.
+- A graph on a grade 6-12 worksheet is never drawn with boxes under 17 px. A grade 6 sheet of four -6 to 6 grids went from 14.7 px boxes to 17, still 2 pages. The high-school review's sheet of ten graphs went from 10.7 px to 17.3 and from 2 pages to 3, inside its three-page limit.
+- A sheet already stored is drawn again from its content for the screen and for print, the way reading sheets are. One exception: if copies of that version were already printed with scan codes, it keeps the page the class has, so a reprint still matches their codes and covered names. Any change makes a new version, drawn fresh.
+- Not changed: graphs in a homework packet (still 14.7 px boxes), and quizzes and task cards, which already printed full size.
+- Tests: `tests/test_grids_print_full_size.py` (9).
+
 ## Phase 180 — Typeset equations in classroom materials (2026-12-06)
 
 - Authors and teachers can mark fractions, roots, exponents, logarithm bases and chemical formulas inside editable text. Printed pages use native MathML. Office exports use equation pictures with a readable text fallback. Forms, games and grading use a linear version of the same expression.
