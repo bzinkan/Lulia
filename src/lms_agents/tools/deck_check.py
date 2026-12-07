@@ -73,7 +73,9 @@ def plain(content: dict, work_order: dict, *, own_questions: bool = True) -> lis
     """The slides as a person reads them, numbered, with what the teacher says and the key."""
     deck = content.get("deck") or {}
     from src.lms_agents.tools.humanities_export import deck_readings, rubric_pages
-    pages = deck_readings(content)
+    from src.lms_agents.tools.slide_html_builder import band_for
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    pages = deck_readings(content, band_for(work_order.get("grade_level") or meta.get("grade")))   # as deck_slides pages it
     criteria = rubric_pages(content)
     notes = deck.get("practice_notes") or {}
     questions = _questions(content)

@@ -101,7 +101,16 @@ def reading_pages(sources: list[dict], *, max_chars: int = 600, max_units: int =
     return pages
 
 
-def _slide_chunks(units, breaks, *, prose, line_limit):
+# What one reading slide holds at a type size: characters a row, rows under a one-line heading, and the
+# characters of a heading that still takes one line. The deck's sizes are its grade band's (.passage-text in
+# slide_html_builder: 46, 38, 32 and 28 px on a 1920 px slide), measured in Chromium with each band's look,
+# whose fonts are wider than the fallbacks, and kept about 15% under what fit so a wider text and the
+# paragraph numbers still fit. Student slides set every grade's reading at 17 pt (student_slides._reading_text).
+SLIDE_TEXT = {"k2": (58, 8, 36), "g35": (72, 12, 44), "g68": (86, 14, 52), "g912": (98, 15, 60),
+              "student": (88, 13, 64)}
+
+
+def _slide_chunks(units, breaks, *, prose, line_limit, width):
     """Count authored line breaks, wrapping, stanza gaps and paragraph spacing within a slide."""
     rows = 0
     page, page_breaks = [], []
@@ -109,9 +118,9 @@ def _slide_chunks(units, breaks, *, prose, line_limit):
         new_unit = True
         for line in unit.splitlines(keepends=True) or [""]:
             raw = line.rstrip("\r\n")
-            # The largest grade-band font and the fixed PowerPoint box determine this budget.
-            width = 30 if any(ord(char) > 0x2FFF for char in raw) else 44
-            pieces = wrap(raw, width=width, expand_tabs=False, replace_whitespace=False,
+            # A character of Chinese, Japanese or Korean is about twice as wide as a letter.
+            row = width // 2 if any(ord(char) > 0x2FFF for char in raw) else width
+            pieces = wrap(raw, width=row, expand_tabs=False, replace_whitespace=False,
                           drop_whitespace=False, break_on_hyphens=False) or [""]
             pieces[-1] += line[len(raw):]
             for piece in pieces:
@@ -131,8 +140,10 @@ def _slide_chunks(units, breaks, *, prose, line_limit):
         yield page, page_breaks
 
 
-def slide_reading_pages(sources: list[dict]) -> list[dict]:
-    """Paginate both the document and its identifying information for fixed-size slide text boxes."""
+def slide_reading_pages(sources: list[dict], band: str = "k2") -> list[dict]:
+    """Paginate both the document and its identifying information for the slide text boxes of one type size
+    (a key of SLIDE_TEXT: the deck's grade band, or "student")."""
+    width, rows, heading_width = SLIDE_TEXT.get(band, SLIDE_TEXT["k2"])
     pages = []
     for index, source in enumerate(sources, 1):
         heading, credit = source_heading(source), source_credit(source)
@@ -142,13 +153,15 @@ def slide_reading_pages(sources: list[dict]) -> list[dict]:
             details = "\n".join(part for part in (heading, credit) if part)
             label = source.get("label") or f"Reading {index}"
             heading = label if len(label) <= 36 and len(label.splitlines()) == 1 else f"Reading {index}"
-            for parts, _ in _slide_chunks([details], (), prose=False, line_limit=7):
+            for parts, _ in _slide_chunks([details], (), prose=False, line_limit=7, width=width):
                 source_pages.append({"heading": heading, "credit": parts[0][1].rstrip("\r\n"),
                                      "paragraphs": [], "breaks_before": []})
             credit = ""
         unit = source["unit"]
+        # The credit (small type, one or two lines) and a heading long enough for two lines take rows from the text.
+        line_limit = rows - (0 if not credit else 1 if len(credit) <= width else 2) - (len(heading) > heading_width)
         for parts, breaks in _slide_chunks(source["units"], source.get("breaks_before", []),
-                                           prose=unit != "line", line_limit=6 if credit else 8):
+                                           prose=unit != "line", line_limit=line_limit, width=width):
             source_pages.append({"heading": heading, "credit": credit,
                                  "paragraphs": [(n, s.rstrip("\r\n")) for n, s in parts], "breaks_before": breaks})
         for number, page in enumerate(source_pages, 1):
@@ -173,8 +186,9 @@ def revised_export(row: dict) -> bool:
     return bool(has_art and artwork_caption(order))
 
 
-def deck_readings(content: dict) -> list[dict]:
-    return slide_reading_pages(read_sources(content))
+def deck_readings(content: dict, band: str) -> list[dict]:
+    """The reading slides of a deck whose sizes are `band`'s (slide_html_builder.band_for of its grade)."""
+    return slide_reading_pages(read_sources(content), band)
 
 
 def reading_label(page: dict) -> str:

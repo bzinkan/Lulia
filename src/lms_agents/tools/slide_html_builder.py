@@ -492,7 +492,7 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
             title="Our goal", notes=deck.get("objective_notes") or "")
 
     from src.lms_agents.tools.humanities_export import deck_readings, reading_label
-    for index, page in enumerate(deck_readings(content), 1):
+    for index, page in enumerate(deck_readings(content, band), 1):
         pieces = []
         for n, line in page["paragraphs"]:
             spacing = "margin:1em 0 0;" if n in page["breaks_before"] else "margin:0;" if page["unit"] == "line" else ""

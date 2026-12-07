@@ -132,7 +132,7 @@ def _lesson(parts: dict, row: dict, math: bool) -> tuple[list[dict], list[str], 
     if not sources and not math and lesson.get("reading"):
         reading = lesson["reading"]
         sources = [{"title": reading["title"], "unit": "paragraph", "units": reading["paragraphs"]}]
-    return slide_reading_pages(sources), lesson.get("tutorial") or [], (lesson.get("examples") or {}) if math else {}
+    return slide_reading_pages(sources, "student"), lesson.get("tutorial") or [], (lesson.get("examples") or {}) if math else {}
 
 
 def _reading_text(page: dict) -> list[tuple]:

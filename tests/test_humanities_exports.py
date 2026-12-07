@@ -136,7 +136,7 @@ def test_long_source_details_and_hard_breaks_stay_inside_the_visible_slide():
     from src.lms_agents.tools.slide_html_builder import deck_documents
 
     row = crowded_source_row()
-    pages = deck_readings(row["content_json"])
+    pages = deck_readings(row["content_json"], "g68")   # grade 8
     numbered = [(n, text) for page in pages for n, text in page["paragraphs"] if "Source row" in text or "FINAL CLUE" in text]
     assert len(numbered) > 1 and all(number == 2 for number, _ in numbered)
     student_html, _ = student_slides.student_slides_html(row)
@@ -177,6 +177,73 @@ def test_long_source_details_and_hard_breaks_stay_inside_the_visible_slide():
                 rendered = " ".join(text)
                 assert all(marker in rendered for marker in ("TITLE END", "ARCHIVE END", "FINAL CLUE"))
                 assert rendered.count("Source row") == 50
+        finally:
+            browser.close()
+
+
+def test_a_reading_slide_holds_what_its_grades_type_holds():
+    """A reading is paged by the type size of the class's grade, so a 320-word story is a few slides in grade 4,
+    not one every 40 words; and the editable PowerPoint sets the type a page needs."""
+    from src.lms_agents.tools.assignment_pptx import _reading_size
+    from src.lms_agents.tools.humanities_export import slide_reading_pages
+    units = [" ".join(f"word{j}" for j in range(i * 40, i * 40 + 40)) for i in range(8)]
+    story = {"id": "s", "label": "Story", "title": "Story", "origin": "legacy", "unit": "paragraph", "units": units}
+    pages = {band: slide_reading_pages([story], band) for band in ("k2", "g35", "g68", "g912", "student")}
+    count = {band: len(got) for band, got in pages.items()}
+    assert count["k2"] > count["g35"] > count["g68"] >= count["g912"] and count["g35"] <= 4 and count["student"] <= 3
+    for got in pages.values():
+        rebuilt = {}
+        for page in got:
+            for n, text in page["paragraphs"]:
+                rebuilt[n] = rebuilt.get(n, "") + text
+        assert [rebuilt[n] for n in range(1, 9)] == units
+
+    def size(page):
+        return _reading_size({**page, "attribution": page["credit"]}, 12.13, 6.05)
+    assert size({"heading": "Story", "credit": "", "paragraphs": [(1, "A short line.")], "breaks_before": []}) == 24
+    assert 18 <= size(pages["g912"][0]) < 24
+    # PowerPoint draws the empty line between stanzas at the poem's own size.
+    poem = {"heading": "Poem", "credit": "", "paragraphs": [(n, "And all I ask is a tall ship and a star to steer her by;")
+                                                           for n in range(1, 13)], "breaks_before": []}
+    assert size({**poem, "breaks_before": [4, 7, 10]}) < size(poem)
+
+
+def test_a_full_reading_slide_stays_inside_the_slide_at_every_grade():
+    from playwright.sync_api import sync_playwright
+    from src.lms_agents.tools.slide_html_builder import deck_documents
+    inside = """() => {
+        const body = document.querySelector('.slide .body').getBoundingClientRect();
+        let words = 0;
+        for (const block of document.querySelectorAll('.passage-title,.passage-text')) {
+            const nodes = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+            for (let node; (node = nodes.nextNode()); ) {
+                for (const m of node.nodeValue.matchAll(/[^\\s]+/g)) {
+                    const range = document.createRange();
+                    range.setStart(node, m.index);
+                    range.setEnd(node, m.index + m[0].length);
+                    for (const r of range.getClientRects())
+                        if (r.top < body.top - 1 || r.bottom > body.bottom + 1 || r.left < body.left - 1 || r.right > body.right + 1)
+                            throw Error('Outside the slide: ' + m[0]);
+                    words += 1;
+                }
+            }
+        }
+        return words;
+    }"""
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch(args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1920, "height": 1080})
+        page.route("https://**/*", lambda route: route.abort())
+        try:
+            for grade in ("K", "4", "7", "11"):
+                row = material()
+                row["work_order"]["grade_level"] = grade
+                shown = 0
+                for document in deck_documents(row["content_json"], row["work_order"]):
+                    if document["kind"] == "passage":
+                        page.set_content(document["html"])
+                        shown += page.evaluate(inside)
+                assert shown > sum(len(s["text"].split()) for s in row["content_json"]["sources"])
         finally:
             browser.close()
 

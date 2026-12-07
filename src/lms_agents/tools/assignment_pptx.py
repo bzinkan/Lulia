@@ -128,7 +128,7 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
     """The deck's slides as data, in ``deck_slides`` order: {kind, title, chip, notes, ...}."""
     from src.lms_agents.tools.humanities_export import cited_content, deck_readings, reading_label
     from src.lms_agents.tools.slide_artwork import question_art, teaching_art
-    from src.lms_agents.tools.slide_html_builder import ANSWERS_PER_KEY_SLIDE, _short, shown_subject
+    from src.lms_agents.tools.slide_html_builder import ANSWERS_PER_KEY_SLIDE, _short, band_for, shown_subject
 
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
@@ -162,7 +162,7 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
         add("objective", title="Our goal", chip=f"Today · {chip_meta}".strip(" ·"), text=objective,
             terms=[str(t) for t in terms if t][:4], notes=deck.get("objective_notes") or "")
 
-    for page in deck_readings(content):
+    for page in deck_readings(content, band_for(grade)):
         add("passage", title=page["heading"], chip=f"{reading_label(page)} · {chip_meta}".strip(" ·"),
             heading=page["heading"], paragraphs=page["paragraphs"], attribution=page["credit"], breaks_before=page["breaks_before"],
             notes=("Read aloud or have students read silently. " + page["credit"]).strip())
@@ -224,6 +224,27 @@ def _size_for(text: str, sizes: tuple[tuple[int, int], ...]) -> int:
         if length <= limit:
             return size
     return sizes[-1][1]
+
+
+def _reading_size(page: dict, width: float, height: float) -> int:
+    """The largest type, up to 24 pt, at which a reading page (`deck_outline`'s passage slide) fits its box.
+    Reckoned as Arial at half an em a character, lines 1.2 em apart, each paragraph 0.35 em after (`_textbox`)
+    and the box's own 0.1 in sides and 0.05 in top and bottom; a page holds what the deck's slide holds.
+    PowerPoint draws the empty paragraph between stanzas a line of the reading's size high, not 8 pt."""
+    from textwrap import wrap
+
+    def tall(text: str, size: float) -> float:
+        per_line = max(1, int((width - 0.2) * 72 / (size * 0.5)))
+        lines = sum(len(wrap(line, per_line) or [""]) for line in str(text).split("\n"))
+        return size * (1.2 * lines + 0.35)
+
+    fixed = (tall(page["heading"], 28) if page["heading"] else 0) + (tall(page["attribution"], 15) if page["attribution"] else 0)
+    stanzas = sum(1 for n, _ in page["paragraphs"] if n in page["breaks_before"])
+    for size in (24, 22, 20, 18, 16, 14, 13):
+        text = sum(tall(f"{n}  {line}", size) for n, line in page["paragraphs"]) + stanzas * (size * 1.2 + 8 * 0.35)
+        if fixed + text <= (height - 0.1) * 72:
+            return size
+    return 12
 
 
 def _textbox(slide, x, y, w, h, paragraphs, *, align="left", anchor="top"):
@@ -432,8 +453,7 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
             _textbox(slide, margin + 0.4, 1.6, width - 0.8, 4.8, paras, align="center", anchor="middle")
         elif kind == "passage":
             paras = [(s["heading"], 28, True, INK)] if s["heading"] else []
-            words = sum(len(p.split()) for _, p in s["paragraphs"])
-            size = 24 if words <= 80 else 21 if words <= 110 else 18
+            size = _reading_size(s, width, SLIDE_H - top - 0.4)
             for n, text in s["paragraphs"]:
                 if n in s["breaks_before"]:
                     paras.append(("", 8, False, INK))
