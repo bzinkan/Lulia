@@ -30,6 +30,8 @@ from pathlib import Path
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
 from src.lms_agents.tools.visual_renderer import LABEL_TASK_TYPES, for_answer_key, get_visual_css, render_visual
 from src.lms_agents.tools import sheet_looks as looks
+from src.lms_agents.tools import week_story
+from src.lms_agents.tools import subject_themes
 
 log = logging.getLogger(__name__)
 
@@ -860,13 +862,14 @@ def _lines(html_text: str) -> int:
     return sum(-(-len(run) // LINE_CHARS) for run in runs if run)
 
 
-def first_drawing_cap(visual, directions: str, boxes: list[str], layout: dict | None = None) -> int | None:
+def first_drawing_cap(visual, directions: str, boxes: list[str], layout: dict | None = None, *,
+                      extra_px: int = 0) -> int | None:
     """The height in px the first question's drawing may print at so its question shares page one with what prints
     before it, or None to leave it alone: no bigger drawing, nothing before the questions but the directions (it
     fits), room for it as it is, or so little room that the question is better whole on page two."""
     from src.lms_agents.tools import visual_renderer
     boxes = [b for b in boxes if b and b.strip()]
-    if not boxes or not visual_renderer.drawing_size(visual):
+    if not (boxes or extra_px) or not visual_renderer.drawing_size(visual):
         return None
     size = visual_renderer.natural_size(visual)
     if size is None:
@@ -874,7 +877,7 @@ def first_drawing_cap(visual, directions: str, boxes: list[str], layout: dict | 
     layout = layout or {}
     zoom = TEXT_SIZES.get(layout.get("text_size"), 1)
     work = {"medium": 76, "large": 200}.get(layout.get("work_space"), 0)     # what the answer line grows by
-    taken = HEADER_PX + (_lines(directions) * LINE_PX + 18) * zoom
+    taken = HEADER_PX + (_lines(directions) * LINE_PX + 18) * zoom + extra_px
     taken += sum(_lines(box) * LINE_PX * zoom + BOX_PX * (len(re.findall(r'class="scaffold[ "]', box)) or 1)
                  for box in boxes)
     room = int(PAGE_PX - taken - QUESTION_PX * zoom - work - 12)
@@ -1217,8 +1220,20 @@ def _sheet_band(title: str, kicker: str, chips_html: str, *, answer_key: bool = 
         return looks.head(title, kicker, answer_key=answer_key, slim=slim, score=score)
     ak = " — Answer Key" if answer_key else ""
     cls = "sheet-band slim" if slim else "sheet-band"
-    return (f'<div class="{cls}"><div class="kicker">Lulia Lesson Lab · {kicker}</div>'
+    return (f'<div class="{cls}"><div class="kicker">Lulia Lesson Lab · {kicker}{_story_kick()}</div>'
             f'<h1>{title}{ak}</h1><div class="meta">{chips_html}</div></div>')
+
+
+def _story_kick() -> str:
+    """" · Tuesday · Compare" for the classic band's kicker on a day of a science week's story (Phase 176)."""
+    line = week_story.step_line(looks.meta().get("story"))
+    return f" · {line}" if line else ""
+
+
+def _with_story(meta: dict | None, content) -> dict | None:
+    """The render's meta with the day's story, which the header prints over the title (Phase 176)."""
+    story = week_story.of_content(content)
+    return {**(meta or {}), "story": story} if story else meta
 
 
 def _sheet_doc(title: str, body: str, *, answer_key: bool = False) -> str:
@@ -1409,9 +1424,10 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     if looks.current():
         band_html = looks.head(title, kicker, answer_key=answer_key)
     else:
-        band_html = (f'<div class="sheet-band">\n    <div class="kicker">Lulia Lesson Lab · {kicker}</div>\n'
+        band_html = (f'<div class="sheet-band">\n    <div class="kicker">Lulia Lesson Lab · {kicker}{_story_kick()}</div>\n'
                      f'    <h1>{title}{ak_label}</h1>\n    <div class="meta">{chips}</div>\n  </div>')
     directions = f'<div class="instructions">{fractions.fraction_text(instructions) if fraction_layout else instructions}</div>'
+    plates = _figure_plates(content)
     marker = fractions.LAYOUT_MARKER if fraction_layout else ""
     layout_class = " fraction-sheet" if fraction_layout else ""
     css = fractions.CSS if fraction_layout or art else ""
@@ -1432,7 +1448,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     # height that is left (`first_drawing_cap`). Never under a passage or the fractions example, which take the page.
     first = questions[0] if questions and isinstance(questions[0], dict) else {}
     cap = None if (passage_html or fraction_example or not blocks or 'class="q-row"' in blocks[0]) else first_drawing_cap(
-        _visual_for(first, answer_key), directions, [word_bank_html, scaffolds_top], page_layout(content))
+        _visual_for(first, answer_key), directions, [word_bank_html, scaffolds_top], page_layout(content),
+        extra_px=(FIGURE_PLATES_PX + (FIGURE_CREDIT_PX if "fig-credit" in plates else 0)) if plates else 0)
     if cap:
         questions_html = questions_html.replace('<div class="question">', '<div class="question first-fit">', 1)
         css += (f'\n    <style id="first-fit">@media print {{ .sheet .question.first-fit > .question-visual > svg '
@@ -1442,6 +1459,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
   {band_html}
   <div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span><span class="fill"></span></div>
   {directions}
+  {plates}
   {passage_html}
   {word_bank_html}
   {fraction_example}
@@ -1492,15 +1510,29 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
     return _sheet_doc(title, page1 + page2)
 
 
-def ticket_fits_twice(questions, has_passage: bool = False) -> bool:
+def ticket_fits_twice(questions, has_passage: bool = False, figures: bool = False) -> bool:
     """Whether two copies of an exit ticket share one Letter page. A deterministic
-    estimate in inches (band + name bar, a line per question, more for a visual)
-    against the printable height; past it the sheet prints one copy per page
-    instead of clipping or spilling."""
+    estimate in inches (band + name bar, a line per question, more for a visual,
+    the week's figure plates) against the printable height; past it the sheet
+    prints one copy per page instead of clipping or spilling."""
     if has_passage:
         return False
     est = 1.25 + sum(0.58 + _visual_inches(q.get("visual") if isinstance(q, dict) else None) for q in questions or [])
+    est += SMALL_PLATES_IN if figures else 0
     return est * 2 + 0.35 <= 9.8
+
+
+# The week's figures (Phase 175) print as lettered plates under a sheet's directions: 1.75in drawings with a caption on a
+# page, 1.2in on a half page. Heights for the layout's estimates, in the same units they use.
+FIGURE_PLATES_PX = 232
+FIGURE_CREDIT_PX = 12          # a real photo's credit line under its caption (Phase 177)
+SMALL_PLATES_IN = 1.8
+
+
+def _figure_plates(content: dict, *, size: str = "sheet") -> str:
+    """The week's figures this sheet prints, or "" (a sheet without them prints as before)."""
+    from src.lms_agents.tools import week_figures
+    return week_figures.content_plates(content, size=size)
 
 
 # A drawing printed in the diagram box (a library diagram, a painted science picture, Phase 173) is about 3 inches tall.
@@ -1525,17 +1557,18 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     codes = _codes_in(questions)
     kicker = config.get("name") or "Exit Ticket"
     chips = _code_chips(codes, [f"{len(questions)} questions"])
+    plates = _figure_plates(content, size="small")
     # The K-2 look prints large: one ticket to a page there.
     twice = (not answer_key and looks.current() != "cut_paper"
              and not (_accommodation_font_min(content) or content.get("_extra_answer_space"))
-             and ticket_fits_twice(questions, has_passage=bool(content.get("passage"))))
+             and ticket_fits_twice(questions, has_passage=bool(content.get("passage")), figures=bool(plates)))
 
     def ticket(is_key: bool) -> str:
         qs = "".join(_q_block(q, is_key) for q in questions)
         instr = f'<div class="instructions">{instructions}</div>' if instructions and not twice else ""
         reading = _passage_html(content) if not twice else ""
         return (f'<div class="half-page ticket">{_sheet_band(title, kicker, chips, answer_key=is_key, slim=True)}'
-                f'{_NAMEBAR_SLIM}{instr}{reading}{qs}</div>')
+                f'{_NAMEBAR_SLIM}{instr}{plates}{reading}{qs}</div>')
 
     if answer_key:
         body = ticket(True) + f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
@@ -1562,6 +1595,7 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
         body += ('<div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span>'
                  f'<span class="fill"></span><span class="scorebox">Score <span class="blank"></span> / {_fmt_pts(total)}</span></div>')
     body += f'<div class="instructions">{instructions}</div>'
+    body += _figure_plates(content)
     body += _passage_html(content)
     blocks = [_q_block(q, answer_key, lines=2, show_points=True) for q in questions]
     closing = f'<div class="section-total grand">Total: {_fmt_pts(total)} points</div>' if answer_key else ""
@@ -2602,9 +2636,14 @@ def render_template(
     # A grade-band look (tools/sheet_looks.py) is a theme chosen from the sheet's
     # grade: `meta` carries grade, subject and topic from the work order; a deck
     # carries its own. No grade, or a theme picked on purpose: the classic sheet.
+    worn = None
     if template_id == "slide_deck":
         deck_meta = ((content.get("deck") or {}).get("meta") or {}) if isinstance(content, dict) and isinstance(content.get("deck"), dict) else {}
         look = looks.look_for({"grade": deck_meta.get("grade")}, theme)
+        # A deck wears its subject's theme (Phase 178), from its own meta and title.
+        worn = looks.subject_theme({"grade": deck_meta.get("grade"), "subject": deck_meta.get("subject"),
+                                    "topic": deck_meta.get("topic"), "codes": deck_meta.get("codes") or ()},
+                                   theme, content.get("title"))
     else:
         look = looks.look_for(meta, theme) if template_id in SHEET_FAMILY else None
     theme = look or theme
@@ -2624,9 +2663,12 @@ def render_template(
     if template_id in SHEET_FAMILY:
         content = display_content(content, grade)
     warm(content, theme)
-    token = looks.activate(meta if template_id in SHEET_FAMILY else None, theme if not look else "retro_earth")
+    token = looks.activate(_with_story(meta, content) if template_id in SHEET_FAMILY else None,
+                           theme if not look else "retro_earth")
     try:
-        doc = renderer(content, config, answer_key)
+        with subject_themes.wearing(worn):
+            doc = renderer(content, config, answer_key)
+        doc = looks.wear(doc, look, worn) if worn else looks.wear(doc)       # the whole page in its subject theme
     finally:
         looks.deactivate(token)
     if template_id in SHEET_FAMILY:

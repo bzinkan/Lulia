@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Loader2, Maximize2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { fitted, turnFor, turned } from '@/lib/boardPictures.mjs';
+import { dayStory, storyHeading } from '@/lib/weekStory.mjs';
 
 /**
  * A day's learning objectives and agenda, large enough to project for the class
@@ -124,6 +125,7 @@ function Objectives({ day, className }) {
     : '';
   const objectives = day.learning_objectives || [];
   const agenda = (day.procedures || []).filter(step => step.phase);
+  const story = dayStory(day);
   return (
     <div className="h-full overflow-y-auto">
       <div className="max-w-5xl mx-auto px-10 py-8">
@@ -131,6 +133,13 @@ function Objectives({ day, className }) {
           <p className="text-[20px] font-bold" style={{ color: '#78716C' }}>{[className, when].filter(Boolean).join(' · ')}</p>
           <h1 className="font-serif text-[44px] leading-tight mt-1">{day.title || 'Today'}</h1>
         </div>
+
+        {story && (
+          <section className="mt-8">
+            <h2 className="text-[22px] font-bold uppercase tracking-wider" style={{ color: '#6BA08A' }}>{storyHeading(story)}</h2>
+            <p className="font-serif text-[48px] leading-snug mt-2">{story.question}</p>
+          </section>
+        )}
 
         <section className="mt-8">
           <h2 className="text-[22px] font-bold uppercase tracking-wider" style={{ color: '#D86C52' }}>

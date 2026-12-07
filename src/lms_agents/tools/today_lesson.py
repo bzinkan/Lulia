@@ -217,6 +217,24 @@ def _before(lessons: _Lessons, found: dict, roster) -> Optional[dict]:
     return _for_model({"source": found["source"], "date": found["date"], "ref": ref}, roster) if ref else None
 
 
+def day_figures(cur, teacher_id: str, found: dict, day: date) -> list[dict]:
+    """The week's figures a planned day's sheets print (Phase 175), so a sheet made for that day on Create shows the
+    same ones. [] for a day the plan's first week does not hold, or a day from a pacing map."""
+    from src.lms_agents.tools import week_figures
+    plan_id = (found.get("plan") or {}).get("plan_id") if found.get("source") == "plan" else None
+    if not plan_id or day.weekday() > 4:
+        return []
+    cur.execute("SELECT week_start_date, plan_data->'figures' AS figures FROM lesson_plans "
+                "WHERE plan_id = %s::uuid AND teacher_id = %s::uuid", (str(plan_id), str(teacher_id)))
+    row = cur.fetchone()
+    row = dict(row) if row and not isinstance(row, dict) and hasattr(row, "keys") else row
+    if not row or not isinstance(row.get("figures"), dict) or not row.get("week_start_date"):
+        return []
+    if not 0 <= (day - row["week_start_date"]).days < 7:
+        return []
+    return week_figures.for_day({week_figures.FIELD: row["figures"]}, ("mon", "tue", "wed", "thu", "fri")[day.weekday()])
+
+
 def for_create(cur, teacher_id: str, class_id: str, day: date, *, warm_up: bool = False,
                plan_id: Optional[str] = None) -> Optional[dict]:
     """A day's lesson as Create makes something for it: {date, shown, topic, objective, codes, textbook, step}, or None
@@ -230,6 +248,12 @@ def for_create(cur, teacher_id: str, class_id: str, day: date, *, warm_up: bool 
         return None
     roster = load_roster(cur, str(teacher_id))
     lesson = {"date": found["date"], "shown": shown(found), **_for_model(found, roster)}
+    if figures := day_figures(cur, teacher_id, found, day):
+        lesson["figures"] = figures
+    from src.lms_agents.tools import week_story
+    if found.get("source") == "plan" and day.weekday() < 5 and (story := week_story.of_day(found.get("plan") or {})):
+        # The day's question of the week's story: a sheet made for the day is titled with it, as the day's own (Phase 176).
+        lesson["story"] = {**story, "day": ("mon", "tue", "wed", "thu", "fri")[day.weekday()]}
     if not warm_up:
         return lesson
     before = _before(lessons, found, roster)

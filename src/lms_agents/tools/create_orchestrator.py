@@ -1305,7 +1305,7 @@ async def run_turn(
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             ctx["day"] = {"date": found["date"], "topic": topic, "class_id": str(cls["class_id"]),
-                          **{key: found[key] for key in ("objective", "step") if found.get(key)}}
+                          **{key: found[key] for key in ("objective", "step", "figures", "story") if found.get(key)}}
             if found.get("textbook") and kind != WARM_UP:
                 ctx["lesson"] = {**found["textbook"], "topic": topic}
             if not thread.get("title"):
@@ -1535,6 +1535,12 @@ async def run_turn(
                     payload["topic"] = f"{topic}. Learning objective: {on_day['objective']}"
                 if tid == WARM_UP and on_day.get("step"):
                     payload["lesson_step"] = on_day["step"]       # the plan's own Warm-up step (Phase 117)
+                from src.lms_agents.tools import week_figures
+                if on_day.get("figures") and week_figures.takes(tid):
+                    payload[week_figures.FIELD] = on_day["figures"]     # the day's figures, as its own sheets (Phase 175)
+                from src.lms_agents.tools import week_story
+                if on_day.get("story") and week_story.takes(tid):
+                    payload[week_story.FIELD] = on_day["story"]         # the day's question as its title (Phase 176)
             slide_total = None
             if guide:
                 from src.lms_agents.tools.teacher_guide import lesson_for_topic

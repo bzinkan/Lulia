@@ -15,7 +15,7 @@ import os
 import tempfile
 from typing import Any
 
-from src.lms_agents.tools import slide_practice as practice
+from src.lms_agents.tools import slide_practice as practice, subject_themes
 from src.lms_agents.tools.assignment_pdf import bucket_name, normalize_variant
 
 log = logging.getLogger(__name__)
@@ -59,6 +59,13 @@ def slides_export_variant(row: dict, variant: str) -> str:
 
 
 def build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
+    """`_build_pptx_bytes` in the row's subject theme (Phase 178)."""
+    from src.lms_agents.tools.sheet_looks import theme_of_row
+    with subject_themes.wearing(subject_themes.active() or theme_of_row(row)):
+        return _build_pptx_bytes(row, variant)
+
+
+def _build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
     """(pptx bytes, slide count) for a deck row. SYNC: call via asyncio.to_thread."""
     from src.lms_agents.tools.deck_assembler import images_to_pptx
     from src.lms_agents.tools.slide_html_builder import deck_documents
@@ -123,7 +130,7 @@ def _plain_visual(visual):
 def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> list[dict]:
     """The deck's slides as data, in ``deck_slides`` order: {kind, title, chip, notes, ...}."""
     import re
-    from src.lms_agents.tools.slide_artwork import question_art, teaching_art
+    from src.lms_agents.tools.slide_artwork import question_art, teaching_art, teaching_caption, teaching_notes
     from src.lms_agents.tools.slide_html_builder import ANSWERS_PER_KEY_SLIDE, _short, shown_subject
 
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
@@ -183,7 +190,8 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
         label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"
         add("teach", title=t.get("title") or f"Teach {i}", chip=f"{label} · {chip_meta}".strip(" ·"),
             heading=str(t.get("title") or ""), bullets=[str(b) for b in (t.get("bullets") or []) if b],
-            visual=_plain_visual(t.get("visual")), artwork=teaching_art(content, t), notes=t.get("notes") or "")
+            visual=_plain_visual(t.get("visual")), artwork=teaching_art(content, t),
+            artwork_caption=teaching_caption(content, t), notes=teaching_notes(content, t))
 
     we = deck.get("worked_example") if isinstance(deck.get("worked_example"), dict) else {}
     if we.get("problem"):
@@ -254,7 +262,7 @@ def _textbox(slide, x, y, w, h, paragraphs, *, align="left", anchor="top"):
             run.font.size = Pt(size)
             run.font.bold = bold
             run.font.name = "Arial"
-            run.font.color.rgb = RGBColor.from_string(color)
+            run.font.color.rgb = RGBColor.from_string(subject_themes.hue(color))
     return shape
 
 
@@ -269,8 +277,8 @@ def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, si
     box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
     box.adjustments[0] = 0.08
     box.fill.solid()
-    box.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
-    box.line.color.rgb = RGBColor.from_string(TEAL)
+    box.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue("FFFFFF"))
+    box.line.color.rgb = RGBColor.from_string(subject_themes.hue(TEAL))
     box.line.width = Pt(2)
     frame = box.text_frame
     frame.word_wrap = True
@@ -286,11 +294,11 @@ def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, si
         p.alignment = PP_ALIGN.CENTER
     p.font.size = Pt(size)
     p.font.name = "Arial"
-    p.font.color.rgb = RGBColor.from_string(INK)
+    p.font.color.rgb = RGBColor.from_string(subject_themes.hue(INK))
     if prompt:
         run = p.add_run()
         run.text = prompt
-        run.font.color.rgb = RGBColor.from_string("9C948C")
+        run.font.color.rgb = RGBColor.from_string(subject_themes.hue("9C948C"))
     return box
 
 
@@ -317,7 +325,7 @@ def add_math_work(slide, layout: practice.MathWork, *, legacy: bool = False) -> 
             else:
                 bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *(Inches(v) for v in rect))
                 bar.fill.solid()
-                bar.fill.fore_color.rgb = RGBColor.from_string(INK)
+                bar.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue(INK))
                 bar.line.fill.background()
 
 
@@ -332,14 +340,22 @@ def _place_picture(slide, picture, x, y, w, h) -> None:
                              Inches(pw), Inches(ph))
 
 
-def _place_art(slide, art: str, x: float, y: float, w: float, h: float) -> None:
+def _place_art(slide, art: str, x: float, y: float, w: float, h: float, *, top: bool = False):
+    """A base64 JPEG as large as fits the box, whole and centred (at the box's top when ``top``)."""
     import base64
     import io
     from pptx.util import Inches
 
-    side = min(w, h)
-    slide.shapes.add_picture(io.BytesIO(base64.b64decode(art)), Inches(x + (w - side) / 2),
-                             Inches(y + (h - side) / 2), width=Inches(side))
+    raw = base64.b64decode(art)
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as image:
+            ratio = image.width / image.height
+    except Exception:  # noqa: BLE001 - an unreadable header is drawn square, as before
+        ratio = 1.0
+    pw, ph = (w, w / ratio) if w / ratio <= h else (h * ratio, h)
+    return slide.shapes.add_picture(io.BytesIO(raw), Inches(x + (w - pw) / 2), Inches(y if top else y + (h - ph) / 2),
+                                    width=Inches(pw), height=Inches(ph))
 
 
 def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
@@ -371,6 +387,13 @@ def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
 
 
 def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: bool = True) -> tuple[bytes, int]:
+    """`_build_editable_pptx_bytes` in the row's subject theme (Phase 178)."""
+    from src.lms_agents.tools.sheet_looks import theme_of_row
+    with subject_themes.wearing(subject_themes.active() or theme_of_row(row)):
+        return _build_editable_pptx_bytes(row, variant, pictures=pictures)
+
+
+def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: bool = True) -> tuple[bytes, int]:
     """(pptx bytes, slide count) with text boxes a teacher can edit. SYNC: call via asyncio.to_thread."""
     import base64
     import io
@@ -402,7 +425,7 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
         slide = prs.slides.add_slide(blank)
         bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(0.14))
         bar.fill.solid()
-        bar.fill.fore_color.rgb = RGBColor.from_string(TEAL)
+        bar.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue(TEAL))
         bar.line.fill.background()
         if s["chip"]:
             _textbox(slide, margin, 0.3, width, 0.5, [(s["chip"], 14, True, GREY)])
@@ -454,8 +477,8 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
             _textbox(slide, margin, top, text_w, 3.6, [(s["text"], _size_for(s["text"], ((80, 34), (160, 28), (260, 24), (999, 20))), False, INK)])
             box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(margin), Inches(5.0), Inches(min(text_w, 6.0)), Inches(1.6))
             box.fill.solid()
-            box.fill.fore_color.rgb = RGBColor.from_string(PAPER)
-            box.line.color.rgb = RGBColor.from_string(TEAL)
+            box.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue(PAPER))
+            box.line.color.rgb = RGBColor.from_string(subject_themes.hue(TEAL))
             frame = box.text_frame
             frame.word_wrap = True
             run = frame.paragraphs[0].add_run()
@@ -463,7 +486,7 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
             run.font.size = Pt(_size_for(run.text, ((60, 24), (120, 20), (200, 16), (999, 13))) if teacher else 20)
             run.font.bold = teacher
             run.font.name = "Arial"
-            run.font.color.rgb = RGBColor.from_string(TEAL if teacher else GREY)
+            run.font.color.rgb = RGBColor.from_string(subject_themes.hue(TEAL if teacher else GREY))
         elif kind == "closing":
             _textbox(slide, margin + 0.4, 1.6, width - 0.8, 4.8,
                      [(s["text"], _size_for(s["text"], ((90, 40), (180, 32), (999, 26))), True, INK)], align="center", anchor="middle")
@@ -479,8 +502,10 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
             bottom = layout.question_bottom if show_work else SLIDE_H - 0.4
             if picture:
                 _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
-            else:
-                _place_art(slide, art, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
+            else:       # a painted picture is never passed off as a photograph (Phase 174); a photo has its credit
+                shape = _place_art(slide, art, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top - 0.35)
+                _textbox(slide, shape.left / 914400, (shape.top + shape.height) / 914400 + 0.04, shape.width / 914400,
+                         0.3, [(s.get("artwork_caption") or "Illustration", 11, False, GREY)])
         if teacher and s["notes"]:
             slide.notes_slide.notes_text_frame.text = s["notes"]
 
@@ -503,7 +528,9 @@ def _board_pictures(assignment_id: str, row: dict, *, download_name: str | None,
     cached = (not force) and storage.exists(bucket, key)
     if not cached:
         try:
-            data, slide_count = board_pptx(content, str(row.get("title") or "Board pictures"))
+            from src.lms_agents.tools.sheet_looks import theme_of_row
+            with subject_themes.wearing(theme_of_row(row)):       # the guide's subject theme (Phase 178)
+                data, slide_count = board_pptx(content, str(row.get("title") or "Board pictures"))
         except ValueError as exc:
             raise PptxUnavailable(str(exc)) from None
         storage.put_bytes(bucket, key, data, content_type=PPTX_MIME)

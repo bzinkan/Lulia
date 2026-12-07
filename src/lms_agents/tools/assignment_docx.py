@@ -466,6 +466,16 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(8)
         _run(p, parts["instructions"], size=size, italic=True)
+    if pictures:        # the week's figures, in grey with their letters, as the sheet prints them (Phase 175)
+        from src.lms_agents.tools import week_figures
+        if figures := week_figures.sheet_art(row.get("content_json") or {}):
+            from PIL import Image
+            with Image.open(io.BytesIO(figures)) as im:
+                wide = im.width
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(6)
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.add_run().add_picture(io.BytesIO(figures), width=Inches(min(6.5, wide / 210)))
 
     if parts["passage"]:
         passage = parts["passage"]

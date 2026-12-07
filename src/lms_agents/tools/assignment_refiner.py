@@ -539,6 +539,11 @@ def build_prompt(
             "YOUR PREVIOUS ATTEMPT FAILED THESE CHECKS. Fix exactly these and change nothing else:\n"
             + "\n".join(f"- {n}" for n in revision_notes)
         )
+    from src.lms_agents.tools import week_figures, week_story
+    if (figures := week_figures.refine_block(content)) and week_figures.takes(intent.template_id):
+        sections.append(figures)        # the week's figures, which the change keeps (Phase 175)
+    if (story := week_story.refine_block(content)) and week_story.takes(intent.template_id):
+        sections.append(story)          # the day's question, which stays the title (Phase 176)
     from src.lms_agents.tools.slide_artwork import text_model_content
     sections.append("CURRENT CONTENT JSON:\n" + json.dumps(text_model_content(content), indent=2, default=str))
     sections.append("Return the full updated content JSON now.")
@@ -1102,6 +1107,12 @@ def refine_assignment(
                 raise RefineFailed(f"the model call failed: {exc}") from exc
             candidate = _extract_json(text)
             new_content, diff, errors = normalize_and_check(content, candidate, intent, work_order=work_order)
+            # The week's figures stay on a page that prints them, and a question names only those (Phase 175).
+            from src.lms_agents.tools import week_figures, week_story
+            if isinstance(new_content, dict):
+                new_content = week_figures.carry(content if week_figures.takes(intent.template_id) else {}, new_content)
+                new_content = week_story.carry(content if week_story.takes(intent.template_id) else {}, new_content)
+                errors = list(errors) + week_figures.letter_problems(new_content)[0]
             if not errors and not intent.switches_template and nothing_changed(content, new_content, diff):
                 # Handed back as it was. Once more with the stronger model; twice, and the teacher is told so
                 # instead of getting a second copy of the same sheet called "Done".

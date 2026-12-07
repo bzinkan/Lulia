@@ -87,7 +87,9 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
     def _illustrate_instruction():
         from src.lms_agents.tools import slide_artwork
 
-        return slide_artwork.make_teaching_art(wo, read["content"])
+        # A picture for every teach slide that asks for one, painted at the same time and checked (Phase 174).
+        with _usage(wo, aid):
+            return slide_artwork.make_teaching_art(wo, read["content"])
 
     teaching_art = await step.run("illustrate-instruction", _illustrate_instruction)
 

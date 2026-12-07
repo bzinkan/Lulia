@@ -35,7 +35,8 @@ from src.lms_agents.tools.pedagogy_director import (
     video_comprehension_brief,
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
-from src.lms_agents.tools import chat_pictures, create_catalog, grade_line, picture_library, sheet_level, textbook_sheets
+from src.lms_agents.tools import chat_pictures, create_catalog, grade_line, picture_library, sheet_level, textbook_sheets, week_figures
+from src.lms_agents.tools import week_story
 from src.lms_agents.tools.math_figures import MATH_QA_GUIDE, MATH_VISUAL_GUIDE, math_visual_issues
 from src.lms_agents.tools.punnett_square import valid_parents
 from src.lms_agents.tools import diagram_library
@@ -84,7 +85,7 @@ QA_BLOCKING_KINDS = frozenset({
 QA_FIXED_CHECKS = frozenset({
     "implied_visual_missing", "visual_format", "structured_visual", "topic_range",
     "question_count", "banned_terms", "paragraph_reference", "result_drawn", "video_answer_key", "video_evidence",
-    "science_drawing",
+    "science_drawing", "figure_letters",
 })
 # The check each kind of defect is filed under in `qa_report.checks` (what the
 # assignment page and the stored report show).
@@ -482,6 +483,8 @@ def _detect_missing_visuals(content_output: dict) -> list[str]:
             continue
         if q.get("visual"):
             continue  # Visual is attached — nothing implied
+        if week_figures.named(content_output, text):
+            continue  # one of the week's figures at the top of the page is its picture (Phase 175)
         m = _IMPLIED_VISUAL_RE.search(text)
         if m:
             thing = m.group(0).lower().split()[-1]
@@ -597,6 +600,10 @@ def printed_view(content_output: dict, rubric_output: dict | None, template_id: 
         view["boxes_on_the_page"] = boxes
     if content.get("word_bank"):
         view["word_bank"] = content["word_bank"]
+    if figures := week_figures.judge_view(content):
+        view["figures_at_the_top"] = figures
+    if story := week_story.judge_view(content):
+        view["todays_question"] = story
     if with_codes and isinstance(content.get("standards_glossary"), dict):
         view["section_headings"] = content["standards_glossary"]
     view["questions"] = questions
@@ -1839,7 +1846,7 @@ DIFFICULTY DISTRIBUTION: {json.dumps(difficulty)}
 {topic_block}{browser_brief}
 {standards_label}
 {standards_text}
-{grade_line.writer_block(curriculum_output.get("grade_line"))}
+{grade_line.writer_block(curriculum_output.get("grade_line"))}{week_figures.writer_block(work_order)}{week_story.writer_block(work_order)}
 {create_catalog.teaching_direction(work_order)}
 {kb_context}
 {brief_section}
@@ -2250,6 +2257,18 @@ HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask f
   question needs), never because you cannot see the picture.
 - Reading a drawing is the task, not a leak: "Which one is the producer?" under a food chain
   that names its organisms, or a count the child makes from objects drawn in K-2.
+- `figures_at_the_top` print above the questions as drawings, each with only its letter and
+  caption, no labels: `the_drawing_shows` is what it was drawn to show, and the student sees the
+  drawing, never those words. A figure with `the_photo_shows` is a real photograph of that
+  specimen (with a small photo credit under it), described by a person who looked at it. They keep their letters all week, so a page may print Figures A and C
+  with no B, and says so under them. A question that names a figure is answered from that drawing and
+  needs no visual of its own. Marking a figure (trace, circle, bracket, an arrow on it) is done
+  on the drawing; its written part is what the key answers. Report cannot_answer when a question
+  asks for something its figure does not show, or asks the student to read a label off it.
+- `todays_question` is the day's question in a science week's story, with its step (Observe,
+  Compare, Test & revise...). Code prints it as the title, over a line naming the day and the
+  step. The questions work towards it; the title is not a question the student answers on its
+  own, so never report it as unanswered or as off topic.
 
 WHAT TO REPORT. Work every question yourself first and write your own answers in `my_answers`;
 only then read the key. A defect has one kind:
@@ -2499,6 +2518,24 @@ At most 6 minor defects; list every blocking one."""
             "Fix these pictures: " + "; ".join(stand_ins[:6]),
         )
         log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(stand_ins)} science picture problem(s)")
+
+    # Post-check: the week's figures (Phase 175). A question names a figure the page does not print, or the page
+    # prints figures and no question uses one.
+    if week_figures.of_content(content_output):
+        bad_letters, used = week_figures.letter_problems(content_output)
+        if bad_letters or not used:
+            letters = ", ".join(f"Figure {f['letter']}" for f in week_figures.of_content(content_output))
+            problems = bad_letters or [f"No question uses the figures at the top of the page ({letters})"]
+            _fail_fixed_check(
+                result, "figure_letters",
+                f"{len(problems)} figure problem(s)",
+                [f"Figures: {p}" for p in problems],
+                (f"This page prints {letters}. " + ("; ".join(bad_letters[:6]) + ". Point each of those questions at "
+                 "one of these figures, or rewrite it so it names none." if bad_letters else
+                 "Rewrite questions so that they use them: each names a figure by its letter and asks about something "
+                 "a student can see in it.")),
+            )
+            log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(problems)} figure problem(s)")
 
     # The stored flag is the ship rule's decision, not the model's own word: it
     # said false whenever it listed anything, so a sheet that shipped on the
@@ -2869,6 +2906,9 @@ def run_one_attempt(work_order, curriculum_output, pedagogy_brief, teacher_style
         client, work_order, curriculum_output, pedagogy_brief, revision_notes,
         teacher_style=teacher_style, prior_content=prior_content, prior_qa=prior_qa,
     )
+    # The week's figures go on the sheet from the work order, before the checker reads it (Phase 175),
+    # and the day's question of the week's story is its title (Phase 176).
+    content_output = week_story.attach(week_figures.attach(content_output, work_order), work_order)
     rubric_output = run_rubric_agent(client, work_order, content_output)
     set_stage(assignment_id, "checking")
     qa_output = run_qa_agent(
@@ -3049,6 +3089,8 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
             modified = apply_modifications(slide_artwork.text_model_content(content_output), profile, subject, grade)
             slide_artwork.carry_worksheet_artwork(content_output, modified)
             modified = science_drawings.carry(content_output, modified)
+            modified = week_figures.carry(content_output, modified)        # the same figures, by the same letters (Phase 175)
+            modified = week_story.carry(content_output, modified)          # the day's question as its title (Phase 176)
             if work_order.get("delivery") == "student_slides":
                 if cover := slide_artwork.encoded_art(content_output):
                     modified[slide_artwork.FIELD] = cover
@@ -3219,6 +3261,8 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
             client, work_order, curriculum_output, pedagogy_brief, revision_notes,
             teacher_style=teacher_style, prior_content=prior_content, prior_qa=prior_qa,
         )
+        content_output = week_figures.attach(content_output, work_order)       # the week's figures (Phase 175)
+        content_output = week_story.attach(content_output, work_order)         # the day's question (Phase 176)
 
         # Step 4: Rubric Agent
         rubric_output = run_rubric_agent(client, work_order, content_output)

@@ -397,10 +397,10 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
         deck = new_content["deck"]
         if cover:
             new_content[slide_artwork.FIELD] = cover
-        # Science pictures a slide asks for, painted while the teaching art is made (Phase 173).
+        # Science pictures a slide asks for, painted while each teach slide's picture is made (Phases 173-174).
         with ThreadPoolExecutor(max_workers=1) as pool:
             drawing = pool.submit(science_drawings.draw_sheet, new_content, {**work_order, "teacher_id": str(teacher_id)})
-            teaching_art = slide_artwork.make_teaching_art(work_order, new_content)
+            teaching_art = slide_artwork.make_teaching_art({**work_order, "teacher_id": str(teacher_id)}, new_content)
             new_content, drawings = drawing.result()
         if teaching_art:
             new_content[slide_artwork.TEACHING_FIELD] = teaching_art
@@ -531,6 +531,13 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None, pic
         asked = science_drawings.changed(content, new_content)
         new_content, drawings = science_drawings.draw_sheet(science_drawings.carry(content, new_content),
                                                             {**work_order, "teacher_id": str(teacher_id)}, only=asked)
+        # A teach slide's picture is kept while its words are; a slide that asks for a new one gets it (Phase 174).
+        from src.lms_agents.tools import slide_artwork
+        teaching_art = slide_artwork.make_teaching_art({**work_order, "teacher_id": str(teacher_id)}, new_content,
+                                                       before=content.get(slide_artwork.TEACHING_FIELD))
+        new_content.pop(slide_artwork.TEACHING_FIELD, None)
+        if teaching_art:
+            new_content[slide_artwork.TEACHING_FIELD] = teaching_art
 
     from src.lms_agents.tools.sheet_looks import base_theme
     from src.lms_agents.tools.slide_html_builder import deck_slides

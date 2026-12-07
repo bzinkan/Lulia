@@ -20,7 +20,8 @@ import re
 from typing import Any
 
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
-from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, encoded_art, question_art
+from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, TUTORIAL_PICTURES, encoded_art, question_art
+from src.lms_agents.tools import subject_themes, week_figures
 from src.lms_agents.tools.assignment_pdf import bucket_name
 from src.lms_agents.tools import slide_practice as practice
 from src.lms_agents.tools.student_slide_lesson import FIELD as LESSON_FIELD
@@ -35,6 +36,19 @@ LAYOUT = 1                 # raise when the layout changes, so cached files are 
 PASSAGE_CHARS = 900        # about what one slide holds at a readable size
 LESSON_LAYOUT_OFFSET = 10
 ARTWORK_LAYOUT_OFFSET = 20
+TUTORIAL_LAYOUT_OFFSET = 40    # the tutorial as several slides, each with its own picture (Phase 174)
+
+# What each kind of tutorial slide is called on its band.
+TUTORIAL_LABELS = {"hook": "Think about it", "idea": "Learn", "compare": "Compare", "look": "Look closely"}
+# The tutorial's layouts (Phase 178, from Gemini 4 Neon's photo tutorial) are drawn in the teal look's colours, which
+# `subject_themes.hue` turns into the sheet's subject theme: its dark, its pale panel, its tint.
+DARK, SOFT, SURFACE, WHITE, ACCENT_SOFT, LIGHT = "12414B", "DCEDEF", "F1F8F9", "FFFFFF", "FCEDE8", "6FB1BB"
+# The box on a Look closely slide: practice, never read or graded (it has no "Question" label; slide_answers).
+NOTICE_PROMPT = "Type what you notice."
+# A line that points at a picture, said of a slide whose picture could not be made, or of two pictures when one was.
+_POINTS_AT = re.compile(r"\b(?:this|that|the|these|those|each|both|two|first|second|other)\s+(?:pictures?|images?|photos?)\b"
+                        r"|\b(?:in|on) this\b", re.I)
+_POINTS_AT_TWO = re.compile(r"\b(?:these|those|each|both|two|first|second|other)\s+(?:pictures?|images?|photos?)\b", re.I)
 
 
 # Told to the writer after the Topic, so every question can be answered by typing. Never shown to a teacher
@@ -85,17 +99,34 @@ def _screen_pictures(parts: dict, row: dict) -> dict:
     return {n: pic for n, pic in enumerate(drawn) if pic is not None}
 
 
-def _band(slide, prs, label: str):
+def _band(slide, prs, label: str, colour: str = CORAL):
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Inches
 
     bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, Inches(0.14))
     bar.fill.solid()
-    bar.fill.fore_color.rgb = RGBColor.from_string(TEAL)
+    bar.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue(TEAL))
     bar.line.fill.background()
     if label:
-        _textbox(slide, 0.6, 0.3, SLIDE_W - 1.2, 0.5, [(label, 16, True, CORAL)])
+        _textbox(slide, 0.6, 0.3, SLIDE_W - 1.2, 0.5, [(label, 16, True, colour)])
+
+
+def _panel(slide, x, y, w, h, colour: str, shape: str = "rect"):
+    """A filled shape with no line, behind what a slide shows (Phase 178)."""
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches
+
+    kind = MSO_SHAPE.ROUNDED_RECTANGLE if shape == "round" else MSO_SHAPE.RECTANGLE
+    panel = slide.shapes.add_shape(kind, Inches(x), Inches(y), Inches(w), Inches(h))
+    if shape == "round":
+        panel.adjustments[0] = 0.06
+    panel.fill.solid()
+    panel.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue(colour))
+    panel.line.fill.background()
+    panel.shadow.inherit = False
+    return panel
 
 
 def _passage_chunks(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
@@ -109,6 +140,12 @@ def _passage_chunks(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
     if current:
         chunks.append(current)
     return chunks
+
+
+def _reading_size(chunk: list[tuple[int, str]]) -> int:
+    """A short reading prints larger: it fills its slide and reads from the back of the room."""
+    length = sum(len(text) for _, text in chunk)
+    return 24 if length <= 420 else 20 if length <= 650 else 17
 
 
 def _video_url(row: dict) -> str | None:
@@ -129,9 +166,11 @@ def _layout(row: dict) -> int:
     content = row.get("content_json") or {}
     if content.get(LESSON_FIELD):
         layout += LESSON_LAYOUT_OFFSET
-    if encoded_art(content, TUTORIAL_FIELD) or any(
+    if (content.get(LESSON_FIELD) or {}).get("slides"):
+        layout += TUTORIAL_LAYOUT_OFFSET
+    if encoded_art(content, TUTORIAL_FIELD) or content.get(TUTORIAL_PICTURES) or any(
         question_art(content, q.get("question_number")) for q in content.get("questions", []) if isinstance(q, dict)
-    ):
+    ) or week_figures.of_content(content):
         layout += ARTWORK_LAYOUT_OFFSET
     return layout + practice.MATH_STUDENT_LAYOUT_OFFSET if practice.uses_math_work(content, row.get("work_order") or {}) else layout
 
@@ -146,17 +185,151 @@ def _lesson_text(lines: list[str]) -> list[tuple]:
     return [(line, _size_for(line, ((65, 28), (110, 24), (999, 20))), False, INK) for line in lines]
 
 
+def _fit(box: tuple, ratio: float) -> tuple:
+    """A picture of this width-to-height ratio, whole and as large as the box allows, centred across its top."""
+    x, y, w, h = box
+    pw, ph = (w, w / ratio) if w / ratio <= h else (h * ratio, h)
+    return (x + (w - pw) / 2, y, pw, ph)
+
+
+def tutorial_plan(content: dict) -> list[dict]:
+    """The tutorial's slides (Phase 174) as the boxes both the file and the preview draw, so the two match:
+    {label, title, title_box, lines, text_box, sizes, pictures: [(base64 JPEG, (x, y, w, h))]}. A slide whose
+    picture could not be made keeps across the slide only the words that do not point at one, a hook or a last look
+    with no picture is left out, and a comparison missing a picture shows the other."""
+    from src.lms_agents.tools import lesson_photos
+
+    lesson = content.get(LESSON_FIELD) or {}
+    painted = content.get(TUTORIAL_PICTURES) if isinstance(content.get(TUTORIAL_PICTURES), dict) else {}
+    plan, with_picture = [], 0
+    for item in lesson.get("slides") or []:
+        if not isinstance(item, dict) or not item.get("title"):
+            continue
+        shown, captions = [], []
+        for description in item.get("pictures") or []:
+            made = lesson_photos.made_of(painted.get(description))
+            if made and (art := lesson_photos.art(made)):
+                shown.append((art, made["w"] / made["h"]))
+                captions.append(lesson_photos.caption(made))   # "Illustration", or a library photo's credit
+        kind = item.get("kind") if item.get("kind") in TUTORIAL_LABELS else "idea"
+        lines = list(item.get("lines") or [])
+        if not shown:
+            # A slide whose picture could not be made never talks about it; a hook or a last look is only its picture.
+            if kind in ("hook", "look"):
+                continue
+            lines = [line for line in lines if not _POINTS_AT.search(line)]
+            if not lines:
+                continue
+        if kind == "compare" and len(shown) < 2:
+            kind = "idea"
+            lines = [line for line in lines if not _POINTS_AT_TWO.search(line)] or lines[:1]
+        shown = shown[:2 if kind == "compare" else 1]
+        captions = captions[:len(shown)]
+        page = _tutorial_layout(kind, item["title"], lines, shown, with_picture)
+        if shown:
+            with_picture += 1
+        plan.append({"label": TUTORIAL_LABELS[kind], "title": item["title"], "lines": lines, "captions": captions, **page})
+    return plan
+
+
+def _middle(box: tuple, ratio: float) -> tuple:
+    """`_fit`, centred down the box too."""
+    x, y, w, h = _fit(box, ratio)
+    return (x, box[1] + (box[3] - h) / 2, w, h)
+
+
+def _cards(x: float, y: float, w: float, h: float, lines: list[str], steps) -> tuple[list, list]:
+    """Each line on a card of its own down the box, a bar of the theme's colour at its left: (panels, texts)."""
+    gap = 0.16
+    tall = min(1.45, (h - gap * (len(lines) - 1)) / max(1, len(lines)))
+    panels, texts = [], []
+    for i, line in enumerate(lines):
+        top = y + i * (tall + gap)
+        panels += [(x, top, w, tall, SURFACE, "round"), (x, top, 0.09, tall, TEAL, "rect")]
+        texts.append(((x + 0.3, top + 0.05, w - 0.45, tall - 0.1), [(line, _size_for(line, steps), False, INK)], "middle"))
+    return panels, texts
+
+
+def _tutorial_layout(kind: str, title: str, lines: list[str], shown: list[tuple], ideas: int) -> dict:
+    """One tutorial slide's layout (Phase 178, from Gemini 4 Neon's photo tutorial): the hook a split slide with its
+    picture on a dark half; Learn the words on cards beside a framed picture (on the other side from the picture
+    before), or cards across with no picture; Compare a diptych of two framed pictures over the words; Look closely a
+    dark slide, the picture in a white frame, with a box for what students notice. A picture is always whole, and
+    its caption fits under it inside its frame. Every word is in ``texts`` ((box, paragraphs, anchor)); ``title_box``
+    and ``text_box`` are where the title and the lines are, for the checks that nothing covers them."""
+    out = {"panels": [], "notice": None, "label_colour": CORAL, "caption_colour": GREY}
+    if kind == "compare":
+        frames = [(0.6, 1.6, 5.95, 3.95), (6.78, 1.6, 5.95, 3.95)]
+        title_box, text_box = (0.6, 0.85, SLIDE_W - 1.2, 0.7), (0.6, 5.72, SLIDE_W - 1.2, 1.6)
+        pictures = [(art, _middle((fx + 0.2, fy + 0.15, fw - 0.4, fh - 0.62), ratio))
+                    for (art, ratio), (fx, fy, fw, fh) in zip(shown, frames)]
+        out["panels"] = [(*frame, SOFT, "round") for frame in frames]
+        title, steps, title_colour, ink = (title, 30, DARK), ((80, 20), (999, 17)), DARK, INK
+        layout = "diptych"
+    elif kind == "hook":
+        title_box, text_box = (7.35, 0.95, 5.4, 1.5), (7.35, 2.55, 5.4, 4.45)
+        pictures = [(shown[0][0], _middle((0.45, 0.8, 6.0, 6.1), shown[0][1]))]
+        out.update(panels=[(0, 0.14, 6.9, SLIDE_H - 0.14, DARK, "rect")], label_colour=ACCENT_SOFT, caption_colour=SOFT)
+        title, steps, title_colour, ink = (title, 32, DARK), ((60, 24), (100, 21), (999, 19)), DARK, INK
+        layout = "split"
+    elif kind == "look":
+        title_box, text_box = (8.2, 0.95, 4.55, 1.3), (8.2, 2.3, 4.55, 2.6)
+        pictures = [(shown[0][0], _middle((0.7, 1.08, 6.9, 5.35), shown[0][1]))]
+        out.update(panels=[(0, 0.14, SLIDE_W, SLIDE_H - 0.14, DARK, "rect"), (0.5, 0.9, 7.3, 6.15, WHITE, "round")],
+                   label_colour=ACCENT_SOFT, notice=(8.2, 5.1, 4.55, 1.6))
+        title, steps, title_colour, ink = (title, 28, WHITE), ((60, 21), (100, 19), (999, 17)), WHITE, WHITE
+        layout = "observe"
+    elif shown:
+        left = ideas % 2 == 1                           # the picture on the other side from the hook's
+        frame = (0.6, 0.95, 6.75, 5.95) if left else (SLIDE_W - 7.35, 0.95, 6.75, 5.95)
+        tx = 7.7 if left else 0.6
+        title_box, text_box = (tx, 0.95, 5.03, 1.15), (tx, 2.2, 5.03, 4.7)
+        pictures = [(shown[0][0], _middle((frame[0] + 0.22, 1.12, 6.31, 5.2), shown[0][1]))]
+        out["panels"] = [(*frame, SOFT, "round")]
+        title, steps, title_colour, ink = (title, 28, DARK), ((60, 20), (100, 18), (999, 16)), DARK, INK
+        layout = "cards"
+    else:
+        title_box, text_box = (0.6, 0.95, SLIDE_W - 1.2, 1.0), (0.6, 2.05, SLIDE_W - 1.2, 4.9)
+        pictures = []
+        title, steps, title_colour, ink = (title, 34, DARK), ((65, 26), (110, 23), (999, 21)), DARK, INK
+        layout = "cards"
+    texts = [(title_box, [(title[0], title[1], True, title_colour)], "top")]
+    if layout == "cards":
+        panels, cards = _cards(*text_box, lines, steps)
+        out["panels"] += panels
+        texts += cards
+    else:
+        texts.append((text_box, [(line, _size_for(line, steps), False, ink) for line in lines], "top"))
+    return {**out, "layout": layout, "title_box": title_box, "text_box": text_box, "sizes": (title[1], steps),
+            "pictures": pictures, "texts": texts}
+
+
+def _caption_box(box: tuple) -> tuple:
+    x, y, w, h = box
+    return (x, y + h + 0.04, w, 0.3)
+
+
 def _html_art(art: str, label: str) -> str:
     return f'<img alt="{label}" src="data:image/jpeg;base64,{art}" style="object-fit:contain">' if art else ""
 
 
 def drive_variant(row: dict) -> str:
+    """The name a Drive copy is kept under (``google_exports.variant``, 16 characters at most)."""
     layout = _layout(row)
     variant = "chromebook" if layout == 1 else f"chromebook-s{layout}"
-    return variant + "-a" if encoded_art(row.get("content_json")) else variant
+    variant = variant + "-a" if encoded_art(row.get("content_json")) else variant
+    # A grade 7-12 file with a cover picture ran to 18 characters and could not be kept; it loses its "-s".
+    return variant if len(variant) <= 16 else variant.replace("-s", "", 1)
 
 
 def build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math: str | None = None) -> tuple[bytes, int]:
+    """`_build_student_slides_bytes` in the row's subject theme (Phase 178)."""
+    from src.lms_agents.tools.sheet_looks import theme_of_row
+    with subject_themes.wearing(subject_themes.active() or theme_of_row(row)):
+        return _build_student_slides_bytes(row, pictures=pictures, legacy_math=legacy_math)
+
+
+def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math: str | None = None) -> tuple[bytes, int]:
     """(pptx bytes, slide count) of a sheet as a typing activity. SYNC: call via a thread."""
     from pptx import Presentation
     from pptx.util import Inches
@@ -187,33 +360,38 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math:
     width = SLIDE_W - 1.2
 
     cover = prs.slides.add_slide(blank)
-    _band(cover, prs, "")
     art = encoded_art(row.get("content_json"))
+    # A cover with a picture is a dark hero (Phase 178): the slide in the theme's dark, the words light, the boxes white.
+    if art:
+        _panel(cover, 0, 0, SLIDE_W, SLIDE_H, DARK)
+    ink, quiet, head = (WHITE, SOFT, LIGHT) if art else (INK, GREY, TEAL)
+    _band(cover, prs, "")
     cover_width = 7.1 if art else width
     title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
-    _textbox(cover, 0.6, 1.0, cover_width, 1.4, [(parts["title"], title_size, True, INK)])
+    _textbox(cover, 0.6, 1.0, cover_width, 1.4, [(parts["title"], title_size, True, ink)])
     if art:
         cover.shapes.add_picture(io.BytesIO(base64.b64decode(art)), Inches(8.0), Inches(1.1), width=Inches(4.7))
-    _textbox(cover, 0.6, 2.5, 1.4, 0.6, [("Name", 22, True, INK)], anchor="middle")
+    _textbox(cover, 0.6, 2.5, 1.4, 0.6, [("Name", 22, True, ink)], anchor="middle")
     _answer_box(cover, 2.0, 2.5, 5.7 if art else 6.0, 0.7, "Type your name.")
     video_url = _video_url(row)
     if video_url:
         watch = _textbox(cover, 8.35, 5.9 if art else 2.5, SLIDE_W - 8.95, 0.7,
-                         [("Watch the source video", 18, True, TEAL)], anchor="middle")
+                         [("Watch the source video", 18, True, head)], anchor="middle")
         watch.text_frame.paragraphs[0].runs[0].hyperlink.address = video_url
     directions = parts.get("instructions") or (practice.MATH_DIRECTIONS if math_work else
                                                "Read each slide. Type your answer in the box. Then turn it in.")
-    _textbox(cover, 0.6, 3.6, cover_width, 2.6, [("Directions", 18, True, TEAL), (directions, 22, False, INK)])
+    _textbox(cover, 0.6, 3.6, cover_width, 2.6, [("Directions", 18, True, head), (directions, 22, False, ink)])
     if parts.get("word_bank"):
-        _textbox(cover, 0.6, 5.9, cover_width, 1.2, [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)])
+        _textbox(cover, 0.6, 5.9, cover_width, 1.2, [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, quiet)])
 
     passage, tutorial, examples = _lesson(parts, row, math_work)
     if passage and passage.get("paragraphs"):
         for chunk in _passage_chunks(passage["paragraphs"]):
             slide = prs.slides.add_slide(blank)
             _band(slide, prs, "Read")
-            paragraphs = [(passage.get("title") or "Reading", 24, True, INK)] if chunk[0][0] == 1 else []
-            paragraphs += [(f"{number}. {text}", 17, False, INK) for number, text in chunk]
+            paragraphs = [(passage.get("title") or "Reading", 28, True, INK)] if chunk[0][0] == 1 else []
+            size = _reading_size(chunk)
+            paragraphs += [(f"{number}. {text}", size, False, INK) for number, text in chunk]
             _textbox(slide, 0.6, 0.9, width, SLIDE_H - 1.3, paragraphs)
 
     def teaching_slide(label: str, lines: list[str], art: str = "") -> None:
@@ -225,7 +403,21 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math:
             _place_art(page, art, 0.9 + text_w, 1.05, width - text_w - 0.3, SLIDE_H - 1.55)
 
     content = row["content_json"]
-    if tutorial:
+    if plan := tutorial_plan(content):
+        from src.lms_agents.tools.lesson_photos import CAPTION
+        for item in plan:
+            page = prs.slides.add_slide(blank)
+            for panel in item["panels"]:
+                _panel(page, *panel)
+            _band(page, prs, item["label"], item["label_colour"])
+            for box, paragraphs, anchor in item["texts"]:
+                _textbox(page, *box, paragraphs, anchor=anchor)
+            for (art, box), caption in zip(item["pictures"], item.get("captions") or [CAPTION] * len(item["pictures"])):
+                _place_art(page, art, *box, top=True)
+                _textbox(page, *_caption_box(box), [(caption, 11, False, item["caption_colour"])])
+            if item["notice"]:
+                _answer_box(page, *item["notice"], NOTICE_PROMPT, size=18, top=True)
+    elif tutorial and not (content.get(LESSON_FIELD) or {}).get("slides"):     # a tutorial written before Phase 174
         teaching_slide("Lesson tutorial", tutorial, encoded_art(content, TUTORIAL_FIELD))
     for q in questions:
         if example := examples.get(str(q.get("number"))):
@@ -234,7 +426,8 @@ def build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math:
         _band(slide, prs, f"Question {q.get('number')}" if q.get("number") is not None else "Question")
         text = q.get("text") or ""
         picture = drawn.get(q.get("picture")) if q.get("picture") is not None else None
-        scene = question_art(content, q.get("number"))
+        # A question about the week's figures shows the ones it names (Phase 175).
+        scene = question_art(content, q.get("number")) or week_figures.question_art(content, text)
         if math_work:
             text_w = practice.math_prompt_width(width, text, bool(picture or scene))
             layout = practice.math_work_layout(text, parts["title"], grade=grade, structured=not legacy_math)
@@ -281,9 +474,15 @@ def _html_box(x, y, w, h, inner: str, cls: str = "", style: str = "") -> str:
 def _html_text(paragraphs) -> str:
     from html import escape
     return "".join(
-        f'<p style="white-space:pre-line;font-size:{_cqw(size)};font-weight:{700 if bold else 400};color:#{colour}">{escape(str(text))}</p>'
+        f'<p style="white-space:pre-line;font-size:{_cqw(size)};font-weight:{700 if bold else 400};color:#{subject_themes.hue(colour)}">{escape(str(text))}</p>'
         for text, size, bold, colour in paragraphs
     )
+
+
+def _html_panel(x, y, w, h, colour: str, shape: str = "rect") -> str:
+    """`_panel` in the preview."""
+    radius = "border-radius:1.2cqw;" if shape == "round" else ""
+    return _html_box(x, y, w, h, "", style=f"background:#{subject_themes.hue(colour)};{radius}")
 
 
 def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
@@ -292,6 +491,14 @@ def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
 
 
 def student_slides_html(row: dict) -> tuple[str, int]:
+    """`_student_slides_html` in the row's subject theme (Phase 178)."""
+    from src.lms_agents.tools.sheet_looks import theme_of_row
+    with subject_themes.wearing(subject_themes.active() or theme_of_row(row)):
+        page, count = _student_slides_html(row)
+        return subject_themes.worn(page), count
+
+
+def _student_slides_html(row: dict) -> tuple[str, int]:
     """(a web page, slide count) of the same slides as ``build_student_slides_bytes``, for the
     preview on the material's page (Phase 105): the same parts in the same places, drawings
     in colour. No model; a diagram may be drawn once by the Mermaid browser."""
@@ -327,33 +534,35 @@ def student_slides_html(row: dict) -> tuple[str, int]:
     grade = order.get("grade_level") or ""
     slides: list[str] = []
 
-    def slide(inner: str, label: str = "") -> None:
-        band = '<div class="ss-band"></div>'
+    def slide(inner: str, label: str = "", under: str = "", label_colour: str = CORAL) -> None:
+        band = under + '<div class="ss-band"></div>'
         if label:
-            band += _html_box(0.6, 0.3, SLIDE_W - 1.2, 0.5, _html_text([(label, 16, True, CORAL)]))
+            band += _html_box(0.6, 0.3, SLIDE_W - 1.2, 0.5, _html_text([(label, 16, True, label_colour)]))
         slides.append(band + inner)
 
     art = encoded_art(row.get("content_json"))
+    ink, quiet, head = (WHITE, SOFT, LIGHT) if art else (INK, GREY, TEAL)       # a dark hero with a picture (Phase 178)
     cover_width = 7.1 if art else width
     title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
-    cover = _html_box(0.6, 1.0, cover_width, 1.4, _html_text([(parts["title"], title_size, True, INK)]))
+    cover = _html_box(0.6, 1.0, cover_width, 1.4, _html_text([(parts["title"], title_size, True, ink)]))
     if art:
         cover += _html_box(8.0, 1.1, 4.7, 4.7, f'<img alt="" src="data:image/jpeg;base64,{art}" '
                            'style="width:100%;height:100%;object-fit:contain;border-radius:4%">')
-    cover += _html_box(0.6, 2.5, 1.4, 0.7, _html_text([("Name", 22, True, INK)]), style="justify-content:center")
+    cover += _html_box(0.6, 2.5, 1.4, 0.7, _html_text([("Name", 22, True, ink)]), style="justify-content:center")
     cover += _html_answer(2.0, 2.5, 5.7 if art else 6.0, 0.7, "Type your name.")
     directions = parts.get("instructions") or (practice.MATH_DIRECTIONS if math_work else
                                                "Read each slide. Type your answer in the box. Then turn it in.")
-    cover += _html_box(0.6, 3.6, cover_width, 2.6, _html_text([("Directions", 18, True, TEAL), (directions, 22, False, INK)]))
+    cover += _html_box(0.6, 3.6, cover_width, 2.6, _html_text([("Directions", 18, True, head), (directions, 22, False, ink)]))
     if parts.get("word_bank"):
         cover += _html_box(0.6, 5.9, cover_width, 1.2, _html_text([("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)]))
-    slide(cover)
+    slide(cover, under=_html_panel(0, 0, SLIDE_W, SLIDE_H, DARK) if art else "")
 
     passage, tutorial, examples = _lesson(parts, row, math_work)
     if passage and passage.get("paragraphs"):
         for chunk in _passage_chunks(passage["paragraphs"]):
-            paragraphs = [(passage.get("title") or "Reading", 24, True, INK)] if chunk[0][0] == 1 else []
-            paragraphs += [(f"{number}. {text}", 17, False, INK) for number, text in chunk]
+            paragraphs = [(passage.get("title") or "Reading", 28, True, INK)] if chunk[0][0] == 1 else []
+            size = _reading_size(chunk)
+            paragraphs += [(f"{number}. {text}", size, False, INK) for number, text in chunk]
             slide(_html_box(0.6, 0.9, width, SLIDE_H - 1.3, _html_text(paragraphs)), "Read")
 
     def teaching_slide(label: str, lines: list[str], art: str = "") -> None:
@@ -365,7 +574,21 @@ def student_slides_html(row: dict) -> tuple[str, int]:
         slide(inner, label)
 
     content = row["content_json"]
-    if tutorial:
+    if plan := tutorial_plan(content):
+        from src.lms_agents.tools.lesson_photos import CAPTION
+        for item in plan:
+            under = "".join(_html_panel(*panel) for panel in item["panels"])
+            inner = "".join(_html_box(*box, _html_text(paragraphs), style="justify-content:center" if anchor == "middle" else "")
+                            for box, paragraphs, anchor in item["texts"])
+            for (art, box), caption in zip(item["pictures"], item.get("captions") or [CAPTION] * len(item["pictures"])):
+                alt = CAPTION if caption == CAPTION else "Photograph"
+                inner += _html_box(*box, f'<img alt="{escape(alt)}" src="data:image/jpeg;base64,{art}" '
+                                   'style="width:100%;height:100%;object-fit:contain">')
+                inner += _html_box(*_caption_box(box), _html_text([(caption, 11, False, item["caption_colour"])]))
+            if item["notice"]:
+                inner += _html_answer(*item["notice"], NOTICE_PROMPT)
+            slide(inner, item["label"], under, item["label_colour"])
+    elif tutorial and not (content.get(LESSON_FIELD) or {}).get("slides"):     # a tutorial written before Phase 174
         teaching_slide("Lesson tutorial", tutorial, encoded_art(content, TUTORIAL_FIELD))
     for q in questions:
         if example := examples.get(str(q.get("number"))):
@@ -378,6 +601,10 @@ def student_slides_html(row: dict) -> tuple[str, int]:
                 log.warning(f"[student_slides] preview drawing for question {q.get('number')} failed: {exc}")
         if not drawing:
             drawing = _html_art(question_art(content, q.get("number")), "Illustration for this question")
+        if not drawing:
+            figures = week_figures.named(content, q.get("text"))
+            drawing = _html_art(week_figures.question_art(content, q.get("text")),
+                                " and ".join(f"Figure {f['letter']}" for f in figures))
         text = q.get("text") or ""
         if math_work:
             text_w = practice.math_prompt_width(width, text, bool(drawing))

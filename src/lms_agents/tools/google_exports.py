@@ -306,9 +306,16 @@ def form_plan(row: dict) -> dict:
             pictures.append((len(items), visual))
         elif art := question_art(content, number):
             pictures.append((len(items), {"artwork": art}))
+        elif art := _figure_art(content, q):         # the week's figures it names (Phase 175)
+            pictures.append((len(items), {"artwork": art}))
         items.append(item)
     return {"title": title, "description": str(content.get("instructions") or "").strip()[:TEXT_LIMIT],
             "items": items, "pictures": pictures, "graded": graded, "manual": manual}
+
+
+def _figure_art(content: dict, q: dict) -> str:
+    from src.lms_agents.tools import week_figures
+    return week_figures.question_art(content, q.get("question_text") or q.get("text"))
 
 
 def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[str | None]:
