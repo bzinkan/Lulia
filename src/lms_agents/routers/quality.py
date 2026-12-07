@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.content_quality_gate import (
-    latest_quality_for_assignment,
+    current_quality,
     run_quality_for_assignment,
     set_assignment_approval,
 )
@@ -36,7 +36,7 @@ async def get_quality_endpoint(
     assignment_id: UUID,
     teacher_id: str = Depends(require_teacher),
 ):
-    result = latest_quality_for_assignment(str(assignment_id), teacher_id)
+    result = current_quality(str(assignment_id), teacher_id)
     if not result:
         return {"assignment_id": str(assignment_id), "status": "missing"}
     return result

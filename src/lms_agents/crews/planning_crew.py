@@ -1046,11 +1046,8 @@ def _run_quality_safely(assignment_id: str | None, teacher_id: str | None) -> di
     if not assignment_id or not teacher_id:
         return None
     try:
-        from src.lms_agents.tools.content_quality_gate import (
-            latest_quality_for_assignment,
-            run_quality_for_assignment,
-        )
-        existing = latest_quality_for_assignment(str(assignment_id), str(teacher_id))
+        from src.lms_agents.tools.content_quality_gate import current_quality, run_quality_for_assignment
+        existing = current_quality(str(assignment_id), str(teacher_id))
         return existing or run_quality_for_assignment(str(assignment_id), str(teacher_id))
     except Exception as e:
         log.warning(f"[QualityGate] skipped for assignment {assignment_id}: {e}")
@@ -1416,6 +1413,8 @@ def count_plan_terminal(plan_id: str) -> dict:
         cur.close()
         conn.close()
 
+    from src.lms_agents.tools.content_quality_gate import needs_rescore
+
     complete = failed = done = total = 0
     assignments = []
     updated_materials = []
@@ -1434,7 +1433,9 @@ def count_plan_terminal(plan_id: str) -> dict:
             # Scores are computed once per assignment; reuse the summary stored
             # on a previous poll instead of re-querying content_quality_scores.
             # A guide has no questions to score; its own checks are on it (Phase 119).
-            quality = m.get("quality") or (None if m.get("template") == "teacher_guide" else _quality_progress_summary(
+            # A repeat found by the old rule may be the sheet's own earlier version: score it again.
+            cached = None if needs_rescore(m.get("quality")) else m.get("quality")
+            quality = cached or (None if m.get("template") == "teacher_guide" else _quality_progress_summary(
                 _run_quality_safely(aid, plan_teacher_id)
             ))
             complete += 1; done += 1

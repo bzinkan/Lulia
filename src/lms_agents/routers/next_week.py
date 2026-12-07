@@ -24,7 +24,7 @@ from src.lms_agents.tools import (
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.class_textbook import HMH_USES
-from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
+from src.lms_agents.tools.content_quality_gate import current_quality, needs_rescore
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.feature_flags import is_feature_enabled
 from src.lms_agents.tools.launch_limits import DailyCapReached
@@ -950,9 +950,10 @@ async def get_next_week(
     for item in assignments:
         aid = item.get("assignment_id")
         # count_plan_terminal already writes the quality summary into progress;
-        # only hit content_quality_scores for entries that don't carry one yet.
-        if aid and not item.get("quality") and item.get("template") != "teacher_guide":
-            item["quality"] = latest_quality_for_assignment(str(aid), teacher_id)
+        # only hit content_quality_scores for entries that don't carry one yet,
+        # or carry a repeat found before a sheet's own versions were left out.
+        if aid and (not item.get("quality") or needs_rescore(item["quality"])) and item.get("template") != "teacher_guide":
+            item["quality"] = current_quality(str(aid), teacher_id)
     return {
         "plan_id": str(plan["plan_id"]),
         "status": plan["status"],
