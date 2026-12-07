@@ -385,6 +385,8 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .ticket .question-text { font-size: max(13.5px, var(--accommodation-font-min, 0pt)); }
       .sheet .ticket .qnum { width: 25px; height: 25px; font-size: 13px; }
       .sheet .ticket .answer-line { height: 22px; margin-top: 6px; }
+      /* One ticket to a page the teacher asked for (Phase 182): the page's spare room goes over each answer line. */
+      .sheet .ticket .once .question > .answer-line { height: calc(22px + var(--ticket-room, 0in)); }
       /* A drawing prints at its own size, as in the Word copy (Phase 183). Only two tickets that share a page, with
          the cut line between them, draw theirs at 60%: a coded copy keeps one ticket and no cut line
          (`sheet_codes.one_ticket`), and a ticket with a coordinate grid never prints twice (`ticket_fits_twice`). */
@@ -725,35 +727,86 @@ FIRST_DRAWING_MIN_PX = 300      # less room than this and the question starts on
 # What a teacher may ask of the page itself (`content.layout`, Phase 161): bigger print and room to work. Both are a
 # stylesheet added after the render, as the ink saver is, so every look takes them and no template changes.
 PAGE_LAYOUT_TEMPLATES = ("worksheet", "quiz_test")
+# A warm-up and an exit ticket are half pages, two to a sheet with a cut line when they fit. A teacher may ask for one
+# to a page (`layout.copies` "one", Phase 182); bigger print or room to work on one also prints it one to a page,
+# because the estimate that puts two on a sheet (`ticket_fits_twice`) is for the half page as it is. Their drawings
+# keep one size: only worksheets and quizzes take a drawing's `size`.
+TICKET_TEMPLATES = ("exit_ticket", "warm_up")
+LAYOUT_TEMPLATES = PAGE_LAYOUT_TEMPLATES + TICKET_TEMPLATES
 TEXT_SIZES = {"large": 1.2, "extra_large": 1.45}
 WORK_SPACES = {"medium": "1.1in", "large": "2.4in"}
 _LAYOUT_WORDS = {
     "text_size": {"large": "large", "big": "large", "bigger": "large", "larger": "large",
                   "extra_large": "extra_large", "extra large": "extra_large", "xl": "extra_large", "largest": "extra_large"},
     "work_space": {"medium": "medium", "more": "medium", "some": "medium", "large": "large", "most": "large", "lots": "large"},
+    "copies": {"one": "one", "1": "one", "single": "one"},
 }
 
 
 def page_layout(content, template_id: str = "worksheet") -> dict:
-    """The page settings a sheet carries, cleaned: {"text_size": large | extra_large, "work_space": medium | large}
-    with only the keys that are set. Empty for a template whose page has no room to give (a half-page ticket, a
-    packet's boxes, task cards) and for anything not on the lists."""
+    """The page settings a sheet carries, cleaned: {"text_size": large | extra_large, "work_space": medium | large,
+    "copies": one} with only the keys that are set. `copies` is a warm-up's or an exit ticket's only. Empty for a
+    template whose page has no room to give (a packet's boxes, task cards) and for anything not on the lists."""
     layout = content.get("layout") if isinstance(content, dict) else None
-    if not isinstance(layout, dict) or template_id not in PAGE_LAYOUT_TEMPLATES:
+    if not isinstance(layout, dict) or template_id not in LAYOUT_TEMPLATES:
         return {}
     out = {}
     for key, words in _LAYOUT_WORDS.items():
+        if key == "copies" and template_id not in TICKET_TEMPLATES:
+            continue
         value = words.get(str(layout.get(key) or "").strip().lower().replace("-", "_"))
         if value:
             out[key] = value
     return out
 
 
+def ticket_once(content) -> bool:
+    """Whether a warm-up or an exit ticket prints one to a page because of what the teacher asked of it: one copy, or
+    bigger print or room to work, which a half page has no room for."""
+    return bool(page_layout(content, "exit_ticket"))
+
+
+# One ticket on a page the teacher asked for: the room the page has left goes under its questions as room to work,
+# worked out from the words as `ticket_fits_twice` is, never measured. The same estimate, plus the directions, which
+# a single copy prints, against a page held a little short so a slip in the estimate never adds a blank page.
+ONCE_PAGE_IN = 9.2
+ONCE_DIRECTIONS_IN = 0.5
+ONCE_ROOM_MAX_IN = 2.0
+
+
+def ticket_room(content, questions, figures: bool = False, look: str | None = None) -> float:
+    """Inches of room to work over each answer line of a ticket printed one to a page, or 0 (it prints as before).
+    0 as well when the teacher set the room themselves, when a reading passage of unknown length shares the page, and
+    in the K-2 look, whose large boxes already fill the page it prints one to (printed with more, a page spilled)."""
+    layout = page_layout(content, "exit_ticket")
+    if (not layout or layout.get("work_space") or content.get("passage") or content.get("sources")
+            or look == "cut_paper"):
+        return 0.0
+    lines = [q for q in questions or [] if isinstance(q, dict) and not answers_on_picture(q)]
+    if not lines:
+        return 0.0
+    zoom = TEXT_SIZES.get(layout.get("text_size"), 1)
+    words = (ONCE_DIRECTIONS_IN if content.get("instructions") else 0) + 0.58 * len(questions)
+    est = 1.25 + zoom * words + sum(_visual_inches(q.get("visual") if isinstance(q, dict) else None) for q in questions)
+    est += SMALL_PLATES_IN if figures else 0
+    room = (ONCE_PAGE_IN - est) / len(lines)
+    return round(min(ONCE_ROOM_MAX_IN, room), 2) if room >= 0.3 else 0.0
+
+
+def ticket_page_room(content, template_id: str, look: str | None = None) -> float:
+    """`ticket_room` for a stored warm-up or exit ticket, as `render_exit_ticket` works it out: the questions it prints,
+    whether the week's figures are on it, and the look it prints in (`sheet_looks.look_for`)."""
+    if template_id not in TICKET_TEMPLATES or not isinstance(content, dict):
+        return 0.0
+    questions = (content.get("questions") or [])[:int(get_template_config(template_id).get("max_questions") or 5)]
+    return ticket_room(content, questions, figures=bool(_figure_plates(content, size="small")), look=look)
+
+
 def apply_page_layout(html_doc: str, content, template_id: str) -> str:
     """Bigger print and room to work, on top of a rendered sheet. Last in <head>, so it wins in every look. The
     print grows by zoom, which carries the number circle and the line height with the words."""
     layout = page_layout(content, template_id)
-    if not layout or 'id="page-layout"' in html_doc:
+    if not (layout.get("text_size") or layout.get("work_space")) or 'id="page-layout"' in html_doc:
         return html_doc
     rules = []
     if layout.get("text_size"):
@@ -1653,16 +1706,22 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     kicker = config.get("name") or "Exit Ticket"
     chips = _code_chips(codes, [f"{len(questions)} questions"])
     plates = _figure_plates(content, size="small")
-    # The K-2 look prints large: one ticket to a page there.
-    twice = (not answer_key and looks.current() != "cut_paper"
+    # The K-2 look prints large: one ticket to a page there. So does a ticket the teacher asked for one to a page.
+    once = ticket_once(content)
+    twice = (not answer_key and looks.current() != "cut_paper" and not once
              and not (_accommodation_font_min(content) or content.get("_extra_answer_space"))
              and ticket_fits_twice(questions, has_passage=bool(content.get("sources") or content.get("passage")),
                                    figures=bool(plates)))
+    room = ticket_room(content, questions, figures=bool(plates), look=looks.current()) if once and not answer_key else 0.0
 
     def ticket(is_key: bool) -> str:
         qs = "".join(_q_block(q, is_key) for q in questions)
         instr = f'<div class="instructions">{instructions}</div>' if instructions and not twice else ""
         reading = _passage_html(content) if not twice else ""
+        if room and not is_key:
+            # Its room is a variable the stylesheet reads, on a box of its own round the questions, so the ticket keeps
+            # the markup the scan stamp looks for (`sheet_codes._TICKET_OPEN`).
+            qs = f'<div class="once" style="--ticket-room: {room:g}in">{qs}</div>'
         return (f'<div class="half-page ticket">{_sheet_band(title, kicker, chips, answer_key=is_key, slim=True)}'
                 f'{_NAMEBAR_SLIM}{instr}{plates}{reading}{qs}</div>')
 

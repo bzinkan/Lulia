@@ -254,6 +254,13 @@ def looks_like_edit(text: str) -> bool:
     return bool(_EDIT_RE.search(t) or _EDIT_ANYWHERE_RE.search(t))
 
 
+def asks_for_copies(text: str) -> bool:
+    """Whether a message asks how many copies of the sheet on screen a page prints (Phase 182): "one per page", "do
+    not split the warm up". The refiner reads the same words, with no model call."""
+    from src.lms_agents.tools.assignment_refiner import detect_copies
+    return bool(detect_copies(text or ""))
+
+
 def looks_like_make(text: str) -> bool:
     return bool(_MAKE_RE.search(text or ""))
 
@@ -1198,6 +1205,8 @@ async def run_turn(
             decided = "answer_grade_subject"
         elif current and look_from_text(message):
             decided, look = "look", look_from_text(message)   # a look change is never a model edit
+        elif current and asks_for_copies(message):
+            decided = "refine"   # "one per page", "do not split the warm up": the refiner reads it with no model
         elif deck_change:
             decided = "refine"
         elif deck_on_screen and slides_kind in (create_slides.TEACH, create_slides.ASK) and not create_slides.names_topic(said):
