@@ -7,7 +7,9 @@ import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { useItemClass } from '@/components/ClassContext';
+import { useClassContext, useItemClass } from '@/components/ClassContext';
+import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
+import { bareName, rostersToLoad, whoseGroups } from '@/lib/whosePaper.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { googleFileName } from '@/lib/gradebook.mjs';
 import { markToSave, nextWaiting, reviewTotal } from '@/lib/reviewMarks.mjs';
@@ -278,7 +280,9 @@ export default function ReviewPaper() {
   const { id } = useParams();
   const router = useRouter();
   const [paper, setPaper] = useState(null);
-  const [roster, setRoster] = useState([]);
+  const [rosters, setRosters] = useState({});
+  const [changing, setChanging] = useState(false);     // naming again a paper with no code (Phase 188)
+  const { classes } = useClassContext();
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   useItemClass(paper?.class_id);          // a paper is reviewed in its own class
@@ -297,10 +301,19 @@ export default function ReviewPaper() {
   }, [load]);
 
   const needsStudent = paper && !paper.student_id && paper.class_id;
+  // A paper with no code can be renamed until it is approved, and may be any of the teacher's classes' (Phase 188).
+  const canRename = paper && paper.plain && paper.student_id && !paper.approved_at;
+  const naming = needsStudent || (canRename && changing);
+  const rosterKey = naming ? rostersToLoad([{ ...paper, student_id: null }], classes).join(',') : '';
   useEffect(() => {
-    if (!needsStudent) return;
-    apiFetch(`/api/v1/classes/${paper.class_id}/students`).then((d) => setRoster(d.students || [])).catch(() => setRoster([]));
-  }, [needsStudent, paper?.class_id]);
+    rosterKey.split(',').filter(Boolean).forEach((cid) => {
+      apiFetch(`/api/v1/classes/${cid}/students`).then((d) => setRosters((r) => ({ ...r, [cid]: d.students || [] })))
+        .catch(() => setRosters((r) => ({ ...r, [cid]: [] })));
+    });
+  }, [rosterKey]);
+  const whoseLists = naming
+    ? whoseGroups({ classes, rosters, ownClassId: paper.class_id, ownClassName: paper.class_name, plain: paper.plain, taken: [...(paper.taken || []), ...(paper.student_id ? [paper.student_id] : [])] })
+    : [];
 
   async function act(name, path, then) {
     setBusy(name); setError(null);
@@ -320,8 +333,21 @@ export default function ReviewPaper() {
     setError(null);
     try {
       await apiFetch(`/api/v1/submissions/${id}/student`, { method: 'PUT', body: JSON.stringify({ student_id: studentId }) });
+      setChanging(false);
       await load();
     } catch (e) { setError(errorText(e)); }
+  }
+
+  async function leaveOut() {
+    setBusy('leave'); setError(null);
+    try {
+      await apiFetch(`/api/v1/submissions/${id}/leave-out`, { method: 'POST' });
+      if (!onPage.current) return;
+      router.push(paper.next_id ? `/grades/${paper.next_id}` : '/grades?filter=review');
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(null);
+    }
   }
 
   if (!paper) {
@@ -349,6 +375,17 @@ export default function ReviewPaper() {
         <div className="flex-1 min-w-[220px]">
           <h1 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{paper.student_name || 'Unknown student'}</h1>
           <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{paper.class_name ? `${paper.class_name} · ` : ''}{paper.assignment_title}</p>
+          {canRename && !changing && (
+            <button type="button" onClick={() => setChanging(true)} className="mt-1 text-[12.5px] font-bold" style={{ color: 'var(--coral)' }}>
+              Not {bareName(paper.student_name)}? Change
+            </button>
+          )}
+          {canRename && changing && (
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <WhoseSelect groups={whoseLists} onPick={whose} label="Whose paper is it?" className="rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field} />
+              <button type="button" onClick={() => setChanging(false)} className="text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>Keep {bareName(paper.student_name)}</button>
+            </div>
+          )}
           {allowedGoogleUrl(paper.classroom?.url) && (
             <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 mt-1 text-[13px] font-bold underline" style={{ color: 'var(--teal)' }}>
               Open their {googleFileName(paper.classroom.url)} in Google <ExternalLink className="w-3.5 h-3.5" aria-hidden />
@@ -410,12 +447,10 @@ export default function ReviewPaper() {
           {needsStudent && paper.name_picture && (
             <img src={paper.name_picture} alt="Where the name is written on this paper" className="ml-2 inline-block align-middle h-14 max-w-[280px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
           )}
-          {needsStudent && roster.length > 0 && (
-            <select aria-label="Whose paper is this?" defaultValue="" onChange={(e) => whose(e.target.value)} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field}>
-              <option value="">Whose paper is this?</option>
-              {roster.map((s) => <option key={s.student_id} value={s.student_id}>{s.display_name ? `${s.display_name} (#${s.class_number})` : `Student ${s.class_number}`}</option>)}
-            </select>
+          {needsStudent && (
+            <WhoseSelect groups={whoseLists} onPick={whose} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field} />
           )}
+          {needsStudent && paper.plain && <span className="ml-2"><LeaveOut className="text-[12.5px]" busy={!!busy} onLeave={leaveOut} /></span>}
         </div>
       )}
 

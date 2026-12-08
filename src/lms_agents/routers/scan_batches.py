@@ -732,7 +732,7 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
     cur.execute(
         "SELECT p.seq, p.status, p.note, p.code, p.page_number, p.file_page, f.filename FROM scan_pages p "
         "LEFT JOIN scan_files f ON f.file_id = p.file_id WHERE p.batch_id = %s::uuid "
-        "AND p.status NOT IN ('matched', 'blank', 'replaced', 'needs_class') ORDER BY p.seq",
+        "AND p.status NOT IN ('matched', 'blank', 'replaced', 'needs_class', 'left_out') ORDER BY p.seq",
         (batch["batch_id"],),
     )
     out["problems"] = [dict(r) for r in cur.fetchall()]
@@ -747,6 +747,10 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
         (batch["batch_id"],),
     )
     out["held"] = [dict(r) for r in cur.fetchall()]
+    # Papers printed without codes the teacher said are none of their students' (Phase 188).
+    cur.execute("SELECT COUNT(*) FILTER (WHERE page_number = 1) AS papers FROM scan_pages "
+                "WHERE batch_id = %s::uuid AND status = 'left_out'", (batch["batch_id"],))
+    out["left_out"] = int((cur.fetchone() or {}).get("papers") or 0)
     # Copies of this stack that a later scan took the place of: not graded here any more, and not missing.
     cur.execute("SELECT DISTINCT student_id::text AS student_id FROM scan_pages WHERE batch_id = %s::uuid "
                 "AND status = 'replaced'", (batch["batch_id"],))
@@ -773,11 +777,13 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
     if batch["status"] == "done":
         seen = {c["student_id"] for c in copies if c["student_id"]} | {s for s in rescanned if s}
         size = 0
+        # Copies printed without codes are nobody's until the teacher says, and may be any of their classes'
+        # (Phase 188): until every one is named, nobody in the stack is missing.
+        any_unnamed = any(c["plain"] and not c["student_id"] for c in copies)
         for class_id in class_ids:
             students = sheet_codes.roster(conn, class_id)
-            # Copies printed without codes are nobody's until the teacher says: until then nobody is missing.
             unnamed = sum(1 for c in copies if c["class_id"] == class_id and c["plain"] and not c["student_id"])
-            missing = [] if unnamed else [
+            missing = [] if any_unnamed else [
                 {"student_id": s["student_id"], "label": sheet_codes.student_label(s), "class_id": class_id}
                 for s in students if s["student_id"] not in seen]
             size += len(students)
@@ -841,21 +847,34 @@ class AssignStudentIn(BaseModel):
     student_id: UUID
 
 
-@router.put("/submissions/{submission_id}/student")
-async def assign_student(submission_id: UUID, body: AssignStudentIn, teacher_id: str = Depends(require_teacher),
-                         conn=Depends(get_db)):
-    """Say whose paper a scanned copy is, when its class number could not be read."""
-    cur = conn.cursor(cursor_factory=RealDictCursor)
+def _paper_for(cur, submission_id: str, teacher_id: str) -> dict:
+    """A scanned paper of this teacher's, with whether it was printed without codes."""
     cur.execute(
-        "SELECT a.teacher_id FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id "
-        "WHERE s.submission_id = %s::uuid",
-        (str(submission_id),),
+        """SELECT s.submission_id::text, s.student_id::text, s.class_id::text, s.approved_at, a.teacher_id::text,
+                  EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id AND p.code = %s) AS plain
+           FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+           WHERE s.submission_id = %s::uuid""",
+        (plain_pages.PLAIN, submission_id),
     )
     row = cur.fetchone()
     if not row:
         cur.close()
         raise HTTPException(status_code=404, detail="Submission not found")
     assert_owner_or_403(teacher_id, row["teacher_id"])
+    return dict(row)
+
+
+@router.put("/submissions/{submission_id}/student")
+async def assign_student(submission_id: UUID, body: AssignStudentIn, teacher_id: str = Depends(require_teacher),
+                         conn=Depends(get_db)):
+    """Say whose paper a scanned copy is, when its class number could not be read or it has no code. The paper goes
+    to its student's class: a copy printed without codes may be any of the teacher's students, because one stack can
+    hold two classes (Phase 188), while the page offers a coded copy only its code's class (decision 39)."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    paper = _paper_for(cur, str(submission_id), teacher_id)
+    if paper["approved_at"]:
+        cur.close()
+        raise HTTPException(status_code=409, detail="This paper is approved. Reopen it to say whose it is.")
     cur.execute(
         "SELECT st.student_id::text, st.class_id::text, st.class_number, st.display_name, c.teacher_id FROM students st "
         "JOIN classes c ON c.class_id = st.class_id WHERE st.student_id = %s::uuid",
@@ -873,12 +892,39 @@ async def assign_student(submission_id: UUID, body: AssignStudentIn, teacher_id:
     cur.execute("UPDATE scan_pages SET student_id = %s::uuid WHERE submission_id = %s::uuid",
                 (student["student_id"], str(submission_id)))
     grade_review.named(cur, str(submission_id))
-    cur.execute("SELECT status, approved_at FROM submissions WHERE submission_id = %s::uuid", (str(submission_id),))
-    paper = cur.fetchone()
+    cur.execute("SELECT s.status, s.approved_at, s.class_id::text, c.name AS class_name FROM submissions s "
+                "LEFT JOIN classes c ON c.class_id = s.class_id WHERE s.submission_id = %s::uuid", (str(submission_id),))
+    after = cur.fetchone()
     conn.commit()
     cur.close()
+    lulia_watchers.touch_quietly(conn, teacher_id)
     return {"submission_id": str(submission_id), "student_id": student["student_id"], "student_name": label,
-            "status": paper["status"], "review_state": grade_review.review_state(paper["status"], paper["approved_at"])}
+            "class_id": after["class_id"], "class_name": after["class_name"],
+            "moved": bool(paper["class_id"] and after["class_id"] != paper["class_id"]),
+            "status": after["status"], "review_state": grade_review.review_state(after["status"], after["approved_at"])}
+
+
+LEFT_OUT_NOTE = "You left this paper out: it is not one of your students'."
+
+
+@router.post("/submissions/{submission_id}/leave-out")
+async def leave_out(submission_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """A paper printed without codes that is none of the teacher's students' (a stack can hold another class's
+    papers): its marks go, and its pages stay in their stack, unread, with why (Phase 188). Only a paper with no
+    code, no name and no approval; anything else is the teacher's to review."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    paper = _paper_for(cur, str(submission_id), teacher_id)
+    if not paper["plain"] or paper["student_id"] or paper["approved_at"]:
+        cur.close()
+        raise HTTPException(status_code=409, detail="Only a paper with no code and no name can be left out.")
+    from src.lms_agents.crews.grading_crew import delete_submission
+    cur.execute("UPDATE scan_pages SET submission_id = NULL, status = 'left_out', note = %s "
+                "WHERE submission_id = %s::uuid", (LEFT_OUT_NOTE, str(submission_id)))
+    delete_submission(cur, str(submission_id))
+    conn.commit()
+    cur.close()
+    lulia_watchers.touch_quietly(conn, teacher_id)
+    return {"submission_id": str(submission_id), "left_out": True}
 
 
 # ---------------------------------------------------------------------------

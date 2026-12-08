@@ -189,6 +189,12 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
                   </select>
                 </label>
               )}
+              {classes.length > 1 && (
+                <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
+                  Papers from two of your classes in this stack? Choose either class. After grading, you say whose each paper is
+                  from any of your classes, and it goes to that student’s class. A page of a different sheet is not read.
+                </p>
+              )}
               <Lines title="Greyed out, and why" items={blocked.map((s) => `${s.title}: ${s.reason}`)} limit={3} />
             </>
           )}
