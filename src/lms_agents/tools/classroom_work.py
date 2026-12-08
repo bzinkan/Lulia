@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from src.lms_agents.tools import google_integration_sync as sync
-from src.lms_agents.tools import own_slides, slide_answers
+from src.lms_agents.tools import own_slides, slide_answers, student_slides
 from src.lms_agents.tools.google_integration_sync import CLASSROOM, DRIVE, SyncError, _q, api_for, transaction
 
 log = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 SLIDES = "application/vnd.google-apps.presentation"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 # How student slides are saved: "chromebook" from Save to Google Slides, "classroom" from a draft (a deck is neither).
-VARIANTS = r"^(chromebook|classroom)(-s[0-9]+)?(-a)?$"
+VARIANTS = student_slides.DRIVE_VARIANTS
 MAX_COPY_BYTES = 12_000_000            # Google exports 10 MB at most
 MAX_LISTED = 40                        # assignments shown for a class, newest first
 LEASE_SECONDS = 180
@@ -97,7 +97,9 @@ def _context(teacher_id: str, class_id: str) -> dict:
             (teacher_id, own_slides.TEMPLATE, own_slides.STATUS),
         )
         for row in cur.fetchall():
-            if row["google_file_id"]:
+            # Lulia's own file wins over a setup of it that was never finished: one was started while Lulia did
+            # not know its newer student-slides names. A saved key is the teacher's, and may have graded copies.
+            if row["google_file_id"] and (row["checked"] or row["google_file_id"] not in files):
                 files[row["google_file_id"]] = {**dict(row), "variant": "own", "own": True}
         cur.execute("""SELECT r.assignment_id::text, r.class_id::text FROM assignment_reuses r
                        JOIN assignments a USING (assignment_id) WHERE a.teacher_id=%s""", (teacher_id,))
