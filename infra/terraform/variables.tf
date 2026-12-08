@@ -111,6 +111,23 @@ variable "password_signin" {
   default     = true
 }
 
+variable "name_reader" {
+  description = "Read the name written on a paper with no Lulia code, with Amazon Textract (Phase 189). Only the picture of the name line is sent. Steps and order: docs/NAME_READER.md."
+  type        = bool
+  default     = false
+}
+
+variable "name_reader_ai_opt_out_applied" {
+  description = "Brian's word that the AWS organization's AI services opt-out policy is applied, so Amazon keeps no picture of a student's name and learns from none. The API will not start with name_reader on and this false."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = var.name_reader_ai_opt_out_applied || !var.name_reader
+    error_message = "Set name_reader_ai_opt_out_applied = true before name_reader: apply the AI services opt-out policy first (docs/NAME_READER.md)."
+  }
+}
+
 variable "alert_email" {
   description = "Where alarms and the budget warning go. Set it in terraform.tfvars, which is not committed."
   type        = string

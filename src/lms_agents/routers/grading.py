@@ -11,7 +11,8 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field, StrictInt
 
 from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submission, grade_manual_submission
-from src.lms_agents.tools import classroom_work, grade_review, lulia_watchers, paper_comments, plain_pages, storage
+from src.lms_agents.tools import (classroom_work, grade_review, lulia_watchers, name_reader, paper_comments, plain_pages,
+                                 storage)
 from src.lms_agents.tools import trouble_notes
 from src.lms_agents.tools.gradebook import marks_on_papers, sheet_paper_possible, short_words
 from src.lms_agents.tools.standards_match import lookup_standard_descriptions
@@ -333,10 +334,13 @@ async def review_submission(
     pages = [{"page": r["page_number"], "url": storage.presigned_get(bucket, r["storage_key"])} for r in cur.fetchall()]
     # A copy printed without codes: where its name is written, for the teacher alone (plain_pages, Phase 181).
     # It may be any of the teacher's students, since one stack can hold two classes (Phase 188).
-    cur.execute("SELECT MIN(name_key) AS name_key, BOOL_OR(code = %s) AS plain FROM scan_pages "
-                "WHERE submission_id = %s::uuid", (plain_pages.PLAIN, str(submission_id)))
+    cur.execute("SELECT MIN(name_key) AS name_key, BOOL_OR(code = %s) AS plain, "
+                "BOOL_OR(POSITION(%s IN COALESCE(note, '')) > 0) AS read_name FROM scan_pages "
+                "WHERE submission_id = %s::uuid", (plain_pages.PLAIN, name_reader.READ, str(submission_id)))
     found = cur.fetchone() or {}
     name_key, plain = found.get("name_key"), bool(found.get("plain"))
+    # Its student is the name Lulia read on it (Phase 189): the page shows the picture beside it, to check.
+    read_name = bool(plain and sub.get("student_id") and found.get("read_name"))
     taken: list[str] = []
     if plain:                       # students who already have a paper of this sheet are not offered again
         cur.execute("SELECT DISTINCT student_id::text AS student_id FROM submissions WHERE assignment_id = %s::uuid "
@@ -378,7 +382,7 @@ async def review_submission(
     for field in ("questions", "answer_key", "content_json", "key_corrections", "ocr_responses"):
         sub.pop(field, None)
     return {**sub, "review_state": grade_review.review_state(sub["status"], sub.get("approved_at")),
-            "pages": pages, "name_picture": name_picture, "plain": plain, "taken": taken,
+            "pages": pages, "name_picture": name_picture, "plain": plain, "taken": taken, "read_name": read_name,
             "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
             "comments": comments, "gradebook": book,
             "earned": round(earned, 2),

@@ -48,6 +48,10 @@ locals {
     OPENAI_FAST_MODEL        = "gpt-6-luna"
     ANTHROPIC_SONNET_MODEL   = "claude-sonnet-5-5"
     ANTHROPIC_QA_MODEL       = "anthropic:claude-sonnet-5-5"
+    # The name on a paper with no code, read by Amazon Textract (Phase 189, docs/NAME_READER.md). Off until
+    # both variables are true; the API refuses to start with the reader on and the opt-out not confirmed.
+    NAME_READER            = var.name_reader ? "textract" : "off"
+    NAME_READER_AI_OPT_OUT = var.name_reader_ai_opt_out_applied ? "true" : "false"
     # Teachers' optional Google Drive and Classroom connections (Phase 66). Each stays
     # hidden until its client id and secret are real values in Parameter Store.
     GOOGLE_DRIVE_INTEGRATION_ENABLED     = "true"

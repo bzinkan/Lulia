@@ -958,17 +958,21 @@ REPLACED_NOTE = "This copy was scanned again later."
 
 def earlier_scans(cur, assignment_id: str, student_id: str, not_these: list[str]) -> list[dict]:
     """The student's scanned copies of this sheet that are already stored, newest
-    first: ``{"submission_id", "corrected"}``. ``corrected`` means the teacher
-    approved it or changed a mark by hand, and such a copy is never removed by a scan."""
+    first: ``{"submission_id", "corrected", "read_name"}``. ``corrected`` means the teacher
+    approved it or changed a mark by hand, and such a copy is never removed by a scan. ``read_name`` means the copy
+    had no code and its student is the name Lulia read on it (``name_reader``), not one a code or the teacher gave."""
+    from src.lms_agents.tools import name_reader
     cur.execute(
         """SELECT s.submission_id::text AS submission_id,
                   (s.approved_at IS NOT NULL OR EXISTS (SELECT 1 FROM grades g
-                      WHERE g.submission_id = s.submission_id AND g.teacher_override)) AS corrected
+                      WHERE g.submission_id = s.submission_id AND g.teacher_override)) AS corrected,
+                  EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id
+                          AND POSITION(%s IN COALESCE(p.note, '')) > 0) AS read_name
            FROM submissions s
            WHERE s.assignment_id = %s::uuid AND s.student_id = %s::uuid AND s.submission_method = 'scan_batch'
              AND NOT (s.submission_id::text = ANY(%s))
            ORDER BY s.created_at DESC""",
-        (assignment_id, student_id, list(not_these)),
+        (name_reader.READ, assignment_id, student_id, list(not_these)),
     )
     return [dict(r) for r in cur.fetchall()]
 
@@ -1160,9 +1164,14 @@ def _grade_stack(conn, batch: dict, stack: Stack, counts: dict, bucket: str, Rea
 
 def whose(cur, copy: dict, class_id: str | None) -> tuple[str | None, str | None, str | None, list[str]]:
     """``(student_id, label, class_id, notes)`` for one copy: its code's student, else its class number. A copy
-    printed without codes is nobody's until the teacher says (``plain_pages``)."""
+    printed without codes is nobody's until the teacher says (``plain_pages``), unless the name written on it was
+    read and names exactly one of the teacher's students (``name_reader``): then it is that student's, in that
+    student's class, and still a draft the teacher can rename."""
     from src.lms_agents.tools import plain_pages
     if copy["code"] == plain_pages.PLAIN:
+        read = copy.get("read_student")
+        if read:
+            return read["student_id"], read["label"], read["class_id"], []
         return None, None, class_id, [plain_pages.WHOSE]
     notes: list[str] = []
     student_id, label = copy["student_id"], None
@@ -1211,6 +1220,7 @@ def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info
                 sheets: dict, counts: dict, tally: dict, names: dict) -> None:
     """Match one copy to its student, grade it once and store its pages."""
     from src.lms_agents.crews.grading_crew import grade_scan_pages
+    from src.lms_agents.tools import name_reader
 
     student_id, student_name, class_id, note_bits = whose(cur, copy, class_id)
     if student_id:
@@ -1223,6 +1233,13 @@ def _grade_copy(conn, cur, batch_id: str, bucket: str, storage, copy: dict, info
     # and it is replaced once this one is graded.
     earlier = earlier_scans(cur, copy["assignment_id"], student_id, tally["stored"]) if student_id else []
     info_bits: list[str] = []
+    if copy.get("read_student") and student_id:
+        # A name that was read is likely, not certain: it takes the place only of an earlier paper that was named
+        # by reading too, never of one a code or the teacher named. Those are kept beside it, for the teacher.
+        info_bits.append(name_reader.READ)
+        if any(not e["read_name"] and not e["corrected"] for e in earlier):
+            note_bits.append(name_reader.KEPT_BOTH)
+        earlier = [e for e in earlier if e["read_name"] or e["corrected"]]
     if missing and earlier:
         borrowed = []
         for i, key in sorted(earlier_pages(cur, earlier[0]["submission_id"], missing).items()):
@@ -1277,10 +1294,13 @@ def _grade_plain(conn, cur, batch: dict, stack: Stack, n: int, copy: dict, info:
                  counts: dict, tally: dict) -> None:
     """A copy printed without codes: each page redrawn on the sheet's own page, every Name box and the blank top
     painted white with room for how sure the placement is, and the name kept as a picture for the teacher alone.
-    It is graded with no student, and the teacher says whose it is."""
-    from src.lms_agents.tools import plain_pages
+    It is graded with no student, and the teacher says whose it is, unless the name reader is on and the name
+    written there is exactly one of the teacher's students (``name_reader``: the name picture alone goes to
+    Amazon Textract, never to a model, and what was read is not kept)."""
+    from src.lms_agents.tools import name_reader, plain_pages
 
     batch_id, storage, bucket = batch["batch_id"], stack.storage, scans_bucket()
+    class_id = info.get("class_id") or batch.get("class_id") or only_class
     sheets: dict[int, tuple[bytes, str, dict | None]] = {}
     for i in sorted(copy["pages"]):
         p = copy["pages"][i]
@@ -1294,8 +1314,11 @@ def _grade_plain(conn, cur, batch: dict, stack: Stack, n: int, copy: dict, info:
             if name:
                 p["name_key"] = f"scan-batches/{batch_id}/copy{n:03d}/name.jpg"
                 storage.put_bytes(bucket, p["name_key"], name, content_type="image/jpeg")
+                if name_reader.enabled():
+                    if "people" not in tally:                 # the teacher's students, asked for once a stack
+                        tally["people"] = name_reader.candidates(cur, batch["teacher_id"])
+                    copy["read_student"] = name_reader.whose(name, tally["people"], class_id)
         sheets[i] = (clean, key, p)
-    class_id = info.get("class_id") or batch.get("class_id") or only_class
     _grade_copy(conn, cur, batch_id, bucket, storage, copy, info, class_id, sheets, counts, tally, {})
 
 

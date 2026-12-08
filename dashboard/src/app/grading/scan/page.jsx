@@ -10,7 +10,7 @@ import { printedAny } from '@/lib/printShelf.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import StackTray from '@/components/scan/StackTray';
 import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
-import { leftOutLine, papersRead, rostersToLoad, takenFor, unnamedLine, whoseGroups } from '@/lib/whosePaper.mjs';
+import { READ_NAME_LINE, leftOutLine, nameToCheck, noteBesideName, papersRead, rostersToLoad, takenFor, unnamedLine, whoseGroups } from '@/lib/whosePaper.mjs';
 
 // Lulia Scan stage 1: scan a stack of sheets printed with a scan code on any
 // scanner or copier (or photograph the pages), and the stack grades itself.
@@ -238,23 +238,28 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
       <div className="space-y-2">
         {copies.map((c) => {
           const list = rosters[c.class_id] || [];
-          const groups = c.student_id ? [] : whoseGroups({ classes, rosters, ownClassId: c.class_id, ownClassName: c.class_name, plain: c.plain, taken: takenFor(c, copies) });
+          const check = nameToCheck(c);        // Lulia read the name: shown beside its picture, and still the teacher's to change
+          const groups = c.student_id && !check ? [] : whoseGroups({ classes, rosters, ownClassId: c.class_id, ownClassName: c.class_name, plain: c.plain, taken: takenFor(c, copies) });
+          const note = noteBesideName(c);
           return (
             <div key={c.submission_id} className="rounded-xl p-3 flex flex-wrap items-center gap-3" style={{ border: '1px solid var(--border)', background: 'white' }}>
               <div className="flex-1 min-w-[180px]">
                 <Link href={`/grades/${c.submission_id}`} className="text-sm font-bold underline-offset-2 hover:underline" style={{ color: 'var(--text-dark)' }}>{c.student_name || (c.plain ? 'A paper with no code' : 'Unknown student')}</Link>
                 <div className="text-xs" style={{ color: 'var(--text-light)' }}>{c.class_name ? `${c.class_name} · ` : ''}{c.assignment_title}</div>
-                {c.note && <div className="text-xs mt-1" style={{ color: 'var(--amber)' }}>{c.note}</div>}
+                {note && <div className="text-xs mt-1" style={{ color: 'var(--amber)' }}>{note}</div>}
+                {check && <div className="text-xs mt-1" style={{ color: 'var(--text-mid)' }}>{READ_NAME_LINE}</div>}
               </div>
-              {!c.student_id && c.name_picture && (
-                <img src={c.name_picture} alt="Where the name is written on this paper" className="h-16 max-w-[300px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+              {(!c.student_id || check) && c.name_picture && (
+                <a href={c.name_picture} target="_blank" rel="noreferrer" title="Open the picture full size">
+                  <img src={c.name_picture} alt="Where the name is written on this paper" className="h-16 max-w-[300px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+                </a>
               )}
               {!c.student_id && c.plain && c.class_id && rosters[c.class_id] && !list.length && !groups.length && (
                 <Link href={`/classes/${c.class_id}?tab=students`} className="text-xs font-bold" style={{ color: 'var(--coral)' }}>Add the class list to name it</Link>
               )}
-              {!c.student_id && (
+              {(!c.student_id || check) && (
                 <WhoseSelect
-                  groups={groups} disabled={saving === c.submission_id}
+                  groups={groups} disabled={saving === c.submission_id} label={check ? 'Not right? Change it' : undefined}
                   onPick={(studentId) => assign(c.submission_id, studentId)}
                   className="rounded-xl px-2 py-1.5 text-xs outline-none" style={{ border: '1px solid var(--border)', color: 'var(--text-dark)' }}
                 />

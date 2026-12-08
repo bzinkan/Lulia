@@ -331,7 +331,8 @@ def test_a_stack_with_no_codes_waits_for_the_sheet_then_grades_with_names_covere
     view = _check(room, batch)
     check = view["checked"]
     assert check["papers"] == 0 and check["problems"] == []          # not a problem: a question for the teacher
-    assert check["uncoded"] == {"pages": 4, "placed": 0, "papers": 0, "error": None, "earlier": 0, "chosen": None}
+    assert check["uncoded"] == {"pages": 4, "placed": 0, "papers": 0, "error": None, "earlier": 0, "chosen": None,
+                                "reads_names": False}
 
     listed = httpx.get(f"{API}/api/v1/scan-batches/{batch}/plain-sheets", params={"class_id": room["cid"]},
                        headers=_auth(room["a"]), timeout=30).json()
@@ -537,3 +538,346 @@ def test_a_stack_with_two_classes_files_each_paper_in_its_students_class_or_leav
         assert _leave_out(room, coded).status_code == 409
     finally:
         _sql("DELETE FROM submissions WHERE submission_id = %s::uuid", coded)
+
+
+# ---------------------------------------------------------------------------
+# 5. The name on a paper, read (Phase 189)
+# ---------------------------------------------------------------------------
+def _hand(*texts, confidence=97.0):
+    return [{"text": "Name", "confidence": 99.0, "handwriting": False, "line": 0}] + [
+        {"text": t, "confidence": confidence, "handwriting": True, "line": 0} for t in texts]
+
+
+@pytest.fixture
+def names(monkeypatch):
+    """The name reader turned on, with a stand-in for Amazon's reader: it is given each name picture in turn and
+    answers with the next of ``names.say``. ``names.seen`` are the pictures it was given."""
+    from types import SimpleNamespace
+    from src.lms_agents.tools import name_reader
+
+    box = SimpleNamespace(say=[], seen=[])
+
+    def read(picture, client=None):
+        box.seen.append(picture)
+        return _hand(*box.say.pop(0).split()) if box.say else []
+
+    monkeypatch.setattr(name_reader, "enabled", lambda: True)
+    monkeypatch.setattr(name_reader, "read", read)
+    return box
+
+
+@pytest.fixture(scope="module")
+def hall():
+    """A teacher with two classes and a sheet of their own, apart from ``room`` so its papers are its own."""
+    a = _register("readnames")
+    sixth, fifth = _new_class(a), _new_class(a)
+    kids = _roster(a, sixth, [(1, "Ava Stone"), (2, "Ben Ortiz"), (3, "Cy Lee"), (4, "Emma Smith"), (5, "Emma Jones")])
+    young = _roster(a, fifth, [(1, "Eli Park"), (2, "Fay Moss")])
+    aid = _new_assignment(a["teacher_id"], sixth, html=SHEET)
+    conn = _conn()
+    try:
+        sheet = pp.layout(conn, aid)
+        doc = fitz.open(stream=pp.source_pdf(pp.sheet_row(conn, aid)), filetype="pdf")
+    finally:
+        conn.close()
+    return {"a": a, "cid": sixth, "other": fifth, "kids": kids, "young": young, "aid": aid, "sheet": sheet, "doc": doc}
+
+
+def _graded(hall, written, **how):
+    """A stack of copies with these names written on them, lined up with the sheet and graded."""
+    batch = _open(hall)
+    _add(hall, batch, "plain.pdf", _copies(hall, written, **how))
+    _check(hall, batch)
+    assert _choose(hall, batch, {"assignment_id": hall["aid"], "class_id": hall["cid"]}).status_code == 200
+    _settled(hall, batch)
+    return batch, si.process_batch(batch)
+
+
+def _papers(hall, batch):
+    return [c for c in _view(hall, batch)["copies"] if c["assignment_id"] == hall["aid"]]
+
+
+def test_the_name_on_a_paper_is_read_and_the_paper_is_that_students(hall, reader, names):
+    from src.lms_agents.tools import name_reader
+    names.say = ["Ava Stone", "Ortiz Ben", "Eli", "Emma", "Zed Nobody"]
+    batch, summary = _graded(hall, ["Ava Stone", "Ben Ortiz", "Eli Park", "Emma", "Zed Nobody"])
+    assert summary["submissions"] == 5
+
+    # Only the picture of the name went to the name reader, and no name went to the reader that grades.
+    assert len(names.seen) == 5 and len(reader) == 5
+    box = [round(v * pp.OUT / 72.0) for v in hall["sheet"]["pages"][0]["names"][0]]
+    for picture in names.seen:
+        img = Image.open(io.BytesIO(picture))
+        assert img.height < 200 and (np.asarray(img.convert("L")) < 100).sum() > 200      # a strip with writing on it
+    for pages in reader:
+        first = np.asarray(Image.open(io.BytesIO(pages[0])).convert("L"))
+        assert first[box[1] - 4:box[3] + 4, box[0]:box[2]].min() >= 250
+
+    papers = _papers(hall, batch)
+    assert [(p["student_id"], p["class_id"], p["read_name"]) for p in papers] == [
+        (hall["kids"][1], hall["cid"], True),
+        (hall["kids"][2], hall["cid"], True),
+        (hall["young"][1], hall["other"], True),              # a 5th grader's copy in a 6th grade stack goes to 5th
+        (None, hall["cid"], False),                           # two Emmas: the teacher says which
+        (None, hall["cid"], False),                           # nobody on any list
+    ]
+    assert all(p["plain"] and p["name_picture"] for p in papers)
+    # A read name holds nothing back: the paper is a draft that is ready, and still the teacher's to approve.
+    assert [p["review_state"] for p in papers] == ["ready", "ready", "ready", "needs_you", "needs_you"]
+    assert name_reader.READ in papers[0]["note"] and pp.WHOSE in papers[3]["note"]
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE assignment_id = %s::uuid AND approved_at IS NOT NULL",
+                hall["aid"]) == [(0,)]
+    by_class = {c["class_id"]: c for c in _view(hall, batch)["classes"]}
+    assert (by_class[hall["cid"]]["unnamed"], by_class[hall["other"]]["unnamed"]) == (2, 0)
+
+    review = httpx.get(f"{API}/api/v1/submissions/{papers[0]['submission_id']}/review", headers=_auth(hall["a"]),
+                       timeout=30).json()
+    assert review["read_name"] is True and review["plain"] is True and review["name_picture"]
+
+    # The teacher changes one Lulia read: it is theirs now, and what the pages said about the reading goes.
+    r = _name(hall, papers[1]["submission_id"], hall["kids"][3])
+    assert r.status_code == 200 and r.json()["review_state"] == "ready", r.text
+    after = _papers(hall, batch)[1]
+    assert (after["student_id"], after["read_name"], after["note"]) == (hall["kids"][3], False, None)
+    # A changed mark does not send a paper back to the teacher only because its name was read.
+    conn = _conn()
+    try:
+        cur = conn.cursor()
+        assert grade_review.forced(cur, papers[0]["submission_id"]) is False
+        assert grade_review.forced(cur, papers[3]["submission_id"]) is True
+        cur.close()
+    finally:
+        conn.close()
+
+
+def test_a_read_name_never_takes_the_place_of_a_paper_the_teacher_named(hall, reader, names):
+    """A name that was read is likely, not certain. It takes the place of an earlier paper only when that one was
+    named by reading too; one the teacher named stays, and both are shown."""
+    from src.lms_agents.tools import name_reader
+    names.say = ["Zed Nobody"]                              # 1. not read: the teacher says it is Emma Smith's
+    first, _ = _graded(hall, ["Emma Smith"])
+    mine = _papers(hall, first)[0]
+    assert mine["student_id"] is None
+    assert _name(hall, mine["submission_id"], hall["kids"][4]).status_code == 200
+
+    names.say = ["Emma Smith"]                              # 2. the same copy scanned again, and read this time
+    second, summary = _graded(hall, ["Emma Smith"])
+    assert summary["submissions"] == 1 and summary.get("replaced", 0) == 0
+    again = _papers(hall, second)[0]
+    assert again["student_id"] == hall["kids"][4] and again["review_state"] == "needs_you"
+    assert name_reader.KEPT_BOTH in again["note"] and again["read_name"]
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE submission_id = %s::uuid", mine["submission_id"]) == [(1,)]
+
+    names.say = ["Emma Smith"]                              # 3. and again: the paper read last time is replaced
+    third, summary = _graded(hall, ["Emma Smith"])
+    assert summary["replaced"] == 1
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE submission_id = %s::uuid", again["submission_id"]) == [(0,)]
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE submission_id = %s::uuid", mine["submission_id"]) == [(1,)]
+
+    names.say = ["Eli Park", "Eli Park"]                    # two copies with one name in a stack: both are shown
+    twice, _ = _graded(hall, ["Eli Park", "Eli Park"])
+    assert [p["review_state"] for p in _papers(hall, twice)][1] == "needs_you"
+    assert "A second copy for this student was in the stack." in _papers(hall, twice)[1]["note"]
+
+
+def test_with_the_reader_off_nothing_reads_a_name(hall, reader, monkeypatch):
+    from src.lms_agents.tools import name_reader
+    called = []
+    monkeypatch.delenv("NAME_READER", raising=False)
+    monkeypatch.setattr(name_reader, "_textract", lambda: called.append(1))
+    batch, summary = _graded(hall, ["Dee Fox"])
+    assert summary["submissions"] == 1 and called == []
+    assert [(p["student_id"], p["read_name"]) for p in _papers(hall, batch)] == [(None, False)]
+
+
+# ---------------------------------------------------------------------------
+# 6. The worksheet made from the stack itself (Phase 189)
+# ---------------------------------------------------------------------------
+class _Kept:
+    """Storage that holds one stack in memory, for ``si.Stack``."""
+
+    def __init__(self, files):
+        self.files = files
+
+    def get_to_fileobj(self, bucket, key, buf):
+        buf.write(self.files[key])
+
+
+def _answered(page, name, names_box, seed):
+    """A copy a child filled in: their name on the line and their own writing in the answer spaces."""
+    img = _scan_of(page, name=name, names=names_box) if name else _render(page)
+    rng = np.random.default_rng(seed)
+    draw = ImageDraw.Draw(img)
+    for _ in range(5):
+        x, y = int(rng.integers(150, img.width - 400)), int(rng.integers(420, img.height - 200))
+        draw.text((x, y), "".join(rng.choice(list("abcdefghkmnprstuwxyz 37"), size=int(rng.integers(4, 12)))),
+                  fill=0, font=_font(int(rng.integers(20, 30))))
+    return img
+
+
+def _class_set(doc, ref, kids, **how):
+    out = []
+    for n, kid in enumerate(kids):
+        for i in range(len(doc)):
+            img = _answered(doc[i], kid if i == 0 else None, ref["names"], seed=n * 10 + i)
+            if how.get("tilt"):
+                img = img.rotate(how["tilt"] * (1 if n % 2 else -1), resample=Image.BICUBIC, fillcolor=255)
+            out.append(img)
+    return out
+
+
+KIDS = ["Ava Stone", "Ben Ortiz", "Cy Lee", "Dee Fox", "Eli Park", "Fay Moss", "Gus Hale", "Ida Roy"]
+
+
+def test_a_blank_worksheet_is_what_every_copy_in_a_stack_has_in_common():
+    from src.lms_agents.tools import stack_blank
+
+    doc = _doc(SHEET)
+    sheet = _sheet_of(doc)
+    images = _class_set(doc, sheet["pages"][0], KIDS, tilt=0.5)
+    stack = si.Stack([{"storage_key": "k", "reading": None}], _Kept({"k": _pdf_of(images)}))
+    loose = [{"file": 0, "file_page": n + 1} for n in range(len(images))]
+    try:
+        pdf, facts = stack_blank.from_stack(stack, loose)
+    finally:
+        stack.close()
+    assert facts == {"pages": 2, "copies": [8, 8], "strays": 0, "loose": 16}
+
+    made = fitz.open(stream=pdf, filetype="pdf")
+    assert len(made) == 2
+    front = _render(made[0])
+    # Nobody's name and nobody's writing is on it: where the first copy has ink the sheet does not, the blank has none.
+    # The sheet is in the first copy's own frame, so the clean page is tilted the way that copy was.
+    first = np.asarray(images[0].convert("L").resize(front.size)) < 110
+    tilted = _render(doc[0]).rotate(-0.5, resample=Image.BICUBIC, fillcolor=255)
+    clean = np.asarray(tilted.resize(front.size)) < 200
+    grown = clean.copy()
+    for dy in range(-6, 7, 3):
+        for dx in range(-6, 7, 3):
+            grown |= np.roll(np.roll(clean, dy, axis=0), dx, axis=1)
+    written = first & ~grown
+    assert written.sum() > 1500                                         # the first child wrote plenty
+    assert ((np.asarray(front.convert("L")) < 110) & written).sum() < 0.03 * written.sum()
+    # ... and every page of the stack lines up with it as with the sheet itself.
+    blank = {"sig": "made", "assignment_id": "a", "title": "made", "version": 1, "class_id": None, "versions": [],
+             "pages": [pp.page_ref(made[i], i + 1, sheet["pages"][i]["names"] if i == 0 else []) for i in range(2)]}
+    got = [pp.place(img, blank) for img in images]
+    assert [g["status"] for g in got] == ["matched"] * 16
+    assert [g["page"] for g in got] == [1, 2] * 8
+
+
+def test_too_few_copies_or_pages_of_different_sheets_make_no_worksheet():
+    from src.lms_agents.tools import stack_blank
+
+    doc = _doc(SHEET)
+    sheet = _sheet_of(doc)
+
+    def made_from(images):
+        stack = si.Stack([{"storage_key": "k", "reading": None}], _Kept({"k": _pdf_of(images)}))
+        try:
+            return stack_blank.from_stack(stack, [{"file": 0, "file_page": n + 1} for n in range(len(images))])
+        finally:
+            stack.close()
+
+    with pytest.raises(stack_blank.StackBlankError, match="at least 6 copies"):
+        made_from(_class_set(doc, sheet["pages"][0], KIDS[:3]))         # one child's writing could outvote the paper
+    others = [_render(_doc(h)[0]) for h in (SHEET, TWIN, ELSEWHERE)] * 5
+    with pytest.raises(stack_blank.StackBlankError):
+        made_from(others[:13])                                          # no page has six copies
+    # Two worksheets in one look with other words, scanned together: neither one's words are on most copies, so
+    # what they share is a page without its questions. No sheet is made of that.
+    twin = _doc(TWIN)
+    ours = _class_set(doc, sheet["pages"][0], KIDS, tilt=0.4)
+    theirs = _class_set(twin, _sheet_of(twin, "twin")["pages"][0], KIDS, tilt=0.4)
+    with pytest.raises(stack_blank.StackBlankError, match="copies of one worksheet"):
+        made_from([page for pair in zip(ours, theirs) for page in pair])
+
+
+def test_a_stack_of_a_worksheet_lulia_did_not_make_becomes_the_sheet_and_is_graded(hall, reader, names):
+    """The whole of what Brian asked for: a worksheet that is not Lulia's, no blank to upload, names read."""
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from src.lms_agents.tools import stack_blank
+
+    doc = _doc(TWIN)                                         # a worksheet Lulia has never seen
+    ref = _sheet_of(doc, "twin")["pages"][0]
+    kids = ["Ava Stone", "Ben Ortiz", "Cy Lee", "Emma Smith", "Emma Jones", "Eli Park"]
+    batch = _open(hall)
+    _add(hall, batch, "quiz.pdf", _class_set(doc, ref, kids))
+    check = _check(hall, batch)["checked"]
+    assert check["uncoded"]["pages"] == 12 and check["uncoded"]["chosen"] is None
+
+    # Another teacher cannot start it, and a class has to be said when the teacher has two.
+    other = _register("readnamesb")
+    make = f"{API}/api/v1/scan-batches/{batch}/plain/make-sheet"
+    assert httpx.post(make, headers=_auth(other), json={}, timeout=15).status_code in (403, 404)
+    assert httpx.post(make, headers=_auth(hall["a"]), json={}, timeout=15).status_code == 422
+
+    # The job, run here with a stand-in for the model that reads the made sheet (the route runs the same job).
+    _sql("UPDATE scan_batches SET plain = %s::jsonb, status = 'checking', heartbeat_at = NOW() WHERE batch_id = %s::uuid "
+         "RETURNING 1", json.dumps({"making": True, "class_id": hall["cid"]}), batch)
+    reading = {"title": "Mixtures Quiz", "subject": "Science", "grade": "6", "name_line": [0.05, 0.05, 0.5, 0.09],
+               "questions": [{"number": n, "text": f"Question {n}", "kind": "short", "answer": a, "alternatives": [],
+                              "points": 1, "uses_picture": False, "unsure": None}
+                             for n, a in ((1, "7"), (2, "11"), (3, "12"))]}
+    client = SimpleNamespace(messages=SimpleNamespace(create=Mock(side_effect=[
+        SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(r))])
+        for r in (reading, {"results": [{"question_number": n, "correct": True} for n in (1, 2, 3)]})])))
+    plain = stack_blank.make_for_batch(batch, client=client)
+    aid = plain["assignment_id"]
+    assert plain == {"class_id": hall["cid"], "assignment_id": aid, "made": True}
+    sent = client.messages.create.call_args_list[0]          # what the model read holds nobody's writing: see above
+    assert sent is not None
+
+    view = _settled(hall, batch)
+    chosen = view["checked"]["uncoded"]["chosen"]
+    assert (chosen["assignment_id"], chosen["title"], chosen["own"], chosen["made"]) == (aid, "Mixtures Quiz", True, True)
+    assert "write their name" in chosen["setup"] and view["checked"]["uncoded"]["placed"] == 0    # nothing read yet
+    assert view["checked"]["papers"] == 0
+    row = _sql("SELECT output_template_id, class_id::text, file_paths->'own_sheet'->>'from_stack', "
+               "file_paths->'own_sheet'->>'pages' FROM assignments WHERE assignment_id = %s::uuid", aid)
+    assert row == [("own_sheet", hall["cid"], "true", "2")]
+
+    # The teacher checks the key and shows where the name is written; then the pages line up and are graded.
+    box = [ref["names"][0][0] / ref["w"] - 0.01, ref["names"][0][1] / ref["h"] - 0.012,
+           ref["names"][0][2] / ref["w"] + 0.01, ref["names"][0][3] / ref["h"] + 0.012]
+    saved = httpx.put(f"{API}/api/v1/own-sheets/{aid}", headers=_auth(hall["a"]), timeout=60,
+                      json={"name_boxes": [{"page": 1, "box": box}]})
+    assert saved.status_code == 200 and saved.json()["ready"], saved.text
+    assert _choose(hall, batch, {"assignment_id": aid, "class_id": hall["cid"]}).status_code == 200
+    check = _settled(hall, batch)["checked"]
+    assert (check["uncoded"]["placed"], check["uncoded"]["papers"], check["uncoded"]["chosen"]["setup"]) == (12, 6, None)
+
+    names.say = ["Ava Stone", "Ben Ortiz", "Cy Lee", "Emma Smith", "Emma J", "Eli"]
+    summary = si.process_batch(batch)
+    assert summary["submissions"] == 6
+    papers = [c for c in _view(hall, batch)["copies"] if c["assignment_id"] == aid]
+    assert [p["student_id"] for p in papers] == [hall["kids"][1], hall["kids"][2], hall["kids"][3], hall["kids"][4],
+                                                 hall["kids"][5], hall["young"][1]]
+    assert all(p["read_name"] and p["review_state"] == "ready" for p in papers)
+    assert papers[5]["class_id"] == hall["other"]
+
+
+def test_a_stack_that_cannot_be_made_into_a_sheet_says_why_and_goes_back_to_the_teacher(hall):
+    import json
+    from src.lms_agents.tools import stack_blank
+
+    doc = _doc(ELSEWHERE)
+    batch = _open(hall)
+    _add(hall, batch, "few.pdf", [_render(doc[0]), _render(doc[1])] * 2)          # two copies: too few
+    _check(hall, batch)
+    _sql("UPDATE scan_batches SET plain = %s::jsonb, status = 'checking', heartbeat_at = NOW() WHERE batch_id = %s::uuid "
+         "RETURNING 1", json.dumps({"making": True, "class_id": hall["cid"]}), batch)
+    plain = stack_blank.make_for_batch(batch)
+    assert "at least 6 copies" in plain["made_error"] and "assignment_id" not in plain
+    view = _settled(hall, batch)
+    assert view["status"] == "open" and view["checked"]["uncoded"]["chosen"] is None
+    assert view["checked"]["uncoded"]["error"] == plain["made_error"]
+    # Choosing a sheet afterwards works as before.
+    assert _choose(hall, batch, {"assignment_id": None}).status_code == 200
+    assert _settled(hall, batch)["checked"]["uncoded"]["error"] is None
+    # A stack whose pages all have codes has nothing to make a sheet from.
+    empty = _open(hall)
+    assert httpx.post(f"{API}/api/v1/scan-batches/{empty}/plain/make-sheet", headers=_auth(hall["a"]),
+                      json={"class_id": hall["cid"]}, timeout=15).status_code == 409

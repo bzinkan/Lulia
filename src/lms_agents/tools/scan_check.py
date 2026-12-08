@@ -130,25 +130,34 @@ def report(conn, batch: dict, read: dict, found: dict) -> dict[str, Any]:
         "problems": problems,
         "sides": {"offers": found["offers"], "chosen": found["sides"],
                   "waiting": sum(p["status"] == "needs_pairing" for p in found["problems"])},
-        "uncoded": _uncoded(conn, read.get("plain") or {}, papers),
+        "uncoded": _uncoded(conn, batch, read.get("plain") or {}, papers),
     }
 
 
-def _uncoded(conn, plain: dict, papers: list[dict]) -> dict[str, Any]:
+def _uncoded(conn, batch: dict, plain: dict, papers: list[dict]) -> dict[str, Any]:
     """The stack's pages with no code: how many, the sheet and class the teacher said they are, how many lined up
-    and how many papers they make."""
+    and how many papers they make. ``reads_names`` says whether the name on each will be read (``name_reader``).
+    A worksheet of the teacher's own says what it still needs from them (``setup``) and whether it was made from
+    this stack (``made``, ``stack_blank``)."""
+    from src.lms_agents.tools import name_reader
     out: dict[str, Any] = {"pages": int(plain.get("pages") or 0), "placed": int(plain.get("placed") or 0),
                            "papers": sum(1 for p in papers if p.get("plain")), "error": plain.get("error"),
-                           "earlier": sum(1 for p in papers if p.get("earlier")), "chosen": None}
+                           "earlier": sum(1 for p in papers if p.get("earlier")), "chosen": None,
+                           "reads_names": name_reader.enabled()}
     if plain.get("assignment_id"):
         from psycopg2.extras import RealDictCursor
         class_id = plain.get("class_id")
         cur = conn.cursor(cursor_factory=RealDictCursor)
         names = _class_names(cur, {class_id} if class_id else set())
         cur.close()
+        row = pp.sheet_row(conn, plain["assignment_id"]) or {}
+        own = row.get("output_template_id") == "own_sheet"
+        asked = batch.get("plain") if isinstance(batch.get("plain"), dict) else {}
         out["chosen"] = {"assignment_id": plain["assignment_id"],
                          "title": plain.get("title") or si._title(conn, plain["assignment_id"]),
-                         "class_id": class_id, "class_name": names.get(class_id)}
+                         "class_id": class_id, "class_name": names.get(class_id), "own": own,
+                         "setup": (pp.why_not(row) if own else None),
+                         "made": bool(own and asked.get("made") and asked.get("assignment_id") == plain["assignment_id"])}
     return out
 
 

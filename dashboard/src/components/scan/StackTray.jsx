@@ -1,8 +1,10 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { AlertTriangle, CheckCircle, FileQuestion, FileText, Lightbulb, Loader2, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle, FileQuestion, FileText, Lightbulb, Loader2, Trash2, Upload, Wand2, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
+import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import {
   SIDES, canGrade, fileLine, headline, pagesWords, papersToGrade, scanTip, sheetGroups, startingClass, uncodedLine,
 } from '@/lib/scanCheck.mjs';
@@ -78,6 +80,66 @@ function Sides({ sides, onChoose, busy }) {
 const field = 'mt-1 w-full rounded-xl px-2.5 py-2 text-[13px] outline-none';
 const fieldStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
 
+// A worksheet of the teacher's own, chosen for a stack's pages with no code, before any page is read (Phase 189):
+// the key Lulia wrote and every place a name is written, the same check an uploaded worksheet gets. Opened from
+// the stack so the teacher never leaves it. `onReady` runs when the sheet can be graded from a scan.
+function SheetCheck({ assignmentId, made, onClose, onReady }) {
+  const [sheet, setSheet] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async () => {
+    setFailed(false);
+    try {
+      setSheet(await apiFetch(`/api/v1/own-sheets/${assignmentId}`));
+    } catch {
+      setFailed(true);
+    }
+  }, [assignmentId]);
+  useEffect(() => { load(); }, [load]);
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[70]" onClick={onClose}>
+      <div
+        className="rounded-card w-full max-w-5xl mx-4 max-h-[92vh] overflow-y-auto p-5" role="dialog" aria-modal="true" aria-label="Check this worksheet"
+        style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }} onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 mb-3">
+          <div>
+            <h3 className="font-serif text-[21px] leading-tight" style={{ color: 'var(--text-dark)' }}>Check this worksheet</h3>
+            <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
+              {made
+                ? 'Lulia made it from what every copy in your stack has in common, so nobody’s writing is on it. Check the answer key it wrote, and drag a box over every place students write their name.'
+                : 'Check its answer key, and drag a box over every place students write their name.'}
+              {' '}Names are covered before any page is graded.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
+        </div>
+        {!sheet && !failed && (
+          <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> Opening the worksheet…</p>
+        )}
+        {failed && (
+          <p className="text-[13px]" style={{ color: 'var(--red)' }} role="alert">
+            The worksheet could not be opened.{' '}
+            <button type="button" className="font-bold underline" onClick={load}>Try again</button>
+          </p>
+        )}
+        {sheet && (
+          <>
+            <OwnSheetEditor sheet={sheet} onSaved={setSheet} />
+            <div className="flex flex-wrap items-center gap-3 mt-4 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
+              <button type="button" className={`action-primary ${button}`} disabled={!sheet.ready} onClick={onReady}>
+                Line the pages up with it
+              </button>
+              {!sheet.ready && <span className="text-[12px]" style={{ color: '#B7791F' }}>{sheet.reason}</span>}
+            </div>
+          </>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 // Pages with no Lulia code (Phase 181): copies printed without codes, or a sheet of the teacher's own. The
 // teacher says which sheet and class they are; Lulia lines each page up with that sheet's own pages, with no AI,
 // grades what lines up exactly, and the teacher says whose each paper is afterwards.
@@ -92,6 +154,7 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
   const [classPicked, setClassPicked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [looking, setLooking] = useState(false);       // the chosen worksheet's key and name box, open to check
 
   const load = useCallback(async () => {
     setFailed(false);
@@ -129,9 +192,41 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
     }
   }
 
+  // A worksheet Lulia did not make, with no blank copy to upload (Phase 189): what every copy in the stack has in
+  // common is the worksheet, so Lulia makes it from these pages, reads it, and chooses it for them.
+  async function make() {
+    setSaving(true); setError(null);
+    try {
+      await apiFetch(`/api/v1/scan-batches/${batchId}/plain/make-sheet`, { method: 'POST', body: JSON.stringify({ class_id: classId || null }) });
+      setEditing(false);
+      onChosen();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // The teacher checked the chosen worksheet's key and name box: line the pages up with it now.
+  async function lineUp() {
+    setLooking(false); setSaving(true); setError(null);
+    try {
+      await apiFetch(`/api/v1/scan-batches/${batchId}/plain`, {
+        method: 'PUT',
+        body: JSON.stringify({ assignment_id: chosen.assignment_id, class_id: chosen.class_id || null }),
+      });
+      onChosen();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (!line) return null;
   const blocked = sheets.filter((s) => !s.ready);
   const materials = classId || openClassId ? `/classes/${classId || openClassId}?tab=materials` : '/classes';
+  const needsClass = classes.length > 1 && !classId;
   return (
     <div className="rounded-xl p-3 space-y-2.5" style={{ background: 'white', border: '1px solid var(--border)' }}>
       <div className="flex gap-2.5">
@@ -143,11 +238,19 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
       </div>
 
       {chosen && !editing && (
-        <div className="flex flex-wrap gap-3 pl-7">
+        <div className="flex flex-wrap items-center gap-3 pl-7">
+          {line.setup && (
+            <button type="button" className={`action-primary ${button}`} disabled={busy || saving} onClick={() => setLooking(true)}>
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              Check the key and the name
+            </button>
+          )}
           <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--coral)' }} disabled={busy || saving} onClick={() => setEditing(true)}>Change the sheet</button>
           <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }} disabled={busy || saving} onClick={() => choose(null)}>Don’t grade these pages</button>
         </div>
       )}
+      {chosen && !editing && error && <p className="pl-7 text-[13px]" style={{ color: 'var(--red)' }} role="alert">{error}</p>}
+      {looking && chosen && <SheetCheck assignmentId={chosen.assignment_id} made={!!chosen.made} onClose={() => setLooking(false)} onReady={lineUp} />}
 
       {editing && (
         <div className="pl-7 space-y-2.5">
@@ -180,28 +283,27 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
                   ))}
                 </select>
               </label>
-              {classes.length > 0 && (
-                <label className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
-                  Which class are they from?
-                  <select aria-label="Which class the pages with no code are from" value={classId} onChange={(e) => { setClassId(e.target.value); setClassPicked(true); }} className={field} style={fieldStyle}>
-                    <option value="">Choose a class</option>
-                    {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
-                  </select>
-                </label>
-              )}
-              {classes.length > 1 && (
-                <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
-                  Papers from two of your classes in this stack? Choose either class. After grading, you say whose each paper is
-                  from any of your classes, and it goes to that student’s class. A page of a different sheet is not read.
-                </p>
-              )}
               <Lines title="Greyed out, and why" items={blocked.map((s) => `${s.title}: ${s.reason}`)} limit={3} />
             </>
           )}
-          <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
-            A worksheet of your own that is not in Lulia yet?{' '}
-            <Link href={materials} className="font-bold" style={{ color: 'var(--coral)' }}>Upload a blank copy in Materials</Link>, then choose it here.
-          </p>
+          {/* The class is asked with or without a sheet to choose: a sheet made from these pages needs it too. */}
+          {choices && classes.length > 0 && (
+            <label className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
+              Which class are they from?
+              <select aria-label="Which class the pages with no code are from" value={classId} onChange={(e) => { setClassId(e.target.value); setClassPicked(true); }} className={field} style={fieldStyle}>
+                <option value="">Choose a class</option>
+                {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
+          {choices && classes.length > 1 && (
+            <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
+              Papers from two of your classes in this stack? Choose either class. {uncoded.reads_names
+                ? 'A paper goes to the class of the student whose name is on it, and you can change any name after grading.'
+                : 'After grading, you say whose each paper is from any of your classes, and it goes to that student’s class.'}
+              {' '}A page of a different sheet is not read.
+            </p>
+          )}
           {error && <p className="text-[13px]" style={{ color: 'var(--red)' }} role="alert">{error}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" className={`action-primary ${button}`} disabled={busy || saving || !sheet?.ready || !classId} onClick={() => choose(sheetId)}>
@@ -213,8 +315,27 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
             )}
           </div>
           <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-            No AI reads anything to do this. A page that does not line up exactly is not read. Names are covered before grading, and you say whose each paper is.
+            No AI reads anything to line pages up. A page that does not line up exactly is not read. Names are covered before any page is graded
+            {uncoded.reads_names ? '. Only the picture of the name line is read, to find the student, and you check it.' : ', and you say whose each paper is.'}
           </p>
+
+          <div className="rounded-xl p-3 space-y-2" style={{ background: 'var(--cream)' }}>
+            <p className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>A worksheet Lulia did not make?</p>
+            <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
+              Lulia can make the sheet from these pages. Every copy has the same print and different writing, so it keeps what the copies share and
+              leaves out everyone’s writing, then reads the questions and writes a key for you to check. It needs at least 6 copies and takes about a minute.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className={`action-secondary ${button}`} disabled={busy || saving || needsClass} onClick={make}>
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+                Make the sheet from these pages
+              </button>
+              {needsClass && <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>Choose the class first.</span>}
+            </div>
+            <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
+              Have a blank copy? <Link href={materials} className="font-bold" style={{ color: 'var(--coral)' }}>Upload it in Materials</Link>, then choose it here.
+            </p>
+          </div>
         </div>
       )}
     </div>
@@ -390,6 +511,7 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
   const infos = Object.fromEntries((report?.files || []).map((f) => [f.file_id, f]));
   const reading = batch?.status === 'checking' || !!sending;
   const lining = batch?.status === 'checking' && batch?.plain?.assignment_id;
+  const making = batch?.status === 'checking' && !!batch?.plain?.making;      // the sheet is being made from the stack
   const count = report ? papersToGrade(report, only) : 0;
   const line = report ? headline(report) : null;
   const all = line?.tone === 'good';
@@ -435,8 +557,11 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
         </ul>
       )}
 
-      {batch?.status === 'checking' && !sending && (
+      {batch?.status === 'checking' && !sending && !making && (
         <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> {lining ? 'Reading the codes, and lining up the pages with no code.' : 'Reading the codes.'} No AI is used, and nothing is graded yet.</p>
+      )}
+      {making && !sending && (
+        <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin shrink-0" /> Making the worksheet from these pages, then reading its questions and writing a key. About a minute. Nobody’s writing is kept on it, and nothing is graded yet.</p>
       )}
       {report && !reading && files.length > 0 && (
         <Report

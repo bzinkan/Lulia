@@ -97,6 +97,17 @@ data "aws_iam_policy_document" "api" {
     actions   = ["polly:SynthesizeSpeech", "transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob"]
     resources = ["*"]
   }
+
+  # Reading the name written on a paper with no code (Phase 189). One call that reads a picture and stores
+  # nothing; Textract has no resources to narrow it to. The API has it only while the reader is on.
+  dynamic "statement" {
+    for_each = var.name_reader ? [1] : []
+    content {
+      sid       = "ReadNamesOnPapers"
+      actions   = ["textract:DetectDocumentText"]
+      resources = ["*"]
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "api" {

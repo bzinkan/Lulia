@@ -15,6 +15,7 @@ TRUTHY = ("1", "true", "yes", "on")
 WEAK_ADMIN_PASSWORDS = ("admin", "password", "change-me-in-production")
 SAFE_DB_SSL = ("require", "verify-ca", "verify-full")
 UNSET_VALUES = ("unset", "your-", "change-me", "placeholder")
+NAME_READERS = ("", "off", "textract")      # what may read the name on a paper with no code (Phase 189)
 
 
 def _env(environ: Mapping[str, str] | None) -> Mapping[str, str]:
@@ -84,6 +85,16 @@ def production_problems(environ: Mapping[str, str] | None = None) -> list[str]:
         problems.append(
             "password sign-in needs EMAIL_BACKEND=sendgrid (with SENDGRID_API_KEY) or ses, and EMAIL_FROM, "
             "or teachers cannot reset a password"
+        )
+    reader = _value(env, "NAME_READER").lower()
+    if reader not in NAME_READERS:
+        problems.append("NAME_READER must be off or textract")
+    if reader == "textract" and _value(env, "NAME_READER_AI_OPT_OUT").lower() not in TRUTHY:
+        # Amazon may keep what its reader is sent, and learn from it, unless the AWS organization opts out.
+        # A picture of a child's written name must never be kept that way (docs/NAME_READER.md).
+        problems.append(
+            "NAME_READER=textract needs NAME_READER_AI_OPT_OUT=true, set only once the AWS organization's "
+            "AI services opt-out policy is applied, so Amazon keeps no picture of a student's name"
         )
     return problems
 

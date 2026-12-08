@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bareName, leftOutLine, papersRead, rostersToLoad, studentLabel, takenFor, unnamedLine, whoseGroups } from '../src/lib/whosePaper.mjs';
+import {
+  READ_NAME_LINE, bareName, leftOutLine, nameToCheck, noteBesideName, papersRead, rostersToLoad, studentLabel, takenFor,
+  unnamedLine, whoseGroups,
+} from '../src/lib/whosePaper.mjs';
 
 const classes = [{ class_id: 'g5', name: '5th Grade Science' }, { class_id: 'g6', name: '6th Grade Science' }];
 const rosters = {
@@ -35,6 +38,25 @@ test('the lists to read: every class for a paper with no code, its own for a cod
   assert.deepEqual(rostersToLoad([{ class_id: 'g6', plain: true }], classes), ['g5', 'g6']);
   assert.deepEqual(rostersToLoad([{ class_id: 'g6', plain: false }], classes), ['g6']);
   assert.deepEqual(rostersToLoad([{ class_id: 'g6', plain: true, student_id: 'ava' }], classes), []);
+});
+
+test('a name Lulia read is shown with its picture and can be changed, until the paper is approved', () => {
+  const read = { class_id: 'g6', plain: true, read_name: true, student_id: 'ava', review_state: 'ready', note: 'Lulia read the name on this paper.' };
+  assert.equal(nameToCheck(read), true);
+  assert.equal(noteBesideName(read), null);                       // the line beside the picture says it already
+  assert.equal(noteBesideName({ ...read, note: 'Lulia read the name on this paper. This student already has a paper for this sheet, so both are kept.' }),
+    'This student already has a paper for this sheet, so both are kept.');
+  assert.match(READ_NAME_LINE, /Check it against the picture/);
+  assert.deepEqual(rostersToLoad([read], classes), ['g5', 'g6']); // the lists, to choose someone else
+  // Not for a paper the teacher named, a coded paper, a paper with no student, or one already approved.
+  assert.equal(nameToCheck({ ...read, read_name: false }), false);
+  assert.equal(nameToCheck({ ...read, plain: false }), false);
+  assert.equal(nameToCheck({ ...read, student_id: null }), false);
+  assert.equal(nameToCheck({ ...read, review_state: 'approved' }), false);
+  assert.equal(nameToCheck({ ...read, approved_at: '2026-12-08T10:00:00Z' }), false);
+  assert.equal(nameToCheck(null), false);
+  assert.equal(noteBesideName({ ...read, read_name: false, note: 'A page is missing.' }), 'A page is missing.');
+  assert.deepEqual(rostersToLoad([{ ...read, review_state: 'approved' }], classes), []);
 });
 
 test('what the stack says about papers with no name and papers left out', () => {
