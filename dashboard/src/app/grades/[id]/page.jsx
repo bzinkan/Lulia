@@ -4,13 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
-  AlertTriangle, ArrowLeft, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, X,
+  AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useItemClass } from '@/components/ClassContext';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { googleFileName } from '@/lib/gradebook.mjs';
-import { markToSave, reviewTotal } from '@/lib/reviewMarks.mjs';
+import { markToSave, nextWaiting, reviewTotal } from '@/lib/reviewMarks.mjs';
 import { CommentsBar, StudentComment } from '@/components/grades/StudentComment';
 
 function errorText(err) {
@@ -337,6 +337,7 @@ export default function ReviewPaper() {
   const total = reviewTotal(paper);
   const overridden = paper.gradebook?.status === 'score';
   const next = () => router.push(paper.next_id ? `/grades/${paper.next_id}` : '/grades?filter=review');
+  const onward = nextWaiting(paper);     // an approved paper still leads to the next one waiting
 
   return (
     <div className="max-w-[1200px] mx-auto">
@@ -365,9 +366,17 @@ export default function ReviewPaper() {
         </div>
         <StatePill state={paper.review_state} />
         {approved ? (
-          <button type="button" disabled={!!busy} onClick={() => act('reopen', `/api/v1/submissions/${id}/reopen`)} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
-            {busy === 'reopen' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Reopen
-          </button>
+          <>
+            <button type="button" disabled={!!busy} onClick={() => act('reopen', `/api/v1/submissions/${id}/reopen`)} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
+              {busy === 'reopen' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Reopen
+            </button>
+            {onward && (
+              <Link href={onward.href} className="action-primary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-extrabold">
+                Next paper <span className="font-semibold" style={{ opacity: 0.85 }}>· {onward.left} waiting</span>
+                <ArrowRight className="w-4 h-4" aria-hidden />
+              </Link>
+            )}
+          </>
         ) : (
           <>
             <button type="button" disabled={!!busy || blocked} onClick={() => act('approve', `/api/v1/submissions/${id}/approve`)} className="rounded-xl px-3.5 py-2 text-[13px] font-bold disabled:opacity-50" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
