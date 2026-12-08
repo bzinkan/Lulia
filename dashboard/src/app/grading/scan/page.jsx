@@ -9,6 +9,8 @@ import { plainError } from '@/lib/plainError.mjs';
 import { printedAny } from '@/lib/printShelf.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import StackTray from '@/components/scan/StackTray';
+import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
+import { leftOutLine, papersRead, rostersToLoad, takenFor, unnamedLine, whoseGroups } from '@/lib/whosePaper.mjs';
 
 // Lulia Scan stage 1: scan a stack of sheets printed with a scan code on any
 // scanner or copier (or photograph the pages), and the stack grades itself.
@@ -121,15 +123,15 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   const [approving, setApproving] = useState(false);
   const held = batch.held || [];
   const inStack = batch.classes || [];
-  const total = batch.roster_size || copies.length;
   // Papers with no code and no name (Phase 181): until they are named nobody can say who is missing.
   const unnamed = inStack.reduce((n, c) => n + (c.unnamed || 0), 0);
   const [saving, setSaving] = useState(null);
   const [rosters, setRosters] = useState({});
   const [problem, setProblem] = useState(null);     // an approve or a name that did not save says so (Phase 141)
 
-  // "Whose paper is this?" lists that paper's own class.
-  const classKey = useMemo(() => [...new Set(copies.filter((c) => !c.student_id && c.class_id).map((c) => c.class_id))].join(','), [copies]);
+  // "Whose paper is this?" lists that paper's own class, and every class of the teacher's for a paper with no code:
+  // one stack can hold two classes, and a paper goes to its student's class (Phase 188).
+  const classKey = useMemo(() => rostersToLoad(copies, classes).join(','), [copies, classes]);
   useEffect(() => {
     classKey.split(',').filter(Boolean).forEach((id) => {
       apiFetch(`/api/v1/classes/${id}/students`).then((d) => setRosters((r) => ({ ...r, [id]: d.students }))).catch(() => {});
@@ -159,6 +161,17 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
     setSaving(null);
   }
 
+  async function leaveOut(submissionId) {
+    setSaving(submissionId); setProblem(null);
+    try {
+      await apiFetch(`/api/v1/submissions/${submissionId}/leave-out`, { method: 'POST' });
+      onAssigned();
+    } catch (e) {
+      setProblem(plainError(e, "Lulia couldn't leave that paper out. It is as it was. Try again in a moment."));
+    }
+    setSaving(null);
+  }
+
   if (batch.status === 'failed') {
     return <p role="alert" className="text-sm" style={{ color: 'var(--red)' }}>Nothing in this stack was graded. {s.error || 'Lulia could not read this stack. Try it again.'}</p>;
   }
@@ -166,7 +179,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
     <div className="space-y-4">
       <div className="flex flex-wrap gap-3">
         {[
-          [`${copies.length} of ${total}`, 'papers read', 'var(--sage)'],
+          [papersRead(copies, batch.roster_size, unnamed), 'papers read', 'var(--sage)'],
           [String(review.length), 'need you', review.length ? 'var(--mustard)' : 'var(--sage)'],
           [unnamed ? '–' : String((batch.missing || []).length), 'not in the stack', (batch.missing || []).length ? 'var(--coral)' : 'var(--sage)'],
           [String((batch.problems || []).length), 'pages not matched', (batch.problems || []).length ? 'var(--coral)' : 'var(--sage)'],
@@ -186,13 +199,16 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
             <p key={c.class_id} className="text-sm" style={{ color: 'var(--text-mid)' }}>
               <b style={{ color: 'var(--text-dark)' }}>{c.name || 'A class'}:</b> {c.copies} {c.copies === 1 ? 'paper' : 'papers'} filed
               {c.unnamed > 0
-                ? `. ${c.unnamed === 1 ? '1 paper has' : `${c.unnamed} papers have`} no code, so say whose ${c.unnamed === 1 ? 'it is' : 'each is'} below. Then Lulia can say who is not in the stack.`
-                : c.missing.length > 0 ? `. Not in the stack: ${c.missing.map((m) => m.label).join(', ')}` : c.roster_size ? '. Everyone is in.' : ''}
+                ? unnamedLine(c.unnamed, classes.length)
+                : unnamed > 0 ? '.' : c.missing.length > 0 ? `. Not in the stack: ${c.missing.map((m) => m.label).join(', ')}` : c.roster_size ? '. Everyone is in.' : ''}
             </p>
           ))}
         </div>
       )}
 
+      {leftOutLine(batch.left_out) && (
+        <p className="text-sm" style={{ color: 'var(--text-mid)' }}>{leftOutLine(batch.left_out)}</p>
+      )}
       {s.replaced > 0 && (
         <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
           {s.replaced === 1 ? '1 paper was' : `${s.replaced} papers were`} scanned before. The new scan took the place of the earlier one.
@@ -222,6 +238,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
       <div className="space-y-2">
         {copies.map((c) => {
           const list = rosters[c.class_id] || [];
+          const groups = c.student_id ? [] : whoseGroups({ classes, rosters, ownClassId: c.class_id, ownClassName: c.class_name, plain: c.plain, taken: takenFor(c, copies) });
           return (
             <div key={c.submission_id} className="rounded-xl p-3 flex flex-wrap items-center gap-3" style={{ border: '1px solid var(--border)', background: 'white' }}>
               <div className="flex-1 min-w-[180px]">
@@ -232,19 +249,17 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
               {!c.student_id && c.name_picture && (
                 <img src={c.name_picture} alt="Where the name is written on this paper" className="h-16 max-w-[300px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
               )}
-              {!c.student_id && c.plain && c.class_id && rosters[c.class_id] && !list.length && (
+              {!c.student_id && c.plain && c.class_id && rosters[c.class_id] && !list.length && !groups.length && (
                 <Link href={`/classes/${c.class_id}?tab=students`} className="text-xs font-bold" style={{ color: 'var(--coral)' }}>Add the class list to name it</Link>
               )}
-              {!c.student_id && list.length > 0 && (
-                <select
-                  aria-label="Whose paper is this?" defaultValue="" disabled={saving === c.submission_id}
-                  onChange={(e) => assign(c.submission_id, e.target.value)}
+              {!c.student_id && (
+                <WhoseSelect
+                  groups={groups} disabled={saving === c.submission_id}
+                  onPick={(studentId) => assign(c.submission_id, studentId)}
                   className="rounded-xl px-2 py-1.5 text-xs outline-none" style={{ border: '1px solid var(--border)', color: 'var(--text-dark)' }}
-                >
-                  <option value="">Whose paper is this?</option>
-                  {list.map((st) => <option key={st.student_id} value={st.student_id}>{st.display_name ? `${st.display_name} (#${st.class_number})` : `Student ${st.class_number}`}</option>)}
-                </select>
+                />
               )}
+              {!c.student_id && c.plain && <LeaveOut busy={saving === c.submission_id} onLeave={() => leaveOut(c.submission_id)} />}
               <div className="text-sm font-bold" style={{ color: c.review_state === 'needs_you' ? 'var(--amber)' : 'var(--green-text)' }}>
                 {c.percentage === null ? '–' : `${c.percentage}%`} <span className="font-normal" style={{ color: 'var(--text-light)' }}>({c.earned}/{c.possible})</span>
               </div>

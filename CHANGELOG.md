@@ -26,6 +26,18 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 188 — One stack, two classes (2026-12-08)
+
+Brian scanned a quiz printed without codes, and the stack held his 5th graders' copies as well as his 6th graders': "Can we make the API filter out the students that should be in that class environment and grade those students?" A copy with no code says nothing about its class except the name written on it, and Lulia never reads a name (decisions 10 and 93). So the teacher's naming sorts the stack.
+
+- **Name a paper from any of your classes.** On Scan's results and on the paper's own page, "Whose paper is this?" lists the paper's class first, then each of your other classes under its own heading. A paper named for a 5th grader goes to 5th Grade Science: its gradebook, its Review and its results. A student who already has a paper of that sheet in the stack is not offered again.
+- **None of my students.** A paper with no code and no name can be left out, after Lulia asks. Its marks are deleted; its pages stay in the stack, unread, and the results say how many were left out.
+- **Change who it is.** A paper with no code can be given another name until it is approved ("Not Ava Stone? Change"), and it moves with its student.
+- **Nobody is missing too soon.** While any paper with no code has no name, no class in the stack lists anyone as missing. Once every paper is named, each class lists its own.
+- **A different sheet.** If each class did its own sheet, choosing one sheet already holds the other class's pages, and their note now says to grade them in a stack of their own with that sheet. The card that asks which sheet and class says so too.
+- A coded copy still lists only its own class, and is never left out.
+- Checked with made-up students and a stubbed reader in the test stack. Not checked: Brian's own stack. Tests: `tests/test_plain_pages.py`, `dashboard/tests/whosePaper.test.mjs` (5).
+
 ## Phase 187 — Lulia corrects a name to the school gradebook's spelling (2026-12-08)
 
 The 🟧 Lulia bookmark filled 15 of 17 boxes on Brian's OptionC grades page: Lulia's class list spelled two students a letter away from OptionC's, so the bookmark said "Not on this page" and he typed both. He thought Phase 163 had fixed it; that phase taught only Add from IXL to ask about a near spelling, and it remembers the pair without changing the class list. Offered a bookmark that asks on OptionC, he said: "No, I want Lulia to correct the spelling according the official grade books."

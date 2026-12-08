@@ -389,7 +389,8 @@ def test_a_page_of_another_sheet_in_the_stack_is_held_with_why(room, reader):
     check = _settled(room, batch)["checked"]
     assert (check["uncoded"]["pages"], check["uncoded"]["placed"], check["papers"]) == (3, 2, 1)
     assert [(p["count"], p["note"]) for p in check["problems"]] == [
-        (1, "This page has no Lulia code and is not a page of “Adding Within 20”, so it was not graded.")]
+        (1, "This page has no Lulia code and is not a page of “Adding Within 20”, so it was not graded. If it is "
+            "another sheet, scan it in a stack of its own and choose that sheet.")]
     # changing their mind: the pages are not graded and are asked about again
     assert _choose(room, batch, {"assignment_id": None}).status_code == 200
     check = _settled(room, batch)["checked"]
@@ -465,3 +466,74 @@ def test_a_sheet_whose_name_line_cannot_be_found_is_refused(room):
             pp.layout(conn, aid)
     finally:
         conn.close()
+
+
+def _name(room, paper, kid, who="a"):
+    return httpx.put(f"{API}/api/v1/submissions/{paper}/student", headers=_auth(room[who]), json={"student_id": kid},
+                     timeout=15)
+
+
+def _leave_out(room, paper, who="a"):
+    return httpx.post(f"{API}/api/v1/submissions/{paper}/leave-out", headers=_auth(room[who]), timeout=15)
+
+
+def test_a_stack_with_two_classes_files_each_paper_in_its_students_class_or_leaves_it_out(room, reader):
+    """Phase 188: Brian's stack of a sheet printed without codes held his 5th graders' copies as well as his 6th
+    graders'. Nothing reads a name: the teacher names each paper from any of their classes, and it files there."""
+    fifth = _roster(room["a"], room["other"], [(1, "Eli Park"), (2, "Fay Moss")])
+    batch = _open(room)
+    _add(room, batch, "two classes.pdf", _copies(room, ["Ava Stone", "Eli Park", "Zed Nobody"]))
+    _check(room, batch)
+    assert _choose(room, batch, {"assignment_id": room["aid"], "class_id": room["cid"]}).status_code == 200
+    _settled(room, batch)
+    assert si.process_batch(batch)["submissions"] == 3
+    view = _view(room, batch)
+    papers = [c["submission_id"] for c in view["copies"]]
+    assert all(c["class_id"] == room["cid"] and c["plain"] and not c["student_id"] for c in view["copies"])
+    review = httpx.get(f"{API}/api/v1/submissions/{papers[1]}/review", headers=_auth(room["a"]), timeout=30).json()
+    assert review["plain"] is True and review["class_id"] == room["cid"]
+
+    r = _name(room, papers[0], room["kids"][1])
+    assert r.status_code == 200 and not r.json()["moved"] and r.json()["class_id"] == room["cid"]
+    r = _name(room, papers[1], fifth[1])                   # a 5th grader's copy goes to 5th grade
+    assert r.status_code == 200, r.text
+    assert r.json()["moved"] and r.json()["class_id"] == room["other"] and r.json()["review_state"] == "ready"
+    assert _sql("SELECT class_id::text, student_id::text FROM submissions WHERE submission_id = %s::uuid",
+                papers[1]) == [(room["other"], fifth[1])]
+    view = _view(room, batch)
+    assert {c["class_id"] for c in view["classes"]} == {room["cid"], room["other"]}
+    assert all(c["missing"] == [] for c in view["classes"]) and view["missing"] == []   # one paper has no name yet
+
+    # The paper's own page leaves off the students who already have a paper of this sheet.
+    review = httpx.get(f"{API}/api/v1/submissions/{papers[2]}/review", headers=_auth(room["a"]), timeout=30).json()
+    assert {room["kids"][1], fifth[1]} <= set(review["taken"])
+    # Another teacher cannot name it or leave it out, and a named paper is not left out.
+    assert _name(room, papers[2], fifth[1], who="b").status_code in (403, 404)
+    assert _leave_out(room, papers[2], who="b").status_code in (403, 404)
+    assert _leave_out(room, papers[0]).status_code == 409
+    # None of the teacher's students: its marks go, and its pages stay in the stack, unread, with why.
+    r = _leave_out(room, papers[2])
+    assert r.status_code == 200 and r.json()["left_out"] is True
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE submission_id = %s::uuid", papers[2]) == [(0,)]
+    assert _sql("SELECT COUNT(*) FROM grades WHERE submission_id = %s::uuid", papers[2]) == [(0,)]
+    assert _sql("SELECT status, note FROM scan_pages WHERE batch_id = %s::uuid AND submission_id IS NULL "
+                "AND status = 'left_out'", batch) == [("left_out", "You left this paper out: it is not one of your "
+                                                      "students'.")] * 2
+    view = _view(room, batch)
+    assert view["left_out"] == 1 and len(view["copies"]) == 2 and view["problems"] == []
+    by_class = {c["class_id"]: c for c in view["classes"]}
+    assert {m["student_id"] for m in by_class[room["cid"]]["missing"]} == {room["kids"][2], room["kids"][3], room["kids"][4]}
+    assert {m["student_id"] for m in by_class[room["other"]]["missing"]} == {fifth[2]}
+
+    # A paper's student can change until it is approved, and it moves back with them.
+    r = _name(room, papers[1], room["kids"][3])
+    assert r.status_code == 200 and r.json()["moved"] and r.json()["class_id"] == room["cid"]
+
+    # A coded paper is never left out: its code says it is this teacher's sheet for this class.
+    coded = _sql("INSERT INTO submissions (assignment_id, class_id, status, submission_method) "
+                 "VALUES (%s::uuid, %s::uuid, 'needs_review', 'scan') RETURNING submission_id::text",
+                 room["aid"], room["cid"])[0][0]
+    try:
+        assert _leave_out(room, coded).status_code == 409
+    finally:
+        _sql("DELETE FROM submissions WHERE submission_id = %s::uuid", coded)

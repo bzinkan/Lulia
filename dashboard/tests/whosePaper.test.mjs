@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bareName, leftOutLine, papersRead, rostersToLoad, studentLabel, takenFor, unnamedLine, whoseGroups } from '../src/lib/whosePaper.mjs';
+
+const classes = [{ class_id: 'g5', name: '5th Grade Science' }, { class_id: 'g6', name: '6th Grade Science' }];
+const rosters = {
+  g5: [{ student_id: 'eli', class_number: 1, display_name: 'Eli Park' }],
+  g6: [{ student_id: 'ava', class_number: 1, display_name: 'Ava Stone' }, { student_id: 'ben', class_number: 2, display_name: null }],
+};
+
+test('a paper with no code may be any of the teacher’s classes’, its own class first', () => {
+  const groups = whoseGroups({ classes, rosters, ownClassId: 'g6', plain: true });
+  assert.deepEqual(groups.map((g) => [g.class_id, g.name, g.students.map((s) => s.student_id)]),
+    [['g6', '6th Grade Science', ['ava', 'ben']], ['g5', '5th Grade Science', ['eli']]]);
+  assert.equal(studentLabel(rosters.g6[0]), 'Ava Stone (#1)');
+  assert.equal(studentLabel(rosters.g6[1]), 'Student 2');
+});
+
+test('a coded paper lists its own class alone, and a name already on a paper of the sheet is not offered again', () => {
+  assert.deepEqual(whoseGroups({ classes, rosters, ownClassId: 'g6', plain: false }).map((g) => g.class_id), ['g6']);
+  const papers = [
+    { submission_id: 'p1', assignment_id: 'q', student_id: 'ava' },
+    { submission_id: 'p2', assignment_id: 'q', student_id: null, class_id: 'g6', plain: true },
+    { submission_id: 'p3', assignment_id: 'other', student_id: 'eli' },
+  ];
+  const taken = takenFor(papers[1], papers);
+  assert.deepEqual(taken, ['ava']);
+  const groups = whoseGroups({ classes, rosters, ownClassId: 'g6', plain: true, taken });
+  assert.deepEqual(groups.map((g) => g.students.map((s) => s.student_id)), [['ben'], ['eli']]);
+  // a class with nobody left, or whose list is not loaded yet, is not shown
+  assert.deepEqual(whoseGroups({ classes, rosters: { g6: rosters.g6 }, ownClassId: 'g6', plain: true, taken: ['ava', 'ben'] }), []);
+});
+
+test('the lists to read: every class for a paper with no code, its own for a coded one, none once named', () => {
+  assert.deepEqual(rostersToLoad([{ class_id: 'g6', plain: true }], classes), ['g5', 'g6']);
+  assert.deepEqual(rostersToLoad([{ class_id: 'g6', plain: false }], classes), ['g6']);
+  assert.deepEqual(rostersToLoad([{ class_id: 'g6', plain: true, student_id: 'ava' }], classes), []);
+});
+
+test('what the stack says about papers with no name and papers left out', () => {
+  assert.match(unnamedLine(2, 2), /2 papers have no code, so say whose each is below\. A paper can be any of your classes/);
+  assert.doesNotMatch(unnamedLine(1, 1), /any of your classes/);
+  assert.equal(unnamedLine(0, 2), '');
+  assert.equal(leftOutLine(0), null);
+  assert.match(leftOutLine(1), /^1 paper was left out/);
+  assert.match(leftOutLine(3), /^3 papers were left out/);
+});
+
+test('a name without its class number, and papers read counted only once every paper has a name', () => {
+  assert.equal(bareName('Ava Stone  (#1)'), 'Ava Stone');
+  assert.equal(bareName('Lee  (#-3)'), 'Lee');
+  assert.equal(bareName(''), 'this student');
+  assert.equal(papersRead([1, 2, 3, 4], 3, 4), '4');
+  assert.equal(papersRead([1, 2, 3], 5, 0), '3 of 5');
+  assert.equal(papersRead([1, 2, 3], 2, 0), '3 of 3');
+  assert.equal(papersRead([1], 0, 0), '1');
+});

@@ -1,0 +1,73 @@
+// Whose a scanned paper is (Phases 181 and 187). A paper printed without codes may be any of the teacher's
+// students, because one stack can hold two classes; once named it files in its student's class. A coded paper's
+// class is its code's (decision 39), so its list is that class alone. Nothing here reads a name off a page:
+// the teacher says whose each paper is.
+
+export function studentLabel(st) {
+  return st.display_name ? `${st.display_name} (#${st.class_number})` : `Student ${st.class_number}`;
+}
+
+/**
+ * The lists "Whose paper is this?" offers, as `[{ class_id, name, students }]`: the paper's own class first, then,
+ * for a paper with no code, the teacher's other classes in their order. A student who already has a paper of the
+ * same sheet in the stack (`taken`) is left out, and so is a class with nobody left to choose.
+ */
+export function whoseGroups({ classes = [], rosters = {}, ownClassId = null, ownClassName = null, plain = false, taken = [] } = {}) {
+  const skip = new Set(taken);
+  const nameOf = new Map(classes.map((c) => [c.class_id, c.name]));
+  const order = ownClassId ? [ownClassId] : [];
+  if (plain) {
+    for (const c of classes) if (c.class_id && !order.includes(c.class_id)) order.push(c.class_id);
+  }
+  return order
+    .map((id) => ({
+      class_id: id,
+      name: nameOf.get(id) || (id === ownClassId ? ownClassName : null) || 'A class',
+      students: (rosters[id] || []).filter((st) => !skip.has(st.student_id)),
+    }))
+    .filter((g) => g.students.length);
+}
+
+/** A student's name as the paper's header shows it, without their class number. */
+export function bareName(label) {
+  return String(label || '').replace(/\s*\(#-?\d+\)\s*$/, '').trim() || 'this student';
+}
+
+/** "Papers read": while a paper has no name it may be any class's, so there is nothing yet to count it against. */
+export function papersRead(copies, rosterSize, unnamed) {
+  const read = copies.length;
+  return unnamed || !rosterSize ? String(read) : `${read} of ${Math.max(rosterSize, read)}`;
+}
+
+/** The classes whose lists must be read to name these papers: every class of the teacher's when a paper has no code. */
+export function rostersToLoad(papers = [], classes = []) {
+  const ids = new Set();
+  for (const p of papers) {
+    if (p.student_id || !p.class_id) continue;
+    ids.add(p.class_id);
+    if (p.plain) for (const c of classes) if (c.class_id) ids.add(c.class_id);
+  }
+  return [...ids].sort();
+}
+
+/** The students of the stack who already have a paper of this sheet, so the same name is not offered twice. */
+export function takenFor(paper, papers = []) {
+  return papers
+    .filter((p) => p.submission_id !== paper.submission_id && p.student_id && p.assignment_id === paper.assignment_id)
+    .map((p) => p.student_id);
+}
+
+/** What the stack's line about one class says while its papers with no code have no names. */
+export function unnamedLine(unnamed, classCount) {
+  if (!unnamed) return '';
+  const which = classCount > 1 ? ' A paper can be any of your classes’, and it goes to that student’s class.' : '';
+  return `. ${unnamed === 1 ? '1 paper has' : `${unnamed} papers have`} no code, so say whose ${unnamed === 1 ? 'it is' : 'each is'} below.${which} Then Lulia can say who is not in the stack.`;
+}
+
+/** The line about papers the teacher left out of a stack. */
+export function leftOutLine(count) {
+  if (!count) return null;
+  return count === 1
+    ? '1 paper was left out: you said it is none of your students’. Its pages stay in the stack, unread.'
+    : `${count} papers were left out: you said they are none of your students’. Their pages stay in the stack, unread.`;
+}

@@ -818,7 +818,8 @@ def name_picture(page_img, ref: dict, dpi: int = OUT) -> bytes | None:
 # A stack: its pages with no code, as pages of the sheet the teacher chose
 # ---------------------------------------------------------------------------
 NOTES = {
-    "plain_other": "This page has no Lulia code and is not a page of “{title}”, so it was not graded.",
+    "plain_other": ("This page has no Lulia code and is not a page of “{title}”, so it was not graded. If it is "
+                    "another sheet, scan it in a stack of its own and choose that sheet."),
     "plain_unsure": ("This page has no Lulia code, and Lulia could not line it up exactly with “{title}”, so it was "
                      "not read. If it is a page of that sheet, scan it again flat and straight."),
     "plain_version": ("This page has no Lulia code. “{title}” was changed after it was printed, and Lulia could not "
