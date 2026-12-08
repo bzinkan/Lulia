@@ -331,6 +331,15 @@ async def review_submission(
                 "AND storage_key IS NOT NULL ORDER BY page_number", (str(submission_id),))
     bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")
     pages = [{"page": r["page_number"], "url": storage.presigned_get(bucket, r["storage_key"])} for r in cur.fetchall()]
+    # A copy printed without codes: where its name is written, for the teacher alone (plain_pages, Phase 181).
+    cur.execute("SELECT MIN(name_key) AS name_key FROM scan_pages WHERE submission_id = %s::uuid", (str(submission_id),))
+    name_key = (cur.fetchone() or {}).get("name_key")
+    name_picture = None
+    if name_key:
+        try:
+            name_picture = storage.presigned_get(bucket, name_key)
+        except Exception:  # noqa: BLE001 - the paper is still shown without it
+            name_picture = None
     queue = _review_queue(cur, sub)
     here = queue.index(sub["submission_id"]) if sub["submission_id"] in queue else -1
     after = [q for q in queue[here + 1:] + queue[:max(here, 0)] if q != sub["submission_id"]]
@@ -360,7 +369,8 @@ async def review_submission(
     for field in ("questions", "answer_key", "content_json", "key_corrections", "ocr_responses"):
         sub.pop(field, None)
     return {**sub, "review_state": grade_review.review_state(sub["status"], sub.get("approved_at")),
-            "pages": pages, "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
+            "pages": pages, "name_picture": name_picture,
+            "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
             "comments": comments, "gradebook": book,
             "earned": round(earned, 2),
             "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,

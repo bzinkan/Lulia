@@ -1152,7 +1152,8 @@ CREATE TABLE scan_batches (
     completed_at TIMESTAMP,
     heartbeat_at TIMESTAMP,       -- last sign of work, so a stopped batch can be noticed (alembic 0016)
     checked JSONB,                -- what the teacher is shown before grading, emptied once graded (alembic 0059)
-    sides VARCHAR                 -- how a one-sided scanner's second pass came out: reverse or same
+    sides VARCHAR,                -- how a one-sided scanner's second pass came out: reverse or same
+    plain JSONB                   -- which sheet the stack's pages printed without codes are, and for which class (alembic 0071)
 );
 
 CREATE INDEX idx_scan_batches_teacher ON scan_batches(teacher_id, created_at DESC);
@@ -1184,6 +1185,7 @@ CREATE TABLE scan_pages (
     submission_id UUID,
     file_id UUID,
     file_page INTEGER,
+    name_key VARCHAR,             -- a plain copy's name, pictured for the teacher alone, kept two weeks (alembic 0071)
     created_at TIMESTAMP DEFAULT NOW()
 );
 

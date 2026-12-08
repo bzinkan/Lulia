@@ -59,7 +59,7 @@ function PrintFirst({ classId, className }) {
         <div className="flex-1 min-w-[240px]">
           <p className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>Nothing is printed for {className || 'this class'} yet.</p>
           <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
-            Lulia reads a paper by the small code it prints on each page, so print the sheets from Lulia first. A worksheet of your own gets the code too.
+            Print sheets from Lulia when you can: the small code on each page tells Lulia the sheet, the class and whose paper it is. A worksheet of your own gets the code too. Copies printed without it can still be scanned, and you say which sheet they are and whose each paper is.
           </p>
         </div>
         <Link href={sheets} className={primaryAction}><Printer className="w-4 h-4" /> Print sheets</Link>
@@ -69,7 +69,7 @@ function PrintFirst({ classId, className }) {
   return (
     <p className="text-sm flex flex-wrap items-center gap-x-2 gap-y-1" style={{ color: 'var(--text-mid)' }}>
       <Printer className="w-4 h-4 shrink-0" style={{ color: 'var(--teal)' }} aria-hidden="true" />
-      Papers have to be printed from Lulia, so each page has its code.
+      Papers printed from Lulia carry a code, so Lulia knows whose each one is. Copies without it can be graded too.
       <Link href={sheets} className="font-bold" style={link}>Print sheets &rsaquo;</Link>
       {classId && (
         <>
@@ -122,6 +122,8 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   const held = batch.held || [];
   const inStack = batch.classes || [];
   const total = batch.roster_size || copies.length;
+  // Papers with no code and no name (Phase 181): until they are named nobody can say who is missing.
+  const unnamed = inStack.reduce((n, c) => n + (c.unnamed || 0), 0);
   const [saving, setSaving] = useState(null);
   const [rosters, setRosters] = useState({});
   const [problem, setProblem] = useState(null);     // an approve or a name that did not save says so (Phase 141)
@@ -166,7 +168,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
         {[
           [`${copies.length} of ${total}`, 'papers read', 'var(--sage)'],
           [String(review.length), 'need you', review.length ? 'var(--mustard)' : 'var(--sage)'],
-          [String((batch.missing || []).length), 'not in the stack', (batch.missing || []).length ? 'var(--coral)' : 'var(--sage)'],
+          [unnamed ? '–' : String((batch.missing || []).length), 'not in the stack', (batch.missing || []).length ? 'var(--coral)' : 'var(--sage)'],
           [String((batch.problems || []).length), 'pages not matched', (batch.problems || []).length ? 'var(--coral)' : 'var(--sage)'],
         ].map(([n, label, color]) => (
           <div key={label} className="rounded-xl px-4 py-3" style={{ border: '1px solid var(--border)', background: 'white', minWidth: 130 }}>
@@ -183,7 +185,9 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
           {inStack.map((c) => (
             <p key={c.class_id} className="text-sm" style={{ color: 'var(--text-mid)' }}>
               <b style={{ color: 'var(--text-dark)' }}>{c.name || 'A class'}:</b> {c.copies} {c.copies === 1 ? 'paper' : 'papers'} filed
-              {c.missing.length > 0 ? `. Not in the stack: ${c.missing.map((m) => m.label).join(', ')}` : c.roster_size ? '. Everyone is in.' : ''}
+              {c.unnamed > 0
+                ? `. ${c.unnamed === 1 ? '1 paper has' : `${c.unnamed} papers have`} no code, so say whose ${c.unnamed === 1 ? 'it is' : 'each is'} below. Then Lulia can say who is not in the stack.`
+                : c.missing.length > 0 ? `. Not in the stack: ${c.missing.map((m) => m.label).join(', ')}` : c.roster_size ? '. Everyone is in.' : ''}
             </p>
           ))}
         </div>
@@ -221,10 +225,16 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
           return (
             <div key={c.submission_id} className="rounded-xl p-3 flex flex-wrap items-center gap-3" style={{ border: '1px solid var(--border)', background: 'white' }}>
               <div className="flex-1 min-w-[180px]">
-                <Link href={`/grades/${c.submission_id}`} className="text-sm font-bold underline-offset-2 hover:underline" style={{ color: 'var(--text-dark)' }}>{c.student_name || 'Unknown student'}</Link>
+                <Link href={`/grades/${c.submission_id}`} className="text-sm font-bold underline-offset-2 hover:underline" style={{ color: 'var(--text-dark)' }}>{c.student_name || (c.plain ? 'A paper with no code' : 'Unknown student')}</Link>
                 <div className="text-xs" style={{ color: 'var(--text-light)' }}>{c.class_name ? `${c.class_name} · ` : ''}{c.assignment_title}</div>
                 {c.note && <div className="text-xs mt-1" style={{ color: 'var(--amber)' }}>{c.note}</div>}
               </div>
+              {!c.student_id && c.name_picture && (
+                <img src={c.name_picture} alt="Where the name is written on this paper" className="h-16 max-w-[300px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+              )}
+              {!c.student_id && c.plain && c.class_id && rosters[c.class_id] && !list.length && (
+                <Link href={`/classes/${c.class_id}?tab=students`} className="text-xs font-bold" style={{ color: 'var(--coral)' }}>Add the class list to name it</Link>
+              )}
               {!c.student_id && list.length > 0 && (
                 <select
                   aria-label="Whose paper is this?" defaultValue="" disabled={saving === c.submission_id}
@@ -354,7 +364,7 @@ export default function ScanPage() {
         ) : phase === 'done' ? (
           <button type="button" className={`action-secondary ${actionLayout}`} onClick={startOver}><Upload className="w-4 h-4" /> Scan another stack</button>
         ) : (
-          <StackTray key={tray} batch={batch} onBatch={show} onGrading={grading} startOver={startOver} errorText={message} />
+          <StackTray key={tray} batch={batch} onBatch={show} onGrading={grading} startOver={startOver} errorText={message} openClassId={activeClassId} />
         )}
         {error && <p className="text-sm mt-3" style={{ color: 'var(--red)' }}>{error}</p>}
       </div>

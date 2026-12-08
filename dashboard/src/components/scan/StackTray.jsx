@@ -1,8 +1,11 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle, FileText, Lightbulb, Loader2, Trash2, Upload } from 'lucide-react';
+import Link from 'next/link';
+import { AlertTriangle, CheckCircle, FileQuestion, FileText, Lightbulb, Loader2, Trash2, Upload } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
-import { SIDES, canGrade, fileLine, headline, pagesWords, papersToGrade, scanTip } from '@/lib/scanCheck.mjs';
+import {
+  SIDES, canGrade, fileLine, headline, pagesWords, papersToGrade, scanTip, sheetGroups, startingClass, uncodedLine,
+} from '@/lib/scanCheck.mjs';
 
 // The stack on its way to being graded (Phase 133). Scans are added one after another, as many as it
 // takes (a one-sided scanner gives a PDF a side), and each time Lulia says whose papers are here and
@@ -72,23 +75,168 @@ function Sides({ sides, onChoose, busy }) {
   );
 }
 
-function Report({ check, only, setOnly, onSides, busy }) {
+const field = 'mt-1 w-full rounded-xl px-2.5 py-2 text-[13px] outline-none';
+const fieldStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
+
+// Pages with no Lulia code (Phase 181): copies printed without codes, or a sheet of the teacher's own. The
+// teacher says which sheet and class they are; Lulia lines each page up with that sheet's own pages, with no AI,
+// grades what lines up exactly, and the teacher says whose each paper is afterwards.
+function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
+  const line = uncodedLine(uncoded);
+  const chosen = uncoded.chosen;
+  const [editing, setEditing] = useState(!chosen);
+  const [choices, setChoices] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [sheetId, setSheetId] = useState(chosen?.assignment_id || '');
+  const [classId, setClassId] = useState('');
+  const [classPicked, setClassPicked] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  const load = useCallback(async () => {
+    setFailed(false);
+    try {
+      const near = openClassId ? `?class_id=${encodeURIComponent(openClassId)}` : '';
+      setChoices(await apiFetch(`/api/v1/scan-batches/${batchId}/plain-sheets${near}`));
+    } catch {
+      setFailed(true);
+    }
+  }, [batchId, openClassId]);
+  useEffect(() => { if (editing && !choices) load(); }, [editing, choices, load]);
+
+  const sheets = choices?.sheets || [];
+  const classes = choices?.classes || [];
+  const sheet = sheets.find((s) => s.assignment_id === sheetId) || null;
+  // The class follows the sheet until the teacher picks one.
+  useEffect(() => {
+    if (!choices || classPicked) return;
+    setClassId(startingClass({ chosen, sheet, openClassId, classes }));
+  }, [choices, sheet, chosen, openClassId, classes, classPicked]);
+
+  async function choose(assignmentId) {
+    setSaving(true); setError(null);
+    try {
+      await apiFetch(`/api/v1/scan-batches/${batchId}/plain`, {
+        method: 'PUT',
+        body: JSON.stringify({ assignment_id: assignmentId || null, class_id: assignmentId ? classId || null : null }),
+      });
+      setEditing(false);
+      onChosen();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!line) return null;
+  const blocked = sheets.filter((s) => !s.ready);
+  const materials = classId || openClassId ? `/classes/${classId || openClassId}?tab=materials` : '/classes';
+  return (
+    <div className="rounded-xl p-3 space-y-2.5" style={{ background: 'white', border: '1px solid var(--border)' }}>
+      <div className="flex gap-2.5">
+        <FileQuestion className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--teal)' }} />
+        <div>
+          <p className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>{line.title}</p>
+          <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{line.detail}</p>
+        </div>
+      </div>
+
+      {chosen && !editing && (
+        <div className="flex flex-wrap gap-3 pl-7">
+          <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--coral)' }} disabled={busy || saving} onClick={() => setEditing(true)}>Change the sheet</button>
+          <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }} disabled={busy || saving} onClick={() => choose(null)}>Don’t grade these pages</button>
+        </div>
+      )}
+
+      {editing && (
+        <div className="pl-7 space-y-2.5">
+          {!choices && !failed && (
+            <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> Finding your sheets…</p>
+          )}
+          {failed && (
+            <p className="text-[13px]" style={{ color: 'var(--red)' }} role="alert">
+              Your sheets could not be loaded.{' '}
+              <button type="button" className="font-bold underline" onClick={load}>Try again</button>
+            </p>
+          )}
+          {choices && !sheets.length && (
+            <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>You have no finished sheets in Lulia yet.</p>
+          )}
+          {choices && sheets.length > 0 && (
+            <>
+              <label className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
+                Which sheet are they?
+                <select aria-label="Which sheet the pages with no code are" value={sheetId} onChange={(e) => setSheetId(e.target.value)} className={field} style={fieldStyle}>
+                  <option value="">Choose a sheet</option>
+                  {sheetGroups(sheets).map((g) => (
+                    <optgroup key={g.label} label={g.label}>
+                      {g.sheets.map((s) => (
+                        <option key={s.assignment_id} value={s.assignment_id} disabled={!s.ready} title={s.reason || undefined}>
+                          {s.title}{s.own ? ' (your own)' : ''}{s.ready ? '' : ' (cannot be graded from a scan)'}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+              {classes.length > 0 && (
+                <label className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
+                  Which class are they from?
+                  <select aria-label="Which class the pages with no code are from" value={classId} onChange={(e) => { setClassId(e.target.value); setClassPicked(true); }} className={field} style={fieldStyle}>
+                    <option value="">Choose a class</option>
+                    {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+                  </select>
+                </label>
+              )}
+              <Lines title="Greyed out, and why" items={blocked.map((s) => `${s.title}: ${s.reason}`)} limit={3} />
+            </>
+          )}
+          <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
+            A worksheet of your own that is not in Lulia yet?{' '}
+            <Link href={materials} className="font-bold" style={{ color: 'var(--coral)' }}>Upload a blank copy in Materials</Link>, then choose it here.
+          </p>
+          {error && <p className="text-[13px]" style={{ color: 'var(--red)' }} role="alert">{error}</p>}
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className={`action-primary ${button}`} disabled={busy || saving || !sheet?.ready || !classId} onClick={() => choose(sheetId)}>
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              Line them up with this sheet
+            </button>
+            {chosen && (
+              <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }} disabled={saving} onClick={() => setEditing(false)}>Keep “{chosen.title}”</button>
+            )}
+          </div>
+          <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+            No AI reads anything to do this. A page that does not line up exactly is not read. Names are covered before grading, and you say whose each paper is.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Report({ check, only, setOnly, onSides, busy, plain }) {
   const line = headline(check);
   const tone = TONE[line.tone];
-  const problems = (line.tone === 'bad' && check.problems?.length === 1 ? [] : check.problems || [])
+  const said = line.tone === 'bad' && check.problems?.length === 1 && line.detail === check.problems[0].note;
+  const problems = (said ? [] : check.problems || [])
     .filter((p) => !(p.status === 'needs_pairing' && check.sides?.waiting));      // the question above says it
   const wholeSide = check.sheets?.some((s) => s.missing_from_all.length) && check.incomplete.length === check.papers;
   return (
     <div className="space-y-3">
-      <div className="rounded-xl p-3 flex gap-2.5" style={{ background: tone.background, border: tone.border }} role="status">
-        <tone.Icon className="w-5 h-5 shrink-0 mt-0.5" style={{ color: tone.color }} />
-        <div>
-          <p className="text-[15px] font-bold" style={{ color: 'var(--text-dark)' }}>{line.title}</p>
-          {line.detail && <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{line.detail}</p>}
+      {!line.card && (
+        <div className="rounded-xl p-3 flex gap-2.5" style={{ background: tone.background, border: tone.border }} role="status">
+          <tone.Icon className="w-5 h-5 shrink-0 mt-0.5" style={{ color: tone.color }} />
+          <div>
+            <p className="text-[15px] font-bold" style={{ color: 'var(--text-dark)' }}>{line.title}</p>
+            {line.detail && <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{line.detail}</p>}
+          </div>
         </div>
-      </div>
+      )}
 
       {check.sides?.waiting > 0 && <Sides sides={check.sides} onChoose={onSides} busy={busy} />}
+
+      {uncodedLine(check.uncoded) && <Uncoded key={check.uncoded.chosen?.assignment_id || 'none'} uncoded={check.uncoded} busy={busy} {...plain} />}
 
       {scanTip(check) && (
         <p className="text-[13px] rounded-xl px-3 py-2 flex gap-2" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>
@@ -141,7 +289,7 @@ function Report({ check, only, setOnly, onSides, busy }) {
   );
 }
 
-export default function StackTray({ batch, onBatch, onGrading, startOver, errorText }) {
+export default function StackTray({ batch, onBatch, onGrading, startOver, errorText, openClassId }) {
   const [sending, setSending] = useState('');           // what is being uploaded, '' when nothing is
   const [error, setError] = useState(null);
   const [over, setOver] = useState(false);
@@ -161,9 +309,10 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
     return d;
   }, [onBatch]);
 
-  // Ask for a check, then look until it is done. A file that arrived as the last check ended is checked too.
-  const check = useCallback(async (batchId, body, tries = 0) => {
-    await apiFetch(`/api/v1/scan-batches/${batchId}/check`, { method: 'POST', body: JSON.stringify(body || {}) });
+  // Ask for a check (or, with post false, wait for one already asked for), then look until it is done.
+  // A file that arrived as the last check ended is checked too.
+  const check = useCallback(async (batchId, body, tries = 0, post = true) => {
+    if (post) await apiFetch(`/api/v1/scan-batches/${batchId}/check`, { method: 'POST', body: JSON.stringify(body || {}) });
     const look = async () => {
       let d = null;
       try { d = await refresh(batchId); } catch { /* a missed look is tried again */ }
@@ -234,6 +383,7 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
   const report = batch?.checked;
   const infos = Object.fromEntries((report?.files || []).map((f) => [f.file_id, f]));
   const reading = batch?.status === 'checking' || !!sending;
+  const lining = batch?.status === 'checking' && batch?.plain?.assignment_id;
   const count = report ? papersToGrade(report, only) : 0;
   const line = report ? headline(report) : null;
   const all = line?.tone === 'good';
@@ -268,7 +418,7 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
               <span className="flex-1 min-w-0">
                 <span className="block text-[13.5px] font-semibold truncate" style={{ color: 'var(--text-dark)' }}>{f.filename || `Scan ${i + 1}`}</span>
                 <span className="block text-[12px]" style={{ color: 'var(--text-light)' }}>
-                  {infos[f.file_id] ? fileLine(infos[f.file_id]) : reading ? 'Reading the codes…' : 'Not read yet'}
+                  {infos[f.file_id] ? fileLine(infos[f.file_id]) : reading ? 'Reading the pages…' : 'Not read yet'}
                 </span>
               </span>
               <button type="button" aria-label={`Remove ${f.filename || `scan ${i + 1}`}`} disabled={reading || starting} onClick={() => remove(f.file_id)} className="p-1.5 rounded-lg disabled:opacity-40" style={{ color: 'var(--text-light)' }}>
@@ -280,10 +430,14 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
       )}
 
       {batch?.status === 'checking' && !sending && (
-        <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> Reading the codes. No AI is used, and nothing is graded yet.</p>
+        <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> {lining ? 'Reading the codes, and lining up the pages with no code.' : 'Reading the codes.'} No AI is used, and nothing is graded yet.</p>
       )}
       {report && !reading && files.length > 0 && (
-        <Report check={report} only={only} setOnly={setOnly} busy={reading} onSides={(sides) => check(batch.batch_id, { sides }).catch((e) => setError(errorText(e)))} />
+        <Report
+          check={report} only={only} setOnly={setOnly} busy={reading || starting}
+          onSides={(sides) => check(batch.batch_id, { sides }).catch((e) => setError(errorText(e)))}
+          plain={{ batchId: batch.batch_id, openClassId, errorText, onChosen: () => check(batch.batch_id, null, 0, false).catch(() => {}) }}
+        />
       )}
       {error && <p className="text-sm" style={{ color: 'var(--red)' }} role="alert">{error}</p>}
 
