@@ -177,15 +177,18 @@ def reopen(cur, submission_id: str) -> dict:
 # Changing a mark
 # ---------------------------------------------------------------------------
 def forced(cur, submission_id: str) -> bool:
-    """A paper that goes to the teacher whatever its marks say: no student, a missing page, a second copy."""
+    """A paper that goes to the teacher whatever its marks say: no student, a missing page, a second copy. A note
+    that only says where a page or a name came from holds nothing back."""
+    from src.lms_agents.tools import name_reader
     cur.execute(
         """SELECT (s.student_id IS NULL)
                   OR EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id AND p.note IS NOT NULL
-                             AND p.note NOT LIKE 'Page %% is from the earlier scan.')
+                             AND BTRIM(REGEXP_REPLACE(REPLACE(p.note, %s, ''),
+                                                      'Page [0-9, ]+ is from the earlier scan[.]', '', 'g')) <> '')
                   OR EXISTS (SELECT 1 FROM classroom_papers c WHERE c.submission_id = s.submission_id AND c.note IS NOT NULL)
                   AS forced
            FROM submissions s WHERE s.submission_id = %s::uuid""",
-        (submission_id,),
+        (name_reader.READ, submission_id),
     )
     row = _as_dict(cur, cur.fetchone()) or {}
     return bool(row.get("forced"))
@@ -196,8 +199,10 @@ WHOSE_NOTES = ("This paper has no Lulia code. Say whose it is.", "The class numb
 
 def named(cur, submission_id: str) -> None:
     """The teacher said whose a scanned paper is: what its pages said about not knowing goes, and a draft that
-    nothing else holds back is ready for "Approve the N" (Phase 181)."""
-    for note in WHOSE_NOTES:
+    nothing else holds back is ready for "Approve the N" (Phase 181). A name Lulia had read on it (Phase 189) is
+    the teacher's now, so what its pages said about the reading goes too."""
+    from src.lms_agents.tools import name_reader
+    for note in WHOSE_NOTES + (name_reader.READ, name_reader.KEPT_BOTH):
         cur.execute("UPDATE scan_pages SET note = NULLIF(BTRIM(REPLACE(note, %s, '')), '') "
                     "WHERE submission_id = %s::uuid AND note IS NOT NULL", (note, submission_id))
     cur.execute("UPDATE scan_pages SET note = NULLIF(BTRIM(REGEXP_REPLACE(note, 'No student has class number [0-9]+[.]', '')), '') "

@@ -117,6 +117,44 @@ test('a sheet that could not be opened says so', () => {
   assert.equal(line.title, 'This sheet’s pages could not be read. Upload it again.');
 });
 
+// A worksheet Lulia did not make, and names read from the paper (Phase 189).
+test('the card says who finds the student: Lulia where names are read, else the teacher', () => {
+  assert.match(uncodedLine(uncoded()).detail, /have Lulia make the sheet from these pages/);
+  assert.match(uncodedLine(uncoded()).detail, /then you say whose each paper is\.$/);
+  const reads = uncodedLine(uncoded({ reads_names: true })).detail;
+  assert.match(reads, /reads the name on each paper to find the student, asking you about any it is not sure of\.$/);
+  assert.doesNotMatch(reads, /you say whose/);
+  const lined = uncoded({ placed: 6, papers: 3, chosen });
+  assert.doesNotMatch(uncodedLine(lined).detail, /reads the name/);
+  assert.match(uncodedLine({ ...lined, reads_names: true }).detail,
+    /3 papers\. When they are graded, Lulia reads the name on each paper and asks you about any it is not sure of\.$/);
+});
+
+test('a sheet made from the stack waits for its key and its name box before any page is read', () => {
+  const made = uncoded({ chosen: { ...chosen, own: true, made: true, setup: 'Show Lulia every place students write their name.' } });
+  const line = uncodedLine(made);
+  assert.equal(line.setup, true);
+  assert.equal(line.detail, 'Lulia made “Simple solutions quiz” from these pages, with nobody’s writing on it. Before any page is read, check its answer key and show where students write their name.');
+  const own = uncodedLine(uncoded({ chosen: { ...chosen, own: true, setup: 'Check the answer key.' } }));
+  assert.match(own.detail, /^“Simple solutions quiz” is your own worksheet\. Before any page is read/);
+  const stack = check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: made });
+  assert.deepEqual([headline(stack).tone, headline(stack).card], ['wait', true]);
+  assert.match(headline(stack).detail, /answer key.*write their name/);
+  assert.equal(canGrade(stack), false);
+  // Once the teacher has looked, the same sheet is a sheet like any other.
+  const ready = uncoded({ placed: 6, papers: 3, chosen: { ...chosen, own: true, made: true, setup: null } });
+  assert.equal(uncodedLine(ready).setup, undefined);
+  assert.match(uncodedLine(ready).detail, /^Every page lined up with/);
+});
+
+test('a stack that could not be made into a sheet says why, and the card still asks', () => {
+  const why = 'Lulia needs at least 6 copies of each page to make the worksheet from them.';
+  const failed = uncoded({ error: why });
+  assert.equal(uncodedLine(failed).detail, why);
+  const line = headline(check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: failed }));
+  assert.deepEqual([line.tone, line.card], ['wait', true]);       // the card shows why, with the choices under it
+});
+
 test('the sheet picker puts the class first, and the class follows the sheet', () => {
   const sheets = [
     { assignment_id: 'a', title: 'A', in_class: true }, { assignment_id: 'b', title: 'B', in_class: false },

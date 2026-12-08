@@ -9,7 +9,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { useClassContext, useItemClass } from '@/components/ClassContext';
 import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
-import { bareName, rostersToLoad, whoseGroups } from '@/lib/whosePaper.mjs';
+import { READ_NAME_LINE, bareName, nameToCheck, rostersToLoad, whoseGroups } from '@/lib/whosePaper.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { googleFileName } from '@/lib/gradebook.mjs';
 import { markToSave, nextWaiting, reviewTotal } from '@/lib/reviewMarks.mjs';
@@ -375,6 +375,15 @@ export default function ReviewPaper() {
         <div className="flex-1 min-w-[220px]">
           <h1 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{paper.student_name || 'Unknown student'}</h1>
           <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{paper.class_name ? `${paper.class_name} · ` : ''}{paper.assignment_title}</p>
+          {nameToCheck(paper) && paper.name_picture && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <a href={paper.name_picture} target="_blank" rel="noreferrer" title="Open the picture full size">
+                <img src={paper.name_picture} alt="Where the name is written on this paper" className="h-12 max-w-[260px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+              </a>
+              <span>{READ_NAME_LINE}</span>
+            </div>
+          )}
           {canRename && !changing && (
             <button type="button" onClick={() => setChanging(true)} className="mt-1 text-[12.5px] font-bold" style={{ color: 'var(--coral)' }}>
               Not {bareName(paper.student_name)}? Change

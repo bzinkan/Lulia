@@ -1,7 +1,7 @@
 // Whose a scanned paper is (Phases 181 and 187). A paper printed without codes may be any of the teacher's
 // students, because one stack can hold two classes; once named it files in its student's class. A coded paper's
 // class is its code's (decision 39), so its list is that class alone. Nothing here reads a name off a page:
-// the teacher says whose each paper is.
+// the teacher says whose each paper is, or checks the name Lulia read on it against its picture (Phase 189).
 
 export function studentLabel(st) {
   return st.display_name ? `${st.display_name} (#${st.class_number})` : `Student ${st.class_number}`;
@@ -39,11 +39,28 @@ export function papersRead(copies, rosterSize, unnamed) {
   return unnamed || !rosterSize ? String(read) : `${read} of ${Math.max(rosterSize, read)}`;
 }
 
+/**
+ * A paper whose student is the name Lulia read on it (Phase 189), while the teacher can still change it: the page
+ * shows the picture of the name beside the student, and the list to choose another.
+ */
+export function nameToCheck(paper) {
+  return !!(paper && paper.plain && paper.read_name && paper.student_id && !paper.approved_at && paper.review_state !== 'approved');
+}
+
+/** What the page says under a paper whose name was read. */
+export const READ_NAME_LINE = 'Lulia read this name on the paper. Check it against the picture.';
+
+/** A paper's note without the sentence that only says its name was read: the line above says that. */
+export function noteBesideName(paper) {
+  const note = String(paper?.note || '');
+  return (nameToCheck(paper) ? note.replace('Lulia read the name on this paper.', '') : note).trim() || null;
+}
+
 /** The classes whose lists must be read to name these papers: every class of the teacher's when a paper has no code. */
 export function rostersToLoad(papers = [], classes = []) {
   const ids = new Set();
   for (const p of papers) {
-    if (p.student_id || !p.class_id) continue;
+    if ((p.student_id && !nameToCheck(p)) || !p.class_id) continue;
     ids.add(p.class_id);
     if (p.plain) for (const c of classes) if (c.class_id) ids.add(c.class_id);
   }

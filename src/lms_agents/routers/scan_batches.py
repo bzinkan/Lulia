@@ -21,8 +21,8 @@ from fastapi.security import HTTPAuthorizationCredentials
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.tools import (class_list, grade_review, lulia_watchers, plain_pages, scan_check, scan_ingest,
-                                 sheet_codes, storage)
+from src.lms_agents.tools import (class_list, grade_review, lulia_watchers, name_reader, plain_pages, scan_check,
+                                 scan_ingest, sheet_codes, stack_blank, storage)
 from src.lms_agents.tools.auth import _bearer, assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
@@ -613,6 +613,44 @@ def choose_plain(batch_id: UUID, body: PlainIn, background: BackgroundTasks, tea
     return {"batch_id": str(batch_id), "status": "checking", "plain": plain}
 
 
+class MakeSheetIn(BaseModel):
+    class_id: Optional[UUID] = None
+
+
+@router.post("/scan-batches/{batch_id}/plain/make-sheet")
+def make_plain_sheet(batch_id: UUID, body: MakeSheetIn, background: BackgroundTasks,
+                     teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """A worksheet Lulia did not make, with no blank copy to upload: make it from the stack's own pages (Phase
+    189). Every copy has the same print and different writing, so what most copies share is the blank sheet
+    (``stack_blank``, no model). It is then read like any uploaded worksheet and chosen for these pages; the
+    teacher still checks its key and shows where names are written before anything is graded. Poll the batch."""
+    batch = _batch_for(conn, str(batch_id), {"teacher_id": teacher_id, "device_id": None})
+    if batch["status"] == "checking":
+        raise HTTPException(status_code=409, detail="Lulia is still reading these files. Try again in a moment.")
+    if batch["status"] != "open":
+        raise HTTPException(status_code=409, detail="This batch is already being read.")
+    if batch.get("assignment_id"):
+        raise HTTPException(status_code=409, detail="This stack is for another sheet. Start a new stack for these copies.")
+    uncoded = (batch.get("checked") or {}).get("uncoded") or {}
+    if not uncoded.get("pages"):
+        raise HTTPException(status_code=409, detail="Every page of this stack has a Lulia code already.")
+    class_id = str(body.class_id) if body.class_id else scan_ingest._only_class(conn, teacher_id)
+    if not class_id:
+        raise HTTPException(status_code=422, detail="Say which class these copies are from.")
+    _assert_class_owner(conn, class_id, teacher_id)
+    cur = conn.cursor()
+    cur.execute("UPDATE scan_batches SET plain = %s, status = 'checking', heartbeat_at = NOW() "
+                "WHERE batch_id = %s::uuid AND status = 'open' RETURNING batch_id",
+                (Json({"making": True, "class_id": class_id}), str(batch_id)))
+    won = cur.fetchone() is not None
+    conn.commit()
+    cur.close()
+    if not won:
+        raise HTTPException(status_code=409, detail="Lulia is still reading these files. Try again in a moment.")
+    background.add_task(stack_blank.make_for_batch, str(batch_id))
+    return {"batch_id": str(batch_id), "status": "checking", "plain": {"making": True, "class_id": class_id}}
+
+
 class CompleteIn(BaseModel):
     assignment_id: Optional[UUID] = None     # grade this sheet only; a page of any other is held
     sides: Optional[Literal["reverse", "same"]] = None
@@ -727,7 +765,9 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
                        "review_state": grade_review.review_state(r["status"], r["approved_at"]),
                        "earned": round(earned, 1), "possible": round(possible, 1),
                        "percentage": round(earned / possible * 100, 1) if possible else None,
-                       "plain": bool(r["plain"]), "name_picture": name_picture})
+                       "plain": bool(r["plain"]), "name_picture": name_picture,
+                       # its student is the name Lulia read on it (Phase 189): shown beside the picture, to check
+                       "read_name": bool(r["plain"] and r["student_id"] and name_reader.READ in (r["note"] or ""))})
     out["copies"] = copies
     cur.execute(
         "SELECT p.seq, p.status, p.note, p.code, p.page_number, p.file_page, f.filename FROM scan_pages p "

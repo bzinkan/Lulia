@@ -54,6 +54,10 @@ export function headline(check) {
     // ``card``: the card for these pages asks the question, so the page shows it in place of this line.
     return { tone: 'wait', title: `${pagesCount(loose)} with no Lulia code`, detail: 'Say which sheet they are below, and Lulia will line each page up with it.', card: true };
   }
+  if (!check.papers && check.uncoded?.chosen?.setup) {
+    // A worksheet of the teacher's own that still needs its key checked and its name box: the card says so.
+    return { tone: 'wait', title: 'One step before these pages are read', detail: 'Check the worksheet’s answer key and show where students write their name, below.', card: true };
+  }
   if (!check.papers && check.uncoded?.error) return { tone: 'bad', title: check.uncoded.error, detail: null };
   if (!check.papers) {
     const why = (check.problems || [])[0];
@@ -108,11 +112,23 @@ const pagesCount = (n) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 export function uncodedLine(uncoded) {
   if (!uncoded || (!uncoded.pages && !uncoded.chosen)) return null;
   const title = `${pagesCount(uncoded.pages)} ${uncoded.pages === 1 ? 'has' : 'have'} no Lulia code`;
+  // Whose each paper is: read from the name on it where the reader is on (Phase 189), else the teacher says.
+  const whose = uncoded.reads_names
+    ? 'reads the name on each paper to find the student, asking you about any it is not sure of'
+    : 'then you say whose each paper is';
   if (!uncoded.chosen) {
+    if (uncoded.error) return { title, detail: uncoded.error };       // the sheet could not be made from the stack
     return {
       title,
-      detail: 'They may be copies printed without codes, or a worksheet of your own. Say which sheet they are: Lulia lines each page up with it, covers the names, grades it, and then you say whose each paper is.',
+      detail: `They may be copies printed without codes, or a worksheet Lulia did not make. Say which sheet they are, or have Lulia make the sheet from these pages. Lulia lines each page up with it, covers the names, grades it, and ${whose}.`,
     };
+  }
+  if (uncoded.chosen.setup) {
+    // A worksheet of the teacher's own that still needs them: nothing is read until they have looked.
+    const how = uncoded.chosen.made
+      ? `Lulia made “${uncoded.chosen.title}” from these pages, with nobody’s writing on it.`
+      : `“${uncoded.chosen.title}” is your own worksheet.`;
+    return { title, detail: `${how} Before any page is read, check its answer key and show where students write their name.`, setup: true };
   }
   if (uncoded.error) return { title, detail: uncoded.error };
   const where = uncoded.chosen.class_name ? ` for ${uncoded.chosen.class_name}` : '';
@@ -126,7 +142,10 @@ export function uncodedLine(uncoded) {
   const earlier = n
     ? ` ${n === 1 ? '1 paper was' : `${n} papers were`} printed before the sheet was changed, so ${n === 1 ? 'it is' : 'they are'} marked against the version on ${n === 1 ? 'it' : 'them'}.`
     : '';
-  return { title, detail: `${lined}${made}.${earlier}${rest}` };
+  const names = uncoded.papers && uncoded.reads_names
+    ? ' When they are graded, Lulia reads the name on each paper and asks you about any it is not sure of.'
+    : '';
+  return { title, detail: `${lined}${made}.${earlier}${rest}${names}` };
 }
 
 /** The teacher's sheets for the picker: this class's first, then the rest. */

@@ -892,6 +892,9 @@ def place_stack(conn, batch: dict, stack, read: dict) -> dict[str, Any]:
     choice = chosen(batch)
     read["plain"] = out
     if not choice:
+        asked = batch.get("plain") if isinstance(batch.get("plain"), dict) else {}
+        if asked.get("made_error"):                        # the sheet could not be made from the stack (stack_blank)
+            out["error"] = asked["made_error"]
         return out
     out.update(assignment_id=choice["assignment_id"], class_id=choice.get("class_id"))
     try:
