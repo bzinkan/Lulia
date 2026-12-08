@@ -14,7 +14,8 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 import { connectAndReturn, googleJson, googleRequest, loadGoogleProviders, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, readKeys, rowState, scoresSummary, unsent,
+  MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, notTurnedInCopy, notTurnedInLine, readKeys,
+  rowState, scoresSummary, unsent,
   workKey, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
 
@@ -104,7 +105,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
             <>
               <button type="button" className={second} style={secondStyle} disabled={!all.length}
                 onClick={() => setChosen(everyOne ? new Set() : new Set(all))}>
-                {everyOne ? 'Clear' : `Select all with work turned in (${all.length})`}
+                {everyOne ? 'Clear' : `Select all with student work (${all.length})`}
               </button>
               <button type="button" className={second} style={secondStyle} onClick={() => { setPicking(false); setChosen(new Set()); }}>Cancel</button>
             </>
@@ -213,7 +214,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     if (!picked.length) return;
     const after = await load();
     const left = filesToChoose(after.papers).length;
-    if (live.current) setNotice(left ? `${left} ${left === 1 ? 'copy is' : 'copies are'} still to choose.` : 'Lulia can open every copy that was turned in.');
+    if (live.current) setNotice(left ? `${left} ${left === 1 ? 'copy is' : 'copies are'} still to choose.` : 'Lulia can open every copy.');
   });
 
   const grade = () => run('grade', async () => {
@@ -296,7 +297,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
   const toGrade = gradable(papers);
   const ready = approvable(papers);
   const toSend = unsent(papers, detail.max_points);
-  const unmatched = papers.filter((p) => !p.student_id && p.status !== 'not_turned_in').length;
+  const unmatched = papers.filter((p) => !p.student_id && !['not_turned_in', 'blank'].includes(p.status)).length;
   return (
     <>
       {back}
@@ -308,6 +309,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
               {detail.course}{detail.due ? ` · due ${day(detail.due)}` : ''} · <GoogleLink url={detail.url}>Open in Classroom</GoogleLink>
             </p>
             <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>{workSummary(papers)}</p>
+            {notTurnedInLine(papers) && <p className="text-[12.5px] mt-1" style={{ color: 'var(--text-light)' }}>{notTurnedInLine(papers)}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             {detail.own && (
@@ -396,6 +398,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
                   <td className="px-4 py-2.5 text-[13px] font-semibold" style={heading}>
                     {row.name}
                     {row.late && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Late</span>}
+                    {notTurnedInCopy(row) && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Not turned in</span>}
                     {row.paper?.note && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>{row.paper.note}</span>}
                   </td>
                   <td className="px-4 py-2.5 text-[12px]">

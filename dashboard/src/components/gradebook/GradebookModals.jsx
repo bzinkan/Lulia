@@ -186,7 +186,8 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
       : copy.failed ? 'Classroom did not answer, so there is no link to their copy.'
         : copy.status === 'not_in_course' ? 'Lulia did not find this student in the Classroom course.'
           : copy.status === 'no_copy' ? 'Classroom has no copy for this student yet.'
-            : copy.turned_in ? 'Turned in on Classroom, not graded yet.' : 'Not turned in on Classroom yet.';
+            : copy.turned_in ? 'Turned in on Classroom, not graded yet.'
+              : 'Not turned in on Classroom yet. Grade from Classroom can still grade their copy.';
   const scoreForm = (placeholder, focus) => (
     <form className="flex items-center gap-2 mt-1" onSubmit={(e) => { e.preventDefault(); saveScore(); }}>
       <input autoFocus={focus} inputMode="decimal" value={points} onChange={(e) => setPoints(e.target.value)} aria-label="Points"

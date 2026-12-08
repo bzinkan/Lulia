@@ -37,6 +37,29 @@ test('a score goes out of the points the assignment has in Classroom', () => {
   assert.deepEqual(unsent(rows, 10).map((r) => r.id), ['a', 'c']);
 });
 
+test('a copy not turned in is graded too, and the page says which students did not turn it in', async () => {
+  const { choosable, notTurnedInCopy, notTurnedInLine } = await import('../src/lib/classroomGrading.mjs');
+  const rows = [row('a', 'ready', { turned_in: true }), row('b', 'ready', { turned_in: false }),
+    row('c', 'blank', { turned_in: false }), row('d', 'not_turned_in', { turned_in: false }),
+    row('e', 'changed', { turned_in: false, paper: paper('s', 'ready') }), row('f', 'needs_file', { turned_in: false, file_ids: ['f6'] })];
+  assert.deepEqual(gradable(rows).map((r) => r.id), ['a', 'b', 'e']);
+  assert.deepEqual(filesToChoose(rows), ['f6']);
+  assert.equal(workSummary(rows), '1 of 6 turned in · 1 graded');
+  assert.equal(rowState(rows[1]).text, 'Ready to grade');
+  assert.equal(rowState(rows[2]).text, 'Nothing typed yet');
+  assert.equal(rowState(rows[3]).text, 'Not turned in');
+  assert.equal(rowState(rows[4]).text, 'Changed since graded');
+  assert.deepEqual(rows.filter(notTurnedInCopy).map((r) => r.id), ['b', 'c', 'e', 'f']);
+  assert.equal(notTurnedInLine(rows), '4 students did not turn it in but have a copy. Lulia grades each copy as it is now. '
+    + 'One copy has nothing typed, so it is not graded and that student stays not turned in.');
+  assert.equal(notTurnedInLine([rows[1]]), 'One student did not turn it in but has a copy. Lulia grades the copy as it is now.');
+  assert.equal(notTurnedInLine(rows.slice(0, 1)), '');
+  assert.deepEqual(choosable([{ coursework_id: 'a', turned_in: 0, started: 2 }, { coursework_id: 'b', turned_in: 0, started: 0 }])
+    .map((i) => i.coursework_id), ['a']);
+  const out = { results: { a: { state: 'done', status: 'graded', paper: paper('s', 'ready') }, b: { state: 'done', status: 'blank', paper: null } } };
+  assert.equal(gradedSummary(out), '1 paper graded. 1 copy not turned in had nothing typed, so it was not graded.');
+});
+
 test('papers are graded a few at a time, and one that fails does not stop the rest', async () => {
   let running = 0;
   let most = 0;
