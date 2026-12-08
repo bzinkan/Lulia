@@ -135,6 +135,8 @@ export function payload(rows, words) {
 /** The part of a drawn sheet a click landed on: a question's number, 'title', 'instructions' or null. */
 export function partAt(target) {
   for (let el = target; el && el.tagName !== 'BODY' && el.querySelectorAll; el = el.parentElement) {
+    const part = el.getAttribute?.('data-lulia-part');      // a student slide says which part it is (Phase 186)
+    if (part) return /^\d+$/.test(part) ? Number(part) : part;
     if (el.matches?.('h1')) return 'title';
     if (el.matches?.('.instructions')) return 'instructions';
     const marks = el.matches?.('.qnum, .question-number') ? [el] : [...el.querySelectorAll('.qnum, .question-number')];

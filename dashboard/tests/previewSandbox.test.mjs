@@ -12,6 +12,7 @@ const allowedFlags = {
   'app/prebuilt/page.jsx': ['allow-scripts'],
   'components/create/ArtifactPane.jsx': ['allow-same-origin'],
   'components/sheets/ClickableSheet.jsx': ['allow-same-origin'],
+  'components/sheets/EditableSlides.jsx': ['allow-same-origin'],
 };
 
 function* sourceFiles(directory) {

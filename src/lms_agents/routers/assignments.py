@@ -747,6 +747,10 @@ class EditRequest(BaseModel):
     questions: list[EditedQuestion] = Field(max_length=100)
     rubric_criteria: Optional[list[EditedCriterion]] = Field(default=None, max_length=10)
     lulia_adds: int = Field(default=0, ge=0, le=50)
+    # Typed on the student slides preview (Phase 186): words of the slides' own lesson and the word bank, by the
+    # preview's keys; ``on_slides`` keeps the lesson and its pictures as they are.
+    slide_text: Optional[dict[str, str]] = Field(default=None, max_length=200)
+    on_slides: bool = False
 
 
 @router.post("/{assignment_id}/edit")
@@ -771,6 +775,11 @@ def edit_assignment_endpoint(
             "questions": [{**q.model_dump(exclude_none=True), "from": q.from_number} for q in req.questions]}
     if req.rubric_criteria is not None:
         edit["rubric_criteria"] = [row.model_dump() for row in req.rubric_criteria]
+    if req.slide_text:
+        if any(len(key) > 80 or len(value) > 4000 for key, value in req.slide_text.items()):
+            return JSONResponse({"error": "That is too much to type on one slide."}, status_code=400)
+        edit["slide_text"] = req.slide_text
+    edit["on_slides"] = req.on_slides
     try:
         result = edit_sheet(source, str(teacher_id), edit)
     except RefineUnavailable as exc:
@@ -1084,11 +1093,13 @@ async def assignment_student_slides(
 async def assignment_student_slides_preview(
     request: Request,
     assignment_id: UUID,
+    editable: bool = False,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
     """The student slides as a web page, slide by slide, for the material's page (Phase 105):
-    the same slides the PowerPoint holds, with no answers and no model call. Owner only."""
+    the same slides the PowerPoint holds, with no answers and no model call. Owner only. With ``editable``, the
+    words the teacher may type over are marked and ``texts`` gives each one's stored words (Phase 186)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT assignment_id, teacher_id, status, title, version, output_template_id, design_theme, content_json, work_order, "
@@ -1111,15 +1122,17 @@ async def assignment_student_slides_preview(
         row = await asyncio.to_thread(slide_artwork.ensure_saved_cover, teacher_id, dict(row))
         if not slide_artwork.encoded_art(row.get("content_json")):
             return JSONResponse({"error": "Sunburst couldn't add artwork right now. Try again."}, status_code=503)
+    texts: dict | None = {} if editable else None
     try:
-        html, count = await asyncio.to_thread(student_slides_html, dict(row))
+        html, count = await asyncio.to_thread(lambda: student_slides_html(dict(row), texts=texts))
     except StudentSlidesUnavailable as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except Exception as exc:  # noqa: BLE001 - a preview that cannot be drawn says so
         log.error(f"[Assignments] student slides preview failed for {assignment_id}: {exc}")
         return JSONResponse({"error": "The slides could not be shown. Try again."}, status_code=502)
     return {"assignment_id": str(assignment_id), "html": html, "slide_count": count,
-            "illustrated": bool(slide_artwork.encoded_art(row.get("content_json")))}
+            "illustrated": bool(slide_artwork.encoded_art(row.get("content_json"))),
+            **({"texts": texts} if texts is not None else {})}
 
 
 @router.get("/{assignment_id}/board")

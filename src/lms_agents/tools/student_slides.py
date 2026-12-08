@@ -204,7 +204,7 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
     lesson = content.get(LESSON_FIELD) or {}
     painted = content.get(TUTORIAL_PICTURES) if isinstance(content.get(TUTORIAL_PICTURES), dict) else {}
     plan, with_picture = [], 0
-    for item in lesson.get("slides") or []:
+    for source, item in enumerate(lesson.get("slides") or []):
         if not isinstance(item, dict) or not item.get("title"):
             continue
         shown, captions, photos = [], [], []
@@ -215,24 +215,27 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
                 photos.append(lesson_photos.is_photo(made))
                 captions.append(lesson_photos.caption(made) if photos[-1] else painted_caption(order, description))
         kind = item.get("kind") if item.get("kind") in TUTORIAL_LABELS else "idea"
-        lines = list(item.get("lines") or [])
+        # Each line keeps its place in the stored slide, so a word typed on the preview goes back to it (Phase 186).
+        lines = [(n, line) for n, line in enumerate(item.get("lines") or []) if isinstance(line, str)]
         if not shown:
             # A slide whose picture could not be made never talks about it; a hook or a last look is only its picture.
             if kind in ("hook", "look"):
                 continue
-            lines = [line for line in lines if not _POINTS_AT.search(line)]
+            lines = [(n, line) for n, line in lines if not _POINTS_AT.search(line)]
             if not lines:
                 continue
         if kind == "compare" and len(shown) < 2:
             kind = "idea"
-            lines = [line for line in lines if not _POINTS_AT_TWO.search(line)] or lines[:1]
+            lines = [(n, line) for n, line in lines if not _POINTS_AT_TWO.search(line)] or lines[:1]
         shown = shown[:2 if kind == "compare" else 1]
         captions, photos = captions[:len(shown)], photos[:len(shown)]
-        page = _tutorial_layout(kind, item["title"], lines, shown, with_picture)
+        page = _tutorial_layout(kind, item["title"], [line for _, line in lines], shown, with_picture)
         if shown:
             with_picture += 1
-        plan.append({"label": TUTORIAL_LABELS[kind], "title": item["title"], "lines": lines, "captions": captions,
-                     "photos": photos, **page})
+        title_key, line_keys = f"lesson:slide:{source}:title", [f"lesson:slide:{source}:line:{n}" for n, _ in lines]
+        keys = [[title_key], *([key] for key in line_keys)] if page["layout"] == "cards" else [[title_key], line_keys]
+        plan.append({"label": TUTORIAL_LABELS[kind], "title": item["title"], "lines": [line for _, line in lines],
+                     "captions": captions, "photos": photos, "keys": keys, **page})
     return plan
 
 
@@ -490,12 +493,33 @@ def _html_box(x, y, w, h, inner: str, cls: str = "", style: str = "") -> str:
             f'width:{_pct(w, SLIDE_W)};height:{_pct(h, SLIDE_H)};{style}">{inner}</div>')
 
 
-def _html_text(paragraphs) -> str:
+def _html_text(paragraphs, keys=None) -> str:
+    """Paragraphs of the preview. ``keys`` has one entry a paragraph and marks the words the material's page lets
+    the teacher type into (Phase 186): a key marks the whole paragraph, (prefix, key) only the words after a prefix
+    that stays (a reading's "1. "), and None marks nothing. Nothing but that page reads a mark."""
     from html import escape
-    return "".join(
-        f'<p style="white-space:pre-line;font-size:{_cqw(size)};font-weight:{700 if bold else 400};color:#{subject_themes.hue(colour)}">{escape(str(text))}</p>'
-        for text, size, bold, colour in paragraphs
-    )
+    keys = list(keys or [])
+    out = []
+    for n, (text, size, bold, colour) in enumerate(paragraphs):
+        text, mark, inner = str(text), keys[n] if n < len(keys) else None, ""
+        if isinstance(mark, tuple) and text.startswith(mark[0]):
+            inner = escape(mark[0]) + f'<span{_edit_mark(mark[1])}>{escape(text[len(mark[0]):])}</span>'
+            mark = None
+        out.append(f'<p{_edit_mark(mark if isinstance(mark, str) else None)} style="white-space:pre-line;'
+                   f'font-size:{_cqw(size)};font-weight:{700 if bold else 400};color:#{subject_themes.hue(colour)}">'
+                   f'{inner or escape(text)}</p>')
+    return "".join(out)
+
+
+def _edit_mark(key: str | None) -> str:
+    from html import escape
+    return f' data-lulia-edit="{escape(key)}"' if key else ""
+
+
+def _part_mark(part: str) -> str:
+    """Which part of the sheet a slide is (a question's number, or "title"), for the edit panel a click opens."""
+    from html import escape
+    return f' data-lulia-part="{escape(part)}"' if part else ""
 
 
 def _html_panel(x, y, w, h, colour: str, shape: str = "rect") -> str:
@@ -509,19 +533,39 @@ def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
     return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer")
 
 
-def student_slides_html(row: dict) -> tuple[str, int]:
-    """`_student_slides_html` in the row's subject theme (Phase 178)."""
+def student_slides_html(row: dict, *, texts: dict | None = None) -> tuple[str, int]:
+    """`_student_slides_html` in the row's subject theme (Phase 178). Given ``texts`` (a dict), the words a teacher
+    may type over on the preview are marked and ``texts`` gets each one's stored words by key (Phase 186)."""
     from src.lms_agents.tools.sheet_looks import theme_of_row
     with subject_themes.wearing(subject_themes.active() or theme_of_row(row)):
-        page, count = _student_slides_html(row)
+        page, count = _student_slides_html(row, texts)
         return subject_themes.worn(page), count
 
 
-def _student_slides_html(row: dict) -> tuple[str, int]:
+def _reading_keys(page: dict, reading: dict, editable, first: bool) -> list:
+    """`_reading_text`'s paragraphs, each with the mark of the reading's own words it shows: the title on its first
+    page and every paragraph the page shows whole (a paragraph cut across two slides is changed by message)."""
+    keys = [editable("lesson:reading:title") if first and page["heading"] == reading.get("title") else None]
+    if page["credit"]:
+        keys.append(None)
+    paragraphs = reading.get("paragraphs") or []
+    for number, text in page["paragraphs"]:
+        if number in page["breaks_before"]:
+            keys.append(None)
+        whole = 0 < number <= len(paragraphs) and text.strip() == str(paragraphs[number - 1]).strip()
+        key = editable(f"lesson:reading:{number - 1}") if whole else None
+        keys.append((f"{number}. ", key) if key else None)
+    return keys
+
+
+def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int]:
     """(a web page, slide count) of the same slides as ``build_student_slides_bytes``, for the
     preview on the material's page (Phase 105): the same parts in the same places, drawings
-    in colour. No model; a diagram may be drawn once by the Mermaid browser."""
+    in colour. No model; a diagram may be drawn once by the Mermaid browser. With ``texts``, the teacher's words
+    carry a mark and their stored words go into ``texts`` (Phase 186); without it the page is as it was."""
     from html import escape
+
+    from src.lms_agents.tools.student_slide_lesson import text_at
 
     from src.lms_agents.tools import sheet_looks as looks
     from src.lms_agents.tools import template_renderer as tr
@@ -549,56 +593,80 @@ def _student_slides_html(row: dict) -> tuple[str, int]:
 
     width = SLIDE_W - 1.2
     order = row.get("work_order") or {}
-    math_work = practice.uses_math_work(row["content_json"], order)
+    content = row["content_json"]
+    math_work = practice.uses_math_work(content, order)
     grade = order.get("grade_level") or ""
     slides: list[str] = []
+    lesson = content.get(LESSON_FIELD) if isinstance(content.get(LESSON_FIELD), dict) else {}
 
-    def slide(inner: str, label: str = "", under: str = "", label_colour: str = CORAL) -> None:
+    def editable(key: str, raw: str | None = None) -> str | None:
+        """The mark for words the teacher may type over, with their stored words kept in ``texts``."""
+        if texts is None:
+            return None
+        if raw is None and key.startswith("lesson:"):
+            raw = text_at(lesson, key[len("lesson:"):])
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        texts[key] = raw
+        return key
+
+    def slide(inner: str, label: str = "", under: str = "", label_colour: str = CORAL, part: str = "") -> None:
         band = under + '<div class="ss-band"></div>'
         if label:
             band += _html_box(0.6, 0.3, SLIDE_W - 1.2, 0.5, _html_text([(label, 16, True, label_colour)]))
-        slides.append(band + inner)
+        slides.append((band + inner, part))
 
     art = encoded_art(row.get("content_json"))
     ink, quiet, head = (WHITE, SOFT, LIGHT) if art else (INK, GREY, TEAL)       # a dark hero with a picture (Phase 178)
     cover_width = 7.1 if art else width
     title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
-    cover = _html_box(0.6, 1.0, cover_width, 1.4, _html_text([(parts["title"], title_size, True, ink)]))
+    cover = _html_box(0.6, 1.0, cover_width, 1.4, _html_text(
+        [(parts["title"], title_size, True, ink)], [editable("title", str(content.get("title") or "").strip() or parts["title"])]))
     if art:
         cover += _html_box(8.0, 1.1, 4.7, 4.7, f'<img alt="" src="data:image/jpeg;base64,{art}" '
                            'style="width:100%;height:100%;object-fit:contain;border-radius:4%">')
     cover += _html_box(0.6, 2.5, 1.4, 0.7, _html_text([("Name", 22, True, ink)]), style="justify-content:center")
     cover += _html_answer(2.0, 2.5, 5.7 if art else 6.0, 0.7, "Type your name.")
-    directions = parts.get("instructions") or (practice.MATH_DIRECTIONS if math_work else
-                                               "Read each slide. Type your answer in the box. Then turn it in.")
-    cover += _html_box(0.6, 3.6, cover_width, 2.6, _html_text([("Directions", 18, True, head), (directions, 22, False, ink)]))
+    default_directions = practice.MATH_DIRECTIONS if math_work else "Read each slide. Type your answer in the box. Then turn it in."
+    directions = parts.get("instructions") or default_directions
+    cover += _html_box(0.6, 3.6, cover_width, 2.6, _html_text(
+        [("Directions", 18, True, head), (directions, 22, False, ink)],
+        [None, editable("instructions", str(content.get("instructions") or "").strip() or default_directions)]))
     if parts.get("word_bank"):
-        cover += _html_box(0.6, 5.9, cover_width, 1.2, _html_text([("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)]))
+        words = content.get("word_bank") if isinstance(content.get("word_bank"), list) else []
+        bank = editable("word_bank", " · ".join(w.strip() for w in words if w.strip())) \
+            if words and all(isinstance(w, str) for w in words) else None
+        cover += _html_box(0.6, 5.9, cover_width, 1.2, _html_text(
+            [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)], [("Word bank: ", bank) if bank else None]))
     from src.lms_agents.tools.slide_artwork import artwork_caption
     if art and (caption := artwork_caption(order, parts["title"])):
         cover += _html_box(8.0, 5.85, 4.7, 0.5, _html_text([(caption, 12, False, quiet)]))
-    slide(cover, under=_html_panel(0, 0, SLIDE_W, SLIDE_H, DARK) if art else "")
+    slide(cover, under=_html_panel(0, 0, SLIDE_W, SLIDE_H, DARK) if art else "", part="title")
 
     pages, tutorial, examples = _lesson(parts, row, math_work)
-    for page in pages:
-        slide(_html_box(0.6, 0.9, width, SLIDE_H - 1.3, _html_text(_reading_text(page)), "ss-reading"), "Read")
+    # Lulia's own reading for the slides is the teacher's to change; a passage or a source on the sheet is changed
+    # by message, where the questions that quote it are checked again.
+    own_reading = lesson.get("reading") if not parts["sources"] and not math_work and isinstance(lesson.get("reading"), dict) else None
+    for n, page in enumerate(pages):
+        keys = _reading_keys(page, own_reading, editable, n == 0) if own_reading else None
+        slide(_html_box(0.6, 0.9, width, SLIDE_H - 1.3, _html_text(_reading_text(page), keys), "ss-reading"), "Read")
 
-    def teaching_slide(label: str, lines: list[str], art: str = "") -> None:
+    def teaching_slide(label: str, lines: list[str], art: str = "", keys=None) -> None:
         text_w = width * 0.56 if art else width
-        inner = _html_box(0.6, 1.05, text_w, SLIDE_H - 1.55, _html_text(_lesson_text(lines)))
+        inner = _html_box(0.6, 1.05, text_w, SLIDE_H - 1.55, _html_text(_lesson_text(lines), keys))
         if art:
             inner += _html_box(0.9 + text_w, 1.05, width - text_w - 0.3, SLIDE_H - 1.55,
                                _html_art(art, "Illustration for this lesson", artwork_caption(
                                    order, (row["content_json"].get(LESSON_FIELD) or {}).get("image_description", ""))), "ss-pic")
         slide(inner, label)
 
-    content = row["content_json"]
     if plan := tutorial_plan(content, order):
         from src.lms_agents.tools.lesson_photos import CAPTION
         for item in plan:
             under = "".join(_html_panel(*panel) for panel in item["panels"])
-            inner = "".join(_html_box(*box, _html_text(paragraphs), style="justify-content:center" if anchor == "middle" else "")
-                            for box, paragraphs, anchor in item["texts"])
+            inner = "".join(_html_box(*box, _html_text(paragraphs, [editable(key) for key in keys]),
+                                      style="justify-content:center" if anchor == "middle" else "")
+                            for (box, paragraphs, anchor), keys in zip(item["texts"], item["keys"]))
             photos = item.get("photos") or [False] * len(item["pictures"])
             for (art, box), caption, photo in zip(item["pictures"], item.get("captions") or [CAPTION] * len(item["pictures"]),
                                                   photos):
@@ -610,10 +678,15 @@ def _student_slides_html(row: dict) -> tuple[str, int]:
                 inner += _html_answer(*item["notice"], NOTICE_PROMPT)
             slide(inner, item["label"], under, item["label_colour"])
     elif tutorial and not (content.get(LESSON_FIELD) or {}).get("slides"):     # a tutorial written before Phase 174
-        teaching_slide("Lesson tutorial", tutorial, encoded_art(content, TUTORIAL_FIELD))
+        teaching_slide("Lesson tutorial", tutorial, encoded_art(content, TUTORIAL_FIELD),
+                       [editable(f"lesson:tutorial:{j}") for j in range(len(tutorial))])
+    stored = {str(q.get("question_number")): q.get("question_text") for q in content.get("questions") or []
+              if isinstance(q, dict) and isinstance(q.get("question_text"), str)}
     for q in questions:
         if example := examples.get(str(q.get("number"))):
-            teaching_slide("Worked example", example)
+            teaching_slide("Worked example", example, keys=[editable(f"lesson:example:{q.get('number')}:{j}")
+                                                           for j in range(len(example))])
+            slides[-1] = (slides[-1][0], str(q.get("number")))
         drawing = ""
         if q.get("visual"):
             try:
@@ -639,11 +712,13 @@ def _student_slides_html(row: dict) -> tuple[str, int]:
             size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
             question_height = 3.4
             response = _html_answer(0.6, 4.5, width, 2.4)
-        inner = _html_box(0.6, 0.9, text_w, question_height, _html_text([(text, size, False, INK)]))
+        inner = _html_box(0.6, 0.9, text_w, question_height, _html_text(
+            [(text, size, False, INK)], [editable(f"q:{q.get('number')}", stored.get(str(q.get("number"))))]))
         if drawing:
             inner += _html_box(0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height, drawing, "ss-pic")
         inner += response
-        slide(inner, f"Question {q.get('number')}" if q.get("number") is not None else "Question")
+        slide(inner, f"Question {q.get('number')}" if q.get("number") is not None else "Question",
+              part=str(q.get("number")) if q.get("number") is not None else "")
 
     from src.lms_agents.tools.humanities_export import rubric_pages, rubric_title
     for rubric in rubric_pages(content):
@@ -655,8 +730,9 @@ def _student_slides_html(row: dict) -> tuple[str, int]:
 
     total = len(slides)
     deck = "".join(
-        f'<section class="ss-slide" aria-label="Slide {n} of {total}">{inner}<span class="ss-num">{n} / {total}</span></section>'
-        for n, inner in enumerate(slides, start=1)
+        f'<section class="ss-slide"{_part_mark(part) if texts is not None else ""} aria-label="Slide {n} of {total}">'
+        f'{inner}<span class="ss-num">{n} / {total}</span></section>'
+        for n, (inner, part) in enumerate(slides, start=1)
     )
     page = (
         '<!DOCTYPE html><html><head><meta charset="utf-8">' + css + SCREEN_CSS
