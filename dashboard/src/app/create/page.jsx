@@ -640,8 +640,8 @@ export default function CreatePage() {
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
-              placeholder={fresh ? 'A topic, a standard code, or paste a picture of what you want'
-                : 'Ask a follow-up, say what to change, or paste a picture'} />
+              placeholder={fresh ? 'A topic, a standard code, or attach a sheet like the one you want'
+                : 'Ask a follow-up, say what to change, or attach a sheet'} />
             {fresh && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
               label={moreItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
             <div className="cw-composer-foot">

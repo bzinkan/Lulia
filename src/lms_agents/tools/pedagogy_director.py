@@ -28,7 +28,7 @@ import os
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import anthropic
 import yaml
@@ -285,6 +285,9 @@ def fit_brief_to_sheet(brief: dict, work_order: dict) -> dict:
         return brief
     if "scaffolds_required" in brief:
         brief["scaffolds_required"] = normalize_scaffolds(brief.get("scaffolds_required"))
+        shown = shown_boxes(work_order)
+        if shown is not None:           # built like the teacher's sheet: its help boxes, and no others (Phase 185)
+            brief["scaffolds_required"] = [box for box in brief["scaffolds_required"] if box in shown]
     layout = brief.get("layout_directives")
     if isinstance(layout, dict):
         cap = question_cap(work_order.get("grade_level", ""), work_order.get("subject", ""))
@@ -294,6 +297,74 @@ def fit_brief_to_sheet(brief: dict, work_order: dict) -> dict:
             asked = 0
         if cap or asked:
             layout["max_problems_per_page"] = max(cap or 0, asked)
+    hold_topic(brief, work_order.get("topic"))
+    return brief
+
+
+# What a teacher's sheet has (chat_pictures.FEATURES), as the help box a sheet prints for it.
+_SHOWN_BOXES = {"example": "worked_example", "vocabulary_box": "vocabulary_box", "self_check": "self_check_prompt",
+                "graphic_organizer": "graphic_organizer", "writing_frame": "cer_frame"}
+
+
+def shown_boxes(work_order: dict) -> Optional[set[str]]:
+    """The help boxes of the sheet the teacher showed, or None when they showed no whole sheet (a lone problem or a
+    passage says nothing about boxes). A sheet built like theirs gets only these: the five boxes a brief may ask for
+    had turned a one-page sheet into three pages."""
+    from src.lms_agents.tools.chat_pictures import SHEET_KINDS
+
+    notes = work_order.get("picture_notes") if isinstance(work_order, dict) else None
+    pictures = notes.get("pictures") if isinstance(notes, dict) else None
+    sheets = [p for p in pictures if isinstance(p, dict) and p.get("kind") in SHEET_KINDS] \
+        if isinstance(pictures, list) else []
+    if not sheets:
+        return None
+    found = {f for p in sheets for f in p.get("features") or [] if isinstance(f, str)}
+    return {box for feature, box in _SHOWN_BOXES.items() if feature in found}
+
+
+_SCOPE_WORD_RE = re.compile(r"[a-z0-9]+")
+_SCOPE_STOP = frozenset(("a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "about", "its", "their",
+                         "from", "by", "at", "as", "into", "is", "are", "be"))
+_REFUSES_RE = re.compile(r"\b(?:cannot|can ?not|can't|could not|should not|must not|may not) be "
+                         r"(?:generated|made|written|created|taught|covered|used)\b", re.IGNORECASE)
+
+
+def _scope_words(text: Any) -> set[str]:
+    words = {w for w in _SCOPE_WORD_RE.findall(str(text or "").lower()) if w not in _SCOPE_STOP and len(w) > 2}
+    return {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words}
+
+
+def names_topic(entry: Any, topic: Any) -> bool:
+    """Whether a line of a brief is the Topic itself: it holds the Topic's words in order, or every word it has is
+    one of the Topic's. "Adding fractions with like denominators" is not "adding fractions with unlike
+    denominators": a nearby skill stays where the brief put it."""
+    topic_text = " ".join(w for w in _SCOPE_WORD_RE.findall(str(topic or "").lower()) if w not in _SCOPE_STOP)
+    entry_text = " ".join(w for w in _SCOPE_WORD_RE.findall(str(entry or "").lower()) if w not in _SCOPE_STOP)
+    if not topic_text or not entry_text:
+        return False
+    if f" {topic_text} " in f" {entry_text} ":
+        return True
+    words = _scope_words(entry)
+    return bool(words) and words <= _scope_words(topic)
+
+
+def hold_topic(brief: dict, topic: Any) -> dict:
+    """The teacher's Topic is what the sheet is about, whatever grade a pack files it under (decision 29). A brief
+    that put the Topic among what stays off the sheet, or said it cannot be made, had the writer return a note to
+    the teacher in place of a sheet: those lines are taken out here, in code."""
+    if not isinstance(brief, dict) or not str(topic or "").strip():
+        return brief
+    scope = brief.get("topic_scope")
+    if isinstance(scope, dict) and isinstance(scope.get("excludes"), list):
+        scope["excludes"] = [e for e in scope["excludes"] if not names_topic(e, topic)]
+    content = brief.get("content_scope")
+    if isinstance(content, dict):
+        if isinstance(content.get("out_of_scope_domains"), list):
+            content["out_of_scope_domains"] = [d for d in content["out_of_scope_domains"] if not names_topic(d, topic)]
+        notes = content.get("grade_specific_notes")
+        if isinstance(notes, str) and _REFUSES_RE.search(notes):       # the sentence that refuses goes, whole
+            sentences = re.split(r"(?<=[.;!?])\s+", notes.strip())
+            content["grade_specific_notes"] = " ".join(x for x in sentences if not _REFUSES_RE.search(x))
     return brief
 
 
@@ -500,6 +571,10 @@ def _build_user_prompt(
         f"\nTHE TOPIC IS THE BOUNDARY: this sheet is about \"{topic}\" and nothing wider. Fill `topic_scope` "
         "with what the Topic includes at this grade and the nearby content it excludes, and write every other "
         "field for a sheet inside that boundary. Do not ask for anything outside it.\n"
+        "The Topic is the teacher's choice for this class and is always made: never put it, or what it names, under "
+        "topic_scope.excludes or content_scope.out_of_scope_domains, and never write that it cannot be made. When "
+        f"this pack teaches it in another grade, the brief introduces it at grade {work_order.get('grade_level', '?')}'s "
+        "level: its first ideas, in this grade's words, numbers and reading.\n"
     ) if topic else "\nThe work order names no Topic: set topic_scope.topic to null and leave its lists empty.\n"
 
     if later := [str(title) for title in work_order.get("later_lessons") or [] if str(title).strip()]:

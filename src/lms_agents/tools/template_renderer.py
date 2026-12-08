@@ -308,6 +308,9 @@ def _base_css(theme: str | None = None) -> str:
       .word-bank-title { font-size: 11px; font-weight: 600; color: var(--t-primary-darkest); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 1px; }
       .word-bank-words { display: flex; flex-wrap: wrap; gap: 8px; }
       .word-bank-word { font-size: 13px; color: var(--t-text); padding: 2px 10px; background: white; border-radius: 6px; border: 1px solid var(--t-primary-lighter); }
+      .q-section { break-inside: avoid; page-break-inside: avoid; }
+      .q-section-head { font-size: 14px; font-weight: 800; color: var(--t-primary-darkest); margin: 14px 0 4px;
+        padding-bottom: 3px; border-bottom: 2px solid var(--t-primary-lighter); }
       .difficulty-badge {
         display: inline-block;
         font-size: 9px;
@@ -1141,17 +1144,18 @@ def _inquiry_shape(subject) -> str:
     return ""
 
 
-def shape_brief(template_id: str, question_count: int, *, subject=None, grade=None, codes=None) -> str:
+def shape_brief(template_id: str, question_count: int, *, subject=None, grade=None, codes=None, shown: bool = False) -> str:
     """The renderer's own description of what the content JSON needs beyond
     questions, for the Content Agent prompt and the refine prompt alike: the
     template's shape (packet nights, study guide scaffolds), a reading passage
     for RL / RI standards, data tables and a CER frame for science and social
-    studies (chat-first Phases 3a and 4)."""
+    studies (chat-first Phases 3a and 4). ``shown``: the teacher showed the sheet
+    to build like (Phase 185), which says whether it has a reading or a frame."""
+    own = template_id != "warm_up" and not shown    # a warm-up is a few minutes of review: no passage, no frame
     parts = [
         _template_shape(template_id, question_count),
-        # A warm-up is a few minutes of review: no passage to read and no writing frame.
-        _reading_shape(grade, codes, template_id, subject) if template_id != "warm_up" else "",
-        _inquiry_shape(subject) if template_id != "warm_up" else "",
+        _reading_shape(grade, codes, template_id, subject) if own else "",
+        _inquiry_shape(subject) if own else "",
     ]
     return "\n".join(p for p in parts if p)
 
@@ -1365,6 +1369,24 @@ def _word_bank_html(items) -> str:
     return f'<div class="word-bank"><div class="word-bank-title">Word Bank</div><div class="word-bank-words">{words}</div></div>'
 
 
+def section_heads(questions) -> list[str]:
+    """The heading printed above each question that starts a section of the sheet (its `section`, Phase 185), else
+    "". A sheet with no sections gets none, and prints as it did."""
+    from html import escape
+
+    heads, last = [], ""
+    for q in questions or []:
+        name = " ".join(str((q.get("section") if isinstance(q, dict) else "") or "").split())[:80]
+        heads.append(f'<div class="q-section-head">{escape(name)}</div>' if name and name != last else "")
+        last = name
+    return heads
+
+
+def _with_head(head: str, block: str) -> str:
+    """A heading kept on the page with the first question or row under it."""
+    return f'<div class="q-section">{head}{block}</div>' if head else block
+
+
 def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = False, explanation: bool = False) -> str:
     """One question: coral number circle, stem, optional badges, the visual,
     then answer lines (student) or the answer (key)."""
@@ -1517,22 +1539,36 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
           {answer_html}
         </div>""")
 
+    heads = section_heads(questions)
     if two_column(questions, secondary_math=secondary_math):
-        rows, pair = [], []
-        for q, block in zip(questions, blocks):
+        rows, pair, waiting = [], [], ""
+
+        def row(html: str) -> None:
+            nonlocal waiting
+            rows.append(_with_head(waiting, html))
+            waiting = ""
+
+        for q, block, head in zip(questions, blocks, heads):
+            if head:                    # a new section starts a row of its own, under its heading
+                if pair:
+                    row(f'<div class="q-row">{"".join(pair)}</div>')
+                    pair = []
+                waiting = head
             if own_row(q) or (secondary_math and not answer_key and needs_written_work(q)):
                 if pair:
-                    rows.append(f'<div class="q-row">{"".join(pair)}</div>')
+                    row(f'<div class="q-row">{"".join(pair)}</div>')
                     pair = []
-                rows.append(block)
+                row(block)
                 continue
             pair.append(block)
             if len(pair) == 2:
-                rows.append(f'<div class="q-row">{"".join(pair)}</div>')
+                row(f'<div class="q-row">{"".join(pair)}</div>')
                 pair = []
         if pair:
-            rows.append(f'<div class="q-row">{"".join(pair)}</div>')
+            row(f'<div class="q-row">{"".join(pair)}</div>')
         blocks = rows
+    else:
+        blocks = [_with_head(head, block) for head, block in zip(heads, blocks)]
     footer = f'<div class="footer">Made with Lulia Lesson Lab · {standards_html}</div>'
     if blocks and "cer-row" not in scaffolds_bottom:
         questions_html = "".join(blocks[:-1]) + _keep(blocks[-1], scaffolds_bottom, footer)
@@ -1752,7 +1788,9 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
     body += f'<div class="instructions">{instructions}</div>'
     body += _figure_plates(content)
     body += _passage_html(content)
-    blocks = [_q_block(q, answer_key, lines=2, show_points=True) for q in questions]
+    body += _word_bank_html(content.get("word_bank"))
+    blocks = [_with_head(head, _q_block(q, answer_key, lines=2, show_points=True))
+              for head, q in zip(section_heads(questions), questions)]
     closing = f'<div class="section-total grand">Total: {_fmt_pts(total)} points</div>' if answer_key else ""
     closing += f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
     body += "".join(blocks[:-1]) + _keep(blocks[-1] if blocks else "", closing)

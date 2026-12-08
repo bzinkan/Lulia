@@ -1174,7 +1174,9 @@ async def run_turn(
             return _finish(conn, thread, ctx, reply, artifacts)
 
         # Slides (Phase 130): which kind the message asks for, or the one the page chose.
-        sheet_named = template_from_text(message)
+        # With the topic taken from a picture, only the teacher's own words name a kind of sheet: "vocabulary" in a
+        # picture's topic is what the sheet is about, never a request for key terms (Phase 185).
+        sheet_named = template_from_text((pic or {}).get("said") or "" if picture_topic else message)
         slides_kind = create_slides.kind(said, sheet_named=bool(sheet_named)) if message or google_said else None
         if template_id in create_slides.KINDS:
             slides_kind = template_id
@@ -1539,6 +1541,8 @@ async def run_turn(
             named = template_id or intent.get("template_id") or sheet_named
             if not named and ctx.get("google") == "form":
                 named = "quiz_test"
+            if not named and pic and (picture_ids or pointed) and pic.get("template") in MAKE_TEMPLATES:
+                named = pic["template"]                 # a quiz shown is a quiz made, unless the words say otherwise
             if not named and ctx.get("template_id") in MAKE_TEMPLATES and action not in FROM_ACTIONS:
                 named = ctx["template_id"]              # slides made before are not what the next topic is for
             ctx["template_id"] = named or "worksheet"
