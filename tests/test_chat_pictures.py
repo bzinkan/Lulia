@@ -182,6 +182,42 @@ def test_whether_a_message_leaves_its_topic_to_the_picture(message, points, own)
     assert cp.own_topic(message, orch.strip_request_words) == own
 
 
+@pytest.mark.parametrize("message", [
+    "make something like this but different problems",
+    "Make something like this but with different problems",
+    "make one like this, different problems please",
+    "like this but different",
+    "same format, different numbers",
+    "similar to this but with other numbers",
+    "like this sheet but change the numbers",
+    "make a worksheet like this but change the problems",
+    "like this with different word problems",
+    "give me another one like this with different problems",
+    "can you make another one of these with different questions",
+    "a new set of problems like this please",
+    "make more practice like this",
+    "like this but with bigger numbers",
+    "like this but with a different story",
+    "like the pdf but different problems",
+    "make a worksheet like the file I uploaded but with new questions",
+])
+def test_asking_for_different_problems_leaves_the_topic_to_the_picture(message):
+    # 2026-12-07: "different" was read as the topic, so a sheet like the picture came out on "different".
+    assert cp.own_topic(message, orch.strip_request_words) == ""
+
+
+@pytest.mark.parametrize("message, own", [
+    ("like this but on numbers to 20", "numbers"),
+    ("like this but with mixed numbers", "mixed numbers"),
+    ("like this with negative numbers", "negative numbers"),
+    ("like this but on word families", "word families"),
+    ("like this but on place value", "place value"),
+    ("different problems like this on area of rectangles", "area rectangles"),
+])
+def test_a_topic_said_beside_the_change_words_is_still_the_teachers(message, own):
+    assert cp.own_topic(message, orch.strip_request_words) == own
+
+
 def test_the_pictures_topic_is_put_into_words_and_same_topic_keeps_the_teachers():
     assert cp.with_topic("make a quiz like this", "comparing fractions") == "make a quiz on comparing fractions"
     assert cp.with_topic("make one like the screenshot", "comparing fractions") == "make one on comparing fractions"
@@ -343,6 +379,16 @@ def test_words_that_lean_on_the_picture_choose_the_kind_and_the_length(create):
     order = create["enqueued"][0][1]
     assert (order["topic"], order["output_template_id"], order["question_count"]) == (TOPIC, "quiz_test", 5)
     assert order["picture_notes"]["said"] == "make a quiz with 5 questions like this" and create["intent_saw"] == []
+
+
+def test_like_this_but_different_problems_is_the_pictures_topic_with_new_problems(create):
+    message = "make something like this but different problems"
+    out = turn(message=message, pictures=[PIC], class_id=CLASS_ID)
+    ((made, order),) = create["enqueued"]
+    assert (order["topic"], order["output_template_id"]) == (TOPIC, "worksheet") and create["intent_saw"] == []
+    assert order["picture_notes"]["said"] == message                       # the writer reads "different problems"
+    assert "never copy a sentence from the picture" in cp.writer_block(order)
+    assert out["message"]["text"].startswith(f"{SAW} Requested a worksheet on {TOPIC}")
 
 
 def test_the_teachers_own_topic_wins_and_the_picture_is_only_the_shape(create):
