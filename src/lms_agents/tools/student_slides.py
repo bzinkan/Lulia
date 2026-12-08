@@ -328,8 +328,14 @@ def _html_art(art: str, label: str, caption: str = "") -> str:
 
 
 
+# Every name drive_variant gives, and its "classroom" twin for a Classroom draft (a POSIX pattern, so the database
+# can use it). Grade from Classroom knows Lulia's student slides by it: a name it misses is graded as the teacher's
+# own slides. Change it with drive_variant; tests/test_classroom_work.py checks every layout.
+DRIVE_VARIANTS = r"^(chromebook|classroom)((-s)?[0-9]+(-a)?|-a|-r[0-9a-f]+a?)?$"
+
+
 def drive_variant(row: dict) -> str:
-    """The name a Drive copy is kept under (``google_exports.variant``, 16 characters at most)."""
+    """The name a Drive copy is kept under (``google_exports.variant``, 16 characters at most; ``DRIVE_VARIANTS``)."""
     layout = _layout(row)
     if layout >= 2000:
         return f"chromebook-r{layout:x}" + ("a" if encoded_art(row.get("content_json")) else "")
