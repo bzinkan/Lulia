@@ -5,20 +5,39 @@
 // OptionC's score boxes take no pasted column: a pasted column lands in one box, run together. So Lulia copies the
 // scores with each student's name, and the bookmark, clicked on OptionC's Assignment Grades page, puts each score in
 // that student's Points box. It never presses Save Grades and never touches a tick box or a comment: the teacher
-// checks the boxes and saves. Nothing leaves the page; the scores come from the teacher's own clipboard.
+// checks the boxes and saves. The scores come from the teacher's own clipboard and never leave the page.
+//
+// A student the page spells another way ("Rivers, Jae'lyn" for Lulia's "Jay'lyn Rivers") is not found, and the
+// bookmark never guesses. When a name it could not find shares a word with a name on the page that got no score, it
+// offers Check the spelling with Lulia: on that press it hands Lulia's window the names it could not find and the
+// names on the page (names only, never a score). Lulia asks the teacher whether they are the same
+// student, corrects its own class list to the gradebook's spelling (optioncNames.mjs), and answers with the pairs the
+// teacher agreed to; the bookmark then fills those boxes by the same rules as the rest. The deciding stays in Lulia,
+// which can change without a new drag.
 
 import { classKind } from './classFit.mjs';
 
 export const FILL_MARK = 'Lulia scores';
+// What the bookmark and Lulia's window say to each other about names (the nonce is in the window's address).
+export const NAMES_MESSAGE = 'lulia-optionc-names';
+export const FILL_MESSAGE = 'lulia-optionc-fill';
+
+/** The bookmark's own test of "the same name": the same words in any order, whatever the accents, apostrophes or
+ * capitals, with no Jr or III. It is ``key`` in FILL_SOURCE, and a test holds the two together. */
+export const fillKey = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[’']/g, '')
+  .replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !['jr', 'sr', 'ii', 'iii', 'iv'].includes(w)).sort().join(' ');
 
 /** The bookmark's name on the bar: it is the text of the button the teacher drags. Since Phase 104 Fill is one part of
  * the one 🟧 Lulia bookmark (luliaBookmark.mjs), which also reads IXL's Score Grid. */
 export const BOOKMARK_NAME = '🟧 Lulia';
 
 /** What Lulia copies for the bookmark: a header line (with the class and its subject, so the bookmark can tell a page of
- * another subject, and the newest bookmark's number, so an older one says so), then one "name<TAB>score" line per student with a score. */
+ * another subject, the newest bookmark's number, so an older one says so, and the class's id, so a name the page spells
+ * another way is checked against the right class list), then one "name<TAB>score" line per student with a score. An
+ * older bookmark reads the header's first six parts and ignores the rest. */
 export function scoresForBookmark(preview, cls, version = '') {
-  const head = [FILL_MARK, preview.column.title || '', preview.column.possible ?? '', ...(cls ? [cls.name || '', classKind(cls) || '', ...(version ? [version] : [])] : [])].join('\t');
+  const head = [FILL_MARK, preview.column.title || '', preview.column.possible ?? '',
+    ...(cls ? [cls.name || '', classKind(cls) || '', ...(version ? [version, cls.class_id || ''] : [])] : [])].join('\t');
   const lines = preview.rows.filter((r) => r.value).map((r) => `${r.name}\t${r.value}`);
   return [head, ...lines].join('\n');
 }
@@ -30,6 +49,7 @@ export function scoresForBookmark(preview, cls, version = '') {
 export const FILL_SOURCE = String.raw`function fillFromLulia() {
   const MARK = 'Lulia scores';
   const VERSION = Number('__LULIA_VERSION__') || 0;
+  const LULIA = '__LULIA_ORIGIN__';
   const doc = document;
   const key = (s) => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’']/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !['jr', 'sr', 'ii', 'iii', 'iv'].includes(w)).sort().join(' ');
@@ -64,7 +84,7 @@ export const FILL_SOURCE = String.raw`function fillFromLulia() {
       say('That is not what Lulia copies. In Lulia, press <b>Copy for the bookmark</b> on the column, then click the bookmark again.');
       return;
     }
-    const [, title, possible, fromClass, subject, newest] = lines[0].split('\t');
+    const [, title, possible, fromClass, subject, newest, cls] = lines[0].split('\t');
     const words = { math: /\b(?:math\w*|algebra|geometry)\b/i, science: /\b(?:sciences?|biology|chemistry|physics)\b/i,
       social: /\b(?:social studies|history|civics|geography)\b/i, ela: /\b(?:english|language arts|ela|reading|literature)\b/i };
     const names = [...doc.querySelectorAll('select option:checked, h1, h2, h3')].map((x) => x.textContent).join(' | ');
@@ -89,30 +109,60 @@ export const FILL_SOURCE = String.raw`function fillFromLulia() {
       .filter((r) => r.box && r.name.trim() && !/change all/i.test(r.name));
     const byKey = new Map();
     rows.forEach((r) => { const k = key(r.name); byKey.set(k, (byKey.get(k) || []).concat(r)); });
+    const put = (box, score) => {
+      if (box.value.trim() && box.value.trim() !== score) return false;
+      box.value = score;
+      ['input', 'change', 'keyup'].forEach((kind) => box.dispatchEvent(new Event(kind, { bubbles: true })));
+      box.style.background = '#FFF1C2';
+      return true;
+    };
     let filled = 0;
     const missing = []; const kept = []; const twice = [];
+    const named = new Set(); const scores = new Map();
     lines.slice(1).forEach((line) => {
       const cut = line.lastIndexOf('\t');
       const name = line.slice(0, cut).trim(); const score = line.slice(cut + 1).trim();
       if (!name || !/^\d+(\.\d+)?$/.test(score)) return;
       const hits = byKey.get(key(name)) || [];
-      if (hits.length !== 1) { (hits.length ? twice : missing).push(name); return; }
-      const box = hits[0].box;
-      if (box.value.trim() && box.value.trim() !== score) { kept.push(name); return; }
-      box.value = score;
-      ['input', 'change', 'keyup'].forEach((kind) => box.dispatchEvent(new Event(kind, { bubbles: true })));
-      box.style.background = '#FFF1C2';
-      filled += 1;
+      named.add(key(name));
+      if (hits.length !== 1) { (hits.length ? twice : missing).push(name); scores.set(key(name), score); return; }
+      if (put(hits[0].box, score)) filled += 1; else kept.push(name);
     });
+    const open = rows.map((r) => r.name.trim()).filter((n) => !named.has(key(n)));
+    const shares = (a, b) => key(a).split(' ').some((w) => key(b).split(' ').includes(w));
+    const ask = /^http/.test(LULIA) && missing.some((m) => open.some((o) => shares(m, o)));
     const total = ((doc.body.innerText.match(/Assignment Total Points:\s*([\d.]+)/) || [])[1]) || '';
     const notes = [];
     if (Number(newest) > VERSION) notes.push('This Lulia bookmark is an older one. The newest is in Lulia, under Settings.');
     if (possible && total && Number(total) !== Number(possible)) notes.push('Lulia marked these out of ' + esc(possible) + ' points; this assignment is worth ' + esc(total) + '.');
     if (missing.length) notes.push('Not on this page: ' + missing.map(esc).join(', ') + '.');
+    if (ask) notes.push('<span class="lf-more">This page may spell them another way. <button type="button" class="lf-ask" style="background:#fff;color:#8A5A00;border:1px solid #8A5A00;'
+      + 'border-radius:10px;padding:4px 10px;font-weight:bold;cursor:pointer">Check the spelling with Lulia</button></span>');
     if (twice.length) notes.push('More than one student here is called ' + twice.map(esc).join(', ') + ': type theirs yourself.');
     if (kept.length) notes.push('Already had a different score, left as it was: ' + kept.map(esc).join(', ') + '.');
     say('<p style="margin:0 0 6px"><b>Filled ' + filled + (filled === 1 ? ' box' : ' boxes') + '</b>' + (fromClass ? ' from ' + esc(fromClass) : '') + ', shaded yellow. Check them, then press <b>Save Grades</b>. Nothing is saved until you do.</p>'
       + notes.map((n) => '<p style="margin:6px 0 0;color:#8A5A00">' + n + '</p>').join(''));
+    if (!ask) return;
+    panel.querySelector('.lf-ask').onclick = () => {
+      const more = panel.querySelector('.lf-more');
+      const nonce = crypto.randomUUID();
+      const tab = window.open(LULIA + '/grades/optionc#' + nonce, '_blank');
+      if (!tab) { more.textContent = 'Allow pop-ups for this site, then click the Lulia bookmark again.'; return; }
+      more.textContent = 'Answer in the Lulia tab that opened. This page fills those scores when you do.';
+      window.addEventListener('message', (e) => {
+        const d = e.data || {};
+        if (e.source !== tab || e.origin !== LULIA || d.nonce !== nonce) return;
+        if (d.type === 'lulia-optionc-ready') tab.postMessage({ type: 'lulia-optionc-names', nonce, bookmark: VERSION, classId: cls || '', className: fromClass || '', missing, page: rows.map((r) => r.name.trim()) }, LULIA);
+        if (d.type !== 'lulia-optionc-fill' || !Array.isArray(d.pairs)) return;
+        let added = 0;
+        d.pairs.forEach((pair) => {
+          if (!Array.isArray(pair)) return;
+          const hits = byKey.get(key(pair[1])) || []; const score = scores.get(key(pair[0]));
+          if (score && hits.length === 1 && put(hits[0].box, score)) added += 1;
+        });
+        more.textContent = 'Filled ' + added + ' more' + (added === 1 ? ' box' : ' boxes') + ', shaded yellow, for the names Lulia corrected. Check them, then press Save Grades.';
+      });
+    };
   };
   panel.querySelector('.lf-go').onclick = () => fill(text.value, false);
 }`;
