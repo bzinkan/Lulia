@@ -880,7 +880,20 @@ _FILLER_RE = re.compile(
     r"turn|convert|change|switch|into|add|put|copy|use|using|redo|recreate|remake|based|off|out|laid|built|shaped|"
     r"easier|harder|shorter|longer|simpler|bigger|smaller|less|"
     r"\d+|questions?|problems?|items?|pages?|slides?|deck|presentation|powerpoint|google|docs?|forms?|"
-    r"students?|kids|class|grade|graders?|\d+(?:st|nd|rd|th))\b", re.IGNORECASE)
+    r"students?|kids|class|grade|graders?|\d+(?:st|nd|rd|th)|"
+    # How the new one differs, which is never what it is about: "like this but different problems" (2026-12-07).
+    r"different|differently|other|others|varied|vary|changed|changes|swap|swapped|instead|else|again|still|only|"
+    r"unique|original|random|own|your|me|us|give|get|make|made|create|write|rewrite|generate|keep|keeping|"
+    r"please|ok|okay|maybe|possible|if|though|tho|versions|things?|sorts?|sets?|practice|"
+    r"sheets?|worksheets?|pdfs?|files?|documents?|attachments?|attached|uploaded)\b", re.IGNORECASE)
+# The same, said with what it changes: "different numbers", "new word problems". A bare "numbers" may be a topic.
+_CHANGES_RE = re.compile(
+    r"\b(?:(?:different|other|new|fresh|changed|varied|random|bigger|smaller|larger|harder|easier|simpler|more|fewer) )+"
+    r"(?:(?:word|story) )?(?:numbers?|values?|problems?|questions?|items?|examples?|equations?|sentences?|passages?|"
+    r"stories|story|words?|ones?|sets?|data|amounts?|names?)\b|"
+    r"\b(?:change|changing|swap|switch|replace|vary|mix up) (?:up )?(?:the |all the |all )?"
+    r"(?:numbers?|values?|names?|amounts?|data|words?|problems?|questions?|story|stories|examples?)\b|"
+    r"\b(?:word|story) problems?\b", re.IGNORECASE)
 
 
 def points_at(text: str) -> bool:
@@ -896,7 +909,7 @@ def keeps_topic(text: str) -> bool:
 def own_topic(text: str, strip=None) -> str:
     """What a message says its material is about, once the request and the words that point at a picture are
     taken off. Empty when the message leaves that to the picture."""
-    left = _POINTS_RE.sub(" ", text or "")
+    left = _CHANGES_RE.sub(" ", _POINTS_RE.sub(" ", text or ""))
     if strip:
         left = strip(left)
     left = _FILLER_RE.sub(" ", left)
