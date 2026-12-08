@@ -17,6 +17,16 @@ export function markToSave(value, grade, { pressed = false } = {}) {
   return null;
 }
 
+/**
+ * Where an approved paper leads: the next paper of this sheet and class still waiting, and how many are.
+ * Null for a paper not approved yet (its own Approve buttons go on) and when nothing is waiting.
+ * A plain Approve used to leave the teacher on a page whose only button was Reopen (Brian, 2026-12-08).
+ */
+export function nextWaiting({ review_state, next_id, waiting } = {}) {
+  if (review_state !== 'approved' || !next_id) return null;
+  return { href: `/grades/${next_id}`, left: Math.max(Number(waiting) || 0, 1) };
+}
+
 /** The score shown above the paper, using the teacher's saved gradebook score when there is one. */
 export function reviewTotal({ gradebook, earned, possible, percentage }) {
   if (gradebook?.status !== 'score') return { earned, possible, percentage };
