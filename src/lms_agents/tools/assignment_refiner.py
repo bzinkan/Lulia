@@ -1278,10 +1278,11 @@ def refine_assignment(
             candidate = _extract_json(text)
             new_content, diff, errors = normalize_and_check(content, candidate, intent, work_order=work_order)
             # The week's figures stay on a page that prints them, and a question names only those (Phase 175).
-            from src.lms_agents.tools import week_figures, week_story
+            from src.lms_agents.tools import chat_pictures, week_figures, week_story
             if isinstance(new_content, dict):
                 new_content = week_figures.carry(content if week_figures.takes(intent.template_id) else {}, new_content)
                 new_content = week_story.carry(content if week_story.takes(intent.template_id) else {}, new_content)
+                new_content = chat_pictures.carry_shown(content, new_content)   # the teacher's sheet's boxes (Phase 185)
                 errors = list(errors) + week_figures.letter_problems(new_content)[0]
             if not errors and not intent.switches_template and nothing_changed(content, new_content, diff):
                 # Handed back as it was. Once more with the stronger model; twice, and the teacher is told so

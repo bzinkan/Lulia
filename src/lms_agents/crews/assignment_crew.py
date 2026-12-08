@@ -463,6 +463,10 @@ _IMPLIED_VISUAL_RE = re.compile(
 )
 
 
+# "in question 3", "from Question 3", "for problem 3", "#3": a question that uses another question's drawing.
+_POINTS_TO_QUESTION_RE = re.compile(r"(?:\b(?:question|problem|number)\s+|#)(\d+)\b", re.IGNORECASE)
+
+
 def _detect_missing_visuals(content_output: dict) -> list[str]:
     """
     Scan question_text for phrases that reference a visual (e.g. "look at
@@ -481,6 +485,8 @@ def _detect_missing_visuals(content_output: dict) -> list[str]:
     elif isinstance(passage, str):
         passage_text = passage.lower()
     violations = []
+    drawn = {str(q.get("question_number")) for q in content_output.get("questions", []) or []
+             if isinstance(q, dict) and q.get("visual")}
     for q in content_output.get("questions", []) or []:
         text = q.get("question_text", "") or ""
         if not text:
@@ -489,6 +495,8 @@ def _detect_missing_visuals(content_output: dict) -> list[str]:
             continue  # Visual is attached — nothing implied
         if week_figures.named(content_output, text):
             continue  # one of the week's figures at the top of the page is its picture (Phase 175)
+        if any(n in drawn for n in _POINTS_TO_QUESTION_RE.findall(text)):
+            continue  # the drawing printed with an earlier question, named by its number (Phase 185)
         m = _IMPLIED_VISUAL_RE.search(text)
         if m:
             thing = m.group(0).lower().split()[-1]
@@ -622,6 +630,8 @@ def _printed_source(content_output: dict, rubric_output: dict | None, template_i
             row["points"] = item["points"]
         if with_codes and q.get("standard_code"):
             row["section"] = q["standard_code"]
+        elif template_id in ("worksheet", "quiz_test") and str(q.get("section") or "").strip():
+            row["printed_under_heading"] = " ".join(str(q["section"]).split())[:80]
         questions.append(row)
     view: dict = {"title": content.get("title", "")}
     if content.get("sources"):
@@ -1236,9 +1246,11 @@ Generate a JSON object with this structure:
       "difficulty": "easy|medium|hard",
       "standard_code": "the standard this aligns to",
       "explanation": "brief explanation of the answer",
-      "visual": { "type": "...", ... }
+      "visual": { "type": "...", ... },
+      "section": "optional: the heading of the part of the sheet this question is in"
     }
   ],
+  "word_bank": ["optional: words printed once in a box above the questions"],
   "scaffolds": {
     "worked_example": {"problem": "...", "steps": ["step 1", "step 2"], "answer": "..."},
     "worked_examples": [{"standard_code": "...", "problem": "...", "steps": ["..."], "answer": "..."}],
@@ -1265,6 +1277,10 @@ text itself at the grade's length and make every question refer to it by paragra
 number (the renderer numbers the paragraphs). `scaffolds.cer_frame` is the claim /
 evidence / reasoning writing frame for a science or social studies sheet whose
 standard asks students to explain or argue; its `exemplar` appears only on the key.
+`section` and `word_bank` are OPTIONAL, for a worksheet or a quiz built in parts or with a
+word bank (a sheet the teacher showed, or one they asked for that way). Give every question of a
+part the same `section` ("Part A: Compare"), parts in order; the page prints each heading once,
+above its part. Leave both out otherwise.
 `layout` is OPTIONAL and only for what the teacher asks of the page itself; leave it out
 otherwise. "text_size": "large" (or "extra_large") prints the directions and questions
 bigger. "work_space": "medium" leaves about an inch of blank room over every answer line
@@ -1862,6 +1878,9 @@ def run_content_agent(
         f"means no number above 20 in any problem or answer), a position or part "
         f"(\"beginning sounds\" asks only about the first sound, never the last or the middle), "
         f"a named skill. The neighbouring skill is a different sheet.\n"
+        f"The teacher chose this TOPIC for this class: always write it. A line elsewhere that files it under "
+        f"another grade, or says it cannot be made, is wrong: introduce the TOPIC at this grade's level. Never "
+        f"answer with a note to the teacher or a sheet without questions.\n"
         + (
             "The TOPIC outranks the standards listed below: the title and every "
             "question, passage and scaffold are about the TOPIC; ignore a standard "
@@ -1896,6 +1915,7 @@ def run_content_agent(
         _brief = shape_brief(
             template_id, question_count, subject=subject, grade=grade,
             codes=[s.get("code") for s in (curriculum_output.get("standards") or []) if isinstance(s, dict)],
+            shown=bool(work_order.get("picture_notes")),
         )
         shape_hint = f"\n{_brief}" if _brief else ""
     except Exception:  # noqa: BLE001 - never block generation on a prompt hint
@@ -2398,6 +2418,10 @@ HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask f
   organizer, self-check). They are optional; a sheet without one is not missing it. They are
   there to teach: a question that practises what a box explains is the point of the box (on
   a study guide above all), not an answer given away.
+- `word_bank` prints once, in a box above the questions. `printed_under_heading` is the heading
+  printed once above the part of the sheet a question is in. A question that names an earlier
+  question's drawing by its number ("Use the food web in question 3") is answered from that
+  drawing and needs no visual of its own.
 - Drawings: a bar model draws every part to scale, an unknown labelled '?' included; a
   fraction_bar with plain numerator/denominator (no bars array) is valid; a highlighted
   fraction may sit between labelled ticks (3/4 on an eighths line is at 6/8). A comparison
@@ -2902,6 +2926,8 @@ def _fetch_reference_exemplars(work_order: dict, curriculum_output: dict) -> lis
     """
     if (work_order.get("browser_material") or {}).get("video"):
         return None  # The video comprehension brief uses the selected video alone.
+    if work_order.get("picture_notes"):
+        return None  # The teacher showed the sheet to build like: another sheet's shape would pull against it.
     try:
         from src.lms_agents.tools.reference_retrieval import find_reference_exemplars
 
@@ -3115,6 +3141,7 @@ def run_one_attempt(work_order, curriculum_output, pedagogy_brief, teacher_style
     # The week's figures go on the sheet from the work order, before the checker reads it (Phase 175),
     # and the day's question of the week's story is its title (Phase 176).
     content_output = week_story.attach(week_figures.attach(content_output, work_order), work_order)
+    content_output = chat_pictures.attach_shown(content_output, work_order)   # the teacher's sheet's boxes (Phase 185)
     rubric_output = run_rubric_agent(client, work_order, content_output)
     set_stage(assignment_id, "checking")
     qa_output = run_qa_agent(
@@ -3470,6 +3497,7 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
         )
         content_output = week_figures.attach(content_output, work_order)       # the week's figures (Phase 175)
         content_output = week_story.attach(content_output, work_order)         # the day's question (Phase 176)
+        content_output = chat_pictures.attach_shown(content_output, work_order)   # the teacher's sheet's boxes (Phase 185)
 
         # Step 4: Rubric Agent
         rubric_output = run_rubric_agent(client, work_order, content_output)

@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, apiUpload } from '@/lib/api';
-import { carriesFiles, picturesFrom, readyIds, stillUploading, takeFiles, uploadProblem } from '@/lib/chatPictures.mjs';
+import { carriesFiles, kindOf, picturesFrom, readyIds, stillUploading, takeFiles, uploadProblem } from '@/lib/chatPictures.mjs';
 
 let serial = 0;
 
 /**
- * The pictures waiting beside a message (Phase 144). A pasted, dropped or attached picture is uploaded at once and
- * shown as a small tile; its id goes with the message when it is sent. Lulia reads it then, not before, so a picture
- * taken off again costs nothing.
+ * The pictures and files waiting beside a message (Phase 144; a PDF or a Word file since Phase 185). A pasted, dropped
+ * or attached one is uploaded at once and shown as a small tile; its id goes with the message when it is sent. Lulia
+ * reads it then, not before, so one taken off again costs nothing.
  *
  * `take()` hands the waiting pictures to a send and empties the tray; `done(taken)` lets them go once the message
  * went through, and `putBack(taken)` returns them when it did not.
@@ -38,7 +38,8 @@ export default function useChatPictures({ disabled = false } = {}) {
     const { take, problem: why } = takeFiles(chosen, held.current.length);
     setProblem(why);
     if (!take.length) return;
-    const fresh = take.map(file => ({ key: `p${++serial}`, name: file.name || 'picture', url: URL.createObjectURL(file), status: 'uploading', id: null }));
+    const fresh = take.map(file => ({ key: `p${++serial}`, name: file.name || 'picture', kind: kindOf(file), pages: 0,
+      url: URL.createObjectURL(file), status: 'uploading', id: null }));
     setPictures(prev => [...prev, ...fresh]);
     take.forEach((file, index) => {
       const key = fresh[index].key;
@@ -47,7 +48,7 @@ export default function useChatPictures({ disabled = false } = {}) {
       apiUpload('/api/v1/chat-pictures', form)
         .then((kept) => {
           if (!live.current || !held.current.some(p => p.key === key)) { forget(kept.picture_id); return; }   // taken off meanwhile
-          setPictures(prev => prev.map(p => (p.key === key ? { ...p, status: 'ready', id: kept.picture_id } : p)));
+          setPictures(prev => prev.map(p => (p.key === key ? { ...p, status: 'ready', id: kept.picture_id, pages: kept.pages || 0 } : p)));
         })
         .catch((error) => {
           if (!live.current) return;

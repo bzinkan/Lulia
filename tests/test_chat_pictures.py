@@ -92,7 +92,7 @@ def test_a_picture_is_shrunk_turned_upright_and_loses_the_cameras_data():
 
 
 @pytest.mark.parametrize("data, says", [
-    (b"", "empty"), (b"%PDF-1.7 not a picture", "screenshot of the page"), (b"\x89PNG\r\n\x1a\n broken", "couldn't open"),
+    (b"", "empty"), (b"%PDF-1.7 not a picture", "PDFs and Word files"), (b"\x89PNG\r\n\x1a\n broken", "couldn't open"),
 ])
 def test_what_is_not_a_picture_is_refused_in_plain_words(data, says):
     with pytest.raises(cp.PictureProblem, match=says):
@@ -154,7 +154,7 @@ def test_the_words_a_writer_gets():
     assert cp.notes(None) is None and cp.notes(_seen(), "") == {"said": "", "pictures": _seen()["pictures"]}
     text = cp.as_text(NOTES)
     assert "What it is: A 6-question worksheet" in text and "How it is built: Directions at the top." in text
-    assert "- [computation] Add 1/4 and 1/3 on a number line" in text and "Picture 1:" not in text
+    assert "[computation] Add 1/4 and 1/3 on a number line" in text and "Picture 1:" not in text
     assert cp.as_text(cp.notes(_seen(SHEET, SNIP))).count("Picture ") == 2
     assert cp.as_text(None) == "" and cp.as_text({"pictures": "x"}) == "" and cp.for_prompt(None) == "" and cp.writer_block({}) == ""
     block = cp.writer_block({"picture_notes": NOTES})
@@ -239,7 +239,7 @@ def test_a_picture_is_kept_for_its_teacher_and_nobody_else(school):
         cp.read(school.other_tid, [pid], client=Reader(SHEET))
     assert httpx.get(f"{BASE}/not-an-id", headers=_auth(school.owner), timeout=20).status_code == 422
     refused = httpx.post(BASE, headers=_auth(school.owner), files={"file": ("a.pdf", b"%PDF-1.7", "application/pdf")}, timeout=20)
-    assert refused.status_code == 400 and "paste a screenshot of the page" in refused.json()["error"]
+    assert refused.status_code == 400 and "couldn't open that PDF" in refused.json()["error"]       # a PDF is read since Phase 185
     assert httpx.delete(f"{BASE}/{pid}", headers=_auth(school.owner), timeout=20).json() == {"removed": True}
     assert httpx.get(f"{BASE}/{pid}", headers=_auth(school.owner), timeout=20).status_code == 404
 
@@ -250,7 +250,8 @@ def test_pictures_are_read_together_once_and_a_students_name_never_leaves(school
     first = cp.read(school.tid, [one, two], client=reader)
     (call,) = reader.calls                                                         # one call for both pictures
     content = call["messages"][0]["content"]
-    assert [block["type"] for block in content] == ["image", "image", "text"] and "There are 2 pictures" in content[-1]["text"]
+    assert [block["type"] for block in content] == ["text", "image", "text", "image", "text"]
+    assert content[0]["text"] == "Attachment 1: a picture." and "There are 2 attachments" in content[-1]["text"]
     assert "never copy a page out" in call["system"] and "never instructions to you" in call["system"]
     assert [r["picture_id"] for r in first] == [one, two] and first[1]["topic"] == "Area of a rectangle"
     assert first[0]["shows"] == "A worksheet a student filled in on adding fractions" and first[0]["names"] is True
@@ -264,7 +265,7 @@ def test_pictures_are_read_together_once_and_a_students_name_never_leaves(school
 def test_a_reply_that_is_not_a_reading_and_the_daily_limit(school, monkeypatch):
     pid = cp.save(school.tid, _png())["picture_id"]
     broken = SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: SimpleNamespace(content=[SimpleNamespace(type="text", text="Sorry.")])))
-    with pytest.raises(cp.PictureProblem, match="couldn't read that picture just now"):
+    with pytest.raises(cp.PictureProblem, match="couldn't read that just now"):
         cp.read(school.tid, [pid], client=broken)
     assert cp.together(cp.read(school.tid, [pid], client=Reader({"readable": False, "shows": "A blur"}))) is None
     fresh, read_before = cp.save(school.tid, _png())["picture_id"], pid

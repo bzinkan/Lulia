@@ -1,4 +1,4 @@
-"""Pictures pasted into a chat (Phase 144): keep one, show it again, take it away.
+"""Pictures and files added to a chat (Phases 144 and 185): keep one, show it again, take it away.
 
 The work is in tools/chat_pictures.py. A picture belongs to the teacher who pasted it: every route reads it
 under that teacher's own id, so another teacher's picture is simply not there. Nothing here reads a picture:
@@ -26,15 +26,16 @@ def _problem(exc: Exception, status: int = 400) -> JSONResponse:
 @router.post("")
 @limiter.limit("30/minute")
 def keep_picture(request: Request, file: UploadFile = File(...), teacher_id: str = Depends(require_teacher)):
-    """Keep one pasted picture. Returns its id. No model sees it until its message is sent."""
-    data = file.file.read(chat_pictures.MAX_BYTES + 1)
+    """Keep one picture, PDF or Word file. Returns its id, what it is and its pages. No model sees it until its
+    message is sent."""
+    data = file.file.read(max(chat_pictures.MAX_BYTES, chat_pictures.MAX_DOC_BYTES) + 1)
     try:
-        return chat_pictures.save(teacher_id, data)
+        return chat_pictures.save_file(teacher_id, data, file.filename or "")
     except chat_pictures.PictureProblem as exc:
         return _problem(exc)
     except Exception as exc:  # noqa: BLE001
         log.error(f"[ChatPictures] could not keep a picture: {exc}")
-        return _problem(ValueError("Lulia couldn't keep that picture. Try again."), 502)
+        return _problem(ValueError("Lulia couldn't keep that file. Try again."), 502)
 
 
 @router.get("/{picture_id}")

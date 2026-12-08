@@ -22,6 +22,17 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 185 — Make one like this, from a picture, a PDF or a Word file (2026-12-07)
+
+Brian: "Have teachers upload work via document, pic, or photo in "create" and "next week" and have Lulia create similar work based off what the teacher wants. need to train the agent to do this well." Pictures could already be pasted (Phase 144), but they were read into a few words, so a sheet made "like this" was often another kind of sheet, built another way.
+
+- **PDFs and Word files.** Create and both Next Week change boxes take a PDF or a Word file (.docx) beside pictures: Attach, paste or drop, up to 4 a message. Lulia reads a PDF's first 4 pages and a Word file's words and pictures. An old .doc file is turned away with what to do instead. A name from the teacher's class lists is taken out of a file's words before they are read and out of what Lulia writes down, the reader is told to write no names, and the file's name is never sent.
+- **Read question by question.** Lulia says what the sheet is and how it is built: its sections, what each question asks, how students answer it (circle, write, match, draw, label) and the drawing it uses.
+- **Made the same way.** A quiz shown makes a quiz, an exit ticket an exit ticket, unless the teacher's words say otherwise. The new sheet keeps the same kinds of question in the same order and at the same level. On a worksheet or a quiz its sections print as headings, once each, and its word bank prints once above the questions. A drawing several questions share (one food web, one timeline) is drawn once and the other questions point to it. It adds no help box the teacher's sheet does not have, and keeps a vocabulary box the teacher's sheet printed for students. It is never pulled toward another sheet's shape from Lulia's library.
+- **The teacher's topic is always made.** A grade 4 timeline on American independence came back as a note saying it was grade 5 work. A brief can no longer rule out the topic the teacher chose; it introduces it at the class's grade.
+- **Measured.** `scripts/similar_work/bench.py` makes 13 made-up teacher sheets (kindergarten to grade 10, every subject; clean pictures, phone photos, scans, PDFs, Word files), reads each, makes one like it and scores it, with a judge that compares the two pages side by side. Before: the right kind of sheet 8 of 13, judge 61 of 100, 1 a teacher would use as it is and 3 not at all. After, in two runs: 13 of 13, judge 81 and 88, 4 and 6 as they are, none not at all, with no extra drawings, the same number of pages, and $0.04 a sheet instead of $0.06.
+- Not done: a real teacher's file, Next Week's change boxes measured on their own, and the kindergarten beginning-sounds format (a picture with letters to circle), which is matched only some runs.
+
 ## Phase 184 — Key terms and what they mean, for a unit and its lessons (2026-12-07)
 
 Brian asked Create for "key terms and definitions of the force and motion unit" and got a worksheet of ten questions on "key terms and definitions". Lulia had no material that is a list of words, so the request fell to a worksheet.

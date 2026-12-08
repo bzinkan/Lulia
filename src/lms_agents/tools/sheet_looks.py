@@ -286,13 +286,17 @@ def body_class() -> str:
 def student_view(content: dict, organizer_asks: bool) -> dict:
     """The content as the student's copy shows it. Vocabulary lists, strategy
     steps and (for K-2) the worked example are for the teacher: they stay on
-    the answer key. An organizer that asks questions is a task and stays."""
+    the answer key. An organizer that asks questions is a task and stays. A box
+    in ``student_sees`` stays too: code sets it when the teacher's own sheet,
+    shown to Lulia, printed that box for the student (Phase 185)."""
     look = current()
     sc = content.get("scaffolds") if isinstance(content, dict) else None
     if not look or not isinstance(sc, dict):
         return content
     keep = dict(sc)
-    keep.pop("vocabulary_box", None)
+    sees = content.get("student_sees") if isinstance(content.get("student_sees"), list) else []
+    if "vocabulary_box" not in sees:
+        keep.pop("vocabulary_box", None)
     if not organizer_asks:
         keep.pop("graphic_organizer", None)
     if look == "cut_paper":
