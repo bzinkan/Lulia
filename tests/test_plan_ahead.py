@@ -324,6 +324,7 @@ class _Model:
 
 
 def test_lulia_suggests_lessons_and_their_days_and_they_become_the_plan(monkeypatch):
+    _today(monkeypatch, date(2026, 12, 7))      # the lessons are saved for this week; from its Tuesday on, Monday is past
     from tests.test_print_for_class import _sql
     from tests.test_scan_batches import _auth, _new_class, _register
     from src.lms_agents.tools import week_focus
