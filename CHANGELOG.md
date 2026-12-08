@@ -23,6 +23,17 @@
 - Assignment generation now returns the correct error for a class that is invalid or unavailable to the teacher. Accommodated generation can complete while keeping the original template and theme. CI checks for undefined Python names.
 - Printed accommodation versions can use larger text and more writing space while keeping the original template. Saved versions can be reopened and printed.
 
+## Phase 186 — Type straight onto the student slides (2026-12-07)
+
+Brian: "I was wanting to be able to click and edit directly in the slides in that Lulia preview." The slides could only open the Edit panel, and always at its top.
+
+- **Click and type.** On a sheet's Slides tab every word that is the teacher's is outlined when the pointer is over it: the title, the directions, the word bank, each question, the tutorial slides, the worked examples and Lulia's own reading. Click one and type over it. Enter or a click elsewhere keeps it, Escape puts it back, and a paste comes in as plain words. Typing is over the sheet's own stored words, even where the slide shows them typeset.
+- **Saved as a new version.** A bar says how many places changed, with Save as a new version and Undo, and leaving the page asks first. A save goes through the same edit route as the panel (decision 59): a new version, the one before kept, and no model call. The rest of the slides, the worked examples and the pictures stay word for word. Print, export and Send to Classroom use the saved version.
+- **What stays in Edit.** Answers, choices, drawings, and adding, removing or moving questions. A click on a slide's drawing or answer box now opens the panel at that question. A reading taken from the sheet's passage or sources is changed by message, and labels, captions, answer boxes and pictures are not words to type.
+- **Fixed: a changed answer no longer rewrites the slides.** Any change saved in Edit, even to one answer or choice, had the slides' tutorial, worked examples and reading written again by a model, with new pictures. They are written again only when the title, a reading or a question's wording changes.
+- The marks are on the screen only: the HTML download, the PowerPoint, the PDF and the Google copy carry none.
+- Checked in a browser on a throwaway stack with a made-up sheet. Not checked: one of Brian's own sheets. Teaching slides (`slide_deck`) still change only by message. Tests: `tests/test_slide_edits.py` (18), `dashboard/tests/slideEdit.test.mjs` (5).
+
 ## Phase 185 — Make one like this, from a picture, a PDF or a Word file (2026-12-07)
 
 Brian: "Have teachers upload work via document, pic, or photo in "create" and "next week" and have Lulia create similar work based off what the teacher wants. need to train the agent to do this well." Pictures could already be pasted (Phase 144), but they were read into a few words, so a sheet made "like this" was often another kind of sheet, built another way.

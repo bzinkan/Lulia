@@ -4,7 +4,7 @@ import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/component
 import { useAuth } from '@/components/AuthContext';
 import { studioMaterialLabel } from '@/lib/studio.mjs';
 import { kindOf } from '@/lib/materialKinds.mjs';
-import { useClassContext, useItemClass } from '@/components/ClassContext';
+import { useClassContext, useItemClass, useLeaveGuard } from '@/components/ClassContext';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -18,7 +18,9 @@ import UseInClass from '@/components/UseInClass';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import ClickableSheet from '@/components/sheets/ClickableSheet';
+import EditableSlides from '@/components/sheets/EditableSlides';
 import SheetEditor from '@/components/sheets/SheetEditor';
+import { changeCount, slidePayload, stripMarks } from '@/lib/slideEdit.mjs';
 import GuideView from '@/components/sheets/GuideView';
 import ExportMenu from '@/components/exports/ExportMenu';
 import VideoWorksheetSource, { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
@@ -75,14 +77,26 @@ export default function AssignmentDetail() {
   useEffect(() => {
     if (slidesMaterial && assignment?.status === 'complete') setTab('slides');
   }, [slidesMaterial, assignment?.status]);
+  // A sheet the teacher may edit opens its slides with every word that is theirs marked, to type over (Phase 186).
+  const slidesEditable = !!assignment?.editor?.can_edit;
+  const slidesQuery = slidesEditable ? '?editable=1' : '';
+  const asPreview = (r) => ({ html: r.html, count: r.slide_count, illustrated: r.illustrated, texts: r.texts || null });
   useEffect(() => {
-    if (tab !== 'slides' || slidesPreview) return undefined;
+    if (tab !== 'slides' || slidesPreview || !assignment) return undefined;
     let live = true;
-    apiFetch(`/api/v1/assignments/${params.id}/student-slides/preview`)
-      .then((r) => { if (live) setSlidesPreview({ html: r.html, count: r.slide_count, illustrated: r.illustrated }); })
+    apiFetch(`/api/v1/assignments/${params.id}/student-slides/preview${slidesQuery}`)
+      .then((r) => { if (live) setSlidesPreview(asPreview(r)); })
       .catch(() => { if (live) setSlidesPreview({ error: 'The slides could not be shown. Reload the page to try again.' }); });
     return () => { live = false; };
-  }, [tab, slidesPreview, params.id]);
+  }, [tab, slidesPreview, params.id, assignment, slidesQuery]);
+  // Words typed on the slides, by the preview's keys, until they are saved as a new version or undone.
+  const [slideEdits, setSlideEdits] = useState({});
+  const [slidesFrame, setSlidesFrame] = useState(0);       // a new number draws the slides again, as stored
+  const [savingSlides, setSavingSlides] = useState(false);
+  const [slideError, setSlideError] = useState(null);
+  const slideChanges = changeCount(slidesPreview?.texts, slideEdits);
+  const wordsPending = slideChanges > 0;
+  useLeaveGuard(wordsPending, () => window.confirm('Leave without saving the words you changed on the slides?'));
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -90,8 +104,8 @@ export default function AssignmentDetail() {
     setIllustrating(true);
     setNotice(null);
     try {
-      const r = await apiFetch(`/api/v1/assignments/${params.id}/student-slides/preview`, { method: 'POST' });
-      setSlidesPreview({ html: r.html, count: r.slide_count, illustrated: r.illustrated });
+      const r = await apiFetch(`/api/v1/assignments/${params.id}/student-slides/preview${slidesQuery}`, { method: 'POST' });
+      setSlidesPreview(asPreview(r));
     } catch {
       setNotice("Sunburst couldn't add artwork. Try again.");
     } finally {
@@ -172,6 +186,32 @@ export default function AssignmentDetail() {
     }
   }
 
+  // Words typed on the slides are saved like an edit in the panel: a new version, the one before kept (Phase 186).
+  async function saveSlideWords() {
+    if (savingSlides || !slideChanges || !assignment?.editor) return;
+    setSavingSlides(true); setSlideError(null);
+    try {
+      const r = await apiFetch(`/api/v1/assignments/${params.id}/edit`, {
+        method: 'POST', body: JSON.stringify(slidePayload(assignment.editor, slidesPreview?.texts, slideEdits)),
+      });
+      if (r?.applied && r.assignment_id) {
+        setSlideEdits({});
+        openVersion(r);
+        return;
+      }
+      setSlideError(r?.note || 'That could not be saved. Nothing has changed.');
+    } catch (e) {
+      setSlideError(plainError(e, "Lulia couldn't save that. Nothing has changed. Try again in a moment."));
+    }
+    setSavingSlides(false);
+  }
+
+  function undoSlideWords() {
+    setSlideEdits({});
+    setSlideError(null);
+    setSlidesFrame((n) => n + 1);
+  }
+
   // A new version of this sheet opens where the teacher was, with what changed at the top.
   function openVersion(r) {
     if (!onPage.current) return;
@@ -242,6 +282,7 @@ export default function AssignmentDetail() {
   const canEdit = !!assignment.editor?.can_edit;
   const showingSlides = tab === 'slides';
   const html = tab === 'teacher' ? keyHtml : showingSlides ? (slidesPreview?.html || '') : studentHtml;
+  const typingOnSlides = !!(showingSlides && canEdit && !editing && !refining && slidesPreview?.texts);
   const generating = assignment.status === 'generating';
   const failed = assignment.status === 'failed';
   const topic = shownTopic(assignment.work_order?.topic);
@@ -323,7 +364,8 @@ export default function AssignmentDetail() {
             </button>
           </div>}
           {canEdit && (
-            <button type="button" disabled={!!editing || refining} onClick={() => setEditing({ part: null })} className={btn}>
+            <button type="button" disabled={!!editing || refining || wordsPending} onClick={() => setEditing({ part: null })} className={btn}
+              title={wordsPending ? 'Save or undo the words you changed on the slides first.' : undefined}>
               <Pencil className="w-4 h-4" /> Edit
             </button>
           )}
@@ -363,7 +405,7 @@ export default function AssignmentDetail() {
           {!ownSheet && <button
             type="button"
             disabled={!html}
-            onClick={() => downloadHtml(html, `${safeTitle} - ${tab === 'teacher' ? 'Answer Key' : showingSlides ? 'Student slides' : 'Student'}.html`)}
+            onClick={() => downloadHtml(showingSlides ? stripMarks(html) : html, `${safeTitle} - ${tab === 'teacher' ? 'Answer Key' : showingSlides ? 'Student slides' : 'Student'}.html`)}
             className={btn}
           >
             <Download className="w-4 h-4" />
@@ -391,7 +433,7 @@ export default function AssignmentDetail() {
               <button
                 key={chip}
                 type="button"
-                disabled={refining}
+                disabled={refining || wordsPending}
                 onClick={() => refine(chip)}
                 className="text-xs px-2.5 py-1 rounded-full border border-gray-300 bg-gray-50 hover:bg-indigo-50 hover:border-indigo-300 text-gray-700 disabled:opacity-50"
               >
@@ -410,12 +452,12 @@ export default function AssignmentDetail() {
               placeholder={isDeck ? 'e.g. make slide 4 simpler · add a slide on the heart · shorten it to 8 slides'
                 : isKeyTerms ? 'e.g. say 3 more simply · add friction and gravity · take out 7'
                   : 'e.g. make 2 and 5 easier · add a word problem about pizza · make it 8 questions'}
-              disabled={refining}
+              disabled={refining || wordsPending}
               className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200"
             />
             <button
               type="submit"
-              disabled={refining || !refineText.trim()}
+              disabled={refining || wordsPending || !refineText.trim()}
               className="action-primary px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2"
             >
               {refining ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
@@ -429,16 +471,46 @@ export default function AssignmentDetail() {
                   : 'Editing the stored questions and checking the changed answers. Usually a few seconds.'}
             </p>
           )}
+          {wordsPending && (
+            <p className="mt-2 text-xs text-gray-500">Save or undo the words you changed on the slides first.</p>
+          )}
           {refineNote && (
             <p className="mt-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{refineNote}</p>
           )}
         </div>
       )}
 
-      {canEdit && !editing && html && (
+      {canEdit && !editing && html && !typingOnSlides && (
         <p className="mb-2 text-sm text-gray-600 flex items-center gap-1.5">
           <Pencil className="w-3.5 h-3.5" aria-hidden /> Click the sheet to edit it, or to add and remove questions.
         </p>
+      )}
+      {typingOnSlides && !wordsPending && (
+        <p className="mb-2 text-sm text-gray-600 flex items-center gap-1.5">
+          <Pencil className="w-3.5 h-3.5" aria-hidden /> Click any words on a slide and type to change them. Answers, choices,
+          drawings, and adding or removing questions are under Edit.
+        </p>
+      )}
+      {canEdit && (wordsPending || slideError) && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-sm bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          {wordsPending && (
+            <span className="text-amber-800 mr-auto">
+              You changed words in {slideChanges === 1 ? '1 place' : `${slideChanges} places`} on the slides.
+              Save them as a new version before you print, export or send to Classroom.
+            </span>
+          )}
+          {wordsPending && (
+            <button type="button" onClick={undoSlideWords} disabled={savingSlides} className={btn}>Undo</button>
+          )}
+          {wordsPending && (
+            <button type="button" onClick={saveSlideWords} disabled={savingSlides}
+              className="action-primary px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2">
+              {savingSlides && <Loader2 className="w-4 h-4 animate-spin" />}
+              {savingSlides ? 'Saving…' : 'Save as a new version'}
+            </button>
+          )}
+          {slideError && <p className="w-full text-amber-700">{slideError}</p>}
+        </div>
       )}
       {/* Preview of the stored copy. srcDoc keeps the API token out of the iframe. */}
       <div className={editing ? 'mb-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_420px] gap-4 items-start' : ''}>
@@ -475,7 +547,17 @@ export default function AssignmentDetail() {
               </div>
         )}
         {!ownSheet && !generating && !failed && !(showingSlides && !html) && <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
-        {html ? (
+        {html && typingOnSlides ? (
+          <EditableSlides
+            key={slidesFrame}
+            title={`${assignment.title} (student slides)`}
+            html={html}
+            texts={slidesPreview.texts}
+            edits={slideEdits}
+            onType={(key, words) => { setSlideError(null); setSlideEdits((now) => ({ ...now, [key]: words })); }}
+            onPick={(part) => setEditing({ part, at: Date.now() })}
+          />
+        ) : html ? (
           <ClickableSheet
             title={`${assignment.title} (${tab === 'teacher' ? 'answer key' : showingSlides ? 'student slides' : 'student'})`}
             html={html}

@@ -225,12 +225,14 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
 
 
 def refresh(original: dict, revised: dict, work_order: dict, *, client=None) -> None:
-    """Keep approved support for unchanged questions and refresh it after a substantive edit."""
+    """Keep approved support for unchanged questions and refresh it after a substantive edit. The lesson is written
+    from the title, the reading and the questions' words (``write``), so a changed answer, choice or drawing keeps it."""
     previous = original.get(FIELD)
     revised.pop(FIELD, None)
     if work_order.get("delivery") != "student_slides" or not previous:
         return
-    unchanged = all(original.get(key) == revised.get(key) for key in ("title", "passage", "sources", "questions"))
+    unchanged = (all(original.get(key) == revised.get(key) for key in ("title", "passage", "sources"))
+                 and _prompts(original) == _prompts(revised))
     lesson = previous if unchanged else write(work_order, revised, client=client)
     if lesson:
         revised[FIELD] = lesson
@@ -242,3 +244,77 @@ def refresh(original: dict, revised: dict, work_order: dict, *, client=None) -> 
         revised[TUTORIAL_FIELD] = art
     if lesson.get("slides") and (pictures := paint(work_order, lesson, before=original.get(TUTORIAL_PICTURES))):
         revised[TUTORIAL_PICTURES] = pictures
+
+
+# Words of the lesson a teacher types over on the slides preview (Phase 186), by key: "slide:<i>:title",
+# "slide:<i>:line:<j>", "tutorial:<j>" (a tutorial written before Phase 174), "example:<question>:<j>",
+# "reading:title" and "reading:<j>". The preview marks them (``student_slides``) and the sheet editor writes them
+# back; i, j and the question number are places in the stored lesson, never on the page.
+SLIDE_TEXT_LIMITS = {"title": 90, "line": 220, "example": 180, "paragraph": 400}
+_KEY = re.compile(r"(?:slide:(\d+):(title|line:(\d+))|tutorial:(\d+)|example:(\w+):(\d+)|reading:(title|\d+))\Z")
+
+
+def _slot(lesson: dict, key: str) -> tuple[list, int | str, str] | None:
+    """(the stored list or dict holding the words, the place in it, the kind of limit), or None for no such words."""
+    found = _KEY.match(str(key or ""))
+    if not found or not isinstance(lesson, dict):
+        return None
+    slide, part, line, tutorial, question, step, reading = found.groups()
+    try:
+        if slide is not None:
+            item = lesson["slides"][int(slide)]
+            return (item, "title", "title") if part == "title" else (item["lines"], int(line), "line")
+        if tutorial is not None:
+            return (lesson["tutorial"], int(tutorial), "line") if not lesson.get("slides") else None
+        if question is not None:
+            return lesson["examples"][question], int(step), "example"
+        return (lesson["reading"], "title", "title") if reading == "title" else \
+            (lesson["reading"]["paragraphs"], int(reading), "paragraph")
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def text_at(lesson: dict | None, key: str) -> str | None:
+    """The stored words at ``key``, or None when the lesson has none there."""
+    slot = _slot(lesson or {}, key)
+    if slot is None:
+        return None
+    holder, place, _ = slot
+    try:
+        value = holder[place]
+    except (KeyError, IndexError, TypeError):
+        return None
+    return value if isinstance(value, str) else None
+
+
+def with_texts(lesson: dict, changes: dict[str, str], clean) -> dict:
+    """A copy of ``lesson`` with the teacher's words at each key. ``clean`` makes typed words plain text. An emptied
+    line or paragraph is taken out; a title cannot be emptied, and every slide and example keeps a line. Raises
+    ValueError with a sentence for the teacher."""
+    from copy import deepcopy
+
+    new = deepcopy(lesson)
+    emptied: dict[int, tuple[list, set[int]]] = {}
+    for key, typed in changes.items():
+        slot = _slot(new, key)
+        if slot is None or text_at(new, key) is None:
+            raise ValueError("These slides changed since you opened them. Reload the page and try again.")
+        holder, place, kind = slot
+        limit = SLIDE_TEXT_LIMITS[kind]
+        value = clean(typed)
+        if len(value) > limit:
+            raise ValueError(f"“{value[:40]}…” is too long for its slide. Keep it under {limit} characters.")
+        if value:
+            holder[place] = value
+        elif kind == "title":
+            raise ValueError("Give every slide and reading a title.")
+        else:
+            emptied.setdefault(id(holder), (holder, set()))[1].add(place)
+    for holder, places in emptied.values():
+        kept = [line for n, line in enumerate(holder) if n not in places]
+        if not kept:
+            raise ValueError("Keep at least one line on each slide. Change the words instead of taking them all out.")
+        holder[:] = kept
+    if new.get("slides"):          # the tutorial's words in one list, as ``_lesson`` keeps them
+        new["tutorial"] = [line for item in new["slides"] for line in (item["title"], *item["lines"])]
+    return new
