@@ -36,6 +36,12 @@ MAX_COPY_BYTES = 12_000_000            # Google exports 10 MB at most
 MAX_LISTED = 40                        # assignments shown for a class, newest first
 LEASE_SECONDS = 180
 TURNED_IN = ("TURNED_IN", "RETURNED")
+# Not turned in, but the student has a copy: opened and never turned in, or taken back. Students forget to press
+# Turn in, so these copies are graded too (Brian, 2026-12-08). A student who never opened it (NEW) has no copy.
+STARTED = ("CREATED", "RECLAIMED_BY_STUDENT")
+# What classroom_papers keeps for a copy not turned in that had nothing typed in it: no paper, so the student stays
+# not turned in (missing in the gradebook, Phase 159) rather than getting a 0, until the copy changes.
+BLANK = "blank"
 
 WORK_FIELDS = ("id,title,alternateLink,state,creationTime,scheduledTime,dueDate,maxPoints,associatedWithDeveloper,"
                "materials(driveFile(driveFile(id,title,alternateLink),shareMode))")
@@ -249,6 +255,7 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
             # The file a setup opens first, so one chooser can hold the slides of several (Phase 146).
             "file_id": (_theirs(row) or {}).get("id") if sheet is None else None,
             "turned_in": sum(s.get("state") in TURNED_IN for s in submissions) if submissions is not None else None,
+            "started": sum(s.get("state") in STARTED for s in submissions) if submissions is not None else None,
             "graded": int(done.get("graded") or 0), "approved": int(done.get("approved") or 0),
         })
     return out
@@ -393,6 +400,18 @@ def _stored(teacher_id: str, class_id: str, course_id: str, coursework_id: str) 
         return {row["google_submission_id"]: dict(row) for row in cur.fetchall()}
 
 
+def _blank_reads(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict[str, str]:
+    """Copies not turned in that Lulia read with nothing typed: {Classroom's submission id: the file's time then}."""
+    with transaction() as cur:
+        cur.execute(
+            """SELECT google_submission_id, file_modified FROM classroom_papers
+                WHERE teacher_id=%s AND class_id=%s AND course_id=%s AND coursework_id=%s
+                  AND submission_id IS NULL AND content_hash=%s""",
+            (teacher_id, class_id, course_id, coursework_id, BLANK),
+        )
+        return {row["google_submission_id"]: row["file_modified"] for row in cur.fetchall()}
+
+
 def _paper_view(row: dict) -> dict:
     from src.lms_agents.tools.grade_review import review_state
 
@@ -423,14 +442,16 @@ def _record_turn_ins(class_id: str, assignment_id: str, seen: dict[str, bool], *
 
 
 async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict:
-    """Who turned the assignment in, whose copy Lulia may open, and what is graded."""
+    """Who turned the assignment in, whose copy Lulia may open, and what is graded. A copy that was not turned in
+    is graded like one that was (``turned_in`` says which), unless it had nothing typed in it (``blank``)."""
     ctx, api, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
     people = await _people(api, course_id)
     submissions = await api.pages(_submissions_url(course_id, coursework_id), "studentSubmissions", {
         "pageSize": 100, "fields": f"nextPageToken,studentSubmissions({SUBMISSION_FIELDS})"})
-    matched, stored = await asyncio.gather(
+    matched, stored, blank = await asyncio.gather(
         asyncio.to_thread(_match, teacher_id, class_id, people),
         asyncio.to_thread(_stored, teacher_id, class_id, course_id, coursework_id),
+        asyncio.to_thread(_blank_reads, teacher_id, class_id, course_id, coursework_id),
     )
     drive = await _drive(teacher_id)
     key_saved = ""
@@ -449,7 +470,7 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
                "returned": submission.get("state") == "RETURNED", "file_ids": [],
                "url": copies[0]["url"] if copies else None, "paper": _paper_view(paper) if paper else None,
                "turned_in": submission.get("state") in TURNED_IN}
-        if submission.get("state") not in TURNED_IN:
+        if submission.get("state") not in TURNED_IN + STARTED or (not copies and not out["turned_in"]):
             return {**out, "status": "graded" if paper else "not_turned_in"}
         if not copies:
             return {**out, "status": "graded" if paper else "no_slides"}
@@ -461,6 +482,8 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
             return {**out, "status": "key_changed"}
         if paper:
             return {**out, "status": "graded" if paper["file_modified"] == newest else "changed"}
+        if not out["turned_in"] and blank.get(out["id"]) == newest:
+            return {**out, "status": "blank"}
         return {**out, "status": "ready"}
 
     if _shared_roster(ctx, sheet, course_id):
@@ -737,14 +760,29 @@ def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, r
     return {"status": "graded", "submission_id": result["submission_id"], "flagged": len(result["flagged_questions"])}
 
 
+def _is_blank(read: slide_answers.Answers) -> bool:
+    """Nothing typed anywhere Lulia reads: no answer and no working."""
+    return not any(str(text or "").strip() for text in read.answers.values()) and \
+        not any(str(line or "").strip() for lines in read.work.values() for line in lines)
+
+
+def _record_blank(paper_id: str, modified: str, url: Optional[str]) -> None:
+    with transaction() as cur:
+        cur.execute("UPDATE classroom_papers SET content_hash=%s, file_modified=%s, file_url=%s, grading_until=NULL "
+                    "WHERE paper_id=%s::uuid AND submission_id IS NULL", (BLANK, modified, url, paper_id))
+
+
 async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework_id: str, google_submission_id: str) -> dict:
-    """Read and grade one turned-in copy. Nothing counts until the teacher approves it."""
+    """Read and grade one student's copy, turned in or not. Nothing counts until the teacher approves it. A copy
+    that was not turned in and has nothing typed in it is not graded (``status`` "blank"): the student stays
+    not turned in."""
     ctx, api, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
     submission = await api.json("GET", f"{_submissions_url(course_id, coursework_id)}/{_q(google_submission_id)}",
                                 params={"fields": SUBMISSION_FIELDS})
-    if submission.get("state") not in TURNED_IN:
-        raise SyncError("not_turned_in", "This student has not turned it in, or took it back.", 409)
+    turned_in = submission.get("state") in TURNED_IN
     copies = _copies(submission)
+    if not turned_in and (submission.get("state") not in STARTED or not copies):
+        raise SyncError("not_turned_in", "This student has not opened their copy yet.", 409)
     if not copies:
         raise SyncError("no_slides", "This student turned in nothing Lulia can read.", 409)
     people = await _people(api, course_id)
@@ -783,7 +821,10 @@ async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework
             if read is None or got.found > read.found:
                 read, file = got, copy
         if read is None:
-            raise SyncError("not_the_slides", "What this student turned in does not have these question slides.", 422)
+            raise SyncError("not_the_slides", "This student's copy does not have these question slides.", 422)
+        if not turned_in and not claim["submission_id"] and _is_blank(read):
+            await asyncio.to_thread(_record_blank, claim["paper_id"], modified, file["url"])
+            return {"status": "blank", "id": google_submission_id, "paper": None, "student_id": None}
         done = await asyncio.to_thread(
             _grade_and_store, teacher_id, class_id, sheet, claim, read, match=match, name=people.get(user_id, ""),
             file=file, modified=modified, key=key,

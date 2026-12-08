@@ -620,7 +620,7 @@ def test_drive_must_be_the_same_google_account(room):
 
 
 def test_the_page_says_what_each_student_needs(room):
-    _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", open=False), _kid(3, "Cy Reed", state="CREATED"),
+    _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", open=False), _kid(3, "Cy Reed", state="NEW", file=None),
                         _kid(4, "Dee Fox", file=None)])
     papers = _papers(room)
     assert [papers[k]["status"] for k in ("sub1", "sub2", "sub3", "sub4")] == ["ready", "needs_file", "not_turned_in", "no_slides"]
@@ -629,6 +629,54 @@ def test_the_page_says_what_each_student_needs(room):
     assert _grade(room, "sub2").json()["detail"]["code"] == "needs_file"
     assert _grade(room, "sub3").json()["detail"]["code"] == "not_turned_in"
     assert _grade(room, "sub4").json()["detail"]["code"] == "no_slides"
+
+
+def test_a_copy_not_turned_in_is_graded_too(room):
+    """Brian, 2026-12-08: "sometimes students forget to turn in". A student's copy is graded whether or not they
+    pressed Turn in; one with nothing typed in it is left alone, so that student stays not turned in."""
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full(), state="CREATED"),
+                                 _kid(2, "Ben Cole", _copy(_row(), {}), state="CREATED"),
+                                 _kid(3, "Cy Reed", state="NEW", file=None),
+                                 _kid(4, "Dee Fox", _full(), state="RECLAIMED_BY_STUDENT", open=False)])
+    [item] = room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]
+    assert (item["turned_in"], item["started"]) == (0, 3)
+    papers = _papers(room)
+    assert [(papers[k]["status"], papers[k]["turned_in"]) for k in ("sub1", "sub2", "sub3", "sub4")] == [
+        ("ready", False), ("ready", False), ("not_turned_in", False), ("needs_file", False)]
+    assert papers["sub4"]["file_ids"] == ["copy4xx"]
+
+    r = _grade(room, "sub1")
+    assert r.status_code == 200, r.text
+    paper = r.json()["paper"]
+    assert (paper["review_state"], paper["earned"], paper["possible"]) == ("ready", 4, 4)
+    assert _review(room, paper["submission_id"])["student_id"] == room["kids"][1]
+
+    # Ben opened his copy and typed nothing: no paper, and nothing read again until his copy changes.
+    r = _grade(room, "sub2")
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["paper"]) == ("blank", None)
+    assert _papers(room)["sub2"]["status"] == "blank"
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE assignment_id=%s::uuid", google.assignment_id)[0][0] == 1
+    _, _, cells = _book_cells(room, google)
+    assert cells[1]["state"] == "ready" and cells[2] == {"state": "missing", "auto": True}
+
+    assert _grade(room, "sub3").json()["detail"]["code"] == "not_turned_in"
+
+    google.students[1].update(data=_full(), modified="t2")
+    assert _papers(room)["sub2"]["status"] == "ready"
+    assert _grade(room, "sub2").json()["paper"]["earned"] == 4
+    _, _, cells = _book_cells(room, google)
+    assert cells[2]["state"] == "ready"
+
+    # Ava turns it in as it was: nothing to grade again.
+    google.students[0]["state"] = "TURNED_IN"
+    assert (_papers(room)["sub1"]["status"], _papers(room)["sub1"]["turned_in"]) == ("graded", True)
+
+
+def test_a_blank_copy_that_was_turned_in_is_still_graded(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _copy(_row(), {}))])
+    paper = _grade(room, "sub1").json()["paper"]
+    assert paper["review_state"] == "needs_you" and paper["earned"] == 0
 
 
 # ---------------------------------------------------------------------------
