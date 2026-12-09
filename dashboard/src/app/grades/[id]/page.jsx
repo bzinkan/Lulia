@@ -367,7 +367,7 @@ export default function ReviewPaper() {
 
   return (
     <div className="max-w-[1200px] mx-auto">
-      <Link href="/grades" className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
+      <Link href="/grades?view=review" className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
         <ArrowLeft className="w-4 h-4" /> Grades
       </Link>
 

@@ -8,9 +8,11 @@ import { plainError } from '@/lib/plainError.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import Gradebook from '@/components/gradebook/Gradebook';
+import { gradesView } from '@/lib/gradebook.mjs';
 
 // A grade is a draft until the teacher approves it. Review is where drafts are checked
-// and approved; the Gradebook (Phase 89) shows every student against every sheet.
+// and approved; the Gradebook (Phase 89) shows every student against every sheet. Grades
+// opens on the Gradebook; a link that means "approve these" asks for ?view=review.
 const METHODS = { scan_batch: 'Scan', classroom_slides: 'Classroom', digital: 'Online', manual: 'Typed in' };
 const TABS = [
   { id: 'review', label: 'Needs you', status: 'needs_you' },
@@ -26,7 +28,7 @@ function GradesInner() {
   const activeClass = (classes || []).find(c => c.class_id === activeClassId);
   const initialTab = TABS.some(t => t.id === params.get('filter')) ? params.get('filter') : 'review';
   const [tab, setTab] = useState(initialTab);
-  const [view, setViewState] = useState(params.get('view') === 'gradebook' ? 'gradebook' : 'review');
+  const [view, setViewState] = useState(() => gradesView(params));
   const [submissions, setSubmissions] = useState([]);
   const [counts, setCounts] = useState({ review: 0, ready: 0, approved: 0 });
   const [loading, setLoading] = useState(true);
@@ -65,12 +67,18 @@ function GradesInner() {
     finally { setLoading(false); }
   }
 
-  function setView(next) {
-    setViewState(next);
+  function writeView(next) {
     const url = new URL(window.location.href);
-    if (next === 'gradebook') url.searchParams.set('view', 'gradebook'); else url.searchParams.delete('view');
+    url.searchParams.delete('filter');
+    if (next === 'review') url.searchParams.set('view', 'review'); else url.searchParams.delete('view');
     window.history.replaceState(null, '', url);      // null so the router knows this address too
   }
+  function setView(next) {
+    setViewState(next);
+    writeView(next);
+  }
+  // Opened on Review by one of its lists (?filter=review): say so in the address, so a class tab keeps Review.
+  useEffect(() => { if (view === 'review' && params.get('view') !== 'review') writeView('review'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function approveReady() {
     const ids = submissions.filter(s => s.review_state === 'ready').map(s => s.submission_id).slice(0, 200);
@@ -111,9 +119,9 @@ function GradesInner() {
         </div>
       </div>
 
-      {/* Review | Gradebook */}
+      {/* Gradebook | Review */}
       <div className="flex gap-1.5 mb-4" role="tablist" style={{ borderBottom: '1px solid var(--border)' }}>
-        {[['review', 'Review'], ['gradebook', 'Gradebook']].map(([id, label]) => (
+        {[['gradebook', 'Gradebook'], ['review', 'Review']].map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
             className="px-3.5 pt-2 pb-2.5 text-[14px] font-extrabold flex items-center gap-2"
             style={{ color: view === id ? 'var(--text-dark)' : 'var(--text-mid)', borderBottom: view === id ? '3px solid var(--coral)' : '3px solid transparent', marginBottom: -1 }}>

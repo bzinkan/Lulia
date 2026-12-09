@@ -163,7 +163,7 @@ export default function WeekRecap({ classId, weekDate, disabled = false, onSaved
                     </span>
                   ))}
                   {lesson.results.some(row => row.waiting > 0) && (
-                    <Link href="/grades" className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>Approve them</Link>
+                    <Link href="/grades?view=review" className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>Approve them</Link>
                   )}
                 </p>
               )}
