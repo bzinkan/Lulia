@@ -74,6 +74,24 @@ export function hmhChoices(shelf) {
     }));
 }
 
+/**
+ * The places a unit can go, as Where in the year? lists them (Phase 194). Now comes from the server, greyed out with its
+ * reason when a built week holds the unit it would go before; for a unit of the teacher's own it also waits for the
+ * lessons, because Now puts the unit in the plan with them.
+ */
+export function placeChoices(places, hasLessons) {
+  return (places || []).map((place) => (place.id !== 'now' || place.disabled || hasLessons ? place
+    : { ...place, disabled: true, why: 'Type its lessons to teach it now.' }));
+}
+
+/** The place to keep: the one chosen while it can still be chosen, else the server's default, else the first open one. */
+export function keptPlace(choices, chosen, fallback) {
+  const open = (choices || []).filter((place) => !place.disabled).map((place) => place.id);
+  if (open.includes(chosen)) return chosen;
+  if (open.includes(fallback)) return fallback;
+  return open[0] || '';
+}
+
 /** What the plan says under a unit still to come. */
 export function comingNote(unit) {
   const count = (unit.lessons || []).length;
