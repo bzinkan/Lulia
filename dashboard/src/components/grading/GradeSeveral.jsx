@@ -1,7 +1,7 @@
 'use client';
 // Grade several (Phase 146): many Classroom assignments in one pass. The steps are the ones a single assignment has, in
 // order: the teacher's own slides are set up (one chooser holds every slides file, and Lulia finds the boxes in each), the
-// teacher checks each key in turn, one chooser holds every turned-in copy, and one button grades them all. Nothing is
+// teacher checks each key in turn, one chooser holds every student's copy (turned in or not), and one button grades them all. Nothing is
 // graded before its key is saved, and every grade is a draft until the teacher approves it (decision 40).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle, FolderOpen, Loader2, Sparkles, X } from 'lucide-react';
@@ -12,7 +12,7 @@ import { googleJson, googleRequest, pickGoogleFiles } from '@/lib/googleIntegrat
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 import {
   chooserTip, gradeEach, gradedSummary, inParts, setupFiles, setupOutcome, setupRuns, severalApprovable, severalFiles,
-  severalLine, severalRows, severalStages, splitKey, workKey,
+  severalLine, severalNotTurnedInLine, severalRows, severalStages, splitKey, workKey,
 } from '@/lib/classroomGrading.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 14 };
@@ -128,7 +128,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
     }
   }, [classId]);
 
-  /** Who turned each one in, read again. */
+  /** Each one's copies, read again. */
   const loadDetails = useCallback((list) => eachFew(list.filter((item) => !item.setup), 3, loadDetail), [loadDetail]);
   /** Only the ones never read: an assignment that has just become ready. */
   const loadNew = useCallback((list) => loadDetails(list.filter((item) => !read.current.has(workKey(item)))), [loadDetails]);
@@ -236,7 +236,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
     loadDetails(now);
   };
 
-  // 3. Every turned-in copy Google has not let Lulia open, in as few choosers as Google allows.
+  // 3. Every student's copy Google has not let Lulia open, in as few choosers as Google allows.
   const chooseCopies = () => run('copies', async () => {
     const parts = inParts(severalFiles(readyDetails), PART);
     for (let i = 0; i < parts.length; i += 1) {
@@ -326,6 +326,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
   const files = severalFiles(readyDetails);
   const rows = severalRows(readyDetails, readyKeys);
   const toApprove = severalApprovable(readyDetails);
+  const lateLine = severalNotTurnedInLine(readyDetails);
   const readingDetails = stages.ready.some((item) => !details[workKey(item)] && !failed[workKey(item)]);
   const keyItem = stages.keys[0];
 
@@ -414,10 +415,11 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
           )}
           {readingDetails && (
             <span className="inline-flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> Reading who turned each one in…
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> Reading each assignment&apos;s copies…
             </span>
           )}
         </div>
+        {lateLine && <p className="text-[12.5px] mt-2" style={{ color: 'var(--text-mid)' }}>{lateLine}</p>}
         <Progress progress={busy === 'grade' ? progress : null} onStop={() => { stop.current = true; }} />
       </div>
     );
@@ -429,8 +431,8 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
       <div className="p-5 mb-4" style={card}>
         <h2 className="font-serif text-[20px] leading-tight" style={heading}>Grading {plural(items.length, 'assignment', 'assignments')}</h2>
         <p className="text-[13px] mt-1 mb-3" style={{ color: 'var(--text-mid)' }}>
-          Lulia takes them in order: your own slides are set up first, you check each key, then every turned-in copy is
-          graded. Each grade is a draft until you approve it.
+          Lulia takes them in order: your own slides are set up first, you check each key, then every student&apos;s copy is
+          graded, turned in or not. Each grade is a draft until you approve it.
         </p>
         <ul>
           {items.map((item) => {
