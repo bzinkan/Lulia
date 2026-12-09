@@ -37,6 +37,9 @@ export function googleResult(kind, r = {}) {
       const graded = Number(r.graded || 0);
       const manual = Number(r.manual || 0);
       parts.push(`${graded === 1 ? '1 question marks itself' : `${graded} questions mark themselves`}${manual ? `, ${manual} for you to mark in Forms` : ''}.`);
+      // Google refused these as written, so they went in as plain text with a box to write in.
+      const plain = Number(r.plain || 0);
+      if (plain) parts.push(`Google would not take ${plain === 1 ? '1 item' : `${plain} items`} as written, so ${plain === 1 ? 'it is' : 'they are'} in the Form as plain text. Check ${plain === 1 ? 'it' : 'them'} there.`);
       const missing = Number(r.pictures_missing || 0);
       if (r.drawings_pending) parts.push('The Form is unpublished. Add the missing question visuals before sharing.');
       else if (missing) parts.push(`${missing} image${missing === 1 ? '' : 's'} could not go in. Check the Form.`);
