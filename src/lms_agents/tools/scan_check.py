@@ -216,8 +216,12 @@ def check_batch(batch_id: str) -> dict:
             conn.commit()
             cur.execute("SELECT file_id::text, storage_key FROM scan_files WHERE batch_id = %s::uuid AND reading IS NULL", (batch_id,))
             more = [r for r in cur.fetchall() if r[0] not in looked and storage.size(si.scans_bucket(), r[1])]
+            # A file given only the quick look (the teacher said the stack is not Lulia sheets) is read again in
+            # full when they took that back while this was running.
+            cur.execute("SELECT 1 FROM scan_files WHERE batch_id = %s::uuid AND reading->>'quick' = 'true' LIMIT 1", (batch_id,))
+            stale = cur.fetchone() is not None and not si.said_no_codes(conn, batch_id)
             cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (batch_id,))
-            same = cur.fetchone()[0] >= len(looked) and not more
+            same = cur.fetchone()[0] >= len(looked) and not more and not stale
             if same:
                 cur.execute("UPDATE scan_batches SET status = 'open' WHERE batch_id = %s::uuid AND status = 'checking'", (batch_id,))
                 conn.commit()

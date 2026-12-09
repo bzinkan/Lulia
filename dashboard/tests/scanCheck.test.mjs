@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  PAGE_KINDS, canGrade, fileLine, gradeBlock, headline, kindSheets, pagesWords, papersToGrade, scanTip, sheetGroups, startingClass,
-  startingKind, uncodedLine, whyNotYet,
+  NOT_LULIA, PAGE_KINDS, canGrade, fileLine, gradeBlock, headline, kindSheets, pagesWords, papersToGrade, readingLine, scanTip,
+  sheetGroups, showNotLulia, startingClass, startingKind, uncodedLine, whyNotYet,
 } from '../src/lib/scanCheck.mjs';
 
 const sheet = (more) => ({ assignment_id: 'a', title: 'Fractions', pages: 4, papers: 20, complete: 20, missing_from_all: [], classes: ['5 Math'], ...more });
@@ -170,6 +170,33 @@ test('the question has two answers, and opens on one only when it must', () => {
   assert.deepEqual(kindSheets([lulia, own], 'lulia'), [lulia]);
   assert.deepEqual(kindSheets([lulia, own], 'other'), [own]);
   assert.deepEqual(kindSheets(null, 'other'), []);
+});
+
+// A teacher who already knows the stack is not Lulia sheets says so, and Lulia does not hunt for its codes
+// (2026-12-08; Brian, watching "Reading the codes" on a publisher's quiz).
+test('saying the stack is not Lulia sheets answers the card, and the tick shows where it can matter', () => {
+  const lulia = { assignment_id: 'w', title: 'Warm-up', ready: true };
+  // The card opens on Not a Lulia sheet, even for a teacher with Lulia sheets and before the list has loaded.
+  assert.equal(startingKind({ sheets: [lulia], said: true }), 'other');
+  assert.equal(startingKind({ sheets: null, said: true }), 'other');
+  assert.equal(startingKind({ sheets: [lulia], said: false }), '');
+  assert.equal(startingKind({ chosen, sheets: [lulia], said: true }), 'lulia');     // a sheet chosen since wins
+  // The tick: before any file, while a file is sent or the codes are read, and whenever it is on.
+  assert.equal(showNotLulia({ said: false, files: 0, sending: '', codeReading: false }), true);
+  assert.equal(showNotLulia({ said: false, files: 1, sending: 'Sending quiz.pdf', codeReading: false }), true);
+  assert.equal(showNotLulia({ said: false, files: 1, sending: '', codeReading: true }), true);
+  assert.equal(showNotLulia({ said: true, files: 1, sending: '', codeReading: false }), true);
+  // Once a stack has been read in full with nothing said, the card's own question asks it.
+  assert.equal(showNotLulia({ said: false, files: 1, sending: '', codeReading: false }), false);
+  assert.equal(NOT_LULIA.label, 'These are not Lulia sheets');
+  assert.match(NOT_LULIA.about, /skips the search for its codes/);
+});
+
+test('the line beside the spinner says what Lulia is doing', () => {
+  assert.equal(readingLine({ lining: false, said: false }), 'Reading the codes.');
+  assert.match(readingLine({ lining: false, said: true }), /^Counting the pages. Lulia is not searching them for its codes/);
+  // Lining pages up with a chosen sheet is said whatever the teacher said about codes.
+  assert.equal(readingLine({ lining: true, said: true }), 'Reading the codes, and lining up the pages with no code.');
 });
 
 test('the main button says why it cannot be pressed yet', () => {

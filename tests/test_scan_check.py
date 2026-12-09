@@ -416,7 +416,7 @@ def test_grading_reads_no_page_a_second_time(room, reader, monkeypatch):
     batch = _open(room)
     _add(room, batch, "all.pdf", [_scan(doc[0]), _scan(doc[1])])
     _check(room, batch)
-    monkeypatch.setattr(si, "locate_page", lambda img: pytest.fail("this page was read already"))
+    monkeypatch.setattr(si, "locate_page", lambda img, **how: pytest.fail("this page was read already"))
     assert si.process_batch(batch)["submissions"] == 1
 
 
@@ -589,3 +589,113 @@ def test_a_page_list_reads_plainly():
     ])
     assert [(g["count"], g["where"]) for g in groups] == [(2, "a.pdf, page 1; b.pdf, page 4"), (1, "page 3 of the stack")]
     assert uuid and get_connection
+
+
+# ---------------------------------------------------------------------------
+# 7. A stack the teacher says is not Lulia sheets (2026-12-08)
+#
+# Brian watched "Reading the codes" for most of a minute on a publisher's quiz and asked whether a teacher can
+# "tell lulia that it is not Lulia material being scanned so it skips trying to read code that isnt there". A
+# page with no code is the slowest page there is: the three searches for a damaged code are nearly all of it.
+# ---------------------------------------------------------------------------
+def _somebody_elses(n: int = 0):
+    page = Image.new("L", (1275, 1650), 255)
+    draw = ImageDraw.Draw(page)
+    for y in range(120, 1500, 40):
+        draw.text((120, y), f"Somebody else's worksheet {n}, question and answer", fill=0)
+        draw.line([(120, y + 24), (1100, y + 24)], fill=0, width=2)
+    return page
+
+
+class _Kept:
+    def __init__(self, files):
+        self.files = files
+
+    def get_to_fileobj(self, bucket, key, buf):
+        buf.write(self.files[key])
+
+
+def test_the_quick_look_reads_a_whole_code_and_hunts_for_nothing_else(monkeypatch):
+    clean = _scan(_page()[0])
+    full, quick = si.locate_page(clean), si.locate_page(clean, quick=True)
+    assert quick["status"] == "matched" and quick == full            # a whole code costs nothing to read: it is read
+    # A Lulia page whose code is gone is "damaged" when it is searched. The quick look does not search, so it is
+    # a page with no code like any other (this one has next to nothing printed on it, so it is a blank back).
+    gone = _scan(_page(monkeypatch)[0])
+    ImageDraw.Draw(gone).rectangle([540 * si.K, 0, sc.PAGE_W * si.K, 62 * si.K], fill=255)
+    assert si.locate_page(gone) == {"status": "unreadable", "why": "damaged"}
+    assert si.locate_page(gone, quick=True) == {"status": "blank"}
+    # None of the slow searches runs: the barcode reader sees the whole page once and no enlarged corner.
+    looks: list = []
+    real = si._barcodes
+    monkeypatch.setattr(si, "_barcodes", lambda img: looks.append(img.size) or real(img))
+    for name in ("rebuild_code", "looks_like_lulia"):
+        monkeypatch.setattr(si, name, lambda img, name=name: pytest.fail(f"the quick look ran {name}"))
+    assert si.locate_page(_somebody_elses(), quick=True) == {"status": "unreadable", "why": "no_code"}
+    assert looks == [(1275, 1650)]
+    assert si.locate_page(Image.new("L", (1275, 1650), 250), quick=True) == {"status": "blank"}
+
+
+def test_saying_so_while_a_file_is_read_quickens_the_pages_still_to_come(monkeypatch):
+    stack = si.Stack([{"storage_key": "k", "reading": None}], _Kept({"k": _pdf_of([_somebody_elses(n) for n in range(4)])}))
+    how: list = []
+    real = si.locate_page
+    monkeypatch.setattr(si, "locate_page", lambda img, quick=False: how.append(quick) or real(img, quick))
+    said = iter([False, False, True])                      # the teacher presses Skip as the third page comes up
+    try:
+        out = si._read_file(stack, 0, lambda: None, lambda: next(said))
+    finally:
+        stack.close()
+    assert how == [False, False, True, True]               # and is not asked again once it is said
+    assert out["quick"] is True and [p["status"] for p in out["pages"]] == ["unreadable"] * 4
+    # A file whose every page has a whole code loses nothing to the quick look, so it is never read again for it.
+    coded = si.Stack([{"storage_key": "k", "reading": None}], _Kept({"k": _pdf_of([_scan(_page()[0])])}))
+    try:
+        out = si._read_file(coded, 0, lambda: None, lambda: True)
+    finally:
+        coded.close()
+    assert "quick" not in out and out["pages"][0]["status"] == "matched"
+
+
+def _quick_files(batch) -> list:
+    return [r[0] for r in _sql("SELECT reading->>'quick' FROM scan_files WHERE batch_id = %s::uuid ORDER BY seq", batch)]
+
+
+def _until_open(room, batch):
+    import time
+    for _ in range(60):
+        view = _view(room, batch)
+        if view["status"] == "open":
+            return view
+        time.sleep(0.5)
+    raise AssertionError("the check never ended")
+
+
+def test_a_teacher_says_a_stack_is_not_lulia_sheets_and_can_take_it_back(room):
+    put = lambda who, value, batch: httpx.put(f"{API}/api/v1/scan-batches/{batch}/no-codes", headers=_auth(room[who]),  # noqa: E731
+                                              json={"no_codes": value}, timeout=15)
+    assert _view(room, _open(room))["no_codes"] is False             # nobody said so: every stack before this
+    made = httpx.post(f"{API}/api/v1/scan-batches", headers=_auth(room["a"]), json={"no_codes": True}, timeout=15).json()
+    batch = made["batch_id"]
+    assert made["no_codes"] is True and _view(room, batch)["no_codes"] is True
+    _add(room, batch, "quiz.pdf", [_somebody_elses(n) for n in range(3)])
+    view = _check(room, batch)
+    assert view["checked"]["uncoded"]["pages"] == 3 and view["no_codes"] is True
+    assert _quick_files(batch) == ["true"]                           # given the quick look only, and kept as that
+
+    # Taken back: a damaged Lulia code was never looked for on that file, so it is read again in full.
+    r = put("a", False, batch)
+    assert r.status_code == 200 and r.json() == {"batch_id": batch, "no_codes": False, "status": "checking"}
+    view = _until_open(room, batch)
+    assert view["no_codes"] is False and view["checked"]["uncoded"]["pages"] == 3
+    assert _quick_files(batch) == [None]
+
+    # Said once everything is read in full: nothing is read again, and it is kept for the next file and the card.
+    r = put("a", True, batch)
+    assert r.status_code == 200 and r.json()["status"] == "open"
+    assert _view(room, batch)["no_codes"] is True and _quick_files(batch) == [None]
+
+    # It is the stack's own teacher's to say, and only while files can still be added.
+    assert put("b", True, batch).status_code == 403
+    _sql("UPDATE scan_batches SET status = 'processing', heartbeat_at = NOW() WHERE batch_id = %s::uuid RETURNING 1", batch)
+    assert put("a", False, batch).status_code == 409

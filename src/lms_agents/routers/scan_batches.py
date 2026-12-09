@@ -111,8 +111,8 @@ def _batch_for(conn, batch_id: str, actor: dict) -> dict:
     conn.commit()
     cur.execute(
         "SELECT batch_id::text, teacher_id::text, class_id::text, assignment_id::text, device_id::text, "
-        "source, status, summary, checked, sides, plain, created_at, completed_at FROM scan_batches "
-        "WHERE batch_id = %s::uuid",
+        "source, status, summary, checked, sides, plain, COALESCE(no_codes, false) AS no_codes, created_at, "
+        "completed_at FROM scan_batches WHERE batch_id = %s::uuid",
         (str(batch_id),),
     )
     row = cur.fetchone()
@@ -371,6 +371,7 @@ async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = 
 class BatchIn(BaseModel):
     class_id: Optional[UUID] = None
     assignment_id: Optional[UUID] = None
+    no_codes: Optional[bool] = None          # the teacher says these are not Lulia sheets: no search for damaged codes
 
 
 @router.post("/scan-batches")
@@ -384,15 +385,15 @@ async def create_batch(body: BatchIn, actor: dict = Depends(scan_actor), conn=De
     batch_id = str(uuid4())
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO scan_batches (batch_id, teacher_id, class_id, assignment_id, device_id, source) "
-        "VALUES (%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s::uuid, %s)",
+        "INSERT INTO scan_batches (batch_id, teacher_id, class_id, assignment_id, device_id, source, no_codes) "
+        "VALUES (%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s)",
         (batch_id, actor["teacher_id"], str(body.class_id) if body.class_id else None,
          str(body.assignment_id) if body.assignment_id else None, actor["device_id"],
-         "device" if actor["device_id"] else "upload"),
+         "device" if actor["device_id"] else "upload", True if body.no_codes else None),
     )
     conn.commit()
     cur.close()
-    return {"batch_id": batch_id, "status": "open"}
+    return {"batch_id": batch_id, "status": "open", "no_codes": bool(body.no_codes)}
 
 
 COLLECTING = ("open", "checking")       # files may still be added
@@ -549,6 +550,38 @@ async def check_batch(batch_id: UUID, background: BackgroundTasks, body: Optiona
     if won:                                  # one already running takes in what was added since it began
         background.add_task(scan_check.check_batch, str(batch_id))
     return {"batch_id": str(batch_id), "status": "checking"}
+
+
+class NoCodesIn(BaseModel):
+    no_codes: bool
+
+
+@router.put("/scan-batches/{batch_id}/no-codes")
+def set_no_codes(batch_id: UUID, body: NoCodesIn, background: BackgroundTasks,
+                 teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """The teacher says this stack is not Lulia sheets (a publisher's, or a worksheet of their own), or takes it
+    back. While it is said, a page is given the quick look only: a whole Lulia code is still read, but a page
+    without one is not searched for a damaged code or for Lulia's corner marks, which is nearly all of the wait
+    on such a stack. It may be said while the stack is being read, and the pages still to come get the quick
+    look. Taken back, a file that got only the quick look is read again in full. SYNC."""
+    batch = _batch_for(conn, str(batch_id), {"teacher_id": teacher_id, "device_id": None})
+    if batch["status"] not in COLLECTING:
+        raise HTTPException(status_code=409, detail="This batch is already being read.")
+    cur = conn.cursor()
+    cur.execute("UPDATE scan_batches SET no_codes = %s WHERE batch_id = %s::uuid", (True if body.no_codes else None, str(batch_id)))
+    again = False
+    if not body.no_codes:
+        cur.execute("SELECT 1 FROM scan_files WHERE batch_id = %s::uuid AND reading->>'quick' = 'true' LIMIT 1", (str(batch_id),))
+        if cur.fetchone():                   # a check already running reads them again itself (scan_check.check_batch)
+            cur.execute("UPDATE scan_batches SET status = 'checking', heartbeat_at = NOW() "
+                        "WHERE batch_id = %s::uuid AND status = 'open' RETURNING batch_id", (str(batch_id),))
+            again = cur.fetchone() is not None
+    conn.commit()
+    cur.close()
+    if again:
+        background.add_task(scan_check.check_batch, str(batch_id))
+    return {"batch_id": str(batch_id), "no_codes": body.no_codes,
+            "status": "checking" if again else batch["status"]}
 
 
 @router.get("/scan-batches/{batch_id}/plain-sheets")

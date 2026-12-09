@@ -175,11 +175,36 @@ export const PAGE_KINDS = {
   other: ['Not a Lulia sheet', 'A publisher’s quiz or worksheet, or one of my own.'],
 };
 
-/** The answer the question opens on: what was chosen before, the only one there can be, else none. */
-export function startingKind({ chosen, sheets }) {
+/**
+ * The answer the question opens on: what was chosen before, what the teacher already said about the stack
+ * (``said``: these are not Lulia sheets), the only one there can be, else none.
+ */
+export function startingKind({ chosen, sheets, said }) {
   if (chosen) return chosen.own || chosen.made ? 'other' : 'lulia';
+  if (said) return 'other';
   if (!sheets) return '';
   return sheets.some((s) => !s.own) ? '' : 'other';
+}
+
+// A teacher who knows the stack is not Lulia sheets can say so before or while it is read (2026-12-08; Brian,
+// watching "Reading the codes" on a publisher's quiz: can a teacher "tell lulia that it is not Lulia material
+// being scanned so it skips trying to read code that isnt there?"). Lulia then gives each page only the quick
+// look: a whole code is still read, and the slow searches for a damaged one are left out.
+export const NOT_LULIA = {
+  label: 'These are not Lulia sheets',
+  about: 'A publisher’s quiz or worksheet, or one of my own. Lulia skips the search for its codes, so the pages are ready in seconds.',
+  skip: 'Not Lulia sheets? Skip this',
+};
+
+/** Is the "not Lulia sheets" tick shown? Where it can matter: before anything is read, while codes are read, or once it is on. */
+export function showNotLulia({ said, files, sending, codeReading }) {
+  return !!said || !files || !!sending || !!codeReading;
+}
+
+/** The words beside the spinner while a stack is looked at, before anything is graded. */
+export function readingLine({ lining, said }) {
+  if (lining) return 'Reading the codes, and lining up the pages with no code.';
+  return said ? 'Counting the pages. Lulia is not searching them for its codes, because you said these are not Lulia sheets.' : 'Reading the codes.';
 }
 
 /** The sheets one answer offers: those made in Lulia, or the teacher's own worksheets Lulia already has. */

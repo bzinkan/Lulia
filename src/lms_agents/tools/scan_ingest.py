@@ -106,16 +106,19 @@ def _barcodes(img):
     return zxingcpp.read_barcodes(img, formats=zxingcpp.BarcodeFormat.QRCode)
 
 
-def read_code(img) -> tuple[tuple[str, int, int], list[tuple[float, float]], tuple[float, float, float, float]] | None:
+def read_code(img, quick: bool = False) -> tuple[tuple[str, int, int], list[tuple[float, float]], tuple[float, float, float, float]] | None:
     """``((code, page, pages), quad, rect)`` or None. ``quad`` is the code's four corners
     in image pixels, in the code's own order (top-left, top-right, bottom-right,
     bottom-left), which is what tells us how the page lies; ``rect`` is where on the
-    page that code was printed."""
+    page that code was printed. ``quick`` reads only a whole code and does not go looking for a
+    damaged one (the teacher said these are not Lulia sheets)."""
     from PIL import Image, ImageFilter
     for r in _barcodes(img):
         parsed = sc.parse_payload(r.text)
         if parsed:
             return parsed, _quad(r), sc.qr_rect_of(r.text)
+    if quick:
+        return None
     hit = rebuild_code(img)                                # a code with part of it missing
     if hit:
         return hit
@@ -546,16 +549,20 @@ def jpeg(img, quality: int = 82) -> bytes:
     return buf.getvalue()
 
 
-def locate_page(img) -> dict[str, Any]:
+def locate_page(img, quick: bool = False) -> dict[str, Any]:
     """Everything code can tell about one scanned page (no database, no model), small enough to keep.
 
     ``{"status": "matched", "code", "page", "pages", "m", "marks"}`` with ``m`` the affine that
     ``redraw`` takes, or status ``blank`` / ``unreadable`` (``why``: ``damaged`` for a Lulia page
     whose code cannot be read, ``no_code`` for any other page).
+
+    ``quick`` is for a stack the teacher said is not Lulia sheets: a whole code is still read, since that
+    costs next to nothing, but a page without one is not searched for a damaged code or for Lulia's
+    corner marks. Those three searches are nearly all of the time a page with no code takes.
     """
-    hit = read_code(img)
+    hit = read_code(img, quick)
     if not hit:
-        if looks_like_lulia(img):                          # even with next to nothing on it: it is not a blank back
+        if not quick and looks_like_lulia(img):            # even with next to nothing on it: it is not a blank back
             return {"status": "unreadable", "why": "damaged"}
         return {"status": "blank"} if ink_share(img) < BLANK_INK else {"status": "unreadable", "why": "no_code"}
     (code, page, pages), quad, rect = hit
@@ -789,10 +796,15 @@ class Stack:
         self._open.clear()
 
 
-def _read_file(stack: Stack, i: int, beat) -> dict:
-    """What is on every page of one file: ``{"v", "sha", "pdf", "pages": [...]}``, or ``error``."""
+def _read_file(stack: Stack, i: int, beat, quick=None) -> dict:
+    """What is on every page of one file: ``{"v", "sha", "pdf", "pages": [...]}``, or ``error``.
+
+    ``quick`` is asked before each page whether the teacher has said these are not Lulia sheets (they may say
+    so while the file is being read); from then on a page is given the quick look only. A file with a page
+    that got only the quick look and no code is kept with ``quick``, so it is read in full if they take it back."""
     data = stack.bytes_of(i)
     out: dict[str, Any] = {"v": READING, "sha": hashlib.sha256(data).hexdigest(), "pages": []}
+    fast = False
     try:
         f = stack.file(i, data)
         out["pdf"] = f.is_pdf
@@ -801,8 +813,11 @@ def _read_file(stack: Stack, i: int, beat) -> dict:
         for n in range(len(f)):
             if n % 10 == 9:
                 beat()
+            fast = fast or bool(quick and quick())
             img = f.page(n)
-            page = locate_page(img)
+            page = locate_page(img, quick=fast)
+            if fast and page["status"] != "matched":
+                out["quick"] = True
             if page["status"] == "matched" and page["page"] == 1:
                 page["class_number"] = read_class_number(redraw(img, np.array(page["m"])))
             out["pages"].append(page)
@@ -812,19 +827,38 @@ def _read_file(stack: Stack, i: int, beat) -> dict:
     return out
 
 
+def said_no_codes(conn, batch_id: str) -> bool:
+    """Has the teacher said this stack is not Lulia sheets? Asked afresh each time: they may say so, or take it
+    back, while the stack is being read."""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT COALESCE(no_codes, false) FROM scan_batches WHERE batch_id = %s::uuid", (batch_id,))
+        row = cur.fetchone()
+        return bool(row and row[0])
+    finally:
+        cur.close()
+
+
 def read_stack(conn, batch_id: str, stack: Stack) -> dict:
     """Every page of every file in order. A file read before is not read again, and the same file
-    sent twice counts once. ``{"pages": [...], "files": [...], "duplicate_files": n}``."""
+    sent twice counts once. ``{"pages": [...], "files": [...], "duplicate_files": n}``.
+
+    A file that was given only the quick look (the teacher said the stack is not Lulia sheets) is read
+    again in full once they take that back, because a damaged Lulia code was never looked for on it."""
     from psycopg2.extras import Json
 
     pages: list[dict] = []
     files: list[dict] = []
     seen: set[str] = set()
+    quick = lambda: said_no_codes(conn, batch_id)          # noqa: E731 - asked per page, never kept
     for i, f in enumerate(stack.files):
         _beat(conn, batch_id)
         reading = f.get("reading")
-        if not (isinstance(reading, dict) and reading.get("v") == READING):
-            reading = _read_file(stack, i, lambda: _beat(conn, batch_id))
+        kept = isinstance(reading, dict) and reading.get("v") == READING
+        if kept and reading.get("quick") and not quick():
+            kept = False
+        if not kept:
+            reading = _read_file(stack, i, lambda: _beat(conn, batch_id), quick)
             f["reading"] = reading
             if f.get("file_id"):
                 cur = conn.cursor()

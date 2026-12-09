@@ -6,8 +6,8 @@ import { AlertTriangle, CheckCircle, FileQuestion, FileText, Lightbulb, Loader2,
 import { apiFetch, apiUpload } from '@/lib/api';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import {
-  PAGE_KINDS, SIDES, canGrade, fileLine, gradeBlock, headline, kindSheets, pagesWords, papersToGrade, scanTip, sheetGroups,
-  startingClass, startingKind, uncodedLine, whyNotYet,
+  NOT_LULIA, PAGE_KINDS, SIDES, canGrade, fileLine, gradeBlock, headline, kindSheets, pagesWords, papersToGrade, readingLine,
+  scanTip, sheetGroups, showNotLulia, startingClass, startingKind, uncodedLine, whyNotYet,
 } from '@/lib/scanCheck.mjs';
 
 // The stack on its way to being graded (Phase 133). Scans are added one after another, as many as it
@@ -146,14 +146,14 @@ function SheetCheck({ assignmentId, made, onClose, onReady }) {
 // picked from a list; one that is not is graded from the stack itself (Phase 189), and the card says how in three
 // steps. The page never asks a teacher to "make" a sheet: they scanned papers to have them graded. Lulia lines
 // each page up with the sheet's own pages, with no AI, and grades what lines up exactly.
-function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
+function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText, said }) {
   const line = uncodedLine(uncoded);
   const chosen = uncoded.chosen;
   const [editing, setEditing] = useState(!chosen);
   const [choices, setChoices] = useState(null);
   const [failed, setFailed] = useState(false);
   const [sheetId, setSheetId] = useState(chosen?.assignment_id || '');
-  const [kind, setKind] = useState(() => startingKind({ chosen, sheets: null }));     // 'lulia', 'other' or '' (not said yet)
+  const [kind, setKind] = useState(() => startingKind({ chosen, sheets: null, said }));     // 'lulia', 'other' or '' (not said yet)
   const [kindPicked, setKindPicked] = useState(false);
   const [classId, setClassId] = useState('');
   const [classPicked, setClassPicked] = useState(false);
@@ -178,8 +178,8 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
   // The question opens on what was chosen before, or on the only answer there can be, until the teacher answers.
   useEffect(() => {
     if (!choices || kindPicked) return;
-    setKind(startingKind({ chosen, sheets: choices.sheets || [] }));
-  }, [choices, chosen, kindPicked]);
+    setKind(startingKind({ chosen, sheets: choices.sheets || [], said }));
+  }, [choices, chosen, kindPicked, said]);
   function pickKind(next) {
     setKind(next); setKindPicked(true); setError(null);
     if (!kindSheets(sheets, next).some((s) => s.assignment_id === sheetId)) setSheetId('');
@@ -463,6 +463,9 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
   const [over, setOver] = useState(false);
   const [only, setOnly] = useState('');
   const [starting, setStarting] = useState(false);
+  // The teacher's word that this stack is not Lulia sheets, said before a file is added or while it is read.
+  const [notLulia, setNotLulia] = useState(!!batch?.no_codes);
+  const [saying, setSaying] = useState(false);
   const input = useRef(null);
   const timer = useRef(null);
   const mounted = useRef(true);
@@ -503,6 +506,29 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
     if (batch.status === 'checking' || (batch.files > 0 && !batch.checked)) check(batch.batch_id).catch((e) => setError(errorText(e)));
   }, [batch, check, errorText]);
 
+  const stackId = batch?.batch_id;
+  const kept = batch?.no_codes;
+  useEffect(() => { if (stackId) setNotLulia(!!kept); }, [stackId, kept]);
+
+  // Say the stack is not Lulia sheets, or take it back. With no stack yet it is kept for the first file; with one,
+  // the reader is told at once, and the pages it has not reached get the quick look.
+  async function say(value) {
+    setNotLulia(value); setError(null);
+    if (!stackId) return;
+    setSaying(true);
+    try {
+      const was = batch.status;
+      const d = await apiFetch(`/api/v1/scan-batches/${stackId}/no-codes`, { method: 'PUT', body: JSON.stringify({ no_codes: value }) });
+      // Taken back after a quick look: the files are read again in full, so wait for that as for any check.
+      if (d.status === 'checking' && was !== 'checking') await check(stackId, null, 0, false);
+      else await refresh(stackId);
+    } catch (e) {
+      if (mounted.current) { setNotLulia(!value); setError(errorText(e)); }
+    } finally {
+      if (mounted.current) setSaying(false);
+    }
+  }
+
   async function add(files) {
     const chosen = files.filter((f) => f.type === 'application/pdf' || f.type.startsWith('image/') || /\.(pdf|jpe?g|png)$/i.test(f.name));
     if (!chosen.length) {
@@ -514,7 +540,7 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
     let id = batch?.batch_id;
     try {
       setSending('Getting ready');
-      if (!id) id = (await apiFetch('/api/v1/scan-batches', { method: 'POST', body: JSON.stringify({}) })).batch_id;
+      if (!id) id = (await apiFetch('/api/v1/scan-batches', { method: 'POST', body: JSON.stringify(notLulia ? { no_codes: true } : {}) })).batch_id;
       const ordered = [...chosen].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       for (let i = 0; i < ordered.length; i += 1) {
         setSending(ordered.length > 1 ? `Sending ${i + 1} of ${ordered.length}` : `Sending ${ordered[i].name}`);
@@ -553,6 +579,7 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
   const reading = batch?.status === 'checking' || !!sending;
   const lining = batch?.status === 'checking' && batch?.plain?.assignment_id;
   const making = batch?.status === 'checking' && !!batch?.plain?.making;      // the worksheet is being taken from the stack
+  const codeReading = batch?.status === 'checking' && !sending && !making && !lining;     // the look for codes is running
   const count = report ? papersToGrade(report, only) : 0;
   const line = report ? headline(report) : null;
   const all = line?.tone === 'good';
@@ -579,6 +606,20 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
         </span>
       </button>
 
+      {/* A teacher who knows these are a publisher's or their own says so, and Lulia does not hunt for its codes. */}
+      {showNotLulia({ said: notLulia, files: files.length, sending, codeReading }) && (
+        <label className="flex items-start gap-2.5 px-1 cursor-pointer">
+          <input
+            type="checkbox" className="mt-1 shrink-0" checked={notLulia} disabled={saying || starting || making || !!lining}
+            onChange={(e) => say(e.target.checked)}
+          />
+          <span>
+            <span className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>{NOT_LULIA.label}</span>
+            <span className="block text-[12px]" style={{ color: 'var(--text-mid)' }}>{NOT_LULIA.about}</span>
+          </span>
+        </label>
+      )}
+
       {files.length > 0 && (
         <ul className="rounded-xl overflow-hidden" style={{ border: '1px solid var(--border)', background: 'white' }}>
           {files.map((f, i) => (
@@ -599,7 +640,13 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
       )}
 
       {batch?.status === 'checking' && !sending && !making && (
-        <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> {lining ? 'Reading the codes, and lining up the pages with no code.' : 'Reading the codes.'} No AI is used, and nothing is graded yet.</p>
+        <p className="text-[13px] flex flex-wrap items-center gap-x-2 gap-y-1" style={{ color: 'var(--text-mid)' }}>
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>{readingLine({ lining, said: notLulia })} No AI is used, and nothing is graded yet.</span>
+          {codeReading && !notLulia && (
+            <button type="button" className="font-bold underline" style={{ color: 'var(--coral)' }} disabled={saying} onClick={() => say(true)}>{NOT_LULIA.skip}</button>
+          )}
+        </p>
       )}
       {making && !sending && (
         <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin shrink-0" /> Step 1 of 3: taking the blank worksheet from your copies, then reading its questions and writing an answer key. About a minute. Nobody’s writing is kept on it, and nothing is graded yet.</p>
@@ -608,7 +655,7 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
         <Report
           check={report} only={only} setOnly={setOnly} busy={reading || starting}
           onSides={(sides) => check(batch.batch_id, { sides }).catch((e) => setError(errorText(e)))}
-          plain={{ batchId: batch.batch_id, openClassId, errorText, onChosen: () => check(batch.batch_id, null, 0, false).catch(() => {}) }}
+          plain={{ batchId: batch.batch_id, openClassId, errorText, said: notLulia, onChosen: () => check(batch.batch_id, null, 0, false).catch(() => {}) }}
         />
       )}
       {error && <p className="text-sm" style={{ color: 'var(--red)' }} role="alert">{error}</p>}
