@@ -99,6 +99,20 @@ export function scoreStep(text, cell) {
   return 'save';
 }
 
+// The lists on Review; an address that names one of them (?filter=ready) is asking for Review.
+const REVIEW_LISTS = ['review', 'ready', 'approved', 'all'];
+
+/**
+ * Which part of Grades opens (2026-12-09, Brian: "When i click on grades in the left panel it should open up
+ * the gradebook first"): the gradebook, unless the address asks for Review by name (?view=review) or by one
+ * of its lists, as a link that means "approve these papers" does.
+ */
+export function gradesView(params) {
+  const view = params?.get('view');
+  if (view === 'review' || view === 'gradebook') return view;
+  return REVIEW_LISTS.includes(params?.get('filter')) ? 'review' : 'gradebook';
+}
+
 /** What a student's own Google file is called on a button: slides, doc, sheet or form (Phase 149). */
 export function googleFileName(url) {
   const value = String(url || '');

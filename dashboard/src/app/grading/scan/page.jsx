@@ -285,7 +285,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
         {review.length > 0 && (
           <Link href={`/grades/${review[0].submission_id}`} className={primaryAction}>Review the {review.length} that need you</Link>
         )}
-        <Link href="/grades" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades &rsaquo;</Link>
+        <Link href="/grades?view=review" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades &rsaquo;</Link>
       </div>
     </div>
   );

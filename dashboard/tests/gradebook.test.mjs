@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  asideScore, cellText, columnType, copyScores, googleFileName, isLow, markedLine, overallTone, scoreStep, teacherMarkWords, weakestStandards,
+  asideScore, cellText, columnType, copyScores, googleFileName, gradesView, isLow, markedLine, overallTone, scoreStep, teacherMarkWords,
+  weakestStandards,
 } from '../src/lib/gradebook.mjs';
 
 const quiz = { key: 's:q', kind: 'sheet', category: 'quiz', possible: 20 };
@@ -96,4 +97,16 @@ test('Save with nothing new moves to the next student, and saves only a real cha
   assert.equal(scoreStep('9', { state: 'typed', earned: 8 }), 'save');
   assert.equal(scoreStep('abc', paper), 'invalid');
   assert.equal(scoreStep('-2', paper), 'invalid');
+});
+
+test('Grades opens on the gradebook unless the address asks for Review', () => {
+  const at = (q) => gradesView(new URLSearchParams(q));
+  assert.equal(at(''), 'gradebook');
+  assert.equal(at('?view=gradebook'), 'gradebook');
+  assert.equal(at('?view=review'), 'review');
+  assert.equal(at('?filter=review'), 'review');
+  assert.equal(at('?filter=ready'), 'review');
+  assert.equal(at('?filter=nonsense'), 'gradebook');
+  assert.equal(at('?view=gradebook&filter=review'), 'gradebook');
+  assert.equal(gradesView(null), 'gradebook');
 });
