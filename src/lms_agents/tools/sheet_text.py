@@ -40,6 +40,36 @@ def _legacy_notation(text, grade):
     return _TRIG.sub(lambda m: {"sine": "sin", "cosine": "cos", "tangent": "tan"}[m[1]], text)
 
 
+def _lettered(text):
+    """(stem, lettered lines) when a question's words end in a complete, recognizable list of choices
+    ("...? A. x B. y C. z"), else None."""
+    marks = list(_LETTER.finditer(text))
+    if len(marks) < 2 or [m[1] for m in marks] != list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"[:len(marks)]):
+        return None
+    prefix = text[:marks[0].start()].rstrip()
+    first_on_line = not text[:marks[0].start()].rsplit("\n", 1)[-1].strip()
+    separated_labels = all(re.search(r"\s{2,}$|\n\s*$", text[:m.start()]) for m in marks[1:])
+    if not prefix or not (prefix.endswith(("?", ":")) or (first_on_line and separated_labels)
+                          or re.search(r"\b(?:circle|select|choose|mark) one[.!]$", prefix, re.I)):
+        return None
+    return prefix, [text[m.start():marks[i + 1].start() if i + 1 < len(marks) else len(text)].strip()
+                    for i, m in enumerate(marks)]
+
+
+def lettered_choices(text):
+    """(stem, choices without their letters) for a question whose choices are written into its own words, which
+    is where a sheet's writer puts them (it has no field for choices). None when the words hold no such list, or
+    when something follows the last choice on a line of its own ("Explain your choice."): that is more than a
+    pick, and a Google Form's choice question would lose it."""
+    found = _lettered(str(text or "").strip())
+    if not found:
+        return None
+    choices = [line[2:].strip() for line in found[1]]
+    if not all(choices) or any("\n" in choice or "\r" in choice for choice in choices):
+        return None
+    return found[0], choices
+
+
 def question_lines(text, options=(), *, form=False):
     """Keep authored newlines. Only unwrap a complete, recognizable choice sequence."""
     text = str(text or "").strip()
@@ -49,17 +79,10 @@ def question_lines(text, options=(), *, form=False):
         prefix, sep, suffix = text.rpartition(" Choose one: ")
         if sep and [item.strip() for item in suffix.split("|")] == labels:
             return prefix if form else prefix + "\nChoose one:\n" + "\n".join(labels)
-    marks = list(_LETTER.finditer(text))
-    if len(marks) < 2 or [m[1] for m in marks] != list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"[:len(marks)]):
+    found = _lettered(text)
+    if not found:
         return text
-    prefix = text[:marks[0].start()].rstrip()
-    first_on_line = not text[:marks[0].start()].rsplit("\n", 1)[-1].strip()
-    separated_labels = all(re.search(r"\s{2,}$|\n\s*$", text[:m.start()]) for m in marks[1:])
-    if not prefix or not (prefix.endswith(("?", ":")) or (first_on_line and separated_labels)
-                          or re.search(r"\b(?:circle|select|choose|mark) one[.!]$", prefix, re.I)):
-        return text
-    lines = [text[m.start():marks[i + 1].start() if i + 1 < len(marks) else len(text)].strip()
-             for i, m in enumerate(marks)]
+    prefix, lines = found
     if form and options:
         # Drop choices only if every word is already represented by the structured form field.
         values = [line[2:].strip() for line in lines]

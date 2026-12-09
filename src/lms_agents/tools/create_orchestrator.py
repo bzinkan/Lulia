@@ -362,6 +362,25 @@ def file_request(text: str, google_said: str | None) -> str | None:
     return "either"
 
 
+_KEY_WORDS_RE = re.compile(r"\b(?:answer\s*keys?|answers?|keys?)\b", re.IGNORECASE)
+_KEY_SAYING_RE = re.compile(r"\b(?:not|no|don'?t|without|include|including|leave|remove|skip|hide|show)\b", re.IGNORECASE)
+
+
+def attached_quiz_wanted(text: str) -> bool:
+    """A file attached in the box is wanted as it is, as a Google Form: the words ask for a Google Form and name
+    nothing of their own to make it about ("create a google forms quiz. do not add the answer key.", "turn this
+    into a Google Form"). Brian attached his quiz with those words and got a new quiz written like it
+    (2026-12-09). "A Google Form quiz like this" and "a Google Form quiz on fractions" still ask for a new one,
+    which the picture only shapes (decisions 73 and 95)."""
+    t = text or ""
+    if google_target_from_text(t) != "form" or _FILE_LIKE_RE.search(t):
+        return False
+    rest = strip_google_words(t)
+    if _KEY_WORDS_RE.search(rest):      # a word about the file's answer key is about the file, never a topic
+        rest = _KEY_SAYING_RE.sub(" ", _KEY_WORDS_RE.sub(" ", rest))
+    return not chat_pictures.own_topic(rest, strip_request_words)
+
+
 def file_quiz_reply(made: dict, drive_on: bool) -> str:
     """What Lulia says about a quiz it read from the teacher's file: how many questions, whose answers
     they are, what to look at first, and how it becomes a Form."""
@@ -1057,6 +1076,20 @@ async def run_turn(
             ctx.pop("google", None)
         elif google or action in FROM_ACTIONS:
             ctx.pop("file", None)
+
+        # A quiz attached in the box and asked for as a Google Form (Phase 196): the teacher's own quiz is
+        # wanted, so it is copied the way the upload window copies one (decision 79), never written fresh like
+        # a picture (decision 73). The pages kept from what was attached are what its reader is given; when
+        # they are not the whole file, the upload window is offered instead.
+        if picture_ids and not action and attached_quiz_wanted(message):
+            try:
+                pages = await asyncio.to_thread(chat_pictures.as_pages, teacher_id, picture_ids)
+            except chat_pictures.PictureProblem as exc:
+                reply = _message("lulia", str(exc), kind="info", actions=[dict(FILE_QUIZ_ACTION)])
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            return await _file_quiz_turn(conn, cur, teacher_id, thread, ctx, artifacts, {"files": pages},
+                                         client=client, attached=True)
 
         # Pictures (Phase 144): each is read once into words, and the words travel with the message. One kept
         # from the turn before, when Lulia had to ask something first, is used only by a turn that answers the
@@ -2156,20 +2189,22 @@ async def run_turn(
 
 
 async def _file_quiz_turn(conn, cur, teacher_id: str, thread: dict, ctx: dict, artifacts: dict, upload: dict, *,
-                          client=None) -> dict:
+                          client=None, attached: bool = False) -> dict:
     """A quiz the teacher already has, read from their file and kept as a quiz of this thread (Phase 162).
     The questions are copied, never written again; a file with no questions gets an offer to write a quiz on
-    what it is about. A file Lulia cannot read is said in plain words, and nothing is stored."""
+    what it is about. A file Lulia cannot read is said in plain words, and nothing is stored. `attached` is a
+    file sent in the box with a message (Phase 196): that message is already in the thread, and names it."""
     from src.lms_agents.tools import file_quiz
     from src.lms_agents.tools.assignment_events import record as record_event
     from src.lms_agents.tools.google_connections import provider_enabled
 
     files = [(str(name), data) for name, data in upload.get("files") or []]
     key_files = [(str(name), data) for name, data in upload.get("key_files") or []]
-    shown = ", ".join(name for name, _ in files[:3]) or "a file"
-    thread["messages"].append(_message("teacher", f"Uploaded {shown}", kind="upload"))
-    if not thread.get("title") and files:
-        thread["title"] = _title_for(re.sub(r"\.[A-Za-z0-9]{2,5}$", "", files[0][0]))
+    if not attached:
+        shown = ", ".join(name for name, _ in files[:3]) or "a file"
+        thread["messages"].append(_message("teacher", f"Uploaded {shown}", kind="upload"))
+        if not thread.get("title") and files:
+            thread["title"] = _title_for(re.sub(r"\.[A-Za-z0-9]{2,5}$", "", files[0][0]))
     for key in ("pending", "pending_topic", "pending_template", "pending_picture", "pending_slides", "pending_slides_kind"):
         ctx.pop(key, None)
     drive_on = provider_enabled("drive")
@@ -2181,6 +2216,8 @@ async def _file_quiz_turn(conn, cur, teacher_id: str, thread: dict, ctx: dict, a
         reply = _message("lulia", str(exc), kind="info", actions=[dict(FILE_QUIZ_ACTION, label="Choose another file")])
         thread["messages"].append(reply)
         return _finish(conn, thread, ctx, reply, artifacts)
+    if attached:
+        made = {**made, "file_name": None}        # the pages have no file name of their own: "your file"
 
     if not made.get("assignment_id"):
         # Nothing to copy: the file is a reading, notes or a guide. Its topic, in the reader's own few words and

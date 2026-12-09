@@ -328,6 +328,32 @@ def _source(teacher_id: str, picture_id: str) -> Any:
     return {"kind": about["kind"], "pages": int(about.get("pages") or 0), "images": images, "text": text}
 
 
+ATTACHED = "Quiz"       # what attached pages go by: the quiz's title only when its own page gives none
+PART_KEPT = ("To copy that file as it is, choose it below. From a file attached here I keep only the first "
+             f"{DOC_PAGES} pages of a PDF, or the words of a Word file, which is enough to make something like it "
+             "but not to copy it.")
+
+
+def as_pages(teacher_id: str, picture_ids: Any) -> list[tuple[str, bytes]]:
+    """What a teacher attached, as page pictures in order: what the reader of a teacher's own quiz takes
+    (``file_quiz``), for a quiz attached in the box and asked for as a Google Form (Phase 196). PictureProblem
+    when what is kept here is not the whole file: a Word file keeps only its words and pictures, and a PDF its
+    first ``DOC_PAGES`` pages. The pictures go to that one reader, as the upload window's file does."""
+    pages: list[tuple[str, bytes]] = []
+    for picture_id in clean_ids(picture_ids):
+        about = meta(teacher_id, picture_id)
+        if about["kind"] == "word" or int(about.get("pages") or 0) > int(about.get("images") or 0):
+            raise PictureProblem(PART_KEPT)
+        source = _source(teacher_id, picture_id)
+        images = [source] if isinstance(source, bytes) else list((source or {}).get("images") or [])
+        if not images or (about["kind"] == "pdf" and len(images) < int(about.get("images") or 0)):
+            raise PictureProblem(GONE)
+        pages.extend((ATTACHED, image) for image in images)
+    if not pages:
+        raise PictureProblem(GONE)
+    return pages
+
+
 def remove(teacher_id: str, picture_id: str) -> None:
     parts = [".jpg", "_t.jpg", ".json", ".txt", ".meta.json"]
     parts += [f"_p{n}.jpg" for n in range(2, max(DOC_PAGES, WORD_PICTURES) + 1)]
