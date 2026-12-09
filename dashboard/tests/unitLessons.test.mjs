@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clampDays, comingNote, hmhChoices, hmhGrade, lessonRows, lessonsReady, totalDays } from '../src/lib/unitLessons.mjs';
+import { clampDays, comingNote, hmhChoices, hmhGrade, keptPlace, lessonRows, lessonsReady, placeChoices, totalDays } from '../src/lib/unitLessons.mjs';
 import { unitStatus } from '../src/lib/yearPlan.mjs';
 
 test('the lesson rows follow How many lessons? and keep what was typed', () => {
@@ -55,4 +55,20 @@ test('a unit still to come says whose lessons it has', () => {
   assert.equal(unitStatus({ written: false, state: 'later', ...mine }), 'Your 2 lessons. They join your plan when this unit comes up.');
   assert.equal(unitStatus({ written: false, state: 'later', mine: true, from_hmh: true, lessons: [{ title: 'Seasons' }] }),
     '1 HMH lesson. It joins your plan when this unit comes up.');
+});
+
+test('Now waits for a unit\'s lessons and a place that cannot be chosen gives way to the default', () => {
+  const places = [{ id: 'now', label: 'Now, before Forces and Motion' }, { id: 'next', label: 'Next, after Forces and Motion' },
+    { id: 'after:a', label: 'After Light and Sound' }];
+  assert.deepEqual(placeChoices(places, true), places);
+  const waiting = placeChoices(places, false);
+  assert.deepEqual(waiting[0], { ...places[0], disabled: true, why: 'Type its lessons to teach it now.' });
+  assert.deepEqual(waiting.slice(1), places.slice(1));
+  // A built week's reason, from the server, is kept as it is.
+  const built = [{ id: 'now', label: 'Now, before Forces and Motion', disabled: true, why: 'Forces and Motion is in a week you built.' }];
+  assert.deepEqual(placeChoices(built, true), built);
+  assert.equal(keptPlace(placeChoices(places, true), 'now', 'after:a'), 'now');
+  assert.equal(keptPlace(waiting, 'now', 'after:a'), 'after:a');
+  assert.equal(keptPlace(waiting, 'now', 'gone'), 'next');
+  assert.equal(keptPlace([], '', null), '');
 });

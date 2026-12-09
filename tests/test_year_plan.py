@@ -408,8 +408,8 @@ def test_a_unit_with_lessons_joins_the_year_and_its_plan_when_its_turn_comes(own
     force, light = year["units"][1]["key"], year["units"][2]["key"]
     options = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id}).json()
     assert options["can_take_lessons"] and options["planned"] and options["lesson_days"] == 4
-    assert [p["label"] for p in options["places"]] == ["Next, after The Solar System", "After Forces and Motion",
-                                                       "After Light and Sound", "After the test"]
+    assert [p["label"] for p in options["places"]] == ["Now, before The Solar System", "Next, after The Solar System",
+                                                       "After Forces and Motion", "After Light and Sound", "After the test"]
     assert options["default_place"] == f"after:{light}"
 
     r = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS, "place": f"after:{force}"})
@@ -775,3 +775,51 @@ def test_a_unit_of_the_teachers_lessons_taught_next_follows_the_unit_begun_and_k
         ("Light and Sound", False, 20)]
     assert _live_units(class_id) == ["The Solar System"]
 
+
+
+def test_a_unit_put_now_goes_before_the_written_unit_nobody_started(own):
+    """Phase 194 (Brian, 2026-12-09: "should be an option to 'teach before Force and Motion'"): Where in the year? offers
+    Now, which is Teach it now from the unit's window, and says why when a built week holds the unit it would go before."""
+    from src.lms_agents.tools.class_pacing import load_pacing
+    from tests.test_print_for_class import _sql
+    from tests.test_week_recap import _plan as _week
+    teacher, class_id, headers = own
+    _plan(teacher, class_id)
+    client = _client(headers)
+    first = load_pacing(class_id)["units"][0]["lessons"][0]["id"]
+
+    # A built week holds The Solar System's first lesson and nothing is ticked: Now is there, greyed out with why.
+    plan_id = _week(teacher, class_id, "2026-12-07", [
+        {"day": "mon", "date": "2026-12-07", "title": "The sun and its planets", "pacing_lesson": {"lesson_id": first}}])
+    options = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id}).json()
+    assert options["places"][0] == {"id": "now", "label": "Now, before The Solar System", "disabled": True,
+                                    "why": "The Solar System is in a week you built. To teach this unit first, start that "
+                                           "week over on Next Week."}
+    assert options["default_place"] != "now"
+    held = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS, "place": "now"})
+    assert held.status_code == 409 and "start that week over" in held.json()["detail"]
+    gaps = client.get(f"/api/v1/classes/{class_id}/intelligence/curriculum/gaps").json()
+    assert "Patterns in the Solar System" not in [u["unit_name"] for u in gaps.get("units") or []]   # nothing was saved
+
+    # With that week started over, Now puts the unit and its lessons in the plan first; The Solar System follows it.
+    _sql("UPDATE lesson_plans SET status = 'discarded' WHERE plan_id = %s::uuid", plan_id)
+    options = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id}).json()
+    assert options["places"][0] == {"id": "now", "label": "Now, before The Solar System"}
+    empty = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, "name": "Tides", "place": "now",
+                                                              "standards": ["5.ESS.1"]})
+    assert empty.status_code == 400 and "Type the unit's lessons" in empty.json()["detail"]
+    r = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS, "place": "now"})
+    assert r.status_code == 200, r.text
+    assert r.json()["said"] == ("Patterns in the Solar System and its 2 lessons are in your plan now, before The Solar "
+                                "System. The Solar System keeps its lessons and follows it.")
+    assert _live_units(class_id) == ["Patterns in the Solar System", "The Solar System"]
+    year = client.get("/api/v1/year-plan", params={"class_id": class_id}).json()
+    assert [(u["name"], u["written"], u["from"]) for u in year["units"]][:2] == [
+        ("Patterns in the Solar System", True, "2026-12-07"), ("The Solar System", True, "2026-12-14")]
+
+    # The class starts it in a built week: a unit put now goes after it, before The Solar System, and says so.
+    seasons = next(l for u in load_pacing(class_id)["units"] for l in u["lessons"] if l["title"] == "The Earth-Sun-Moon System")
+    _week(teacher, class_id, "2026-12-07", [
+        {"day": "mon", "date": "2026-12-07", "title": "The Earth-Sun-Moon System", "pacing_lesson": {"lesson_id": seasons["id"]}}])
+    options = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id}).json()
+    assert options["places"][0] == {"id": "now", "label": "After Patterns in the Solar System, before The Solar System"}

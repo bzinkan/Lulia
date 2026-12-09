@@ -5,7 +5,7 @@ import { AlertTriangle, BookOpen, Check, Loader2, Minus, Plus, Search, Sparkles,
 import { apiFetch } from '@/lib/api';
 import { useCloseGuard } from '@/components/CloseGuard';
 import { changedFrom } from '@/lib/closeGuard.mjs';
-import { clampDays, hmhChoices, hmhGrade, lessonRows, lessonsReady, totalDays } from '@/lib/unitLessons.mjs';
+import { clampDays, hmhChoices, hmhGrade, keptPlace, lessonRows, lessonsReady, placeChoices, totalDays } from '@/lib/unitLessons.mjs';
 
 function plainError(error) {
   const fallback = "Lulia couldn't do that. Check your connection and try again.";
@@ -175,13 +175,19 @@ function LessonsBox({ rows, setRows, days, disabled }) {
 
 function PlaceSelect({ places, value, onChange, disabled }) {
   if (!places?.length) return null;
+  // Now, before the unit the class is on (Phase 194): when it can't be chosen, the reason is said under the list.
+  const held = places.find(place => place.id === 'now' && place.disabled && place.why);
   return (
     <div>
       <label htmlFor="own-unit-place" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>Where in the year?</label>
       <select id="own-unit-place" value={value} disabled={disabled} onChange={e => onChange(e.target.value)}
+        aria-describedby={held ? 'own-unit-place-why' : undefined}
         className="w-full rounded-xl px-3 py-2 text-[14px]" style={inputStyle}>
-        {places.map(place => <option key={place.id} value={place.id}>{place.label}</option>)}
+        {places.map(place => <option key={place.id} value={place.id} disabled={Boolean(place.disabled)}>{place.label}</option>)}
       </select>
+      {held && (
+        <p id="own-unit-place-why" className="text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>{held.label}: {held.why}</p>
+      )}
     </div>
   );
 }
@@ -272,9 +278,21 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
     return () => { stale = true; };
   }, [classId, unit, startPlace]);
 
+  // Where in the year? Now waits for the lessons, and a place that can't be chosen any more gives way to the default.
+  const places = useMemo(() => placeChoices(options?.places, mode === 'hmh' || rows.length > 0), [options, mode, rows.length]);
+  useEffect(() => {
+    if (!options) return;
+    const kept = keptPlace(places, place, options.default_place);
+    if (kept !== place) setPlace(kept);
+  }, [places, place, options]);
+
   // Typed, picked or drafted and not saved: closing asks first (Brian, 2026-12-09).
+  // The place the window settles on by itself (Now is shut until there are lessons) is not a change.
+  const openedPlace = options
+    ? keptPlace(placeChoices(options.places, mode === 'hmh' || loaded.rows.length > 0), loaded.place, options.default_place)
+    : loaded.place;
   const unsaved = changedFrom(
-    { name: unit?.unit_name || '', about: unit?.topic || '', codes: startCodes, ...loaded, hmhKey: '', listText: '', drafts: null },
+    { name: unit?.unit_name || '', about: unit?.topic || '', codes: startCodes, ...loaded, place: openedPlace, hmhKey: '', listText: '', drafts: null },
     { name, about, codes, rows, place, hmhDays, hmhKey, listText, drafts },
   );
   const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: isEdit ? 'your change to this unit' : 'this unit' });
@@ -500,7 +518,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
                     </p>
                   )}
                   {(rows.length > 0 || codes.length > 0) && (
-                    <PlaceSelect places={options.places} value={place} onChange={setPlace} disabled={Boolean(busy)} />
+                    <PlaceSelect places={places} value={place} onChange={setPlace} disabled={Boolean(busy)} />
                   )}
                 </div>
               )}
@@ -577,7 +595,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
                 {clampDays(hmhDays) * picked.count} days in all. Change one lesson later on your plan.
               </span>
             </div>
-            <PlaceSelect places={options?.places} value={place} onChange={setPlace} disabled={Boolean(busy)} />
+            <PlaceSelect places={places} value={place} onChange={setPlace} disabled={Boolean(busy)} />
           </div>
         )}
 

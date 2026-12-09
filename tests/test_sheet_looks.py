@@ -277,17 +277,67 @@ def test_looks_switch_on_the_drawing_hooks():
 def test_art_choice_is_topic_then_subject():
     if not sheet_art.names():
         pytest.skip("no sheet art built (python scripts/build_sheet_art.py)")
-    assert sheet_art.pick("Shape Fun", "2D shapes", "Math") == "block_tower"
-    assert sheet_art.pick("Comparing Fractions", None, "Mathematics") == "baked_cake"
+    assert sheet_art.pick("Shape Fun", "2D shapes", "Math") in ("block_tower", "math_pattern_blocks", "math_honeycomb")
+    assert sheet_art.pick("Comparing Fractions", None, "Mathematics") in ("baked_cake", "math_pizza_slices")
     assert sheet_art.pick("Following Energy", "food chains and food webs", "Science") == "food_web_meadow"
     assert sheet_art.pick("How a Butterfly Grows", "life cycle of a butterfly", "Science") == "monarch_butterfly"
-    assert sheet_art.pick("Time Detectives", "telling time", "Math") == "kid_thinking_question"          # no topic picture: the subject's
+    assert sheet_art.pick("Time Detectives", "telling time", "Math") == "school_bell"
+    assert sheet_art.pick("Prime Detectives", "prime numbers", "Math") in sheet_art.SUBJECT_ART["math"]       # no topic picture: the subject's
     assert sheet_art.pick("Untitled", "zzz", "Art") is None
     assert sheet_art.pick("Volcano Facts", "", "") == "volcano_erupting"                                 # a picture's own name
     # A row can belong to a subject: "sound" is science, so a reading sheet on beginning sounds gets no guitar.
     assert sheet_art.pick("Beginning Sounds with Mia", "beginning sounds", "English Language Arts") == "kids_reading_together"
     assert sheet_art.pick("How Sound Travels", "sound and vibration", "Science") == "guitar_strings_vibrating"
     assert sheet_art.pick("Sound", "sound", "") == "guitar_strings_vibrating"                            # subject unknown: the row applies
+
+
+MATH_TOPICS = ("Adding and Subtracting Mixed Numbers", "Dividing Decimals", "Long Division", "Place Value to the Millions",
+               "Rounding Whole Numbers", "Order of Operations", "Ratios and Rates", "Area and Perimeter",
+               "Volume of Rectangular Prisms", "Coordinate Plane", "Integers on a Number Line", "Writing Expressions",
+               "One-Step Equations", "Prime and Composite Numbers", "Measurement Conversions", "Line Plots",
+               "Elapsed Time", "Subtraction with Regrouping", "Skip Counting", "Angles", "Exponents", "Word Problems")
+
+
+def test_math_sheets_do_not_all_get_one_picture():
+    """Phase 193: 36 of 40 common math topics had printed the same puzzled child."""
+    if not sheet_art.names():
+        pytest.skip("no sheet art built (python scripts/build_sheet_art.py)")
+    picks = [sheet_art.pick(t, t, "Mathematics") for t in MATH_TOPICS]
+    assert "kid_thinking_question" not in picks and None not in picks
+    assert len(set(picks)) >= 14 and max(picks.count(p) for p in picks) <= 3
+    assert sheet_art.pick("Adding and Subtracting Mixed Numbers", None, "Mathematics") in ("baked_cake", "math_pizza_slices")
+    assert sheet_art.pick("Coordinate Plane", "graphing ordered pairs", "Mathematics") == "math_treasure_map"
+    assert sheet_art.pick("Integers on a Number Line", None, "Mathematics") == "math_above_below_water"   # before "number line"
+    assert sheet_art.pick("Multi-Digit Multiplication", None, "Mathematics") in ("math_egg_carton", "farmers_market_goods")
+    assert sheet_art.pick("Multiplication Facts", "times tables", "Mathematics") in ("math_egg_carton", "farmers_market_goods")
+    # The same sheet keeps its picture: student copy, key and every render after.
+    assert len({sheet_art.pick("Prime and Composite Numbers", "primes", "Mathematics") for _ in range(5)}) == 1
+    assert len({sheet_art.pick("Dividing Fractions", None, "Mathematics") for _ in range(5)}) == 1
+
+
+def test_math_pictures_are_math_only():
+    """The pictures drawn for math rows never reach another subject through a shared word."""
+    if not sheet_art.names():
+        pytest.skip("no sheet art built (python scripts/build_sheet_art.py)")
+    drawn = [n for n in sheet_art.names() if n.startswith("math_")]
+    assert len(drawn) == 20
+    for title in ("Properties of Water", "Sea Level Rise", "Measuring Mass", "Balanced Forces", "Probability of Traits"):
+        assert not (sheet_art.pick(title, None, "Science") or "").startswith("math_")
+    rows = {n for _, choices, *_ in sheet_art.TOPIC_ART for n in ((choices,) if isinstance(choices, str) else choices)}
+    assert set(drawn) <= rows | set(sheet_art.SUBJECT_ART["math"])                                   # every one is used
+
+
+def test_art_words_stay_in_their_subject():
+    if not sheet_art.names():
+        pytest.skip("no sheet art built (python scripts/build_sheet_art.py)")
+    assert sheet_art.pick("Writing Expressions", None, "Mathematics") != "girl_writing_journal"
+    assert sheet_art.pick("Story Problems", "story problems", "Mathematics") != "kids_reading_together"
+    assert sheet_art.pick("Body Systems", None, "Science") != "solar_system_planets"                     # "system" is no picture's word
+    assert sheet_art.pick("The Rock Cycle", None, "Science") == "volcano_erupting"
+    assert sheet_art.pick("Rocks and Soil", None, "Science") == "canyon_rock_layers"
+    assert sheet_art.pick("American Revolution", None, "Social Studies") == "colonial_village"
+    assert sheet_art.pick("Ancient Egypt", None, "Social Studies") == "world_map_continents"
+    assert sheet_art.pick("Letter Sounds", "letter sounds", "English Language Arts") == "kids_reading_together"
 
 
 def test_header_carries_the_art_as_a_data_uri():

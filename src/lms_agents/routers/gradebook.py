@@ -437,6 +437,7 @@ class IxlIn(BaseModel):
     subject: Optional[str] = Field(None, max_length=60)      # IXL's own Subject menu; None from a page that did not say
     grade: Optional[str] = Field(None, max_length=16)
     chosen: bool = False                                     # the teacher said to add another grade's skills here
+    keep_scores: bool = False                                # a skill already in the gradebook: fill only Missing and empty cells
 
 
 @router.get("/classes/{class_id}/ixl")
@@ -460,7 +461,8 @@ def ixl_setup(class_id: UUID, start: Optional[date] = None, end: Optional[date] 
 @router.put("/classes/{class_id}/ixl")
 def add_ixl(class_id: UUID, body: IxlIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """One column for each chosen skill, filled from what the teacher's IXL showed. Names were matched in the teacher's
-    browser; this gets Lulia's own student IDs. A score the teacher typed in one of these columns is left as it is."""
+    browser; this gets Lulia's own student IDs. A score the teacher typed in one of these columns is left as it is, and
+    with ``keep_scores`` every score already in a skill's column is, too: only its Missing and empty cells are filled."""
     cid = str(class_id)
     skills = {s.skill: s for s in body.skills}
     if any(c.skill not in skills for c in body.cells):
@@ -478,7 +480,8 @@ def add_ixl(class_id: UUID, body: IxlIn, teacher_id: str = Depends(require_teach
     try:
         return ixl_grades.apply(conn, teacher_id, cid, body.rule.model_dump(),
                                 [{**s.model_dump(), "students": [str(x) for x in s.students]} for s in skills.values()],
-                                [c.model_dump() for c in body.cells], [str(s) for s in body.students], body.start, body.end)
+                                [c.model_dump() for c in body.cells], [str(s) for s in body.students], body.start, body.end,
+                                keep_scores=body.keep_scores)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
