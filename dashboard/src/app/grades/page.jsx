@@ -1,67 +1,70 @@
 'use client';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { CheckCircle, AlertTriangle, Camera, Clock, Inbox, Loader2 } from 'lucide-react';
+import { CheckCircle, AlertTriangle, ArrowRight, Camera, ChevronDown, ChevronRight, Clock, Inbox, Loader2, Play } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import Gradebook from '@/components/gradebook/Gradebook';
 import { gradesView } from '@/lib/gradebook.mjs';
+import { isWaiting, lowScore, rowReason, sheetsOf, startReviewing } from '@/lib/reviewQueue.mjs';
 
 // A grade is a draft until the teacher approves it. Review is where drafts are checked
 // and approved; the Gradebook (Phase 89) shows every student against every sheet. Grades
 // opens on the Gradebook; a link that means "approve these" asks for ?view=review.
+// Review lists a card a sheet, its papers in the order its queue walks them, and Start reviewing
+// opens the head of that queue (Phase 191).
 const METHODS = { scan_batch: 'Scan', classroom_slides: 'Classroom', digital: 'Online', manual: 'Typed in' };
 const TABS = [
-  { id: 'review', label: 'Needs you', status: 'needs_you' },
-  { id: 'ready', label: 'Ready to approve', status: 'ready' },
-  { id: 'approved', label: 'Approved', status: 'approved' },
-  { id: 'all', label: 'All', status: null },
+  { id: 'review', label: 'Waiting', shows: isWaiting },
+  { id: 'approved', label: 'Approved', shows: (s) => s.review_state === 'approved' },
+  { id: 'all', label: 'All', shows: () => true },
 ];
+// An older link may name the list of papers ready to approve: those are waiting too.
+const TAB_OF = { review: 'review', ready: 'review', approved: 'approved', all: 'all' };
+
+function dayOf(ms) {
+  return ms ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+}
+
+function plural(n, one, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}
 
 function GradesInner() {
   const params = useSearchParams();
   const router = useRouter();
   const { activeClassId, classes } = useClassContext();
   const activeClass = (classes || []).find(c => c.class_id === activeClassId);
-  const initialTab = TABS.some(t => t.id === params.get('filter')) ? params.get('filter') : 'review';
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState(TAB_OF[params.get('filter')] || 'review');
   const [view, setViewState] = useState(() => gradesView(params));
-  const [submissions, setSubmissions] = useState([]);
-  const [counts, setCounts] = useState({ review: 0, ready: 0, approved: 0 });
+  const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [approving, setApproving] = useState(false);
+  const [approving, setApproving] = useState(null);   // the key of the sheet being approved
   const [notice, setNotice] = useState(null);      // { text, bad }
   const [loadError, setLoadError] = useState(null);
   const [classroom, setClassroom] = useState(false);
+  const [opened, setOpened] = useState({});        // sheet key -> shown or folded, as the teacher left it
 
   useEffect(() => {
     loadGoogleProviders().then((p) => setClassroom(Boolean(p.classroom?.enabled && p.drive?.enabled)));
   }, []);
 
-  useEffect(() => { load(); }, [tab, activeClassId]);
+  useEffect(() => { load(); }, [activeClassId]);
 
   async function load() {
     setLoading(true); setLoadError(null);
     try {
-      const t = TABS.find(x => x.id === tab);
-      // Scope to the active environment (class). /grades is class-scoped, so
-      // activeClassId is set; guard anyway.
+      // Scope to the active class. /grades is class-scoped, so activeClassId is set; guard anyway.
       const clsParam = activeClassId ? `class_id=${activeClassId}` : '';
       const all = await apiFetch(`/api/v1/submissions?limit=500${clsParam ? `&${clsParam}` : ''}`);
-      const items = all.submissions || [];
-      setSubmissions(t?.status ? items.filter(s => s.review_state === t.status) : items);
-      setCounts({
-        review: items.filter(s => s.review_state === 'needs_you').length,
-        ready: items.filter(s => s.review_state === 'ready').length,
-        approved: items.filter(s => s.review_state === 'approved').length,
-      });
+      setItems(all.submissions || []);
     } catch (e) {
       // A list that could not be read is not an empty list: never say there is nothing waiting (Phase 141).
       console.error(e);
-      setSubmissions([]);
+      setItems([]);
       setLoadError(plainError(e, "Lulia couldn't load this class's papers. Nothing was changed."));
     }
     finally { setLoading(false); }
@@ -80,20 +83,32 @@ function GradesInner() {
   // Opened on Review by one of its lists (?filter=review): say so in the address, so a class tab keeps Review.
   useEffect(() => { if (view === 'review' && params.get('view') !== 'review') writeView('review'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function approveReady() {
-    const ids = submissions.filter(s => s.review_state === 'ready').map(s => s.submission_id).slice(0, 200);
+  async function approveReady(sheet) {
+    const ids = sheet.readyIds.slice(0, 200);
     if (!ids.length) return;
-    setApproving(true); setNotice(null);
+    setApproving(sheet.key); setNotice(null);
     try {
       const r = await apiFetch('/api/v1/submissions/approve', { method: 'POST', body: JSON.stringify({ submission_ids: ids }) });
       const left = r.skipped?.length ? ` ${r.skipped.length} still need${r.skipped.length === 1 ? 's' : ''} you.` : '';
-      setNotice({ text: `${r.approved.length} ${r.approved.length === 1 ? 'paper' : 'papers'} approved.${left}` });
+      setNotice({ text: `${sheet.title}: ${plural(r.approved.length, 'paper')} approved.${left}` });
       await load();
     } catch (e) { setNotice({ bad: true, text: plainError(e, "Lulia couldn't approve those papers. They are as they were.") }); }
-    setApproving(false);
+    setApproving(null);
   }
 
-  const waiting = counts.review + counts.ready;
+  const sheets = useMemo(() => sheetsOf(items), [items]);
+  const start = useMemo(() => startReviewing(sheets), [sheets]);
+  const current = TABS.find((t) => t.id === tab) || TABS[0];
+  const shown = sheets
+    .map((sheet) => ({ ...sheet, shownRows: sheet.rows.filter(current.shows) }))
+    .filter((sheet) => sheet.shownRows.length > 0);
+  const counts = {
+    review: items.filter(isWaiting).length,
+    approved: items.filter((s) => s.review_state === 'approved').length,
+  };
+  const waiting = counts.review;
+  const startHere = view === 'review' && start;
+
   return (
     <div className={view === 'gradebook' ? 'max-w-[1400px] mx-auto' : 'max-w-[1100px] mx-auto'}>
       {/* Header */}
@@ -112,10 +127,19 @@ function GradesInner() {
               <Inbox className="w-4 h-4" /> Grade from Classroom
             </Link>
           )}
+          {/* On Review, reviewing is what the page is for; Scan & Grade brings papers in, so it steps back. */}
           <Link href="/grading/scan"
-            className="action-primary flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold">
+            className={startHere ? 'flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold' : 'action-primary flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold'}
+            style={startHere ? { background: 'white', border: '1px solid var(--border)', color: 'var(--text-mid)' } : undefined}>
             <Camera className="w-4 h-4" /> Scan &amp; Grade
           </Link>
+          {startHere && (
+            <Link href={start.href}
+              className="action-primary flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-extrabold">
+              <Play className="w-4 h-4" /> Start reviewing
+              <span className="font-semibold" style={{ opacity: 0.85 }}>· {plural(start.papers, 'paper')}</span>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -136,13 +160,13 @@ function GradesInner() {
       {view === 'gradebook' ? (
         <Gradebook classId={activeClassId} className={activeClass?.name} onReview={() => setView('review')} />
       ) : (<>
-      {/* Tabs with badges */}
+      {/* Which papers */}
       <div className="flex gap-2 mb-5 flex-wrap">
         {TABS.map(t => {
           const count = counts[t.id];
           const active = tab === t.id;
           return (
-            <button key={t.id} onClick={() => setTab(t.id)}
+            <button key={t.id} type="button" onClick={() => setTab(t.id)} aria-pressed={active}
               className="px-3 py-1.5 rounded-xl text-[13px] font-semibold flex items-center gap-2"
               style={active
                 ? { background: 'var(--coral)', color: 'white' }
@@ -161,21 +185,8 @@ function GradesInner() {
         })}
       </div>
 
-      {tab === 'ready' && submissions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 mb-4 rounded-xl px-4 py-3" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
-          <p className="flex-1 min-w-[220px] text-[13px]" style={{ color: 'var(--text-mid)' }}>
-            Lulia found nothing to question on these. Open any of them to check, or approve them together.
-          </p>
-          <button type="button" disabled={approving} onClick={approveReady}
-            className="action-primary flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-bold">
-            {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-            Approve the {submissions.length}
-          </button>
-        </div>
-      )}
       {notice && <p role={notice.bad ? 'alert' : 'status'} className="text-[13px] mb-3 font-semibold" style={{ color: notice.bad ? 'var(--red)' : 'var(--green-text)' }}>{notice.text}</p>}
 
-      {/* Submissions */}
       {loading ? (
         <div className="space-y-2">
           {[1,2,3].map(i => (
@@ -191,15 +202,15 @@ function GradesInner() {
           <p className="text-[13px] mb-4" style={{ color: 'var(--text-mid)' }}>{loadError}</p>
           <button type="button" onClick={load} className="action-primary px-4 py-2 rounded-xl text-[13px] font-bold">Try again</button>
         </div>
-      ) : submissions.length === 0 ? (
+      ) : shown.length === 0 ? (
         <div className="rounded-card p-12 text-center"
           style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <CheckCircle className="w-12 h-12 mx-auto mb-3" style={{ color: 'var(--sage)', opacity: 0.4 }} />
           <h3 className="font-serif text-[18px] mb-1" style={{ color: 'var(--text-dark)' }}>
-            {tab === 'review' || tab === 'ready' ? 'All caught up!' : 'No papers yet'}
+            {tab === 'review' ? 'All caught up!' : 'No papers yet'}
           </h3>
           <p className="text-[13px] mb-4" style={{ color: 'var(--text-mid)' }}>
-            {tab === 'review' || tab === 'ready'
+            {tab === 'review'
               ? 'Nothing is waiting for you here.'
               : 'Scan a stack to get started.'}
           </p>
@@ -216,51 +227,108 @@ function GradesInner() {
           </div>
         </div>
       ) : (
-        <div className="rounded-card overflow-hidden"
-          style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
-          <table className="w-full">
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border)' }}>
-                {['Student', 'Assignment', 'Method', 'Status', 'Score', 'Date'].map(h => (
-                  <th key={h} className="text-left px-4 py-3 text-[10px] uppercase tracking-wider font-bold"
-                    style={{ color: 'var(--text-light)' }}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {submissions.map(s => (
-                <tr key={s.submission_id}
-                  className="cursor-pointer transition-colors"
-                  style={{ borderBottom: '1px solid var(--border)' }}
-                  onClick={() => router.push(`/grades/${s.submission_id}`)}
-                  onMouseEnter={e => e.currentTarget.style.background = 'var(--cream)'}
-                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-                  <td className="px-4 py-3 text-[13px] font-semibold" style={{ color: 'var(--text-dark)' }}>
-                    <Link href={`/grades/${s.submission_id}`} onClick={e => e.stopPropagation()}>{s.student_name || 'Unknown'}</Link>
-                  </td>
-                  <td className="px-4 py-3 text-[12px]" style={{ color: 'var(--text-mid)' }}>
-                    {s.assignment_title || '—'}
-                  </td>
-                  <td className="px-4 py-3 text-[11px] uppercase font-semibold" style={{ color: 'var(--text-light)' }}>
-                    {METHODS[s.submission_method] || s.submission_method || s.item_type || '—'}
-                  </td>
-                  <td className="px-4 py-3">
-                    <StatusPill state={s.review_state} />
-                  </td>
-                  <td className="px-4 py-3 text-[13px] font-bold" style={{ color: 'var(--coral)' }}>
-                    {s.percentage != null ? `${s.percentage}%` : '—'}
-                  </td>
-                  <td className="px-4 py-3 text-[11px]" style={{ color: 'var(--text-light)' }}>
-                    {s.created_at ? new Date(s.created_at).toLocaleDateString() : ''}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          {shown.map((sheet) => (
+            <SheetCard key={sheet.key} sheet={sheet} tab={tab}
+              open={opened[sheet.key] ?? shown.length === 1}
+              onToggle={() => setOpened((o) => ({ ...o, [sheet.key]: !(o[sheet.key] ?? shown.length === 1) }))}
+              approving={approving === sheet.key} onApprove={() => approveReady(sheet)}
+              onOpenPaper={(id) => router.push(`/grades/${id}`)} />
+          ))}
         </div>
       )}
       </>)}
     </div>
+  );
+}
+
+/** One sheet: what waits on it, a button into its queue, and its papers in the order the queue takes them. */
+function SheetCard({ sheet, tab, open, onToggle, approving, onApprove, onOpenPaper }) {
+  const methods = sheet.methods.map((m) => METHODS[m] || m).join(' and ');
+  const facts = [
+    methods,
+    dayOf(sheet.latest),
+    sheet.needs > 0 && `${sheet.needs} need${sheet.needs === 1 ? 's' : ''} you`,
+    sheet.ready > 0 && `${sheet.ready} ready to approve`,
+    sheet.approved > 0 && `${sheet.approved} of ${sheet.rows.length} approved`,
+    sheet.average != null && `average ${sheet.average}%`,
+  ].filter(Boolean);
+  const rows = sheet.shownRows;
+  const listId = `papers-${sheet.key.replace(/[^a-zA-Z0-9-]/g, '')}`;
+  return (
+    <section className="rounded-card overflow-hidden" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+      <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
+        <div className="flex-1 min-w-[240px]">
+          <h2 className="text-[15px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{sheet.title}</h2>
+          <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{facts.join(' · ')}</p>
+        </div>
+        {sheet.ready > 0 && (
+          <button type="button" disabled={approving} onClick={onApprove}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold disabled:opacity-60"
+            style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--teal)' }}>
+            {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+            Approve the {sheet.ready} ready
+          </button>
+        )}
+        {sheet.firstId && (
+          <Link href={`/grades/${sheet.firstId}`}
+            className="action-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-extrabold">
+            Review {sheet.waiting} <ArrowRight className="w-4 h-4" aria-hidden />
+          </Link>
+        )}
+      </div>
+      <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={listId}
+        className="w-full flex items-center gap-1.5 px-4 py-2 text-[12.5px] font-bold text-left"
+        style={{ borderTop: '1px solid var(--border)', color: 'var(--text-mid)' }}>
+        {open ? <ChevronDown className="w-4 h-4" aria-hidden /> : <ChevronRight className="w-4 h-4" aria-hidden />}
+        {open ? 'Hide the papers' : `Show the ${plural(rows.length, 'paper')}`}
+      </button>
+      {open && (
+        <table id={listId} className="w-full" style={{ borderTop: '1px solid var(--border)' }}>
+          <thead>
+            <tr style={{ borderBottom: '1px solid var(--border)' }}>
+              {['Student', tab === 'approved' ? null : 'What is left', tab === 'review' ? null : 'Status', 'Score'].filter(Boolean).map(h => (
+                <th key={h} className="text-left px-4 py-2.5 text-[10px] uppercase tracking-wider font-bold"
+                  style={{ color: 'var(--text-light)' }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => {
+              const why = rowReason(s);
+              return (
+                <tr key={s.submission_id}
+                  className="cursor-pointer transition-colors"
+                  style={{ borderBottom: '1px solid var(--border)' }}
+                  onClick={() => onOpenPaper(s.submission_id)}
+                  onMouseEnter={e => e.currentTarget.style.background = 'var(--cream)'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                  <td className="px-4 py-2.5 text-[13px] font-semibold" style={{ color: 'var(--text-dark)' }}>
+                    <Link href={`/grades/${s.submission_id}`} onClick={e => e.stopPropagation()}>{s.student_name || 'Whose paper?'}</Link>
+                  </td>
+                  {tab !== 'approved' && (
+                    <td className="px-4 py-2.5 text-[12.5px]" style={{ color: why?.blocks ? 'var(--text-dark)' : 'var(--text-mid)' }}>
+                      {why ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          {why.blocks && <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--amber)' }} aria-hidden />}
+                          {why.text}
+                        </span>
+                      ) : '—'}
+                    </td>
+                  )}
+                  {tab !== 'review' && (
+                    <td className="px-4 py-2.5"><StatusPill state={s.review_state} /></td>
+                  )}
+                  <td className="px-4 py-2.5 text-[13px] font-bold" style={{ color: lowScore(s.percentage) ? 'var(--coral)' : 'var(--text-dark)' }}>
+                    {s.percentage != null ? `${Number(s.percentage)}%` : '—'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }
 
