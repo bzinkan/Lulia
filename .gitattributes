@@ -1,0 +1,3 @@
+# Terraform uploads this file to CloudFront byte for byte. On a Windows checkout git would
+# hand it over with CRLF line endings, and every plan would then want to change the files gate.
+infra/terraform/files_gate.js text eol=lf
