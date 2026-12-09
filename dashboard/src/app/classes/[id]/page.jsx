@@ -180,7 +180,7 @@ function SiteResults({classId,receipt}) {
 /** The class's gradebook (Phase 89): the same grid as Grades, with its exports. */
 function Grades({ classId, className }) {
   const router = useRouter();
-  return <Gradebook classId={classId} className={className} onReview={() => router.push('/grades')} />;
+  return <Gradebook classId={classId} className={className} onReview={() => router.push('/grades?view=review')} />;
 }
 /** One class's folder. The address decides the class, and the tab bar follows it. */
 export default function ClassFolder() {
