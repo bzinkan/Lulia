@@ -1,0 +1,557 @@
+"""A quiz becomes a Google Form that Google takes, and an attached quiz is copied, not rewritten (Phase 196).
+
+Brian, 2026-12-09: "i uploaded a quiz. I wanted to make it a google forms quiz. it wouldnt work". He attached his
+quiz in Create's box with "create a google forms quiz. do not add the answer key.", Lulia wrote a new quiz like
+it, and the Google Form button answered "Google declined this request. Review the item or attachment."
+
+The quiz below is the one Lulia wrote for him that day, as it was stored (the names in it are the writer's own
+made-up ones). Google is a stand-in here: the test stack has no Google connection. What is real is the Form
+Lulia asks for, what it does when Google refuses, and where an attached quiz goes.
+
+Run: docker compose exec api pytest tests/test_quiz_to_google_form.py -q
+"""
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+
+import httpx
+import pytest
+
+from src.lms_agents.tools import chat_pictures as cp
+from src.lms_agents.tools import create_orchestrator as orch
+from src.lms_agents.tools import file_quiz as fq
+from src.lms_agents.tools import google_exports as ge
+from src.lms_agents.tools import google_integration_sync as sync
+from src.lms_agents.tools.classroom_publication import student_question_text
+from src.lms_agents.tools.sheet_text import lettered_choices, question_lines
+from tests.test_chat_pictures import PIC, create, pictures  # noqa: F401 - create and pictures are fixtures
+from tests.test_print_for_class import _sql
+from tests.test_scan_batches import API, _auth, _new_class, _register
+
+try:  # tests/ has no __init__.py; pytest puts the directory on sys.path
+    from test_chat_first_phase2 import CLASS_ID, turn, world  # noqa: F401 - world is a fixture
+except ImportError:  # pragma: no cover
+    from tests.test_chat_first_phase2 import CLASS_ID, turn, world  # noqa: F401
+
+WORDS = "create a google forms quiz. do not add the answer key."      # what Brian typed beside his file
+
+BANK = [
+    "A. Test: compare results under different conditions",
+    "B. Demonstration: show a process",
+    "C. Model: represent something",
+    "D. Evaporation: liquid water changes to water vapor",
+    "E. Condensation: water vapor changes to liquid water",
+    "F. Precipitation: water falls from clouds as rain, snow, or hail",
+    "G. Igneous rock: forms when melted rock cools and hardens",
+    "H. Sedimentary rock: forms when layers of sediment press and stick together",
+    "I. Metamorphic rock: forms when existing rock changes under heat and pressure",
+]
+QUIZ = [
+    ("Mei sees a white, shiny mineral sample. It scratches a penny. Name three properties she observed.",
+     "Color, shininess (or luster), and hardness."),
+    ("A natural, nonliving solid has its own set of properties. What might it be?\nA. A mineral\nB. A cloud\nC. A leaf\nD. A plastic bead",
+     "A. A mineral"),
+    ("Luis compares water loss from covered and uncovered cups. Which investigation type from A–C fits?", "A. Test"),
+    ("A rock has layers of pressed sediment. Which description fits?\nA. Sedimentary rock: pressed layers\n"
+     "B. Igneous rock: cooled melted rock\nC. Metamorphic rock: changed by heat and pressure", "A. Sedimentary rock: pressed layers"),
+    ("Two cups start equally full. After a day, the uncovered cup has less water. Why?",
+     "Water evaporated from the uncovered cup into the air."),
+    ("Amara repeats her mineral scratch test. Why?\nA. To check whether the result happens again\n"
+     "B. To change the sample's color\nC. To make the sample bigger", "A. To check whether the result happens again"),
+    ("Drops form on a cool lid above a cup of warm water. Match the process to D–F.", "E. Condensation"),
+    ("A rock formed when melted rock cooled. Match it to G–I and explain your choice.",
+     "G. Igneous rock. Its formation matches melted rock cooling and hardening."),
+]
+
+
+def _row(quiz=QUIZ, bank=BANK, template="quiz_test", **content):
+    questions = [{"question_number": n, "question_text": text} for n, (text, _) in enumerate(quiz, start=1)]
+    key = [{"question_number": n, "correct_answer": answer, "points": 1} for n, (_, answer) in enumerate(quiz, start=1)]
+    body = {"title": "Rocks, Minerals, Water, and Investigations Quiz",
+            "instructions": "Enter your name. Answer each question using the choices or matching word bank.",
+            "questions": questions, **({"word_bank": bank} if bank else {}), **content}
+    return {"title": body["title"], "version": 1, "output_template_id": template, "content_json": body,
+            "work_order": {"grade_level": "5", "subject": "Science", "output_template_id": template},
+            "answer_key": {"answer_key": key}}
+
+
+def _question(plan, number):
+    item = next(i for i in plan["items"] if i["title"].startswith(f"{number}. "))
+    return item, item["questionItem"]["question"]
+
+
+def _values(question):
+    return [o["value"] for o in question["choiceQuestion"]["options"]]
+
+
+def _right(question):
+    return [a["value"] for a in question["grading"]["correctAnswers"]["answers"]]
+
+
+# ---------------------------------------------------------------------------
+# 1. The Form Lulia asks Google for
+# ---------------------------------------------------------------------------
+def test_nothing_google_shows_on_one_line_leaves_with_a_line_break():
+    plan = ge.form_plan(_row())
+    assert "\n" not in plan["title"]
+    for item in plan["items"]:
+        assert item["title"] and "\n" not in item["title"] and "\r" not in item["title"]
+        choices = ((item.get("questionItem") or {}).get("question") or {}).get("choiceQuestion") or {}
+        assert all(o["value"] and "\n" not in o["value"] for o in choices.get("options") or [])
+    # The same holds whatever a writer puts in a title or a choice.
+    odd = _row(quiz=[("Read both lines.\r\nThen pick one.", "B")], bank=None, title="Rocks\nand Minerals")
+    odd["content_json"]["questions"][0]["options"] = ["wet\nsand", "dry sand"]
+    plan = ge.form_plan(odd)
+    item, question = _question(plan, 1)
+    assert plan["title"] == "Rocks and Minerals" and item["title"] == "1. Read both lines."
+    assert item["description"] == "Then pick one." and _values(question) == ["wet sand", "dry sand"]
+    assert _right(question) == ["dry sand"]
+
+
+def test_choices_written_into_a_question_are_the_forms_choices():
+    plan = ge.form_plan(_row())
+    item, question = _question(plan, 2)
+    assert item["title"] == "2. A natural, nonliving solid has its own set of properties. What might it be?"
+    assert "description" not in item and question["choiceQuestion"]["type"] == "RADIO"
+    assert _values(question) == ["A mineral", "A cloud", "A leaf", "A plastic bead"] and _right(question) == ["A mineral"]
+    _, fourth = _question(plan, 4)
+    assert _right(fourth) == ["Sedimentary rock: pressed layers"] and len(_values(fourth)) == 3
+    _, sixth = _question(plan, 6)                           # "Why?" with choices is a pick, not an explanation
+    assert _right(sixth) == ["To check whether the result happens again"]
+
+
+def test_a_word_bank_is_shown_and_a_question_answered_from_it_picks_its_entry():
+    plan = ge.form_plan(_row())
+    titles = [i["title"] for i in plan["items"]]
+    assert titles[:3] == ["Your name", "Word bank", "1. Mei sees a white, shiny mineral sample. It scratches a penny. "
+                                                    "Name three properties she observed."]
+    assert plan["items"][1]["description"].split("\n") == BANK and "textItem" in plan["items"][1]
+    _, third = _question(plan, 3)                           # "from A–C": the three entries it names
+    assert third["choiceQuestion"]["type"] == "RADIO" and _values(third) == BANK[:3] and _right(third) == [BANK[0]]
+    _, seventh = _question(plan, 7)
+    assert _values(seventh) == BANK[3:6] and _right(seventh) == [BANK[4]]
+    # A key that says more than the entry ("...and explain your choice") is written, and the teacher marks it.
+    _, eighth = _question(plan, 8)
+    assert eighth["textQuestion"] == {"paragraph": True} and "correctAnswers" not in eighth["grading"]
+    # A long key is never matched letter for letter against what a child types.
+    _, first = _question(plan, 1)
+    assert first["textQuestion"] == {"paragraph": True} and "correctAnswers" not in first["grading"]
+    assert (plan["graded"], plan["manual"]) == (5, 3)
+    assert plan["description"].startswith("Enter your name.")
+
+
+@pytest.mark.parametrize("answer, entry", [
+    ("E", 4), ("e.", 4), ("(E)", 4), ("E. Condensation", 4), ("Condensation", 4), ("condensation: water vapor changes to liquid water", 4),
+    ("E. Condensation: water vapor changes to liquid water", 4), ("G) Igneous rock", 6),
+    ("E. Evaporation", None),                               # the letter and the words disagree
+    ("G. Igneous rock. It formed when melted rock cooled.", None),
+    ("Rock", None), ("Z", None), ("", None), ("Condensation and precipitation", None),
+])
+def test_which_word_bank_entry_a_key_names(answer, entry):
+    assert ge._bank_entry(BANK, answer) == (BANK[entry] if entry is not None else None)
+
+
+def test_a_bank_without_letters_and_a_long_one():
+    words = ["evaporation", "condensation", "precipitation", "runoff", "collection", "transpiration"]
+    plan = ge.form_plan(_row(quiz=[("Water vapor cools into drops. Which word names this?", "condensation"),
+                                    ("What is 6 + 6?", "12")], bank=words))
+    _, first = _question(plan, 1)
+    assert first["choiceQuestion"]["type"] == "DROP_DOWN" and _values(first) == words and _right(first) == ["condensation"]
+    _, second = _question(plan, 2)                          # a key that is no entry of the bank is typed, as before
+    assert second["textQuestion"] == {"paragraph": False} and _right(second) == ["12"]
+    assert ge._bank_entry(["one word"], "one word") is None             # one entry is not a choice
+    assert ge._bank({"word_bank": ["a\nb", "a b", "", 7, {"x": 1}]}) == ["a b", "7"]
+
+
+@pytest.mark.parametrize("text, found", [
+    ("Which is a mineral?\nA. Quartz\nB. A leaf", ("Which is a mineral?", ["Quartz", "A leaf"])),
+    ("Which is a mineral? A. Quartz  B. A leaf  C. A cloud", ("Which is a mineral?", ["Quartz", "A leaf", "A cloud"])),
+    ("Pick one:\nA. Quartz\nB. A leaf\nExplain your choice.", None),      # more than a pick
+    ("Which is a mineral?\nA. Quartz", None), ("Name a mineral.", None), ("", None),
+])
+def test_choices_are_read_from_a_question_only_when_they_end_it(text, found):
+    assert lettered_choices(text) == found
+    if found:                                               # and the sheet still prints them as it did
+        assert question_lines(text).split("\n")[0] == found[0]
+
+
+def test_choices_in_a_question_are_used_only_when_the_key_names_one_of_them():
+    stem = "Which is a mineral?\nA. Quartz\nB. A leaf\nC. A cloud"
+    for answer, kind in (("A", "RADIO"), ("Quartz", "RADIO"), ("B. A leaf", "RADIO"), ("Quartz, because it is a solid", "RADIO"),
+                         ("Quartz, never a leaf", None), ("B. Quartz", None), ("", None)):
+        item, question = _question(ge.form_plan(_row(quiz=[(stem, answer)], bank=None)), 1)
+        if kind:
+            assert question["choiceQuestion"]["type"] == kind and item["title"] == "1. Which is a mineral?"
+        else:                                               # the question stays whole, one line a choice, to be written
+            assert "choiceQuestion" not in question and item["title"] == "1. Which is a mineral?"
+            assert item["description"] == "A. Quartz\nB. A leaf\nC. A cloud"
+    same = "Which is right?\nA. Quartz\nB. quartz"                        # two choices a Form would show as one
+    assert "choiceQuestion" not in _question(ge.form_plan(_row(quiz=[(same, "A")], bank=None)), 1)[1]
+
+
+def test_true_or_false_is_a_pick_and_never_a_word_to_spell():
+    plan = ge.form_plan(_row(quiz=[("True or false: quartz is a mineral.", "True"),
+                                    ("Is a leaf a mineral? Write true or false.", "false.")], bank=None))
+    for number, right in ((1, "True"), (2, "False")):
+        _, question = _question(plan, number)
+        assert question["choiceQuestion"]["type"] == "RADIO" and _values(question) == ["True", "False"]
+        assert _right(question) == [right]
+    assert (plan["graded"], plan["manual"]) == (2, 0)
+
+
+def test_a_sheets_parts_are_headings_once_and_classroom_text_still_reads():
+    row = _row(quiz=[("What is 2 + 2?", "4"), ("What is 3 + 3?", "6"), ("Name the largest planet.", "Jupiter")],
+               bank=["Jupiter", "Mars"], template="worksheet")
+    for question, section in zip(row["content_json"]["questions"], ("Part A: Sums", "Part A: Sums", "Part B: Space")):
+        question["section"] = section
+    plan = ge.form_plan(row)
+    assert [i["title"] for i in plan["items"]] == ["Your name", "Word bank", "Part A: Sums", "1. What is 2 + 2?",
+                                                   "2. What is 3 + 3?", "Part B: Space", "3. Name the largest planet."]
+    assert "description" not in plan["items"][2] and "textItem" in plan["items"][2]
+    text = student_question_text(row)                       # a heading has no description: it must not stop the text
+    assert "Part A: Sums\n\n1. What is 2 + 2?" in text and "Word bank\nJupiter\nMars" in text
+    assert "3. Name the largest planet.\nJupiter\nMars" in text
+
+
+# ---------------------------------------------------------------------------
+# 2. When Google says no
+# ---------------------------------------------------------------------------
+class Google:
+    """Stands in for Google. `refuses(requests)` returns Google's reason for refusing a batch, or nothing."""
+
+    def __init__(self, refuses=lambda requests: None, status=400):
+        self.calls, self.refuses, self.status, self.made = [], refuses, status, 0
+
+    async def json(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        if method == "POST" and url == ge.FORMS:
+            self.made += 1
+            return {"formId": f"form{self.made}", "responderUri": f"https://docs.google.com/forms/d/e/form{self.made}/viewform"}
+        if url.endswith(":batchUpdate"):
+            why = self.refuses(kwargs["json"]["requests"])
+            if why:
+                error = sync._google_error(self.status)
+                error.detail = why
+                raise error
+        return {}
+
+    def batches(self, form):
+        return [k["json"]["requests"] for m, u, k in self.calls if u == f"{ge.FORMS}/{form}:batchUpdate"]
+
+    def trashed(self):
+        return [u.rsplit("/", 1)[-1] for m, u, k in self.calls if m == "PATCH" and k.get("json") == {"trashed": True}]
+
+
+def _created(requests):
+    return [r["createItem"]["item"] for r in requests if "createItem" in r]
+
+
+@pytest.fixture
+def saving(monkeypatch):
+    kept = []
+    monkeypatch.setattr(ge, "drive_subject", lambda teacher_id: "subject-1")
+    monkeypatch.setattr(ge, "_record", lambda *args, **kwargs: kept.append((args, kwargs)))
+
+    def with_google(google):
+        async def api_for(*_args, **_kwargs):
+            return google
+        monkeypatch.setattr(ge, "api_for", api_for)
+        return google
+
+    with_google.kept = kept
+    return with_google
+
+
+def _no_line_breaks(requests):
+    """Google as it treated the quiz that day, on the belief that a line break in a title is what it refused."""
+    for item in _created(requests):
+        choices = ((item.get("questionItem") or {}).get("question") or {}).get("choiceQuestion") or {}
+        if "\n" in item["title"] or any("\n" in o["value"] for o in choices.get("options") or []):
+            return "INVALID_ARGUMENT Displayed text cannot contain newlines"
+    return None
+
+
+def test_the_quiz_goes_to_google_in_one_request_and_nothing_is_trashed(saving):
+    google = saving(Google(_no_line_breaks))
+    result = asyncio.run(ge.make_form("teacher", "assignment", _row()))
+    assert google.made == 1 and not google.trashed() and len(google.batches("form1")) == 1
+    assert len(_created(google.batches("form1")[0])) == 10               # the name, the word bank and eight questions
+    assert (result["graded"], result["manual"], result["plain"]) == (5, 3, 0)
+    assert result["url"].endswith("/form1/edit") and result["responder_url"].endswith("/form1/viewform")
+    assert saving.kept[-1][0][:3] == ("teacher", "form", "form1")
+    assert google.calls[-1][1].endswith(":setPublishSettings")
+
+
+def test_one_item_google_will_not_take_goes_in_plainly_and_the_rest_stay(saving, caplog):
+    def refuses(requests):                                  # for a reason nobody foresaw, one choice question
+        for item in _created(requests):
+            question = (item.get("questionItem") or {}).get("question") or {}
+            if any("mineral" in o["value"] for o in (question.get("choiceQuestion") or {}).get("options") or []):
+                return "INVALID_ARGUMENT something about question 2"
+        return None
+
+    google = saving(Google(refuses))
+    with caplog.at_level("WARNING"):
+        result = asyncio.run(ge.make_form("teacher", "assignment", _row()))
+    assert google.made == 2 and google.trashed() == ["form1"]            # the Form that stayed empty is not left behind
+    sent = google.batches("form2")
+    assert "updateSettings" in sent[0][0] and not _created(sent[0])      # settings first, then one item at a time
+    places = [r["createItem"]["location"]["index"] for batch in sent[1:] for r in batch]
+    assert places == [0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9]                   # question 2 twice: as written, then plainly
+    plain = _created(sent[5])[0]
+    assert plain["title"].startswith("2. A natural, nonliving solid") and plain["questionItem"]["question"] == {
+        "required": False, "textQuestion": {"paragraph": True}}
+    assert plain["description"] == "Choices: A mineral | A cloud | A leaf | A plastic bead"
+    assert (result["graded"], result["manual"], result["plain"]) == (4, 4, 1)
+    assert result["url"].endswith("/form2/edit") and saving.kept[-1][0][2] == "form2"
+    # Google's own words are kept for Lulia's log, and nowhere a teacher reads.
+    assert "something about question 2" in caplog.text and "something about" not in json.dumps(result)
+
+
+def test_a_form_google_cannot_fill_is_trashed_and_the_teacher_is_told_plainly(saving):
+    google = saving(Google(lambda requests: "INVALID_ARGUMENT no" if _created(requests) else None))
+    with pytest.raises(sync.SyncError) as refused:
+        asyncio.run(ge.make_form("teacher", "assignment", _row()))
+    assert refused.value.code == "form_refused" and refused.value.status == 422
+    assert "nothing was left in your Drive" in str(refused.value) and "INVALID" not in str(refused.value)
+    assert google.trashed() == ["form1", "form2"] and not saving.kept
+
+    # Google being away is not a quiz it refused: the empty Form goes, the error is Google's, nothing is tried again.
+    away = saving(Google(lambda requests: "UNAVAILABLE", status=503))
+    with pytest.raises(sync.SyncError) as failed:
+        asyncio.run(ge.make_form("teacher", "assignment", _row()))
+    assert failed.value.code == "google_unavailable" and away.made == 1 and away.trashed() == ["form1"]
+
+
+def test_a_refused_item_is_as_plain_as_a_form_can_hold():
+    choice = {"title": "2. Which\none?", "description": "Look at\nthe list.", "questionItem": {"question": {
+        "required": True, "choiceQuestion": {"type": "RADIO", "options": [{"value": "a"}, {"value": "b"}]},
+        "grading": {"pointValue": 1, "correctAnswers": {"answers": [{"value": "a"}]}}}}}
+    assert ge._plain_item(choice) == {"title": "2. Which one?", "description": "Look at the list. Choices: a | b",
+                                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}}}}
+    assert ge._plain_item({"title": "Word bank", "description": "a\nb", "textItem": {}}) == {
+        "title": "Word bank", "description": "a b", "textItem": {}}
+    assert ge._plain_item({"title": "", "textItem": {}}) == {"title": "Question", "textItem": {}}
+
+
+def test_googles_reason_is_kept_on_the_error_and_never_shown(monkeypatch):
+    reason = "Invalid requests[3].createItem: Displayed text cannot\ncontain newlines"
+    answers = iter([httpx.Response(400, json={"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": reason}}),
+                    httpx.Response(400, content=b"<html>Bad Request</html>"),
+                    httpx.Response(403, json={"error": "denied"})])
+    real = httpx.AsyncClient
+    monkeypatch.setattr(sync.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(lambda request: next(answers)), **kw))
+    api = sync.GoogleAPI("token")
+    details = []
+    for code in ("google_invalid_request", "google_invalid_request", "permission"):
+        with pytest.raises(sync.SyncError) as refused:
+            asyncio.run(api.json("POST", f"{ge.FORMS}/form1:batchUpdate", json={"requests": []}))
+        assert refused.value.code == code and "newlines" not in str(refused.value)
+        details.append(refused.value.detail)
+    assert details == ["INVALID_ARGUMENT Invalid requests[3].createItem: Displayed text cannot contain newlines", "", ""]
+    assert sync.SyncError("x", "y").detail == ""
+
+
+# ---------------------------------------------------------------------------
+# 3. A quiz attached in Create's box and asked for as a Google Form
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("text", [
+    WORDS, "make this a google form", "turn this into a Google Form", "google form please", "Google Forms quiz",
+    "Make a Google Form quiz from this", "convert my quiz to a google form", "can you make this quiz a google form?",
+    "create a google form quiz without the answers", "google form quiz. leave the answer key out",
+])
+def test_words_that_ask_for_the_attached_quiz_itself_as_a_form(text):
+    assert orch.attached_quiz_wanted(text) is True
+
+
+@pytest.mark.parametrize("text", [
+    "a google form quiz like this", "make a Google Form quiz similar to this one", "a Google Form quiz on fractions",
+    "google form quiz on the water cycle like this", "make a quiz", "put it in a google doc", "turn this into Google Slides", "",
+])
+def test_words_that_ask_for_a_new_one_or_for_something_else(text):
+    assert orch.attached_quiz_wanted(text) is False
+
+
+@pytest.fixture
+def drive(monkeypatch):
+    from src.lms_agents.tools import google_connections
+    monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: True)
+
+
+def test_an_attached_quiz_asked_for_as_a_form_is_copied_and_never_written_again(world, drive, monkeypatch):  # noqa: F811
+    new_id, seen = "11111111-2222-3333-4444-555555555555", {}
+    pages = [(cp.ATTACHED, b"page 1"), (cp.ATTACHED, b"page 2")]
+    monkeypatch.setattr(cp, "as_pages", lambda teacher_id, ids: pages if list(ids) == [PIC] else pytest.fail("another file"))
+    monkeypatch.setattr(cp, "read", lambda *a, **k: pytest.fail("the quiz is copied, not described"))
+    monkeypatch.setattr(orch, "intent_llm", lambda *a, **k: pytest.fail("no model call decides this"))
+
+    def create_quiz(conn, **kw):
+        seen.update(kw)
+        world["artifacts"][new_id] = {"assignment_id": new_id, "status": "complete", "output_template_id": "quiz_test"}
+        return {"assignment_id": new_id, "title": "Earth Science Quiz", "questions": 8, "key_from": "file",
+                "check_these": [], "pictures": 0, "file_name": cp.ATTACHED}
+
+    monkeypatch.setattr(fq, "create", create_quiz)
+    out = turn(message=WORDS, pictures=[PIC], class_id=CLASS_ID)
+    msg = out["message"]
+    assert msg["kind"] == "from_file" and msg["artifact_id"] == new_id and out["artifact"]["assignment_id"] == new_id
+    assert seen["files"] == pages and seen["key_files"] == [] and seen["class_id"] == CLASS_ID
+    assert msg["text"].startswith("I read 8 questions from your file and kept them as printed.")
+    assert "The answers are the ones in your file." in msg["text"]
+    assert msg["actions"] == [{"type": "google", "kind": "form", "assignment_id": new_id,
+                               "label": orch.GOOGLE_BUTTONS["form"], "primary": True}]
+    assert out["context"]["google"] == "form" and out["context"]["artifact_id"] == new_id and not world["enqueued"]
+    thread = world["threads"][out["thread_id"]]
+    assert [(m["role"], m["text"]) for m in thread["messages"]][0] == ("teacher", WORDS)      # said once, never "Uploaded"
+    assert [m["role"] for m in thread["messages"]] == ["teacher", "lulia"] and thread["artifact_ids"] == [new_id]
+
+
+def test_a_file_kept_only_in_part_is_sent_to_the_upload_window(world, drive, monkeypatch):  # noqa: F811
+    def part(teacher_id, ids):
+        raise cp.PictureProblem(cp.PART_KEPT)
+
+    monkeypatch.setattr(cp, "as_pages", part)
+    monkeypatch.setattr(cp, "read", lambda *a, **k: pytest.fail("nothing is read"))
+    monkeypatch.setattr(fq, "create", lambda *a, **k: pytest.fail("a part of a quiz is never copied as the quiz"))
+    out = turn(message="turn this into a google form", pictures=[PIC], class_id=CLASS_ID)
+    assert out["message"]["text"] == cp.PART_KEPT and out["message"]["actions"] == [orch.FILE_QUIZ_ACTION]
+    assert out["artifact"] is None and not world["enqueued"]
+
+
+def test_a_form_quiz_like_the_attached_one_is_still_written_fresh(create, drive, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cp, "as_pages", lambda *a, **k: pytest.fail("a new quiz was asked for"))
+    monkeypatch.setattr(fq, "create", lambda *a, **k: pytest.fail("a new quiz was asked for"))
+    out = turn(message="make a google form quiz like this", pictures=[PIC], class_id=CLASS_ID)
+    ((made, order),) = create["enqueued"]
+    assert order["output_template_id"] == "quiz_test" and order["picture_notes"] and out["context"]["google"] == "form"
+
+
+def _png(size=(850, 1100)) -> bytes:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", size, "white").save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _pdf(pages: int) -> bytes:
+    import fitz
+    doc = fitz.open()
+    for n in range(pages):
+        doc.new_page(width=612, height=792).insert_text((40, 60), f"{n + 1}. What is {n} + {n}? Write the sum on the line.", fontsize=12)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _docx() -> bytes:
+    from docx import Document
+    doc = Document()
+    doc.add_paragraph("1. What is it called when water turns into vapor?")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def test_what_was_attached_is_handed_over_as_pages_only_when_all_of_it_was_kept():
+    owner, other = _register("formpages")["teacher_id"], _register("formpages-other")["teacher_id"]
+    photo = cp.save(owner, _png())["picture_id"]
+    short = cp.save_file(owner, _pdf(2), "quiz.pdf")["picture_id"]
+    pages = cp.as_pages(owner, [photo, short])
+    assert [name for name, _ in pages] == [cp.ATTACHED] * 3 and all(data[:3] == b"\xff\xd8\xff" for _, data in pages)
+    assert fq.load(pages).kind == "pages"                   # what the reader of a teacher's own quiz takes
+    long = cp.save_file(owner, _pdf(cp.DOC_PAGES + 1), "long quiz.pdf")["picture_id"]
+    word = cp.save_file(owner, _docx(), "quiz.docx")["picture_id"]
+    for kept in (long, word):
+        with pytest.raises(cp.PictureProblem) as part:
+            cp.as_pages(owner, [kept])
+        assert str(part.value) == cp.PART_KEPT
+    with pytest.raises(cp.PictureProblem, match="no longer here"):      # another teacher's file is nobody's here
+        cp.as_pages(other, [photo])
+
+
+def test_through_the_api_an_attached_quiz_reaches_the_reader_that_copies_it():
+    teacher = _register("formroute")
+    class_id = _new_class(teacher)
+
+    def attach(pdf):
+        kept = httpx.post(f"{API}/api/v1/chat-pictures", headers=_auth(teacher), timeout=30,
+                          files={"file": ("quiz.pdf", pdf, "application/pdf")})
+        assert kept.status_code == 200, kept.text
+        return kept.json()["picture_id"]
+
+    def say(pictures):
+        r = httpx.post(f"{API}/api/v1/create/turns", headers=_auth(teacher), timeout=60,
+                       json={"message": WORDS, "class_id": class_id, "pictures": pictures})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    out = say([attach(_pdf(2))])                           # the test stack has no model key, and the copier says so
+    assert out["message"]["kind"] == "info" and out["message"]["text"] in (fq.NO_READER, fq.CANNOT_READ)
+    assert out["message"]["actions"][0]["type"] == "file_quiz" and out["artifact"] is None
+    long = say([attach(_pdf(cp.DOC_PAGES + 1))])           # only part of it was kept: the upload window takes it whole
+    assert long["message"]["text"] == cp.PART_KEPT and long["message"]["actions"] == [orch.FILE_QUIZ_ACTION]
+    made = _sql("SELECT COUNT(*) FROM assignments WHERE teacher_id = %s::uuid", teacher["teacher_id"])[0][0]
+    assert made == 0                                       # nothing was written in its place
+
+
+# ---------------------------------------------------------------------------
+# 4. From his pages to a Form, with only the reader and Google stood in
+# ---------------------------------------------------------------------------
+def _reading():
+    """A quiz built like the one he attached, in made-up words, as the reader of a teacher's file hands it over:
+    three questions with choices, three matching exercises of three items (a pick an item), and two to write,
+    every answer from the file's own key pages."""
+    def ask(text, kind, answer, choices=()):
+        return {"text": text, "kind": kind, "choices": list(choices), "answer": answer, "alternatives": [], "from_key": True,
+                "points": 1, "picture": None, "unsure": None}
+
+    def match(lead, pairs, choices):
+        return [ask(f"{lead}: {item}", "choice", answer, choices) for item, answer in pairs]
+
+    kinds, cycle, rocks = (["an experiment", "a demonstration", "a model"], ["evaporation", "condensation", "precipitation"],
+                           ["igneous", "sedimentary", "metamorphic"])
+    questions = [
+        ask("List three properties used to describe a mineral.", "open", "Any three of color, luster, hardness and streak."),
+        ask("What is a natural, nonliving solid with its own properties called?", "choice", "a mineral", ["a mineral", "a cloud", "a leaf"]),
+        *match("Write whether each project is an experiment, a demonstration or a model",
+               [("A clay volcano that shows the parts of a volcano", "a model"), ("Testing which soil holds the most water", "an experiment"),
+                ("Showing the class how vinegar fizzes on chalk", "a demonstration")], kinds),
+        ask("What is the dark part of soil made from rotted plants and animals?", "choice", "humus", ["humus", "sand", "clay", "gravel"]),
+        ask("Explain what the words inorganic and abiotic have in common.", "open", "Both describe things that are not living."),
+        ask("Why do scientists repeat an experiment?", "choice", "to check that the result happens again",
+            ["to check that the result happens again", "to make it take longer", "to use more supplies"]),
+        *match("Match each word to what it describes", [("Water falls from clouds", "precipitation"),
+               ("Liquid water becomes water vapor", "evaporation"), ("Water vapor becomes drops of liquid", "condensation")], cycle),
+        *match("Match each rock to how it forms", [("Melted rock cools and hardens", "igneous"),
+               ("Layers of sediment press together", "sedimentary"), ("Heat and pressure change a rock", "metamorphic")], rocks),
+    ]
+    return {"title": "Earth Science Quiz", "subject": "Science", "grade": "5", "instructions": "Answer every question.",
+            "passage": None, "about": "rocks, minerals and the water cycle", "questions": questions}
+
+
+def test_a_quiz_like_his_goes_from_attached_pages_to_a_form_that_marks_itself(saving):
+    from src.lms_agents.crews import assignment_crew as crew
+
+    source = fq.load([(cp.ATTACHED, _png())] * 4)           # two pages of quiz and two of key, as page pictures
+    built = fq.build(_reading(), source)
+    crew.fold_unprinted_options(built["content"])            # as `file_quiz.create` stores it
+    content = built["content"]
+    assert (content["title"], built["key_from"], len(content["questions"])) == ("Earth Science Quiz", "file", 14)
+    row = {"title": content["title"], "version": 1, "output_template_id": "quiz_test", "content_json": content,
+           "answer_key": built["rubric"], "work_order": {"source": "teacher_file", "grade_level": "5", "subject": "Science"}}
+
+    google = saving(Google(_no_line_breaks))
+    result = asyncio.run(ge.make_form("teacher", "assignment", row))
+    assert google.made == 1 and not google.trashed() and result["url"].endswith("/form1/edit")
+    assert (result["graded"], result["manual"], result["plain"], result["pictures_missing"]) == (12, 2, 0, 0)
+    items = _created(google.batches("form1")[0])
+    assert len(items) == 15 and items[0]["title"] == "Your name"
+    volcano = next(i for i in items if "A clay volcano" in i["title"])["questionItem"]["question"]
+    assert volcano["choiceQuestion"]["type"] == "RADIO" and _values(volcano) == ["an experiment", "a demonstration", "a model"]
+    assert _right(volcano) == ["a model"]
+    written = [i for i in items[1:] if "textQuestion" in i["questionItem"]["question"]]
+    assert [i["title"][:3] for i in written] == ["1. ", "7. "]                     # the two to write are the teacher's to mark
+    assert all("correctAnswers" not in i["questionItem"]["question"]["grading"] for i in written)
+    assert all("Choose one" not in i["title"] and "\n" not in i["title"] for i in items)

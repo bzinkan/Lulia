@@ -24,9 +24,9 @@ def student_question_text(row):
     paragraphs = [plan["description"]]
     for item in plan["items"][1:]:  # Classroom already knows the student.
         parts = [item["title"]]
-        if "textItem" in item:
+        if item.get("description"):         # a reading, the word bank, or the later lines of a question
             parts.append(item["description"])
-        else:
+        if "questionItem" in item:
             choices = item["questionItem"]["question"].get("choiceQuestion", {}).get("options", [])
             parts.extend(choice["value"] for choice in choices)
         paragraphs.append("\n".join(parts))

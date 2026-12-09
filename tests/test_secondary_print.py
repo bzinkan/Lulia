@@ -37,7 +37,9 @@ def test_form_preserves_equations_and_removes_only_real_structured_choices():
         row = _row(stem, options=options, answer="blue")
         plan = google_exports.form_plan(row)
         item = plan["items"][-1]
-        assert "\ny = x²" in item["title"] and "red" not in item["title"]
+        # A Form's title is one line (Google refuses a line break in it), so the equation is the line under it.
+        assert item["title"].endswith("Identify the curve.") and item["description"].startswith("y = x²")
+        assert "red" not in item["title"] + item["description"]
         question = item["questionItem"]["question"]
         assert [o["value"] for o in question["choiceQuestion"]["options"]] == options
         assert question["grading"]["correctAnswers"]["answers"] == [{"value": "blue"}]

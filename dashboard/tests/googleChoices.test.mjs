@@ -23,6 +23,13 @@ test('a saved Form says how many questions mark themselves', () => {
   assert.equal(googleResult('form', { existing: true, url: 'u' }).message, 'This sheet already has a Google Form.');
 });
 
+test('a Form says which items Google would only take as plain text', () => {
+  assert.equal(googleResult('form', { graded: 4, manual: 4, plain: 1 }).message,
+    'Google Form made. 4 questions mark themselves, 4 for you to mark in Forms. Google would not take 1 item as written, so it is in the Form as plain text. Check it there.');
+  assert.match(googleResult('form', { graded: 2, manual: 3, plain: 2 }).message, /would not take 2 items as written, so they are in the Form as plain text\. Check them there\.$/);
+  assert.doesNotMatch(googleResult('form', { graded: 5, manual: 3, plain: 0 }).message, /plain text/);
+});
+
 test('other files name the Google place they went to', () => {
   assert.deepEqual(googleResult('sheet', { url: 'u' }), { message: 'Saved to Google Sheets.', url: 'u', link: 'Open in Google Sheets' });
   assert.equal(googleResult('doc', { existing: true }).message, 'Already in your Google Drive.');

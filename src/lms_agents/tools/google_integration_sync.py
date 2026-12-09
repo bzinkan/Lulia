@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import json
 import logging
 import math
 import re
@@ -45,6 +46,8 @@ LESSON_PATTERN = re.compile(
 
 
 class SyncError(ValueError):
+    detail = ""      # Google's own words for a refusal (`_google_reason`): for a log, never for the teacher
+
     def __init__(self, code: str, message: str, status: int = 422):
         super().__init__(message)
         self.code = code
@@ -278,6 +281,25 @@ def _google_error(status: int) -> SyncError:
     return SyncError(code, message, status if status in {400, 401, 403, 404} else 502)
 
 
+async def _google_reason(response: httpx.Response) -> str:
+    """Why Google refused, in its own words: the status and message of its error body, on one line and no
+    longer than 300 characters. Kept on the error as ``detail`` and written nowhere here, so a caller decides
+    whether it belongs in its log. Without it a refused Form said only "400", and nobody could tell what Google
+    would not take (2026-12-09)."""
+    body = bytearray()
+    try:
+        async for chunk in response.aiter_bytes():
+            body.extend(chunk)
+            if len(body) > 16_000:
+                break
+        error = json.loads(bytes(body).decode("utf-8", "replace")).get("error")
+    except Exception:  # noqa: BLE001 - an error body that is not Google's usual JSON says nothing
+        return ""
+    if not isinstance(error, dict):
+        return ""
+    return " ".join(f"{error.get('status') or ''} {error.get('message') or ''}".split())[:300]
+
+
 def google_file_host(url: str) -> bool:
     """An address of Google's own that a file export link may lead to, so the token may be sent there."""
     try:
@@ -336,7 +358,9 @@ class GoogleAPI:
             async with httpx.AsyncClient(timeout=20, headers={"Authorization": f"Bearer {self.token}"}) as client:
                 async with client.stream(method, url, **kwargs) as response:
                     if response.status_code >= 400:
-                        raise _google_error(response.status_code)
+                        refused = _google_error(response.status_code)
+                        refused.detail = await _google_reason(response)
+                        raise refused
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
