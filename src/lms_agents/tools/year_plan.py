@@ -313,6 +313,36 @@ def jump_at(map_units: list[dict], made: set[str]) -> int:
     return begun[-1] + 1 if begun else 0
 
 
+NOW_PLACE = "now"
+
+
+def now_place(map_units: list[dict], made: set[str]) -> Optional[dict]:
+    """Teach it now as a place for a unit of the teacher's (Phase 194; Brian, 2026-12-09: "should be an option to 'teach
+    before Force and Motion'"): ahead of the written units nobody has started, where Teach it now puts a unit. None when
+    no written unit is left to go before. When the last written unit is held only by a week the teacher built, the place
+    is offered ``disabled`` with ``why``, because starting that week over is what lets a unit go first."""
+    live = [u for u in map_units if _live(u)]
+    if not live:
+        return None
+    at = jump_at(map_units, made)
+    passes = [str(u.get("name") or "Unit") for u in map_units[at:] if _live(u)]
+    if passes:
+        running = next((u for u in reversed(map_units[:at]) if _live(u)), None)
+        if running and any(not l.get("archived") and l.get("status", "pending") == "pending" for l in running.get("lessons") or []):
+            label = f"After {running.get('name') or 'Unit'}, before {passes[0]}"
+        else:
+            label = f"Now, before {passes[0]}"
+        return {"id": NOW_PLACE, "label": label, "passes": passes}
+    last = live[-1]
+    lessons = [l for l in last.get("lessons") or [] if not l.get("archived")]
+    if any(l.get("status") in ("completed", "skipped") or int(l.get("periods_taught") or 0) for l in lessons) \
+            or not any(l.get("status", "pending") == "pending" for l in lessons):
+        return None                       # the class is on it, or it is done: Next already follows it
+    name = str(last.get("name") or "Unit")
+    return {"id": NOW_PLACE, "label": f"Now, before {name}", "passes": [], "disabled": True,
+            "why": f"{name} is in a week you built. To teach this unit first, start that week over on Next Week."}
+
+
 def teach_options(unit: dict, waiting: list[dict], map_units: list[dict], made: set[str], taught: set[str]) -> dict:
     """What Teach it now does for a unit still to come: the written units it passes, the units still to come before it,
     the unit it follows when one is being taught, and for a unit with no lessons of the teacher's, the standards Lulia
@@ -1217,15 +1247,17 @@ def write_unit(class_id: str, teacher_id: str, key: str, today: date, *, client=
 # The teacher's own units
 # ---------------------------------------------------------------------------
 def _places(units: list[dict], stored: dict, planned: bool, finish: Optional[date], today: date,
-            leave_out: Optional[str] = None, taught: Optional[set[str]] = None) -> list[dict]:
-    """Where a unit of the teacher's can go in the year: next, after any unit still to come before the test, or after
-    the test. Empty when the class has no year planned, where a unit goes at the end of the plan."""
+            leave_out: Optional[str] = None, taught: Optional[set[str]] = None, now: Optional[dict] = None) -> list[dict]:
+    """Where a unit of the teacher's can go in the year: now, before the written units nobody has started (``now``,
+    from ``now_place``), next, after any unit still to come before the test, or after the test. Empty when the class has
+    no year planned, where a unit goes at the end of the plan."""
     if not planned:
         return []
     written = [unit.get("name") for unit in stored.get("units") or []
                if any(not lesson.get("archived") for lesson in unit.get("lessons") or [])]
     waiting = [u for u in waiting_units(units, taught) if not u.get("after_test") and u["key"] != leave_out]
-    out = [{"id": "next", "label": f"Next, after {written[-1]}" if written else "Next"}]
+    out = [{k: v for k, v in now.items() if k != "passes"}] if now else []
+    out.append({"id": "next", "label": f"Next, after {written[-1]}" if written else "Next"})
     out += [{"id": f"after:{u['key']}", "label": f"After {u['name']}"} for u in waiting]
     if finish and finish > today:
         out.append({"id": "after_test", "label": "After the test"})
@@ -1243,15 +1275,17 @@ def unit_options(class_id: str, teacher_id: str, today: date, calendar_id: Optio
         stored = _load(cur, class_id)
         row = _row(cur, class_id)
         taught = _taught_codes(cur, class_id)
+        made = _made_lessons(cur, teacher_id, class_id)
     kind = _kind(stored, teacher_id)
     units = _units(row)
     settings = _settings(row)
     planned = bool(settings["finish"] and settings["last_day"])
     finish = date.fromisoformat(settings["finish"]) if settings["finish"] else None
     linked = next((u for u in units if calendar_id and u.get("calendar_id") == calendar_id and not u.get("removed")), None)
-    places = _places(units, stored, planned, finish, today, linked["key"] if linked else None, taught) \
+    now = now_place(stored.get("units") or [], made) if not (linked and linked.get("written")) else None
+    places = _places(units, stored, planned, finish, today, linked["key"] if linked else None, taught, now) \
         if kind in ("none", "lulia") else []
-    befores = [p["id"] for p in places if p["id"] != "after_test"]
+    befores = [p["id"] for p in places if p["id"] not in ("after_test", NOW_PLACE)]
     unit = None
     if linked:
         unit = {"key": linked["key"], "written": bool(linked.get("written")), "after_test": bool(linked.get("after_test")),
@@ -1287,6 +1321,21 @@ def save_own_unit(class_id: str, teacher_id: str, *, name: str, summary: str, co
     linked = next((u for u in _units(row) if calendar_id and u.get("calendar_id") == calendar_id and not u.get("removed")), None)
     if linked and linked.get("written") and lessons:
         lessons = []                      # its lessons are in the plan already; they change on the plan
+    # Now (Phase 194): checked before anything is saved, then the unit goes in next and Teach it now moves it ahead.
+    now = None
+    if place == NOW_PLACE and not (linked and linked.get("written")):
+        settings = _settings(row)
+        if kind not in ("none", "lulia") or not (settings["finish"] and settings["last_day"]):
+            raise YearPlanProblem("Plan the year first, then a unit can go before the one you're on.", 400)
+        if not lessons:
+            raise YearPlanProblem("Type the unit's lessons to teach it now. With no lessons, save it and use Teach it now "
+                                  "under Still to come.", 400)
+        with _cursor() as cur:
+            made = _made_lessons(cur, teacher_id, class_id)
+        now = now_place(stored.get("units") or [], made)
+        if now is None or now.get("disabled"):
+            raise YearPlanProblem((now or {}).get("why") or "There is no unit left to teach it before. Choose Next.", 409)
+        place = "next"
     text = {"name": name, "summary": summary, "standards": codes}
     try:
         if calendar_id:
@@ -1327,6 +1376,19 @@ def save_own_unit(class_id: str, teacher_id: str, *, name: str, summary: str, co
                   review=settings["review_days"], late_ok=settings["late_ok"], source=settings["source"], units=units)
     if key is None:
         return {"calendar_id": calendar_id, "said": said, "in_plan": False}
+    if now:
+        count = f"{len(lessons)} {'lesson is' if len(lessons) == 1 else 'lessons are'}"
+        try:
+            teach_now(class_id, teacher_id, key, today)
+        except YearPlanProblem as exc:      # the plan changed since the check: the unit stays next in the year
+            log.info("[year-plan] %s could not go first: %s", class_id, exc)
+            settle(class_id, teacher_id, today)
+            return {"calendar_id": calendar_id, "in_plan": True,
+                    "said": f"{saved['name']} is saved, next in the year. It could not go first: {exc}"}
+        first = now["passes"][0]
+        return {"calendar_id": calendar_id, "in_plan": True, "now": True,
+                "said": f"{saved['name']} and its {count} in your plan now, before {first}. "
+                        f"{first} keeps its lessons and follows it."}
     settle(class_id, teacher_id, today)
     with _cursor() as cur:
         units = _units(_row(cur, class_id))
