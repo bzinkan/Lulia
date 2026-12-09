@@ -194,7 +194,7 @@ test('grade several: copies and papers are gathered across the assignments', asy
     { text: '1 of 1 turned in · 1 graded · 1 approved', tone: 'green' });
   assert.deepEqual(severalLine(item, { detail: { papers: [row('s3', 'graded', { paper: paper('p3', 'needs_you') }),
     row('s4', 'graded', { paper: paper('p4', 'needs_you') })] } }), { text: '2 of 2 turned in · 2 graded · 2 need you', tone: 'amber' });
-  assert.equal(severalLine(item).text, 'Reading who turned it in…');
+  assert.equal(severalLine(item).text, 'Reading the copies…');
   assert.equal(severalLine(item, { failed: 'Gone.' }).text, 'Gone.');
   assert.equal(severalLine({ ...item, setup: 'needed' }, { failed: 'Choose it.' }).text, 'Choose it.');
   assert.deepEqual(severalLine(item, { detail: details['c.a'], notGraded: 2 }),
@@ -204,6 +204,36 @@ test('grade several: copies and papers are gathered across the assignments', asy
   assert.equal(severalLine({ ...item, setup: 'key' }, { detail: details['c.a'] }).text, 'Check the key');
   assert.equal(severalLine(item, { leftOut: 'No boxes.' }).text, 'Left out: No boxes.');
   assert.equal(severalLine(item, { leftOut: true }).text, 'Left out');
+});
+
+test('grade several says the copies nobody turned in are graded too', async () => {
+  const { notTurnedInToGrade, openedNote, severalLine, severalNotTurnedInLine } = await import('../src/lib/classroomGrading.mjs');
+  const item = { course_id: 'c', coursework_id: 'a', setup: null };
+  // 3 students: one turned it in, one only opened it, one never opened it (no copy, nothing to grade).
+  const some = { papers: [row('s1', 'ready', { turned_in: true }), row('s2', 'ready', { turned_in: false }),
+    row('s3', 'not_turned_in', { turned_in: false })] };
+  assert.equal(notTurnedInToGrade(some.papers), 1);
+  assert.equal(severalLine(item, { detail: some }).text, '1 of 3 turned in · 0 graded · 2 to grade, 1 of them not turned in');
+  const none = { papers: [row('s1', 'ready', { turned_in: false }), row('s2', 'changed', { turned_in: false, paper: paper('p', 'ready') })] };
+  assert.equal(severalLine(item, { detail: none }).text, '0 of 2 turned in · 1 graded · 2 to grade, not turned in');
+  // A copy with nothing typed, and one already graded as it stands, are not "to grade".
+  const done = { papers: [row('s1', 'blank', { turned_in: false }), row('s2', 'graded', { turned_in: false, paper: paper('p', 'approved') })] };
+  assert.equal(severalLine(item, { detail: done }).text, '0 of 2 turned in · 1 graded · 1 approved');
+
+  assert.equal(severalNotTurnedInLine({ 'c.a': some, 'c.b': none }),
+    '3 of these 4 were not turned in. Lulia grades a copy as it is now. One with nothing typed in it is not graded.');
+  assert.equal(severalNotTurnedInLine({ 'c.a': some }),
+    '1 of these 2 was not turned in. Lulia grades a copy as it is now. One with nothing typed in it is not graded.');
+  assert.equal(severalNotTurnedInLine({ 'c.b': none }),
+    'None of these 2 copies was turned in. Lulia grades a copy as it is now. One with nothing typed in it is not graded.');
+  assert.equal(severalNotTurnedInLine({ 'c.a': { papers: [row('s2', 'ready', { turned_in: false })] } }),
+    'This copy was not turned in. Lulia grades a copy as it is now. One with nothing typed in it is not graded.');
+  assert.equal(severalNotTurnedInLine({ 'c.a': { papers: [row('s1', 'ready', { turned_in: true })] }, 'c.d': done }), '');
+  assert.equal(severalNotTurnedInLine({}), '');
+
+  assert.equal(openedNote({ total: 21, turned_in: 13, started: 8 }), ' · 8 more opened it');
+  assert.equal(openedNote({ total: 21, turned_in: 21, started: 0 }), '');
+  assert.equal(openedNote({ total: 21, turned_in: 13 }), '');      // an older answer has no `started`
 });
 
 test('grade several: an assignment that cannot be graded leaves only its own papers', async () => {
