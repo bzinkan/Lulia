@@ -179,8 +179,9 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
               return (
                 <td key={c.key} className="px-2 py-1">
                   <button type="button" onClick={(e) => onCell(s, c, e.currentTarget.getBoundingClientRect())}
+                    data-cell={`${s.student_id}|${c.key}`}
                     className="inline-flex items-center justify-center px-2 rounded-lg text-[13px] font-bold"
-                    style={cellStyle(cell, c, isSel)}
+                    style={{ ...cellStyle(cell, c, isSel), scrollMarginTop: 80, scrollMarginBottom: 16 }}
                     title={cell?.ixl ? ixlNote(cell.ixl) : cell?.file ? fileNote(cell.file)
                       : cell?.state === 'ready' ? 'Draft: scanned, not approved yet' : cell?.state === 'needs_you' ? 'Needs you in Review' : undefined}>
                     {cellText(cell, c, mode)}
@@ -302,13 +303,20 @@ export default function Gradebook({ classId, className, onReview }) {
   const popColumn = pop ? data.columns.find((c) => c.key === pop.key) : null;
 
   function openCell(s, c, rect) { setColMenu(null); setPop({ studentId: s.student_id, key: c.key, rect }); }
+  const popIndex = pop ? students.findIndex((s) => s.student_id === pop.studentId) : -1;
+  // The next student's own cell, brought into view, so the popover sits on it all the way down the class.
+  function cellRect(studentId, key) {
+    const el = document.querySelector(`[data-cell="${CSS.escape(`${studentId}|${key}`)}"]`);
+    if (!el) return null;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    return el.getBoundingClientRect();
+  }
   function nextCell() {
     if (!pop) return;
-    const i = students.findIndex((s) => s.student_id === pop.studentId);
-    const next = students[i + 1];
+    const next = students[popIndex + 1];
     if (!next) { setPop(null); return; }
-    const rect = pop.rect ? { ...pop.rect, top: pop.rect.top + 37, bottom: pop.rect.bottom + 37, left: pop.rect.left } : null;
-    setPop({ studentId: next.student_id, key: pop.key, rect });
+    const shifted = pop.rect ? { ...pop.rect, top: pop.rect.top + 37, bottom: pop.rect.bottom + 37, left: pop.rect.left } : null;
+    setPop({ studentId: next.student_id, key: pop.key, rect: cellRect(next.student_id, pop.key) || shifted });
   }
 
   return (
@@ -458,7 +466,8 @@ export default function Gradebook({ classId, className, onReview }) {
       )}
 
       {pop && popStudent && popColumn && (
-        <CellPopover classId={classId} student={popStudent} column={popColumn} cell={popStudent.cells[popColumn.key]}
+        <CellPopover key={`${pop.studentId}|${pop.key}`} classId={classId} student={popStudent} column={popColumn}
+          cell={popStudent.cells[popColumn.key]} hasNext={popIndex >= 0 && popIndex < students.length - 1}
           rect={pop.rect} onClose={() => setPop(null)} onSaved={load} onNext={nextCell} onToast={setToast}
           onPrint={(s, c) => setPrintFor({ studentId: s.student_id, assignmentId: c.assignment_id, title: c.title })} />
       )}

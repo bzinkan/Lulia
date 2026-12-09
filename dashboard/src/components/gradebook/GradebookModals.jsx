@@ -1,10 +1,10 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import {
-  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, cellText, columnType, copyScores, googleFileName, markedLine, shortDate, teacherMarkWords,
+  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, cellText, columnType, copyScores, googleFileName, markedLine, scoreStep, shortDate, teacherMarkWords,
 } from '@/lib/gradebook.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { firstName } from '@/lib/printChoices.mjs';
@@ -98,7 +98,7 @@ const STATE_WORDS = {
 };
 
 /** One cell: what a paper's marks say, or a score to type, an excuse, a missing mark. */
-export function CellPopover({ classId, student, column, cell, rect, onClose, onSaved, onNext, onToast, onPrint }) {
+export function CellPopover({ classId, student, column, cell, rect, onClose, onSaved, onNext, onToast, onPrint, hasNext = true }) {
   const [review, setReview] = useState(null);
   const [reviewFailed, setReviewFailed] = useState(false);
   const [points, setPoints] = useState(cell?.state === 'typed' ? String(cell.earned ?? '') : '');
@@ -109,6 +109,15 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   const storedFile = cell?.file_url || cell?.set_aside?.file_url;
   const askClassroom = Boolean(column.classroom && column.assignment_id && !storedFile && !paperId);
   const [copy, setCopy] = useState(null);
+  const scoreBox = useRef(null);
+  const nextButton = useRef(null);
+
+  // The box is ready to type in as soon as the popover opens, and again on the next student, so a
+  // teacher goes down a column with the keyboard alone: a score, Enter (or Tab, Enter), the next.
+  useEffect(() => {
+    const box = scoreBox.current;
+    if (box) { box.focus(); box.select(); } else nextButton.current?.focus();
+  }, [student.student_id, column.key]);
 
   useEffect(() => {
     setReview(null); setReviewFailed(false); setError(null);
@@ -157,10 +166,12 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
     }
   }
 
+  // Nothing typed, or the score already there: Save moves on and changes nothing.
   async function saveScore() {
-    const value = Number(points);
-    if (points.trim() === '' || Number.isNaN(value) || value < 0) { setError('Type the points, for example 8.'); return; }
-    if (await mark('score', value)) onNext();
+    const step = scoreStep(points, cell);
+    if (step === 'invalid') { setError('Type the points, for example 8.'); return; }
+    if (step === 'next') { onNext(); return; }
+    if (await mark('score', Number(points))) onNext();
   }
 
   const state = cell?.state || 'empty';
@@ -188,13 +199,15 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
           : copy.status === 'no_copy' ? 'Classroom has no copy for this student yet.'
             : copy.turned_in ? 'Turned in on Classroom, not graded yet.'
               : 'Not turned in on Classroom yet. Grade from Classroom can still grade their copy.';
-  const scoreForm = (placeholder, focus) => (
+  const moveOn = hasNext ? 'Next' : 'Done';
+  const saveLabel = scoreStep(points, cell) === 'next' ? moveOn : 'Save';
+  const scoreForm = (placeholder) => (
     <form className="flex items-center gap-2 mt-1" onSubmit={(e) => { e.preventDefault(); saveScore(); }}>
-      <input autoFocus={focus} inputMode="decimal" value={points} onChange={(e) => setPoints(e.target.value)} aria-label="Points"
+      <input ref={scoreBox} inputMode="decimal" value={points} onChange={(e) => setPoints(e.target.value)} aria-label="Points"
         placeholder={placeholder} className={`${input} max-w-[110px]`} style={inputStyle} />
       {outOf ? <span className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>/ {outOf}</span> : null}
       <button type="submit" disabled={saving} className={`${pill} action-primary ml-auto`}>
-        {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Save'}
+        {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : saveLabel}
       </button>
     </form>
   );
@@ -223,8 +236,10 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
           ))}
           {marked.length > 6 && <p className="text-[11.5px] mt-1" style={{ color: 'var(--text-light)' }}>and {marked.length - 6} more</p>}
           <p className="text-[11.5px] font-bold mt-2.5" style={{ color: 'var(--text-dark)' }}>Give a different score</p>
-          {scoreForm('Your score', false)}
-          <p className="text-[11px] mt-1" style={{ color: 'var(--text-light)' }}>It counts instead of Lulia&apos;s marks. The paper stays as it is.</p>
+          {scoreForm('Your score')}
+          <p className="text-[11px] mt-1" style={{ color: 'var(--text-light)' }}>
+            It counts instead of Lulia&apos;s marks. The paper stays as it is. Leave it empty to keep the paper&apos;s score.
+          </p>
           <div className="flex flex-wrap gap-1.5 mt-2.5">
             <Link href={`/grades/${paperId}`} className={`${pill} action-primary`}>Open paper</Link>
             <button type="button" disabled={saving} onClick={() => markAndClose('excused')} className={pill} style={quiet}>Excuse</button>
@@ -235,11 +250,12 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
       ) : state === 'excused' ? (
         <div className="flex flex-wrap gap-1.5 mt-1">
           <button type="button" disabled={saving} onClick={() => markAndClose('clear')} className={`${pill} action-primary`}>Undo the excuse</button>
+          <button ref={nextButton} type="button" onClick={onNext} className={pill} style={quiet}>{moveOn}</button>
         </div>
       ) : (
         <>
-          {scoreForm('Points', true)}
-          <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-light)' }}>Enter saves and opens the next student.</p>
+          {scoreForm('Points')}
+          <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-light)' }}>Enter saves and opens the next student. With nothing typed, it just moves on.</p>
           <div className="flex flex-wrap gap-1.5 mt-2">
             <button type="button" disabled={saving} onClick={() => markAndClose('excused')} className={pill} style={quiet}>Excuse</button>
             {state !== 'missing' && <button type="button" disabled={saving} onClick={() => markAndClose('missing')} className={pill} style={quiet}>Mark missing</button>}
