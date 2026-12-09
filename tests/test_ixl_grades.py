@@ -49,6 +49,20 @@ def test_a_column_is_named_for_the_skill():
     assert len(ixl_grades.column_title({"code": "5-A.2", "name": "x" * 300})) == 120
 
 
+def test_which_cells_a_reading_writes():
+    """The same answers as ixlGrid.readingFills on the page (Phase 192)."""
+    ixl = {"source": "ixl"}
+    for keep in (False, True):
+        assert ixl_grades.fills(None, keep)                                          # an empty cell is filled
+        assert ixl_grades.fills({"status": "missing", "detail": ixl}, keep)          # IXL's own Missing
+        assert not ixl_grades.fills({"status": "score", "detail": None}, keep)       # a score the teacher typed
+        assert not ixl_grades.fills({"status": "excused", "detail": None}, keep)     # an excuse
+    assert ixl_grades.fills({"status": "score", "detail": ixl}, False)               # updated...
+    assert not ixl_grades.fills({"status": "score", "detail": ixl}, True)            # ...or kept, as the teacher chose
+    assert not ixl_grades.fills({"status": "missing", "detail": None}, False)        # a Missing the teacher marked...
+    assert ixl_grades.fills({"status": "missing", "detail": None}, True)             # ...is filled by Only fill
+
+
 # ---------------------------------------------------------------------------
 # The route, on the stack
 # ---------------------------------------------------------------------------
@@ -154,6 +168,70 @@ def test_a_starred_skill_is_missing_only_for_the_students_it_was_starred_for(boo
     grid = httpx.get(f"{BASE}/classes/{cid}?term_id=all", headers=_auth(a), timeout=20).json()
     cells = {s["student_id"]: s["cells"][col["key"]] for s in grid["students"]}
     assert [cells[ids[n]]["state"] for n in (1, 2, 3, 4)] == ["empty", "empty", "typed", "missing"]
+
+
+def test_late_work_fills_only_the_missing_and_keeps_every_score(book):
+    """Phase 192 (Brian, 2026-12-09: students marked missing on 6-R.3 did it late)."""
+    a, _, _, _ = book
+    cid = _new_class(a)
+    ids = _roster(a, cid, [(1, "Lena Park"), (2, "Omar Cole"), (3, "Ruby Tate"), (4, "Eli Ward"), (5, "Ivy Lane")])
+    skill = {"skill": "R3G", "code": "6-R.3", "name": "Graph points on a coordinate plane", "grade": "6th"}
+    first = {"rule": BRIAN, "start": "2026-11-30", "end": "2026-12-04", "skills": [skill],
+             "cells": [{"student_id": ids[1], "skill": "R3G", "score": 85, "questions": 30, "seconds": 900},
+                       {"student_id": ids[2], "skill": "R3G", "score": 52, "questions": 40, "seconds": 900}],
+             "students": [ids[1], ids[2], ids[3], ids[4]]}
+    r = httpx.put(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), json=first, timeout=20)
+    assert r.status_code == 200, r.text
+    key = r.json()["columns"][0]["key"]
+    # The teacher types over Omar's score and marks Ruby Missing themselves; Eli's Missing is IXL's.
+    for mark in ({"student_id": ids[2], "status": "score", "points": 6}, {"student_id": ids[3], "status": "missing"}):
+        assert httpx.put(f"{BASE}/classes/{cid}/marks", headers=_auth(a), json={"column": key, **mark},
+                         timeout=15).status_code == 200
+
+    setup = httpx.get(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), timeout=15).json()
+    col = next(c for c in setup["columns"] if c["skill"] == "R3G")
+    assert col["points"] == 10 and col["marks"][ids[1]] == {"status": "score", "points": 10.0, "typed": False}
+    assert col["marks"][ids[2]]["typed"] and col["marks"][ids[3]] == {"status": "missing", "points": None, "typed": True}
+
+    # A week later, read over a longer range with Only fill, a new rule of 20 points, and a second skill. Lena's score
+    # fell and Omar's rose: both stay. Ruby and Eli did it late: filled, out of the column's 10. Ivy, found in IXL only
+    # now, has no practice: Missing.
+    late = {**first, "rule": {**BRIAN, "points": 20}, "end": "2026-12-09", "keep_scores": True,
+            "skills": [skill, {"skill": "R7G", "code": "6-R.7", "name": "Distance between two points"}],
+            "cells": [{"student_id": ids[1], "skill": "R3G", "score": 40, "questions": 50, "seconds": 900},
+                      {"student_id": ids[2], "skill": "R3G", "score": 100, "questions": 60, "seconds": 900},
+                      {"student_id": ids[3], "skill": "R3G", "score": 80, "questions": 25, "seconds": 900},
+                      {"student_id": ids[4], "skill": "R3G", "score": 60, "questions": 20, "seconds": 900},
+                      {"student_id": ids[1], "skill": "R7G", "score": 90, "questions": 20, "seconds": 900}],
+            "students": [ids[1], ids[2], ids[3], ids[4], ids[5]]}
+    r = httpx.put(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), json=late, timeout=20)
+    assert r.status_code == 200, r.text
+    cols = {c["skill"]: c for c in r.json()["columns"]}
+    assert {k: cols["R3G"][k] for k in ("new", "filled", "missing", "left", "kept", "kept_scores")} == \
+        {"new": False, "filled": 2, "missing": 1, "left": 1, "kept": 1, "kept_scores": True}
+    assert cols["R7G"]["new"] and not cols["R7G"]["kept_scores"] and cols["R7G"]["filled"] == 1   # a new skill fills all
+
+    grid = httpx.get(f"{BASE}/classes/{cid}?term_id=all", headers=_auth(a), timeout=20).json()
+    column = next(c for c in grid["columns"] if c["key"] == key)
+    assert column["possible"] == 10 and column["source"]["end"] == "2026-12-04"          # the column as it was
+    cells = {s["student_id"]: s["cells"][key] for s in grid["students"]}
+    assert cells[ids[1]]["earned"] == 10 and cells[ids[1]]["ixl"]["smart_score"] == 85   # Lena's first reading
+    assert cells[ids[2]]["earned"] == 6 and "ixl" not in cells[ids[2]]                   # Omar's typed score
+    assert cells[ids[3]]["earned"] == 10 and cells[ids[3]]["ixl"]["smart_score"] == 80   # Ruby, late
+    assert cells[ids[4]]["earned"] == 7.5 and cells[ids[4]]["ixl"]["read"] == "2026-12-09"   # Eli, late, of 10
+    assert cells[ids[5]]["state"] == "missing"
+
+    # Read again the same way: nothing new, nothing changed.
+    r = httpx.put(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), json=late, timeout=20)
+    again = next(c for c in r.json()["columns"] if c["skill"] == "R3G")
+    assert (again["filled"], again["missing"], again["left"], again["kept"]) == (0, 1, 3, 1)
+
+    # Update every score (the old way) still rewrites the column from the reading and leaves the typed one alone.
+    r = httpx.put(f"{BASE}/classes/{cid}/ixl", headers=_auth(a), json={**late, "keep_scores": False}, timeout=20)
+    grid = httpx.get(f"{BASE}/classes/{cid}?term_id=all", headers=_auth(a), timeout=20).json()
+    column = next(c for c in grid["columns"] if c["key"] == key)
+    cells = {s["student_id"]: s["cells"][key] for s in grid["students"]}
+    assert column["possible"] == 20 and cells[ids[1]]["earned"] == 10 and cells[ids[2]]["earned"] == 6
 
 
 def test_next_week_ixl_lines_for_the_dates_read(book):
