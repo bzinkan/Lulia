@@ -1,4 +1,4 @@
-// Grading student slides turned in on Google Classroom (Phase 126). Plain functions, so the page
+// Grading a class's student slides on Google Classroom, turned in or not (Phase 126). Plain functions, so the page
 // and the tests share them. Every paper is asked for on its own: leaving the page only means the
 // rest wait, and what was already graded is never graded twice.
 
@@ -90,6 +90,11 @@ export function notTurnedInLine(papers) {
   return `${line} ${blank === 1
     ? 'One copy has nothing typed, so it is not graded and that student stays not turned in.'
     : `${blank} copies have nothing typed, so they are not graded and those students stay not turned in.`}`;
+}
+
+/** How many of the papers Lulia can grade now are copies nobody turned in. */
+export function notTurnedInToGrade(papers) {
+  return gradable(papers).filter(notTurnedInCopy).length;
 }
 
 // The next one would be refused for the same reason: every assignment's (the connection, the class)...
@@ -222,7 +227,7 @@ export function scoresSummary(result) {
 // ---------------------------------------------------------------------------
 // Grade several (Phase 146): many Classroom assignments in one pass, with the same steps as one,
 // in order: the teacher's own slides are set up (one chooser for every file), each key is checked,
-// every turned-in copy is chosen, and then all of them are graded. Nothing is graded before its key
+// every student's copy is chosen, and then all of them are graded. Nothing is graded before its key
 // is saved, and every grade is still a draft.
 // ---------------------------------------------------------------------------
 export const MAX_SEVERAL = 40;     // what the list shows for a class
@@ -320,7 +325,7 @@ export function severalRows(details, order = Object.keys(details || {})) {
     .map((row) => ({ ...row, id: `${key}.${row.id}`, key, submission: row.id })));
 }
 
-/** Every turned-in copy Google has not let Lulia open yet, across the assignments. */
+/** Every student's copy Google has not let Lulia open yet, across the assignments. */
 export function severalFiles(details) {
   return [...new Set(Object.values(details || {}).flatMap((detail) => filesToChoose(detail?.papers)))];
 }
@@ -337,15 +342,37 @@ export function severalLine(item, { detail, failed, closed, leftOut, notGraded =
   if (item.setup === 'needed') return { text: 'Your own slides · set up first', tone: 'amber' };
   if (item.setup === 'key') return { text: 'Check the key', tone: 'amber' };
   if (closed) return { text: `Stopped: ${closed.why}`, tone: 'red' };
-  if (!detail) return { text: 'Reading who turned it in…', tone: 'grey' };
+  if (!detail) return { text: 'Reading the copies…', tone: 'grey' };
   const papers = detail.papers || [];
   const parts = [workSummary(papers)];
   const toChoose = papers.filter((p) => p.status === 'needs_file').length;
   const toGrade = gradable(papers).length;
   const needsYou = papers.filter((p) => p.paper?.review_state === 'needs_you').length;
+  // A copy nobody turned in is graded with the rest, and the line says so: "13 of 21 turned in" alone reads as 13.
+  const late = notTurnedInToGrade(papers);
+  const lateNote = !late ? '' : late === toGrade ? ', not turned in' : `, ${late} of them not turned in`;
   if (toChoose) parts.push(`${plural(toChoose, 'copy', 'copies')} to choose`);
-  if (toGrade) parts.push(`${toGrade} to grade`);
+  if (toGrade) parts.push(`${toGrade} to grade${lateNote}`);
   if (needsYou) parts.push(`${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`);
   if (notGraded) parts.push(`${notGraded} not graded: open it to see why`);
   return { text: parts.join(' · '), tone: notGraded || needsYou ? 'amber' : toChoose || toGrade ? 'teal' : 'green' };
+}
+
+/**
+ * Under Grade several's button: how many of the papers it grades were never turned in, so a teacher who
+ * reads "13 of 21 turned in" knows the other copies are graded too. Empty when every one was turned in.
+ */
+export function severalNotTurnedInLine(details) {
+  const rows = Object.values(details || {}).flatMap((detail) => gradable(detail?.papers));
+  const late = rows.filter(notTurnedInCopy).length;
+  if (!late) return '';
+  const head = rows.length === 1 ? 'This copy was not turned in.'
+    : late === rows.length ? `None of these ${late} copies was turned in.`
+      : `${late} of these ${rows.length} ${late === 1 ? 'was' : 'were'} not turned in.`;
+  return `${head} Lulia grades a copy as it is now. One with nothing typed in it is not graded.`;
+}
+
+/** In the list of assignments, after "13 of 21 turned in": the students who opened their copy and never turned it in. */
+export function openedNote(item) {
+  return item?.started > 0 ? ` · ${item.started} more opened it` : '';
 }
