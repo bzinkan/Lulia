@@ -130,3 +130,33 @@ export function savePayload(rows) {
     }),
   };
 }
+
+/** Why Save list cannot save this draft yet, in the order they are on the page, so a grey button always says why:
+ * a question about a Google Classroom name (over the list, ``row`` -1), a changed name nobody has said is the same
+ * child or a new one, a student with no number (``savePayload`` would leave them off, and the server would retire
+ * them), a number the server refuses (``class_list.save``: whole numbers 0 to 99), and a number two students share.
+ * ``focus`` is what to put the cursor in. Empty when the draft can be saved. */
+export function saveHolds(rows, questions = []) {
+  const holds = questions.map((q) => ({ row: -1, focus: 'question', text: `Answer the question about ${q.classroom} at the top of the list` }));
+  const taken = new Map();
+  rows.forEach((r, i) => {
+    const name = r.display_name.trim();
+    const who = name || (r.student_id && r.saved_number != null ? `the student who was #${r.saved_number}` : '');
+    if (nameChanged(r) && !r.who) {
+      holds.push({ row: i, focus: 'who', text: `Under ${name}, choose Same student, new spelling or New student` });
+    }
+    if (r.class_number === '' || r.class_number == null) {
+      if (who) holds.push({ row: i, focus: 'number', text: `Give ${who} a class number` });
+      return;
+    }
+    const n = Number(r.class_number);
+    if (!Number.isInteger(n) || n < 0 || n > MAX_NUMBER) {
+      holds.push({ row: i, focus: 'number', text: `Class numbers go from 0 to ${MAX_NUMBER}, so change ${r.class_number}${who ? ` for ${who}` : ''}` });
+      return;
+    }
+    if (!taken.has(n)) { taken.set(n, i); return; }
+    const both = [rows[taken.get(n)].display_name.trim(), name].filter(Boolean);
+    holds.push({ row: i, focus: 'number', text: `#${n} is on two students${both.length === 2 ? `, ${both[0]} and ${both[1]}` : ''}: give one of them another number` });
+  });
+  return holds;
+}

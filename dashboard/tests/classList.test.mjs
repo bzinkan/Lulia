@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  answerQuestion, freeNumbers, mergeClassroom, movedNumbers, putBack, renumber, savePayload, toRow,
+  answerQuestion, freeNumbers, mergeClassroom, movedNumbers, putBack, renumber, saveHolds, savePayload, toRow,
 } from '../src/lib/classList.mjs';
 import { nameParts, nearlySame, nearPairs } from '../src/lib/nameMatch.mjs';
 
@@ -90,4 +90,32 @@ test('a student put back keeps their number unless the draft gave it away', () =
   assert.equal(putBack(rows, saved([[1, 'Ben Cole', 'id-b']])[0]).at(-1).class_number, 2);
   assert.deepEqual(freeNumbers([1, 2, 5], 3), [6, 7, 8]);
   assert.deepEqual(freeNumbers(Array.from({ length: 98 }, (_, i) => i + 2), 2), [1]);
+});
+
+test('a grey Save list always says why, in page order, and names the student', () => {
+  const rows = saved([[1, 'Ana Diaz'], [2, 'Nichole Wills'], [3, 'Ben Cole'], [4, '']]);
+  assert.deepEqual(saveHolds(rows), []);
+  rows[1] = { ...rows[1], display_name: 'Nicole Wills' };
+  rows[2] = { ...rows[2], class_number: '' };
+  rows[3] = { ...rows[3], class_number: '' };
+  rows.push({ ...toRow({ class_number: 1, display_name: 'Eli Fox' }), student_id: null });
+  rows.push({ ...toRow({ class_number: 150, display_name: '' }), student_id: null });
+  const questions = [{ key: 'id-9', name: 'Kay Parks', classroom: "Kae'den Parks" }];
+  assert.deepEqual(saveHolds(rows, questions).map((h) => [h.row, h.focus, h.text]), [
+    [-1, 'question', "Answer the question about Kae'den Parks at the top of the list"],
+    [1, 'who', 'Under Nicole Wills, choose Same student, new spelling or New student'],
+    [2, 'number', 'Give Ben Cole a class number'],
+    [3, 'number', 'Give the student who was #4 a class number'],
+    [4, 'number', '#1 is on two students, Ana Diaz and Eli Fox: give one of them another number'],
+    [5, 'number', 'Class numbers go from 0 to 99, so change 150'],
+  ]);
+  rows[1] = { ...rows[1], who: 'same' };
+  assert.equal(saveHolds(rows).some((h) => h.focus === 'who'), false, 'an answered name no longer holds the list');
+});
+
+test('a new row with no name and no number is left off, as Save list leaves it off', () => {
+  const rows = [...saved([[1, 'Ana Diaz']]), { ...toRow({ class_number: '', display_name: '' }), student_id: null }];
+  assert.deepEqual(saveHolds(rows), []);
+  assert.equal(savePayload(rows).students.length, 1);
+  assert.equal(saveHolds([{ ...rows[0], class_number: '2.5' }])[0].text, 'Class numbers go from 0 to 99, so change 2.5 for Ana Diaz');
 });
