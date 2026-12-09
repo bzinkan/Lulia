@@ -13,6 +13,7 @@ import { READ_NAME_LINE, bareName, nameToCheck, rostersToLoad, whoseGroups } fro
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { googleFileName } from '@/lib/gradebook.mjs';
 import { markToSave, nextWaiting, reviewTotal } from '@/lib/reviewMarks.mjs';
+import { forward, reviewKey, sheetDone } from '@/lib/reviewQueue.mjs';
 import { CommentsBar, StudentComment } from '@/components/grades/StudentComment';
 
 function errorText(err) {
@@ -320,7 +321,7 @@ export default function ReviewPaper() {
     try {
       await apiFetch(path, { method: 'POST' });
       if (!onPage.current) return;        // the teacher went to another class meanwhile
-      if (then) then(); else await load();
+      if (then) await then(); else await load();
     } catch (e) {
       setError(errorText(e));
       await load().catch(() => {});
@@ -343,12 +344,40 @@ export default function ReviewPaper() {
     try {
       await apiFetch(`/api/v1/submissions/${id}/leave-out`, { method: 'POST' });
       if (!onPage.current) return;
-      router.push(paper.next_id ? `/grades/${paper.next_id}` : '/grades?filter=review');
+      const go = forward(paper);
+      router.push(go ? go.href : '/grades?view=review');
     } catch (e) {
       setError(errorText(e));
       setBusy(null);
     }
   }
+
+  // After Approve and next: the next paper of the sheet, or, on the last one, this page again, which then says
+  // the sheet is done and offers the next sheet (Phase 191). It used to drop the teacher back on the list.
+  function goOn(p) {
+    return p.next_id ? router.push(`/grades/${p.next_id}`) : load();
+  }
+
+  // A approves and goes on, the right arrow skips (Phase 191). Never while typing in a box (reviewKey).
+  useEffect(() => {
+    if (!paper) return undefined;
+    function onKey(e) {
+      const key = reviewKey(e);
+      if (!key || busy) return;
+      if (key === 'approve') {
+        if (paper.review_state === 'approved' || (paper.blockers || []).length > 0) return;
+        e.preventDefault();
+        act('approve-next', `/api/v1/submissions/${id}/approve`, () => goOn(paper));
+        return;
+      }
+      const go = forward(paper);
+      if (!go) return;
+      e.preventDefault();
+      router.push(go.href);
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [paper, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!paper) {
     return (
@@ -362,8 +391,10 @@ export default function ReviewPaper() {
   const blocked = (paper.blockers || []).length > 0;
   const total = reviewTotal(paper);
   const overridden = paper.gradebook?.status === 'score';
-  const next = () => router.push(paper.next_id ? `/grades/${paper.next_id}` : '/grades?filter=review');
+  const next = () => goOn(paper);
   const onward = nextWaiting(paper);     // an approved paper still leads to the next one waiting
+  const skip = approved ? null : forward(paper);     // a paper the teacher wants to come back to
+  const done = sheetDone(paper);
 
   return (
     <div className="max-w-[1200px] mx-auto">
@@ -401,6 +432,11 @@ export default function ReviewPaper() {
             </a>
           )}
           {paper.progress?.papers > 0 && <Progress {...paper.progress} />}
+          {!approved && (
+            <p className="mt-1 text-[11.5px]" style={{ color: 'var(--text-light)' }}>
+              Keys: <kbd className="font-bold">A</kbd> approves and goes on{skip ? <>, <kbd className="font-bold">→</kbd> skips</> : ''}.
+            </p>
+          )}
         </div>
         <div className="text-right">
           <div className="text-[22px] font-bold leading-none" style={{ color: 'var(--text-dark)' }}>{total.percentage == null ? '–' : `${total.percentage}%`}</div>
@@ -425,6 +461,11 @@ export default function ReviewPaper() {
           </>
         ) : (
           <>
+            {skip && (
+              <Link href={skip.href} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
+                {skip.sheet ? 'Skip to the next sheet' : 'Skip for now'} <ArrowRight className="w-4 h-4" aria-hidden />
+              </Link>
+            )}
             <button type="button" disabled={!!busy || blocked} onClick={() => act('approve', `/api/v1/submissions/${id}/approve`)} className="rounded-xl px-3.5 py-2 text-[13px] font-bold disabled:opacity-50" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
               Approve
             </button>
@@ -435,6 +476,27 @@ export default function ReviewPaper() {
           </>
         )}
       </header>
+
+      {done && (
+        <div role="status" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl px-4 py-3" style={{ background: 'var(--green-bg)', border: '1px solid var(--border)' }}>
+          <CheckCircle className="w-5 h-5 shrink-0" style={{ color: 'var(--green-text)' }} aria-hidden />
+          <p className="flex-1 min-w-[220px] text-[13.5px]" style={{ color: 'var(--text-dark)' }}>
+            <b>Every paper of {paper.assignment_title} is approved{paper.class_name ? ` for ${paper.class_name}` : ''}.</b>
+            {paper.next_sheet ? ' Another sheet is waiting.' : ' Nothing else is waiting in this class.'}
+          </p>
+          {paper.next_sheet ? (
+            <Link href={`/grades/${paper.next_sheet.first_id}`} className="action-primary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-extrabold">
+              Next sheet: {paper.next_sheet.title}
+              <span className="font-semibold" style={{ opacity: 0.85 }}>· {paper.next_sheet.waiting} waiting</span>
+              <ArrowRight className="w-4 h-4" aria-hidden />
+            </Link>
+          ) : (
+            <Link href="/grades?view=review" className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
+              Back to Review
+            </Link>
+          )}
+        </div>
+      )}
 
       {error && <p className="text-[13px] mb-3 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg)', color: 'var(--red)' }}>{error}</p>}
       {blocked && (

@@ -234,11 +234,20 @@ async def list_submissions(
     params.append(limit)
     # Percentage is earned/possible across the submission's grades (NULL until
     # something is graded). GROUP BY the PK so `s.*` is legal in Postgres.
+    # What is left on each paper, so the Review list can say why it waits (Phase 191): the questions nothing
+    # could mark (they block approval, grade_review.open_questions) and the ones Lulia flagged to check. A mark
+    # the teacher gives clears both. The class number orders a sheet's papers as its review queue does.
     cur.execute(
-        f"SELECT s.*, a.title AS assignment_title, "
-        f"ROUND(100.0 * SUM(g.points_earned) / NULLIF(SUM(g.points_possible), 0), 1) AS percentage "
+        f"SELECT s.*, a.title AS assignment_title, MIN(st.class_number) AS class_number, "
+        f"ROUND(100.0 * SUM(g.points_earned) / NULLIF(SUM(g.points_possible), 0), 1) AS percentage, "
+        f"ARRAY_AGG(g.question_number ORDER BY g.question_number) "
+        f"  FILTER (WHERE g.decided_by = 'none' AND NOT g.teacher_override) AS open_questions, "
+        f"ARRAY_AGG(g.question_number ORDER BY g.question_number) "
+        f"  FILTER (WHERE g.needs_review AND NOT g.teacher_override AND g.decided_by IS DISTINCT FROM 'none') "
+        f"  AS check_questions "
         f"FROM submissions s "
         f"JOIN assignments a ON s.assignment_id = a.assignment_id "
+        f"LEFT JOIN students st ON st.student_id = s.student_id "
         f"LEFT JOIN grades g ON g.submission_id = s.submission_id "
         f"{where} GROUP BY s.submission_id, a.title ORDER BY s.created_at DESC LIMIT %s",
         params,
@@ -246,6 +255,8 @@ async def list_submissions(
     subs = [dict(r) for r in cur.fetchall()]
     for sub in subs:
         sub["review_state"] = grade_review.review_state(sub.get("status"), sub.get("approved_at"))
+        sub["open_questions"] = [n for n in sub.get("open_questions") or [] if n is not None]
+        sub["check_questions"] = [n for n in sub.get("check_questions") or [] if n is not None]
     cur.close()
     return {"submissions": subs}
 
@@ -278,6 +289,32 @@ def _review_queue(cur, sub: dict) -> list[str]:
         (str(sub["assignment_id"]), str(sub["class_id"]) if sub.get("class_id") else None),
     )
     return [r["submission_id"] for r in cur.fetchall()]
+
+
+def _next_sheet(cur, sub: dict, teacher_id: str) -> Optional[dict]:
+    """Another sheet of this paper's class with papers still waiting, so finishing one sheet leads to the next
+    (Phase 191). It is the top one on the Review list: the sheet whose newest paper came in last. Its first
+    paper is the head of its own queue."""
+    if not sub.get("class_id"):
+        return None
+    cur.execute(
+        """SELECT s.assignment_id::text AS assignment_id, a.title,
+                  COUNT(*) FILTER (WHERE s.approved_at IS NULL) AS waiting
+           FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+           WHERE a.teacher_id = %s::uuid AND s.class_id = %s::uuid AND s.assignment_id <> %s::uuid
+           GROUP BY s.assignment_id, a.title
+           HAVING COUNT(*) FILTER (WHERE s.approved_at IS NULL) > 0
+           ORDER BY MAX(s.created_at) DESC, s.assignment_id
+           LIMIT 1""",
+        (teacher_id, str(sub["class_id"]), str(sub["assignment_id"])),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    queue = _review_queue(cur, {"assignment_id": row["assignment_id"], "class_id": sub["class_id"]})
+    if not queue:
+        return None
+    return {"assignment_id": row["assignment_id"], "title": row["title"], "waiting": len(queue), "first_id": queue[0]}
 
 
 @router.get("/submissions/{submission_id}/review")
@@ -365,6 +402,7 @@ async def review_submission(
         (str(sub["assignment_id"]), str(sub["class_id"]) if sub.get("class_id") else None),
     )
     progress = dict(cur.fetchone())
+    next_sheet = _next_sheet(cur, sub, teacher_id)
     trouble = trouble_notes.paper_note(questions, items)      # for the teacher only (Phase 102)
     if trouble and trouble.get("focus"):
         try:
@@ -388,6 +426,7 @@ async def review_submission(
             "earned": round(earned, 2),
             "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,
             "next_id": after[0] if after else None, "waiting": len(queue), "open_questions": still,
+            "next_sheet": next_sheet,
             "progress": {"reviewed": int(progress["reviewed"]), "papers": int(progress["papers"])}}
 
 
