@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  canGrade, fileLine, headline, pagesWords, papersToGrade, scanTip, sheetGroups, startingClass, uncodedLine,
+  PAGE_KINDS, canGrade, fileLine, gradeBlock, headline, kindSheets, pagesWords, papersToGrade, scanTip, sheetGroups, startingClass,
+  startingKind, uncodedLine, whyNotYet,
 } from '../src/lib/scanCheck.mjs';
 
 const sheet = (more) => ({ assignment_id: 'a', title: 'Fractions', pages: 4, papers: 20, complete: 20, missing_from_all: [], classes: ['5 Math'], ...more });
@@ -80,12 +81,12 @@ test('a black-and-white scan gets a tip for next time, and grading is not held u
 const uncoded = (more) => ({ pages: 6, placed: 0, papers: 0, error: null, chosen: null, ...more });
 const chosen = { assignment_id: 'q', title: 'Simple solutions quiz', class_id: 'c5', class_name: '5th Grade Science' };
 
-test('pages with no code ask which sheet they are, and cannot be graded yet', () => {
+test('pages with no code ask what they are, and cannot be graded yet', () => {
   const loose = check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: uncoded() });
   const line = headline(loose);
   assert.equal(line.tone, 'wait');
   assert.equal(line.title, '6 pages with no Lulia code');
-  assert.match(line.detail, /which sheet/);
+  assert.match(line.detail, /Say what they are/);
   assert.equal(line.card, true);               // the card asks it, so the page shows the card alone
   assert.equal(canGrade(loose), false);
   assert.equal(uncodedLine(uncoded()).title, '6 pages have no Lulia code');
@@ -119,7 +120,9 @@ test('a sheet that could not be opened says so', () => {
 
 // A worksheet Lulia did not make, and names read from the paper (Phase 189).
 test('the card says who finds the student: Lulia where names are read, else the teacher', () => {
-  assert.match(uncodedLine(uncoded()).detail, /have Lulia make the sheet from these pages/);
+  assert.match(uncodedLine(uncoded()).detail, /^Lulia can grade them whether or not it made the sheet\. Say what they are below\./);
+  // A teacher scanned papers to have them graded: the card never asks them to "make" a sheet.
+  assert.doesNotMatch(uncodedLine(uncoded()).detail, /make the sheet|make a sheet/i);
   assert.match(uncodedLine(uncoded()).detail, /then you say whose each paper is\.$/);
   const reads = uncodedLine(uncoded({ reads_names: true })).detail;
   assert.match(reads, /reads the name on each paper to find the student, asking you about any it is not sure of\.$/);
@@ -134,7 +137,7 @@ test('a sheet made from the stack waits for its key and its name box before any 
   const made = uncoded({ chosen: { ...chosen, own: true, made: true, setup: 'Show Lulia every place students write their name.' } });
   const line = uncodedLine(made);
   assert.equal(line.setup, true);
-  assert.equal(line.detail, 'Lulia made “Simple solutions quiz” from these pages, with nobody’s writing on it. Before any page is read, check its answer key and show where students write their name.');
+  assert.equal(line.detail, 'Step 2 of 3. Lulia took the blank “Simple solutions quiz” from your copies, with nobody’s writing on it, and wrote an answer key. Before any page is read, check its answer key and show where students write their name.');
   const own = uncodedLine(uncoded({ chosen: { ...chosen, own: true, setup: 'Check the answer key.' } }));
   assert.match(own.detail, /^“Simple solutions quiz” is your own worksheet\. Before any page is read/);
   const stack = check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: made });
@@ -145,12 +148,67 @@ test('a sheet made from the stack waits for its key and its name box before any 
   const ready = uncoded({ placed: 6, papers: 3, chosen: { ...chosen, own: true, made: true, setup: null } });
   assert.equal(uncodedLine(ready).setup, undefined);
   assert.match(uncodedLine(ready).detail, /^Every page lined up with/);
+  // ... and the card says the last step is the Grade button, which only a worksheet taken from the stack needs told.
+  assert.match(uncodedLine(ready).detail, /3 papers\. Step 3 of 3: press Grade below\.$/);
+  assert.doesNotMatch(uncodedLine(uncoded({ placed: 6, papers: 3, chosen })).detail, /Step 3/);
+});
+
+// "What are these pages?": the card asks what a teacher knows, and a grey button says why (2026-12-08; Brian saw two
+// grey buttons and one called "Make the sheet from these pages", and asked why grading his quiz was not working).
+test('the question has two answers, and opens on one only when it must', () => {
+  assert.deepEqual(Object.keys(PAGE_KINDS), ['lulia', 'other']);
+  assert.equal(PAGE_KINDS.other[0], 'Not a Lulia sheet');
+  const lulia = { assignment_id: 'w', title: 'Warm-up', ready: true };
+  const own = { assignment_id: 'q', title: 'Quiz 6', own: true, ready: true };
+  assert.equal(startingKind({ sheets: null }), '');                       // still loading
+  assert.equal(startingKind({ sheets: [lulia, own] }), '');                // the teacher says
+  assert.equal(startingKind({ sheets: [own] }), 'other');                  // nothing made in Lulia to pick
+  assert.equal(startingKind({ sheets: [] }), 'other');
+  assert.equal(startingKind({ chosen, sheets: [lulia] }), 'lulia');        // changing a choice opens on it
+  assert.equal(startingKind({ chosen: { ...chosen, own: true }, sheets: [lulia] }), 'other');
+  assert.equal(startingKind({ chosen: { ...chosen, made: true }, sheets: [lulia] }), 'other');
+  assert.deepEqual(kindSheets([lulia, own], 'lulia'), [lulia]);
+  assert.deepEqual(kindSheets([lulia, own], 'other'), [own]);
+  assert.deepEqual(kindSheets(null, 'other'), []);
+});
+
+test('the main button says why it cannot be pressed yet', () => {
+  const two = [{ class_id: 'c5' }, { class_id: 'c6' }];
+  const one = [{ class_id: 'c5' }];
+  assert.equal(whyNotYet({ kind: '', classes: two }), 'Say what these pages are first.');
+  assert.equal(whyNotYet({ kind: 'lulia', sheetId: '', classId: 'c5', classes: two }), 'Choose the sheet first.');
+  assert.equal(whyNotYet({ kind: 'lulia', sheetId: 'w', sheet: { ready: true }, classId: '', classes: two }), 'Choose the class first.');
+  assert.equal(whyNotYet({ kind: 'lulia', sheetId: 'w', sheet: { ready: true }, classId: 'c5', classes: two }), null);
+  const twoUp = 'This sheet prints two to a page without codes, so one page holds two students.';
+  assert.equal(whyNotYet({ kind: 'lulia', sheetId: 'w', sheet: { ready: false, reason: twoUp }, classId: 'c5', classes: two }), twoUp);
+  // A worksheet Lulia has not seen needs only the class, and with one class not even that.
+  assert.equal(whyNotYet({ kind: 'other', sheetId: '', classId: '', classes: two }), 'Choose the class first.');
+  assert.equal(whyNotYet({ kind: 'other', sheetId: '', classId: '', classes: one }), null);
+  assert.equal(whyNotYet({ kind: 'other', sheetId: '', classId: 'c6', classes: two }), null);
+  assert.equal(whyNotYet({ kind: 'other', sheetId: 'q', sheet: { ready: true }, classId: '', classes: one }), 'Choose the class first.');
+  assert.match(whyNotYet({ kind: 'other', sheetId: '', classId: '', classes: [] }), /^You have no class in Lulia yet\./);
+});
+
+test('a grey Grade button says why, unless the page already has', () => {
+  const loose = check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: uncoded() });
+  assert.equal(gradeBlock(loose), 'Nothing to grade yet. Start with the pages with no code, above.');
+  const setup = check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: uncoded({ chosen: { ...chosen, own: true, made: true, setup: 'Check the answer key.' } }) });
+  assert.equal(gradeBlock(setup), 'Nothing to grade yet. Check the answer key and the name first, above.');
+  assert.equal(gradeBlock(check({ sides: { offers: ['reverse'], chosen: null, waiting: 20 } })), 'Answer the question above first.');
+  assert.equal(gradeBlock(check()), null);                                  // it can be pressed
+  assert.equal(gradeBlock(null), null);
+  assert.equal(gradeBlock(check({ error: 'These files could not be read.' })), null);     // the headline says it
+  assert.equal(gradeBlock(check({ pages: 4, papers: 0, complete: 0, sheets: [] })), null);  // so does "None of these pages…"
+  // Coded papers beside the loose pages can be graded now, so the button is not grey.
+  assert.equal(gradeBlock(check({ uncoded: uncoded() })), null);
 });
 
 test('a stack that could not be made into a sheet says why, and the card still asks', () => {
   const why = 'Lulia needs at least 6 copies of each page to make the worksheet from them.';
   const failed = uncoded({ error: why });
   assert.equal(uncodedLine(failed).detail, why);
+  assert.equal(uncodedLine(failed).failed, true);            // shown as what went wrong, not as grey small print
+  assert.equal(uncodedLine(uncoded()).failed, undefined);
   const line = headline(check({ pages: 6, papers: 0, complete: 0, sheets: [], uncoded: failed }));
   assert.deepEqual([line.tone, line.card], ['wait', true]);       // the card shows why, with the choices under it
 });
