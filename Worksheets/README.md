@@ -81,6 +81,7 @@ python wsgen.py --img-art <content modules>   # HTML worksheets (omit --img-art 
 python wsgen_docx.py <content modules>        # editable DOCX twins
 python make_pdfs.py                           # HTML -> PDF with local headless Chrome (skips existing)
 python generate_images.py --model pro         # scene art via Replicate Flux from image_manifest.json (costs money)
+python generate_images_sunburst.py --only a,b # the same art via OpenAI Sunburst, house pictures as style examples (costs money)
 cd .. && python build_index.py                # rebuild INDEX.html from the tree
 ```
 
