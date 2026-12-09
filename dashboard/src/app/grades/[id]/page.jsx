@@ -4,12 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
-  AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, X,
+  AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, UserPlus, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext, useItemClass } from '@/components/ClassContext';
 import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
-import { READ_NAME_LINE, bareName, nameToCheck, rostersToLoad, whoseGroups } from '@/lib/whosePaper.mjs';
+import {
+  READ_NAME_LINE, SAY_WHOSE, addedLine, bareName, classroomName, nameToCheck, notOnListLine, rostersToLoad, whoseGroups,
+} from '@/lib/whosePaper.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { googleFileName } from '@/lib/gradebook.mjs';
 import { markToSave, nextWaiting, reviewTotal } from '@/lib/reviewMarks.mjs';
@@ -285,6 +287,7 @@ export default function ReviewPaper() {
   const [changing, setChanging] = useState(false);     // naming again a paper with no code (Phase 188)
   const { classes } = useClassContext();
   const [error, setError] = useState(null);
+  const [added, setAdded] = useState(null);            // the Classroom name just put on the class list (2026-12-09)
   const [busy, setBusy] = useState(null);
   useItemClass(paper?.class_id);          // a paper is reviewed in its own class
   const onPage = useRef(true);
@@ -298,6 +301,7 @@ export default function ReviewPaper() {
 
   useEffect(() => {
     setPaper(null);
+    setAdded(null);
     load().catch((e) => setError(errorText(e)));
   }, [load]);
 
@@ -337,6 +341,22 @@ export default function ReviewPaper() {
       setChanging(false);
       await load();
     } catch (e) { setError(errorText(e)); }
+  }
+
+  // A Classroom paper whose student is not on the class list: put the name Classroom gave on it (2026-12-09).
+  async function addToList() {
+    setBusy('add'); setError(null);
+    try {
+      const r = await apiFetch(`/api/v1/submissions/${id}/add-student`, { method: 'POST' });
+      if (!onPage.current) return;
+      setAdded(addedLine(r, paper.class_name));
+      setRosters({});                      // the list changed: read it again when it is next needed
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+      await load().catch(() => {});
+    }
+    setBusy(null);
   }
 
   async function leaveOut() {
@@ -389,6 +409,7 @@ export default function ReviewPaper() {
 
   const approved = paper.review_state === 'approved';
   const blocked = (paper.blockers || []).length > 0;
+  const fromClassroom = classroomName(paper);     // a Classroom name not on the class list (2026-12-09)
   const total = reviewTotal(paper);
   const overridden = paper.gradebook?.status === 'score';
   const next = () => goOn(paper);
@@ -499,9 +520,24 @@ export default function ReviewPaper() {
       )}
 
       {error && <p className="text-[13px] mb-3 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg)', color: 'var(--red)' }}>{error}</p>}
+      {added && !fromClassroom && (
+        <p role="status" className="text-[13px] mb-3 rounded-lg px-3 py-2 font-semibold" style={{ background: 'var(--green-bg)', color: 'var(--green-text)' }}>{added}</p>
+      )}
       {blocked && (
         <div className="mb-3 rounded-xl px-3.5 py-2.5 text-[13px]" style={{ background: 'var(--amber-bg)', color: 'var(--text-dark)' }}>
-          <b>Before this can count:</b> {paper.blockers.filter((b) => !OPEN_MARKS.test(b)).join(' ')}
+          <b>Before this can count:</b> {paper.blockers.filter((b) => !OPEN_MARKS.test(b) && !(fromClassroom && b === SAY_WHOSE)).join(' ')}
+          {fromClassroom && (
+            <>
+              {' '}{notOnListLine(fromClassroom, paper.class_name)}
+              <button type="button" disabled={!!busy} onClick={addToList}
+                className="action-primary ml-2 inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12.5px] font-bold align-middle">
+                {busy === 'add' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" aria-hidden />}
+                Add {fromClassroom} to the class list
+              </button>
+              <WhoseSelect groups={whoseLists} onPick={whose} disabled={!!busy} label="Or choose who it is"
+                className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none align-middle" style={field} />
+            </>
+          )}
           {(paper.open_questions || []).length > 0 && (
             <span>
               {' '}{(paper.open_questions.length === 1 ? 'Question' : 'Questions')}{' '}
@@ -518,7 +554,7 @@ export default function ReviewPaper() {
           {needsStudent && paper.name_picture && (
             <img src={paper.name_picture} alt="Where the name is written on this paper" className="ml-2 inline-block align-middle h-14 max-w-[280px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
           )}
-          {needsStudent && (
+          {needsStudent && !fromClassroom && (
             <WhoseSelect groups={whoseLists} onPick={whose} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field} />
           )}
           {needsStudent && paper.plain && <span className="ml-2"><LeaveOut className="text-[12.5px]" busy={!!busy} onLeave={leaveOut} /></span>}

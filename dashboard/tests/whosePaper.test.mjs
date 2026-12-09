@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  READ_NAME_LINE, bareName, leftOutLine, nameToCheck, noteBesideName, papersRead, rostersToLoad, studentLabel, takenFor,
-  unnamedLine, whoseGroups,
+  READ_NAME_LINE, SAY_WHOSE, addedLine, bareName, classroomName, leftOutLine, nameToCheck, notOnListLine, noteBesideName,
+  papersRead, rostersToLoad, studentLabel, takenFor, unnamedLine, whoseGroups,
 } from '../src/lib/whosePaper.mjs';
 
 const classes = [{ class_id: 'g5', name: '5th Grade Science' }, { class_id: 'g6', name: '6th Grade Science' }];
@@ -76,4 +76,26 @@ test('a name without its class number, and papers read counted only once every p
   assert.equal(papersRead([1, 2, 3], 5, 0), '3 of 5');
   assert.equal(papersRead([1, 2, 3], 2, 0), '3 of 3');
   assert.equal(papersRead([1], 0, 0), '1');
+});
+
+test('a Classroom paper whose student is not on the list offers to add the name Classroom gave it', () => {
+  const paper = { student_id: null, class_id: 'g5', student_name: "Journee'  Thompson ", classroom: { url: null, note: null },
+    review_state: 'needs_you' };
+  assert.equal(classroomName(paper), "Journee' Thompson");
+  assert.equal(notOnListLine("Journee' Thompson", '5th Morning Work'),
+    "Journee' Thompson is in your Google Classroom course but not on 5th Morning Work’s class list in Lulia.");
+  // a scanned paper, a named one, an approved one or one with no name from Classroom asks whose it is as before
+  assert.equal(classroomName({ ...paper, classroom: null }), null);
+  assert.equal(classroomName({ ...paper, student_id: 'ava' }), null);
+  assert.equal(classroomName({ ...paper, approved_at: '2026-12-09' }), null);
+  assert.equal(classroomName({ ...paper, student_name: '' }), null);
+  assert.equal(classroomName({ ...paper, class_id: null }), null);
+  assert.equal(SAY_WHOSE, 'Say whose paper this is.');
+});
+
+test('the line after adding says whether the name was new to the list', () => {
+  assert.equal(addedLine({ student_name: "Journee' Thompson  (#21)", added: true }, '5th Morning Work'),
+    "Added Journee' Thompson to 5th Morning Work’s list, and the paper is theirs.");
+  assert.equal(addedLine({ student_name: "Journee' Thompson  (#21)", added: false }, '5th Morning Work'),
+    "Journee' Thompson was already on 5th Morning Work’s list, so the paper is theirs now.");
 });

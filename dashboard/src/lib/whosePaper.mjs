@@ -56,6 +56,34 @@ export function noteBesideName(paper) {
   return (nameToCheck(paper) ? note.replace('Lulia read the name on this paper.', '') : note).trim() || null;
 }
 
+/** The blocker the server gives a paper with no student (`grade_review.blockers`). */
+export const SAY_WHOSE = 'Say whose paper this is.';
+
+/**
+ * A paper graded from Google Classroom whose student is not on the class list (2026-12-09): Classroom gave the name,
+ * so the page offers to put it on the list. The name, or null for any other paper.
+ */
+export function classroomName(paper) {
+  if (!paper || paper.student_id || !paper.class_id || !paper.classroom) return null;
+  if (paper.approved_at || paper.review_state === 'approved') return null;
+  return String(paper.student_name || '').replace(/\s+/g, ' ').trim() || null;
+}
+
+/** What the page says over the button, in place of "Say whose paper this is." */
+export function notOnListLine(name, className) {
+  const list = className ? `${className}’s class list` : 'this class’s list';
+  return `${name} is in your Google Classroom course but not on ${list} in Lulia.`;
+}
+
+/** What the page says once the name is on the list and the paper is theirs. */
+export function addedLine(result, className) {
+  const who = bareName(result?.student_name);
+  const where = className || 'the class';
+  return result?.added === false
+    ? `${who} was already on ${where}’s list, so the paper is theirs now.`
+    : `Added ${who} to ${where}’s list, and the paper is theirs.`;
+}
+
 /** The classes whose lists must be read to name these papers: every class of the teacher's when a paper has no code. */
 export function rostersToLoad(papers = [], classes = []) {
   const ids = new Set();

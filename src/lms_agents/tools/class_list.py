@@ -104,6 +104,66 @@ def save(cur, class_id: str, rows: list[dict[str, Any]], keeps_ids: bool = False
         cur.execute("UPDATE students SET active = false WHERE student_id = ANY(%s::uuid[])", (left,))
 
 
+def add_name(cur, class_id: str, name: Optional[str]) -> dict[str, Any]:
+    """Put one student on the class's list by name, the way Update from Google Classroom does
+    (``google_integration_sync.copy_class_lists``), for a paper graded from Classroom whose student is not on the
+    list yet (2026-12-09). A student on the list under that name is that student; one who left the list under it comes
+    back with their own record, on their own number while it is theirs, else on the next free one; anyone else is new
+    on the next free number. Nothing else on the list moves. One transaction, the caller's.
+
+    Returns ``{student_id, class_id, class_number, display_name, added}``; ``added`` is False when they were there."""
+    name = " ".join(str(name or "").split())[:80]
+    if not name:
+        raise ClassListError("This paper has no name to put on the class list. Choose whose it is.")
+    cur.execute("SELECT 1 FROM classes WHERE class_id = %s::uuid FOR UPDATE", (class_id,))
+    cur.execute(
+        "SELECT student_id::text AS student_id, class_id::text AS class_id, class_number, display_name, active "
+        "FROM students WHERE class_id = %s::uuid FOR UPDATE",
+        (class_id,),
+    )
+    everyone = [dict(r) for r in cur.fetchall()]
+    same = [s for s in everyone if name_key(s["display_name"]) == name_key(name)]
+    listed = [s for s in same if s["active"]]
+    if len(listed) > 1:
+        raise ClassListError("Two students on this class list have that name. Choose which one it is.")
+    if listed:
+        return {**_student(listed[0]), "added": False}
+    left = [s for s in same if not s["active"]]
+    back = left[0] if len(left) == 1 else None
+    if back and back["class_number"] > 0:            # their number is still theirs
+        cur.execute("UPDATE students SET active = true WHERE student_id = %s::uuid", (back["student_id"],))
+        return {**_student(back), "added": True}
+    numbers = free_numbers({s["class_number"] for s in everyone}, 1)
+    if not numbers:
+        raise ClassListError(f"This class list is full: class numbers go up to {MAX_NUMBER}.")
+    if back:                                         # retired below zero: their number went to another child
+        cur.execute("UPDATE students SET class_number = %s, active = true WHERE student_id = %s::uuid",
+                    (numbers[0], back["student_id"]))
+        return {**_student(back), "class_number": numbers[0], "added": True}
+    cur.execute(
+        "INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s::uuid, %s, %s, true) "
+        "RETURNING student_id::text AS student_id",
+        (class_id, numbers[0], name),
+    )
+    row = cur.fetchone()
+    student_id = row["student_id"] if isinstance(row, dict) else row[0]
+    return {"student_id": student_id, "class_id": class_id, "class_number": numbers[0], "display_name": name,
+            "added": True}
+
+
+def free_numbers(used: set[int], count: int) -> list[int]:
+    """The next unused class numbers: after the highest in use, then any gap below it
+    (``google_integration_sync._free_numbers``, which a copy from Classroom uses)."""
+    top = max([number for number in used if number > 0], default=0)
+    after = [n for n in range(top + 1, MAX_NUMBER + 1) if n not in used]
+    gaps = [n for n in range(1, top) if n not in used]
+    return (after + gaps)[:count]
+
+
+def _student(row: dict) -> dict[str, Any]:
+    return {key: row[key] for key in ("student_id", "class_id", "class_number", "display_name")}
+
+
 def _taken_back(everyone: dict, claimed: set[str], number: int, name: Optional[str], holder: dict) -> Optional[str]:
     """The record a new row takes back: the one unclaimed student of the class with this name, or, for a row with
     no name, the unnamed student who held this number. None for a child new to the class."""
