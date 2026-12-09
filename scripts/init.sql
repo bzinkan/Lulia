@@ -1153,7 +1153,8 @@ CREATE TABLE scan_batches (
     heartbeat_at TIMESTAMP,       -- last sign of work, so a stopped batch can be noticed (alembic 0016)
     checked JSONB,                -- what the teacher is shown before grading, emptied once graded (alembic 0059)
     sides VARCHAR,                -- how a one-sided scanner's second pass came out: reverse or same
-    plain JSONB                   -- which sheet the stack's pages printed without codes are, and for which class (alembic 0071)
+    plain JSONB,                  -- which sheet the stack's pages printed without codes are, and for which class (alembic 0071)
+    no_codes BOOLEAN              -- the teacher said the stack is not Lulia sheets: no search for damaged codes (alembic 0072)
 );
 
 CREATE INDEX idx_scan_batches_teacher ON scan_batches(teacher_id, created_at DESC);
