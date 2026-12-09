@@ -6,6 +6,13 @@ name written on the paper and pairs it with the class list, so the teacher only 
 The reader is **off** until the three steps below are done, in this order. With it off, everything works
 as before: the teacher says whose each paper is from a picture of the name.
 
+**In production the reader has been on since 2026-12-08.** All three steps were done that day: account
+135775632425 became the management account of a new AWS organization (it was in none), the
+`lulia-ai-opt-out` policy was attached to it, the boundary was applied, and Terraform and a Deploy turned
+the switch on. A one-off task with the API's own role then sent one made-up name picture ("Name: Robin
+Sample", drawn by code) through `name_reader.read` on the live image, and every word came back. Real
+handwriting on a real scan has still not been tried.
+
 ## What is read, and by whom
 
 - Only the small picture of the Name line on a copy's first page (`plain_pages.name_picture`, the same
@@ -31,7 +38,17 @@ opt-out policy** stops that. It is set in AWS Organizations, from the organizati
 with a login that can change the organization (not `lulia-dev`). If account 135775632425 is not in an
 organization yet, create one from it first: it is free, and opt-out policies exist only there.
 
-In the console: AWS Organizations → Policies → AI services opt-out policies → Enable, then create a
+The short way is one script, run with that login. It does the steps below, says in one plain line why it
+stopped if it stops, and is safe to run twice:
+
+```
+infra\bootstrap\ai_opt_out.ps1
+```
+
+If it says the account is in no organization yet, run it again with `-CreateOrganization`. It ends with
+"Done." only when AWS itself reports Textract as opted out for the account.
+
+By hand, in the console: AWS Organizations → Policies → AI services opt-out policies → Enable, then create a
 policy with the content below and attach it to account 135775632425 (or to the root).
 
 ```json
@@ -82,6 +99,14 @@ name_reader_ai_opt_out_applied = true   # step 1 is done
 Then plan and apply through `infra/scripts/tf.ps1`, and press Deploy. Terraform refuses the first line
 without the second, and the API refuses to start in production with `NAME_READER=textract` and
 `NAME_READER_AI_OPT_OUT` not true (`tools/runtime_config.py`).
+
+What the plan should show, and nothing else: the API's role gains `ReadNamesOnPapers`
+(`textract:DetectDocumentText`), and the `api` and `migrate` task definitions are replaced. A plan always
+shows those two as replaced, because every release registers its own revision outside Terraform, so read
+the settings instead of the diff: against the live revision (`aws ecs describe-task-definition`) the only
+new ones are `NAME_READER=textract` and `NAME_READER_AI_OPT_OUT=true`. The image reads `bootstrap` until
+Deploy, which is why Deploy comes straight after the apply: the running service keeps its old revision
+until then.
 
 To turn it off again, set `name_reader = false`, plan, apply and Deploy. Papers already named stay named.
 
