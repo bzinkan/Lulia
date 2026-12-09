@@ -127,7 +127,8 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   const unnamed = inStack.reduce((n, c) => n + (c.unnamed || 0), 0);
   const [saving, setSaving] = useState(null);
   const [rosters, setRosters] = useState({});
-  const [problem, setProblem] = useState(null);     // an approve or a name that did not save says so (Phase 141)
+  const [problem, setProblem] = useState(null);     // a name that did not save says so, under the papers (Phase 141)
+  const [approveProblem, setApproveProblem] = useState(null);   // and an approve that failed, under its button at the top
 
   // "Whose paper is this?" lists that paper's own class, and every class of the teacher's for a paper with no code:
   // one stack can hold two classes, and a paper goes to its student's class (Phase 188).
@@ -139,12 +140,12 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   }, [classKey]);
 
   async function approveClean() {
-    setApproving(true); setProblem(null);
+    setApproving(true); setApproveProblem(null);
     try {
       await apiFetch(`/api/v1/scan-batches/${batch.batch_id}/approve-clean`, { method: 'POST' });
       onAssigned();
     } catch (e) {
-      setProblem(plainError(e, "Lulia couldn't approve those papers. They are as they were. Try again in a moment."));
+      setApproveProblem(plainError(e, "Lulia couldn't approve those papers. They are as they were. Try again in a moment."));
     }
     setApproving(false);
   }
@@ -177,19 +178,33 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   }
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
+      {/* The counts, and beside them what to do next: a long stack is not scrolled past to reach Approve and Review. */}
+      <div className="flex flex-wrap items-center gap-3">
         {[
           [papersRead(copies, batch.roster_size, unnamed), 'papers read', 'var(--sage)'],
           [String(review.length), 'need you', review.length ? 'var(--mustard)' : 'var(--sage)'],
           [unnamed ? '–' : String((batch.missing || []).length), 'not in the stack', (batch.missing || []).length ? 'var(--coral)' : 'var(--sage)'],
           [String((batch.problems || []).length), 'pages not matched', (batch.problems || []).length ? 'var(--coral)' : 'var(--sage)'],
         ].map(([n, label, color]) => (
-          <div key={label} className="rounded-xl px-4 py-3" style={{ border: '1px solid var(--border)', background: 'white', minWidth: 130 }}>
+          <div key={label} className="rounded-xl px-4 py-3" style={{ border: '1px solid var(--border)', background: 'white', minWidth: 116 }}>
             <div className="text-[22px] font-bold" style={{ color }}>{n}</div>
             <div className="text-xs" style={{ color: 'var(--text-mid)' }}>{label}</div>
           </div>
         ))}
+        {/* Beside the counts while both buttons fit on a line there; on a narrower page, on a line of their own under them. */}
+        <div className="flex-1 min-w-[min(100%,500px)] flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+          {clean.length > 0 && (
+            <button className={review.length ? `action-secondary ${actionLayout}` : primaryAction} disabled={approving} onClick={approveClean}>
+              {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Approve the {clean.length} with nothing flagged
+            </button>
+          )}
+          {review.length > 0 && (
+            <Link href={`/grades/${review[0].submission_id}`} className={primaryAction}>Review the {review.length} that need you</Link>
+          )}
+          <Link href="/grades" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades &rsaquo;</Link>
+        </div>
       </div>
+      {approveProblem && <p role="alert" className="text-sm font-semibold" style={{ color: 'var(--red)' }}>{approveProblem}</p>}
 
       {held.map((h) => <HeldStack key={h.code} held={h} classes={classes} onResolve={onResolve} busy={busy} />)}
 
@@ -276,17 +291,6 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
         })}
       </div>
       {problem && <p role="alert" className="text-sm font-semibold" style={{ color: 'var(--red)' }}>{problem}</p>}
-      <div className="flex flex-wrap items-center gap-3">
-        {clean.length > 0 && (
-          <button className={review.length ? `action-secondary ${actionLayout}` : primaryAction} disabled={approving} onClick={approveClean}>
-            {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Approve the {clean.length} with nothing flagged
-          </button>
-        )}
-        {review.length > 0 && (
-          <Link href={`/grades/${review[0].submission_id}`} className={primaryAction}>Review the {review.length} that need you</Link>
-        )}
-        <Link href="/grades" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades &rsaquo;</Link>
-      </div>
     </div>
   );
 }
