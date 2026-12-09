@@ -39,11 +39,11 @@ INK = 128                # darker than this is ink
 DPI = 200                # of the blank that is kept
 LONG_SIDE = 792.0        # a photo of a page is taken to be letter paper
 
-TOO_FEW = ("Lulia needs at least {n} copies of each page to make the worksheet from a stack, so that nobody’s "
+TOO_FEW = ("Lulia needs at least {n} copies of each page to take the blank worksheet from a stack, so that nobody’s "
            "writing is left on it. Upload a blank copy in Materials instead, then choose it here.")
 NOT_ONE = ("These pages do not look like copies of one worksheet. Scan one worksheet’s copies in a stack of their "
            "own, or upload a blank copy in Materials and choose it here.")
-FAILED = "Lulia could not make the worksheet from these pages. Try again, or upload a blank copy in Materials."
+FAILED = "Lulia could not take the blank worksheet from these pages. Try again, or upload a blank copy in Materials."
 
 
 class StackBlankError(ValueError):

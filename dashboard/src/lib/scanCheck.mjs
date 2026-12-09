@@ -52,7 +52,7 @@ export function headline(check) {
   const loose = check.uncoded?.pages || 0;
   if (!check.papers && loose && !check.uncoded?.chosen) {
     // ``card``: the card for these pages asks the question, so the page shows it in place of this line.
-    return { tone: 'wait', title: `${pagesCount(loose)} with no Lulia code`, detail: 'Say which sheet they are below, and Lulia will line each page up with it.', card: true };
+    return { tone: 'wait', title: `${pagesCount(loose)} with no Lulia code`, detail: 'Say what they are below, and Lulia will grade them.', card: true };
   }
   if (!check.papers && check.uncoded?.chosen?.setup) {
     // A worksheet of the teacher's own that still needs its key checked and its name box: the card says so.
@@ -103,10 +103,24 @@ export function canGrade(check, only) {
   return !!check && !check.error && !check.sides?.waiting && papersToGrade(check, only) > 0;
 }
 
+/**
+ * Why "Grade" cannot be pressed, for the line under it, or null when it can be or the page already says
+ * why. A grey button with no reason reads as something broken.
+ */
+export function gradeBlock(check, only) {
+  if (!check || check.error || canGrade(check, only)) return null;
+  if (check.sides?.waiting) return 'Answer the question above first.';
+  const loose = check.uncoded;
+  if (loose?.pages && !loose.chosen) return 'Nothing to grade yet. Start with the pages with no code, above.';
+  if (loose?.chosen?.setup) return 'Nothing to grade yet. Check the answer key and the name first, above.';
+  return null;
+}
+
 const pagesCount = (n) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 
 /**
- * What the card for pages with no code says (Phase 181): { title, detail }. ``uncoded`` is the check's
+ * What the card for pages with no code says (Phase 181): { title, detail }, with ``failed`` when the detail is
+ * why something went wrong, so the card shows it as that. ``uncoded`` is the check's
  * ``{ pages, placed, papers, chosen, error }``; null when the stack has no such pages and nothing was chosen.
  */
 export function uncodedLine(uncoded) {
@@ -117,20 +131,21 @@ export function uncodedLine(uncoded) {
     ? 'reads the name on each paper to find the student, asking you about any it is not sure of'
     : 'then you say whose each paper is';
   if (!uncoded.chosen) {
-    if (uncoded.error) return { title, detail: uncoded.error };       // the sheet could not be made from the stack
+    if (uncoded.error) return { title, detail: uncoded.error, failed: true };       // the worksheet could not be taken from the stack
     return {
       title,
-      detail: `They may be copies printed without codes, or a worksheet Lulia did not make. Say which sheet they are, or have Lulia make the sheet from these pages. Lulia lines each page up with it, covers the names, grades it, and ${whose}.`,
+      detail: `Lulia can grade them whether or not it made the sheet. Say what they are below. It lines each page up with the sheet, covers the names, grades it, and ${whose}.`,
     };
   }
   if (uncoded.chosen.setup) {
     // A worksheet of the teacher's own that still needs them: nothing is read until they have looked.
+    // ``made``: the blank was taken from this stack, the second of the three steps the card listed.
     const how = uncoded.chosen.made
-      ? `Lulia made “${uncoded.chosen.title}” from these pages, with nobody’s writing on it.`
+      ? `Step 2 of 3. Lulia took the blank “${uncoded.chosen.title}” from your copies, with nobody’s writing on it, and wrote an answer key.`
       : `“${uncoded.chosen.title}” is your own worksheet.`;
     return { title, detail: `${how} Before any page is read, check its answer key and show where students write their name.`, setup: true };
   }
-  if (uncoded.error) return { title, detail: uncoded.error };
+  if (uncoded.error) return { title, detail: uncoded.error, failed: true };
   const where = uncoded.chosen.class_name ? ` for ${uncoded.chosen.class_name}` : '';
   const all = uncoded.placed === uncoded.pages;
   const lined = all
@@ -145,7 +160,44 @@ export function uncodedLine(uncoded) {
   const names = uncoded.papers && uncoded.reads_names
     ? ' When they are graded, Lulia reads the name on each paper and asks you about any it is not sure of.'
     : '';
-  return { title, detail: `${lined}${made}.${earlier}${rest}${names}` };
+  // A worksheet taken from this stack: the last of the three steps is the Grade button under the card.
+  const last = uncoded.papers && uncoded.chosen.made ? ' Step 3 of 3: press Grade below.' : '';
+  return { title, detail: `${lined}${made}.${earlier}${rest}${names}${last}` };
+}
+
+/**
+ * What a stack's pages with no code can be, as the two answers to "What are these pages?": [title, detail].
+ * A teacher knows whether they made the sheet in Lulia; they do not know that a sheet Lulia did not make
+ * has to be taken from the stack first, so the page never asks them to "make" anything.
+ */
+export const PAGE_KINDS = {
+  lulia: ['A sheet I made in Lulia', 'Printed without the scan codes.'],
+  other: ['Not a Lulia sheet', 'A publisher’s quiz or worksheet, or one of my own.'],
+};
+
+/** The answer the question opens on: what was chosen before, the only one there can be, else none. */
+export function startingKind({ chosen, sheets }) {
+  if (chosen) return chosen.own || chosen.made ? 'other' : 'lulia';
+  if (!sheets) return '';
+  return sheets.some((s) => !s.own) ? '' : 'other';
+}
+
+/** The sheets one answer offers: those made in Lulia, or the teacher's own worksheets Lulia already has. */
+export function kindSheets(sheets, kind) {
+  return (sheets || []).filter((s) => (kind === 'other' ? !!s.own : !s.own));
+}
+
+/** Why the card's main button cannot be pressed yet, or null when it can. */
+export function whyNotYet({ kind, sheet, sheetId, classId, classes }) {
+  if (!kind) return 'Say what these pages are first.';
+  if (kind === 'lulia' && !sheetId) return 'Choose the sheet first.';
+  if (sheetId && sheet && !sheet.ready) return sheet.reason || 'This sheet cannot be graded from a scan.';
+  if (!classId) {
+    if (classes && !classes.length) return 'You have no class in Lulia yet. Add one in Classes, then come back.';
+    // A new worksheet with one class needs no choice: the server takes the only class there is.
+    if (kind === 'lulia' || sheetId || (classes || []).length > 1) return 'Choose the class first.';
+  }
+  return null;
 }
 
 /** The teacher's sheets for the picker: this class's first, then the rest. */

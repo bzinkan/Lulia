@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { AlertTriangle, CheckCircle, FileQuestion, FileText, Lightbulb, Loader2, Trash2, Upload, Wand2, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle, FileQuestion, FileText, Lightbulb, Loader2, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import {
-  SIDES, canGrade, fileLine, headline, pagesWords, papersToGrade, scanTip, sheetGroups, startingClass, uncodedLine,
+  PAGE_KINDS, SIDES, canGrade, fileLine, gradeBlock, headline, kindSheets, pagesWords, papersToGrade, scanTip, sheetGroups,
+  startingClass, startingKind, uncodedLine, whyNotYet,
 } from '@/lib/scanCheck.mjs';
 
 // The stack on its way to being graded (Phase 133). Scans are added one after another, as many as it
@@ -107,7 +108,7 @@ function SheetCheck({ assignmentId, made, onClose, onReady }) {
             <h3 className="font-serif text-[21px] leading-tight" style={{ color: 'var(--text-dark)' }}>Check this worksheet</h3>
             <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
               {made
-                ? 'Lulia made it from what every copy in your stack has in common, so nobody’s writing is on it. Check the answer key it wrote, and drag a box over every place students write their name.'
+                ? 'This is your worksheet as Lulia took it from the stack: the print every copy shares, so nobody’s writing is on it. Check the answer key it wrote, and drag a box over every place students write their name.'
                 : 'Check its answer key, and drag a box over every place students write their name.'}
               {' '}Names are covered before any page is graded.
             </p>
@@ -140,9 +141,11 @@ function SheetCheck({ assignmentId, made, onClose, onReady }) {
   );
 }
 
-// Pages with no Lulia code (Phase 181): copies printed without codes, or a sheet of the teacher's own. The
-// teacher says which sheet and class they are; Lulia lines each page up with that sheet's own pages, with no AI,
-// grades what lines up exactly, and the teacher says whose each paper is afterwards.
+// Pages with no Lulia code (Phase 181): copies printed without codes, or a sheet Lulia did not make. The card
+// asks one thing first, "What are these pages?", because that is what a teacher knows. A sheet made in Lulia is
+// picked from a list; one that is not is graded from the stack itself (Phase 189), and the card says how in three
+// steps. The page never asks a teacher to "make" a sheet: they scanned papers to have them graded. Lulia lines
+// each page up with the sheet's own pages, with no AI, and grades what lines up exactly.
 function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
   const line = uncodedLine(uncoded);
   const chosen = uncoded.chosen;
@@ -150,6 +153,8 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
   const [choices, setChoices] = useState(null);
   const [failed, setFailed] = useState(false);
   const [sheetId, setSheetId] = useState(chosen?.assignment_id || '');
+  const [kind, setKind] = useState(() => startingKind({ chosen, sheets: null }));     // 'lulia', 'other' or '' (not said yet)
+  const [kindPicked, setKindPicked] = useState(false);
   const [classId, setClassId] = useState('');
   const [classPicked, setClassPicked] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -170,6 +175,15 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
   const sheets = choices?.sheets || [];
   const classes = choices?.classes || [];
   const sheet = sheets.find((s) => s.assignment_id === sheetId) || null;
+  // The question opens on what was chosen before, or on the only answer there can be, until the teacher answers.
+  useEffect(() => {
+    if (!choices || kindPicked) return;
+    setKind(startingKind({ chosen, sheets: choices.sheets || [] }));
+  }, [choices, chosen, kindPicked]);
+  function pickKind(next) {
+    setKind(next); setKindPicked(true); setError(null);
+    if (!kindSheets(sheets, next).some((s) => s.assignment_id === sheetId)) setSheetId('');
+  }
   // The class follows the sheet until the teacher picks one.
   useEffect(() => {
     if (!choices || classPicked) return;
@@ -193,7 +207,7 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
   }
 
   // A worksheet Lulia did not make, with no blank copy to upload (Phase 189): what every copy in the stack has in
-  // common is the worksheet, so Lulia makes it from these pages, reads it, and chooses it for them.
+  // common is the worksheet, so Lulia takes it from these pages, reads it, and chooses it for them.
   async function make() {
     setSaving(true); setError(null);
     try {
@@ -224,16 +238,36 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
   }
 
   if (!line) return null;
-  const blocked = sheets.filter((s) => !s.ready);
+  const offered = kindSheets(sheets, kind);          // the sheets this answer can be: Lulia's, or the teacher's own
+  const blocked = offered.filter((s) => !s.ready);
   const materials = classId || openClassId ? `/classes/${classId || openClassId}?tab=materials` : '/classes';
-  const needsClass = classes.length > 1 && !classId;
+  const fresh = kind === 'other' && !sheetId;       // a worksheet Lulia has not seen: taken from the stack first
+  const why = whyNotYet({ kind, sheet, sheetId, classId, classes: choices ? classes : null });
+  const none = kind === 'lulia' && !offered.length;       // nothing made in Lulia to pick: no class or button to show
+  const picker = (label, first) => (
+    <label className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
+      {label}
+      <select aria-label={label} value={sheetId} onChange={(e) => setSheetId(e.target.value)} className={field} style={fieldStyle}>
+        <option value="">{first}</option>
+        {sheetGroups(offered).map((g) => (
+          <optgroup key={g.label} label={g.label}>
+            {g.sheets.map((s) => (
+              <option key={s.assignment_id} value={s.assignment_id} disabled={!s.ready} title={s.reason || undefined}>
+                {s.title}{s.ready ? '' : ' (cannot be graded from a scan)'}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
   return (
     <div className="rounded-xl p-3 space-y-2.5" style={{ background: 'white', border: '1px solid var(--border)' }}>
       <div className="flex gap-2.5">
         <FileQuestion className="w-5 h-5 shrink-0 mt-0.5" style={{ color: 'var(--teal)' }} />
         <div>
           <p className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>{line.title}</p>
-          <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{line.detail}</p>
+          <p className="text-[13px]" style={{ color: line.failed ? 'var(--red)' : 'var(--text-mid)' }} role={line.failed ? 'alert' : undefined}>{line.detail}</p>
         </div>
       </div>
 
@@ -245,7 +279,7 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
               Check the key and the name
             </button>
           )}
-          <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--coral)' }} disabled={busy || saving} onClick={() => setEditing(true)}>Change the sheet</button>
+          <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--coral)' }} disabled={busy || saving} onClick={() => setEditing(true)}>{chosen.made ? 'Change my answer' : 'Change the sheet'}</button>
           <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }} disabled={busy || saving} onClick={() => choose(null)}>Don’t grade these pages</button>
         </div>
       )}
@@ -263,79 +297,86 @@ function Uncoded({ batchId, uncoded, openClassId, busy, onChosen, errorText }) {
               <button type="button" className="font-bold underline" onClick={load}>Try again</button>
             </p>
           )}
-          {choices && !sheets.length && (
-            <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>You have no finished sheets in Lulia yet.</p>
-          )}
-          {choices && sheets.length > 0 && (
+          {choices && (
             <>
-              <label className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
-                Which sheet are they?
-                <select aria-label="Which sheet the pages with no code are" value={sheetId} onChange={(e) => setSheetId(e.target.value)} className={field} style={fieldStyle}>
-                  <option value="">Choose a sheet</option>
-                  {sheetGroups(sheets).map((g) => (
-                    <optgroup key={g.label} label={g.label}>
-                      {g.sheets.map((s) => (
-                        <option key={s.assignment_id} value={s.assignment_id} disabled={!s.ready} title={s.reason || undefined}>
-                          {s.title}{s.own ? ' (your own)' : ''}{s.ready ? '' : ' (cannot be graded from a scan)'}
-                        </option>
-                      ))}
-                    </optgroup>
+              <div>
+                <p className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>What are these pages?</p>
+                <div role="radiogroup" aria-label="What are these pages?" className="grid sm:grid-cols-2 gap-2 mt-1">
+                  {Object.entries(PAGE_KINDS).map(([key, [name, about]]) => (
+                    <button
+                      key={key} type="button" role="radio" aria-checked={kind === key} disabled={busy || saving} onClick={() => pickKind(key)}
+                      className="text-left rounded-xl px-3 py-2"
+                      style={{ border: `1.5px solid ${kind === key ? 'var(--teal)' : 'var(--border)'}`, background: kind === key ? 'rgba(78,140,150,0.08)' : 'white' }}
+                    >
+                      <span className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>{name}</span>
+                      <span className="block text-[12px]" style={{ color: 'var(--text-mid)' }}>{about}</span>
+                    </button>
                   ))}
-                </select>
-              </label>
-              <Lines title="Greyed out, and why" items={blocked.map((s) => `${s.title}: ${s.reason}`)} limit={3} />
+                </div>
+              </div>
+
+              {kind === 'lulia' && (offered.length > 0
+                ? picker('Which sheet are they?', 'Choose a sheet')
+                : <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>You have no finished sheets made in Lulia yet. If these are a publisher’s or your own, choose Not a Lulia sheet.</p>)}
+              {/* A worksheet of the teacher's own that Lulia already has (uploaded, or graded from a stack before) is
+                  picked here, so the same quiz scanned again is not kept twice. */}
+              {kind === 'other' && offered.length > 0 && picker('Has Lulia seen this worksheet before?', 'No, this is the first time')}
+              {kind && <Lines title="Greyed out, and why" items={blocked.map((s) => `${s.title}: ${s.reason}`)} limit={3} />}
+
+              {fresh && (
+                <div className="rounded-xl p-3" style={{ background: 'var(--cream)' }}>
+                  <p className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>How Lulia grades a sheet it did not make</p>
+                  <ol className="mt-1 space-y-1 pl-5 list-decimal text-[13px]" style={{ color: 'var(--text-mid)' }}>
+                    <li>It takes the blank worksheet from your copies: the print every copy shares, with nobody’s writing. About a minute, and it needs at least 6 copies.</li>
+                    <li>It reads the questions and writes an answer key. You check the key and show where students write their name.</li>
+                    <li>It grades every paper you scanned. Nothing new is made for students.</li>
+                  </ol>
+                  <p className="text-[12px] mt-1.5" style={{ color: 'var(--text-mid)' }}>
+                    Have a clean blank copy? <Link href={materials} className="font-bold" style={{ color: 'var(--coral)' }}>Upload it in Materials</Link> instead, then pick it here.
+                  </p>
+                </div>
+              )}
+
+              {/* The class is asked with or without a sheet to choose: a worksheet taken from these pages needs it too. */}
+              {kind && !none && classes.length > 0 && (
+                <label className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
+                  Which class are they from?
+                  <select aria-label="Which class the pages with no code are from" value={classId} onChange={(e) => { setClassId(e.target.value); setClassPicked(true); }} className={field} style={fieldStyle}>
+                    <option value="">Choose a class</option>
+                    {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+                  </select>
+                </label>
+              )}
+              {kind && !none && classes.length > 1 && (
+                <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
+                  Papers from two of your classes in this stack? Choose either class. {uncoded.reads_names
+                    ? 'A paper goes to the class of the student whose name is on it, and you can change any name after grading.'
+                    : 'After grading, you say whose each paper is from any of your classes, and it goes to that student’s class.'}
+                  {' '}A page of a different sheet is not read.
+                </p>
+              )}
+              {error && <p className="text-[13px]" style={{ color: 'var(--red)' }} role="alert">{error}</p>}
+              <div className="flex flex-wrap items-center gap-3">
+                {kind && !none && (
+                  <button type="button" className={`action-primary ${button}`} disabled={busy || saving || !!why} onClick={() => (fresh ? make() : choose(sheetId))}>
+                    {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                    {fresh ? 'Grade these papers' : 'Line them up with this sheet'}
+                  </button>
+                )}
+                {/* A grey button says why: with no reason beside it, it reads as something broken. */}
+                {kind && !none && why && !saving && <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{why}</span>}
+                {chosen && (
+                  <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }} disabled={saving} onClick={() => setEditing(false)}>Keep “{chosen.title}”</button>
+                )}
+              </div>
+              {kind && !none && (
+                <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                  No AI reads anything to line pages up. A page that does not line up exactly is not read. Names are covered before any page is graded
+                  {uncoded.reads_names ? '. Only the picture of the name line is read, to find the student, and you check it.' : ', and you say whose each paper is.'}
+                </p>
+              )}
             </>
           )}
-          {/* The class is asked with or without a sheet to choose: a sheet made from these pages needs it too. */}
-          {choices && classes.length > 0 && (
-            <label className="block text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
-              Which class are they from?
-              <select aria-label="Which class the pages with no code are from" value={classId} onChange={(e) => { setClassId(e.target.value); setClassPicked(true); }} className={field} style={fieldStyle}>
-                <option value="">Choose a class</option>
-                {classes.map((c) => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
-              </select>
-            </label>
-          )}
-          {choices && classes.length > 1 && (
-            <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
-              Papers from two of your classes in this stack? Choose either class. {uncoded.reads_names
-                ? 'A paper goes to the class of the student whose name is on it, and you can change any name after grading.'
-                : 'After grading, you say whose each paper is from any of your classes, and it goes to that student’s class.'}
-              {' '}A page of a different sheet is not read.
-            </p>
-          )}
-          {error && <p className="text-[13px]" style={{ color: 'var(--red)' }} role="alert">{error}</p>}
-          <div className="flex flex-wrap items-center gap-3">
-            <button type="button" className={`action-primary ${button}`} disabled={busy || saving || !sheet?.ready || !classId} onClick={() => choose(sheetId)}>
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-              Line them up with this sheet
-            </button>
-            {chosen && (
-              <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }} disabled={saving} onClick={() => setEditing(false)}>Keep “{chosen.title}”</button>
-            )}
-          </div>
-          <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-            No AI reads anything to line pages up. A page that does not line up exactly is not read. Names are covered before any page is graded
-            {uncoded.reads_names ? '. Only the picture of the name line is read, to find the student, and you check it.' : ', and you say whose each paper is.'}
-          </p>
-
-          <div className="rounded-xl p-3 space-y-2" style={{ background: 'var(--cream)' }}>
-            <p className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>A worksheet Lulia did not make?</p>
-            <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
-              Lulia can make the sheet from these pages. Every copy has the same print and different writing, so it keeps what the copies share and
-              leaves out everyone’s writing, then reads the questions and writes a key for you to check. It needs at least 6 copies and takes about a minute.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className={`action-secondary ${button}`} disabled={busy || saving || needsClass} onClick={make}>
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-                Make the sheet from these pages
-              </button>
-              {needsClass && <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>Choose the class first.</span>}
-            </div>
-            <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
-              Have a blank copy? <Link href={materials} className="font-bold" style={{ color: 'var(--coral)' }}>Upload it in Materials</Link>, then choose it here.
-            </p>
-          </div>
         </div>
       )}
     </div>
@@ -511,7 +552,7 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
   const infos = Object.fromEntries((report?.files || []).map((f) => [f.file_id, f]));
   const reading = batch?.status === 'checking' || !!sending;
   const lining = batch?.status === 'checking' && batch?.plain?.assignment_id;
-  const making = batch?.status === 'checking' && !!batch?.plain?.making;      // the sheet is being made from the stack
+  const making = batch?.status === 'checking' && !!batch?.plain?.making;      // the worksheet is being taken from the stack
   const count = report ? papersToGrade(report, only) : 0;
   const line = report ? headline(report) : null;
   const all = line?.tone === 'good';
@@ -561,7 +602,7 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
         <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> {lining ? 'Reading the codes, and lining up the pages with no code.' : 'Reading the codes.'} No AI is used, and nothing is graded yet.</p>
       )}
       {making && !sending && (
-        <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin shrink-0" /> Making the worksheet from these pages, then reading its questions and writing a key. About a minute. Nobody’s writing is kept on it, and nothing is graded yet.</p>
+        <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin shrink-0" /> Step 1 of 3: taking the blank worksheet from your copies, then reading its questions and writing an answer key. About a minute. Nobody’s writing is kept on it, and nothing is graded yet.</p>
       )}
       {report && !reading && files.length > 0 && (
         <Report
@@ -573,16 +614,22 @@ export default function StackTray({ batch, onBatch, onGrading, startOver, errorT
       {error && <p className="text-sm" style={{ color: 'var(--red)' }} role="alert">{error}</p>}
 
       {files.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button" className={`${all ? 'action-primary' : 'action-secondary'} ${button}`}
-            disabled={reading || starting || !canGrade(report, only)} onClick={grade}
-          >
-            {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-            {all ? `Grade ${count} ${count === 1 ? 'paper' : 'papers'}` : `Grade what is here${count ? ` (${count})` : ''}`}
-          </button>
-          {!reading && !starting && (
-            <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }} onClick={startOver}>Start over</button>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button" className={`${all ? 'action-primary' : 'action-secondary'} ${button}`}
+              disabled={reading || starting || !canGrade(report, only)} onClick={grade}
+            >
+              {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+              {all ? `Grade ${count} ${count === 1 ? 'paper' : 'papers'}` : `Grade what is here${count ? ` (${count})` : ''}`}
+            </button>
+            {!reading && !starting && (
+              <button type="button" className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }} onClick={startOver}>Start over</button>
+            )}
+          </div>
+          {/* Why Grade is grey, when the page has not said so already. */}
+          {!reading && !starting && gradeBlock(report, only) && (
+            <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{gradeBlock(report, only)}</p>
           )}
         </div>
       )}
