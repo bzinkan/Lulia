@@ -85,6 +85,20 @@ export function markedLine(status, student, column, cell) {
   return null;
 }
 
+/**
+ * What Save does with the score box in a cell's popover: 'save' a new score, 'next' when
+ * nothing changes (the box is empty, or holds the score the teacher already typed), so the
+ * teacher can Enter past a student they leave as they are, or 'invalid'.
+ */
+export function scoreStep(text, cell) {
+  const typed = String(text ?? '').trim();
+  if (typed === '') return 'next';
+  const value = Number(typed);
+  if (Number.isNaN(value) || value < 0) return 'invalid';
+  if (cell?.state === 'typed' && cell.earned != null && Number(cell.earned) === value) return 'next';
+  return 'save';
+}
+
 /** What a student's own Google file is called on a button: slides, doc, sheet or form (Phase 149). */
 export function googleFileName(url) {
   const value = String(url || '');

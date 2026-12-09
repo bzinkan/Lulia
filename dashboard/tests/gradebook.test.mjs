@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  asideScore, cellText, columnType, copyScores, googleFileName, isLow, markedLine, overallTone, teacherMarkWords, weakestStandards,
+  asideScore, cellText, columnType, copyScores, googleFileName, isLow, markedLine, overallTone, scoreStep, teacherMarkWords, weakestStandards,
 } from '../src/lib/gradebook.mjs';
 
 const quiz = { key: 's:q', kind: 'sheet', category: 'quiz', possible: 20 };
@@ -83,4 +83,17 @@ test('Missing, Excuse and Clear close the box and say what was kept', () => {
     "Ava's paper counts again for Quiz.");
   assert.equal(markedLine('clear', ava, { title: 'Quiz' }, { state: 'typed', earned: 8 }), "Cleared Ava's mark for Quiz.");
   assert.equal(markedLine('score', ava, { title: 'Quiz' }, {}), null);
+});
+
+test('Save with nothing new moves to the next student, and saves only a real change', () => {
+  const paper = { state: 'approved', earned: 15.56, possible: 20 };
+  assert.equal(scoreStep('', paper), 'next');
+  assert.equal(scoreStep('   ', { state: 'empty' }), 'next');
+  assert.equal(scoreStep('18', paper), 'save');
+  assert.equal(scoreStep('0', { state: 'missing' }), 'save');
+  assert.equal(scoreStep('8', { state: 'typed', earned: 8 }), 'next');
+  assert.equal(scoreStep('8.0', { state: 'typed', earned: 8 }), 'next');
+  assert.equal(scoreStep('9', { state: 'typed', earned: 8 }), 'save');
+  assert.equal(scoreStep('abc', paper), 'invalid');
+  assert.equal(scoreStep('-2', paper), 'invalid');
 });
