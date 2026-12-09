@@ -3,6 +3,7 @@
 // code and pairs names with the class list where it can tell; the teacher checks the columns and the pairs, and only
 // then is anything stored. The import carries Lulia's student IDs and the scores, never a name.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCloseGuard } from '@/components/CloseGuard';
 import Link from 'next/link';
 import { FileSpreadsheet, FileUp, Loader2, X } from 'lucide-react';
 import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
@@ -288,6 +289,9 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
     } catch (e) { setError(problem(e)); setBusy(false); setSaving(false); }
   }
 
+  // A file read and checked, not imported yet: closing asks first.
+  const { requestClose, guard } = useCloseGuard(Boolean(reading), onClose, { what: 'these scores' });
+
   const setChoice = (id, change) => setChoices((list) => list.map((c) => (c.id === id ? { ...c, ...change } : c)));
   const setPair = (key, sid) => setPairs((all) => ({ ...all, [key]: sid }));
   const sample = reading?.columns?.find((c) => choices.find((x) => x.id === c.id && x.on));
@@ -295,7 +299,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
   const sampleRaw = sample && Object.values(sample.values || {}).find((raw) => pointsFor(raw, sampleChoice.outOf, sampleChoice.worth) !== null);
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={saving ? undefined : onClose}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={saving ? undefined : requestClose}>
       <div className="rounded-card w-full max-w-3xl mx-4 max-h-[92vh] overflow-hidden flex flex-col"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
         onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={optioncClass ? 'Review OptionC scores' : 'Import scores from a file'}>
@@ -308,7 +312,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
               {optioncClass ? `Importing into ${optioncClass}` : 'From i-Ready, Quizlet, Khan Academy, a Google Form, a quiz game, or any site that downloads a report.'}
             </p>
           </div>
-          <button type="button" onClick={onClose} disabled={saving} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
+          <button type="button" onClick={requestClose} disabled={saving} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 pb-4">
@@ -415,7 +419,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
 
         <div className="px-5 py-4 flex items-center gap-2" style={{ borderTop: '1px solid var(--border)' }}>
           {reading && blocked && <span className="text-[12px]" style={{ color: '#B45309' }}>{blocked}</span>}
-          <button type="button" onClick={onClose} disabled={saving} className="ml-auto px-4 py-2 rounded-xl text-[13px] font-semibold"
+          <button type="button" onClick={requestClose} disabled={saving} className="ml-auto px-4 py-2 rounded-xl text-[13px] font-semibold"
             style={{ color: 'var(--text-mid)', border: '1px solid var(--border)', background: 'var(--warm-card)' }}>Cancel</button>
           {reading && (
             <button type="button" onClick={save} disabled={busy || Boolean(blocked)}
@@ -424,6 +428,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
             </button>
           )}
         </div>
+        {guard}
       </div>
     </div>
   );

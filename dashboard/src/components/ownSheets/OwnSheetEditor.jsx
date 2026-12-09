@@ -1,7 +1,7 @@
 'use client';
 // Check a teacher's own worksheet before it prints with codes (Phase 103): every box where a name is
 // written, on every page (whited out before a scan reaches the AI), and the key Lulia wrote or read.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, Plus, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { addBox, boxFromDrag, editRows, namesForSave, needsLook, nextNumber, pointIn, problem, questionsForSave } from '@/lib/ownSheets.mjs';
@@ -47,7 +47,9 @@ function NamePage({ preview, page, boxes, onBox, onRemove }) {
   );
 }
 
-export default function OwnSheetEditor({ sheet, onSaved }) {
+/** `onUnsaved` hears whether the key or the name boxes were changed since they were last saved, for a window that asks
+ * before it closes. */
+export default function OwnSheetEditor({ sheet, onSaved, onUnsaved }) {
   const [title, setTitle] = useState(sheet.title || '');
   const [rows, setRows] = useState(() => editRows(sheet.questions));
   const [boxes, setBoxes] = useState(sheet.name_boxes || []);
@@ -56,6 +58,7 @@ export default function OwnSheetEditor({ sheet, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [saved, setSaved] = useState(false);
+  const [edited, setEdited] = useState(false);    // changed since it was opened or last saved
   const [drawn, setDrawn] = useState(false);
   const guessed = !sheet.names_settled && !noName && !drawn;
   const pages = sheet.pages || 1;
@@ -63,9 +66,11 @@ export default function OwnSheetEditor({ sheet, onSaved }) {
   const mustCheck = pages > 1 && !sheet.names_settled;
   const look = rows.filter(needsLook).length;
 
-  const set = (key, patch) => { setSaved(false); setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r))); };
+  useEffect(() => { onUnsaved?.(edited); }, [edited]); // eslint-disable-line react-hooks/exhaustive-deps
+  const touch = () => { setSaved(false); setEdited(true); };
+  const set = (key, patch) => { touch(); setRows((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r))); };
 
-  const changeBoxes = (change) => { setSaved(false); setDrawn(true); setNoName(false); setBoxes((all) => change(noName ? [] : all)); };
+  const changeBoxes = (change) => { touch(); setDrawn(true); setNoName(false); setBoxes((all) => change(noName ? [] : all)); };
 
   async function save() {
     const { questions, error: wrong } = questionsForSave(rows);
@@ -80,6 +85,7 @@ export default function OwnSheetEditor({ sheet, onSaved }) {
       setRows(editRows(next.questions));
       if (!wait) { setBoxes(next.name_boxes); setDrawn(false); }
       setSaved(true);
+      setEdited(false);
       onSaved?.(next);
     } catch (e) { setError(problem(e, 'The sheet could not be saved. Try again.')); }
     setSaving(false);
@@ -112,12 +118,12 @@ export default function OwnSheetEditor({ sheet, onSaved }) {
         </div>
         {mustCheck && (
           <label className="flex items-start gap-2 mt-2 text-[12.5px] font-bold rounded-lg px-2.5 py-2" style={{ background: 'var(--amber-bg)', color: 'var(--text-dark)' }}>
-            <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => { setSaved(false); setChecked(e.target.checked); }} />
+            <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => { touch(); setChecked(e.target.checked); }} />
             I looked at all {pages} pages. Every place a name is written has a box.
           </label>
         )}
         <label className="flex items-center gap-2 mt-2 text-[12.5px]" style={{ color: 'var(--text-dark)' }}>
-          <input type="checkbox" checked={noName} onChange={(e) => { setSaved(false); setNoName(e.target.checked); }} />
+          <input type="checkbox" checked={noName} onChange={(e) => { touch(); setNoName(e.target.checked); }} />
           No place for a name {pages > 1 ? 'on any page' : 'on this sheet'}
         </label>
         <p className="text-[11.5px] mt-1" style={{ color: 'var(--text-light)' }}>
@@ -127,7 +133,7 @@ export default function OwnSheetEditor({ sheet, onSaved }) {
 
       <section className="min-w-0">
         <label className="block text-[11px] font-extrabold uppercase tracking-wider mb-1" style={{ color: 'var(--text-light)' }} htmlFor="own-title">Title</label>
-        <input id="own-title" value={title} onChange={(e) => { setSaved(false); setTitle(e.target.value); }} maxLength={200}
+        <input id="own-title" value={title} onChange={(e) => { touch(); setTitle(e.target.value); }} maxLength={200}
           className={`${input} w-full mb-3 text-[14px]`} style={inputStyle} />
         <div className="flex items-baseline justify-between gap-2 mb-1">
           <h4 className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>
@@ -169,14 +175,14 @@ export default function OwnSheetEditor({ sheet, onSaved }) {
                     </p>
                   )}
                 </div>
-                <button type="button" aria-label={`Remove question ${r.number}`} onClick={() => { setSaved(false); setRows((all) => all.filter((x) => x.key !== r.key)); }}
+                <button type="button" aria-label={`Remove question ${r.number}`} onClick={() => { touch(); setRows((all) => all.filter((x) => x.key !== r.key)); }}
                   className="p-1" style={{ color: 'var(--text-light)' }}><X className="w-4 h-4" /></button>
               </div>
             </li>
           ))}
         </ul>
         <button type="button" className={`${pill} mt-2 inline-flex items-center gap-1`} style={quiet}
-          onClick={() => { const n = nextNumber(rows); setSaved(false); setRows((all) => [...all, { key: `new${Date.now()}`, number: String(n), text: '', kind: 'short', answer: '', alternatives: '', points: '1', uses_picture: false, check: null, unsure: null }]); }}>
+          onClick={() => { const n = nextNumber(rows); touch(); setRows((all) => [...all, { key: `new${Date.now()}`, number: String(n), text: '', kind: 'short', answer: '', alternatives: '', points: '1', uses_picture: false, check: null, unsure: null }]); }}>
           <Plus className="w-3.5 h-3.5" /> Add a question
         </button>
         {error && <p className="text-[12.5px] mt-2" style={{ color: 'var(--red)' }}>{error}</p>}

@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BookOpen, Check, Loader2, Minus, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { changedFrom } from '@/lib/closeGuard.mjs';
 import { clampDays, hmhChoices, hmhGrade, lessonRows, lessonsReady, totalDays } from '@/lib/unitLessons.mjs';
 
 function plainError(error) {
@@ -217,6 +219,8 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
   const [optionsFailed, setOptionsFailed] = useState(false);
   const [rows, setRows] = useState([]);
   const [place, setPlace] = useState('');
+  // What the server filled in when the window opened, so only the teacher's own changes count as not saved.
+  const [loaded, setLoaded] = useState({ rows: [], place: '', hmhDays: 2 });
 
   // An HMH unit
   const choices = useMemo(() => hmhChoices(hmh), [hmh]);
@@ -254,23 +258,34 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
       .then(data => {
         if (stale) return;
         setOptions(data);
-        setHmhDays(data.lesson_days || 2);
+        const days = data.lesson_days || 2;
+        setHmhDays(days);
         const ids = (data.places || []).map(p => p.id);
         const mine = data.unit && !data.unit.written ? data.unit : null;
-        setPlace(ids.includes(startPlace) ? startPlace : ids.includes(mine?.place) ? mine.place : data.default_place || ids[0] || '');
-        if (mine) setRows(mine.lessons.map(l => ({ title: l.title, days: l.days })));
+        const startAt = ids.includes(startPlace) ? startPlace : ids.includes(mine?.place) ? mine.place : data.default_place || ids[0] || '';
+        setPlace(startAt);
+        const startRows = mine ? mine.lessons.map(l => ({ title: l.title, days: l.days })) : [];
+        if (mine) setRows(startRows);
+        setLoaded({ rows: startRows, place: startAt, hmhDays: days });
       })
       .catch(() => { if (!stale) setOptionsFailed(true); });
     return () => { stale = true; };
   }, [classId, unit, startPlace]);
 
+  // Typed, picked or drafted and not saved: closing asks first (Brian, 2026-12-09).
+  const unsaved = changedFrom(
+    { name: unit?.unit_name || '', about: unit?.topic || '', codes: startCodes, ...loaded, hmhKey: '', listText: '', drafts: null },
+    { name, about, codes, rows, place, hmhDays, hmhKey, listText, drafts },
+  );
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: isEdit ? 'your change to this unit' : 'this unit' });
+
   useEffect(() => {
     function onKey(event) {
-      if (event.key === 'Escape' && !busy) onClose();
+      if (event.key === 'Escape' && !busy) requestClose();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [busy, onClose]);
+  }, [busy, requestClose]);
 
   const takesLessons = Boolean(options?.can_take_lessons);
   const inPlan = Boolean(options?.unit?.written);
@@ -404,7 +419,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
   ];
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => { if (!busy) onClose(); }}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={() => { if (!busy) requestClose(); }}>
       <div role="dialog" aria-modal="true" aria-labelledby="own-units-title"
         className="rounded-card p-6 w-full max-w-2xl mx-4 max-h-[92vh] overflow-y-auto"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
@@ -416,7 +431,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
               {reviewing ? 'Check the standards. Nothing is saved until you press Save.' : `For ${classLabel || 'this class'}`}
             </p>
           </div>
-          <button type="button" aria-label="Close" disabled={Boolean(busy)} onClick={onClose} className="p-1 rounded-lg" style={{ color: 'var(--text-mid)' }}>
+          <button type="button" aria-label="Close" disabled={Boolean(busy)} onClick={requestClose} className="p-1 rounded-lg" style={{ color: 'var(--text-mid)' }}>
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -658,11 +673,12 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
               <Trash2 className="w-4 h-4" /> Delete
             </button>
           )}
-          <button type="button" disabled={Boolean(busy)} onClick={onClose}
+          <button type="button" disabled={Boolean(busy)} onClick={requestClose}
             className="px-4 py-2.5 rounded-xl font-semibold text-[14px]" style={{ color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
             Cancel
           </button>
         </div>
+        {guard}
       </div>
     </div>
   );

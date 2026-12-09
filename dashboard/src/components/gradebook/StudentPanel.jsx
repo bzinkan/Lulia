@@ -5,6 +5,7 @@
 // notes are for the teacher and never print. The notes are written by code; Lulia drafts a
 // comment only when the teacher asks, without the student's name.
 import { useEffect, useState } from 'react';
+import { useCloseGuard } from '@/components/CloseGuard';
 import Link from 'next/link';
 import { Printer, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -24,6 +25,8 @@ export default function StudentPanel({ classId, className, student, data, onClos
   const categories = CATEGORY_ORDER.filter((c) => columns.some((col) => col.category === c && col.counts));
   const termId = data.term?.term_id || 'all';
   const [report, setReport] = useState(null);
+  const [commentUnsaved, setCommentUnsaved] = useState(false);
+  const { requestClose, guard } = useCloseGuard(commentUnsaved, onClose, { what: 'your comment' });
 
   useEffect(() => {
     let live = true;
@@ -41,7 +44,7 @@ export default function StudentPanel({ classId, className, student, data, onClos
         .gb-report { position: absolute !important; inset: 0 auto auto 0 !important; width: 100% !important; box-shadow: none !important; border: none !important; overflow: visible !important; max-height: none !important; }
         .gb-noprint { display: none !important; }
       }`}</style>
-      <div className="fixed inset-0 z-40 gb-noprint" style={{ background: 'rgba(60,40,20,0.12)' }} onClick={onClose} />
+      <div className="fixed inset-0 z-40 gb-noprint" style={{ background: 'rgba(60,40,20,0.12)' }} onClick={requestClose} />
       {/* With Lulia's sidebar docked on the right, the panel opens beside it instead of underneath it. */}
       <aside className="gb-report fixed top-0 bottom-0 z-50 w-full max-w-[420px] overflow-y-auto px-6 py-5"
         style={{ right: 'var(--lulia-dock, 0px)', background: 'white', borderLeft: '1px solid var(--border)', boxShadow: '-12px 0 36px rgba(60,40,20,.12)' }}
@@ -53,8 +56,9 @@ export default function StudentPanel({ classId, className, student, data, onClos
             </div>
             <h2 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{student.name}</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="gb-noprint p-1" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
+          <button type="button" onClick={requestClose} aria-label="Close" className="gb-noprint p-1" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
         </div>
+        {guard}
         <div className="flex items-center gap-2 mt-1.5">
           <Overall value={student.overall} />
           <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>
@@ -137,7 +141,7 @@ export default function StudentPanel({ classId, className, student, data, onClos
 
         {report ? (
           <StudentComment heading={label} classId={classId} studentId={student.student_id} termId={termId} saved={report.comment}
-            suggest={report.suggest_comments} onSaved={(comment) => setReport((r) => ({ ...r, comment }))} />
+            suggest={report.suggest_comments} onSaved={(comment) => setReport((r) => ({ ...r, comment }))} onUnsaved={setCommentUnsaved} />
         ) : <p className="gb-noprint text-[12px] mt-4" style={{ color: 'var(--text-light)' }}>Loading the comment…</p>}
 
         <div className="flex flex-wrap gap-2 mt-4 gb-noprint">

@@ -2,6 +2,7 @@
 // One column for the whole class at once, the way a school gradebook's assignment page works: a points box for every
 // student, Tab or Enter moves down, and one Save. A class-wide score is a gradebook override for each student.
 import { useMemo, useRef, useState } from 'react';
+import { useCloseGuard } from '@/components/CloseGuard';
 import Link from 'next/link';
 import { Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -33,7 +34,8 @@ export default function ClassGradesModal({ classId, column, students, onClose, o
   const boxes = useRef({});
   const changes = classMarkChanges(start, rows);
   const changedStudents = new Set(changes.map((change) => change.student_id));
-  const close = () => { if (!saving) onClose(); };
+  const { requestClose, guard } = useCloseGuard(changes.length > 0, onClose, { what: changes.length === 1 ? 'a grade you changed' : 'the grades you changed' });
+  const close = () => { if (!saving) requestClose(); };
 
   const set = (sid, patch) => setRows((all) => ({ ...all, [sid]: { ...all[sid], ...patch } }));
   const order = roster.map((s) => s.student_id);
@@ -163,6 +165,7 @@ export default function ClassGradesModal({ classId, column, students, onClose, o
           <div className="flex-1" />
           <button type="button" onClick={close} disabled={saving} className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>Cancel</button>
         </div>
+        {guard}
       </div>
     </div>
   );

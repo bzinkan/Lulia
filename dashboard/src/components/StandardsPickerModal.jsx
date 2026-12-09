@@ -3,6 +3,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { X, Search, Loader2, ChevronDown, ChevronRight } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { changedFrom } from '@/lib/closeGuard.mjs';
 
 /**
  * Modal that shows state standards organized by domain.
@@ -117,8 +119,11 @@ export default function StandardsPickerModal({
     onConfirm([...selected]);
   }
 
+  const unsaved = changedFrom([...initialSelected].sort(), [...selected].sort());
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: 'your choice of standards' });
+
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={requestClose}>
       <div
         className="rounded-card w-full max-w-2xl mx-4 max-h-[85vh] overflow-hidden flex flex-col"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
@@ -135,7 +140,7 @@ export default function StandardsPickerModal({
                 {[gradeLevel && `Grade ${gradeLevel}`, subject, stateCode].filter(Boolean).join(' · ')}
               </p>
             </div>
-            <button onClick={onClose} style={{ color: 'var(--text-light)' }}>
+            <button onClick={requestClose} aria-label="Close" style={{ color: 'var(--text-light)' }}>
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -272,7 +277,7 @@ export default function StandardsPickerModal({
             {selected.size} standard{selected.size !== 1 ? 's' : ''} selected
           </span>
           <div className="flex gap-3">
-            <button onClick={onClose}
+            <button onClick={requestClose}
               className="px-4 py-2 rounded-xl text-[13px] font-semibold"
               style={{ color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
               Cancel
@@ -284,6 +289,7 @@ export default function StandardsPickerModal({
             </button>
           </div>
         </div>
+        {guard}
       </div>
     </div>
   );

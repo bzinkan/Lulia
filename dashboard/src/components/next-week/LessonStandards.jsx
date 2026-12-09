@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { changedFrom } from '@/lib/closeGuard.mjs';
 import { StandardPicker, gradeLabel } from '@/components/OwnUnitsDialog';
 import { emptyStandards, standardsSource } from '@/lib/lessonStandards.mjs';
 
@@ -95,9 +97,11 @@ export function StandardsDialog({ classId, title, codes: start, known, canReset 
   }
 
   const wording = Object.fromEntries(Object.entries(known || {}).map(([code, s]) => [code, { ...s, grade_level: s.grade }]));
+  const unsaved = changedFrom([...(start || [])].sort(), [...codes].sort());
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: 'your choice of standards' });
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[60]" onClick={busy ? undefined : onClose}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[60]" onClick={busy ? undefined : requestClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="lesson-standards-title"
         className="rounded-card p-6 w-full max-w-xl mx-4 max-h-[88vh] overflow-y-auto"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
@@ -107,7 +111,7 @@ export function StandardsDialog({ classId, title, codes: start, known, canReset 
             <h3 id="lesson-standards-title" className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Standards for this lesson</h3>
             <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{title}</p>
           </div>
-          <button type="button" aria-label="Close" onClick={onClose} disabled={busy} className="p-1 rounded-lg" style={{ color: 'var(--text-mid)' }}>
+          <button type="button" aria-label="Close" onClick={requestClose} disabled={busy} className="p-1 rounded-lg" style={{ color: 'var(--text-mid)' }}>
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -132,6 +136,7 @@ export function StandardsDialog({ classId, title, codes: start, known, canReset 
             </button>
           )}
         </div>
+        {guard}
       </div>
     </div>
   );

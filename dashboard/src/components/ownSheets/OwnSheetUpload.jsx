@@ -8,6 +8,8 @@ import { Loader2, Printer, Upload, X } from 'lucide-react';
 import { apiUpload } from '@/lib/api';
 import { keptIn, problem } from '@/lib/ownSheets.mjs';
 import { useClassContext } from '@/components/ClassContext';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { hasEntries } from '@/lib/closeGuard.mjs';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from './OwnSheetEditor';
 
@@ -28,6 +30,10 @@ export default function OwnSheetUpload({ classId, chooseClass = false, onClose, 
   const [error, setError] = useState(null);
   const [sheet, setSheet] = useState(null);
   const [printing, setPrinting] = useState(false);
+  const [keyUnsaved, setKeyUnsaved] = useState(false);
+  // Files chosen and not read yet, or the key changed and not saved: closing asks first. A sheet already read is kept.
+  const unsaved = sheet ? keyUnsaved : hasEntries({ files, keyFiles, title });
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: sheet ? 'your changes to the key' : 'this worksheet' });
 
   function keep(next) { setSheet(next); onDone?.(next); }
 
@@ -45,7 +51,7 @@ export default function OwnSheetUpload({ classId, chooseClass = false, onClose, 
     setReading(false);
   }
 
-  const close = () => { if (!reading) onClose(); };
+  const close = () => { if (!reading) requestClose(); };
   if (typeof document === 'undefined') return null;
   // Drawn on the page itself: inside a class page a fixed box is held to the middle column and slides under Lulia's sidebar.
   return createPortal(
@@ -107,7 +113,7 @@ export default function OwnSheetUpload({ classId, chooseClass = false, onClose, 
           </div>
         ) : (
           <>
-            <OwnSheetEditor sheet={sheet} onSaved={keep} />
+            <OwnSheetEditor sheet={sheet} onSaved={keep} onUnsaved={setKeyUnsaved} />
             <div className="flex flex-wrap items-center gap-2 mt-4 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
               <button type="button" disabled={!sheet.ready} onClick={() => setPrinting(true)}
                 className="action-primary px-4 py-2 rounded-xl text-[13px] font-extrabold inline-flex items-center gap-1.5">
@@ -123,6 +129,7 @@ export default function OwnSheetUpload({ classId, chooseClass = false, onClose, 
           <PrintDialog assignmentId={sheet.assignment_id} title={sheet.title} defaultClassId={sheet.class_id || forClass}
             onClose={() => setPrinting(false)} onPrinted={(r) => keep(sheet.class_id ? sheet : { ...sheet, class_id: r?.class_id || null })} />
         )}
+        {guard}
       </div>
     </div>,
     document.body,

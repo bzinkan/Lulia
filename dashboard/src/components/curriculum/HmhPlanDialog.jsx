@@ -2,6 +2,8 @@
 // Choose the HMH lessons a class plans from when it has no lesson calendar (Phase 124). They become My Plan, in the book's
 // order; Next Week offers the next ones not taught.
 import { useEffect, useRef, useState } from 'react';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { changedFrom } from '@/lib/closeGuard.mjs';
 import { Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { byProgram, gradeName, sharedLabels, unitHeading, unitsIn, unmatched } from '@/lib/hmhShelf.mjs';
@@ -51,12 +53,14 @@ export default function HmhPlanDialog({ classId, className, shelf, onClose, onSa
   const had = shelf.plan.keys.length;
   const shared = sharedLabels(shelf.units);
   const ownKeys = unitsIn(shelf.units, 'own').flatMap((u) => u.lessons.map((l) => l.key));
+  const unsaved = changedFrom({ keys: [...shelf.plan.keys].sort(), periods: 1 }, { keys: [...chosen].sort(), periods });
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: 'your plan' });
   useEffect(() => { title.current?.focus(); }, []);
   useEffect(() => {
-    const key = (e) => { if (e.key === 'Escape' && !busy) onClose(); };
+    const key = (e) => { if (e.key === 'Escape' && !busy) requestClose(); };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [busy, onClose]);
+  }, [busy, requestClose]);
 
   function change(keys, on) {
     setChosen((now) => { const next = new Set(now); keys.forEach((k) => (on ? next.add(k) : next.delete(k))); return next; });
@@ -69,7 +73,7 @@ export default function HmhPlanDialog({ classId, className, shelf, onClose, onSa
   }
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => { if (!busy) onClose(); }}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => { if (!busy) requestClose(); }}>
       <div role="dialog" aria-modal="true" aria-labelledby="hmh-plan-title" onClick={(e) => e.stopPropagation()}
         className="rounded-card p-6 w-full max-w-xl max-h-[90vh] flex flex-col" style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}>
         <h2 ref={title} tabIndex={-1} id="hmh-plan-title" className="font-serif text-[22px] outline-none" style={{ color: 'var(--text-dark)' }}>Plan from your HMH lessons</h2>
@@ -98,13 +102,14 @@ export default function HmhPlanDialog({ classId, className, shelf, onClose, onSa
             </select>
           </label>
           <span className="flex-1" />
-          <button type="button" disabled={busy} onClick={onClose} className="px-4 py-2 rounded-xl text-[13px] font-semibold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)' }}>Cancel</button>
+          <button type="button" disabled={busy} onClick={requestClose} className="px-4 py-2 rounded-xl text-[13px] font-semibold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)' }}>Cancel</button>
           <button type="button" disabled={busy || (!chosen.size && !had)} onClick={save} className="action-primary inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-bold disabled:opacity-60">
             {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
             {chosen.size ? `Use ${chosen.size} ${chosen.size === 1 ? 'lesson' : 'lessons'}` : had ? 'Take them all out' : 'Use lessons'}
           </button>
         </div>
         {error && <p role="alert" className="mt-3 text-[13px]" style={{ color: 'var(--red, #B91C1C)' }}>{error}</p>}
+        {guard}
       </div>
     </div>
   );

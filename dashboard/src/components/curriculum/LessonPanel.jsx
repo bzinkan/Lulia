@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, Loader2, Search } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { changedFrom } from '@/lib/closeGuard.mjs';
 import { gradeName, lessonNote, standardsSaid } from '@/lib/hmhShelf.mjs';
 import { stateName } from '@/lib/usStates';
 import MakeChoices from './MakeChoices';
@@ -17,9 +18,11 @@ function plain(error, fallback) {
 }
 
 /** The state's standards to choose from, the class's own grade first. */
-function Picker({ classId, lesson, onSaved, onCancel }) {
+function Picker({ classId, lesson, onSaved, onCancel, onUnsaved }) {
   const [listed, setListed] = useState(null);
   const [picked, setPicked] = useState(() => lesson.standards.map((s) => s.code));
+  const unsaved = changedFrom([...lesson.standards.map((s) => s.code)].sort(), [...picked].sort());
+  useEffect(() => { onUnsaved(unsaved); }, [unsaved]); // eslint-disable-line react-hooks/exhaustive-deps
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -75,6 +78,7 @@ export default function LessonPanel({ classId, lessonKey, version, marking, erro
   const [lesson, setLesson] = useState(null);
   const [error, setError] = useState('');
   const [choosing, setChoosing] = useState(false);
+  const [pickedUnsaved, setPickedUnsaved] = useState(false);
   const asked = useRef(0);
 
   async function load() {
@@ -89,7 +93,7 @@ export default function LessonPanel({ classId, lessonKey, version, marking, erro
 
   const state = lesson?.state_code ? stateName(lesson.state_code) : 'your state';
   return (
-    <PanelShell titleId="hmh-lesson-title" onClose={onClose}>
+    <PanelShell titleId="hmh-lesson-title" onClose={onClose} unsaved={choosing && pickedUnsaved} what="your choice of standards">
       <p className="text-[12px] mb-1 pr-8 truncate" style={{ color: 'var(--text-light)' }}>{lesson ? ['HMH', lesson.unit, lesson.label].filter(Boolean).join(' · ') : 'HMH'}</p>
       <h3 id="hmh-lesson-title" className="font-serif text-[20px] leading-snug" style={{ color: 'var(--text-dark)' }}>{lesson?.title || (error ? 'HMH lesson' : 'Loading…')}</h3>
       {!lesson && error && (
@@ -113,7 +117,7 @@ export default function LessonPanel({ classId, lessonKey, version, marking, erro
             {!choosing && <button type="button" onClick={() => setChoosing(true)} className="text-[12.5px] font-bold underline shrink-0" style={{ color: 'var(--text-mid)' }}>Change</button>}
           </div>
           {choosing ? (
-            <Picker classId={classId} lesson={lesson} onCancel={() => setChoosing(false)}
+            <Picker classId={classId} lesson={lesson} onCancel={() => setChoosing(false)} onUnsaved={setPickedUnsaved}
               onSaved={(next) => { setLesson(next); setChoosing(false); onChanged(); }} />
           ) : (
             <ul className="mb-5">
