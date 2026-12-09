@@ -6,7 +6,7 @@ import { useAuth } from '@/components/AuthContext';
 import { useClassContext } from '@/components/ClassContext';
 import OptionCNames from '@/components/gradebook/OptionCNames';
 import ScoreFileImport from '@/components/gradebook/ScoreFileImport';
-import { sawBookmark } from '@/lib/luliaBookmark.mjs';
+import { lastReaderMethod, recordReaderLaunch } from '@/lib/readerLaunch.mjs';
 import { OPTIONC_NONCE, OPTIONC_READY, optioncCsv, optioncMessage } from '@/lib/optioncImport.mjs';
 import { optioncNames } from '@/lib/optioncNames.mjs';
 
@@ -16,6 +16,8 @@ export default function OptionCImportPage() {
   const { teacher } = useAuth();
   const { classes, setActiveClassId } = useClassContext();
   const [incoming, setIncoming] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const [via, setVia] = useState(null);
   const [report, setReport] = useState(null);
   const [names, setNames] = useState(null);         // { handed, nonce, reply }
   const [classId, setClassId] = useState('');
@@ -25,7 +27,10 @@ export default function OptionCImportPage() {
   useEffect(() => {
     const nonce = window.location.hash.slice(1);
     const opener = window.opener;
-    if (!teacher?.onboarding_complete || !opener || !OPTIONC_NONCE.test(nonce)) return;
+    setVia(lastReaderMethod(window.localStorage, 'optionc-import'));
+    if (!teacher?.onboarding_complete || !OPTIONC_NONCE.test(nonce)) return;
+    setAttempted(true);
+    if (!opener) return;
     setIncoming(true);
     const timer = window.setTimeout(() => setIncoming(false), 10000);
     function receive(event) {
@@ -34,7 +39,8 @@ export default function OptionCImportPage() {
       if (!message && !handed) return;
       window.clearTimeout(timer);
       window.removeEventListener('message', receive);
-      sawBookmark(window.localStorage, (message || handed).bookmark);
+      const job = message ? 'optionc-import' : 'optionc-fill';
+      setVia(recordReaderLaunch(window.localStorage, job, message || handed)?.via);
       if (message) setReport(message.report);
       // The answer goes back only to the OptionC page that sent the names, at the origin it sent them from.
       else setNames({ handed, nonce, reply: (answer) => opener.postMessage(answer, event.origin) });
@@ -92,14 +98,15 @@ export default function OptionCImportPage() {
               <button type="submit" disabled={!destination}
                 className="action-primary rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-60">Review scores</button>
             </form>
-          ) : <p>Add a class in Lulia, then click the bookmark again.</p>}
+          ) : <p>Add a class in Lulia, then return to OptionC and click {via === 'extension' ? 'the Lulia toolbar icon' : 'your Lulia bookmark'} again.</p>}
         </div>
       ) : incoming ? (
         <p className="mt-3" role="status">Reading your OptionC gradebook…</p>
       ) : (
         <div className="mt-3 space-y-3">
-          <p>Sign in to Lulia, open a class gradebook in OptionC, then click the 🟧 Lulia bookmark.</p>
-          <Link href="/settings#bookmark" className="font-bold text-[var(--coral)] underline">Get the latest bookmark</Link>
+          {attempted ? <p role="status">Lulia is still waiting for OptionC. Return to the same OptionC page and click your Lulia icon or bookmark again.</p>
+            : <p>Open a class gradebook in OptionC, then click {via === 'extension' ? 'the Lulia toolbar icon' : 'your 🟧 Lulia bookmark'}.</p>}
+          <Link href="/settings#bookmark" className="font-bold text-[var(--coral)] underline">Bookmark setup</Link>
         </div>
       )}
       {preview && destination && (

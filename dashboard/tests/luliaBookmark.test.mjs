@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
+import * as bookmark from '../src/lib/luliaBookmark.mjs';
 import { FILL_SOURCE } from '../src/lib/schoolFill.mjs';
 import { IXL_READER_SOURCE } from '../src/lib/ixlGrid.mjs';
 import { OPTIONC_READER_SOURCE } from '../src/lib/optioncImport.mjs';
@@ -19,12 +20,12 @@ test('one bookmark, one line of code, carrying the readers and Lulia Fill', () =
   assert.ok(!/\n/.test(href), 'one line');
   assert.doesNotThrow(() => new Function(code(href)));
   assert.ok(code(href).includes("var LULIA = 'https://lulialessonlab.com'"), 'the reading goes to this Lulia only');
-  assert.ok(code(href).includes('function fillFromLulia()') && code(href).includes('function luliaIxl()'));
-  assert.ok(code(href).includes('function luliaOptionC()'));
+  assert.ok(code(href).includes('function fillFromLulia(via)') && code(href).includes('function luliaIxl(openLulia)'));
+  assert.ok(code(href).includes('function luliaOptionC(openLulia, unsupported)'));
   assert.doesNotMatch(FILL_SOURCE + IXL_READER_SOURCE + OPTIONC_READER_SOURCE, /\.submit\(|\bfetch\(|XMLHttpRequest/, 'it saves nothing and sends nothing but the hand-over');
   // Chrome keeps a bookmark address up to 2 MB; this only catches the bookmark growing by accident.
-  assert.ok(href.length < 36000, `the bookmark is ${href.length} characters`);
-  assert.ok(code(href).includes('function luliaHmh()'), 'it reads HMH Ed too (Phase 106)');
+  assert.ok(href.length < 41000, `the bookmark is ${href.length} characters`);
+  assert.ok(code(href).includes('function luliaHmh(openLulia)'), 'it reads HMH Ed too (Phase 106)');
   assert.throws(() => luliaBookmarkHref('javascript:alert(1)'));
 });
 
@@ -56,7 +57,7 @@ test('Lulia knows which bookmark a computer really has', () => {
   assert.deepEqual(bookmarkHere(null), { onBar: false, version: 0, old: false }, 'private mode');
 });
 
-// Which part runs is decided by the page: IXL reads, everywhere else fills.
+// Only matching school pages are eligible for a handoff.
 function run(hostname, { grades = false } = {}) {
   const opened = [];
   const appended = [];
@@ -70,7 +71,7 @@ function run(hostname, { grades = false } = {}) {
   const document = {
     getElementById: () => null,
     createElement: element,
-    querySelector: (sel) => (sel === '#tblAssignmentGrades' && grades ? { querySelectorAll: () => [] } : null),
+    querySelector: (sel) => ((sel === '#tblAssignmentGrades' || sel === 'table#tblAssignmentGrades input.points') && grades ? { querySelectorAll: () => [] } : null),
     querySelectorAll: () => [],
     body: { appendChild: (el) => appended.push(el), innerText: '' },
   };
@@ -97,7 +98,8 @@ test('on IXL the bookmark reads; on a grades page it fills; elsewhere it says wh
   assert.match(hmh.alerts[0] || '', /Open HMH Ed/, 'an HMH address outside HMH Ed says to open HMH Ed');
 
   const elsewhere = run('www.example.org');
-  assert.match(elsewhere.appended[0].said, /grades page first .* or your IXL Score Grid, then click Lulia again/);
+  assert.deepEqual(elsewhere.appended, []);
+  assert.match(elsewhere.alerts[0], /IXL.*HMH.*OptionC/);
 });
 
 test('the card names only the sites this teacher uses, and all of them when none is known', () => {
@@ -121,4 +123,68 @@ test('a teacher who uses none of its sites gets one line; the card comes when it
   assert.equal(bookmarkCard({ sites: null, here: notHere }), 'wait');                                    // still reading
   assert.equal(bookmarkCard({ sites: none, here: null }), 'wait');
   assert.equal(bookmarkCard({ sites: null, here: null, cameFor: true }), 'card');
+});
+
+test('packaged code and bookmark use the same generator, with a validated way in', () => {
+  assert.equal(typeof bookmark.luliaBookmarkCode, 'function');
+  assert.equal(code(luliaBookmarkHref(LULIA)), bookmark.luliaBookmarkCode(LULIA));
+  assert.throws(() => bookmark.luliaBookmarkCode(LULIA, 'other'));
+  assert.throws(() => bookmark.luliaBookmarkCode(LULIA + '/extra', 'extension'));
+});
+
+test('the extension does nothing on an unrelated, insecure or unsupported vendor page', () => {
+  const urls = ['https://school.example/grades', 'http://www.ixl.com/analytics/score-grid',
+    'https://www.ixl.com/analytics/score-grid-fake', 'https://school.hmhco.com/ui/',
+    'https://www.hmhco.com/ui-extra', 'https://www.hmhco.com:999/ui/', 'https://optionc.com.example/gradebook'];
+  for (const url of urls) {
+    const context = { location: new URL(url) };
+    assert.equal(vm.runInNewContext(bookmark.luliaBookmarkCode(LULIA, 'extension'), context), 'unsupported', url);
+  }
+});
+
+test('a blocked HMH popup can be retried once from a teacher click and waits for the right Lulia window', () => {
+  const messages = [];
+  const elements = new Map();
+  const listeners = new Map();
+  const tab = { postMessage: (message, target) => messages.push({ message, target }) };
+  let opens = 0;
+  const document = {
+    createElement: () => ({ style: {}, setAttribute() {}, remove() { elements.delete(this.id); } }),
+    getElementById: (id) => elements.get(id),
+    body: { appendChild(el) { elements.set(el.id, el); } },
+    querySelector: () => null,
+  };
+  const context = { location: new URL('https://www.hmhco.com/ui/#/discover'), document,
+    window: { open() { return ++opens === 1 ? null : tab; },
+      addEventListener(kind, handle) { listeners.set(kind, handle); }, removeEventListener() {} },
+    setTimeout() {} };
+  vm.runInNewContext(bookmark.luliaBookmarkCode(LULIA, 'extension'), context);
+  assert.equal(opens, 1);
+  assert.equal(listeners.size, 0);
+  const button = [...elements.values()].find((el) => el.textContent === 'Send to Lulia');
+  assert.ok(button);
+  button.onclick({ isTrusted: true });
+  assert.equal(opens, 2);
+  const receive = listeners.get('message');
+  receive({ source: {}, origin: LULIA, data: { type: 'lulia-hmh-ready' } });
+  assert.equal(messages.length, 0);
+  receive({ source: tab, origin: LULIA, data: { type: 'lulia-hmh-ready' } });
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].message.via, 'extension');
+  assert.equal(messages[0].target, LULIA);
+});
+
+test('a new toolbar click dismisses an earlier popup retry when the window opens', () => {
+  const elements = new Map();
+  const window = { open: () => null, addEventListener() {}, removeEventListener() {} };
+  const context = { location: new URL('https://www.hmhco.com/ui/#/discover'), window, setTimeout() {},
+    document: { getElementById: (id) => elements.get(id), querySelector: () => null,
+      createElement: () => ({ style: {}, setAttribute() {}, remove() { elements.delete(this.id); } }),
+      body: { appendChild(el) { elements.set(el.id, el); } } } };
+  const js = bookmark.luliaBookmarkCode(LULIA, 'extension');
+  vm.runInNewContext(js, context);
+  assert.ok(elements.has('lulia-send-to-lulia'));
+  window.open = () => ({ postMessage() {} });
+  vm.runInNewContext(js, context);
+  assert.ok(!elements.has('lulia-send-to-lulia'));
 });

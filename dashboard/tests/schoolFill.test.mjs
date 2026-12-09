@@ -25,8 +25,9 @@ test('the copied scores say which class they are from, and the bookmark refuses 
     let said = '';
     const nodes = { '.lf-close': {}, '.lf-go': {}, '.lf-text': { value: newest ? copied.replace('\tmath', '\tmath\t' + newest) : copied }, '.lf-any': {}, '.lf-body': { set innerHTML(v) { said = v; } } };
     const panel = { style: {}, remove() {}, set innerHTML(v) {}, querySelector: (s) => nodes[s] };
-    const table = { querySelectorAll: () => Object.entries(boxes).map(([name, box]) => ({ cells: [{ innerText: name }], querySelector: () => box })) };
-    const doc = { getElementById: () => null, createElement: () => panel, body: { appendChild() {}, innerText: '' },
+    const table = { contains: (box) => Object.values(boxes).includes(box), querySelectorAll: () => Object.entries(boxes).map(([name, box]) => ({ cells: [{ innerText: name }], querySelector: () => box })) };
+    let current = null;
+    const doc = { getElementById: () => current, createElement: () => panel, body: { appendChild(el) { current = el; }, innerText: '' },
       querySelector: (s) => (s === '#tblAssignmentGrades' ? table : { textContent: 'Ratios Quiz' }),
       querySelectorAll: () => [{ textContent: 'Ratios Quiz' }, { textContent: heading }] };
     new Function('document', 'navigator', 'Event', `(${FILL_SOURCE})()`)(doc, {}, class {});
@@ -53,28 +54,34 @@ test('the bookmark is one self-contained piece of code that never presses save',
   assert.doesNotMatch(source, /\bimport\b|\bfetch\(|XMLHttpRequest|\.submit\(|\.click\(\)/);
   assert.doesNotMatch(source, /Save Grades['"]?\)/);              // it names Save Grades only to tell the teacher to press it
   assert.match(source, /input\.points/);                         // only OptionC's Points boxes are filled
-  assert.ok(href.length < 9500, `the bookmark is ${href.length} characters`);
+  assert.ok(href.length < 11500, `the bookmark is ${href.length} characters`);
 });
 
 // A made-up grades page: each row is a name and a Points box. The bookmark's own code runs against it.
-function gradesPage(pageNames, copied, { origin = 'https://lulia.example', popup = true } = {}) {
+function gradesPage(pageNames, copied, { origin = 'https://lulia.example', popup = true, via = 'bookmark', subject = 'Mathematics', assignment = 'Ratios Quiz' } = {}) {
   const boxes = Object.fromEntries(pageNames.map((name) => [name, { value: '', style: {}, dispatchEvent() {} }]));
-  const state = { said: '', more: { textContent: '' }, opened: [], posted: [], listener: null };
+  const state = { clipboardReads: 0, said: '', more: { textContent: '' }, opened: [], posted: [], listener: null };
+  let assignmentId = '1';
   const ask = { onclick: null };
   const nodes = { '.lf-close': {}, '.lf-go': {}, '.lf-text': { value: copied }, '.lf-any': {},
     '.lf-body': { set innerHTML(v) { state.said = v; } }, '.lf-ask': ask, '.lf-more': state.more };
   const panel = { style: {}, remove() {}, set innerHTML(v) {}, querySelector: (s) => nodes[s] };
-  const table = { querySelectorAll: () => Object.entries(boxes).map(([name, box]) => ({ cells: [{ innerText: name }], querySelector: () => box })) };
-  const doc = { getElementById: () => null, createElement: () => panel, body: { appendChild() {}, innerText: '' },
-    querySelector: (s) => (s === '#tblAssignmentGrades' ? table : { textContent: 'Ratios Quiz' }),
-    querySelectorAll: () => [{ textContent: 'Ratios Quiz' }] };
+  const table = { contains: (box) => Object.values(boxes).includes(box), querySelectorAll: () => Object.entries(boxes).map(([name, box]) => ({ cells: [{ innerText: name }], querySelector: () => box })) };
+  let currentPanel = null;
+  panel.remove = () => { currentPanel = null; };
+  const doc = { getElementById: () => currentPanel, createElement: () => panel,
+    body: { appendChild(el) { currentPanel = el; }, innerText: '' },
+    querySelector: (s) => (s === '#tblAssignmentGrades' ? table : { textContent: assignment, value: assignmentId }),
+    querySelectorAll: () => [{ textContent: assignment, value: assignmentId }, { textContent: subject }] };
   const tab = { postMessage: (message, to) => state.posted.push({ message: JSON.parse(JSON.stringify(message)), to }) };
-  const win = { open: (url) => { state.opened.push(url); return popup ? tab : null; }, addEventListener: (_, fn) => { state.listener = fn; } };
+  const win = { open: (url) => { state.opened.push(url); return popup ? tab : null; }, addEventListener: (_, fn) => { state.listener = fn; }, removeEventListener() { state.listener = null; }, setTimeout: () => 1, clearTimeout() {} };
   const nonce = '6d19d92a-765a-4137-bd41-0295de353802';
-  new Function('document', 'navigator', 'Event', 'window', 'crypto', `(${FILL_SOURCE.replace('__LULIA_ORIGIN__', origin)})()`)(
-    doc, {}, class {}, win, { randomUUID: () => nonce });
+  const nav = { clipboard: { readText() { state.clipboardReads++; return Promise.resolve(''); } } };
+  const launch = () => new Function('document', 'navigator', 'Event', 'window', 'crypto', 'via',
+    '(' + FILL_SOURCE.replace('__LULIA_ORIGIN__', origin) + ')(via)')(doc, nav, class {}, win, { randomUUID: () => nonce }, via);
+  launch();
   nodes['.lf-go'].onclick();
-  return { state, ask, tab, nonce, origin, values: () => Object.fromEntries(Object.entries(boxes).map(([name, box]) => [name, box.value])),
+  return { state, ask, tab, nonce, origin, launch, review: () => nodes['.lf-any'].onclick(), changeAssignmentId(id) { assignmentId = id; }, close: () => nodes['.lf-close'].onclick(), changeSubject(name) { subject = name; }, values: () => Object.fromEntries(Object.entries(boxes).map(([name, box]) => [name, box.value])),
     shaded: () => Object.entries(boxes).filter(([, box]) => box.style.background).map(([name]) => name), boxes };
 }
 
@@ -102,7 +109,7 @@ test('a name the page spells another way is never filled by guess: the bookmark 
   page.state.listener({ source: page.tab, origin: page.origin, data: { ...ready, nonce: 'other' } });
   assert.equal(page.state.posted.length, 0, 'only the Lulia window it opened is answered');
   page.state.listener({ source: page.tab, origin: page.origin, data: ready });
-  assert.deepEqual(page.state.posted, [{ to: page.origin, message: { type: 'lulia-optionc-names', nonce: page.nonce, bookmark: 0,
+  assert.deepEqual(page.state.posted, [{ to: page.origin, message: { type: 'lulia-optionc-names', nonce: page.nonce, bookmark: 0, via: 'bookmark',
     classId: 'class-1', className: '6 Mathematics', missing: ["Jay'lyn Rivers", 'Nichole Winters'],
     page: ["Rivers, Jae'lyn", 'Flint, Maya', 'Winters, Nicole', 'Okafor, Tobi'] } }], 'names only: no score leaves the page');
 
@@ -118,15 +125,17 @@ test('a name the page spells another way is never filled by guess: the bookmark 
 
 test('a box that already holds another score is left alone when Lulia answers, and a blocked pop-up says so', () => {
   const page = gradesPage(["Rivers, Jae'lyn"], `${head}\nJay'lyn Rivers\t10`);
-  page.boxes["Rivers, Jae'lyn"].value = '4';
+  page.boxes["Rivers, Jae'lyn"].value = '10';
+  page.boxes["Rivers, Jae'lyn"].dispatchEvent = () => assert.fail('An occupied Points box must emit no events');
   page.ask.onclick();
   page.state.listener({ source: page.tab, origin: page.origin, data: { type: 'lulia-optionc-fill', nonce: page.nonce, pairs: [["Jay'lyn Rivers", "Rivers, Jae'lyn"]] } });
-  assert.equal(page.values()["Rivers, Jae'lyn"], '4');
+  assert.equal(page.values()["Rivers, Jae'lyn"], '10');
   assert.match(page.state.more.textContent, /^Filled 0 more boxes/);
 
   const blocked = gradesPage(["Rivers, Jae'lyn"], `${head}\nJay'lyn Rivers\t10`, { popup: false });
   blocked.ask.onclick();
-  assert.match(blocked.state.more.textContent, /Allow pop-ups/);
+  assert.match(blocked.ask.textContent, /Allow pop-ups.*retry/);
+  assert.equal(typeof blocked.ask.onclick, 'function');
   assert.equal(blocked.state.listener, null);
 });
 
@@ -150,4 +159,75 @@ test("Lulia's own key for a name is the bookmark's", () => {
     assert.equal(page.values()[onPage] === '5', fillKey(onPage) === fillKey(copied), `${onPage} / ${copied}`);
   }
   assert.equal(fillKey("Rivers, Jae'lyn"), 'jaelyn rivers');
+});
+
+test('a spelling-check reply cannot fill a class that changed while Lulia was open', () => {
+  const page = gradesPage(["Rivers, Jae'lyn"], head + "\nJay'lyn Rivers\t10");
+  page.ask.onclick();
+  page.changeSubject('Science');
+  page.state.listener({ source: page.tab, origin: page.origin, data: { type: 'lulia-optionc-fill', nonce: page.nonce,
+    pairs: [["Jay'lyn Rivers", "Rivers, Jae'lyn"]] } });
+  assert.equal(page.values()["Rivers, Jae'lyn"], '');
+});
+
+test('closing or replacing Fill cancels its spelling handoff before another window can reply', () => {
+  for (const end of ['close', 'launch']) {
+    const page = gradesPage(["Rivers, Jae'lyn"], head + "\nJay'lyn Rivers\t10");
+    page.ask.onclick();
+    const stale = page.state.listener;
+    page[end]();
+    assert.equal(page.state.listener, null, end);
+    const reply = (type, extra) => stale({ source: page.tab, origin: page.origin, data: { type, nonce: page.nonce, ...extra } });
+    reply('lulia-optionc-ready');
+    reply('lulia-optionc-fill', { pairs: [["Jay'lyn Rivers", "Rivers, Jae'lyn"]] });
+    assert.equal(page.state.posted.length, 0);
+    assert.equal(page.values()["Rivers, Jae'lyn"], '');
+  }
+});
+
+test('Chrome Fill only uses an explicit paste while a bookmarked assignment can prefill the clipboard', () => {
+  const copied = head + '\nMaya Flint\t7';
+  const toolbar = gradesPage(['Flint, Maya'], copied, { via: 'extension' });
+  assert.equal(toolbar.state.clipboardReads, 0);
+  assert.equal(toolbar.values()['Flint, Maya'], '7');
+  const bookmark = gradesPage(['Flint, Maya'], copied, { via: 'bookmark' });
+  assert.equal(bookmark.state.clipboardReads, 1);
+});
+
+test('class and assignment mismatches need independent confirmation on the same selection', () => {
+  const open = () => gradesPage(['Flint, Maya'], head + '\nMaya Flint\t7', { subject: 'Science', assignment: 'Atoms' });
+  const page = open();
+  assert.match(page.state.said, /page looks like.*science/);
+  assert.equal(page.values()['Flint, Maya'], '');
+  page.review();
+  assert.match(page.state.said, /Is this the right assignment/);
+  assert.equal(page.values()['Flint, Maya'], '');
+  page.review();
+  assert.equal(page.values()['Flint, Maya'], '7');
+
+  for (const change of [(p) => p.close(), (p) => p.changeSubject('Biology'), (p) => p.changeAssignmentId('2')]) {
+    const stale = open();
+    stale.review();
+    change(stale);
+    stale.review();
+    assert.equal(stale.values()['Flint, Maya'], '');
+  }
+});
+
+test('two copied names with the same key are never filled or offered for spelling correction', () => {
+  const copied = head + "\nMāya Flint\t5\nFlint, Maya\t7\nJay'lyn Rivers\t8\nRivers, Jaylyn\t10\nZed Finch\t9";
+  const page = gradesPage(['Flint, Maya', "Rivers, Jae'lyn", 'Finch, Zedd'], copied);
+  assert.deepEqual(page.shaded(), []);
+  assert.match(page.state.said, /copied list/i);
+  page.ask.onclick();
+  page.state.listener({ source: page.tab, origin: page.origin, data: { type: 'lulia-optionc-ready', nonce: page.nonce } });
+  assert.deepEqual(page.state.posted[0].message.missing, ['Zed Finch']);
+  assert.ok(!page.state.posted[0].message.page.includes('Flint, Maya'));
+});
+
+test('two OptionC rows with the same normalized name still require manual entry', () => {
+  const page = gradesPage(['Maya Flint', 'Flint, Maya'], head + '\nMaya Flint\t7');
+  assert.deepEqual(page.shaded(), []);
+  assert.match(page.state.said, /More than one student here/);
+  assert.doesNotMatch(page.state.said, /lf-ask/);
 });

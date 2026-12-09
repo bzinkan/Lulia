@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import {
   HMH_ORIGIN, HMH_READER_SOURCE, PING, allTileLabels, classForProgram, classesForProgram, hmhBookmarkHref, hmhLessonUrl, lessonPlace,
   noProgramNote, parseBookContents, programFit, programForClass, programNameFor, readHmh, tileLabels, tilesToRead, unitsToRead, wrongPage,
@@ -187,4 +188,23 @@ test('a lesson has a place and an HMH address', () => {
   assert.equal(lessonPlace({ unit_label: 'Module 3', lesson_label: 'Lesson 2' }), 'Module 3 · Lesson 2');
   assert.equal(lessonPlace({ label: 'Lesson 1' }), 'Lesson 1');
   assert.equal(hmhLessonUrl('IM_NL20_G6', REF.toLowerCase()), `https://www.hmhco.com/ui/#/allResources/IM_NL20_G6/pCID/${REF}`);
+});
+
+test('stopping an ebook run while a page is loading never sends a partial book', () => {
+  const timers = [];
+  const messages = [];
+  const target = { postMessage(message) { messages.push(message.type); } };
+  const document = { title: 'Math', getElementById() { return null; },
+    createElement() { return { style: {}, setAttribute() {} }; }, querySelectorAll() { return []; },
+    body: { appendChild() {} } };
+  const window = { open: () => target, addEventListener() {}, removeEventListener() {} };
+  const location = new URL('https://www.hmhco.com/content/book/epub/math/#page1/');
+  const original = location.hash;
+  vm.runInNewContext(decodeURIComponent(hmhBookmarkHref('https://lulia.example').slice(11)), {
+    location, document, window, setTimeout(fn, ms) { if (ms < 1000) timers.push(fn); },
+  });
+  window.luliaHmhStop();
+  for (let count = 0; count < 30 && timers.length; count++) timers.shift()();
+  assert.ok(!messages.includes('lulia-hmh-book'));
+  assert.equal(location.hash, original);
 });

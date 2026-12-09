@@ -11,7 +11,8 @@ import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
-import { bookmarkHere, keepBookmark, luliaBookmarkHref, sawBookmark } from '@/lib/luliaBookmark.mjs';
+import { lastReaderMethod, recordReaderLaunch } from '@/lib/readerLaunch.mjs';
+import { bookmarkHere, keepBookmark, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import { useAuth } from '@/components/AuthContext';
 import { standardsOf } from '@/lib/usStates';
@@ -40,7 +41,7 @@ function day(iso) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function Setup({ onFile }) {
+function Setup({ onFile, extension }) {
   const link = useRef(null);
   const [ready, setReady] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -52,9 +53,9 @@ function Setup({ onFile }) {
   }
   return (
     <div className="rounded-2xl p-5 space-y-4" style={card}>
-      {!ready && <BookmarkDragHint name={IXL_BOOKMARK_NAME} place="your IXL Score Grid" />}
+      {!ready && !extension && <BookmarkDragHint name={IXL_BOOKMARK_NAME} place="your IXL Score Grid" />}
       <ol className="list-decimal ml-5 space-y-3 text-[14px]" style={{ color: 'var(--text-mid)' }}>
-        {!ready && (
+        {!ready && !extension && (
           <li>
             <b style={{ color: 'var(--text-dark)' }}>Once:</b> show your bookmarks bar (Ctrl+Shift+B), then drag this button up onto it.{' '}
             <a ref={link} onClick={(e) => e.preventDefault()} draggable
@@ -82,11 +83,11 @@ function Setup({ onFile }) {
           . Set <b>Date range</b> to the dates of the IXL you are grading.
         </li>
         <li>
-          Click <b>{IXL_BOOKMARK_NAME}</b> on the Score Grid. Lulia opens with every student&apos;s SmartScore, questions
+          Click <b>{extension ? 'the Lulia toolbar icon' : IXL_BOOKMARK_NAME}</b> on the Score Grid. Lulia opens with every student&apos;s SmartScore, questions
           answered and time, ready to add.
         </li>
       </ol>
-      {ready && (
+      {ready && !extension && (
         <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
           The bookmark is on your bar on this computer. <NewestBookmarkLink />{' '}
           <button type="button" onClick={() => keep(false)} className="font-bold underline">Set it up again</button>
@@ -98,15 +99,16 @@ function Setup({ onFile }) {
           <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
         </label>
         <span className="block mt-1" style={{ color: 'var(--text-light)' }}>
-          The file has SmartScores only, so a questions goal cannot count. If clicking the bookmark does nothing, your
-          school&apos;s Chrome may block bookmarks like it; use a personal Chrome profile where your school allows it.
+          The file has SmartScores only, so a questions goal cannot count.{' '}
+          {extension ? <Link href="/settings#bookmark" className="font-bold underline">Bookmark setup</Link>
+            : <>If clicking the bookmark does nothing, your school&apos;s Chrome may block bookmarks like it; use a personal Chrome profile where your school allows it.</>}
         </span>
       </div>
     </div>
   );
 }
 
-function Matching({ grid, roster, matched, saved, refused, onPick, onUnpick, onRefuse, onAddAll, adding }) {
+function Matching({ readerName, grid, roster, matched, saved, refused, onPick, onUnpick, onRefuse, onAddAll, adding }) {
   const [open, setOpen] = useState(false);
   const found = Object.keys(matched.matches).length;
   if (!roster.length) {
@@ -114,7 +116,7 @@ function Matching({ grid, roster, matched, saved, refused, onPick, onUnpick, onR
       <div className="rounded-2xl p-4 text-[13.5px]" style={card}>
         <p style={{ color: 'var(--text-dark)' }}>This class has no students yet.</p>
         <p className="text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
-          If your Score Grid shows more than this class, choose the class in IXL&apos;s Students filter first, then click the bookmark again.
+          If your Score Grid shows more than this class, choose the class in IXL&apos;s Students filter first, then click <b>{readerName}</b> again.
         </p>
         <button type="button" disabled={adding} onClick={onAddAll}
           className="mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold disabled:opacity-60">
@@ -218,7 +220,10 @@ function AddFromIxl() {
   const [planned, setPlanned] = useState([]);
   const [unit, setUnit] = useState(null);
   const [gradeSet, setGradeSet] = useState(null);
-  const [oldBookmark, setOldBookmark] = useState(false);  // the one just clicked in IXL is older than the newest
+  const [launch, setLaunch] = useState(null);
+  const [handoffExpired, setHandoffExpired] = useState(false);
+  const extension = launch?.via === 'extension';
+  const readerName = extension ? 'the Lulia toolbar icon' : IXL_BOOKMARK_NAME;
   const [anywayFor, setAnywayFor] = useState(null);       // the class and reading the teacher said to add another grade's skills to
   const [chosenFor, setChosenFor] = useState(null);
   const [doneIds, setDoneIds] = useState([]);
@@ -246,16 +251,28 @@ function AddFromIxl() {
 
   // The bookmark opened this window: say ready to IXL's page, which then hands over its reading, once.
   useEffect(() => {
+    setLaunch({ via: lastReaderMethod(window.localStorage, 'ixl') });
+    const timer = window.opener ? window.setTimeout(() => setHandoffExpired(true), 10000) : null;
     try { window.name = 'lulia-ixl'; } catch { /* ignore */ }
     function hear(e) {
-      if (!IXL_ORIGIN.test(e.origin) || e.source !== window.opener || e.data?.type !== GRID) return;
-      setOldBookmark(sawBookmark(window.localStorage, e.data.bookmark).old);
+      if (!window.opener || !IXL_ORIGIN.test(e.origin) || e.source !== window.opener || e.data?.type !== GRID) return;
+      window.clearTimeout(timer);
       const clean = readGrid(e.data.grid);
-      if (clean) { setGrid(clean); setResult(null); setError(''); } else setError('What came from IXL was not a Score Grid Lulia can read.');
+      if (!clean) {
+        setHandoffExpired(true);
+        setError('What came from IXL was not a Score Grid Lulia can read.');
+        return;
+      }
+      setLaunch(recordReaderLaunch(window.localStorage, 'ixl', e.data));
+      setHandoffExpired(false);
+      setGrid(clean); setResult(null); setError('');
     }
     window.addEventListener('message', hear);
     if (window.opener) window.opener.postMessage({ type: READY }, '*');
-    return () => window.removeEventListener('message', hear);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('message', hear);
+    };
   }, []);
 
   useEffect(() => {
@@ -518,11 +535,12 @@ function AddFromIxl() {
       </header>
       {error && <p role="alert" className="rounded-xl px-3 py-2 text-[13px] font-bold" style={{ background: '#FDECEA', color: '#B42318' }}>{error}</p>}
 
-      {!grid && <Setup onFile={readFile} />}
+      {!grid && handoffExpired && <p role="status">Lulia is still waiting for your scores. Close this tab, then return to the Score Grid and click the same Lulia icon or bookmark again.</p>}
+      {!grid && <Setup onFile={readFile} extension={extension} />}
 
-      {oldBookmark && !grid?.outdated && <OldBookmark />}
+      {launch?.via === 'bookmark' && launch.old && !grid?.outdated && <OldBookmark />}
 
-      {grid?.outdated && (
+      {grid?.outdated && !extension && (
         <div role="status" className="rounded-2xl p-4 text-[13.5px]" style={{ background: '#FFF4D6', border: '1px solid #E8C877', color: '#5C4300' }}>
           <b>Your {IXL_BOOKMARK_NAME} bookmark is an older version</b>, so it misses some of what Lulia reads now (IXL&apos;s stars and standards).
           Replace it once: <NewestBookmarkLink /> Then click it on your Score Grid again.
@@ -547,7 +565,7 @@ function AddFromIxl() {
                 {subjectButtons(false)}
               </div>
               <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-                An orange button opens that subject&apos;s Score Grid in IXL; click <b>{IXL_BOOKMARK_NAME}</b> there and it comes back to this tab.
+                An orange button opens that subject&apos;s Score Grid in IXL; click <b>{readerName}</b> there and it comes back to this tab.
                 {ixlSubjects.shown.length > 0 ? <> Tap × on a subject you don&apos;t teach and it stays hidden on this computer.</> : null}
                 {memory.hidden.length > 0 ? <>{' '}<button type="button" onClick={() => remember({ ...memory, hidden: [] })}
                   className="font-bold underline">Show hidden subjects</button></> : null}
@@ -559,7 +577,7 @@ function AddFromIxl() {
               <b>{misplaced?.message || `Nothing was added. Your IXL Score Grid shows ${grid.subject}, and this class is ${cls?.subject}.`}</b> Its students are not added here.{' '}
               {noClassForReading ? <>Use <b>Make a {classNameFor(ixlGrade, readingKind)} class</b> above.</> : <>Choose your {grid.subject} class at the top.</>}
             </p>
-          ) : <Matching grid={grid} roster={roster} matched={matched} saved={saved} refused={refused}
+          ) : <Matching readerName={readerName} grid={grid} roster={roster} matched={matched} saved={saved} refused={refused}
               onPick={pick} onUnpick={unpick} onRefuse={refuse} onAddAll={addAll} adding={adding} />}
 
           {roster.length > 0 && (
@@ -615,11 +633,11 @@ function AddFromIxl() {
                 <p className="text-[12.5px]" style={{ color: '#5C4300' }}>
                   {unitBlocked === 'units' && <>This unit needs your class&apos;s units:{' '}
                     <Link href="/curriculum" className="font-extrabold underline">add them in Curriculum</Link>, then click{' '}
-                    <b>{IXL_BOOKMARK_NAME}</b> again.{gradeSet ? ` The class is grade ${gradeSet} now.` : ''}</>}
+                    <b>{readerName}</b> again.{gradeSet ? ` The class is grade ${gradeSet} now.` : ''}</>}
                   {unitBlocked === 'standards' && <>This unit needs IXL&apos;s Standards view, once: on the Score Grid, choose{' '}
                     <b>Standards/skill plans › Standards</b> ({standardsOf(teacher?.state_code)}). IXL remembers it. Then click{' '}
-                    <b>{IXL_BOOKMARK_NAME}</b> again.</>}
-                  {unitBlocked === 'file' && <>This unit needs the <b>{IXL_BOOKMARK_NAME}</b> bookmark: an exported file has no standards.</>}
+                    <b>{readerName}</b> again.</>}
+                  {unitBlocked === 'file' && <>To use This unit, open the Score Grid and click <b>{readerName}</b>. The exported file has no standards.</>}
                 </p>
               )}
               {skills.length > 0 && (
@@ -635,7 +653,7 @@ function AddFromIxl() {
                     listed, just without ★. Each skill you tick becomes its own column; a student it was for who did not
                     practise it is marked missing.</p>
                   {longRange && <p>These dates are long ({day(grid.start)} – {day(grid.end)}). To grade one assignment, set IXL&apos;s{' '}
-                    <b>Date range</b> to its dates and click <b>{IXL_BOOKMARK_NAME}</b> again: the questions then count only those days.</p>}
+                    <b>Date range</b> to its dates and click <b>{readerName}</b> again: the questions then count only those days.</p>}
                 </div>
               )}
               {skills.length === 0 ? <p className="text-[13px]">None of this class&apos;s students practised a skill in these dates.</p>
@@ -750,7 +768,7 @@ function AddFromIxl() {
                 <div className="mt-2 rounded-xl px-3 py-2 flex flex-wrap items-center gap-2" style={{ background: 'var(--cream)' }}>
                   <b style={{ color: 'var(--text-dark)' }}>Next:</b>
                   {subjectButtons(true)}
-                  <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>then click <b>{IXL_BOOKMARK_NAME}</b> there.</span>
+                  <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>then click <b>{readerName}</b> there.</span>
                 </div>
               )}
               <Link href="/grades?view=gradebook" className="inline-block mt-2 action-primary px-3 py-1.5 rounded-xl text-[13px] font-extrabold">Open the gradebook</Link>

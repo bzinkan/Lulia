@@ -65,7 +65,7 @@ test('reads visible students and leaves hidden or conflicting assignment metadat
   let accept, received;
   const popup = { postMessage: (message) => { received = JSON.parse(JSON.stringify(message.report)); } };
   vm.runInNewContext(decodeURIComponent(luliaBookmarkHref(origin).slice('javascript:'.length)), {
-    document: { querySelector: () => null, querySelectorAll: (selector) => selector === 'table' ? [table] : [] },
+    document: { getElementById: () => null, querySelector: () => null, querySelectorAll: (selector) => selector === 'table' ? [table] : [] },
     location: { hostname: 'nextgensms.optionc.com', protocol: 'https:' },
     window: { open: () => popup, addEventListener: (_, handler) => { accept = handler; }, removeEventListener() {} },
     getComputedStyle: () => ({ visibility: 'visible' }), crypto: { randomUUID: () => nonce },
