@@ -776,6 +776,71 @@ def test_a_student_not_on_the_list_waits_for_the_teacher_and_is_remembered(room)
     assert _papers(room)["sub1"]["student_id"] == room["kids"][3]
 
 
+def _add(room, sid, client=None):
+    return (client or room["client"]).post(f"/api/v1/submissions/{sid}/add-student")
+
+
+def _list(room):
+    return _sql("SELECT class_number, display_name, active, student_id::text FROM students WHERE class_id = %s::uuid "
+                "ORDER BY class_number", room["class_id"])
+
+
+def test_a_classroom_name_not_on_the_list_goes_on_it_and_the_paper_is_theirs(room):
+    """2026-12-09: Classroom gave the paper a name the class list does not have. On the teacher's press it goes on
+    the list with the next number, nobody else moves, and the next reading pairs the student by itself."""
+    _post_slides(room, [_kid(1, "Journee'  Thompson", _full())])
+    sid = _grade(room, "sub1").json()["paper"]["submission_id"]
+    before = _list(room)
+    paper = _review(room, sid)
+    assert paper["student_id"] is None and paper["student_name"] == "Journee' Thompson" and paper["classroom"]
+    r = _add(room, sid)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["added"] is True and out["student_name"] == "Journee' Thompson  (#4)" and out["class_id"] == room["class_id"]
+    after = _list(room)
+    assert after[:3] == before                                         # nobody else moved
+    assert after[3][:3] == (4, "Journee' Thompson", True) and after[3][3] == out["student_id"]
+    paper = _review(room, sid)
+    assert paper["student_id"] == out["student_id"] and "Say whose paper this is." not in paper["blockers"]
+    assert paper["review_state"] == "ready"
+    assert room["client"].post(f"/api/v1/submissions/{sid}/approve").status_code == 200
+    # The list now has her name, so the next reading of the course finds her with no question.
+    _post_slides(room, [_kid(1, "Journee'  Thompson", _full())])
+    assert _papers(room)["sub1"]["student_id"] == out["student_id"]
+
+
+def test_a_name_already_on_the_list_or_one_that_left_it_keeps_its_own_record(room):
+    _post_slides(room, [_kid(1, "Dee Lane", _full()), _kid(2, "Cy Reed", _full())])
+    # Cy left the list before the copies were read, and Dee was typed onto it after.
+    _sql("UPDATE students SET active = false WHERE student_id = %s::uuid", room["kids"][3])
+    dee, cy = (_grade(room, sub).json()["paper"]["submission_id"] for sub in ("sub1", "sub2"))
+    dee_id = _sql("INSERT INTO students (class_id, class_number, display_name) VALUES (%s::uuid, 9, 'Dee Lane') "
+                  "RETURNING student_id::text", room["class_id"])[0][0]
+    first = _add(room, dee).json()
+    assert first["added"] is False and first["student_id"] == dee_id and first["student_name"] == "Dee Lane  (#9)"
+    back = _add(room, cy).json()
+    assert back["added"] is True and back["student_id"] == room["kids"][3] and back["student_name"] == "Cy Reed  (#3)"
+    assert len(_list(room)) == 4 and all(row[2] for row in _list(room))
+
+
+def test_only_a_classroom_paper_with_a_name_and_no_student_is_added(room):
+    from tests.test_scan_batches import _auth, _register
+
+    _post_slides(room, [_kid(1, "Zed Quill", _full()), _kid(2, "Ava Stone", _full()), _kid(3, "Kim Ode", _full())])
+    zed, ava, kim = (_grade(room, sub).json()["paper"]["submission_id"] for sub in ("sub1", "sub2", "sub3"))
+    other = TestClient(room["app"], headers=_auth(_register("classroom-other")))
+    assert _add(room, zed, other).status_code in (403, 404)               # another teacher's paper
+    assert _add(room, ava).status_code == 409                             # already Ava's
+    _sql("UPDATE submissions SET submission_method = 'scan' WHERE submission_id = %s::uuid", kim)
+    assert _add(room, kim).json()["detail"].startswith("Only a paper from Google Classroom")
+    _sql("UPDATE submissions SET submission_method = %s, student_name = NULL WHERE submission_id = %s::uuid",
+         grading_crew.TYPED_METHOD, kim)
+    assert _add(room, kim).status_code == 409                             # Classroom gave no name
+    _sql("UPDATE submissions SET approved_at = NOW() WHERE submission_id = %s::uuid", zed)
+    assert "Reopen" in _add(room, zed).json()["detail"]
+    assert len(_list(room)) == 3                                          # nothing was added
+
+
 def test_a_close_name_is_paired_but_checked(room):
     _post_slides(room, [_kid(1, "Ava Marie Stone", _full())])
     done = _grade(room, "sub1").json()
