@@ -34,6 +34,7 @@ import WeekRecap from '@/components/next-week/WeekRecap';
 import PlanAhead, { LessonSuggestions } from '@/components/next-week/PlanAhead';
 import YearDue from '@/components/next-week/YearDue';
 import { dayInWeek, dayNames, daysBefore, daysFrom, planStart, replacing, weekDates, weekdaysBefore } from '@/lib/startOver.mjs';
+import { askedDay, canChangeLesson, lessonDraft } from '@/lib/lessonChange.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
 import { applyStandards, lessonsToMatch, withWording } from '@/lib/lessonStandards.mjs';
 import { dayList, weekSlots } from '@/lib/weekRecap.mjs';
@@ -200,10 +201,10 @@ function NextWeek() {
   return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} studio={teacher?.workspace_environment === 'high_school'} activeClassId={activeClassId} activeClass={activeClass}
     sourcePilot={Boolean(teacher?.humanities_sources_enabled)}
     weekStart={weekStart} setWeekStart={setWeekStart} firstDay={firstDay} setFirstDay={setFirstDay} cameBackTo={cameBackTo}
-    days={days} setDays={setDays} include={include} setInclude={setInclude} savedPlan={savedPlan} />;
+    days={days} setDays={setDays} include={include} setInclude={setInclude} savedPlan={savedPlan} changeDay={params.get('change')} />;
 }
 
-function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePilot, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
+function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePilot, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan, changeDay = null }) {
   const [sourceDays, setSourceDays] = useState({});
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -263,6 +264,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   // Changing a pack that is already built (Phase 118)
   const [packBusy, setPackBusy] = useState(false);
   const [changedSheets, setChangedSheets] = useState([]);
+  // One day's lesson in a built week (Phase 197): the day's window, or the Calendar's link, starts the sentence.
+  const [packDraft, setPackDraft] = useState(null);
+  const askedChange = useRef(changeDay);
   const classIsOpen = useRef(false);
 
   useEffect(() => {
@@ -454,6 +458,28 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const ownThisWeek = ownKinds(weekLessons.filter(l => l.kind !== 'assessment').flatMap(l => l.hmh_own || []));
   const countIds = [...new Set([...MATERIALS.filter(m => include.includes(m.id)).flatMap(m => COUNTS_FOR[m.id] || []), ...ownThisWeek])];
   const shownDay = openDay ? dailyPlans.find(d => d.day === openDay) : null;
+  const lessonCanChange = canChangeLesson(pack, generatedAssignments) && !approving;
+
+  function startLessonChange(day) {
+    setOpenDay(null);
+    setPackDraft({ text: lessonDraft(day), key: Date.now() });
+  }
+
+  // The Calendar's "Change this lesson" names its day in the address (?change=wed): once the built week is on
+  // screen and its sheets are made, the pack's box starts the sentence. Asked once, then the address forgets it.
+  useEffect(() => {
+    if (!askedChange.current || !plan?.plan_id) return;
+    if (pack && !lessonCanChange) return;                      // its sheets are still being made: wait for them
+    const day = pack ? askedDay(askedChange.current, dailyPlans) : null;
+    askedChange.current = null;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('change')) {
+      url.searchParams.delete('change');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+    if (day) setPackDraft({ text: lessonDraft(day), key: Date.now() });
+  }, [plan?.plan_id, Boolean(pack), lessonCanChange]);
+
   const knownStandards = withWording(pacing?.standards, (plan?.focus || plan?.plan_data?.focus)?.standards);
 
   // This week's lessons with no standards are looked up once when they show: one short call for their
@@ -723,14 +749,22 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     preview(null, change);
   }
 
-  // A built pack changes by message too (Phase 118): its sheets, never the lessons. New sheets are watched until made.
+  // A built pack changes by message too (Phase 118): its sheets, and since Phase 197 the lesson of a day the teacher
+  // names. The days on screen follow the pack: a changed lesson, and the sheets a day gained or lost. New sheets are
+  // watched until made.
   async function changePack(path, body) {
     const planId = pack?.plan_id;
     if (!planId || packBusy) return false;
     setPackBusy(true); setError(null);
     try {
       const result = await apiFetch(`/api/v1/next-week/${planId}/pack/${path}`, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
+      if (!classIsOpen.current) return true;
       setPack(result.pack);
+      const stored = result.pack?.plan_data;
+      if (Array.isArray(stored?.daily_plans)) {
+        setPlan(prev => (prev ? { ...prev, daily_plans: stored.daily_plans, focus_missing: stored.focus_missing, figures: stored.figures } : prev));
+      }
+      setChangedDays(result.changed_days || []);
       setChangedSheets(result.changed || []);
       if (result.pack?.status === 'generating') {
         setApproving(true);
@@ -1455,7 +1489,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 Preview
               </h2>
               <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
-                {pack ? 'This is the week you built.' : plan?.before_recap
+                {pack ? 'This is the week you built. To change one day’s lesson, open the day.' : plan?.before_recap
                   ? 'You answered how last week went after this was built. Build the preview again and it will follow the new dates.'
                   : 'Review the week, then approve to build materials.'}
                 {keptDays.length > 0 && ` ${dayNames(keptDays)} ${keptDays.length === 1 ? 'keeps' : 'keep'} what you built before; see your Calendar.`}
@@ -1700,6 +1734,22 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 ))}
               </div>
             )}
+            {/* A built week changes a day at a time (Phase 197): the pack's box takes the request, started here. */}
+            {lessonCanChange && lessonDraft(shownDay) && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2"
+                style={{ background: 'white', border: '1px solid var(--border)' }}>
+                <p className="text-[12px] flex-1 min-w-[200px]" style={{ color: 'var(--text-mid)' }}>
+                  Need a different lesson this day? Only {DAY_LABELS[shownDay.day] || 'this day'}’s lesson changes. Lulia makes again
+                  the sheets the new lesson needs, and the next day’s warm-up when it reviews this lesson. Everything else
+                  stays as you built it.
+                </p>
+                <button type="button" onClick={() => startLessonChange(shownDay)}
+                  className="rounded-xl px-3 py-2 text-[12px] font-bold"
+                  style={{ background: 'var(--cream)', color: 'var(--text-dark)', border: '1px solid var(--border)' }}>
+                  Change this day’s lesson
+                </button>
+              </div>
+            )}
             <ol className="mt-4 space-y-3">
               {(shownDay.procedures || []).map((step, index) => (
                 <li key={index} className="rounded-xl px-4 py-3" style={{ background: 'var(--cream)' }}>
@@ -1840,10 +1890,11 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           {pack && generatedAssignments.length > 0 && (
             <ChangeBox id="pack-change" title="Tell Lulia what to change in this pack" chat={pack.pack_chat || []} busy={packBusy} disabled={approving}
               canUndo={Boolean(pack.can_undo_pack)} onUndo={() => changePack('undo')} onSend={(message, pictures) => changePack('change', pictures?.length ? { message, pictures } : { message })}
-              busyText="Lulia is changing your pack. A few sheets can take a minute."
-              placeholder={'Try "make Tuesday\u2019s worksheet easier" or "add a warm-up with 4 questions on Wednesday"'}
+              busyText="Lulia is changing your pack. A lesson or a few sheets can take a minute."
+              draft={packDraft}
+              placeholder={'Try "make Tuesday\u2019s worksheet easier" or "on Wednesday, make the lesson a review day"'}
               hint={approving ? 'You can change the pack when every sheet is made.'
-                : 'Lulia changes only the sheets you name, and keeps the old version. A sheet you printed or sent stays.'} />
+                : 'Lulia changes only the sheets you name, and keeps the old version. To change a lesson, name its day: only the sheets that lesson changes are made again, and the other days\u2019 lessons stay. A sheet you printed or sent stays.'} />
           )}
         </section>
       )}

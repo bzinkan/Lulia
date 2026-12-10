@@ -975,7 +975,9 @@ async def change_built_pack(
     teacher_id: str = Depends(require_teacher),
 ):
     """The teacher says what to change in a pack that is already built (Phase 118): edit, add, take out or make a
-    sheet again. The changes run on a worker thread; new sheets are sent to the job runner from here."""
+    sheet again, or change the lesson of a day they name (Phase 197; ``changed_days``), whose sheets are then made
+    again where the new lesson needs it. The changes run on a worker thread; new sheets are sent to the job runner
+    from here."""
     import inngest
     from src.lms_agents.crews.assignment_crew import mark_assignment_failed
     from src.lms_agents.inngest.client import inngest_client
@@ -997,6 +999,7 @@ async def change_built_pack(
             mark_assignment_failed(event["assignment_id"], f"could not enqueue: {exc}")
             reply = "Lulia changed the pack but could not start a new sheet. Try that part again."
     return {"reply": reply, "changed": result["changed"], "applied": result["applied"],
+            "changed_days": result.get("changed_days") or [],
             "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
 
 

@@ -4,7 +4,14 @@ One call reads the message into changes from a closed list: edit a sheet, add on
 again. Code holds them to the message (the days and kinds of sheet it names), carries them out, and says what
 really happened; the model never writes a sheet here or reports on one. An edit is a refine (decision 28), so it
 is a new version with its answers checked. A sheet the teacher used is never taken out (``week_replace``).
-The lessons themselves stay as approved. Undo puts the pack back as it was before the last change.
+Undo puts the pack back as it was before the last change.
+
+A day's lesson changes here too (Phase 197), one named day at a time, and the days after it stay as they were
+built. ``plan_reviser.revise_lessons`` writes the new day; code then builds each of that day's sheets from the
+old plan and from the new one and makes again only the sheets whose work order changed, as starting the week
+over does for a whole week (decision 58): a sheet nobody used is retired, one the teacher used stays on its
+day, and a new one takes its place in the pack. The warm-up of the next day reviews the lesson that changed,
+so it is made again too.
 """
 from __future__ import annotations
 
@@ -19,13 +26,13 @@ from uuid import uuid4
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews import planning_crew
-from src.lms_agents.tools import chat_pictures, sheet_counts, teacher_guide, week_materials
+from src.lms_agents.tools import chat_pictures, plan_reviser, sheet_counts, teacher_guide, week_materials
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.plan_reviser import _extract_json, named_days
 from src.lms_agents.tools.roster_privacy import load_roster
-from src.lms_agents.tools.week_focus import clean_note, scrub_students
+from src.lms_agents.tools.week_focus import clean_note, missing_standards, scrub_students
 from src.lms_agents.tools.week_replace import RETIRED, _sheets, why_kept
 
 log = logging.getLogger(__name__)
@@ -35,12 +42,17 @@ MAX_CHANGES = 8
 MAX_UNDO = 5
 MAX_CHAT = 40
 MAX_ADDED = 15                  # sheets one pack may gain by message
+MAX_LESSONS = 12                # lessons one built week may have changed by message (each is a call and new sheets)
 MAX_MODEL_TOKENS = 1500
 READY = ("complete", "partial", "failed")
 DAY_SHEET_KEYS = ("work_orders", "asked_materials", "asked_counts", "asked_pictures")      # what a change may alter on a day
 TROUBLE = "I couldn't tell what to change. Name the day and the sheet, for example \"make Tuesday's worksheet easier\"."
-LESSONS_STAY = ("I can change, add or take out this week's sheets here. The lessons stay as you approved them; "
-                "to change a lesson, start the week over from that day.")
+NAME_THE_DAY = ("Which day's lesson? Name the day and say what to change, for example \"On Wednesday, make the "
+                "lesson a review day\".")
+NO_MORE_LESSONS = ("This week's lessons have been changed here as many times as they can be. To change another, "
+                   "start the week over from that day.")
+LESSON_ELSEWHERE = "I couldn't change that lesson here. To change it, start the week over from that day."
+CHANGED_MEANWHILE = "This week changed while I was working. Check it and ask again."
 
 
 class PackProblem(ValueError):
@@ -130,8 +142,10 @@ Return:
 - "remake" only when they want a different one from scratch. "remove" only when they ask to take it out.
 - Turning a sheet into another kind ("make the exit ticket a quiz") is an "edit" of that sheet, not an "add".
 - If they name a day, use only that day's sheets. If you cannot tell which sheet they mean, change nothing and ask.
-- A request about the lesson itself (a day's lesson or plan, its steps, groups, activities, timing, standards, the day
-  it is on) and not about a sheet: no changes, and "about_the_lesson": true."""
+- A request about a lesson itself (what a day teaches, its plan, steps, groups, activities, timing or standards, or
+  the day it is on) is not a change to a sheet: set "about_the_lesson": true and list no change for it. Code changes
+  that day's lesson and makes again the sheets the new lesson needs, so never list those sheets yourself. A message
+  may ask for a lesson change and, on another day, a sheet change: then do both."""
 
 
 def read_message(data: dict, message: str, teacher_id: str, *, client=None, picture_notes: dict | None = None) -> dict:
@@ -281,9 +295,10 @@ def _snapshot(data: dict) -> dict:
                      for d in data.get("daily_plans") or [] if isinstance(d, dict)}}
 
 
-def _family(cur, plan: dict, assignment_id: str) -> list[dict]:
+def _family(cur, plan: dict, assignment_id: str, known: list[dict] | None = None) -> list[dict]:
     """A sheet, the versions it came from and everything made from it in this class, with how each was used."""
-    sheets = {s["id"]: s for s in _sheets(cur, plan["teacher_id"], plan["class_id"], [plan["plan_id"]])}
+    rows = known if known is not None else _sheets(cur, plan["teacher_id"], plan["class_id"], [plan["plan_id"]])
+    sheets = {s["id"]: s for s in rows}
     group, grew = {assignment_id}, True
     while grew:
         grew = False
@@ -422,6 +437,235 @@ def _swap(data: dict, old: str, new: str, title: str, status: str = "generating"
                     entry.update(status=status, title=title)
 
 
+# ---------------------------------------------------------------------------
+# A day's lesson (Phase 197)
+# ---------------------------------------------------------------------------
+def lesson_days(read: dict, data: dict, message: str) -> list[str]:
+    """The days whose lesson a message asks to change, in the week's order: the days it names, when the reading says
+    it is about a lesson. A message that names no day changes no lesson, because a built week changes a day at a time."""
+    if not read.get("lesson"):
+        return []
+    named = named_days(message)
+    return [key for key in (_day(d.get("day")) for d in data.get("daily_plans") or [] if isinstance(d, dict)) if key in named]
+
+
+def _change_day(change: dict) -> str:
+    return _day(change.get("day") if change["do"] == "add" else (change.get("entry") or {}).get("day"))
+
+
+def _same_sheet(old: dict, new: dict) -> bool:
+    """Whether a sheet built from the new plan would be written from the same work order as the one already made."""
+    def plain(work_order: dict) -> str:
+        kept = {k: v for k, v in work_order.items() if k != "work_order_id"}
+        if isinstance(kept.get("refinement_config"), dict):
+            # The mark a changed day puts on its orders says nothing about what a sheet is.
+            kept["refinement_config"] = {k: v for k, v in kept["refinement_config"].items() if k != "teacher_changed"}
+        return json.dumps(kept, sort_keys=True, default=str)
+    return plain(old) == plain(new)
+
+
+def _review_again(days: list, at: int) -> bool:
+    """A day's warm-up reviews the lesson before it (decision 60). When that lesson changed, the day takes what its
+    warm-up reviews now, as ``day_shape.settle_materials`` would give it. True when that is something else."""
+    day, before = days[at], days[at - 1]
+    orders = [o for o in day.get("work_orders") or [] if isinstance(o, dict) and week_materials.kind_of(o) == "warm_up"]
+    if not orders or not isinstance(day.get("warm_up_review"), dict):
+        return False
+    review = week_materials.review_for(day, before if isinstance(before, dict) else None)
+    if review == day["warm_up_review"]:
+        return False
+    day["warm_up_review"] = review
+    codes = [str(c) for c in day.get("standards") or [] if c]
+    for order in orders:
+        order["standards_ids"] = list(review.get("standards") or codes)
+    return True
+
+
+def _figures_fit(old: dict, new: dict) -> bool:
+    """A science week's figures were chosen for a day's lesson (Phase 175): they still fit a lesson on the same topic
+    and standards."""
+    def view(day: dict) -> tuple:
+        return " ".join(str(day.get("topic") or "").lower().split()), sorted(str(c) for c in day.get("standards") or [] if c)
+    return view(old) == view(new)
+
+
+def _leave(cur, plan: dict, sheets: list[dict], assignment_id: str, on: Any, retired: dict) -> str | None:
+    """A sheet leaves the pack with everything made from it. What nobody used is retired; what the teacher used stays
+    on its day, as when a week is started over (decision 58). Returns how it was used, or None."""
+    family = _family(cur, plan, assignment_id, sheets)
+    gone = [s for s in family if not why_kept(s)]
+    retired.update({s["id"]: s["status"] for s in gone})
+    if gone:
+        cur.execute("UPDATE assignments SET status = %s, stage = NULL WHERE teacher_id = %s::uuid AND assignment_id = ANY(%s::uuid[])",
+                    (RETIRED, plan["teacher_id"], [s["id"] for s in gone]))
+    used = [s for s in family if why_kept(s)]
+    for sheet in used:
+        # A used copy that took its day from a sheet that just left keeps the day itself.
+        if on and not sheet.get("assigned_date"):
+            cur.execute("UPDATE assignments SET assigned_date = %s WHERE teacher_id = %s::uuid AND assignment_id = %s::uuid",
+                        (on, plan["teacher_id"], sheet["id"]))
+    return why_kept(used[0]) if used else None
+
+
+def _names(labels: list[str]) -> str:
+    return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
+
+
+def _lessons_back(data: dict, kept: dict) -> None:
+    """The days and figures a lesson change altered, as they were before it."""
+    from src.lms_agents.tools import week_figures
+
+    lessons = kept.get("lessons") or {}
+    data["daily_plans"] = [lessons.get(_day(d.get("day")), d) if isinstance(d, dict) else d
+                           for d in data.get("daily_plans") or []]
+    if "figures" in kept:
+        data[week_figures.FIELD] = kept["figures"]
+    if isinstance(data.get("focus"), dict):
+        data["focus_missing"] = missing_standards(data["daily_plans"], data["focus"])
+
+
+def _change_lessons(cur, plan: dict, data: dict, seen: list, revised: dict, drops: dict, events: list[dict],
+                    created: list[str], retired: dict) -> tuple[list[str], dict | None]:
+    """Puts the changed lessons into a built plan and brings their sheets into line. ``drops`` is the kinds of sheet
+    the same message asked to take off each of those days. Returns what to tell the teacher about the sheets, and
+    what Undo needs to put the days back: None when no lesson was changed."""
+    from src.lms_agents.crews.assignment_crew import create_pending_assignment
+    from src.lms_agents.tools import week_figures
+
+    days = data.get("daily_plans") or []
+    index = {_day(d.get("day")): i for i, d in enumerate(days) if isinstance(d, dict)}
+    fresh = {_day(d.get("day")): deepcopy(d) for d in revised["days"] if isinstance(d, dict)}
+    changed = [key for key in revised["changed"] if key in index and key in fresh]
+    spots = _positions(data)
+    old_built = _built(plan, data) if spots is not None else []
+    if not changed or spots is None or len(old_built) != len(spots):
+        return [LESSON_ELSEWHERE], None
+    was = {_day(d.get("day")): d for d in seen if isinstance(d, dict)}
+    if any(days[index[key]] != was.get(key) for key in changed):
+        return [CHANGED_MEANWHILE], None
+
+    progress = data.setdefault("generation_progress", {})
+    materials = _entries(data)
+    shown = {str(e.get("assignment_id")): e for e in progress.get("assignments") or [] if isinstance(e, dict)}
+    old_of: dict[int, list[tuple[dict, dict, dict]]] = {}        # day index -> (pack entry, order, work order built from it)
+    for at, (d, o) in enumerate(spots):
+        old_of.setdefault(d, []).append((materials[at], days[d]["work_orders"][o], old_built[at]["work_order"]))
+
+    undo: dict[str, Any] = {"lessons": {key: days[index[key]] for key in changed}}
+    for key in changed:
+        day = fresh[key]
+        for kind in sorted(drops.get(key) or ()):
+            day["work_orders"] = [o for o in day.get("work_orders") or [] if week_materials.kind_of(o) != kind]
+            _note_asked(day, kind, "drop")
+        days[index[key]] = day
+    follows: list[str] = []         # the day after a changed lesson, when its warm-up reviews something else now
+    for key in changed:
+        at = index[key] + 1
+        if at < len(days) and isinstance(days[at], dict) and (after := _day(days[at].get("day"))) not in changed:
+            kept = deepcopy(days[at])
+            if _review_again(days, at):
+                undo["lessons"][after] = kept
+                follows.append(after)
+    block = data.get(week_figures.FIELD)
+    moved_on = {key for key in changed if not _figures_fit(undo["lessons"][key], days[index[key]])}
+    if moved_on and isinstance(block, dict) and any(
+            isinstance(f, dict) and moved_on & set(f.get("days") or []) for f in block.get("items") or []):
+        undo["figures"] = deepcopy(block)
+        for figure in block["items"]:
+            if isinstance(figure, dict) and isinstance(figure.get("days"), list):
+                figure["days"] = [day for day in figure["days"] if day not in moved_on]
+
+    new_built = _built(plan, data)
+    new_spots = [(d, o) for d, day in enumerate(days) if isinstance(day, dict) for o in range(len(day.get("work_orders") or []))]
+    if len(new_built) != len(new_spots):
+        _lessons_back(data, undo)       # nothing was stored or made: the week stays as it was
+        return [LESSON_ELSEWHERE], None
+    new_of: dict[int, list[tuple[dict, dict]]] = {}
+    for at, (d, o) in enumerate(new_spots):
+        new_of.setdefault(d, []).append((days[d]["work_orders"][o], new_built[at]))
+
+    # First what each day's sheets become, with nothing stored: a sheet stays, is made again, is new, or leaves.
+    steps: dict[int, list[tuple]] = {}
+    leaving: dict[int, list[tuple[dict, dict]]] = {}
+    for key in [*changed, *follows]:
+        d = index[key]
+        old, taken = old_of.get(d, []), set()
+        steps[d] = []
+        for order, built in new_of.get(d, []):
+            kind = week_materials.kind_of(order)
+            match = next((n for n, item in enumerate(old) if n not in taken and week_materials.kind_of(item[1]) == kind), None)
+            if match is None:
+                steps[d].append(("new", kind, built, None))
+                continue
+            taken.add(match)
+            entry, _, old_order = old[match]
+            # On the day after, only the warm-up follows the lesson that changed; its other sheets are its own.
+            same = (key in follows and kind != "warm_up") or _same_sheet(old_order, built["work_order"])
+            steps[d].append(("stay" if same else "again", kind, built, entry))
+        leaving[d] = [(entry, order) for n, (entry, order, _) in enumerate(old) if n not in taken]
+    from src.lms_agents.tools.humanities_sources import preflight
+    if any(preflight(built["work_order"]) for day_steps in steps.values() for do, _, built, _ in day_steps if do != "stay"):
+        _lessons_back(data, undo)       # a sheet of the new lesson cannot be made: the week stays as it was
+        return [LESSON_ELSEWHERE], None
+
+    sheets = _sheets(cur, plan["teacher_id"], plan["class_id"], [plan["plan_id"]])
+    said: list[str] = []
+    final: dict[int, list[dict]] = {}
+    for key in [*changed, *follows]:
+        d = index[key]
+        name = week_materials.DAY_NAMES.get(key, key)
+        on = plan["week_start_date"] + timedelta(days=list(week_materials.DAY_NAMES).index(key)) if key in week_materials.DAY_NAMES else None
+        again, added, off, used = [], [], [], []
+        entries: list[dict] = []
+        for do, kind, built, entry in steps[d]:
+            label = week_materials.LABELS.get(kind, "sheet")
+            if do == "stay":
+                entries.append(entry)
+                continue
+            if do == "again":
+                if why := _leave(cur, plan, sheets, str(entry.get("assignment_id")), on, retired):
+                    used.append((label, why))
+                again.append(label)
+            else:
+                added.append(week_materials.phrase(kind))
+            work_order = built["work_order"]
+            if on:
+                work_order["_assigned_date"] = on.isoformat()
+            aid = create_pending_assignment(work_order, **({"assigned_date": on.isoformat()} if on else {}))
+            created.append(aid)
+            events.append({"assignment_id": aid, "work_order": work_order, "id": f"pack-{plan['plan_id']}-lesson-{aid}"})
+            entries.append({"day": days[d].get("day"), "assignment_id": aid, "template": built["template"], "source": "lesson"})
+        for entry, order in leaving[d]:         # the changed lesson has no such sheet
+            label = week_materials.LABELS.get(week_materials.kind_of(order), "sheet")
+            if why := _leave(cur, plan, sheets, str(entry.get("assignment_id")), on, retired):
+                used.append((label, why))
+            off.append(label)
+        final[d] = entries
+        if key in follows:
+            if again:
+                before = week_materials.DAY_NAMES.get(_day(days[d - 1].get("day")), "the day before")
+                said.append(f"{name}'s warm-up reviews {before}'s lesson, so it is being made again too.")
+        elif again or added or off:
+            if again:
+                said.append(f"Making {name}'s {_names(again)} again to match.")
+            if added:
+                said.append(f"Adding {_names(added)} to {name}.")
+            said.extend(f"Took the {label} off {name}." for label in off)
+        else:
+            said.append(f"{name}'s sheets stay as they are.")
+        said.extend(f"The {label} {name} had stays on your Calendar, because {why}." for label, why in used)
+
+    flat = [entry for d in range(len(days)) for entry in (final[d] if d in final else [item[0] for item in old_of.get(d, [])])]
+    progress["materials"] = flat
+    progress["assignments"] = [shown.get(str(e["assignment_id"])) or {**e, "title": "Generating…", "status": "generating"}
+                               for e in flat]
+    data["lessons_changed"] = int(data.get("lessons_changed") or 0) + len(changed)
+    if isinstance(data.get("focus"), dict):
+        data["focus_missing"] = missing_standards(days, data["focus"])
+    undo["days"] = changed
+    return said, undo
+
+
 def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pictures: list | None = None) -> dict:
     """One message from the teacher about a built pack, with any pictures pasted beside it (Phase 144). Blocking: the
     route runs it on a worker thread and sends the returned ``events``."""
@@ -461,6 +705,36 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
             log.error(f"[pack] could not read the message: {exc}")
             raise PackProblem("Lulia couldn't read that just now. Try again in a moment.") from exc
         changes = with_picture(checked(read["changes"], data, message), picture_notes)
+        # A day's lesson (Phase 197) is written before the plan is locked, as an edit is: the call takes a while.
+        lessons = lesson_days(read, data, message)
+        revised, about_lessons, no_lesson = None, "", ""
+        if read["lesson"] and not lessons:
+            named = [week_materials.DAY_NAMES[key] for key in week_materials.DAY_NAMES if key in named_days(message)]
+            about_lessons = f"This pack has no lesson on {_names(named)}." if named else NAME_THE_DAY
+        elif lessons and int(data.get("lessons_changed") or 0) + len(lessons) > MAX_LESSONS:
+            about_lessons = NO_MORE_LESSONS
+        elif lessons:
+            try:
+                revised = plan_reviser.revise_lessons(data, teacher_id, message, set(lessons), client=client,
+                                                      picture_notes=picture_notes)
+            except Exception as exc:  # noqa: BLE001 - a lesson that could not be written changes nothing
+                log.error(f"[pack] could not change a lesson: {exc}")
+                revised = {"changed": [], "reply": plan_reviser.TROUBLE}
+            if not revised["changed"]:
+                # Said only when nothing else happens: the message may have been about a sheet after all.
+                revised, no_lesson = None, revised["reply"] or plan_reviser.TROUBLE
+        moving = set(revised["changed"]) if revised else set()
+        # On a day whose lesson changes, the lesson decides which sheets are made again. A sheet the message takes
+        # off that day leaves with the change, one it adds is added after it, and an edit waits for the new sheet.
+        drops: dict[str, set[str]] = {}
+        waits = False
+        for change in [c for c in changes if _change_day(c) in moving and c["do"] != "add"]:
+            changes.remove(change)
+            if change["do"] == "remove":
+                drops.setdefault(_change_day(change), set()).add(_kind(change["entry"]))
+            else:
+                waits = waits or bool(week_materials.named(message))
+        seen_days = data.get("daily_plans") or []
         # A guide's pictures take longer than a message may, so changing one is the job runner's (Phase 119).
         for change in changes:
             if change["do"] == "edit" and _kind(change["entry"]) == teacher_guide.TEMPLATE:
@@ -476,6 +750,17 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
         events: list[dict] = []
         created: list[str] = []
         retired: dict[str, str] = {}
+        lessons_were = None
+        if revised:
+            about_sheets, lessons_were = _change_lessons(cur, plan, data, seen_days, revised, drops, events, created, retired)
+            if lessons_were:
+                which = _names([week_materials.DAY_NAMES.get(key, key) for key in lessons_were["days"]])
+                said.append(revised["reply"] or f"I changed {which}'s lesson.")
+                if waits:
+                    about_sheets.append(f"Ask for changes to {which}'s sheets once they are made.")
+            said.extend(about_sheets)
+        elif about_lessons:
+            said.append(about_lessons)
         for change, result in zip(edits, edited):
             name = _name(change["entry"])
             if result.get("applied"):
@@ -494,10 +779,13 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
             elif change["do"] == "add":
                 said.append(_add(plan, data, change, events, created))
         if not said:
-            said.append(LESSONS_STAY if read["lesson"] else read["answer"] or TROUBLE)
-        changed = bool(created or retired)
+            said.append(no_lesson or read["answer"] or TROUBLE)
+        changed = bool(created or retired or lessons_were)
         if changed:
             record = {"id": uuid4().hex, "before": before, "after": _ids(data), "created": created, "retired": retired}
+            if lessons_were:
+                # The whole days as they were, and the week's figures: Undo puts the lessons back with their sheets.
+                record.update({key: lessons_were[key] for key in ("lessons", "figures") if key in lessons_were})
             data["pack_changes"] = [*(data.get("pack_changes") or []), record][-MAX_UNDO:]
         reply = " ".join(s if s.endswith((".", "!", "?")) else s + "." for s in said)
         if seen:
@@ -507,7 +795,8 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
                              {"role": "lulia", "text": reply}][-MAX_CHAT:]
         _save(cur, plan, data, "generating" if events else None)
         conn.commit()
-        return {"reply": reply, "changed": created, "events": events, "applied": changed}
+        return {"reply": reply, "changed": created, "events": events, "applied": changed,
+                "changed_days": list(lessons_were["days"]) if lessons_were else []}
     except Exception:
         conn.rollback()
         raise
@@ -546,6 +835,8 @@ def undo_pack(plan_id: str, teacher_id: str) -> str:
             cur.execute("UPDATE assignments SET status = %s WHERE teacher_id = %s::uuid AND assignment_id = %s::uuid",
                         (status, teacher_id, aid))
         data["generation_progress"] = record["before"]["progress"]
+        if record.get("lessons"):
+            _lessons_back(data, record)         # the lessons that change rewrote, whole (Phase 197)
         for day in data.get("daily_plans") or []:
             kept = (record["before"].get("days") or {}).get(_day(day.get("day")))
             if kept is not None:
@@ -553,7 +844,8 @@ def undo_pack(plan_id: str, teacher_id: str) -> str:
                     day.pop(key, None)
                 day.update(kept)
         data["pack_changes"] = history[:-1]
-        reply = "The pack is back as it was before that change."
+        reply = ("The lesson and its sheets are back as they were before that change." if record.get("lessons")
+                 else "The pack is back as it was before that change.")
         data["pack_chat"] = [*(data.get("pack_chat") or []), {"role": "lulia", "text": reply}][-MAX_CHAT:]
         _save(cur, plan, data)
         conn.commit()

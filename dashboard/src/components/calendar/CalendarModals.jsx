@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import Link from 'next/link';
 import { X, Trash2, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useChangedSince, useCloseGuard } from '@/components/CloseGuard';
@@ -8,6 +9,7 @@ import PacingLessonReference from '@/components/PacingLessonReference';
 import BoardView from '@/components/BoardView';
 import { dayStory, storyHeading } from '@/lib/weekStory.mjs';
 import MakeForLesson from '@/components/next-week/MakeForLesson';
+import { changeHref } from '@/lib/lessonChange.mjs';
 import { DAY_TYPES, ITEM_KINDS, OWN_DAY, OWN_DEFAULT_LABEL, apiError, fromIso, iso, longDate } from './calendarShared';
 
 function Shell({ title, subtitle, onClose, children, footer }) {
@@ -319,6 +321,13 @@ export function LessonModal({ date, lesson, onClose, className, guideId = null, 
       {/* The lesson on screen is what gets made, on its own day (Phase 160). */}
       <MakeForLesson classId={classId} className="mb-3" dayName={fromIso(date).toLocaleDateString('en-US', { weekday: 'long' })}
         target={{ day: date, ...(lesson.plan_id ? { plan: lesson.plan_id } : {}) }} />
+      {/* A built week changes a day at a time, on Next Week, where its sheets are (Phase 197). */}
+      {changeHref(date, lesson) && (
+        <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
+          Need a different lesson this day?{' '}
+          <Link href={changeHref(date, lesson)} className="font-bold" style={{ color: 'var(--coral)' }}>Change this day’s lesson ›</Link>
+        </p>
+      )}
       {lesson.objective && (
         <p className="text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>{lesson.objective}</p>
       )}
