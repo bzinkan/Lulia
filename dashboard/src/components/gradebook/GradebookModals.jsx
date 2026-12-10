@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { useChangedSince, useCloseGuard } from '@/components/CloseGuard';
+import { hasEntries } from '@/lib/closeGuard.mjs';
 import Link from 'next/link';
 import { ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -70,18 +72,21 @@ function placeAt(rect, width = 320) {
   return { top: rect.bottom + 6, left };
 }
 
-function Floating({ rect, onClose, children, width = 320 }) {
+/** `unsaved`: something typed here is not saved, so a click outside or Escape asks first. */
+function Floating({ rect, onClose, children, width = 320, unsaved = false, what = '' }) {
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what });
   useEffect(() => {
-    function onKey(e) { if (e.key === 'Escape') onClose(); }
+    function onKey(e) { if (e.key === 'Escape') requestClose(); }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [requestClose]);
   return (
     <>
-      <div className="fixed inset-0 z-40" onClick={onClose} />
+      <div className="fixed inset-0 z-40" onClick={requestClose} />
       <div className="fixed z-50 rounded-2xl px-4 py-3.5" role="dialog"
         style={{ ...placeAt(rect, width), width, background: 'white', border: '1px solid var(--border)', boxShadow: '0 12px 36px rgba(60,40,20,.18)' }}>
         {children}
+        {guard}
       </div>
     </>
   );
@@ -213,7 +218,7 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   );
 
   return (
-    <Floating rect={rect} onClose={onClose}>
+    <Floating rect={rect} onClose={onClose} unsaved={!saving && scoreStep(points, cell) !== 'next'} what="the score you typed">
       <h4 className="text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{student.name} · {column.title}</h4>
       <p className="text-[12px] mt-0.5 mb-2" style={{ color: 'var(--text-mid)' }}>
         {cell?.earned != null && ['approved', 'ready', 'needs_you'].includes(state) ? `${cellText(cell, column).replace('/', ' of ')} · ` : ''}{words}
@@ -350,7 +355,8 @@ export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, 
   }
 
   return (
-    <Floating rect={rect} onClose={onClose} width={300}>
+    <Floating rect={rect} onClose={onClose} width={300}
+      unsaved={!saving && possible.trim() !== (column.possible ? String(column.possible) : '')} what="the points you typed">
       <h4 className="text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{column.title}</h4>
       <p className="text-[12px] mb-2.5" style={{ color: 'var(--text-mid)' }}>
         {[label, shortDate(column.date), column.possible ? `${column.possible} pts` : null].filter(Boolean).join(' · ')}
@@ -412,6 +418,8 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const total = CATEGORY_ORDER.reduce((n, c) => n + (Number(weights[c]) || 0), 0);
+  const unsaved = useChangedSince({ weighted, weights, exitTickets, missingZero, suggest, paperComments });
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: 'your change to what counts' });
 
   async function save() {
     setSaving(true); setError(null);
@@ -432,8 +440,9 @@ export function SettingsModal({ classId, settings, onClose, onSaved }) {
 
   const choice = (on) => ({ background: on ? 'rgba(216,108,82,0.1)' : 'white', border: `1px solid ${on ? 'var(--coral)' : 'var(--border)'}` });
   return (
-    <Modal title="What counts toward the grade" subtitle="For this class. Drafts never count; approve them in Review." onClose={onClose}
-      footer={<Footer onClose={onClose} onSave={save} saving={saving} />}>
+    <Modal title="What counts toward the grade" subtitle="For this class. Drafts never count; approve them in Review." onClose={requestClose}
+      footer={<Footer onClose={requestClose} onSave={save} saving={saving} />}>
+      {guard}
       <div className="grid gap-2">
         <button type="button" onClick={() => setWeighted(false)} className="text-left p-3 rounded-xl" style={choice(!weighted)}>
           <b className="block text-[13px]" style={{ color: 'var(--text-dark)' }}>Every point counts the same</b>
@@ -494,6 +503,7 @@ export function TermsModal({ terms, onClose, onSaved }) {
   const [rows, setRows] = useState(() => (terms.length ? terms.map((t) => ({ name: t.name, start_date: t.start_date, end_date: t.end_date })) : blankQuarters()));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const { requestClose, guard } = useCloseGuard(useChangedSince(rows), onClose, { what: 'your quarters' });
 
   function set(i, field, value) { setRows(rows.map((r, j) => (j === i ? { ...r, [field]: value } : r))); }
 
@@ -509,8 +519,9 @@ export function TermsModal({ terms, onClose, onSaved }) {
   }
 
   return (
-    <Modal title="Your quarters" subtitle="Every class uses them. The gradebook opens on the one you are in." onClose={onClose}
-      footer={<Footer onClose={onClose} onSave={save} saving={saving} />}>
+    <Modal title="Your quarters" subtitle="Every class uses them. The gradebook opens on the one you are in." onClose={requestClose}
+      footer={<Footer onClose={requestClose} onSave={save} saving={saving} />}>
+      {guard}
       <div className="grid gap-2">
         {rows.map((r, i) => (
           <div key={i} className="grid grid-cols-[1fr_auto] gap-2 items-end p-2.5 rounded-xl" style={{ border: '1px solid var(--border)', background: 'white' }}>
@@ -548,6 +559,7 @@ export function AddGradeModal({ classId, onClose, onSaved }) {
   const [day, setDay] = useState(iso);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const { requestClose, guard } = useCloseGuard(hasEntries(title), onClose, { what: 'this grade' });
 
   async function save() {
     if (!title.trim()) { setError('Give it a name, for example IXL 6.C.3 or Lab: density.'); return; }
@@ -562,8 +574,9 @@ export function AddGradeModal({ classId, onClose, onSaved }) {
   }
 
   return (
-    <Modal title="Add a grade" subtitle="For work Lulia did not scan: a lab, a site's score, participation." onClose={onClose}
-      footer={<Footer onClose={onClose} onSave={save} saving={saving} label="Add" />}>
+    <Modal title="Add a grade" subtitle="For work Lulia did not scan: a lab, a site's score, participation." onClose={requestClose}
+      footer={<Footer onClose={requestClose} onSave={save} saving={saving} label="Add" />}>
+      {guard}
       <label className="block text-[11px] font-bold mb-2" style={{ color: 'var(--text-light)' }}>Name
         <input autoFocus value={title} onChange={(e) => setTitle(e.target.value.slice(0, 120))} placeholder="IXL 6.C.3"
           className={`${input} mt-1`} style={inputStyle} />

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { X, CheckCircle, Loader2, Trash2, Plus, AlertTriangle } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
+import { useCloseGuard } from '@/components/CloseGuard';
 
 const DAY_TYPES = [
   { id: 'holiday',                  label: 'Holiday' },
@@ -48,6 +49,8 @@ export default function SchoolCalendarPreviewModal({ parsed, teacherId, onSaved,
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  // The days Lulia read are not saved until Confirm & Save: closing asks first.
+  const { requestClose, guard } = useCloseGuard(rows.some(r => r._checked), onClose, { what: 'these days' });
 
   function update(id, patch) {
     setRows(prev => prev.map(r => r._id === id ? { ...r, ...patch } : r));
@@ -89,7 +92,7 @@ export default function SchoolCalendarPreviewModal({ parsed, teacherId, onSaved,
   const checkedCount = rows.filter(r => r._checked).length;
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={requestClose}>
       <div
         className="rounded-card w-full max-w-3xl mx-4 max-h-[92vh] overflow-hidden flex flex-col"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
@@ -105,7 +108,7 @@ export default function SchoolCalendarPreviewModal({ parsed, teacherId, onSaved,
               Lulia found {parsed.total} non-school days for {parsed.school_year}. Uncheck anything wrong, edit as needed, then save.
             </p>
           </div>
-          <button onClick={onClose} style={{ color: 'var(--text-light)', background: 'none', border: 'none', cursor: 'pointer' }}>
+          <button onClick={requestClose} aria-label="Close" style={{ color: 'var(--text-light)', background: 'none', border: 'none', cursor: 'pointer' }}>
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -206,7 +209,7 @@ export default function SchoolCalendarPreviewModal({ parsed, teacherId, onSaved,
             {checkedCount} of {rows.length} will be saved
           </span>
           <div className="flex gap-2">
-            <button onClick={onClose}
+            <button onClick={requestClose}
               className="px-4 py-2 rounded-xl text-[13px] font-semibold"
               style={{ color: 'var(--text-mid)', border: '1px solid var(--border)', background: 'var(--warm-card)' }}>
               Cancel
@@ -217,6 +220,7 @@ export default function SchoolCalendarPreviewModal({ parsed, teacherId, onSaved,
             </button>
           </div>
         </div>
+        {guard}
       </div>
     </div>
   );

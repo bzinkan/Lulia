@@ -18,7 +18,7 @@ function problem(e, fallback) {
   return fallback;
 }
 
-export default function StudentComment({ heading, classId, studentId, termId, saved, suggest, onSaved }) {
+export default function StudentComment({ heading, classId, studentId, termId, saved, suggest, onSaved, onUnsaved }) {
   const [text, setText] = useState(saved?.body || '');
   const [fromLulia, setFromLulia] = useState(Boolean(saved?.suggested));
   const [busy, setBusy] = useState(null);           // 'suggest' | 'save'
@@ -32,6 +32,7 @@ export default function StudentComment({ heading, classId, studentId, termId, sa
     [saved?.body, saved?.suggested, studentId, termId]);
 
   const changed = text.trim() !== (saved?.body || '').trim();
+  useEffect(() => { onUnsaved?.(changed); }, [changed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function draft() {
     setBusy('suggest'); setError(null); setNote(null);
