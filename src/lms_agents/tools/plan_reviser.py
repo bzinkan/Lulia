@@ -139,6 +139,14 @@ def _checked_work_orders(raw: Any, original: list[dict], count_asked: bool = Fal
     return orders or copy.deepcopy(original)
 
 
+def _checked_objectives(raw: Any) -> list[str]:
+    """A changed lesson's "I can" lines for the board: one or two short ones. None given, and the day keeps its own."""
+    if not isinstance(raw, list):
+        return []
+    lines = [clean_note(item)[:200] for item in raw if isinstance(item, str)]
+    return [line for line in lines if line][:2]
+
+
 def _comparable(day: dict) -> str:
     """A day without the bookkeeping mark, to tell a real change from a repeat."""
     plain = copy.deepcopy(day)
@@ -170,6 +178,9 @@ def apply_changes(days: list[dict], changes: Any, focus: dict, allowed_days: set
         if isinstance(raw.get("standards"), list):
             new_day["standards"] = raw["standards"]
         new_day["procedures"] = procedures
+        # A lesson that became another lesson once kept the old one's "I can" lines on the board.
+        if objectives := _checked_objectives(raw.get("learning_objectives")):
+            new_day["learning_objectives"] = objectives
         new_day["work_orders"] = _checked_work_orders(raw.get("work_orders"), original.get("work_orders") or [], count_asked)
         held = week_story.revised(hold_days_to_focus([new_day], focus)[0], raw, original)
         if _comparable(held) == _comparable(original):
@@ -237,7 +248,8 @@ def _result(plan_id: str, data: dict, applied: bool, reply: str, changed: list[s
 
 
 def _prompts(data: dict, days_for_model: list[dict], hidden_message: str, allowed_days: set[str],
-             focus: dict, hidden_note: str, sheets_any_day: bool = False, picture_notes: dict | None = None) -> tuple[str, str]:
+             focus: dict, hidden_note: str, sheets_any_day: bool = False, picture_notes: dict | None = None,
+             built: bool = False) -> tuple[str, str]:
     grade, subject = data.get("grade_level"), data.get("subject")
     standards = "\n".join(
         f"- {s['code']}: {s.get('description') or 'wording not on file'}" for s in focus.get("standards") or []
@@ -248,6 +260,10 @@ def _prompts(data: dict, days_for_model: list[dict], hidden_message: str, allowe
         + (". Their request about sheets is for every day they mean." if sheets_any_day else "")
         if allowed_days else "The request is about the week, so change only the days it really affects."
     )
+    if built:
+        # A week that is already built (Phase 197): only the lessons of the days named, and code sees to their sheets.
+        which += (" This week is already built and its sheets are made. Change only the lessons of those days, and "
+                  "leave \"materials\" and \"own_days\" empty: code makes again the sheets a changed lesson needs.")
     system = (
         f"You revise a teacher's weekly lesson plan for grade {grade} {subject}. Do what the teacher asks, and "
         "change nothing they did not ask about. Keep each lesson at grade level with a modeled example before "
@@ -308,6 +324,7 @@ Return a JSON object:
       "day": "wed",
       "title": "specific lesson title",
       "topic": "plain words, at most 10, naming what this day's material is about",{story_field}
+      "learning_objectives": ["I can ..., one or two short lines for the board, for the lesson as you changed it"],
       "standards": ["code"],
       "procedures": [{{"phase": "Bell Ringer", "duration_minutes": 5, "description": "what happens", "standards_addressed": ["code"]}}]
     }}
@@ -331,6 +348,7 @@ def _model_view(days: list[dict], instruction: dict | None = None) -> list[dict]
                if isinstance(d.get("story"), dict) else {}),
             **({"assigned_lesson": instruction[_day_key(d.get("day"))]}
                if instruction and _day_key(d.get("day")) in instruction else {}),
+            **({"learning_objectives": d["learning_objectives"]} if d.get("learning_objectives") else {}),
             "standards": d.get("standards"),
             "procedures": d.get("procedures"),
             "work_orders": [
@@ -344,6 +362,93 @@ def _model_view(days: list[dict], instruction: dict | None = None) -> list[dict]
         }
         for d in days
     ]
+
+
+def _ask(system: str, user: str, teacher_id: str, client=None) -> Optional[dict]:
+    """The model's reply as JSON, or None when the call or the reply failed."""
+    try:
+        model = client or get_client(api_key=llm_api_key())
+        model_id = os.environ.get("ANTHROPIC_PLANNING_MODEL") or os.environ.get(
+            "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
+        )
+        with usage_context(agent="week_plan_revise", teacher_id=teacher_id):
+            response = model.messages.create(
+                model=model_id, max_tokens=MAX_MODEL_TOKENS, system=system,
+                messages=[{"role": "user", "content": user}],
+            )
+        return _extract_json(response_text(response))
+    except Exception as exc:  # noqa: BLE001
+        log.error(f"[PlanReviser] Model call failed: {exc}")
+        return None
+
+
+def revise_lessons(data: dict, teacher_id: str, message: str, allowed_days: set[str], *, client=None,
+                   picture_notes: dict | None = None) -> dict:
+    """The lessons of the days a message names, changed as the teacher asks, in a week that is already built
+    (Phase 197). Like a preview's change it patches what is stored: the model returns only the days it changed and
+    code keeps every other day byte for byte, holds the change to the days named and to the week's standards, and
+    keeps each day's minutes. Nothing is stored here and no sheet is decided: ``pack_changes`` puts the new days in
+    the plan and makes again the sheets they change. Returns {"days": the whole week, "changed": [day keys],
+    "reply": str}. Blocking: one model call. Student names never reach the model or the days returned."""
+    days = [d for d in data.get("daily_plans") or [] if isinstance(d, dict)]
+    allowed = set(allowed_days) & {_day_key(d.get("day")) for d in days}
+    if not allowed:
+        return {"days": days, "changed": [], "reply": ""}
+    focus = data.get("focus") or {"standards": [], "note": ""}
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        roster = load_roster(cur, teacher_id)
+    finally:
+        cur.close()
+        conn.close()
+    model_focus = {
+        "unit_name": focus.get("unit_name"),
+        "standards": focus.get("course_standards", focus.get("standards")),
+        "paced": bool(focus.get("pacing_days")),
+    }
+    system, user = _prompts(
+        data, roster.hide_all(_model_view(days, focus.get("pacing_instruction"))), roster.hide(clean_note(message)), allowed,
+        roster.hide_all(model_focus), roster.hide(focus.get("note") or ""), picture_notes=picture_notes, built=True,
+    )
+    reply_data = _ask(system, user, teacher_id, client)
+    if not reply_data:
+        return {"days": days, "changed": [], "reply": TROUBLE}
+    raw = reply_data.get("days")
+    # The sheets are code's: a day's own list of them is never read from the model.
+    changes = [{k: v for k, v in c.items() if k != "work_orders"} for c in raw if isinstance(c, dict)] if isinstance(raw, list) else []
+    new_days, changed = apply_changes(days, changes, focus, allowed)
+    was = {_day_key(d.get("day")): d for d in days}
+    for day in new_days:
+        # A sheet that was on the day's standards is on the standards the day has now. (Its warm-up reviews the
+        # lesson before, so it keeps its own.) Without this a lesson moved to another standard kept its old sheets.
+        key = _day_key(day.get("day"))
+        old_codes = [str(c) for c in was[key].get("standards") or [] if c]
+        new_codes = [str(c) for c in day.get("standards") or [] if c]
+        if key in changed and new_codes != old_codes:
+            for order in day.get("work_orders") or []:
+                if isinstance(order, dict) and week_materials.kind_of(order) != "warm_up" \
+                        and [str(c) for c in order.get("standards_ids") or []] == old_codes:
+                    order["standards_ids"] = list(new_codes)
+    if changed and isinstance(data.get("day_shape"), dict):
+        # A changed day keeps the week's shape (Phase 84); every other day stays byte for byte.
+        from src.lms_agents.tools import day_shape
+        shape = data["day_shape"]
+        settled = day_shape.settle_days(new_days, int(shape.get("period") or 50), shape.get("include") or [],
+                                        by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
+        new_days = [fresh if _day_key(day.get("day")) in changed else day for day, fresh in zip(new_days, settled)]
+    if changed and data.get("humanities_days"):
+        from src.lms_agents.tools import plan_humanities
+        fitted = plan_humanities.apply_days(new_days, data["humanities_days"])
+        new_days = [fresh if _day_key(day.get("day")) in changed else day for day, fresh in zip(new_days, fitted)]
+    changed = [key for key in changed
+               if any(_day_key(d.get("day")) == key and _comparable(d) != _comparable(was[key]) for d in new_days)]
+    said = roster.restore(clean_note(reply_data.get("reply"))[:500])
+    if not changed:
+        # It said what it would change and code kept the week as it was; or it only answered.
+        return {"days": days, "changed": [], "reply": TROUBLE if changes else said or TROUBLE}
+    new_days = [scrub_students(day) if _day_key(day.get("day")) in changed else day for day in new_days]
+    return {"days": new_days, "changed": changed, "reply": said}
 
 
 def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pictures: list | None = None) -> dict:
@@ -396,20 +501,7 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
         sheets_any_day=bool(allowed_days) and not week_materials.days_meant(message, allowed_days),
         picture_notes=picture_notes,
     )
-    try:
-        model = client or get_client(api_key=llm_api_key())
-        model_id = os.environ.get("ANTHROPIC_PLANNING_MODEL") or os.environ.get(
-            "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-        )
-        with usage_context(agent="week_plan_revise", teacher_id=teacher_id):
-            response = model.messages.create(
-                model=model_id, max_tokens=MAX_MODEL_TOKENS, system=system,
-                messages=[{"role": "user", "content": user}],
-            )
-        reply_data = _extract_json(response_text(response))
-    except Exception as exc:  # noqa: BLE001
-        log.error(f"[PlanReviser] Model call failed: {exc}")
-        reply_data = None
+    reply_data = _ask(system, user, teacher_id, client)
 
     chat = list(data.get("chat") or [])
     chat.append({"role": "teacher", "text": message, **({"pictures": picture_ids} if picture_ids else {})})

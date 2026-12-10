@@ -13,13 +13,17 @@ import { NEEDS_WORDS, canSend } from '@/lib/chatPictures.mjs';
  * box. It answers 'words' when the words were dealt with and the pictures were not used (a request about dates,
  * which the page settles itself): those stay in the box. A picture pasted, dropped or attached here shows Lulia what
  * the teacher means (Phase 144); it always goes with words, because a week has many things a picture could be for.
+ * `draft` ({ text, key }) starts a sentence for the teacher and puts the cursor after it ("On Wednesday, " from a
+ * day's window, Phase 197); a new `key` starts it again. Words the teacher typed are never replaced.
  */
 export default function ChangeBox({ id, title = 'Tell Lulia what to change', chat = [], busy = false, busyText, canUndo = false, onUndo, onSend,
-  placeholder, hint, feedback, disabled = false }) {
+  placeholder, hint, feedback, disabled = false, draft = null }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(null);
   const pics = useChatPictures({ disabled: busy || disabled });
   const list = useRef(null);
+  const input = useRef(null);
+  const started = useRef('');
   const shown = sending ? [...chat, { role: 'teacher', text: sending.text, pictures: sending.pictures }] : chat;
   const wordless = !text.trim() && pics.ids.length > 0;
 
@@ -27,6 +31,23 @@ export default function ChangeBox({ id, title = 'Tell Lulia what to change', cha
     const el = list.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [shown.length, busy]);
+
+  useEffect(() => {
+    if (!draft?.text) return undefined;
+    // A sentence started for another day gives way to this one; anything the teacher typed stays.
+    const before = started.current;
+    started.current = draft.text;
+    setText(current => (!current.trim() || current === before ? draft.text : current));
+    // After the words are in the box, so the cursor lands at their end.
+    const timer = setTimeout(() => {
+      const el = input.current;
+      if (!el) return;
+      el.scrollIntoView({ block: 'center' });
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [draft?.key]);
 
   async function send(event) {
     event?.preventDefault?.();
@@ -82,7 +103,7 @@ export default function ChangeBox({ id, title = 'Tell Lulia what to change', cha
         <PictureTray pics={pics} disabled={busy || disabled} />
         <div className="flex flex-wrap gap-2">
           <label htmlFor={id} className="sr-only">{title}</label>
-          <input id={id} value={text} maxLength={600} disabled={busy || disabled} onChange={e => setText(e.target.value)} placeholder={placeholder}
+          <input id={id} ref={input} value={text} maxLength={600} disabled={busy || disabled} onChange={e => setText(e.target.value)} placeholder={placeholder}
             {...pics.paste}
             className="flex-1 min-w-[180px] rounded-xl px-3 py-2.5 text-[13px]"
             style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />

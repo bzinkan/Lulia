@@ -208,7 +208,8 @@ def test_undo_refuses_what_it_cannot_put_back(pack, refined):
 def test_a_question_or_a_request_about_the_lesson_changes_nothing(pack):
     before = pack.now()[0]["generation_progress"]
     assert pack.say("Why is there no worksheet on Wednesday?", [], "It is day 2 of one lesson.")["reply"] == "It is day 2 of one lesson."
-    assert "lessons stay as you approved" in pack.say("Make Monday more hands-on", [], "Which sheet?", lesson=True)["reply"]
+    # A lesson changes a day at a time (Phase 197): with no day named, Lulia asks which.
+    assert pack.say("Make the lessons more hands-on", [], "Which sheet?", lesson=True)["reply"].startswith("Which day's lesson?")
     assert "couldn't tell what to change" in pack.say("Change the worksheet", [])["reply"]
     data, status = pack.now()
     assert status == "complete" and data["generation_progress"]["materials"] == before["materials"] and not data.get("pack_changes")
@@ -240,3 +241,170 @@ def test_the_route_is_the_teachers_own_and_returns_the_pack(pack, refined, monke
     assert pack.client.get(f"/api/v1/next-week/{pack.id}").json()["status"] == "complete"
     undone = pack.client.post(f"/api/v1/next-week/{pack.id}/pack/undo").json()
     assert len(undone["pack"]["assignments"]) == 5 and undone["pack"]["can_undo_pack"] is False
+
+
+# ---------------------------------------------------------------------------
+# A day's lesson in a week that is already built (Phase 197)
+# ---------------------------------------------------------------------------
+REVIEW = {"day": "tue", "title": "Review: adding fractions", "topic": "Review of adding fractions", "standards": ["5.NF.1"],
+          "learning_objectives": ["I can add fractions with like denominators."],
+          "procedures": [{"phase": "Warm-up", "duration_minutes": 10, "description": "Stations that review adding fractions."}]}
+
+
+def _teach(pack, message, days, reply="", changes=()):
+    """A message about a lesson: the same stand-in answers the reading of the message and the writing of the lesson."""
+    model = Says({"changes": list(changes), "answer": "", "about_the_lesson": True, "reply": reply, "days": days})
+    return change_pack(pack.id, pack.tid, message, client=model), model
+
+
+def _finish(pack):
+    pack.sql("UPDATE assignments SET status = 'complete', title = 'Made again' WHERE plan_id = %s AND status = 'generating'", pack.id)
+    pack.sql("UPDATE lesson_plans SET status = 'complete' WHERE plan_id = %s", pack.id)
+
+
+def _lessons(pack):
+    body = pack.client.get("/api/v1/teacher-calendar/days", params={"class_id": pack.class_id, "start": MON, "end": "2031-03-07"}).json()
+    return {d["date"]: (d["lesson"] or {}).get("title") for d in body["days"]}
+
+
+def test_one_days_lesson_changes_and_the_days_after_it_stay(pack):
+    pack.say("Add a 4 question warm-up on Wednesday", [{"do": "add", "day": "wed", "kind": "warm_up", "questions": 4}])
+    _finish(pack)
+    before = pack.now()[0]
+    old = {(e["day"], e["template"]): e["assignment_id"] for e in before["generation_progress"]["materials"]}
+    out, model = _teach(pack, "On Tuesday, make the lesson a review of adding fractions", [REVIEW], "Tuesday is now a review day.")
+    assert out["reply"] == ("Tuesday is now a review day. Making Tuesday's worksheet and exit ticket again to match. "
+                            "Wednesday's warm-up reviews Tuesday's lesson, so it is being made again too.")
+    assert out["applied"] and out["changed_days"] == ["tue"] and len(out["events"]) == 3 and len(model.prompts) == 2
+    data, status = pack.now()
+    mon, tue, wed = data["daily_plans"]
+    assert status == "generating" and mon == before["daily_plans"][0]                         # Monday byte for byte
+    assert (tue["title"], tue["topic"], tue["learning_objectives"]) == (
+        "Review: adding fractions", "Review of adding fractions", ["I can add fractions with like denominators."])
+    assert wed["warm_up_review"]["topic"] == "Review of adding fractions" and wed["title"] == "Lesson wed"
+    # The pack keeps its order; only Tuesday's two sheets and Wednesday's warm-up are new.
+    now = {(e["day"], e["template"]): e["assignment_id"] for e in data["generation_progress"]["materials"]}
+    assert list(now) == list(old)
+    changed = {key for key in now if now[key] != old[key]}
+    assert changed == {("tue", "worksheet"), ("tue", "exit_ticket"), ("wed", "warm_up")}
+    assert {pack.status(old[key]) for key in changed} == {"discarded"} and {pack.status(now[key]) for key in changed} == {"generating"}
+    topics = {event["work_order"]["output_template_id"]: event["work_order"]["topic"] for event in out["events"]}
+    assert topics == {"worksheet": "Review of adding fractions", "exit_ticket": "Review of adding fractions",
+                      "warm_up": "Review of adding fractions"}
+    rows = pack.sql("SELECT assigned_date::text FROM assignments WHERE assignment_id = ANY(%s::uuid[]) ORDER BY assigned_date",
+                    [now[key] for key in sorted(changed)])
+    assert [r[0] for r in rows] == [TUE, TUE, WED]
+    assert _lessons(pack)[TUE] == "Review: adding fractions" and _lessons(pack)[WED] == "Lesson wed"   # the Calendar follows
+    # A retry of the week's job pairs every row with its own sheet and makes no second one.
+    from src.lms_agents.crews.planning_crew import prepare_plan_materials
+    again = prepare_plan_materials(pack.id)["materials"]
+    assert [m["assignment_id"] for m in again] == [e["assignment_id"] for e in data["generation_progress"]["materials"]]
+    # Undo puts the lesson back with the sheets it had.
+    _finish(pack)
+    assert undo_pack(pack.id, pack.tid).startswith("The lesson and its sheets are back")
+    after = pack.now()[0]
+    assert after["daily_plans"] == before["daily_plans"] and _lessons(pack)[TUE] == "Lesson tue"
+    assert [e["assignment_id"] for e in after["generation_progress"]["materials"]] == list(old.values())
+    assert {pack.status(aid) for aid in old.values()} == {"complete"} and {pack.status(now[key]) for key in changed} == {"discarded"}
+
+
+def test_a_lesson_taught_another_way_keeps_the_sheets_on_the_same_topic(pack):
+    before = pack.now()[0]
+    hands_on = {"day": "mon", "title": "Lesson mon", "topic": "Topic mon", "standards": ["5.NF.1"],
+                "procedures": [{"phase": "Warm-up", "duration_minutes": 10, "description": "Fraction strips in pairs."}]}
+    out, _ = _teach(pack, "Make Monday's lesson more hands-on", [hands_on], "Monday now uses fraction strips.")
+    assert out["reply"] == "Monday now uses fraction strips. Monday's sheets stay as they are."
+    assert out["events"] == [] and out["changed"] == [] and out["applied"] and out["changed_days"] == ["mon"]
+    data, status = pack.now()
+    assert status == "complete" and data["generation_progress"]["materials"] == before["generation_progress"]["materials"]
+    assert data["daily_plans"][0]["procedures"][0]["description"] == "Fraction strips in pairs."
+    assert data["daily_plans"][1:] == before["daily_plans"][1:] and data["lessons_changed"] == 1
+    undo_pack(pack.id, pack.tid)
+    assert pack.now()[0]["daily_plans"] == before["daily_plans"]
+
+
+def test_a_sheet_the_teacher_used_stays_on_its_day_when_its_lesson_changes(pack):
+    printed = pack.ids[("tue", "worksheet")]
+    pack.sql("INSERT INTO sheet_codes (code, assignment_id, teacher_id, class_id) VALUES (%s, %s, %s, %s)", uuid4().hex[:10], printed, pack.tid, pack.class_id)
+    out, _ = _teach(pack, "Tuesday should be a review day", [REVIEW])
+    assert out["reply"] == ("I changed Tuesday's lesson. Making Tuesday's worksheet and exit ticket again to match. "
+                            "The worksheet Tuesday had stays on your Calendar, because you printed it.")
+    assert pack.status(printed) == "complete" and pack.status(pack.ids[("tue", "exit_ticket")]) == "discarded"
+    assert printed not in [e["assignment_id"] for e in pack.now()[0]["generation_progress"]["materials"]]
+    assert "tue worksheet" in pack.calendar()[TUE]
+
+
+def test_a_sheet_dropped_with_the_lesson_leaves_and_one_added_is_made(pack):
+    out, _ = _teach(pack, "On Tuesday make the lesson a review day with an easier worksheet, drop the exit ticket and add a warm-up", [REVIEW], "",
+                    [{"do": "remove", "sheet": "S4"}, {"do": "add", "day": "tue", "kind": "warm_up"},
+                     {"do": "edit", "sheet": "S3", "ask": "easier"}])
+    assert out["reply"] == ("I changed Tuesday's lesson. Making Tuesday's worksheet again to match. Took the exit ticket off Tuesday. "
+                            "Ask for changes to Tuesday's sheets once they are made. "
+                            "Adding a warm-up with 4 questions to Tuesday. It's being made now.")
+    assert pack.kinds() == [("mon", "worksheet"), ("mon", "exit_ticket"), ("tue", "warm_up"), ("tue", "worksheet"), ("wed", "exit_ticket")]
+    tue = pack.now()[0]["daily_plans"][1]
+    assert tue["asked_materials"] == {"add": ["warm_up"], "drop": ["exit_ticket"]} and len(out["events"]) == 2
+    assert pack.status(pack.ids[("tue", "exit_ticket")]) == "discarded"
+
+
+def test_a_lesson_changes_only_on_a_day_the_message_names_and_the_pack_has(pack):
+    before = pack.now()[0]
+    out, model = _teach(pack, "Make the lessons a review of adding fractions", [REVIEW])
+    assert len(model.prompts) == 1                                                             # the lesson was never written
+    assert out["reply"] == ("Which day's lesson? Name the day and say what to change, for example "
+                            "\"On Wednesday, make the lesson a review day\".")
+    assert _teach(pack, "Make Friday a review day", [{**REVIEW, "day": "fri"}])[0]["reply"] == "This pack has no lesson on Friday."
+    # The writer answered for a day nobody named: code keeps the week as it was.
+    out, _ = _teach(pack, "Make Monday's lesson a review day", [REVIEW])
+    assert out["reply"] == "I couldn't make that change. Try saying it another way." and not out["applied"]
+    pack.sql("UPDATE lesson_plans SET plan_data = plan_data || '{\"lessons_changed\": 12}' WHERE plan_id = %s", pack.id)
+    assert "start the week over" in _teach(pack, "Tuesday should be a review day", [REVIEW])[0]["reply"]
+    now = pack.now()[0]
+    assert now["daily_plans"] == before["daily_plans"] and not now.get("pack_changes")
+    assert now["generation_progress"]["materials"] == before["generation_progress"]["materials"]
+
+
+def test_a_changed_lesson_gives_up_the_weeks_figures_chosen_for_the_old_one(pack):
+    figures = {"version": 1, "items": [{"letter": "A", "caption": "A fraction strip", "days": ["mon", "tue"]},
+                                       {"letter": "B", "caption": "A number line", "days": ["wed"]}]}
+    pack.sql("UPDATE lesson_plans SET plan_data = plan_data || %s::jsonb WHERE plan_id = %s", json.dumps({"figures": figures}), pack.id)
+    _teach(pack, "Tuesday should be a review day", [REVIEW])
+    assert [f["days"] for f in pack.now()[0]["figures"]["items"]] == [["mon"], ["wed"]]
+    _finish(pack)
+    undo_pack(pack.id, pack.tid)
+    assert pack.now()[0]["figures"] == figures
+
+
+def test_a_changed_lessons_sheets_take_its_new_standards(pack):
+    from src.lms_agents.tools import plan_reviser
+    days = pack.now()[0]["daily_plans"]
+    moved = {**REVIEW, "standards": ["5.NF.2"]}
+    out = plan_reviser.revise_lessons(pack.now()[0], pack.tid, "Tuesday should be on 5.NF.2", {"tue"}, client=Says({"reply": "Done.", "days": [moved]}))
+    assert out["changed"] == ["tue"] and out["reply"] == "Done." and out["days"][0] == days[0] and out["days"][2] == days[2]
+    assert [o["standards_ids"] for o in out["days"][1]["work_orders"]] == [["5.NF.2"], ["5.NF.2"]]
+    assert all(o["config"]["teacher_changed"] for o in out["days"][1]["work_orders"])
+    # Sheets are code's: a list of them inside a day is never read, and neither is a day nobody named.
+    sneaky = {**REVIEW, "work_orders": [{"output_template_id": "quiz_test", "question_count": 30}]}
+    out = plan_reviser.revise_lessons(pack.now()[0], pack.tid, "Tuesday should be a review day", {"tue"},
+                                      client=Says({"reply": "", "days": [sneaky, {**REVIEW, "day": "mon"}]}))
+    assert out["changed"] == ["tue"] and [o["output_template_id"] for o in out["days"][1]["work_orders"]] == ["worksheet", "exit_ticket"]
+    assert out["days"][0] == days[0]
+
+
+def test_student_names_never_reach_the_lessons_writer(pack):
+    pack.sql("INSERT INTO students (class_id, class_number, display_name, active) VALUES (%s, 3, 'Marisol Quintero', true)", pack.class_id)
+    out, model = _teach(pack, "On Tuesday make the lesson easier for Marisol Quintero", [REVIEW], "Tuesday is easier for Marisol Quintero.")
+    assert len(model.prompts) == 2 and not any("Marisol" in prompt or "Quintero" in prompt for prompt in model.prompts)
+    assert "Marisol" not in json.dumps(pack.now()[0]["daily_plans"])
+
+
+def test_the_route_changes_a_lesson_and_says_which_day(pack, monkeypatch):
+    from src.lms_agents.tools import plan_reviser
+    model = Says({"changes": [], "about_the_lesson": True, "reply": "Tuesday is now a review day.", "days": [REVIEW]})
+    for module in (pack_changes, plan_reviser):
+        monkeypatch.setattr(module, "llm_api_key", lambda: "test")
+        monkeypatch.setattr(module, "get_client", lambda api_key=None: model)
+    body = pack.client.post(f"/api/v1/next-week/{pack.id}/pack/change", json={"message": "On Tuesday, make the lesson a review day"}).json()
+    assert body["changed_days"] == ["tue"] and body["applied"] and len(pack.sent) == 2 and body["pack"]["status"] == "generating"
+    assert body["pack"]["plan_data"]["daily_plans"][1]["title"] == "Review: adding fractions" and body["pack"]["can_undo_pack"]
+    assert [a["status"] for a in body["pack"]["assignments"]] == ["complete", "complete", "generating", "generating", "complete"]
