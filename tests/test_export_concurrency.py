@@ -191,8 +191,9 @@ def test_coded_pdf_reserves_codes_and_releases_db_before_render(monkeypatch, cla
         steps.append("reserve")
         return "code"
 
-    def render(*args):
+    def render(*args, **kwargs):
         assert all(lease.closed for lease in leases)
+        assert kwargs == {"redraw_grids": False}     # no coordinate grid: the stored page (Phase 183)
         steps.append("render")
         return b"%PDF-fixture"
 
