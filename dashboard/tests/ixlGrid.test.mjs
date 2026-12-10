@@ -5,7 +5,7 @@ import {
   cleanGrid, gradeCell, gridFromCsv, ixlBookmarkHref, ixlNote, ixlPayload, matchStudents, plannedFor, practicedSkills,
   nearMatches, ixlChoicesFor,
   skillChoices, studentsFor, codeKey, gridGrade, readGrid, subjectKind, classesFor, scoreGridUrl,
-  subjectButtons, classNameFor, schoolYear, startingTicks, keptTicks,
+  subjectButtons, classNameFor, schoolYear, startingTicks, keptTicks, readingFills, readingCell, resultLine,
 } from '../src/lib/ixlGrid.mjs';
 
 const LULIA = 'http://localhost:3092';
@@ -215,6 +215,62 @@ test('the skills shown are the ones this class practised, and the server gets ID
   assert.deepEqual(body.students, ['a', 'b']);
   assert.ok(!JSON.stringify(body).includes('Reed'));
   assert.equal(body.rule.category, 'homework');
+});
+
+test('a reading writes the cells the server writes (tools/ixl_grades.fills)', () => {
+  for (const keep of [false, true]) {
+    assert.equal(readingFills(null, keep), true, 'an empty cell');
+    assert.equal(readingFills({ status: 'missing', typed: false }, keep), true, 'IXL’s own Missing');
+    assert.equal(readingFills({ status: 'score', typed: true }, keep), false, 'a typed score');
+    assert.equal(readingFills({ status: 'excused', typed: true }, keep), false, 'an excuse');
+  }
+  assert.equal(readingFills({ status: 'score', typed: false }, false), true);
+  assert.equal(readingFills({ status: 'score', typed: false }, true), false);
+  assert.equal(readingFills({ status: 'missing', typed: true }, false), false);
+  assert.equal(readingFills({ status: 'missing', typed: true }, true), true);
+});
+
+test('late work: Only fill shows the late students as new, out of the column’s points, and keeps every score', () => {
+  const rule = { goal: 80, questions: 100, points: 20 };
+  const column = { points: 10, marks: {
+    a: { status: 'score', points: 10, typed: false }, b: { status: 'score', points: 6, typed: true },
+    c: { status: 'missing', points: null, typed: true }, d: { status: 'missing', points: null, typed: false },
+  } };
+  const at = (studentId, cell, keepScores, isFor = true) => readingCell({ cell, isFor, column, studentId, keepScores, rule });
+  const did = (score, questions) => ({ score, questions });
+  assert.deepEqual(at('a', did(40, 50), true), { kind: 'stays', mark: column.marks.a, typed: false });
+  assert.deepEqual(at('b', did(100, 60), true), { kind: 'stays', mark: column.marks.b, typed: true });
+  assert.deepEqual(at('c', did(80, 25), true), { kind: 'score', points: 10, outOf: 10, why: 'Reached a SmartScore of 80', fresh: true });
+  assert.deepEqual(at('d', did(60, 20), true), { kind: 'score', points: 7.5, outOf: 10, why: 'SmartScore 60 of 80', fresh: true });
+  assert.deepEqual(at('d', null, true), { kind: 'missing' }, 'still no practice');
+  assert.deepEqual(at('e', null, true), { kind: 'missing' }, 'found in IXL now, no practice');
+  // Update every score: a reading's own score is rewritten on the reading's points, the teacher's stay.
+  assert.deepEqual(at('a', did(40, 50), false), { kind: 'score', points: 10, outOf: 20, why: 'SmartScore 40 of 80', fresh: false });
+  assert.equal(at('b', did(100, 60), false).kind, 'stays');
+  assert.equal(at('c', did(80, 25), false).kind, 'stays', 'a Missing the teacher marked is theirs unless they choose Only fill');
+  // Not one of the students the skill is for: an earlier reading's mark goes, unless it is kept.
+  assert.deepEqual(at('a', null, false, false), { kind: 'not_for' });
+  assert.equal(at('a', null, true, false).kind, 'stays');
+  assert.equal(at('b', null, false, false).kind, 'stays');
+  // A skill with no column yet is filled whatever the choice, on the reading's points.
+  const fresh = readingCell({ cell: did(80, 0), isFor: true, column: undefined, studentId: 'a', keepScores: true, rule });
+  assert.deepEqual(fresh, { kind: 'score', points: 20, outOf: 20, why: 'Reached a SmartScore of 80', fresh: false });
+});
+
+test('the server is told to keep the scores, and what it did is said in one line', () => {
+  const grid = cleanGrid({ kind: 'lulia-ixl-grid', version: 1, start: '2026-11-30', end: '2026-12-09',
+    students: [{ id: '1', first: 'Lena', last: 'Park' }],
+    skills: [{ skill: 'R3G', code: '6-R.3', name: 'Graph points', cells: [['1', 85, 30, 900]] }] });
+  const rule = { goal: 80, questions: 100, points: 10, category: 'classwork' };
+  assert.equal(ixlPayload(grid, ['R3G'], { 1: 'a' }, rule).keep_scores, false);
+  assert.equal(ixlPayload(grid, ['R3G'], { 1: 'a' }, rule, false, true).keep_scores, true);
+  const title = 'IXL 6-R.3 Graph points';
+  assert.equal(resultLine({ title, new: false, filled: 2, missing: 1, left: 19, kept: 1, kept_scores: true }),
+    `${title}: 2 new scores, 1 missing, 19 scores already there left as they were, 1 you typed yourself left as it was (updated)`);
+  assert.equal(resultLine({ title, new: false, filled: 0, missing: 0, left: 22, kept: 0, kept_scores: true }),
+    `${title}: 0 new scores, 22 scores already there left as they were (updated)`);
+  assert.equal(resultLine({ title, new: true, filled: 22, missing: 1, left: 0, kept: 0, kept_scores: false }),
+    `${title}: 22 scores, 1 missing`);
 });
 
 test('a cell filled from IXL says what it came from', () => {

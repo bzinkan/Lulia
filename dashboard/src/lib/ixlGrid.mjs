@@ -462,8 +462,48 @@ export function studentsFor(skill, matches) {
   return suggested.length ? [...new Set(suggested)] : [...new Set(Object.values(matches))];
 }
 
-/** What goes to the server: Lulia's student IDs, never a name. */
-export function ixlPayload(grid, chosen, matches, rule, anyway = false) {
+/** Whether a reading writes a student's cell in a skill's column (``mark``: {status, points, typed} from the server, or
+ * nothing). A mark the teacher made is theirs, except that a reading told to keep the scores fills a Missing whoever
+ * marked it; such a reading writes nothing over a score or an excuse. The same answer as tools/ixl_grades.fills:
+ * change both or neither. */
+export function readingFills(mark, keepScores) {
+  if (!mark) return true;
+  if (keepScores) return mark.status === 'missing';
+  return !mark.typed;
+}
+
+/** What one student's cell in a skill's column will be after the reading, for the table above the button:
+ * ``not_for`` (the skill was starred for others), ``score`` (with points out of ``outOf``), ``missing``, ``stays``
+ * (the mark there now is kept: ``mark`` says what it is, ``typed`` whether the teacher made it). ``column`` is the
+ * skill's column from the server ({points, marks}) or nothing; ``fresh`` says the cell is new to the column. */
+export function readingCell({ cell, isFor, column, studentId, keepScores, rule }) {
+  const keeping = Boolean(column) && keepScores;
+  const mark = column?.marks?.[studentId] || null;
+  const stays = () => ({ kind: 'stays', mark, typed: Boolean(mark.typed) });
+  // Not one of the students the skill is for: an earlier reading's mark goes, unless the teacher made it or the
+  // reading keeps the scores (the server's ``stale``).
+  if (!cell && !isFor) return mark && (mark.typed || keeping) ? stays() : { kind: 'not_for' };
+  if (!readingFills(mark, keeping)) return stays();
+  if (!cell) return { kind: 'missing' };
+  const outOf = keeping && Number(column.points) > 0 ? Number(column.points) : Number(rule.points);
+  const g = gradeCell(cell.score, cell.questions, { ...rule, points: outOf });
+  // New to a column that is already there: the cell was Missing or empty.
+  return { kind: 'score', points: g.points, outOf, why: g.why, fresh: Boolean(column) && mark?.status !== 'score' };
+}
+
+/** What happened to one column, in one line, for after the button. */
+export function resultLine(c) {
+  const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  const parts = [c.kept_scores ? n(c.filled, 'new score', 'new scores') : n(c.filled, 'score', 'scores')];
+  if (c.missing) parts.push(`${c.missing} missing`);
+  if (c.left) parts.push(`${n(c.left, 'score', 'scores')} already there left as ${c.left === 1 ? 'it was' : 'they were'}`);
+  if (c.kept) parts.push(`${c.kept} you typed yourself left as ${c.kept === 1 ? 'it was' : 'they were'}`);
+  return `${c.title}: ${parts.join(', ')}${c.new ? '' : ' (updated)'}`;
+}
+
+/** What goes to the server: Lulia's student IDs, never a name. ``keepScores``: for a skill already in the gradebook,
+ * fill only its Missing and empty cells. */
+export function ixlPayload(grid, chosen, matches, rule, anyway = false, keepScores = false) {
   const pick = new Set(chosen);
   const skills = grid.skills.filter((k) => pick.has(k.skill));
   const cells = [];
@@ -480,6 +520,7 @@ export function ixlPayload(grid, chosen, matches, rule, anyway = false) {
     students: [...new Set(Object.values(matches))],
     // What IXL says these skills are: the server refuses another subject's, and another grade's unless the teacher said so.
     subject: grid.subject || null, grade: gridGrade(grid) || null, chosen: anyway,
+    keep_scores: Boolean(keepScores),
   };
 }
 

@@ -18,9 +18,9 @@ import { useAuth } from '@/components/AuthContext';
 import { standardsOf } from '@/lib/usStates';
 import { skillsMisfit } from '@/lib/classFit.mjs';
 import {
-  GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gradeCell, gridFromCsv, readGrid, subjectKind,
+  GRID, IXL_BOOKMARK_NAME, IXL_ICON, IXL_ORIGIN, READY, SCORE_GRID_URL, classesFor, gridFromCsv, readGrid, subjectKind,
   IXL_SUBJECT, LULIA_SUBJECT, classNameFor, gridGrade, keptTicks, schoolYear, scoreGridUrl, subjectButtons as pickSubjects, ixlPayload, matchStudents, minutes,
-  skillChoices, startingTicks, studentsFor, nearMatches, ixlChoicesFor, nameKey,
+  skillChoices, startingTicks, studentsFor, nearMatches, ixlChoicesFor, nameKey, readingCell, resultLine,
 } from '@/lib/ixlGrid.mjs';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
@@ -217,6 +217,8 @@ function AddFromIxl() {
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [result, setResult] = useState(null);
+  // A skill already in the gradebook: fill only its Missing and empty cells (late work), or update every score.
+  const [keepScores, setKeepScores] = useState(true);
   const [planned, setPlanned] = useState([]);
   const [unit, setUnit] = useState(null);
   const [gradeSet, setGradeSet] = useState(null);
@@ -392,9 +394,16 @@ function AddFromIxl() {
   async function add() {
     setBusy(true); setError('');
     try {
-      const body = ixlPayload(grid, shown.map((k) => k.skill), matched.matches, rule, anywayFor === `${classId}|${subjectKind(grid.subject)}|${gridGrade(grid)}`);
+      const body = ixlPayload(grid, shown.map((k) => k.skill), matched.matches, rule,
+        anywayFor === `${classId}|${subjectKind(grid.subject)}|${gridGrade(grid)}`, again.length > 0 && keepScores);
       const filled = await apiFetch(`/api/v1/gradebook/classes/${classId}/ixl`, { method: 'PUT', body: JSON.stringify(body) });
-      if (openClass.current === classId) setResult(filled);
+      if (openClass.current === classId) {
+        setResult(filled);
+        // The columns and their marks changed: the table shows what is in the gradebook now.
+        const forClass = classId;
+        apiFetch(`/api/v1/gradebook/classes/${forClass}/ixl`)
+          .then((d) => { if (openClass.current === forClass) setSetup(d); }).catch(() => {});
+      }
       const done = [...new Set([...doneIds, classId])];
       setDoneIds(done);
       try { window.sessionStorage.setItem(`lulia.ixl.done.${gridGrade(grid)}`, JSON.stringify(done)); } catch { /* private mode */ }
@@ -510,6 +519,16 @@ function AddFromIxl() {
   const forSkill = Object.fromEntries(shown.map((k) => [k.skill, new Set(matched ? studentsFor(k, matched.matches) : [])]));
   const students = matched ? roster.filter((r) => Object.values(matched.matches).includes(r.student_id)) : [];
   const byStudent = matched ? Object.fromEntries(Object.entries(matched.matches).map(([ixl, sid]) => [sid, ixl])) : {};
+  const columnOf = Object.fromEntries((setup?.columns || []).map((c) => [c.skill, c]));
+  // The ticked skills that already have a column: the choice of filling only Missing and empty cells is about them.
+  const again = shown.filter((k) => columnOf[k.skill]);
+  const cellFor = (k, r) => readingCell({ cell: k.cells.find((x) => x.id === byStudent[r.student_id]),
+    isFor: forSkill[k.skill]?.has(r.student_id), column: columnOf[k.skill], studentId: r.student_id, keepScores, rule });
+  // With Only fill, the students who get a score they did not have: named, so the teacher sees who the late work is.
+  const lateFills = again.length && keepScores && rule
+    ? again.flatMap((k) => students.filter((r) => { const c = cellFor(k, r); return c.kind === 'score' && c.fresh; })
+      .map((r) => ({ key: `${k.skill}|${r.student_id}`, name: r.display_name, skill: k, cell: cellFor(k, r) })))
+    : [];
   const noQuestions = grid?.from === 'file';
   const longRange = Boolean(grid?.start && grid?.end && (new Date(grid.end) - new Date(grid.start)) / 86400000 > 14);
 
@@ -734,14 +753,28 @@ function AddFromIxl() {
                       <td className="px-3 py-1.5 font-bold whitespace-nowrap" style={{ color: 'var(--text-dark)' }}>{r.display_name}</td>
                       {shown.map((k) => {
                         const c = k.cells.find((x) => x.id === byStudent[r.student_id]);
-                        if (!c && !forSkill[k.skill]?.has(r.student_id)) {
+                        const will = cellFor(k, r);
+                        if (will.kind === 'not_for') {
                           return <td key={k.skill} className="px-3 py-1.5 text-[12px]" style={{ color: 'var(--text-light)' }}>Not starred for them</td>;
                         }
-                        if (!c) return <td key={k.skill} className="px-3 py-1.5 font-extrabold" style={{ color: '#C2412D' }}>Missing</td>;
-                        const g = gradeCell(c.score, c.questions, rule);
+                        if (will.kind === 'stays') {
+                          // What is in the gradebook now, and stays: greyed, with who made it.
+                          const m = will.mark;
+                          const shows = m.status === 'score' ? `${m.points ?? ''}/${columnOf[k.skill]?.points ?? rule.points}`
+                            : m.status === 'excused' ? 'Excused' : 'Missing';
+                          return (
+                            <td key={k.skill} className="px-3 py-1.5" style={{ color: 'var(--text-light)' }}>
+                              <b>{shows}</b>
+                              <span className="block text-[11px]">{will.typed ? 'yours, kept' : 'already there, kept'}</span>
+                            </td>
+                          );
+                        }
+                        if (will.kind === 'missing') return <td key={k.skill} className="px-3 py-1.5 font-extrabold" style={{ color: '#C2412D' }}>Missing</td>;
                         return (
-                          <td key={k.skill} className="px-3 py-1.5" title={g.why}>
-                            <b style={{ color: 'var(--text-dark)' }}>{g.points}/{rule.points}</b>
+                          <td key={k.skill} className="px-3 py-1.5" title={will.why}
+                            style={will.fresh && keepScores ? { background: '#E6F2EF' } : undefined}>
+                            <b style={{ color: 'var(--text-dark)' }}>{will.points}/{will.outOf}</b>
+                            {will.fresh && <span className="ml-1.5 text-[10.5px] font-extrabold uppercase" style={{ color: 'var(--teal)' }}>New</span>}
                             <span className="block text-[11px]" style={{ color: 'var(--text-light)' }}>
                               {[`SmartScore ${c.score}`, c.questions !== null ? `${c.questions} q` : null, minutes(c.seconds) || null].filter(Boolean).join(' · ')}
                             </span>
@@ -759,10 +792,7 @@ function AddFromIxl() {
             <div className="rounded-2xl p-4 text-[13.5px]" style={{ ...card, borderColor: 'var(--sage)' }}>
               <p className="font-extrabold flex items-center gap-1.5" style={{ color: 'var(--text-dark)' }}><Check className="w-4 h-4" /> Added to the gradebook</p>
               <ul className="mt-1.5 space-y-0.5" style={{ color: 'var(--text-mid)' }}>
-                {result.columns.map((c) => (
-                  <li key={c.key}>{c.title}: {c.filled} {c.filled === 1 ? 'score' : 'scores'}{c.missing ? `, ${c.missing} missing` : ''}
-                    {c.kept ? `, ${c.kept} you typed yourself left as they were` : ''}{c.new ? '' : ' (updated)'}</li>
-                ))}
+                {result.columns.map((c) => <li key={c.key}>{resultLine(c)}</li>)}
               </ul>
               {otherSubjectClasses.some((x) => !x.done) && (
                 <div className="mt-2 rounded-xl px-3 py-2 flex flex-wrap items-center gap-2" style={{ background: 'var(--cream)' }}>
@@ -805,15 +835,48 @@ function AddFromIxl() {
                 under Which skills?
               </p>
             )}
+            {again.length > 0 && (
+              <fieldset className="rounded-xl px-3 py-2.5 text-[13px] space-y-1.5" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+                <legend className="sr-only">For skills already in your gradebook</legend>
+                <p className="font-extrabold" style={{ color: 'var(--text-dark)' }}>
+                  {again.length === 1 ? <>{again[0].code} {again[0].name} is already in your gradebook.</>
+                    : <>{again.length} of these skills are already in your gradebook.</>}
+                </p>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input type="radio" name="ixl-again" className="mt-1" checked={keepScores} onChange={() => setKeepScores(true)} />
+                  <span style={{ color: 'var(--text-mid)' }}>
+                    <b style={{ color: 'var(--text-dark)' }}>Only fill students marked Missing or with no score</b>, for work done late.
+                    Every score already there stays as it is.
+                    {keepScores && rule && (
+                      <span className="block mt-0.5" style={{ color: 'var(--text-dark)' }}>
+                        {lateFills.length === 0 ? 'Nobody without a score has practised it in these dates yet, so nothing would change.'
+                          : <>This fills {lateFills.length}: {lateFills.map((f) => `${f.name} (${f.cell.points}/${f.cell.outOf}`
+                            + `${again.length > 1 ? `, ${f.skill.code}` : ''})`).join(', ')}.</>}
+                      </span>
+                    )}
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input type="radio" name="ixl-again" className="mt-1" checked={!keepScores} onChange={() => setKeepScores(false)} />
+                  <span style={{ color: 'var(--text-mid)' }}>
+                    <b style={{ color: 'var(--text-dark)' }}>Update every score</b> from this reading. A score you typed yourself is never changed.
+                  </span>
+                </label>
+              </fieldset>
+            )}
             <div className="flex items-center gap-3">
               <button type="button" onClick={add} disabled={busy || !shown.length || !students.length || !rule || subjectMismatch || !!misplaced}
                 className="action-primary px-4 py-2 rounded-xl text-[14px] font-extrabold disabled:opacity-60 inline-flex items-center gap-2">
                 {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-                Add {shown.length} {shown.length === 1 ? 'skill' : 'skills'} to the gradebook
+                {again.length === shown.length && shown.length > 0
+                  ? `Update ${shown.length === 1 ? 'its column' : `${shown.length} columns`} in the gradebook`
+                  : `Add ${shown.length} ${shown.length === 1 ? 'skill' : 'skills'} to the gradebook`}
               </button>
-              <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-                Reading the same skill again updates its column. A score you typed yourself is never changed.
-              </span>
+              {again.length === 0 && (
+                <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                  Reading the same skill again updates its column. A score you typed yourself is never changed.
+                </span>
+              )}
             </div>
             </div>
           )}

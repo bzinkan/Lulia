@@ -921,9 +921,10 @@ class AssignStudentIn(BaseModel):
 
 
 def _paper_for(cur, submission_id: str, teacher_id: str) -> dict:
-    """A scanned paper of this teacher's, with whether it was printed without codes."""
+    """A paper of this teacher's, with whether it was printed without codes."""
     cur.execute(
         """SELECT s.submission_id::text, s.student_id::text, s.class_id::text, s.approved_at, a.teacher_id::text,
+                  s.student_name, s.submission_method,
                   EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id AND p.code = %s) AS plain
            FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
            WHERE s.submission_id = %s::uuid""",
@@ -958,23 +959,69 @@ async def assign_student(submission_id: UUID, body: AssignStudentIn, teacher_id:
         cur.close()
         raise HTTPException(status_code=404, detail="Student not found")
     assert_owner_or_403(teacher_id, student["teacher_id"])
-    label = sheet_codes.student_label(dict(student))
-    cur.execute("UPDATE submissions SET student_id = %s::uuid, student_name = %s, class_id = %s::uuid "
-                "WHERE submission_id = %s::uuid",
-                (student["student_id"], label, student["class_id"], str(submission_id)))
-    cur.execute("UPDATE scan_pages SET student_id = %s::uuid WHERE submission_id = %s::uuid",
-                (student["student_id"], str(submission_id)))
-    grade_review.named(cur, str(submission_id))
-    cur.execute("SELECT s.status, s.approved_at, s.class_id::text, c.name AS class_name FROM submissions s "
-                "LEFT JOIN classes c ON c.class_id = s.class_id WHERE s.submission_id = %s::uuid", (str(submission_id),))
-    after = cur.fetchone()
+    out = _give_paper(cur, str(submission_id), paper, dict(student))
     conn.commit()
     cur.close()
     lulia_watchers.touch_quietly(conn, teacher_id)
-    return {"submission_id": str(submission_id), "student_id": student["student_id"], "student_name": label,
+    return out
+
+
+def _give_paper(cur, submission_id: str, paper: dict, student: dict) -> dict:
+    """The paper is this student's, in their class. The caller commits."""
+    label = sheet_codes.student_label(student)
+    cur.execute("UPDATE submissions SET student_id = %s::uuid, student_name = %s, class_id = %s::uuid "
+                "WHERE submission_id = %s::uuid",
+                (student["student_id"], label, student["class_id"], submission_id))
+    cur.execute("UPDATE scan_pages SET student_id = %s::uuid WHERE submission_id = %s::uuid",
+                (student["student_id"], submission_id))
+    grade_review.named(cur, submission_id)
+    cur.execute("SELECT s.status, s.approved_at, s.class_id::text, c.name AS class_name FROM submissions s "
+                "LEFT JOIN classes c ON c.class_id = s.class_id WHERE s.submission_id = %s::uuid", (submission_id,))
+    after = cur.fetchone()
+    return {"submission_id": submission_id, "student_id": student["student_id"], "student_name": label,
             "class_id": after["class_id"], "class_name": after["class_name"],
             "moved": bool(paper["class_id"] and after["class_id"] != paper["class_id"]),
             "status": after["status"], "review_state": grade_review.review_state(after["status"], after["approved_at"])}
+
+
+CLASSROOM_ONLY = "Only a paper from Google Classroom comes with its student's name. Choose whose paper it is."
+
+
+@router.post("/submissions/{submission_id}/add-student")
+async def add_paper_student(submission_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """A paper graded from Google Classroom whose student is not on the class list yet (2026-12-09): Classroom gave
+    the name, so on the teacher's press it goes on the paper's class list the way Update from Google Classroom puts a
+    name there (``class_list.add_name``), and the paper is theirs. Nothing else on the list moves (decision 79), and
+    a name already on it is that student."""
+    from src.lms_agents.crews.grading_crew import TYPED_METHOD
+
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    paper = _paper_for(cur, str(submission_id), teacher_id)
+    refusal = None
+    if paper["approved_at"]:
+        refusal = "This paper is approved. Reopen it to say whose it is."
+    elif paper["student_id"]:
+        refusal = "This paper already has a student."
+    elif paper["submission_method"] != TYPED_METHOD or not paper["class_id"] or not (paper["student_name"] or "").strip():
+        refusal = CLASSROOM_ONLY
+    if refusal:
+        cur.close()
+        raise HTTPException(status_code=409, detail=refusal)
+    _assert_class_owner(conn, paper["class_id"], teacher_id)
+    try:
+        student = class_list.add_name(cur, paper["class_id"], paper["student_name"])
+        out = _give_paper(cur, str(submission_id), paper, student)
+        conn.commit()
+    except class_list.ClassListError as exc:
+        conn.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+    lulia_watchers.touch_quietly(conn, teacher_id)
+    return {**out, "added": student["added"]}
 
 
 LEFT_OUT_NOTE = "You left this paper out: it is not one of your students'."
