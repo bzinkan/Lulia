@@ -16,6 +16,27 @@ export function levelOf(cls) {
   return LEVELS.some((l) => l.id === kept) ? kept : 'on_grade';
 }
 
+export const STUDENT_SUPPORT = [
+  { id: '', label: 'Automatic' },
+  { id: 'questions_only', label: 'Questions and problems only' },
+  { id: 'tutorial', label: 'Short tutorial, then questions' },
+  { id: 'reading', label: 'Short reading, then questions' },
+];
+
+const PRACTICE_MATERIALS = new Set([
+  'worksheet', 'warm_up', 'exit_ticket', 'quiz_test', 'task_cards', 'homework_packet',
+  'slide_deck', 'student_slides', 'google_form',
+]);
+
+export function canChooseSupport(itemId) {
+  return PRACTICE_MATERIALS.has(itemId);
+}
+
+function studentSupportFields(itemId, value) {
+  return canChooseSupport(itemId) && value && STUDENT_SUPPORT.some((option) => option.id === value)
+    ? { student_support: value } : {};
+}
+
 export const MAKE_GROUPS = [
   { id: 'print', label: 'Print', items: [
     { id: 'worksheet', template: 'worksheet', label: 'Worksheet', hint: 'Practice with an answer key' },
@@ -68,8 +89,8 @@ export function filesFor(item, driveOn) {
 
 /** Where the Make button goes: Create, which makes it at once. `target` is { standard }, { lesson } or a day's lesson
  * { day, plan } (`dayTarget`). */
-export function makeHref(classId, target, itemId, fileId) {
-  const params = new URLSearchParams({ class: classId });
+export function makeHref(classId, target, itemId, fileId, studentSupport) {
+  const params = new URLSearchParams({ class: classId, ...studentSupportFields(itemId, studentSupport) });
   if (target?.day) {
     params.set('day', target.day);
     if (target.plan) params.set('plan', target.plan);
@@ -99,6 +120,7 @@ export function makeTurn(search) {
     // A day's lesson always names its kind, a worksheet included (as Create's own lesson card does).
     ...(item ? { template_id: item.template } : day ? { template_id: 'worksheet' } : {}),
     ...(fits?.google ? { google: fits.google } : fits ? { file: fits.id } : {}),
+    ...studentSupportFields(item?.id, params.get('student_support')),
   };
 }
 
@@ -121,21 +143,23 @@ export function moreItems(driveOn) {
 
 /**
  * What a first-screen choice ({ kind: 'worksheet' | 'slides' | an item id, slides }) adds to the turn. A worksheet adds
- * nothing, so "an exit ticket on area" typed under it is still an exit ticket. Slides add the kind chosen, and Google
+ * no template, so "an exit ticket on area" typed under it is still an exit ticket. Slides add the kind chosen, and Google
  * Slides when Drive is on; null while the teacher has not said which. Anything else adds its item's kind.
  */
 export function choiceTurn(choice, driveOn) {
-  if (!choice || choice.kind === 'worksheet') return {};
+  if (!choice) return {};
+  const support = studentSupportFields(choice.kind === 'slides' ? choice.slides : choice.kind, choice.studentSupport);
+  if (choice.kind === 'worksheet') return support;
   if (choice.kind === 'slides') {
     if (!SLIDE_KINDS.some((k) => k.id === choice.slides)) return null;
     const style = SLIDE_IMAGE_STYLES.find((item) => item.id === choice.imageStyle)?.id;
     return { template_id: choice.slides, ...(driveOn ? { google: 'slides' } : {}),
-      ...(style ? { slide_image_style: style } : {}) };
+      ...(style ? { slide_image_style: style } : {}), ...support };
   }
   const item = itemFor(choice.kind);
   if (!item || ON_FIRST_SCREEN.has(item.id)) return {};
   const google = item.google ? filesFor(item, true)[0]?.google : null;
-  return { template_id: item.template, ...(google ? { google } : {}) };
+  return { template_id: item.template, ...(google ? { google } : {}), ...support };
 }
 
 // A day's window on Next Week and the Calendar (Phase 160): the lesson on screen is what gets made.

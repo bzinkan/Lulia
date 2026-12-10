@@ -49,6 +49,7 @@ from src.lms_agents.crews.assignment_crew import (
 )
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.math_notation import unreadable_fields
+from src.lms_agents.tools import student_support
 from src.lms_agents.tools.template_renderer import (
     GLOSSARY_TEMPLATES,
     LAYOUT_TEMPLATES,
@@ -594,6 +595,9 @@ def build_prompt(
         {"type": "text", "text": _REFINE_RULES + "\n" + _constraints_block(constraints, grade, subject)},
     ]
     sections = [f"TEACHER'S REQUEST:\n{intent.message or '(no message)'}"]
+    if work_order.get("student_support"):
+        sections.append(student_support.writer_block(work_order) +
+                        " Keep the existing introduction unless the request changes it.")
     if direction := crew.create_catalog.teaching_direction(work_order):
         sections.append(direction)
     visual_guidance = crew.secondary_visual_guidance(grade, subject)
@@ -839,6 +843,16 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     content.pop("layout", None)
     if layout:
         content["layout"] = layout
+    if (work_order or {}).get("student_support"):
+        if old.get("student_intro") and (not content.get("student_intro") or intent.named_questions):
+            content["student_intro"] = old["student_intro"]
+        try:
+            student_support.apply(content, work_order)
+        except ValueError as exc:
+            errors.append(str(exc))
+    else:
+        content.pop("student_intro", None)
+        content.pop("student_support", None)
     # The reading passage is copied through unless the request was about it
     # (chat-first Phase 4): a model that "tidies" the text changes what the
     # questions refer to.
@@ -1382,7 +1396,7 @@ def refine_assignment(
     # Changing print size, rearranging existing questions or removing one is free.
     # New prompts, explanations and vocabulary are newly generated work.
     new_text = any(new_content.get(field) and new_content.get(field) != content.get(field)
-                   for field in ("title", "instructions", "word_bank", "passage", "scaffolds"))
+                   for field in ("title", "instructions", "word_bank", "passage", "scaffolds", "student_intro"))
     if drawing_report:
         qa_report["drawings"] = drawing_report
     new_id = crew._store_assignment(
@@ -1556,8 +1570,8 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
     }
 
 
-def as_student_slides(source: dict, teacher_id: str) -> dict:
-    """A finished sheet as slides students fill in (Phase 130): no model call. The stored content, key and checker's
+def as_student_slides(source: dict, teacher_id: str, *, student_support: str | None = None, client=None) -> dict:
+    """A finished sheet as slides students fill in (Phase 130). The stored content, key and checker's
     report are copied to a NEW row (version + 1) whose ``delivery`` is student slides, so it opens, saves to Google and
     goes to Classroom as the slides a planned week makes."""
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, student_slides_html
@@ -1573,15 +1587,38 @@ def as_student_slides(source: dict, teacher_id: str) -> dict:
     work_order = _work_order_from_row(source)
     if work_order.get("delivery") == "student_slides":
         return {"applied": False, "assignment_id": str(source["assignment_id"]), "note": "These are already slides students fill in."}
+    source_id, version = str(source["assignment_id"]), int(source.get("version") or 1)
+    tag = f"SLIDES-{source_id[:8]}-{uuid4().hex[:6]}"
+    if student_support is not None:
+        work_order["student_support"] = student_support
+    generated = False
+    if mode := work_order.get("student_support"):
+        from src.lms_agents.tools import student_slide_lesson
+        work_order["teacher_id"] = str(teacher_id)
+        lesson = student_slide_lesson.saved_section(content, mode)
+        if mode in ("tutorial", "reading") and not lesson:
+            from src.lms_agents.tools.credit_manager import check_generation_funds
+            work_order.pop("prepared", None)
+            work_order.pop("accommodation_versions", None)
+            check_generation_funds(work_order)
+            with usage_context(agent="student_slides", assignment_id=source_id, teacher_id=str(teacher_id), work_order_id=tag):
+                lesson = student_slide_lesson.write(work_order, content, client=client)
+            if not lesson:
+                raise RefineUnavailable("Lulia could not write the requested introduction for these slides.")
+            generated = True
+        content = {**content, "student_support": mode}
+        content.pop("student_intro", None)
+        content.pop(student_slide_lesson.FIELD, None)
+        if lesson:
+            content[student_slide_lesson.FIELD] = lesson
     try:
-        _, count = student_slides_html(source)
+        _, count = student_slides_html({**source, "work_order": work_order, "content_json": content})
     except StudentSlidesUnavailable as exc:
         raise RefineUnavailable(str(exc)) from None
-    source_id, version = str(source.get("assignment_id")), int(source.get("version") or 1)
     rubric = source.get("answer_key") if isinstance(source.get("answer_key"), dict) else {"answer_key": []}
     look = source.get("design_theme") or "retro_earth"
     views = render_views(template_id, content, rubric, look, work_order=work_order)
-    new_work_order = {**work_order, "work_order_id": f"SLIDES-{source_id[:8]}-{uuid4().hex[:6]}", "output_template_id": template_id,
+    new_work_order = {**work_order, "work_order_id": tag, "output_template_id": template_id,
                       "design_theme": look, "source_assignment_id": source_id, "delivery": "student_slides"}
     if source.get("assigned_date"):
         new_work_order["_assigned_date"] = str(source["assigned_date"])
@@ -1589,12 +1626,12 @@ def as_student_slides(source: dict, teacher_id: str) -> dict:
     corrections = source.get("key_corrections")
     new_id = crew._store_assignment(
         new_work_order, content, rubric, qa_report, views, version=version + 1, source_assignment_id=source_id,
-        pack_id=source.get("pack_id"), **({"key_corrections": corrections} if corrections else {}),
+        pack_id=source.get("pack_id"), generated=generated, **({"key_corrections": corrections} if corrections else {}),
     )
     log.info(f"[StudentSlides] {source_id} -> {new_id} v{version + 1}")
     return {"applied": True, "assignment_id": new_id, "source_assignment_id": source_id, "version": version + 1,
             "template": template_id, "title": content.get("title"), "slide_count": count,
-            "summary": f"{count} slides, one for each question, with a box to type in."}
+            "summary": f"{count} slides with a box to type in for each question."}
 
 
 def _intent_public(intent: RefineIntent) -> dict:

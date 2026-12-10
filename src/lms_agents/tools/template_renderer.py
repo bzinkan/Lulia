@@ -798,7 +798,7 @@ def ticket_room(content, questions, figures: bool = False, look: str | None = No
     in the K-2 look, whose large boxes already fill the page it prints one to (printed with more, a page spilled)."""
     layout = page_layout(content, "exit_ticket")
     if (not layout or layout.get("work_space") or content.get("passage") or content.get("sources")
-            or look == "cut_paper"):
+            or content.get("student_intro") or look == "cut_paper"):
         return 0.0
     lines = [q for q in questions or [] if isinstance(q, dict) and not answers_on_picture(q)]
     if not lines:
@@ -1187,6 +1187,19 @@ def passage_paragraphs(passage) -> tuple[str, str, list[str]]:
 
 
 def _passage_html(content: dict) -> str:
+    """Optional teaching text followed by any source the questions require."""
+    from html import escape
+    from src.lms_agents.tools.student_support import intro
+
+    preface = ""
+    if introduction := intro(content):
+        heading, text = introduction
+        preface = (f'<section class="passage reading student-intro"><h2 class="passage-title">{heading}</h2>'
+                   f'<p>{escape(text)}</p></section>')
+    return preface + _source_html(content)
+
+
+def _source_html(content: dict) -> str:
     """The reading, as a numbered-paragraph box above the questions."""
     from html import escape as esc
     from src.lms_agents.tools.humanities_export import source_credit, source_heading
@@ -1490,7 +1503,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         shown = looks.student_view(content, organizer_wants_lines(organizer.get("steps")))
     fraction_example = ""
     if fraction_layout:
-        if answer_key or looks.current() != "cut_paper":
+        if not content.get("student_support") and (answer_key or looks.current() != "cut_paper"):
             fraction_example = fractions.example_html(shown)
         scaffolds = shown.get("scaffolds")
         if isinstance(scaffolds, dict):
@@ -1761,6 +1774,7 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     once = ticket_once(content)
     twice = (not answer_key and looks.current() != "cut_paper" and not once
              and not (_accommodation_font_min(content) or content.get("_extra_answer_space"))
+             and not content.get("student_intro")
              and ticket_fits_twice(questions, has_passage=bool(content.get("sources") or content.get("passage")),
                                    figures=bool(plates)))
     room = ticket_room(content, questions, figures=bool(plates), look=looks.current()) if once and not answer_key else 0.0
@@ -2093,10 +2107,13 @@ def render_reading_comprehension(content: dict, config: dict, answer_key: bool =
     title = content.get("title", "Reading Comprehension")
     if content.get("sources"):
         return render_worksheet(content, {"name": "Close reading"}, answer_key)
-    raw_passage = content.get("passage", content.get("instructions", ""))
+    # Old reading sheets can store their source in instructions. New sheets with an explicit support
+    # selection always distinguish directions, supplemental teaching and the source to analyze.
+    instructions = content.get("instructions", "")
+    raw_passage = content.get("passage", "" if content.get("student_support") else instructions)
     questions = content.get("questions", [])
     vocabulary = content.get("vocabulary", [])
-    passage_html = _passage_html({"passage": raw_passage}).replace('class="pnum"', 'class="line-number"')
+    passage_html = _passage_html({**content, "passage": raw_passage}).replace('class="pnum"', 'class="line-number"')
 
     vocab_html = ""
     if vocabulary:
@@ -2118,6 +2135,9 @@ def render_reading_comprehension(content: dict, config: dict, answer_key: bool =
         content_area = f'<div class="two-col"><div><div class="passage">{passage_html}</div>{qs_html}</div>{vocab_html}</div>'
     else:
         content_area = f'<div class="passage">{passage_html}</div>{qs_html}'
+    if content.get("student_support") and instructions:
+        from html import escape
+        content_area = f'<div class="instructions">{escape(instructions)}</div>' + content_area
 
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
 <body><div class="page">

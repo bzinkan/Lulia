@@ -70,6 +70,20 @@ def test_the_word_file_holds_the_sheet_and_the_key_only_on_the_key():
     assert "Sounds and Sums - Answer Key" in keyed
 
 
+@pytest.mark.parametrize("mode", ["questions_only", "tutorial", "reading"])
+def test_student_support_in_word_and_forms_keeps_the_questions_source(mode):
+    intro = "Three equal groups of four make twelve."
+    source = "The garden has five rows of six plants."
+    row = _row(content={"student_support": mode, "student_intro": intro, "passage": {"text": source}})
+    document = _text_of(build_docx_bytes(row, "student", pictures=False))
+    plan = form_plan(row)
+    descriptions = [item.get("description", "") for item in plan["items"]]
+    expected = 0 if mode == "questions_only" else 1
+    assert document.count(intro) == descriptions.count(intro) == expected
+    assert source in document and any(source in text for text in descriptions)
+    assert plan["graded"] + plan["manual"] == len(row["content_json"]["questions"])
+
+
 def test_a_quiz_carries_points_and_a_score_line():
     parts = sheet_parts(_row("quiz_test"), "student")
     assert [q["points"] for q in parts["groups"][0]["questions"]] == [1.0, 1.0, 1.0, 2.0]

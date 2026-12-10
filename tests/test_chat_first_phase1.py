@@ -377,6 +377,22 @@ def test_post_checks_catch_bad_visuals_and_bracket_text_then_retry(stored, monke
 # ---------------------------------------------------------------------------
 # 5. Deterministic pieces on their own
 # ---------------------------------------------------------------------------
+@pytest.mark.parametrize("mode", ["tutorial", "reading", "questions_only"])
+def test_editing_one_question_keeps_the_selected_introduction(mode):
+    old = {**_content(4), "student_support": mode}
+    if mode != "questions_only":
+        old["student_intro"] = "Look for three equal groups."
+    candidate = copy.deepcopy(old)
+    candidate["student_intro"] = "A different explanation."
+    candidate.pop("student_support")
+    candidate["scaffolds"] = {"worked_example": {"problem": "An unwanted extra example."}}
+    intent = refiner.parse_intent("reword question 1", "worksheet", 4)
+    fixed, _, errors = refiner.normalize_and_check(old, candidate, intent, work_order={"student_support": mode})
+    assert errors == []
+    assert fixed["student_support"] == mode and fixed.get("student_intro") == old.get("student_intro")
+    assert "worked_example" not in fixed["scaffolds"]
+
+
 def test_normalize_fixes_numbering_and_enforces_count():
     old = _content(4)
     new = copy.deepcopy(old)

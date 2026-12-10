@@ -138,6 +138,46 @@ def test_the_lesson_writer_retries_a_copied_problem_and_never_sends_the_answer_k
     assert all("Quadrant II" not in user and 'a student marks' in user and 'Ari' not in user for _, user in seen)
 
 
+def test_selected_support_in_student_preview_export_and_classroom_grading(monkeypatch):
+    from src.lms_agents.crews import assignment_crew
+    from src.lms_agents.tools import slide_answers, student_slide_lesson, student_slides
+
+    order = {"teacher_id": "teacher", "subject": "Mathematics", "grade_level": "6"}
+    reading = {"title": "Coordinates", "paragraphs": ["Maps locate places with pairs of numbers."]}
+    tutorial = ["Use the axis labels to locate a point."]
+    examples = {"1": ["Look at (1, 2).", "Both coordinates are positive."],
+                "2": ["Look at (5, 7).", "Seven is the vertical coordinate."]}
+    replies = []
+    monkeypatch.setattr(student_slide_lesson, "_hide_source", lambda _, value: value)
+
+    def reply(_client, _model, system, user, **_kwargs):
+        assert "Quadrant II" not in user
+        replies.append(system)
+        return json.dumps({"reading": reading, "tutorial": tutorial, "examples": examples})
+
+    monkeypatch.setattr(assignment_crew, "_call_claude", reply)
+    for mode in ("questions_only", "tutorial", "reading"):
+        work_order = {**order, "student_support": mode}
+        lesson = student_slide_lesson.write(work_order, CONTENT, client=object())
+        row = _row(work_order=work_order, content_json={**CONTENT, student_slide_lesson.FIELD: lesson})
+        data, count = build_student_slides_bytes(row, pictures=False)
+        texts = {}
+        html, preview_count = student_slides.student_slides_html(row, texts=texts)
+        assert count == preview_count
+        assert [q.number for q in slide_answers.template_questions(data, [1, 2])] == [1, 2]
+        for output in (html, " ".join(_texts(data))):
+            assert "Mapping the park" in output and "Question 1" in output and "Question 2" in output
+            assert "Quadrant II" not in output
+            assert (tutorial[0] in output) == (mode == "tutorial")
+            assert "Worked example" not in output and "Show your work" not in output
+            assert output.count(reading["paragraphs"][0]) == int(mode == "reading")
+        if mode == "reading":
+            assert texts["lesson:reading:title"] == reading["title"]
+            assert texts["lesson:reading:0"] == reading["paragraphs"][0]
+            assert html.index(reading["paragraphs"][0]) < html.index("Mapping the park") < html.index("Question 1")
+    assert len(replies) == 2
+
+
 def test_a_false_equation_in_a_worked_example_is_rejected():
     from src.lms_agents.tools.student_slide_lesson import _lesson
 
