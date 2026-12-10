@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import styles from '@/components/AccountPages.module.css';
+import { useChangedSince, useCloseGuard } from '@/components/CloseGuard';
 
 const profilePath = '/api/v1/accommodations/profiles';
 const types = { iep: 'IEP', '504': '504', ell: 'ELL', gifted: 'Gifted', custom: 'Custom' };
@@ -71,6 +72,9 @@ function ProfileDialog({ profile, onClose, onSaved }) {
   const [error, setError] = useState('');
   const editing = !!profile;
   const readOnly = profile?.is_default;
+  const changed = useChangedSince(form);
+  const { requestClose, guard } = useCloseGuard(!readOnly && changed, onClose,
+    { what: editing ? 'your changes to this profile' : 'this profile', inline: true });
 
   useEffect(() => {
     const node = dialog.current;
@@ -115,7 +119,7 @@ function ProfileDialog({ profile, onClose, onSaved }) {
 
   return (
     <dialog ref={dialog} className={styles.dialog} aria-labelledby="profile-title"
-      onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
+      onCancel={e => { e.preventDefault(); if (!busy) requestClose(); }}>
       {readOnly ? <>
         <span className={styles.badge} data-type={profile.type}>{types[profile.type] || profile.type}</span>
         <h2 id="profile-title">{profileName(profile)}</h2>
@@ -148,10 +152,11 @@ function ProfileDialog({ profile, onClose, onSaved }) {
           {editing && !confirmDelete && <button type="button" disabled={busy} className={styles.rowButton + ' ' + styles.danger}
             onClick={() => { setError(''); setConfirmDelete(true); }}>Delete</button>}
           <button type="button" disabled={busy} className={'action-secondary ' + styles.button}
-            onClick={() => { if (confirmDelete) { setError(''); setConfirmDelete(false); } else onClose(); }}>{confirmDelete ? 'Keep profile' : 'Cancel'}</button>
+            onClick={() => { if (confirmDelete) { setError(''); setConfirmDelete(false); } else requestClose(); }}>{confirmDelete ? 'Keep profile' : 'Cancel'}</button>
           <button disabled={busy} className={'action-primary ' + styles.button}>{confirmDelete ? 'Delete profile' : editing ? 'Save changes' : 'Create profile'}</button>
         </div>
       </form>}
+      {guard}
     </dialog>
   );
 }

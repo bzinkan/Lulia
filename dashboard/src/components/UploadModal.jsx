@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { Loader2, Upload, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { hasEntries } from '@/lib/closeGuard.mjs';
 
 // ---------------------------------------------------------------------------
 // UploadModal — a teacher uploads their OWN worksheet (PDF/DOCX/TXT) or pastes a
@@ -20,6 +22,8 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
   const [ownsRights, setOwnsRights] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null); // { kind: 'error'|'ok'|'review', text }
+  const [uploaded, setUploaded] = useState(false);
+  const { requestClose, guard } = useCloseGuard(!uploaded && hasEntries({ file, googleUrl, title }), onClose, { what: 'this upload' });
 
   async function submit() {
     setMsg(null);
@@ -42,6 +46,7 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
       if (activeClass?.grade_level != null) fd.append('grade_level', String(activeClass.grade_level));
       if (activeClass?.subject) fd.append('subject', activeClass.subject);
       const up = await apiUpload('/api/v1/assignments/upload', fd);
+      setUploaded(true);
       onUploaded?.(up);
 
       if (!shareToCommunity) {
@@ -74,11 +79,11 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
   }
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={requestClose}>
       <div className="bg-white rounded-xl w-full max-w-lg overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-3 border-b">
           <h3 className="font-semibold text-gray-900 flex items-center gap-2"><Upload className="w-5 h-5 text-orange-500" /> Upload your own</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-700"><X className="w-5 h-5" /></button>
+          <button onClick={requestClose} aria-label="Close" className="text-gray-400 hover:text-gray-700"><X className="w-5 h-5" /></button>
         </div>
 
         <div className="p-5 space-y-4">
@@ -142,7 +147,7 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
         </div>
 
         <div className="flex justify-end gap-2 px-5 py-3 border-t bg-gray-50">
-          <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 hover:text-gray-900">Cancel</button>
+          <button onClick={requestClose} className="px-4 py-2 text-sm text-gray-600 hover:text-gray-900">Cancel</button>
           <button
             onClick={submit}
             disabled={busy}
@@ -152,6 +157,7 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
             {shareToCommunity ? 'Upload & share' : 'Upload'}
           </button>
         </div>
+        {guard}
       </div>
     </div>
   );

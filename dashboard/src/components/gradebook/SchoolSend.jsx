@@ -4,6 +4,8 @@
 // - a gradebook that does not gets the scores in its own order, to type down the column.
 // The school's student list is pasted once and paired with Lulia's class list by code, never by a model.
 import { useEffect, useRef, useState } from 'react';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { hasEntries } from '@/lib/closeGuard.mjs';
 import { Check, ClipboardCopy, Download, FileUp, Loader2, X } from 'lucide-react';
 import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -151,6 +153,10 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
     return () => { live = false; };
   }, [classId, column.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A pasted student list, or its pairs, not saved yet: closing asks first.
+  const unsaved = (stage === 'setup' && hasEntries(text)) || stage === 'pairs';
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: "your school's student list" });
+
   const chosen = setup?.systems.find((s) => s.id === system);
   const label = chosen?.short || 'your gradebook';
 
@@ -266,7 +272,7 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
   const title = stage === 'choose' ? 'Your school\'s gradebook' : stage === 'setup' || stage === 'pairs' ? 'Add your school\'s student list'
     : `Send “${column.title}” to ${preview?.short || label}`;
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={requestClose}>
       <div className="rounded-card w-full max-w-2xl mx-4 max-h-[90vh] overflow-hidden flex flex-col"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
         onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
@@ -279,7 +285,7 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
                 : 'Approved and typed scores only. Nothing here goes to an AI model.'}
             </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
+          <button type="button" onClick={requestClose} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 pb-4">
@@ -444,8 +450,9 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
           </>}
           {busy && <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--text-light)' }} />}
           <div className="flex-1" />
-          <button type="button" onClick={onClose} className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>Close</button>
+          <button type="button" onClick={requestClose} className="text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>Close</button>
         </div>
+        {guard}
       </div>
     </div>
   );

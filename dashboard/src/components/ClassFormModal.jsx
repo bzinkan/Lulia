@@ -5,6 +5,8 @@ import { plainError } from '@/lib/plainError.mjs';
 import { defaultClassName } from '@/lib/classNames.mjs';
 import { ACCOMMODATION_OPTIONS } from '@/lib/plannerVariants';
 import { CLASS_GRADES as GRADES, CLASS_SUBJECTS as SUBJECTS } from '@/lib/courseLinks';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { changedFrom } from '@/lib/closeGuard.mjs';
 
 export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
   const [name, setName] = useState('');
@@ -21,6 +23,20 @@ export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
   const [error, setError] = useState(null);
 
   const isEdit = !!existingClass;
+
+  // What the window opened with, so only the teacher's own changes ask before closing.
+  const startSubject = existingClass?.subject || 'Mathematics';
+  const known = SUBJECTS.includes(startSubject);
+  const startForm = isEdit ? {
+    name: existingClass.name || '', gradeLevel: existingClass.grade_level || '4', subject: known ? startSubject : 'Other',
+    customSubject: known ? '' : startSubject, period: existingClass.period || '', schoolYear: existingClass.school_year || '2026-2027',
+    defaultAccommodations: Array.isArray(existingClass.default_accommodations) ? existingClass.default_accommodations : [],
+  } : {
+    name: defaultClassName('4', 'Mathematics'), gradeLevel: '4', subject: 'Mathematics', customSubject: '', period: '',
+    schoolYear: '2026-2027', defaultAccommodations: [],
+  };
+  const unsaved = changedFrom(startForm, { name, gradeLevel, subject, customSubject, period, schoolYear, defaultAccommodations });
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: isEdit ? 'your changes to this class' : 'this class' });
 
   useEffect(() => {
     if (existingClass) {
@@ -82,7 +98,7 @@ export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
     <div style={{
       position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100,
-    }} onClick={onClose}>
+    }} onClick={requestClose}>
       <div style={{
         background: 'white', borderRadius: 16, width: '100%', maxWidth: 440,
         padding: 24, boxShadow: '0 8px 32px rgba(0,0,0,0.15)',
@@ -93,7 +109,7 @@ export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
           <h2 style={{ fontFamily: "'DM Serif Display', serif", fontSize: 20, color: '#1C1917' }}>
             {isEdit ? 'Edit Class' : 'Create a Class'}
           </h2>
-          <button onClick={onClose} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#A8A29E', padding: 4 }}>
+          <button onClick={requestClose} aria-label="Close" style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#A8A29E', padding: 4 }}>
             <X style={{ width: 20, height: 20 }} />
           </button>
         </div>
@@ -195,7 +211,7 @@ export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
 
           {/* Buttons */}
           <div style={{ display: 'flex', gap: 10 }}>
-            <button type="button" onClick={onClose}
+            <button type="button" onClick={requestClose}
               style={{ flex: 1, padding: '10px 0', borderRadius: 10, border: '1px solid #E7E5E4', background: 'white', cursor: 'pointer', fontSize: 13, fontFamily: "'DM Sans'", color: '#78716C' }}>
               Cancel
             </button>
@@ -206,6 +222,7 @@ export default function ClassFormModal({ existingClass, onSubmit, onClose }) {
             </button>
           </div>
         </form>
+        {guard}
       </div>
     </div>
   );

@@ -5,6 +5,8 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileUp, Loader2, X } from 'lucide-react';
 import { apiUpload } from '@/lib/api';
+import { useCloseGuard } from '@/components/CloseGuard';
+import { hasEntries } from '@/lib/closeGuard.mjs';
 import { plainError } from '@/lib/plainError.mjs';
 import { ACCEPT, COULD_NOT_READ, MAX_MB, fileProblem, namesOf } from '@/lib/fileQuiz.mjs';
 
@@ -37,7 +39,8 @@ export default function FileQuizUpload({ threadId, classId, googleOn = true, onC
     }
   }
 
-  const close = () => { if (!reading) onClose(); };
+  const { requestClose, guard } = useCloseGuard(hasEntries({ files, keyFiles }), onClose, { what: 'the files you chose' });
+  const close = () => { if (!reading) requestClose(); };
   if (typeof document === 'undefined') return null;
   return createPortal(
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[70]" onClick={close}>
@@ -86,6 +89,7 @@ export default function FileQuizUpload({ threadId, classId, googleOn = true, onC
             The quiz stays private to you. It is never shared with other teachers, and you check it before students see it.
           </p>
         </div>
+        {guard}
       </div>
     </div>,
     document.body,
