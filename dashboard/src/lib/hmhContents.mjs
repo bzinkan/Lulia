@@ -32,7 +32,7 @@ export const LESSON_PATH = /^https:\/\/www\.hmhco\.com\/ui\/#\/allResources\/[A-
 // comments, because the bookmark's address is this code on one line. The Lulia window is opened at once (a window
 // opened later is stopped as a pop-up). HMH Ed is one page whose address changes after the #, so the bookmark keeps
 // running while it moves through HMH's screens; each step waits for the screen it asked for, a quarter second at a time.
-export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
+export const HMH_READER_SOURCE = String.raw`function luliaHmh(openLulia) {
   var LULIA = '__LULIA_ORIGIN__';
   var VERSION = Number('__LULIA_VERSION__') || 0;
   var say = function (m) { window.alert('Lulia: ' + m); };
@@ -53,6 +53,7 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
   var later = function (test, done, limit) {
     var n = 0;
     var tick = function () {
+      if (stopped) { return; }
       var v = null;
       try { v = test(); } catch (x) { v = null; }
       if (v) { done(v); return; }
@@ -136,6 +137,12 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
     }, 24);
   };
   var stopped = false;
+  var lastTurn = null;
+  function stop() {
+    stopped = true;
+    if (lastTurn && location.hash === lastTurn) { location.hash = start; }
+    lastTurn = null;
+  }
   var note = function (m) {
     var d = document.getElementById('lulia-hmh-note');
     if (!d) {
@@ -144,9 +151,9 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
       d.setAttribute('role', 'status');
       d.title = 'Click to stop Lulia here';
       d.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;max-width:340px;background:#fff;border:2px solid #D86C52;border-radius:12px;padding:12px 14px;font:14px/1.4 sans-serif;color:#3b2f27;box-shadow:0 6px 24px rgba(0,0,0,.18);cursor:pointer';
-      d.onclick = function () { stopped = true; d.remove(); post({ type: 'lulia-hmh-stopped' }); };
       document.body.appendChild(d);
     }
+    d.onclick = function () { stop(); d.remove(); post({ type: 'lulia-hmh-stopped' }); };
     d.textContent = m;
   };
   var menuButton = function () { return document.querySelector('[aria-label="Open Program Dropdown Menu and Select a Program"]'); };
@@ -176,7 +183,7 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
     return Array.prototype.filter.call(document.querySelectorAll('[role="group"]'), function (g) { return /of \d+/.test(g.getAttribute('aria-label') || ''); })
       .map(function (g) { return clean(g.textContent).replace(/^Last Viewed\s*/i, ''); });
   };
-  var here = function () { var m = (location.hash || '').match(DISCOVER); return { id: m ? m[1] : '', name: heading() }; };
+  var here = function () { var m = (location.hash || '').match(DISCOVER); return { id: m ? m[1] : '', name: m ? heading() : '' }; };
   var commands = {
     programs: function (args, done) {
       toDiscover(function (ok) {
@@ -245,17 +252,21 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
     }
   };
   if (typeof window.luliaHmhStop === 'function') { window.luliaHmhStop(); }
-  window.luliaHmhStop = function () { stopped = true; };
-  var w = window.open(LULIA + '/curriculum/hmh', 'lulia-hmh');
-  if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for hmhco.com, then click again.'); return; }
-  var post = function (m) { try { w.postMessage(m, LULIA); } catch (x) { stopped = true; } };
+  window.luliaHmhStop = function () { stop(); };
+  var start = location.hash;
+  var w = (openLulia || window.open.bind(window))(LULIA + '/curriculum/hmh', 'lulia-hmh');
+  if (!w) {
+    if (!openLulia) { say('Your browser stopped Lulia opening. Allow pop-ups for hmhco.com, then click again.'); }
+    return;
+  }
+  var post = function (m) { try { w.postMessage(m, LULIA); } catch (x) { stop(); } };
   note('Opening Lulia...');
   var ready = false;
   var initial = null;
   var gathered = false;
   var hello = function () {
     if (!ready || !gathered) { return; }
-    post({ type: 'lulia-hmh-hello', version: 3, bookmark: VERSION, reading: initial, at: here() });
+    post({ type: 'lulia-hmh-hello', version: 3, bookmark: VERSION, via: '__LULIA_VIA__', reading: initial, at: here() });
   };
   var hear = function (e) {
     if (e.origin !== LULIA || e.source !== w || !e.data) { return; }
@@ -269,7 +280,7 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
     if (e.data.type === 'lulia-hmh-finished') { note(String(e.data.say || 'Lulia has what it needs.').slice(0, 300)); stopped = true; }
   };
   window.addEventListener('message', hear);
-  setTimeout(function () { stopped = true; window.removeEventListener('message', hear); }, 1200000);
+  setTimeout(function () { stop(); window.removeEventListener('message', hear); }, 1200000);
   var pings = 0;
   var ping = function () { if (ready || stopped || pings >= 60) { return; } pings += 1; post({ type: 'lulia-hmh-ping' }); setTimeout(ping, 1000); };
   setTimeout(ping, 1000);
@@ -277,7 +288,6 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
     var title = clean(document.title.replace(/^page\w*\s*-\s*/i, ''));
     var pages = [];
     var seen = {};
-    var start = location.hash;
     var n = 1;
     var misses = 0;
     var frameText = function (f) { try { return f.contentDocument && f.contentDocument.body ? clean(f.contentDocument.body.innerText) : ''; } catch (x) { return ''; } };
@@ -291,15 +301,19 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
       });
     };
     var send = function () {
-      if (!ready && !stopped) { setTimeout(send, 500); return; }
+      if (stopped) { return; }
+      if (!ready) { setTimeout(send, 500); return; }
       location.hash = start;
+      lastTurn = null;
       post({ type: 'lulia-hmh-book', book: { id: BOOK[2], path: BOOK[1].slice(0, 120), title: title, pages: pages } });
       note(pages.length ? 'Sent the contents of ' + title + ' to Lulia.' : 'Lulia found no contents pages in this book.');
     };
     var turn = function () {
-      if (stopped || n > 60 || (pages.length && misses >= 4)) { send(); return; }
+      if (stopped) { return; }
+      if (n > 60 || (pages.length && misses >= 4)) { send(); return; }
       var before = pages.length;
-      location.hash = '#pagefm' + n + '/';
+      lastTurn = '#pagefm' + n + '/';
+      location.hash = lastTurn;
       later(function () {
         return Array.prototype.some.call(document.querySelectorAll('iframe'), function (f) {
           return (f.getAttribute('src') || '').indexOf('pagefm' + n + '.xhtml') >= 0 && frameText(f);
@@ -308,7 +322,7 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
     };
     gathered = true;
     initial = null;
-    hello = function () { if (ready && gathered) { post({ type: 'lulia-hmh-hello', version: 4, bookmark: VERSION, mode: 'book', reading: null, at: here() }); } };
+    hello = function () { if (ready && gathered) { post({ type: 'lulia-hmh-hello', version: 4, bookmark: VERSION, via: '__LULIA_VIA__', mode: 'book', reading: null, at: here() }); } };
     note('Lulia is reading the contents pages of ' + title + '... (click here to stop)');
     turn();
     return;
@@ -320,7 +334,7 @@ export const HMH_READER_SOURCE = String.raw`function luliaHmh() {
 /** The bookmark's address for the HMH part alone (tests and the walk; teachers drag the one 🟧 Lulia). */
 export function hmhBookmarkHref(origin) {
   if (!/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(String(origin || ''))) throw new Error('Lulia origin');
-  const code = ('(' + HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin) + ')()').replace(/\s+/g, ' ');
+  const code = ('(' + HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin).replace(/__LULIA_VIA__/g, 'bookmark') + ')()').replace(/\s+/g, ' ');
   return 'javascript:' + code.replace(/%/g, '%25').replace(/#/g, '%23').replace(/"/g, '%22');
 }
 

@@ -18,7 +18,8 @@ import { standardsOf } from '@/lib/usStates';
 import { misfit } from '@/lib/classFit.mjs';
 import { receiptText } from '@/lib/hmhShelf.mjs';
 import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
-import { LULIA_BOOKMARK_NAME, bookmarkHere, keepBookmark, luliaBookmarkHref, sawBookmark } from '@/lib/luliaBookmark.mjs';
+import { lastReaderMethod, recordReaderLaunch } from '@/lib/readerLaunch.mjs';
+import { LULIA_BOOKMARK_NAME, bookmarkHere, keepBookmark, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
 import {
   BOOK_MSG, DO, DONE, FINISHED, HELLO, HMH_ORIGIN, HMH_USE_LABELS, PING, PROGRAMS_KEY, READING, READY, STOPPED, chosenKey,
   classForProgram, classesForProgram, lessonPlace, noProgramNote, parseBookContents, programNameFor, readHmh, readTilesKey, tilesToRead,
@@ -31,7 +32,7 @@ function plain(error) {
   return plainError(error, "Lulia couldn't save that. Try again in a moment.");
 }
 
-function Setup() {
+function Setup({ extension, readerName }) {
   const { teacher } = useAuth();
   const link = useRef(null);
   const [ready, setReady] = useState(true);
@@ -52,9 +53,9 @@ function Setup() {
   }
   return (
     <div className="rounded-2xl p-5 space-y-4" style={card}>
-      {!ready && <BookmarkDragHint name={LULIA_BOOKMARK_NAME} place="your HMH lesson" />}
+      {!ready && !extension && <BookmarkDragHint name={LULIA_BOOKMARK_NAME} place="your HMH lesson" />}
       <ol className="list-decimal ml-5 space-y-3 text-[14px]" style={{ color: 'var(--text-mid)' }}>
-        {!ready && (
+        {!ready && !extension && (
           <li>
             <b style={{ color: 'var(--text-dark)' }}>{old ? 'Once more:' : 'Once:'}</b>{' '}
             {old ? 'your 🟧 Lulia bookmark is an older one. Right-click it on your bar, choose Delete, then drag this one up.'
@@ -76,12 +77,12 @@ function Setup() {
         )}
         <li>
           Open the class here in Lulia, then open HMH Ed the way you usually do (through Clever). On any HMH page, even its
-          home page, click <b>{LULIA_BOOKMARK_NAME}</b>. Lulia opens that class&apos;s HMH program, right there in HMH, lists
+          home page, click <b>{readerName}</b>. Lulia opens that class&apos;s HMH program, right there in HMH, lists
           its lessons and reads the <b>I Can</b> and <b>{standardsOf(teacher?.state_code)}</b> of the lessons your calendar uses, or of the unit
           you choose. Leave the HMH tab open while it works; click its note to stop it.
         </li>
         <li>
-          For <b>student book page numbers</b>, open your <b>Student eBook</b> in HMH and click <b>{LULIA_BOOKMARK_NAME}</b> there,
+          For <b>student book page numbers</b>, open your <b>Student eBook</b> in HMH and click <b>{readerName}</b> there,
           once per book. Lulia turns through the book&apos;s contents pages only.
         </li>
         <li>
@@ -89,7 +90,8 @@ function Setup() {
           links, the I Can line and standard codes, never HMH&apos;s lessons, student pages, classes or Reports.
         </li>
       </ol>
-      {ready && (
+      {extension && <Link href="/settings#bookmark" className="text-[12px] font-bold underline">Bookmark setup</Link>}
+      {ready && !extension && (
         <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
           The bookmark is on your bar on this computer. <NewestBookmarkLink />{' '}
           <button type="button" onClick={() => keep(false)} className="font-bold underline">Set it up again</button>
@@ -235,7 +237,10 @@ function AddFromHmh() {
   const [error, setError] = useState('');
   const [said, setSaid] = useState(null);              // { text, classId } once a page is saved
   const [opened, setOpened] = useState('');
-  const [oldBookmark, setOldBookmark] = useState(false);   // the one just clicked in HMH is older than the newest
+  const [launch, setLaunch] = useState(null);
+  const [handoffExpired, setHandoffExpired] = useState(false);
+  const extension = launch?.via === 'extension';
+  const readerName = extension ? 'the Lulia toolbar icon' : LULIA_BOOKMARK_NAME;
 
   // A link may name the class to open with; after that the tab decides.
   const askedClass = useRef(false);
@@ -535,6 +540,8 @@ function AddFromHmh() {
   // The bookmark opened this window: say ready to HMH's page. A bookmark from before Phase 107 then hands over one
   // reading; a newer one says hello (with the page it was on, if Lulia can read it) and waits for Lulia's steps.
   useEffect(() => {
+    setLaunch({ via: lastReaderMethod(window.localStorage, 'hmh') });
+    const timer = window.opener ? window.setTimeout(() => setHandoffExpired(true), 10000) : null;
     try { window.name = 'lulia-hmh'; } catch { /* ignore */ }
     hmhTab.current = window.opener || null;
     function hear(e) {
@@ -552,7 +559,9 @@ function AddFromHmh() {
       if (e.data.type === BOOK_MSG) { hmhOrigin.current = e.origin; keepBook(e.data.book); return; }
       if (e.data.type !== READING && e.data.type !== HELLO) return;
       hmhOrigin.current = e.origin;
-      setOldBookmark(sawBookmark(window.localStorage, e.data.bookmark).old);
+      window.clearTimeout(timer);
+      setHandoffExpired(false);
+      setLaunch(recordReaderLaunch(window.localStorage, 'hmh', e.data));
       if (e.data.reading) {
         const clean = readHmh(e.data.reading);
         if (clean) { setReading(clean); setError(''); setSaid(null); setRefused(null); } else if (e.data.type === READING) setError('What came from HMH was not a page Lulia can read.');
@@ -565,7 +574,10 @@ function AddFromHmh() {
     }
     window.addEventListener('message', hear);
     if (hmhTab.current) hmhTab.current.postMessage({ type: READY }, '*');
-    return () => window.removeEventListener('message', hear);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('message', hear);
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -642,7 +654,8 @@ function AddFromHmh() {
         of your calendar. Every sheet Lulia makes for that day then carries those standards.
       </p>
 
-      {oldBookmark && <OldBookmark />}
+      {handoffExpired && <p role="status">Lulia is still waiting for HMH. Return to your HMH tab and click the same Lulia icon or bookmark again.</p>}
+      {launch?.via === 'bookmark' && launch.old && <OldBookmark />}
 
       {/* A run is for one class: on another class's tab it is one line that leads back, and nothing once it is done. */}
       {drive && away && (drive.running || drive.news) && (
@@ -778,7 +791,7 @@ function AddFromHmh() {
         </p>
       )}
 
-      {(classId ? data && !data.lessons.length : !classesLoading) && <Setup />}
+      {(classId ? data && !data.lessons.length : !classesLoading) && <Setup extension={extension} readerName={readerName} />}
 
       {data && matchesFailed && !matches && (data.lessons.length > 0 || data.book) && (
         <p role="alert" className="text-[13px]" style={{ color: '#8A2416' }}>
@@ -795,8 +808,8 @@ function AddFromHmh() {
 
       {data && data.lessons.length > 0 && (
         <Saved data={data} onOpened={(sameTab, lesson) => setOpened(sameTab
-          ? `Opened ${lesson.lesson_label} in your HMH tab. Click ${LULIA_BOOKMARK_NAME} there for its standards and I Can.`
-          : `Opened ${lesson.lesson_label} in a new tab. If HMH asks you to sign in, open the lesson from your HMH tab instead, then click ${LULIA_BOOKMARK_NAME}.`)} />
+          ? `Opened ${lesson.lesson_label} in your HMH tab. Click ${readerName} there for its standards and I Can.`
+          : `Opened ${lesson.lesson_label} in a new tab. If HMH asks you to sign in, open the lesson from your HMH tab instead, then click ${readerName}.`)} />
       )}
     </div>
   );

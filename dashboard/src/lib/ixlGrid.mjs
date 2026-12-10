@@ -26,7 +26,7 @@ export const REPORT = 'lulia-ixl-report';
 // because the bookmark's address is this code on one line. It finds the page's own report through the React tree of
 // the score cells (the store the page draws from), keeps only names, skills and the three numbers, and gives them to
 // the Lulia window it opened, once that window says it is ready.
-export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
+export const IXL_READER_SOURCE = String.raw`function luliaIxl(openLulia) {
   var LULIA = '__LULIA_ORIGIN__';
   var VERSION = Number('__LULIA_VERSION__') || 0;
   var say = function (m) { window.alert('Lulia IXL: ' + m); };
@@ -96,15 +96,18 @@ export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
     document.body.appendChild(d);
     setTimeout(function () { if (d.parentNode) { d.remove(); } }, 15000);
   };
-  var w = window.open(LULIA + '/grades/ixl', 'lulia-ixl');
-  if (!w) { say('Your browser stopped Lulia opening. Allow pop-ups for ixl.com, then click again.'); return; }
+  var w = (openLulia || window.open.bind(window))(LULIA + '/grades/ixl', 'lulia-ixl');
+  if (!w) {
+    if (!openLulia) { say('Your browser stopped Lulia opening. Allow pop-ups for ixl.com, then click again.'); }
+    return;
+  }
   note('Sending ' + what + ' to Lulia...');
   var sent = false;
   var hear = function (e) {
     if (sent || e.origin !== LULIA || e.source !== w || !e.data || e.data.type !== 'lulia-ixl-ready') { return; }
     sent = true;
     window.removeEventListener('message', hear);
-    w.postMessage({ type: 'lulia-ixl-grid', bookmark: VERSION, grid: report }, LULIA);
+    w.postMessage({ type: 'lulia-ixl-grid', bookmark: VERSION, via: '__LULIA_VIA__', grid: report }, LULIA);
     note('Sent ' + what + ' to Lulia. For another subject, choose it in the Subject menu here, then click Lulia IXL again.');
   };
   window.addEventListener('message', hear);
@@ -114,7 +117,7 @@ export const IXL_READER_SOURCE = String.raw`function luliaIxl() {
 /** The bookmark's address for this Lulia (its origin is where the reading goes, and the only place it can go). */
 export function ixlBookmarkHref(origin) {
   if (!/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(String(origin || ''))) throw new Error('Lulia origin');
-  const code = ('(' + IXL_READER_SOURCE.replace('__LULIA_ORIGIN__', origin) + ')()').replace(/\s+/g, ' ');
+  const code = ('(' + IXL_READER_SOURCE.replace('__LULIA_ORIGIN__', origin).replace(/__LULIA_VIA__/g, 'bookmark') + ')()').replace(/\s+/g, ' ');
   return 'javascript:' + code.replace(/%/g, '%25').replace(/#/g, '%23').replace(/"/g, '%22');
 }
 

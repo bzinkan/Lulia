@@ -63,7 +63,7 @@ function fakeIxlPage({ path = '/analytics/score-grid', loaded = true } = {}) {
 
 function runBookmark(page) {
   const href = ixlBookmarkHref(LULIA);
-  assert.ok(href.startsWith('javascript:(function luliaIxl() {'));
+  assert.ok(href.startsWith('javascript:(function luliaIxl(openLulia) {'));
   assert.ok(!/\s{2}|\n/.test(href), 'one line');
   vm.runInContext(decodeURIComponent(href.slice('javascript:'.length)), page.context);
 }

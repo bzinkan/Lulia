@@ -14,8 +14,9 @@ export const LULIA_BOOKMARK_NAME = '🟧 Lulia';
 export const LULIA_BOOKMARK_READY = 'lulia.bookmark';
 // Raised when the bookmark's own code changes in a way a teacher should have; Settings always holds the newest, and says
 // what is new since the one this computer has (BOOKMARK_CHANGES).
-export const LULIA_BOOKMARK_VERSION = 8;
+export const LULIA_BOOKMARK_VERSION = 9;
 export const BOOKMARK_CHANGES = [
+  [9, 'If Chrome blocks the Lulia window, you can open it from a button on the page.'],
   [8, 'When OptionC spells a student’s name another way, it checks with Lulia, which corrects its class list and fills that score.'],
   [7, 'It brings scores from your OptionC class gradebook into Lulia for you to review.'],
   [6, 'It tells Lulia which version you have, so Lulia can say when there is a newer one.'],
@@ -94,22 +95,72 @@ const WRAPPER = String.raw`function lulia() {
   var readHmh = __HMH__;
   var readOptionC = __OPTIONC__;
   var fillScores = __FILL__;
-  if (/(^|\.)ixl\.com$/.test(location.hostname)) { readIxl(); return; }
-  if (/(^|\.)hmhco\.com$/.test(location.hostname)) { readHmh(); return; }
-  if (location.protocol === 'https:' && /(^|\.)optionc\.com$/.test(location.hostname) && !document.querySelector('#tblAssignmentGrades')) {
-    readOptionC(); return;
+  var via = '__LULIA_VIA__';
+  var retrying = false;
+  var unsupported = function (message) {
+    if (via === 'extension') { return 'unsupported'; }
+    window.alert(message || 'Open your IXL Score Grid, HMH Ed, or an OptionC gradebook, then click Lulia again.');
+  };
+  function openLulia(url, name) {
+    var id = 'lulia-send-to-lulia';
+    var old = document.getElementById(id);
+    if (old && old.type === 'button' && old.textContent === 'Send to Lulia') { old.remove(); }
+    var tab;
+    try { tab = window.open(url, name); } catch (err) {}
+    if (tab && !tab.closed) { return tab; }
+    if (retrying) { window.alert('Chrome still blocked the Lulia window. Allow pop-ups for this site, then click Lulia again.'); return; }
+    var address = location.href;
+    var button = document.createElement('button');
+    button.id = id;
+    button.type = 'button';
+    button.textContent = 'Send to Lulia';
+    button.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#fffbf5;color:#2b2118;border:2px solid #d86c52;border-radius:10px;padding:10px 14px;cursor:pointer';
+    button.onclick = function (event) {
+      if (!event.isTrusted || retrying) { return; }
+      button.remove();
+      if (location.href !== address) { return; }
+      retrying = true;
+      run();
+    };
+    document.body.appendChild(button);
   }
-  fillScores();
+  function run() {
+    if (location.protocol !== 'https:' || location.port) { return unsupported(); }
+    if (/(^|\.)ixl\.com$/.test(location.hostname)) {
+      if (!/^\/analytics\/score-grid(?:\/|$)/.test(location.pathname)) { return unsupported('Open your IXL Score Grid, then click Lulia again.'); }
+      return readIxl(openLulia);
+    }
+    if (/^(?:www\.)?hmhco\.com$/.test(location.hostname)) {
+      if (!/^\/ui(?:\/|$)/.test(location.pathname) && !/^\/content\/.+?\/epub\/[A-Za-z0-9_.-]+\/?$/.test(location.pathname)) {
+        return unsupported('Open HMH Ed (through Clever), then click Lulia again.');
+      }
+      return readHmh(openLulia);
+    }
+    if (/(^|\.)optionc\.com$/.test(location.hostname)) {
+      if (document.querySelector('input[type="password"]')) { return unsupported(); }
+      if (document.querySelector('table#tblAssignmentGrades input.points')) { fillScores(via); return; }
+      return readOptionC(openLulia, unsupported);
+    }
+    return unsupported();
+  }
+  return run();
 }`;
 
-/** The bookmark's address for this Lulia (the origin the IXL and HMH parts hand their reading to). */
-export function luliaBookmarkHref(origin) {
+/** Executable page code shared by the bookmark and the packaged Chrome reader. */
+export function luliaBookmarkCode(origin, via = 'bookmark') {
+  if (via !== 'bookmark' && via !== 'extension') throw new Error('Lulia reader source');
   if (!/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(String(origin || ''))) throw new Error('Lulia origin');
   const code = WRAPPER
     .replace('__IXL__', () => IXL_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__HMH__', () => HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__OPTIONC__', () => OPTIONC_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__FILL__', () => FILL_SOURCE.replace('__LULIA_ORIGIN__', () => origin));
-  const line = ('(' + code.replace(/__LULIA_VERSION__/g, String(LULIA_BOOKMARK_VERSION)) + ')()').replace(/\s+/g, ' ');
+  return ('(' + code.replace(/__LULIA_VERSION__/g, String(LULIA_BOOKMARK_VERSION)).replace(/__LULIA_VIA__/g, via) + ')()')
+    .replace(/\s+/g, ' ');
+}
+
+/** Bookmark URLs encode the executable source once; packaged scripts use it directly. */
+export function luliaBookmarkHref(origin) {
+  const line = luliaBookmarkCode(origin);
   return 'javascript:' + line.replace(/%/g, '%25').replace(/#/g, '%23').replace(/"/g, '%22');
 }

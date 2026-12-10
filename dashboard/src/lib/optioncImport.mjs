@@ -30,7 +30,7 @@ export function optioncCsv({ columns, rows }) {
 }
 
 // Standalone DOM reader. The bookmark generator makes this a single line.
-export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC() {
+export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC(openLulia, unsupported) {
   const LULIA = '__LULIA_ORIGIN__';
   const VERSION = Number('__LULIA_VERSION__');
   const text = (value) => String(value || '').replace(/\s+/g, ' ').trim();
@@ -123,9 +123,13 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC() {
     const grid = readGrid(table, gradeHeading);
     return grid ? [grid] : [];
   });
+  if (!grids.length) {
+    const message = 'Open the class Gradebook in OptionC so the students and assignment scores are visible, then click Lulia again.';
+    if (unsupported) return unsupported(message);
+    window.alert(message); return;
+  }
   if (grids.length !== 1 || grids[0].ambiguous) {
-    window.alert(grids.length ? 'Lulia found more than one possible match for students or assignments. Open one class and grading period, then click Lulia again.'
-      : 'Open the class Gradebook in OptionC so the students and assignment scores are visible, then click Lulia again.');
+    window.alert('Lulia found more than one possible match for students or assignments. Open one class and grading period, then click Lulia again.');
     return;
   }
   if (grids[0].tooLarge) {
@@ -135,13 +139,16 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC() {
   const classSelect = firstVisible(document, 'select[aria-label="Class" i], select[name="classId" i], select[name="sectionId" i], select[id*="classSection" i]');
   const className = text(classSelect?.selectedOptions[0]?.textContent || gradeHeading).slice(0, 160);
   const nonce = crypto.randomUUID();
-  const target = window.open(LULIA + '/grades/optionc#' + nonce, '_blank');
-  if (!target) { window.alert('Allow pop-ups for OptionC, then click Lulia again.'); return; }
+  const target = (openLulia || window.open.bind(window))(LULIA + '/grades/optionc#' + nonce, '_blank');
+  if (!target) {
+    if (!openLulia) { window.alert('Allow pop-ups for OptionC, then click Lulia again.'); }
+    return;
+  }
   const receive = (event) => {
     if (event.source !== target || event.origin !== LULIA || event.data?.type !== '__OPTIONC_READY__' || event.data.nonce !== nonce) return;
     clearTimeout(timer);
     window.removeEventListener('message', receive);
-    target.postMessage({ type: '__OPTIONC_GRADES__', nonce, bookmark: VERSION, report: { className, ...grids[0] } }, LULIA);
+    target.postMessage({ type: '__OPTIONC_GRADES__', nonce, bookmark: VERSION, via: '__LULIA_VIA__', report: { className, ...grids[0] } }, LULIA);
   };
   window.addEventListener('message', receive);
   const timer = setTimeout(() => window.removeEventListener('message', receive), 120000);
