@@ -2,7 +2,8 @@
 // (Phase 101: Lulia's scores into OptionC's grades page) and 🟧 Lulia IXL (IXL's Score Grid into Lulia). Clicked, it
 // looks at the page it is on: on IXL it reads the Score Grid (ixlGrid.mjs, IXL_READER_SOURCE); on HMH Ed it reads a
 // program's lessons or a lesson's I Can and standards. On OptionC it reads the class gradebook or opens Fill on
-// the assignment entry page. Readers hand results to the Lulia window they open. Fill never presses Save Grades.
+// the assignment entry page. Readers hand results to the Lulia window they open. Fill never presses Save Grades; on
+// the teacher's press it hands Lulia the names it could not find, to check their spelling (Phase 187, schoolFill.mjs).
 import { HMH_READER_SOURCE } from './hmhContents.mjs';
 import { IXL_READER_SOURCE } from './ixlGrid.mjs';
 import { OPTIONC_READER_SOURCE } from './optioncImport.mjs';
@@ -13,8 +14,9 @@ export const LULIA_BOOKMARK_NAME = '🟧 Lulia';
 export const LULIA_BOOKMARK_READY = 'lulia.bookmark';
 // Raised when the bookmark's own code changes in a way a teacher should have; Settings always holds the newest, and says
 // what is new since the one this computer has (BOOKMARK_CHANGES).
-export const LULIA_BOOKMARK_VERSION = 7;
+export const LULIA_BOOKMARK_VERSION = 8;
 export const BOOKMARK_CHANGES = [
+  [8, 'When OptionC spells a student’s name another way, it checks with Lulia, which corrects its class list and fills that score.'],
   [7, 'It brings scores from your OptionC class gradebook into Lulia for you to review.'],
   [6, 'It tells Lulia which version you have, so Lulia can say when there is a newer one.'],
   [5, 'It checks that OptionC is on the right class before it fills, and a second click in HMH replaces the first.'],
@@ -107,7 +109,7 @@ export function luliaBookmarkHref(origin) {
     .replace('__IXL__', () => IXL_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__HMH__', () => HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__OPTIONC__', () => OPTIONC_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
-    .replace('__FILL__', () => FILL_SOURCE);
+    .replace('__FILL__', () => FILL_SOURCE.replace('__LULIA_ORIGIN__', () => origin));
   const line = ('(' + code.replace(/__LULIA_VERSION__/g, String(LULIA_BOOKMARK_VERSION)) + ')()').replace(/\s+/g, ' ');
   return 'javascript:' + line.replace(/%/g, '%25').replace(/#/g, '%23').replace(/"/g, '%22');
 }

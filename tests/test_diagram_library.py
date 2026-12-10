@@ -248,6 +248,26 @@ def test_on_a_sheet_the_student_writes_on_the_drawing(lib):
     assert ">nucleus</tspan>" in key and ">vacuole</tspan>" in key and "Word bank" not in key
 
 
+@pytest.mark.parametrize(("grade", "stem", "line"), [
+    ("10", "Name one visible feature that supports your answer.", True),
+    ("10", "Use the drawing to compare the locations of the two processes.", True),
+    ("10", "Label the plant cell.", False),
+    ("5", "Use the drawing to compare the locations of the two processes.", False),
+])
+def test_written_reasoning_beside_secondary_diagrams(lib, grade, stem, line):
+    from src.lms_agents.tools import assignment_docx
+    q = {"question_number": 1, "question_text": stem, "answer": "Example answer.",
+         "visual": {"type": "labeled_diagram", "subject": "plant cell", "labels": ["nucleus", "vacuole"]}}
+    content = {"title": "Cells", "questions": [q]}
+    row = {"title": "Cells", "output_template_id": "worksheet", "content_json": content,
+           "work_order": {"grade_level": grade, "subject": "Science"}}
+    html = tr.render_template("worksheet", content, meta={"grade": grade, "subject": "Science"})
+    assert ('<div class="answer-line"></div>' in html) == line
+    for variant, expected in [("student", int(line)), ("teacher", 0)]:
+        parts = assignment_docx.sheet_parts(row, variant)
+        assert parts["groups"][0]["questions"][0]["write_lines"] == expected
+
+
 def test_the_diagram_alias_hides_labels_on_the_student_copy_too(lib):
     q = {"question_number": 1, "question_text": "Label it.", "answer": "",
          "visual": {"type": "diagram", "subject": "plant cell", "labels": ["nucleus"]}}
@@ -295,3 +315,11 @@ def test_the_bundled_library_is_sound(monkeypatch):
         assert dl.find("the water cycle") == "water_cycle" and dl.find("Layers of the Earth") == "earth_layers"
     finally:
         dl.clear_cache()
+
+def test_labeling_guide_only_lists_drawable_subjects_and_their_parts(lib):
+    guide = dl.labeling_guide()
+    assert "plant cell" in guide and "nucleus" in guide
+    assert "animal cell" not in guide
+    (lib / "plant_cell.png").unlink()
+    dl.clear_cache()
+    assert "plant cell" not in dl.labeling_guide()

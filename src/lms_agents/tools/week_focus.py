@@ -17,6 +17,8 @@ from src.lms_agents.tools.class_intelligence import (
     _taught_codes,
     get_current_curriculum_context,
 )
+from src.lms_agents.tools.course_standards import course_catalog
+from src.lms_agents.tools.create_catalog import reference
 from src.lms_agents.tools.curriculum_units import grade_fits, load_state_units, standard_details
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.pacing_week import bind_pacing_day
@@ -35,7 +37,7 @@ def clean_note(note: Optional[str]) -> str:
 
 def _class_info(cur, class_id: str) -> dict:
     cur.execute(
-        """SELECT c.teacher_id, c.grade_level, c.subject, t.state_code, COALESCE(ci.has_curriculum, false) AS has_curriculum
+        """SELECT c.teacher_id, c.course_id, c.grade_level, c.subject, t.state_code, COALESCE(ci.has_curriculum, false) AS has_curriculum
              FROM classes c
              LEFT JOIN teachers t ON t.teacher_id = c.teacher_id
              LEFT JOIN class_intelligence ci ON ci.class_id = c.class_id
@@ -64,6 +66,7 @@ def focus_options(class_id: str) -> dict:
             )
             rows = [dict(r) for r in cur.fetchall()]
             taught = _taught_codes(cur, class_id)
+        catalog = course_catalog(cur, info["teacher_id"], class_id) if info.get("course_id") else None
     finally:
         cur.close()
         conn.close()
@@ -71,7 +74,9 @@ def focus_options(class_id: str) -> dict:
     grade, subject, state = info.get("grade_level"), info.get("subject"), info.get("state_code")
     if rows:
         all_codes = [c for r in rows for c in _extract_standard_codes(r["standards_scheduled"]) if c]
-        details = standard_details(all_codes, state, grade, subject, info.get("teacher_id"))
+        course_rows = {s["code"]: reference(s) for s in (catalog or {}).get("standards", [])}
+        details = standard_details(set(all_codes) - course_rows.keys(), state, grade, subject, info.get("teacher_id"))
+        details.update(course_rows)
         context = get_current_curriculum_context(class_id) or {}
         units = []
         for row in rows:
@@ -83,6 +88,7 @@ def focus_options(class_id: str) -> dict:
                 "status": row["unit_status"],
                 "standards": [
                     {
+                        **course_rows.get(c, {}),
                         "code": c,
                         "tier": (details.get(c) or {}).get("tier"),
                         "description": (details.get(c) or {}).get("description"),
@@ -102,10 +108,11 @@ def focus_options(class_id: str) -> dict:
         }
 
     if state and grade and subject:
-        available = load_state_units(state, grade, subject)
+        available = catalog if catalog is not None else load_state_units(state, grade, subject)
         if available["units"]:
             return {
-                "source": "state",
+                "source": "national" if catalog and catalog["is_fallback"] else "state",
+                "framework_name": available.get("framework_name"),
                 "state_code": state,
                 "note": available["note"],
                 "current_unit_id": None,
@@ -116,14 +123,24 @@ def focus_options(class_id: str) -> dict:
                         "summary": unit["strand"],
                         "status": None,
                         "standards": [
-                            {"code": s["code"], "description": s["description"], "taught": False}
+                            {**(reference(s) if catalog else {"code": s["code"], "description": s["description"]}),
+                             "taught": False}
                             for s in unit["standards"]
                         ],
                     }
                     for unit in available["units"]
                 ],
             }
-    return {"source": "none", "state_code": state, "note": None, "current_unit_id": None, "units": []}
+    return {"source": "none", "state_code": state, "note": catalog.get("note") if catalog else None,
+            "available_tier": catalog.get("available_tier") if catalog else None,
+            "current_unit_id": None, "units": []}
+
+
+def _focus_standard(row):
+    standard = reference(row) if row.get("standard_id") and row.get("framework_id") else {
+        "code": row["code"], "description": row["description"],
+    }
+    return {**standard, "other_grade": bool(row.get("other_grade"))}
 
 
 def resolve_focus(class_id: str, unit_id: Optional[str], codes: Optional[list[str]], note: Optional[str]) -> dict:
@@ -148,7 +165,7 @@ def resolve_focus(class_id: str, unit_id: Optional[str], codes: Optional[list[st
         "unit_name": unit["name"],
         "summary": unit["summary"],
         "standards": [
-            {"code": s["code"], "description": s["description"], "other_grade": bool(s.get("other_grade"))}
+            _focus_standard(s)
             for s in unit["standards"] if s["code"] in wanted
         ],
         "note": note,
@@ -169,7 +186,7 @@ def current_unit_focus(class_id: str) -> Optional[dict]:
         "unit_name": unit["name"],
         "summary": unit["summary"],
         "standards": [
-            {"code": s["code"], "description": s["description"], "other_grade": bool(s.get("other_grade"))}
+            _focus_standard(s)
             for s in still_to_teach
         ],
         "note": "",
@@ -178,7 +195,9 @@ def current_unit_focus(class_id: str) -> Optional[dict]:
 
 def standards_text(focus: dict) -> str:
     return "\n".join(
-        f"- {s['code']}: {s.get('description') or 'wording not on file'}" for s in focus["standards"]
+        f"- {s['code']}: {s.get('description') or 'wording not on file'}" +
+        (f" ({s['framework_name']}, {s['tier']})" if s.get("framework_name") else "")
+        for s in focus.get("course_standards", focus["standards"])
     )
 
 
@@ -199,7 +218,10 @@ def prompt_section(focus: dict, hidden_note: str = "") -> str:
         lines.append(f"- About: {focus['summary']}")
     if hidden_note:
         lines.append(f"- The teacher's note, in their words: {hidden_note}")
-    if focus.get("standards"):
+    if "course_standards" in focus:
+        lines.append("- Choose a coherent week from the course standards above that fits the teacher's topic. "
+                     "Cite a code only when the lesson teaches it. Leave citations empty when none fits.")
+    elif focus.get("standards"):
         lines.append(
             "- Teach only the standards listed under STANDARDS TO COVER. Do not use content from another unit "
             "or standard, not even as a hook or a scenario."
@@ -259,7 +281,8 @@ def missing_standards(days: Any, focus: dict) -> list[str]:
 
 def hold_days_to_focus(days: Any, focus: dict) -> list[dict]:
     """Every day cites only the chosen standards and carries a plain topic."""
-    allowed_order = [s["code"] for s in focus.get("standards") or []]
+    course_pool = "course_standards" in focus
+    allowed_order = [s["code"] for s in focus.get("course_standards", focus.get("standards")) or []]
     allowed = set(allowed_order)
     held = []
     for raw in days if isinstance(days, list) else []:
@@ -273,8 +296,8 @@ def hold_days_to_focus(days: Any, focus: dict) -> list[dict]:
                 held.append(bind_pacing_day(day, pacing_days[day_key], focus["pacing_instruction"][day_key]))
             continue
         day["topic"] = clean_note(day.get("topic"))[:120] or clean_note(day.get("title"))[:120]
-        if allowed:
-            day_codes = _kept_codes(day.get("standards"), allowed, allowed_order)
+        if allowed or course_pool:
+            day_codes = _kept_codes(day.get("standards"), allowed, [] if course_pool else allowed_order)
             day["standards"] = day_codes
             for phase in day.get("procedures") or []:
                 if isinstance(phase, dict):

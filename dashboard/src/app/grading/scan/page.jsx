@@ -9,6 +9,8 @@ import { plainError } from '@/lib/plainError.mjs';
 import { printedAny } from '@/lib/printShelf.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import StackTray from '@/components/scan/StackTray';
+import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
+import { READ_NAME_LINE, leftOutLine, nameToCheck, noteBesideName, papersRead, rostersToLoad, takenFor, unnamedLine, whoseGroups } from '@/lib/whosePaper.mjs';
 
 // Lulia Scan stage 1: scan a stack of sheets printed with a scan code on any
 // scanner or copier (or photograph the pages), and the stack grades itself.
@@ -59,7 +61,7 @@ function PrintFirst({ classId, className }) {
         <div className="flex-1 min-w-[240px]">
           <p className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>Nothing is printed for {className || 'this class'} yet.</p>
           <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
-            Lulia reads a paper by the small code it prints on each page, so print the sheets from Lulia first. A worksheet of your own gets the code too.
+            Print sheets from Lulia when you can: the small code on each page tells Lulia the sheet, the class and whose paper it is. A worksheet of your own gets the code too. Copies printed without it can still be scanned, and you say which sheet they are and whose each paper is.
           </p>
         </div>
         <Link href={sheets} className={primaryAction}><Printer className="w-4 h-4" /> Print sheets</Link>
@@ -69,7 +71,7 @@ function PrintFirst({ classId, className }) {
   return (
     <p className="text-sm flex flex-wrap items-center gap-x-2 gap-y-1" style={{ color: 'var(--text-mid)' }}>
       <Printer className="w-4 h-4 shrink-0" style={{ color: 'var(--teal)' }} aria-hidden="true" />
-      Papers have to be printed from Lulia, so each page has its code.
+      Papers printed from Lulia carry a code, so Lulia knows whose each one is. Copies without it can be graded too.
       <Link href={sheets} className="font-bold" style={link}>Print sheets &rsaquo;</Link>
       {classId && (
         <>
@@ -121,13 +123,16 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   const [approving, setApproving] = useState(false);
   const held = batch.held || [];
   const inStack = batch.classes || [];
-  const total = batch.roster_size || copies.length;
+  // Papers with no code and no name (Phase 181): until they are named nobody can say who is missing.
+  const unnamed = inStack.reduce((n, c) => n + (c.unnamed || 0), 0);
   const [saving, setSaving] = useState(null);
   const [rosters, setRosters] = useState({});
-  const [problem, setProblem] = useState(null);     // an approve or a name that did not save says so (Phase 141)
+  const [problem, setProblem] = useState(null);     // a name that did not save says so, under the papers (Phase 141)
+  const [approveProblem, setApproveProblem] = useState(null);   // and an approve that failed, under its button at the top
 
-  // "Whose paper is this?" lists that paper's own class.
-  const classKey = useMemo(() => [...new Set(copies.filter((c) => !c.student_id && c.class_id).map((c) => c.class_id))].join(','), [copies]);
+  // "Whose paper is this?" lists that paper's own class, and every class of the teacher's for a paper with no code:
+  // one stack can hold two classes, and a paper goes to its student's class (Phase 188).
+  const classKey = useMemo(() => rostersToLoad(copies, classes).join(','), [copies, classes]);
   useEffect(() => {
     classKey.split(',').filter(Boolean).forEach((id) => {
       apiFetch(`/api/v1/classes/${id}/students`).then((d) => setRosters((r) => ({ ...r, [id]: d.students }))).catch(() => {});
@@ -135,12 +140,12 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
   }, [classKey]);
 
   async function approveClean() {
-    setApproving(true); setProblem(null);
+    setApproving(true); setApproveProblem(null);
     try {
       await apiFetch(`/api/v1/scan-batches/${batch.batch_id}/approve-clean`, { method: 'POST' });
       onAssigned();
     } catch (e) {
-      setProblem(plainError(e, "Lulia couldn't approve those papers. They are as they were. Try again in a moment."));
+      setApproveProblem(plainError(e, "Lulia couldn't approve those papers. They are as they were. Try again in a moment."));
     }
     setApproving(false);
   }
@@ -157,24 +162,49 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
     setSaving(null);
   }
 
+  async function leaveOut(submissionId) {
+    setSaving(submissionId); setProblem(null);
+    try {
+      await apiFetch(`/api/v1/submissions/${submissionId}/leave-out`, { method: 'POST' });
+      onAssigned();
+    } catch (e) {
+      setProblem(plainError(e, "Lulia couldn't leave that paper out. It is as it was. Try again in a moment."));
+    }
+    setSaving(null);
+  }
+
   if (batch.status === 'failed') {
     return <p role="alert" className="text-sm" style={{ color: 'var(--red)' }}>Nothing in this stack was graded. {s.error || 'Lulia could not read this stack. Try it again.'}</p>;
   }
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
+      {/* The counts, and beside them what to do next: a long stack is not scrolled past to reach Approve and Review. */}
+      <div className="flex flex-wrap items-center gap-3">
         {[
-          [`${copies.length} of ${total}`, 'papers read', 'var(--sage)'],
+          [papersRead(copies, batch.roster_size, unnamed), 'papers read', 'var(--sage)'],
           [String(review.length), 'need you', review.length ? 'var(--mustard)' : 'var(--sage)'],
-          [String((batch.missing || []).length), 'not in the stack', (batch.missing || []).length ? 'var(--coral)' : 'var(--sage)'],
+          [unnamed ? '–' : String((batch.missing || []).length), 'not in the stack', (batch.missing || []).length ? 'var(--coral)' : 'var(--sage)'],
           [String((batch.problems || []).length), 'pages not matched', (batch.problems || []).length ? 'var(--coral)' : 'var(--sage)'],
         ].map(([n, label, color]) => (
-          <div key={label} className="rounded-xl px-4 py-3" style={{ border: '1px solid var(--border)', background: 'white', minWidth: 130 }}>
+          <div key={label} className="rounded-xl px-4 py-3" style={{ border: '1px solid var(--border)', background: 'white', minWidth: 116 }}>
             <div className="text-[22px] font-bold" style={{ color }}>{n}</div>
             <div className="text-xs" style={{ color: 'var(--text-mid)' }}>{label}</div>
           </div>
         ))}
+        {/* Beside the counts while both buttons fit on a line there; on a narrower page, on a line of their own under them. */}
+        <div className="flex-1 min-w-[min(100%,500px)] flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+          {clean.length > 0 && (
+            <button className={review.length ? `action-secondary ${actionLayout}` : primaryAction} disabled={approving} onClick={approveClean}>
+              {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Approve the {clean.length} with nothing flagged
+            </button>
+          )}
+          {review.length > 0 && (
+            <Link href={`/grades/${review[0].submission_id}`} className={primaryAction}>Review the {review.length} that need you</Link>
+          )}
+          <Link href="/grades?view=review" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades &rsaquo;</Link>
+        </div>
       </div>
+      {approveProblem && <p role="alert" className="text-sm font-semibold" style={{ color: 'var(--red)' }}>{approveProblem}</p>}
 
       {held.map((h) => <HeldStack key={h.code} held={h} classes={classes} onResolve={onResolve} busy={busy} />)}
 
@@ -183,12 +213,17 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
           {inStack.map((c) => (
             <p key={c.class_id} className="text-sm" style={{ color: 'var(--text-mid)' }}>
               <b style={{ color: 'var(--text-dark)' }}>{c.name || 'A class'}:</b> {c.copies} {c.copies === 1 ? 'paper' : 'papers'} filed
-              {c.missing.length > 0 ? `. Not in the stack: ${c.missing.map((m) => m.label).join(', ')}` : c.roster_size ? '. Everyone is in.' : ''}
+              {c.unnamed > 0
+                ? unnamedLine(c.unnamed, classes.length)
+                : unnamed > 0 ? '.' : c.missing.length > 0 ? `. Not in the stack: ${c.missing.map((m) => m.label).join(', ')}` : c.roster_size ? '. Everyone is in.' : ''}
             </p>
           ))}
         </div>
       )}
 
+      {leftOutLine(batch.left_out) && (
+        <p className="text-sm" style={{ color: 'var(--text-mid)' }}>{leftOutLine(batch.left_out)}</p>
+      )}
       {s.replaced > 0 && (
         <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
           {s.replaced === 1 ? '1 paper was' : `${s.replaced} papers were`} scanned before. The new scan took the place of the earlier one.
@@ -218,23 +253,33 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
       <div className="space-y-2">
         {copies.map((c) => {
           const list = rosters[c.class_id] || [];
+          const check = nameToCheck(c);        // Lulia read the name: shown beside its picture, and still the teacher's to change
+          const groups = c.student_id && !check ? [] : whoseGroups({ classes, rosters, ownClassId: c.class_id, ownClassName: c.class_name, plain: c.plain, taken: takenFor(c, copies) });
+          const note = noteBesideName(c);
           return (
             <div key={c.submission_id} className="rounded-xl p-3 flex flex-wrap items-center gap-3" style={{ border: '1px solid var(--border)', background: 'white' }}>
               <div className="flex-1 min-w-[180px]">
-                <Link href={`/grades/${c.submission_id}`} className="text-sm font-bold underline-offset-2 hover:underline" style={{ color: 'var(--text-dark)' }}>{c.student_name || 'Unknown student'}</Link>
+                <Link href={`/grades/${c.submission_id}`} className="text-sm font-bold underline-offset-2 hover:underline" style={{ color: 'var(--text-dark)' }}>{c.student_name || (c.plain ? 'A paper with no code' : 'Unknown student')}</Link>
                 <div className="text-xs" style={{ color: 'var(--text-light)' }}>{c.class_name ? `${c.class_name} · ` : ''}{c.assignment_title}</div>
-                {c.note && <div className="text-xs mt-1" style={{ color: 'var(--amber)' }}>{c.note}</div>}
+                {note && <div className="text-xs mt-1" style={{ color: 'var(--amber)' }}>{note}</div>}
+                {check && <div className="text-xs mt-1" style={{ color: 'var(--text-mid)' }}>{READ_NAME_LINE}</div>}
               </div>
-              {!c.student_id && list.length > 0 && (
-                <select
-                  aria-label="Whose paper is this?" defaultValue="" disabled={saving === c.submission_id}
-                  onChange={(e) => assign(c.submission_id, e.target.value)}
-                  className="rounded-xl px-2 py-1.5 text-xs outline-none" style={{ border: '1px solid var(--border)', color: 'var(--text-dark)' }}
-                >
-                  <option value="">Whose paper is this?</option>
-                  {list.map((st) => <option key={st.student_id} value={st.student_id}>{st.display_name ? `${st.display_name} (#${st.class_number})` : `Student ${st.class_number}`}</option>)}
-                </select>
+              {(!c.student_id || check) && c.name_picture && (
+                <a href={c.name_picture} target="_blank" rel="noreferrer" title="Open the picture full size">
+                  <img src={c.name_picture} alt="Where the name is written on this paper" className="h-16 max-w-[300px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+                </a>
               )}
+              {!c.student_id && c.plain && c.class_id && rosters[c.class_id] && !list.length && !groups.length && (
+                <Link href={`/classes/${c.class_id}?tab=students`} className="text-xs font-bold" style={{ color: 'var(--coral)' }}>Add the class list to name it</Link>
+              )}
+              {(!c.student_id || check) && (
+                <WhoseSelect
+                  groups={groups} disabled={saving === c.submission_id} label={check ? 'Not right? Change it' : undefined}
+                  onPick={(studentId) => assign(c.submission_id, studentId)}
+                  className="rounded-xl px-2 py-1.5 text-xs outline-none" style={{ border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+                />
+              )}
+              {!c.student_id && c.plain && <LeaveOut busy={saving === c.submission_id} onLeave={() => leaveOut(c.submission_id)} />}
               <div className="text-sm font-bold" style={{ color: c.review_state === 'needs_you' ? 'var(--amber)' : 'var(--green-text)' }}>
                 {c.percentage === null ? '–' : `${c.percentage}%`} <span className="font-normal" style={{ color: 'var(--text-light)' }}>({c.earned}/{c.possible})</span>
               </div>
@@ -246,17 +291,6 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
         })}
       </div>
       {problem && <p role="alert" className="text-sm font-semibold" style={{ color: 'var(--red)' }}>{problem}</p>}
-      <div className="flex flex-wrap items-center gap-3">
-        {clean.length > 0 && (
-          <button className={review.length ? `action-secondary ${actionLayout}` : primaryAction} disabled={approving} onClick={approveClean}>
-            {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Approve the {clean.length} with nothing flagged
-          </button>
-        )}
-        {review.length > 0 && (
-          <Link href={`/grades/${review[0].submission_id}`} className={primaryAction}>Review the {review.length} that need you</Link>
-        )}
-        <Link href="/grades" className="text-sm font-bold" style={{ color: 'var(--coral)' }}>Open Grades &rsaquo;</Link>
-      </div>
     </div>
   );
 }
@@ -354,7 +388,7 @@ export default function ScanPage() {
         ) : phase === 'done' ? (
           <button type="button" className={`action-secondary ${actionLayout}`} onClick={startOver}><Upload className="w-4 h-4" /> Scan another stack</button>
         ) : (
-          <StackTray key={tray} batch={batch} onBatch={show} onGrading={grading} startOver={startOver} errorText={message} />
+          <StackTray key={tray} batch={batch} onBatch={show} onGrading={grading} startOver={startOver} errorText={message} openClassId={activeClassId} />
         )}
         {error && <p className="text-sm mt-3" style={{ color: 'var(--red)' }}>{error}</p>}
       </div>

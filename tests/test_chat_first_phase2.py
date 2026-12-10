@@ -191,7 +191,7 @@ def test_readers():
     assert orch.strip_request_words("make me a 4th grade worksheet on comparing fractions") == "comparing fractions"
     assert orch.school_year_label(dt.date(2026, 11, 8)) == "2026-2027"
     assert orch.school_year_label(dt.date(2027, 3, 1)) == "2026-2027"
-    assert list(orch.STAGES) == ["brief", "writing", "checking", "rendering"]
+    assert list(orch.STAGES) == ["brief", "writing", "checking", "drawing", "rendering"]
 
 
 def test_standards_subject_uses_the_table_vocabulary():
@@ -287,6 +287,15 @@ def test_asking_for_ready_made_sheets_returns_codes_and_cards(world):
     assert t["context"]["topic"] == "comparing fractions" and [c["code"] for c in t["context"]["codes"]] == ["4.NF.A.2", "4.NF.A.1"]
     assert [m["role"] for m in t["messages"]] == ["teacher", "lulia"]
     assert out["artifact"] is None and out["class_id"] == CLASS_ID
+
+
+def test_named_teacher_guide_overrides_a_worksheet_classification(world):
+    world["intent"].append({"action": "find", "topic": "solving systems", "template_id": "worksheet", "confidence": 1})
+    out = turn(message="Make a teacher guide on solving systems", class_id=CLASS_ID)
+    assert out["message"]["kind"] == "make"
+    order = world["enqueued"][0][1]
+    assert order["output_template_id"] == "teacher_guide"
+    assert order["class_name"] == world["cls"]["name"]
 
 
 def test_format_in_the_message_is_the_format_made(world):

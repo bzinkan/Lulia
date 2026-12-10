@@ -1,12 +1,12 @@
 'use client';
 // One column for the whole class at once, the way a school gradebook's assignment page works: a points box for every
-// student, Enter moves down, and one Save. A class-wide score is a gradebook override for each student.
+// student, Tab or Enter moves down, and one Save. A class-wide score is a gradebook override for each student.
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { cellText, shortDate } from '@/lib/gradebook.mjs';
-import { classMarkChanges, fillClassScores, startingRow } from '@/lib/classGrades.mjs';
+import { boxForKey, classMarkChanges, fillClassScores, startingRow } from '@/lib/classGrades.mjs';
 
 const th = 'text-left text-[11px] font-extrabold uppercase tracking-wide px-2 py-1.5';
 const td = 'px-2 py-1 text-[13px]';
@@ -36,12 +36,23 @@ export default function ClassGradesModal({ classId, column, students, onClose, o
   const close = () => { if (!saving) onClose(); };
 
   const set = (sid, patch) => setRows((all) => ({ ...all, [sid]: { ...all[sid], ...patch } }));
-  const editable = roster.filter((s) => !rows[s.student_id].locked);
+  const order = roster.map((s) => s.student_id);
+  const keep = (sid, col) => (el) => { boxes.current[`${col}:${sid}`] = el; };
 
-  function next(sid) {
-    const i = editable.findIndex((s) => s.student_id === sid);
-    const after = editable[i + 1];
-    if (after) boxes.current[after.student_id]?.focus();
+  // Tab and Enter go down the Points column, the way a stack of scores is typed; the tick boxes are out of Tab's path
+  // (tabIndex -1) and are reached with a click or the arrow keys.
+  function onKey(e, sid, col) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const el = e.currentTarget;
+    const to = boxForKey({
+      key: e.key, shift: e.shiftKey, col, student: sid, order, rows,
+      atEnd: col !== 'points' || (el.selectionStart === el.value.length && el.selectionEnd === el.value.length),
+    });
+    if (!to) return;
+    e.preventDefault();
+    const box = boxes.current[`${to.col}:${to.student}`];
+    box?.focus();
+    if (to.col === 'points') box?.select();
   }
 
   function applyScore(value, everyone) {
@@ -77,7 +88,7 @@ export default function ClassGradesModal({ classId, column, students, onClose, o
             <h3 className="font-serif text-[20px] leading-tight" style={{ color: 'var(--text-dark)' }}>{column.title}</h3>
             <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-light)' }}>
               {[shortDate(column.date), column.possible ? `out of ${column.possible} points` : null].filter(Boolean).join(' · ')}.
-              {' '}Type a score and press Enter to go to the next student.
+              {' '}Type a score and press Tab or Enter to go to the next student.
             </p>
           </div>
           <button type="button" onClick={close} disabled={saving} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
@@ -118,19 +129,21 @@ export default function ClassGradesModal({ classId, column, students, onClose, o
                       </td>
                     ) : (<>
                       <td className={`${td} text-right`}>
-                        <input ref={(el) => { boxes.current[s.student_id] = el; }} value={r.points} inputMode="decimal"
+                        <input ref={keep(s.student_id, 'points')} value={r.points} inputMode="decimal"
                           disabled={saving || r.excused || r.missing} aria-label={`Points for ${s.name}`}
                           onChange={(e) => set(s.student_id, { points: e.target.value })}
-                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); next(s.student_id); } }}
+                          onKeyDown={(e) => onKey(e, s.student_id, 'points')}
                           className="w-[80px] px-2 py-1 rounded-lg text-right"
                           style={{ border: '1px solid var(--border)', background: r.excused || r.missing ? 'var(--cream)' : 'white' }} />
                       </td>
                       <td className={`${td} text-center`}>
-                        <input type="checkbox" checked={r.excused} disabled={saving} aria-label={`${s.name} is excused`}
+                        <input ref={keep(s.student_id, 'excused')} type="checkbox" tabIndex={-1} checked={r.excused} disabled={saving}
+                          aria-label={`${s.name} is excused`} onKeyDown={(e) => onKey(e, s.student_id, 'excused')}
                           onChange={(e) => set(s.student_id, { excused: e.target.checked, missing: e.target.checked ? false : r.missing })} />
                       </td>
                       <td className={`${td} text-center`}>
-                        <input type="checkbox" checked={r.missing} disabled={saving} aria-label={`${s.name} is missing it`}
+                        <input ref={keep(s.student_id, 'missing')} type="checkbox" tabIndex={-1} checked={r.missing} disabled={saving}
+                          aria-label={`${s.name} is missing it`} onKeyDown={(e) => onKey(e, s.student_id, 'missing')}
                           onChange={(e) => set(s.student_id, { missing: e.target.checked, excused: e.target.checked ? false : r.excused })} />
                       </td>
                       <td className={td} />

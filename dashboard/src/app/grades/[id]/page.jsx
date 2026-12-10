@@ -1,15 +1,21 @@
 'use client';
+import WritingScores from '@/components/grades/WritingScores';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
-  AlertTriangle, ArrowLeft, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, X,
+  AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, UserPlus, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { useItemClass } from '@/components/ClassContext';
+import { useClassContext, useItemClass } from '@/components/ClassContext';
+import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
+import {
+  READ_NAME_LINE, SAY_WHOSE, addedLine, bareName, classroomName, nameToCheck, notOnListLine, rostersToLoad, whoseGroups,
+} from '@/lib/whosePaper.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { googleFileName } from '@/lib/gradebook.mjs';
-import { markToSave, reviewTotal } from '@/lib/reviewMarks.mjs';
+import { markToSave, nextWaiting, reviewTotal } from '@/lib/reviewMarks.mjs';
+import { forward, reviewKey, sheetDone } from '@/lib/reviewQueue.mjs';
 import { CommentsBar, StudentComment } from '@/components/grades/StudentComment';
 
 function errorText(err) {
@@ -170,7 +176,7 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
             )}
           </div>
         </div>
-        <div className="shrink-0 text-right">
+        {!grade.analytic_rubric && <div className="shrink-0 text-right">
           <div className="flex items-center justify-end gap-1">
             <input
               aria-label={`Points for question ${grade.question_number}`} type="number" min="0" max={possible} step="0.5" value={points} disabled={busy}
@@ -184,8 +190,9 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
             <button type="button" disabled={busy} style={smallBtn} onClick={() => savePoints('0', true)}>None</button>
             <button type="button" disabled={busy} style={smallBtn} onClick={() => savePoints(String(possible), true)}>Full</button>
           </div>
-        </div>
+        </div>}
       </div>
+      {grade.analytic_rubric && <WritingScores grade={grade} busy={busy} onSave={save} />}
       {grade.reason && (
         <p className="text-[12.5px] mt-2 pt-2 flex items-start gap-1.5" style={{ color: 'var(--text-mid)', borderTop: '1px dashed var(--border)' }}>
           {flagged && <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--amber)' }} />}
@@ -276,8 +283,11 @@ export default function ReviewPaper() {
   const { id } = useParams();
   const router = useRouter();
   const [paper, setPaper] = useState(null);
-  const [roster, setRoster] = useState([]);
+  const [rosters, setRosters] = useState({});
+  const [changing, setChanging] = useState(false);     // naming again a paper with no code (Phase 188)
+  const { classes } = useClassContext();
   const [error, setError] = useState(null);
+  const [added, setAdded] = useState(null);            // the Classroom name just put on the class list (2026-12-09)
   const [busy, setBusy] = useState(null);
   useItemClass(paper?.class_id);          // a paper is reviewed in its own class
   const onPage = useRef(true);
@@ -291,21 +301,31 @@ export default function ReviewPaper() {
 
   useEffect(() => {
     setPaper(null);
+    setAdded(null);
     load().catch((e) => setError(errorText(e)));
   }, [load]);
 
   const needsStudent = paper && !paper.student_id && paper.class_id;
+  // A paper with no code can be renamed until it is approved, and may be any of the teacher's classes' (Phase 188).
+  const canRename = paper && paper.plain && paper.student_id && !paper.approved_at;
+  const naming = needsStudent || (canRename && changing);
+  const rosterKey = naming ? rostersToLoad([{ ...paper, student_id: null }], classes).join(',') : '';
   useEffect(() => {
-    if (!needsStudent) return;
-    apiFetch(`/api/v1/classes/${paper.class_id}/students`).then((d) => setRoster(d.students || [])).catch(() => setRoster([]));
-  }, [needsStudent, paper?.class_id]);
+    rosterKey.split(',').filter(Boolean).forEach((cid) => {
+      apiFetch(`/api/v1/classes/${cid}/students`).then((d) => setRosters((r) => ({ ...r, [cid]: d.students || [] })))
+        .catch(() => setRosters((r) => ({ ...r, [cid]: [] })));
+    });
+  }, [rosterKey]);
+  const whoseLists = naming
+    ? whoseGroups({ classes, rosters, ownClassId: paper.class_id, ownClassName: paper.class_name, plain: paper.plain, taken: [...(paper.taken || []), ...(paper.student_id ? [paper.student_id] : [])] })
+    : [];
 
   async function act(name, path, then) {
     setBusy(name); setError(null);
     try {
       await apiFetch(path, { method: 'POST' });
       if (!onPage.current) return;        // the teacher went to another class meanwhile
-      if (then) then(); else await load();
+      if (then) await then(); else await load();
     } catch (e) {
       setError(errorText(e));
       await load().catch(() => {});
@@ -318,9 +338,66 @@ export default function ReviewPaper() {
     setError(null);
     try {
       await apiFetch(`/api/v1/submissions/${id}/student`, { method: 'PUT', body: JSON.stringify({ student_id: studentId }) });
+      setChanging(false);
       await load();
     } catch (e) { setError(errorText(e)); }
   }
+
+  // A Classroom paper whose student is not on the class list: put the name Classroom gave on it (2026-12-09).
+  async function addToList() {
+    setBusy('add'); setError(null);
+    try {
+      const r = await apiFetch(`/api/v1/submissions/${id}/add-student`, { method: 'POST' });
+      if (!onPage.current) return;
+      setAdded(addedLine(r, paper.class_name));
+      setRosters({});                      // the list changed: read it again when it is next needed
+      await load();
+    } catch (e) {
+      setError(errorText(e));
+      await load().catch(() => {});
+    }
+    setBusy(null);
+  }
+
+  async function leaveOut() {
+    setBusy('leave'); setError(null);
+    try {
+      await apiFetch(`/api/v1/submissions/${id}/leave-out`, { method: 'POST' });
+      if (!onPage.current) return;
+      const go = forward(paper);
+      router.push(go ? go.href : '/grades?view=review');
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(null);
+    }
+  }
+
+  // After Approve and next: the next paper of the sheet, or, on the last one, this page again, which then says
+  // the sheet is done and offers the next sheet (Phase 191). It used to drop the teacher back on the list.
+  function goOn(p) {
+    return p.next_id ? router.push(`/grades/${p.next_id}`) : load();
+  }
+
+  // A approves and goes on, the right arrow skips (Phase 191). Never while typing in a box (reviewKey).
+  useEffect(() => {
+    if (!paper) return undefined;
+    function onKey(e) {
+      const key = reviewKey(e);
+      if (!key || busy) return;
+      if (key === 'approve') {
+        if (paper.review_state === 'approved' || (paper.blockers || []).length > 0) return;
+        e.preventDefault();
+        act('approve-next', `/api/v1/submissions/${id}/approve`, () => goOn(paper));
+        return;
+      }
+      const go = forward(paper);
+      if (!go) return;
+      e.preventDefault();
+      router.push(go.href);
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [paper, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!paper) {
     return (
@@ -332,13 +409,17 @@ export default function ReviewPaper() {
 
   const approved = paper.review_state === 'approved';
   const blocked = (paper.blockers || []).length > 0;
+  const fromClassroom = classroomName(paper);     // a Classroom name not on the class list (2026-12-09)
   const total = reviewTotal(paper);
   const overridden = paper.gradebook?.status === 'score';
-  const next = () => router.push(paper.next_id ? `/grades/${paper.next_id}` : '/grades?filter=review');
+  const next = () => goOn(paper);
+  const onward = nextWaiting(paper);     // an approved paper still leads to the next one waiting
+  const skip = approved ? null : forward(paper);     // a paper the teacher wants to come back to
+  const done = sheetDone(paper);
 
   return (
     <div className="max-w-[1200px] mx-auto">
-      <Link href="/grades" className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
+      <Link href="/grades?view=review" className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
         <ArrowLeft className="w-4 h-4" /> Grades
       </Link>
 
@@ -346,12 +427,37 @@ export default function ReviewPaper() {
         <div className="flex-1 min-w-[220px]">
           <h1 className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{paper.student_name || 'Unknown student'}</h1>
           <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{paper.class_name ? `${paper.class_name} · ` : ''}{paper.assignment_title}</p>
+          {nameToCheck(paper) && paper.name_picture && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <a href={paper.name_picture} target="_blank" rel="noreferrer" title="Open the picture full size">
+                <img src={paper.name_picture} alt="Where the name is written on this paper" className="h-12 max-w-[260px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+              </a>
+              <span>{READ_NAME_LINE}</span>
+            </div>
+          )}
+          {canRename && !changing && (
+            <button type="button" onClick={() => setChanging(true)} className="mt-1 text-[12.5px] font-bold" style={{ color: 'var(--coral)' }}>
+              Not {bareName(paper.student_name)}? Change
+            </button>
+          )}
+          {canRename && changing && (
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <WhoseSelect groups={whoseLists} onPick={whose} label="Whose paper is it?" className="rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field} />
+              <button type="button" onClick={() => setChanging(false)} className="text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>Keep {bareName(paper.student_name)}</button>
+            </div>
+          )}
           {allowedGoogleUrl(paper.classroom?.url) && (
             <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 mt-1 text-[13px] font-bold underline" style={{ color: 'var(--teal)' }}>
               Open their {googleFileName(paper.classroom.url)} in Google <ExternalLink className="w-3.5 h-3.5" aria-hidden />
             </a>
           )}
           {paper.progress?.papers > 0 && <Progress {...paper.progress} />}
+          {!approved && (
+            <p className="mt-1 text-[11.5px]" style={{ color: 'var(--text-light)' }}>
+              Keys: <kbd className="font-bold">A</kbd> approves and goes on{skip ? <>, <kbd className="font-bold">→</kbd> skips</> : ''}.
+            </p>
+          )}
         </div>
         <div className="text-right">
           <div className="text-[22px] font-bold leading-none" style={{ color: 'var(--text-dark)' }}>{total.percentage == null ? '–' : `${total.percentage}%`}</div>
@@ -363,11 +469,24 @@ export default function ReviewPaper() {
         </div>
         <StatePill state={paper.review_state} />
         {approved ? (
-          <button type="button" disabled={!!busy} onClick={() => act('reopen', `/api/v1/submissions/${id}/reopen`)} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
-            {busy === 'reopen' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Reopen
-          </button>
+          <>
+            <button type="button" disabled={!!busy} onClick={() => act('reopen', `/api/v1/submissions/${id}/reopen`)} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
+              {busy === 'reopen' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Reopen
+            </button>
+            {onward && (
+              <Link href={onward.href} className="action-primary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-extrabold">
+                Next paper <span className="font-semibold" style={{ opacity: 0.85 }}>· {onward.left} waiting</span>
+                <ArrowRight className="w-4 h-4" aria-hidden />
+              </Link>
+            )}
+          </>
         ) : (
           <>
+            {skip && (
+              <Link href={skip.href} className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
+                {skip.sheet ? 'Skip to the next sheet' : 'Skip for now'} <ArrowRight className="w-4 h-4" aria-hidden />
+              </Link>
+            )}
             <button type="button" disabled={!!busy || blocked} onClick={() => act('approve', `/api/v1/submissions/${id}/approve`)} className="rounded-xl px-3.5 py-2 text-[13px] font-bold disabled:opacity-50" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
               Approve
             </button>
@@ -379,10 +498,46 @@ export default function ReviewPaper() {
         )}
       </header>
 
+      {done && (
+        <div role="status" className="mb-3 flex flex-wrap items-center gap-3 rounded-xl px-4 py-3" style={{ background: 'var(--green-bg)', border: '1px solid var(--border)' }}>
+          <CheckCircle className="w-5 h-5 shrink-0" style={{ color: 'var(--green-text)' }} aria-hidden />
+          <p className="flex-1 min-w-[220px] text-[13.5px]" style={{ color: 'var(--text-dark)' }}>
+            <b>Every paper of {paper.assignment_title} is approved{paper.class_name ? ` for ${paper.class_name}` : ''}.</b>
+            {paper.next_sheet ? ' Another sheet is waiting.' : ' Nothing else is waiting in this class.'}
+          </p>
+          {paper.next_sheet ? (
+            <Link href={`/grades/${paper.next_sheet.first_id}`} className="action-primary flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-extrabold">
+              Next sheet: {paper.next_sheet.title}
+              <span className="font-semibold" style={{ opacity: 0.85 }}>· {paper.next_sheet.waiting} waiting</span>
+              <ArrowRight className="w-4 h-4" aria-hidden />
+            </Link>
+          ) : (
+            <Link href="/grades?view=review" className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', color: 'var(--text-mid)', background: 'white' }}>
+              Back to Review
+            </Link>
+          )}
+        </div>
+      )}
+
       {error && <p className="text-[13px] mb-3 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg)', color: 'var(--red)' }}>{error}</p>}
+      {added && !fromClassroom && (
+        <p role="status" className="text-[13px] mb-3 rounded-lg px-3 py-2 font-semibold" style={{ background: 'var(--green-bg)', color: 'var(--green-text)' }}>{added}</p>
+      )}
       {blocked && (
         <div className="mb-3 rounded-xl px-3.5 py-2.5 text-[13px]" style={{ background: 'var(--amber-bg)', color: 'var(--text-dark)' }}>
-          <b>Before this can count:</b> {paper.blockers.filter((b) => !OPEN_MARKS.test(b)).join(' ')}
+          <b>Before this can count:</b> {paper.blockers.filter((b) => !OPEN_MARKS.test(b) && !(fromClassroom && b === SAY_WHOSE)).join(' ')}
+          {fromClassroom && (
+            <>
+              {' '}{notOnListLine(fromClassroom, paper.class_name)}
+              <button type="button" disabled={!!busy} onClick={addToList}
+                className="action-primary ml-2 inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12.5px] font-bold align-middle">
+                {busy === 'add' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" aria-hidden />}
+                Add {fromClassroom} to the class list
+              </button>
+              <WhoseSelect groups={whoseLists} onPick={whose} disabled={!!busy} label="Or choose who it is"
+                className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none align-middle" style={field} />
+            </>
+          )}
           {(paper.open_questions || []).length > 0 && (
             <span>
               {' '}{(paper.open_questions.length === 1 ? 'Question' : 'Questions')}{' '}
@@ -396,12 +551,13 @@ export default function ReviewPaper() {
               {paper.open_questions.length === 1 ? ' still needs' : ' still need'} your mark.
             </span>
           )}
-          {needsStudent && roster.length > 0 && (
-            <select aria-label="Whose paper is this?" defaultValue="" onChange={(e) => whose(e.target.value)} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field}>
-              <option value="">Whose paper is this?</option>
-              {roster.map((s) => <option key={s.student_id} value={s.student_id}>{s.display_name ? `${s.display_name} (#${s.class_number})` : `Student ${s.class_number}`}</option>)}
-            </select>
+          {needsStudent && paper.name_picture && (
+            <img src={paper.name_picture} alt="Where the name is written on this paper" className="ml-2 inline-block align-middle h-14 max-w-[280px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
           )}
+          {needsStudent && !fromClassroom && (
+            <WhoseSelect groups={whoseLists} onPick={whose} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field} />
+          )}
+          {needsStudent && paper.plain && <span className="ml-2"><LeaveOut className="text-[12.5px]" busy={!!busy} onLeave={leaveOut} /></span>}
         </div>
       )}
 

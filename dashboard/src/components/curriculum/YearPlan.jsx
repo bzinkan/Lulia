@@ -6,14 +6,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowDown, ArrowUp, Loader2, Minus, Plus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Loader2, Minus, Plus, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { stateName } from '@/lib/usStates';
 import {
-  colourOf, daysOffSummary, daysText, fitLine, fixLabel, localToday, moveUnit, shortDate, spanText, stepUnit, stripWeeks,
-  unitStatus, waitingUnits, weekdayDate,
+  colourOf, daysOffSummary, daysText, fitLine, fixLabel, localToday, moveUnit, namesText, shortDate, spanText, stepUnit,
+  stripWeeks, teachLabel, unitDayRange, unitStatus, waitingUnits, weekdayDate,
 } from '@/lib/yearPlan.mjs';
+import AlreadyTaught from './AlreadyTaught';
+import TeachNow from './TeachNow';
 
 const HATCH = 'repeating-linear-gradient(135deg, #E8DDD0 0 2px, #FBF3E8 2px 4px)';
 const SPARE = 'repeating-linear-gradient(0deg, #B9D7C8 0 3px, #fff 3px 5px)';
@@ -154,9 +156,9 @@ function DatesForm({ settings, busy, onSave, onCancel, saveLabel = 'Save' }) {
   );
 }
 
-function Setup({ year, classId, busy, onPlanned, run }) {
+function Setup({ year, classId, courseName, onCourseStandards, busy, onPlanned, run }) {
   const setup = year.setup || {};
-  const sources = setup.sources || [];
+  const sources = (setup.sources || []).filter(item => !courseName || item.id !== 'state' || item.all_units?.length);
   const [source, setSource] = useState(sources.find(s => s.id === 'curriculum') ? 'curriculum' : 'state');
   const [finish, setFinish] = useState(year.settings.finish || '');
   const [last, setLast] = useState(year.settings.last_day || '');
@@ -164,6 +166,8 @@ function Setup({ year, classId, busy, onPlanned, run }) {
   const chosen = sources.find(s => s.id === source) || sources[0];
   const off = daysOffSummary(setup.days_off, last);
   const state = setup.state_code ? stateName(setup.state_code) : 'Your state';
+  const topicLabel = courseName ? `${courseName} topics` : `${state}'s topics`;
+  const noCourseStandards = courseName && !sources.some(item => item.id === 'state');
   const own = year.kind === 'calendar' || year.kind === 'hmh';
 
   async function plan() {
@@ -191,12 +195,16 @@ function Setup({ year, classId, busy, onPlanned, run }) {
       {!own && (
         <>
           <h3 className="text-[13.5px] font-extrabold mt-5 mb-2" style={{ color: 'var(--text-dark)' }}>What&apos;s left to teach</h3>
+          {noCourseStandards && <p className="text-sm">
+            Choose standards to plan from {courseName} topics.{' '}
+            <button type="button" className="font-bold underline" onClick={onCourseStandards}>Open course standards</button>
+          </p>}
           {chosen ? (
             <p className="text-[13px] leading-7" style={{ color: 'var(--text-mid)' }}>
               {setup.taught?.length > 0 && <>Taught:<Codes codes={setup.taught} taught /> <br /></>}
               To plan:<Codes codes={chosen.codes} />
             </p>
-          ) : (
+          ) : !courseName && (
             <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
               Lulia has no standards for this class&apos;s grade and subject yet. Add your own units on Curriculum first.
             </p>
@@ -211,10 +219,10 @@ function Setup({ year, classId, busy, onPlanned, run }) {
                   <button key={item.id} type="button" role="radio" aria-checked={source === item.id} onClick={() => setSource(item.id)}
                     className="text-left rounded-xl px-4 py-3 bg-white"
                     style={{ border: `2px solid ${source === item.id ? 'var(--coral)' : 'var(--border)'}` }}>
-                    <b className="block text-[14px]" style={{ color: 'var(--text-dark)' }}>{item.id === 'state' ? `${state}'s topics` : 'My units'}</b>
+                    <b className="block text-[14px]" style={{ color: 'var(--text-dark)' }}>{item.id === 'state' ? topicLabel : 'My units'}</b>
                     <span className="block text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
                       {item.id === 'state'
-                        ? `Lulia puts ${state}'s topics for this grade in order and may split a big one. ${item.units.length} ${item.units.length === 1 ? 'topic has' : 'topics have'} standards left.`
+                        ? `Lulia puts ${topicLabel} in order and may split a big one. ${item.units.length} ${item.units.length === 1 ? 'topic has' : 'topics have'} standards left.`
                         : `The units you made on Curriculum, in your order. ${item.units.length} ${item.units.length === 1 ? 'has' : 'have'} standards left.`}
                     </span>
                   </button>
@@ -275,7 +283,39 @@ function Setup({ year, classId, busy, onPlanned, run }) {
   );
 }
 
-function LessonRows({ unit, busy, onStep }) {
+function Tick({ lesson, busy, onTick }) {
+  const on = Boolean(lesson.checked);
+  return (
+    <button type="button" role="checkbox" aria-checked={on} disabled={busy}
+      aria-label={on ? `Mark ${lesson.title} as not taught` : `Mark ${lesson.title} as taught`} title={on ? 'Taught. Click to undo.' : 'Mark as taught'}
+      onClick={() => onTick(lesson)}
+      className="w-[18px] h-[18px] mr-1.5 rounded-full inline-flex items-center justify-center align-[-3px] disabled:opacity-50"
+      style={{ background: on ? 'var(--green-bg, #DCFCE7)' : 'white', border: on ? 'none' : '1.5px solid #C5B29D' }}>
+      {on && <Check className="w-3 h-3" style={{ color: 'var(--green-text, #16A34A)' }} />}
+    </button>
+  );
+}
+
+/** A unit's own lessons before they join the plan: what each covers and the days it would take. */
+function WaitingLessons({ unit }) {
+  return (
+    <div className="mt-2 rounded-xl px-3 py-1 bg-white" style={{ border: '1px dashed #C5B29D' }}>
+      {unit.lessons.map((lesson, index) => (
+        <div key={index} className="grid grid-cols-[22px_minmax(0,1fr)_150px] gap-x-2.5 items-center py-1.5 text-[13px]"
+          style={{ borderTop: index ? '1px dashed #EADFD2' : undefined, color: 'var(--text-dark)' }}>
+          <span className="text-right text-[12px] font-extrabold" style={{ color: '#756A5F' }}>{index + 1}</span>
+          <span>{lesson.title}{lesson.standards?.length > 0 && <small className="ml-1.5 text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>{lesson.standards.join(' ')}</small>}</span>
+          <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>{lesson.from ? `${spanText(lesson.from, lesson.to)} · ` : ''}{daysText(lesson.days)}</span>
+        </div>
+      ))}
+      <p className="text-[12px] py-1.5" style={{ color: 'var(--text-mid)', borderTop: '1px dashed #EADFD2' }}>
+        These join your plan when the unit comes up. Change them with Edit on the unit, on Lessons and units.
+      </p>
+    </div>
+  );
+}
+
+function LessonRows({ unit, busy, onStep, onTick }) {
   return (
     <div className="mt-2 rounded-xl px-3 py-1 bg-white" style={{ border: '1px solid var(--border)' }}>
       {unit.lessons.map((lesson, index) => (
@@ -299,14 +339,16 @@ function LessonRows({ unit, busy, onStep }) {
           </span>
           <span className="col-start-2 sm:col-auto text-[12px] font-extrabold"
             style={{ color: lesson.state === 'taught' ? '#2F5E4C' : lesson.state === 'now' ? 'var(--coral)' : 'var(--text-mid)' }}>
-            {lesson.state === 'taught' ? '✓ Taught' : lesson.state === 'past' ? 'Its days are past'
+            <Tick lesson={lesson} busy={busy} onTick={onTick} />
+            {lesson.state === 'taught' ? 'Taught' : lesson.state === 'past' ? 'Its days are past'
               : lesson.state === 'now' ? `Today${lesson.today ? ` · day ${lesson.today} of ${lesson.total}` : ''}` : ''}
             {lesson.change ? <span style={{ color: '#9F422F' }}> · {lesson.change > 0 ? '+' : ''}{lesson.change} by you</span> : null}
           </span>
         </div>
       ))}
       <p className="text-[12px] py-1.5" style={{ color: 'var(--text-mid)', borderTop: '1px dashed #EADFD2' }}>
-        A taught lesson can&apos;t change. A lesson in a week already built changes through How did this week go? on Next Week.
+        Tick a lesson when it&apos;s taught, and the lessons after it move up. A taught lesson can&apos;t change. A lesson in a week
+        already built changes through How did this week go? on Next Week.
       </p>
     </div>
   );
@@ -328,47 +370,7 @@ function Row({ colour, swatch, name, codes, status, when, days, children, tail, 
   );
 }
 
-function AddUnit({ classId, busy, run, onDone }) {
-  const [setup, setSetup] = useState(null);
-  const [failed, setFailed] = useState('');
-  const [pick, setPick] = useState('');
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open || setup) return;
-    apiFetch(`/api/v1/year-plan/setup?class_id=${classId}&today=${localToday()}`).then(setSetup).catch(e => setFailed(plainError(e, 'Lulia couldn’t load your units.')));
-  }, [open, setup, classId]);
-  const options = (setup?.sources || []).flatMap(source => (source.all_units || source.units).map(unit => ({ source: source.id, name: unit.name })));
-  if (!open) {
-    return <button type="button" disabled={busy} onClick={() => setOpen(true)} className="font-extrabold underline underline-offset-2 text-[12.5px]" style={{ color: 'var(--coral)' }}>Add a unit</button>;
-  }
-  return (
-    <span className="inline-flex flex-wrap items-center gap-2 mt-1">
-      {failed && <span role="alert" className="text-[12px]" style={{ color: 'var(--red, #B91C1C)' }}>{failed}</span>}
-      {!setup && !failed && <Loader2 className="w-4 h-4 animate-spin" />}
-      {setup && (
-        options.length ? (
-          <>
-            <select value={pick} onChange={e => setPick(e.target.value)} aria-label="A unit for after the test"
-              className="rounded-lg px-2 py-1 text-[12.5px]" style={{ border: '1px solid var(--border)', background: 'white' }}>
-              <option value="">Choose a unit</option>
-              {options.map(option => <option key={`${option.source}:${option.name}`} value={`${option.source}:${option.name}`}>{option.name}</option>)}
-            </select>
-            <button type="button" disabled={busy || !pick} className="action-secondary px-3 py-1 rounded-lg text-[12.5px] font-bold"
-              onClick={() => {
-                const [source, ...rest] = pick.split(':');
-                run('add', () => apiFetch('/api/v1/year-plan/units', {
-                  method: 'POST', body: JSON.stringify({ class_id: classId, source, name: rest.join(':'), after_test: true, today: localToday() }),
-                }), data => { setOpen(false); setPick(''); onDone(data); });
-              }}>Add it</button>
-          </>
-        ) : <span className="text-[12px]" style={{ color: 'var(--text-mid)' }}>This class has no units to choose from.</span>
-      )}
-      <button type="button" onClick={() => setOpen(false)} className="text-[12px] underline" style={{ color: 'var(--text-mid)' }}>Cancel</button>
-    </span>
-  );
-}
-
-export default function YearPlan({ classId }) {
+export default function YearPlan({ classId, courseName, onCourseStandards, onAddUnit }) {
   const [year, setYear] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -378,6 +380,8 @@ export default function YearPlan({ classId }) {
   const [openUnits, setOpenUnits] = useState({});
   const [editing, setEditing] = useState(false);
   const [replanning, setReplanning] = useState(false);
+  const [taughtOpen, setTaughtOpen] = useState('');
+  const [nowOpen, setNowOpen] = useState('');
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -433,7 +437,41 @@ export default function YearPlan({ classId }) {
       run('settings', () => apiFetch('/api/v1/year-plan/settings', { method: 'PUT', body: JSON.stringify({ class_id: classId, ...last.settings, today: localToday() }) }));
     } else if (last.lesson) {
       stepLesson(last.lesson, -last.step, false);
+    } else if (last.taughtKey) {
+      putTaught(last.taughtKey, last.restore, {}, null);
+    } else if (last.nowKey) {
+      run('now', () => apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(last.nowKey)}/now`, {
+        method: 'PUT', body: JSON.stringify({ class_id: classId, now: false, today: localToday() }),
+      }));
     }
+  }
+
+  /** Teach it now (Phase 168): the unit's lessons go into the plan ahead of the written units nobody has started. */
+  function teachNow(unit, choice) {
+    const ahead = namesText([...(unit.teach?.passes || []), ...(unit.teach?.waiting || [])]);
+    run('now', () => apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(unit.key)}/now`, {
+      method: 'PUT', body: JSON.stringify({ class_id: classId, now: true, ...choice, today: localToday() }),
+    }), data => {
+      setNowOpen('');
+      const placed = (data?.units || []).find(item => item.written && item.key === unit.key);
+      if (placed) setOpenUnits(prev => ({ ...prev, [placed.id]: true }));
+    }, { message: ahead ? `${unit.name} comes before ${ahead} now.` : `${unit.name} is next now.`, nowKey: unit.key });
+  }
+
+  /** Already taught (Phase 166), or Put it back: the unit's standards marks and its place among the units still to come. */
+  function putTaught(key, taught, choice, undoWith, after = null) {
+    run('taught', () => apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(key)}/taught`, {
+      method: 'PUT', body: JSON.stringify({ class_id: classId, taught, ...choice, today: localToday() }),
+    }), after, undoWith);
+  }
+
+  function markTaught(unit, choice) {
+    putTaught(unit.key, true, choice, { message: `Marked ${unit.name} as taught.`, taughtKey: unit.key, restore: false },
+      () => setTaughtOpen(''));
+  }
+
+  function putBack(item) {
+    putTaught(item.key, false, {}, { message: `Put ${item.name} back in the year.`, taughtKey: item.key, restore: true });
   }
 
   function stepLesson(lesson, step, keep = true) {
@@ -441,6 +479,14 @@ export default function YearPlan({ classId }) {
       method: 'PUT', body: JSON.stringify({ class_id: classId, lesson_id: lesson.lesson_id, step, week_start: year.monday, weeks: 4 }),
     }).then(result => { if (alive.current) setSaid(result?.said || ''); return apiFetch(`/api/v1/year-plan?class_id=${classId}&today=${localToday()}`); }),
     null, keep ? { message: `${lesson.title}: one day ${step > 0 ? 'more' : 'fewer'}.`, lesson, step } : null);
+  }
+
+  function tickLesson(lesson) {
+    run('tick', () => apiFetch(`/api/v1/classes/${classId}/pacing/progress/${lesson.lesson_id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ revision: year.revision, periods_taught: lesson.periods_taught || 0, status: lesson.checked ? 'pending' : 'completed' }),
+    }).then(() => apiFetch(`/api/v1/year-plan?class_id=${classId}&today=${localToday()}`)),
+    null, null);
   }
 
   function writeUnit(unit) {
@@ -478,7 +524,7 @@ export default function YearPlan({ classId }) {
         {replanning && !year.setup ? (
           <ReplanLoader classId={classId} year={year} onLoaded={setup => setYear(prev => ({ ...prev, setup }))} onFail={setProblem} />
         ) : (
-          <Setup year={year} classId={classId} busy={busy} run={run} onPlanned={() => setReplanning(false)} />
+          <Setup year={year} classId={classId} courseName={courseName} onCourseStandards={onCourseStandards} busy={busy} run={run} onPlanned={() => setReplanning(false)} />
         )}
         {replanning && (
           <button type="button" onClick={() => setReplanning(false)} className="text-[13px] font-bold underline" style={{ color: 'var(--text-mid)' }}>
@@ -498,7 +544,11 @@ export default function YearPlan({ classId }) {
 
   function unitRow(unit) {
     const keyIndex = waiting.findIndex(u => u.key === unit.key);
-    const showLessons = unit.written && (unit.state === 'now' || openUnits[unit.id]);
+    const mine = !unit.written && (unit.lessons || []).length > 0;
+    const range = unitDayRange(unit);
+    const canMarkTaught = !unit.written && !unit.review_of && year.can_plan;
+    const canTeachNow = !unit.written && year.can_plan && Boolean(unit.teach?.can);
+    const showLessons = (unit.written || mine) && (unit.state === 'now' || openUnits[unit.id]);
     const writing = busy === `write:${unit.key}`;
     return (
       <div key={unit.id}>
@@ -511,19 +561,33 @@ export default function YearPlan({ classId }) {
                 <button type="button" disabled={Boolean(busy)} onClick={() => writeUnit(unit)}
                   className="ml-2 inline-flex items-center gap-1 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
                   {writing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  {writing ? 'Lulia is writing its lessons...' : 'Write its lessons now'}
+                  {writing ? 'Writing its lessons...' : mine ? 'Add its lessons to your plan now' : 'Write its lessons now'}
                 </button>
               )}
-              {unit.written && unit.state !== 'now' && (
+              {(unit.written || mine) && unit.state !== 'now' && (
                 <button type="button" onClick={() => setOpenUnits(prev => ({ ...prev, [unit.id]: !prev[unit.id] }))}
                   className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
                   {openUnits[unit.id] ? 'Hide its lessons' : 'Show its lessons'}
                 </button>
               )}
+              {canTeachNow && (
+                <button type="button" disabled={Boolean(busy)} aria-expanded={nowOpen === unit.key}
+                  onClick={() => { setTaughtOpen(''); setNowOpen(open => (open === unit.key ? '' : unit.key)); }}
+                  className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+                  {teachLabel(unit)}
+                </button>
+              )}
+              {canMarkTaught && (
+                <button type="button" disabled={Boolean(busy)} aria-expanded={taughtOpen === unit.key}
+                  onClick={() => { setNowOpen(''); setTaughtOpen(open => (open === unit.key ? '' : unit.key)); }}
+                  className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+                  Already taught
+                </button>
+              )}
             </>
           )}
           when={unit.from ? spanText(unit.from, unit.to) : '—'}
-          days={unit.written ? `${daysText(unit.days)}, set by its lessons` : daysText(unit.days)}
+          days={unit.written || mine ? `${daysText(unit.days)}, set by its lessons` : daysText(unit.days)}
           tail={movable(unit) && (
             <>
               <button type="button" disabled={Boolean(busy) || keyIndex <= 0} aria-label={`Move ${unit.name} up`}
@@ -543,12 +607,27 @@ export default function YearPlan({ classId }) {
               </button>
             </>
           )}>
-          {unit.written ? null : (
-            <Stepper value={unit.days} label={unit.name} min={3} max={60} disabled={Boolean(busy)}
+          {unit.written || mine ? null : (
+            <Stepper value={unit.days} label={unit.name} min={range.min} max={range.max} disabled={Boolean(busy)}
               onStep={step => putUnits(stepUnit(waiting, unit.key, step), `${unit.name}: ${daysText(unit.days + step)}.`)} />
           )}
         </Row>
-        {showLessons && <div className="pl-[22px] pb-2"><LessonRows unit={unit} busy={Boolean(busy)} onStep={stepLesson} /></div>}
+        {canTeachNow && nowOpen === unit.key && (
+          <div className="pl-[22px]">
+            <TeachNow unit={unit} busy={busy === 'now'} onConfirm={choice => teachNow(unit, choice)} onCancel={() => setNowOpen('')} />
+          </div>
+        )}
+        {canMarkTaught && taughtOpen === unit.key && (
+          <div className="pl-[22px]">
+            <AlreadyTaught unit={unit} units={year.units} hasTest={year.settings.finish > year.today} busy={busy === 'taught'}
+              onConfirm={choice => markTaught(unit, choice)} onCancel={() => setTaughtOpen('')} />
+          </div>
+        )}
+        {showLessons && (
+          <div className="pl-[22px] pb-2">
+            {unit.written ? <LessonRows unit={unit} busy={Boolean(busy)} onStep={stepLesson} onTick={tickLesson} /> : <WaitingLessons unit={unit} />}
+          </div>
+        )}
       </div>
     );
   }
@@ -614,12 +693,32 @@ export default function YearPlan({ classId }) {
         {year.earlier?.length > 0 && (
           <p className="text-[12px] mt-3" style={{ color: 'var(--text-mid)' }}>Earlier this year: {year.earlier.join(', ')}</p>
         )}
+        {year.taught_units?.length > 0 && (
+          <p className={`text-[12px] ${year.earlier?.length ? 'mt-1' : 'mt-3'}`} style={{ color: 'var(--text-mid)' }}>
+            Already taught:{' '}
+            {year.taught_units.map((item, index) => (
+              <span key={item.key}>
+                {index > 0 && ' · '}
+                <span style={{ color: 'var(--text-dark)' }}>{item.name}</span>
+                {item.review && ' (review later)'}{' '}
+                <button type="button" disabled={Boolean(busy)} onClick={() => putBack(item)}
+                  className="font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>Put it back</button>
+              </span>
+            ))}
+          </p>
+        )}
         <div className="mt-2"><Strip year={year} colours={colours} /></div>
       </section>
 
       <section className="rounded-card px-5 pt-4 pb-2" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pb-2">
           <h2 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Units</h2>
+          {year.can_plan && onAddUnit && (
+            <button type="button" disabled={Boolean(busy)} onClick={() => onAddUnit(null)}
+              className="text-[12.5px] font-extrabold underline underline-offset-2 order-last sm:order-none" style={{ color: 'var(--coral)' }}>
+              Add a unit
+            </button>
+          )}
           <span className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
             {year.can_plan
               ? 'Lessons are written for the unit you are on and the next one. Change a lesson’s days or a unit’s, and everything after moves.'
@@ -644,7 +743,10 @@ export default function YearPlan({ classId }) {
           status={(
             <>
               {year.open ? 'Open. Choose a unit nearer the time, or add one now. ' : 'Planned to the last day. '}
-              {year.can_plan && <AddUnit classId={classId} busy={Boolean(busy)} run={run} onDone={() => setUndo(null)} />}
+              {year.can_plan && onAddUnit && (
+                <button type="button" disabled={Boolean(busy)} onClick={() => onAddUnit('after_test')}
+                  className="font-extrabold underline underline-offset-2 text-[12.5px]" style={{ color: 'var(--coral)' }}>Add a unit</button>
+              )}
             </>
           )}
           when={year.open ? spanText(year.open.from, year.open.to) : '—'}

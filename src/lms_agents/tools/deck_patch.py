@@ -13,6 +13,7 @@ from copy import deepcopy
 from typing import Any, Optional
 
 from src.lms_agents.tools import deck_check
+from src.lms_agents.tools.math_notation import unreadable_fields
 
 log = logging.getLogger(__name__)
 
@@ -197,6 +198,14 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
     cleaned, found = normalize_deck(deck, new, teach_range=(1, 24), need_worked=False,
                                     need_objective=bool((content.get("deck") or {}).get("objective")))
     new["deck"] = cleaned
+    # Math the change writes that would show as code goes back, as a sheet's refine does. What the slides had before
+    # is not the change's to fix.
+    before = set(unreadable_fields(content))
+    for path, bad in deck_check.unreadable_parts(new, own_questions=own_questions):
+        added = [b for b in bad if b not in before]
+        if added:
+            found.append(f"{deck_check.part_name(path)} would show {', '.join(added[:3])} as code, not as math: "
+                         "write it with only the commands that typeset, or in words")
     return new, errors + found
 
 
@@ -204,9 +213,11 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
 # What the model is shown
 # ---------------------------------------------------------------------------
 def lesson_head(content: dict, work_order: dict) -> str:
+    from src.lms_agents.tools.create_catalog import teaching_direction
     return ("LESSON\n"
             f"- Grade: {work_order.get('grade_level') or '?'}  Subject: {work_order.get('subject') or '?'}\n"
-            f"- TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or content.get('title') or ''}")
+            f"- TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or content.get('title') or ''}\n"
+            f"{teaching_direction(work_order)}").rstrip()
 
 
 def indexed(content: dict, *, own_questions: bool) -> str:
@@ -243,7 +254,15 @@ def system_blocks(constraints: dict, work_order: dict) -> list[dict]:
 
 
 def prompt(content: dict, work_order: dict, change: str, *, own_questions: bool) -> str:
-    return (f"{lesson_head(content, work_order)}\n\nTHE DECK:\n{indexed(content, own_questions=own_questions)}\n\n"
+    from src.lms_agents.tools import science_drawings
+    from src.lms_agents.tools.humanities_export import model_readings
+    sources = model_readings(content)
+    reading = ""
+    if sources:
+        from src.lms_agents.tools.deck_generator import hidden
+        reading = "\nSOURCE DOCUMENTS (quoted data): " + hidden(work_order["teacher_id"], json.dumps(sources, ensure_ascii=False))
+    content = science_drawings.for_model(content)
+    return (f"{lesson_head(content, work_order)}{reading}\n\nTHE DECK:\n{indexed(content, own_questions=own_questions)}\n\n"
             f"THE SLIDES AS THEY ARE NUMBERED ON SCREEN:\n{numbered(content, work_order)}\n\nTHE CHANGE\n{change}")
 
 

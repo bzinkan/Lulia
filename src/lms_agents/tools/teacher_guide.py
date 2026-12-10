@@ -28,7 +28,8 @@ from copy import deepcopy
 from typing import Any, Optional
 from uuid import uuid4
 
-from src.lms_agents.tools import diagram_library, equation_check, grade_line, sheet_level, slide_artwork
+from src.lms_agents.tools import create_catalog, diagram_library, equation_check, grade_line, sheet_level, slide_artwork
+from src.lms_agents.tools.math_notation import restore_backslashes, unreadable_fields
 from src.lms_agents.tools.visual_renderer import supported_visual_types
 
 log = logging.getLogger(__name__)
@@ -37,13 +38,18 @@ TEMPLATE = "teacher_guide"
 EVENT = "guide/generation.requested"
 MAX_STEPS, MIN_STEPS = 6, 2
 MAX_TILES, MAX_COLUMNS, MAX_STRIP = 30, 12, 24
-MAX_ILLUSTRATIONS = 2
+MAX_ILLUSTRATIONS = 2           # in a math guide; in science, reading and social studies most steps have one (Phase 174)
 ART_LIMIT = 300_000             # a stored picture, as base64
 _BASE64 = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 PROBLEM_KINDS = ("wrong_answer", "false_statement", "picture_mismatch", "off_topic", "above_grade", "unsafe")
 PRINTED_KINDS = ("wrong_answer", "false_statement", "picture_mismatch", "unsafe")     # what a teacher has to know before teaching
 # Drawings that mean the same on a guide as on a sheet. A picture a student answers on is not one of them.
-DRAWINGS = frozenset(supported_visual_types()) - {"handwriting_lines", "picture_choice"} | {"polygon", "angle"}
+# A science drawing is painted for a sheet when the sheet is made (Phase 173); a guide has its own pictures.
+DRAWINGS = frozenset(supported_visual_types()) - {"handwriting_lines", "picture_choice", "science_drawing"} | {"polygon", "angle"}
+# Pictures math counts with. On a science, reading or social studies guide they stand in for a real thing: a grade 6
+# guide on tissues showed its cells as rows of dots (Phase 174).
+COUNTING = frozenset({"tiles", "strips", "array", "ten_frame", "number_bond", "base_ten_blocks", "hundredths_grid",
+                      "fraction_circle", "area_model", "bar_model", "equation_box", "counting_objects"})
 
 _TEACHES = re.compile(
     r"direct instruction|explicit|mini[\s-]?lesson|\bteach|\bmodel(?:s|ing|ed)?\b|\bi do\b|\binstruction\b|\bintroduc|"
@@ -174,9 +180,11 @@ HOW TO WRITE IT
 - 2 to 4 words, 1 or 2 "ready" questions. Nothing here is graded and students never see this page.
 - Stay on the topic and at the grade. Never name a student, a school, a brand or a real child.
 
-PICTURES (the board picture for that step). A step without one is rare: where no drawing fits, "flow_chart", "data_table"
-or "concept_map" shows most ideas in reading, science and social studies. A picture shows what has been taught so far and
-changes as the lesson moves on; it never shows an answer the class has not worked out yet.
+PICTURES (the board picture for that step). A step without one is rare. In science, reading and social studies an
+"illustration" shows most steps, and "flow_chart", "data_table" or "concept_map" shows how ideas connect; tiles, strips,
+arrays and the other counting pictures are for math only, so a cell is never a square or a dot. A picture shows what has
+been taught so far and changes as the lesson moves on, so no two steps have the same picture; it never shows an answer
+the class has not worked out yet.
 - {"type": "tiles", "rows": 1, "columns": 8, "filled": 5, "removed": 0, "added": 0}
     a row (or rows) of equal square parts, drawn and counted by code. "filled" parts hold the object and stay;
     "removed" held it and are being taken out now; "added" are being put in now; the rest are empty. At most 12 columns
@@ -201,10 +209,12 @@ changes as the lesson moves on; it never shows an answer the class has not worke
   {"type": "cycle_diagram", "nodes": ["Egg", "Larva", "Pupa", "Adult"]}, {"type": "flow_chart", "nodes": ["Cause", "Effect"]},
   {"type": "timeline", "events": [{"date": "1775", "label": "..."}]},
   {"type": "concept_map", "center": "Mammals", "nodes": ["hair or fur", "breathe air"]}, {"type": "word_box", "word": "because"}
-- {"type": "illustration", "show": "a real thing or scene to look at together, at most 30 words"}
-    a painted picture, for science, reading and social studies (at most 2 in a guide). It carries no words, numbers,
-    labels or arrows. Use it for a place, an object, an animal, a moment in a story. Never for anything that has to be
-    exact: no cells, organs, bodies, atoms, circuits, forces, orbits, maps, diagrams or charts, and no named person.
+- {"type": "illustration", "show": "what to paint for the class to look at, at most 30 words"}
+    a painted picture with no words, numbers, labels or arrows in it, of the thing the step is about as it really looks:
+    cells or a tissue as seen under a microscope, an organ, an animal, a plant, a rock, a landform, a machine, a place, a
+    moment in a story or in history. Each one shows what the step adds: a closer view, another angle, two things side by
+    side. Never a map, a chart, a labelled diagram or anything to count, and no named or real person; use a drawing above
+    when the class must read exact parts or numbers. In math it is only the scene a problem happens in, at most 2 a guide.
 <<DIAGRAMS>>No other type exists. A picture never needs words to be understood."""
 
 
@@ -235,6 +245,9 @@ THE DAY'S PLAN:
 WARM-UP REVIEWS: {lesson['warm_up_reviews'] or 'not set'}
 SHEETS STUDENTS GET: {', '.join(lesson['sheets']) or 'none'}
 YOU ARE WRITING FOR: {lesson['phase']}, {lesson['minutes']} minutes{work_order.get('limits') or ''}"""
+    from src.lms_agents.tools import week_figures, week_story
+    text += week_figures.guide_block(work_order)        # the week's figures the class sees today (Phase 175)
+    text += week_story.guide_block(work_order)          # the day's question in the week's story (Phase 176)
     if work_order.get("picture_notes"):     # a picture the teacher pasted, in words (Phase 144)
         from src.lms_agents.tools import chat_pictures
         shown = chat_pictures.for_prompt(
@@ -263,7 +276,8 @@ and what has to change with it. If it is not something about this guide, reply {
 # Holding it to what code can check
 # ---------------------------------------------------------------------------
 def _text(value: Any, limit: int) -> str:
-    text = " ".join(str(value).split()) if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ""
+    # A backslash JSON ate is a form feed or a tab, which squeezing whitespace would make "\frac" into " rac".
+    text = " ".join(restore_backslashes(str(value)).split()) if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ""
     return text.replace("**", "")[:limit].strip()
 
 
@@ -305,9 +319,9 @@ def clean_picture(raw: Any) -> Optional[dict]:
         labels = [str(t) for t in raw.get("labels") or []] if isinstance(raw.get("labels"), list) else []
         if not diagram_library.plan(raw.get("subject"), labels):
             return None
-    from src.lms_agents.tools.visual_renderer import render_visual
+    from src.lms_agents.tools.visual_renderer import for_answer_key, render_visual
     drawing = {k: v for k, v in raw.items() if k not in ("blanks", "reveal", "hands", "answer_box", "choices", "hide_labels")} | {"type": kind}
-    html = render_visual({**drawing, "reveal": True})
+    html = render_visual(for_answer_key(drawing))
     return drawing if html and "visual-placeholder" not in html else None
 
 
@@ -414,7 +428,14 @@ def fit_minutes(guide: dict, minutes: int) -> dict:
     return {**guide, "steps": [{**s, "minutes": m} for s, m in zip(steps, given)]}
 
 
-def problems(guide: dict) -> list[dict]:
+def _counts(subject: Any) -> bool:
+    """Whether a guide is a math guide, where counting pictures belong. A guide of no known subject keeps the math rules."""
+    from src.lms_agents.tools import lesson_photos
+
+    return not str(subject or "").strip() or lesson_photos.kind_of(subject) == "math"
+
+
+def problems(guide: dict, subject: Any = None) -> list[dict]:
     """What is certainly wrong in a guide: [{where, what}]. Where is a path ``without`` can take out."""
     found: list[dict] = []
     steps = guide.get("steps") or []
@@ -429,9 +450,23 @@ def problems(guide: dict) -> list[dict]:
                           f"step {i}: the picture's parts ({json.dumps(step['picture'])}) are not the numbers in \"{step['write']}\""})
         elif step["picture"] and step["picture"]["type"] == "tiles" and not (guide.get("art") or {}).get("piece"):
             found.append({"where": "art.piece", "what": "a step uses tiles, so art.piece needs a base and an object"})
+    math = _counts(subject)
+    most = MAX_ILLUSTRATIONS if math else MAX_STEPS
     illustrations = [i for i, s in enumerate(steps, start=1) if (s["picture"] or {}).get("type") == "illustration"]
-    for i in illustrations[MAX_ILLUSTRATIONS:]:
-        found.append({"where": f"steps.{i}.picture", "what": f"at most {MAX_ILLUSTRATIONS} illustrations"})
+    for i in illustrations[most:]:
+        found.append({"where": f"steps.{i}.picture", "what": f"at most {most} illustrations"})
+    seen: dict[str, int] = {}
+    for i, step in enumerate(steps, start=1):
+        kind = (step["picture"] or {}).get("type")
+        if kind in COUNTING and not math:
+            found.append({"where": f"steps.{i}.picture", "what": f"step {i}: a {kind} picture is for counting in math; "
+                          "show the real thing as an illustration, or how the ideas connect"})
+        elif step["picture"]:
+            same = json.dumps(step["picture"], sort_keys=True)
+            if same in seen:
+                found.append({"where": f"steps.{i}.picture", "what": f"step {i} has the same picture as step {seen[same]}; "
+                              "show what this step adds"})
+            seen.setdefault(same, i)
     mistake = guide.get("mistake")
     if mistake and equation_check.holds(mistake["wrong"]) is True:
         found.append({"where": "mistake", "what": f"the mistake \"{mistake['wrong']}\" is correct"})
@@ -453,7 +488,29 @@ def problems(guide: dict) -> list[dict]:
     for i, item in enumerate(guide.get("ready") or [], start=1):
         for wrong in equation_check.false_sentences(f"{item['ask']} {item['answer']}"):
             found.append({"where": f"ready.{i}", "what": f"ready: \"{wrong}\" is not true"})
+    for where, value in _printed_places(guide):
+        bad = unreadable_fields(value)
+        if bad:
+            shown = where.replace("steps.", "step ").replace(".", " ")
+            found.append({"where": where, "what": f"{shown}: {', '.join(bad[:3])} would show as code, not as math",
+                          "fix": "write it with only the math commands that typeset, or in words"})
     return found
+
+
+def _printed_places(guide: dict) -> list[tuple[str, Any]]:
+    """Every part of a guide that prints, on the page or the board, as a path ``without`` can take out."""
+    places: list[tuple[str, Any]] = [("hook", guide.get("hook"))]
+    places += [(f"have_ready.{i}", v) for i, v in enumerate(guide.get("have_ready") or [], start=1)]
+    for i, step in enumerate(guide.get("steps") or [], start=1):
+        places += [(f"steps.{i}.{field}", step.get(field)) for field in ("name", "say", "write", "ask", "listen", "picture")]
+    places.append(("mistake", guide.get("mistake")))
+    for name in ("practice", "check"):
+        section = guide.get(name) or {}
+        places += [(f"{name}.{i}", item) for i, item in enumerate(section.get("items") or [], start=1)]
+        places.append((f"{name}.{'who' if name == 'practice' else 'if_not'}", section.get("who" if name == "practice" else "if_not")))
+    for name in ("stuck", "ready", "words"):
+        places += [(f"{name}.{i}", v) for i, v in enumerate(guide.get(name) or [], start=1)]
+    return places
 
 
 def without(guide: dict, found: list[dict]) -> dict:
@@ -463,16 +520,21 @@ def without(guide: dict, found: list[dict]) -> dict:
         head, *rest = where.split(".")
         if head == "steps" and len(rest) == 2:
             step = guide["steps"][int(rest[0]) - 1]
-            step[rest[1]] = None if rest[1] == "picture" else ""
+            step[rest[1]] = None if rest[1] == "picture" else f"Step {rest[0]}" if rest[1] == "name" else ""
+        elif head in ("practice", "check") and rest and not rest[0].isdigit():
+            guide[head][rest[0]] = ""                   # who works together, what to do if most miss it
         elif head in ("practice", "check") and rest:
             guide[head]["items"][int(rest[0]) - 1] = None
-        elif head == "ready" and rest:
-            guide["ready"][int(rest[0]) - 1] = None
+        elif head in ("ready", "have_ready", "stuck", "words") and rest:
+            guide[head][int(rest[0]) - 1] = None
         elif head == "mistake":
             guide["mistake"] = None
+        elif head == "hook":
+            guide["hook"] = ""
     for name in ("practice", "check"):
         guide[name]["items"] = [i for i in guide[name]["items"] if i]
-    guide["ready"] = [i for i in guide["ready"] if i]
+    for name in ("ready", "have_ready", "stuck", "words"):
+        guide[name] = [i for i in guide.get(name) or [] if i]
     guide["steps"] = [s for s in guide["steps"] if s["say"] or s["write"]]
     return guide
 
@@ -531,6 +593,7 @@ def judge(work_order: dict, guide: dict, *, client=None) -> list[dict]:
     user = (f"GRADE {work_order.get('grade_level')} {work_order.get('subject')}. LESSON: {lesson.get('title')}. TOPIC: "
             f"{work_order.get('topic') or lesson.get('topic')}. {lesson.get('minutes')} minutes of {lesson.get('phase')}.\n\n"
             f"THE GUIDE:\n{json.dumps({k: v for k, v in plain(guide).items() if k not in ('art', 'have_ready')}, ensure_ascii=False)}")
+    user += "\n" + create_catalog.teaching_direction(work_order)
     for _ in range(2):          # an empty or cut-off reply is asked for once more
         raw = _ask(QA_MODEL, _JUDGE, user, 4096, client=client, agent="teacher_guide_check")
         if isinstance(raw, dict) and isinstance(raw.get("problems"), list):
@@ -606,14 +669,18 @@ def _short(text: str, most: int = 130) -> str:
 
 def write(work_order: dict, *, client=None) -> dict:
     """The guide's words and numbers, held to what code can check. Two model calls at most."""
-    from src.lms_agents.crews.assignment_crew import SONNET
+    from src.lms_agents.crews.assignment_crew import SONNET, math_writing_guidance
     from src.lms_agents.tools.standards_match import lookup_standard_descriptions
 
     shown = work_order["lesson"]        # what the page prints; what the model reads has no student's name in it
     work_order = _hidden(work_order)
     work_order["limits"] = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
     lesson, before = work_order["lesson"], work_order.get("guide_before")
-    meanings = lookup_standard_descriptions(None, lesson["standards"]) if lesson["standards"] else {}
+    work_order["limits"] += "\n" + create_catalog.teaching_direction(work_order)
+    meanings = {s["code"]: s["description"] for s in work_order.get("catalog_standards", [])}
+    if lesson["standards"] and not meanings:
+        meanings = lookup_standard_descriptions(None, lesson["standards"])
+    work_order["limits"] += math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
     change = _text(work_order.get("guide_change"), 600)
     editing = bool(before and change)
     user = _prompt(work_order, lesson, meanings, before if editing else None, change, _text(work_order.get("guide_avoid"), 300))
@@ -625,14 +692,15 @@ def write(work_order: dict, *, client=None) -> dict:
     if editing and not isinstance(raw, dict):
         raise GuideProblem("Lulia couldn't make that change just now. Try again.")
     guide = _merged(clean(before), raw) if editing else clean(raw)
-    found = problems(guide)
+    subject = work_order.get("subject")
+    found = problems(guide, subject)
     if found:
         log.info("[guide] sent back: %s", "; ".join(f["what"] for f in found)[:400])
         if len(guide["steps"]) < MIN_STEPS:
             again = clean(_ask(SONNET, _system(), user, 6000, client=client))
         else:
             again = _merged(guide, _ask(SONNET, _system(), _fix_prompt(user, guide, found), 6000, client=client))
-        left = problems(again)
+        left = problems(again, subject)
         guide = without(again, left) if len(left) <= len(found) else without(guide, found)
     if len(guide["steps"]) < MIN_STEPS:
         raise GuideProblem("Lulia couldn't write this guide. Try again.")
@@ -656,7 +724,7 @@ def check(work_order: dict, guide: dict, *, client=None) -> dict:
     user = _prompt(hidden, lesson, {}, None, "", "")
     try:
         fixed = _merged(guide, _ask(SONNET, _system(), _fix_prompt(user, guide, found), 6000, client=client))
-        fixed = fit_minutes(without(fixed, problems(fixed)), lesson["minutes"])
+        fixed = fit_minutes(without(fixed, problems(fixed, hidden.get("subject"))), lesson["minutes"])
         if len(fixed["steps"]) >= MIN_STEPS:
             guide = {**fixed, **{k: guide[k] for k in OWN if k in guide}}
             found = judge(hidden, guide, client=client)
@@ -702,24 +770,25 @@ def _jpeg(raw: bytes, size: tuple[int, int]) -> str:
     return ""
 
 
-def _draw(client, name: str, brief: Any) -> dict[str, str]:
+def _draw(client, name: str, brief: Any, *, photographic=False) -> dict[str, str]:
+    style = (" " + slide_artwork.PHOTO_STYLE) if photographic else _STYLE
     def made(result) -> bytes:
         return base64.b64decode(result.data[0].b64_json)
 
     if name == "piece":
         base = made(client.images.generate(model=slide_artwork.MODEL, n=1, size="1024x1024", quality="high", prompt=(
             f"A perfectly flat, straight-down view of one square of this, filling the whole image edge to edge: {brief['base']}. "
-            "Evenly lit, empty and plain: no border, no frame, no ornament, no shadow at the edges." + _STYLE)))
+            "Evenly lit, empty and plain: no border, no frame, no ornament, no shadow at the edges." + style)))
         source = io.BytesIO(base)
         source.name = "base.png"
         filled = made(client.images.edit(model=slide_artwork.MODEL, image=source, n=1, size="1024x1024", quality="high", prompt=(
             f"Add exactly one of this in the centre of the square, seen from straight above, filling about two thirds of the "
-            f"width: {brief['object']}. Keep the rest of the square exactly as it is." + _STYLE)))
+            f"width: {brief['object']}. Keep the rest of the square exactly as it is." + style)))
         return {"base": _jpeg(base, (320, 320)), "filled": _jpeg(filled, (320, 320))}
     what = ("A calm, uncluttered, wide scene with open space on the right: " if name == "scene"
             else "One clear, accurate picture for a class to look at together: ") + str(brief)
     return {name: _jpeg(made(client.images.generate(
-        model=slide_artwork.MODEL, n=1, size="1536x1024", quality="high", prompt=what + "." + _STYLE)), (1080, 720))}
+        model=slide_artwork.MODEL, n=1, size="1536x1024", quality="high", prompt=what + "." + style)), (1080, 720))}
 
 
 def art_is_kept(wanted: dict, before: Optional[dict], name: str) -> bool:
@@ -734,16 +803,50 @@ def slide_artwork_ok(value: Any) -> bool:
     return isinstance(value, str) and value.startswith("/9j/") and len(value) <= ART_LIMIT and bool(_BASE64.fullmatch(value))
 
 
+def _step_pictures(work_order: dict, wanted: dict[str, Any], image_client) -> dict[str, str]:
+    """{step<n>: base64 JPEG} for the steps' illustrations, painted at the same time and each checked by the other
+    model family before it is used (``lesson_photos``, Phase 174): a science step gets a realistic picture of the real
+    thing, a reading or math step an illustration. One that cannot be made, or fails its check, is left out. A step
+    that is a real photo from the specimen library (Phase 177) also has its credit, under "credits"."""
+    from src.lms_agents.tools import lesson_photos
+
+    try:
+        kind = lesson_photos.kind_of(work_order.get("subject"))
+        photographic = kind in ("science", "social") or slide_artwork.humanities_subject(slide_artwork.art_subject(work_order))
+        made = lesson_photos.paint(list(wanted.values()), teacher_id=str(work_order.get("teacher_id") or "") or None,
+                                   subject=slide_artwork.art_subject(work_order), grade=work_order.get("grade_level"),
+                                   style="photo" if photographic else "illustration",
+                                   image_client=image_client)
+    except Exception as exc:  # noqa: BLE001 - the guide's words stand without its pictures
+        log.warning("[guide] step pictures failed (%s)", type(exc).__name__)
+        return {}
+    out: dict[str, Any] = {}
+    credits = {}
+    for name, brief in wanted.items():
+        picture = made.get(lesson_photos.description(brief))
+        code = lesson_photos.art(picture)
+        if slide_artwork_ok(code):
+            out[name] = code
+            if lesson_photos.is_photo(picture):
+                credits[name] = lesson_photos.caption(picture)
+    return {**out, **({"credits": credits} if credits else {})}
+
+
 def draw(work_order: dict, guide: dict, *, client=None) -> dict:
     """The painted pictures, kept from the last version when they are the same. A picture that cannot be made is left
     out: code's plain tiles and the words stand without it."""
     wanted = art_wanted(guide)
     before = work_order.get("guide_art") or {}
+    photo = slide_artwork.humanities_subject(slide_artwork.art_subject(work_order))
     art: dict[str, Any] = {"wanted": wanted}
+    if photo:
+        art.update({"image_style": "photorealistic", "caption": slide_artwork.artwork_caption(work_order)})
     to_make = {}
     for name, brief in wanted.items():
-        if art_is_kept(wanted, before, name):
+        if (not photo or before.get("image_style") == "photorealistic") and art_is_kept(wanted, before, name):
             art.update({k: before[k] for k in (("base", "filled") if name == "piece" else (name,))})
+            if credit := (before.get("credits") or {}).get(name):      # a kept photo keeps its credit (Phase 177)
+                art.setdefault("credits", {})[name] = credit
         else:
             to_make[name] = brief
     if not to_make or not (client or os.environ.get("OPENAI_API_KEY")):
@@ -751,27 +854,36 @@ def draw(work_order: dict, guide: dict, *, client=None) -> dict:
     if client is None:
         from openai import OpenAI
         client = OpenAI(timeout=100, max_retries=0)
+    steps = {name: brief for name, brief in to_make.items() if name.startswith("step")}
+    to_make = {name: brief for name, brief in to_make.items() if name not in steps}
     from src.lms_agents.tools import lulia_drafts
     from src.lms_agents.tools.google_integration_sync import transaction
 
     allowed = {}
-    with transaction() as cur:
-        today = lulia_drafts.local_today(cur, work_order["teacher_id"])
-        for name, brief in to_make.items():
-            if lulia_drafts.take(cur, work_order["teacher_id"], "guide_art", today, _day_limit()):
-                allowed[name] = brief
+    if to_make:
+        with transaction() as cur:
+            today = lulia_drafts.local_today(cur, work_order["teacher_id"])
+            for name, brief in to_make.items():
+                if lulia_drafts.take(cur, work_order["teacher_id"], "guide_art", today, _day_limit()):
+                    allowed[name] = brief
 
     def one(item):
         try:
-            return _draw(client, *item)
+            return _draw(client, *item, **({"photographic": True} if photo else {}))
         except Exception as exc:  # noqa: BLE001
             log.warning("[guide] Sunburst could not draw %s (%s)", item[0], type(exc).__name__)
             return {}
 
-    if allowed:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for made in pool.map(one, allowed.items()):
-                art.update({k: v for k, v in made.items() if v})
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        photos = pool.submit(_step_pictures, work_order, steps, client) if steps else None
+        for made in pool.map(one, allowed.items()):
+            art.update({k: v for k, v in made.items() if v})
+        if photos:
+            got = photos.result()
+            credits = got.pop("credits", None)
+            art.update(got)
+            if credits:
+                art["credits"] = {**(art.get("credits") or {}), **credits}
     return art
 
 
@@ -784,11 +896,14 @@ def content_of(guide: dict, art: dict) -> dict:
 
 
 def event_name(work_order: dict | None) -> str:
-    """The job that makes a material: a guide has its own, and so do slides made straight from a topic (Phase 130)."""
-    from src.lms_agents.tools import topic_deck
+    """The job that makes a material: a guide has its own, and so do slides made straight from a topic (Phase 130) and
+    key terms (Phase 184)."""
+    from src.lms_agents.tools import key_terms, topic_deck
 
     if topic_deck.is_topic_deck(work_order):
         return topic_deck.EVENT
+    if key_terms.is_key_terms(work_order):
+        return key_terms.EVENT
     return EVENT if (work_order or {}).get("output_template_id") == TEMPLATE else "assignment/generation.requested"
 
 
@@ -800,12 +915,13 @@ def store(work_order: dict, guide: dict, art: dict, assignment_id: str) -> str:
     from src.lms_agents.crews.assignment_crew import _store_assignment
     from src.lms_agents.tools.teacher_guide_pages import render_guide
 
-    content = content_of(guide, art)
+    from src.lms_agents.tools import week_figures, week_story
+    content = week_story.attach(week_figures.attach(content_of(guide, art), work_order), work_order)
     kept = {k: v for k, v in work_order.items() if k not in ("guide_before", "guide_art", "guide_change", "guide_avoid")}
     qa = {"approved": bool(guide.get("checked")) and not guide.get("check_these"), "score": 100 if guide.get("checked") and not guide.get("check_these") else 80,
           "guide": {"checked": bool(guide.get("checked")), "check_these": guide.get("check_these") or []}}
     return _store_assignment(kept, content, {}, qa, {"student_html": "", "answer_key_html": render_guide(content, kept), "renderer": "python"},
-                             assignment_id=assignment_id)
+                             assignment_id=assignment_id, generated=True)
 
 
 def again(source: dict, *, change: str = "") -> dict:

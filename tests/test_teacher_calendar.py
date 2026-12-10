@@ -59,6 +59,12 @@ def teachers():
             tid = t["teacher_id"]
             cur.execute("DELETE FROM calendar_items WHERE teacher_id = %s::uuid", (tid,))
             cur.execute("DELETE FROM school_calendar WHERE teacher_id = %s::uuid", (tid,))
+            cur.execute("""DELETE FROM grades g USING submissions s, assignments a
+                           WHERE g.submission_id = s.submission_id AND s.assignment_id = a.assignment_id
+                             AND a.teacher_id = %s::uuid""", (tid,))
+            cur.execute("""DELETE FROM submissions s USING assignments a
+                           WHERE s.assignment_id = a.assignment_id AND a.teacher_id = %s::uuid""", (tid,))
+            cur.execute("DELETE FROM students WHERE class_id IN (SELECT class_id FROM classes WHERE teacher_id = %s)", (tid,))
             cur.execute("DELETE FROM assignments WHERE teacher_id = %s::uuid", (tid,))
             cur.execute("DELETE FROM lesson_plans WHERE teacher_id = %s::uuid", (tid,))
             cur.execute("DELETE FROM classes WHERE teacher_id = %s::uuid", (tid,))
@@ -382,6 +388,63 @@ class TestDays:
 # ---------------------------------------------------------------------------
 # Tenant isolation
 # ---------------------------------------------------------------------------
+
+def test_reusing_a_version_keeps_each_periods_date_and_print_history(teachers, alice_week):
+    teacher, stranger = teachers
+    target, sheet = str(uuid.uuid4()), alice_week["sheet"]
+    with httpx.Client(base_url=f"{API}/api/v1", headers=_auth(teacher), timeout=15) as client:
+        conn = get_connection()
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("""INSERT INTO classes (class_id, teacher_id, name, grade_level, subject, school_year)
+                               VALUES (%s, %s, 'Second period', '5', 'Math', '2030-2031')""",
+                            (target, teacher["teacher_id"]))
+        finally:
+            conn.close()
+        use = client.post(f"/assignments/{sheet}/use-in-class", json={"class_id": target, "assigned_date": WED})
+        use.raise_for_status()
+
+        def materials(cid, day):
+            response = client.get("/teacher-calendar/days", params={"start": day, "end": day, "class_id": cid})
+            response.raise_for_status()
+            return response.json()["days"][0]["materials"]
+
+        assert [row["assignment_id"] for row in materials(target, WED)] == [sheet]
+        assert materials(target, WED)[0]["printed_at"] is None
+        move = f"/manager/assignments/{sheet}/reschedule"
+        assert client.post(move, headers=_auth(stranger), json={"class_id": target, "assigned_date": FRI}).status_code == 404
+        client.post(move, json={"class_id": target, "assigned_date": FRI}).raise_for_status()
+        assert materials(target, WED) == []
+        assert [row["assignment_id"] for row in materials(target, FRI)] == [sheet]
+        assert alice_week["refined"] in {row["assignment_id"] for row in materials(alice_week["class_id"], MON)}
+        week = client.get(f"/manager/classes/{target}/week", params={"date": MON})
+        week.raise_for_status()
+        assert [item["assignment_id"] for item in week.json()["days"]["fri"]["assignments"]] == [sheet]
+
+        conn = get_connection()
+        try:
+            with conn, conn.cursor() as cur:
+                for cid in (alice_week["class_id"], target):
+                    cur.execute("""INSERT INTO sheet_codes (code, teacher_id, assignment_id, version, class_id)
+                                   VALUES (%s, %s, %s, 1, %s)""",
+                                (uuid.uuid4().hex[:10].upper(), teacher["teacher_id"], sheet, cid))
+        finally:
+            conn.close()
+        from tests.test_gradebook import _paper
+        from tests.test_print_for_class import _roster
+
+        for cid, name, score in ((target, "Jo", 4), (alice_week["class_id"], "Sam", 9)):
+            student = _roster(teacher, cid, [(1, name)])[1]
+            _paper(sheet, cid, student, [(score, 10)], approved=True)
+        for cid, day, name, score in ((target, FRI, "Jo", 4), (alice_week["class_id"], MON, "Sam", 9)):
+            gradebook = client.get(f"/gradebook/classes/{cid}", params={"term_id": "all"})
+            gradebook.raise_for_status()
+            column = next(row for row in gradebook.json()["columns"] if row["assignment_id"] == sheet)
+            assert column["date"] == day
+            student, = gradebook.json()["students"]
+            assert student["display_name"] == name
+            assert student["cells"][column["key"]]["earned"] == score
+
 
 class TestIsolation:
     def test_other_teacher_cannot_see_change_or_delete(self, teachers, alice_week):

@@ -4,15 +4,19 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { Menu, X, NotebookPen, Users, Upload, ChevronLeft, FileText } from 'lucide-react';
+import { useClassContext } from './ClassContext';
 import AccountMenu from './AccountMenu';
 import { useProductMode, isFullProduct } from '../lib/productMode';
 import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
+import { useLulia } from './lulia/LuliaContext';
+import { menuMark } from '../lib/menuMarks.mjs';
 
 // `full: true` marks non-launch surfaces that only appear in "full" product
 // mode. In launch mode (default) they are hidden, not removed. Flip the backend
 // LULIA_PRODUCT_MODE=full to bring them back.
 const navItems = [
-  { label: 'Dashboard',   icon: 'dashboard.png',  href: '/dashboard' },
+  // The page a teacher opens each morning (Phase 167): today's lesson, its sheets, and what is waiting.
+  { label: 'Today',       icon: 'dashboard.png',  href: '/dashboard' },
   // A folder for each class (Phase 56): its sheets, scans, grades and students.
   { label: 'Classes',     icon: 'classes.png',    href: '/classes' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
@@ -38,16 +42,23 @@ const navItems = [
 
 export default function Sidebar() {
   const pathname = usePathname();
+  const { environment, activeClassId } = useClassContext();
+  const studio = environment === 'high_school';
   const [open, setOpen] = useState(false);
   const mode = useProductMode();
   const worksheetLibraryOn = useWorksheetLibraryEnabled();
+  // What waits in the open class (Phase 167): papers to review beside Grades, an unapproved preview beside Next Week.
+  const waiting = useLulia()?.today?.waiting || null;
 
   // Don't show sidebar on admin pages
   if (pathname?.startsWith('/admin')) return null;
 
   // In launch mode, hide experimental/non-core surfaces (kept, just not linked).
   const items = (isFullProduct(mode) ? navItems : navItems.filter((it) => !it.full))
-    .filter((it) => !it.flag || (it.flag === 'worksheet_library' && worksheetLibraryOn));
+    .filter((it) => !it.flag || (it.flag === 'worksheet_library' && worksheetLibraryOn))
+    .map(item => studio && item.href === '/classes'
+      ? { ...item, label: 'Section folder', href: `/classes/${activeClassId}?tab=materials`, match: ['/classes'] }
+      : item);
   // Longest matching href wins, so /library stays inactive on /library/worksheets.
   const activeHref = items
     .flatMap((it) => it.match || [it.href])
@@ -61,10 +72,10 @@ export default function Sidebar() {
         className="md:hidden fixed top-0 left-0 right-0 h-14 flex items-center justify-between px-4 z-30"
         style={{ background: 'var(--warm-card)', borderBottom: '1px solid var(--border)' }}
       >
-        <Link href="/dashboard" className="flex items-center gap-2">
+        <Link href={studio ? '/studio' : '/dashboard'} className="flex items-center gap-2">
           <Image src="/icon.svg" alt="" width={32} height={32} />
           <span className="font-serif text-lg" style={{ color: 'var(--text-dark)' }}>
-            Lulia
+            {studio ? 'High School Studio' : 'Lulia'}
           </span>
         </Link>
         <button type="button" onClick={() => setOpen(!open)} aria-label={open ? 'Close navigation' : 'Open navigation'}
@@ -93,14 +104,14 @@ export default function Sidebar() {
       >
         {/* Logo */}
         <div className="px-5 pt-6 pb-5">
-          <Link href="/dashboard" className="flex items-center gap-3">
+          <Link href={studio ? '/studio' : '/dashboard'} className="flex items-center gap-3">
             <Image src="/icon.svg" alt="" width={42} height={42} />
             <div>
               <span className="font-serif text-[26px] leading-none" style={{ color: 'var(--text-dark)' }}>
-                Lulia
+                {studio ? 'High School Studio' : 'Lulia'}
               </span>
               <div className="text-[10px] font-semibold tracking-wider uppercase" style={{ color: 'var(--text-light)', marginTop: '-2px' }}>
-                Lesson Lab
+                {studio ? 'Lulia Lesson Lab' : 'Lesson Lab'}
               </div>
             </div>
           </Link>
@@ -109,19 +120,20 @@ export default function Sidebar() {
         {/* Navigation */}
         <nav className="px-3 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 130px - 80px)' }}>
           <Link
-            href="/environments"
+            href={studio ? '/studio' : '/environments'}
             onClick={() => setOpen(false)}
             className="flex items-center gap-2 px-3 py-2 mb-1 rounded-xl text-[13px] font-semibold"
             style={{ color: 'var(--text-light)' }}
             onMouseEnter={e => e.currentTarget.style.color = 'var(--coral)'}
             onMouseLeave={e => e.currentTarget.style.color = 'var(--text-light)'}
           >
-            <ChevronLeft className="w-4 h-4" /> Switch class
+            <ChevronLeft className="w-4 h-4" /> {studio ? 'Courses and periods' : 'Switch class'}
           </Link>
           <div className="space-y-1">
             {items.map((item) => {
               const matches = item.match || [item.href];
               const isActive = matches.includes(activeHref);
+              const mark = menuMark(item.href, waiting);
 
               return (
                 <Link
@@ -183,6 +195,13 @@ export default function Sidebar() {
                     </span>
                   ) : null}
                   {item.label}
+                  {mark && (
+                    <span className="ml-auto flex-shrink-0 rounded-full px-2 py-[1px] text-[11px] font-extrabold" title={mark.label}
+                      style={{ background: '#FBEBC8', color: '#7A5410', border: '1px solid #E9D08F' }}>
+                      <span aria-hidden="true">{mark.text}</span>
+                      <span className="sr-only">, {mark.label}</span>
+                    </span>
+                  )}
                 </Link>
               );
             })}

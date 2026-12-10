@@ -176,6 +176,8 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
         guide = row.get("output_template_id") == "teacher_guide"
         if guide and req.kind != "slides":
             raise _unavailable("A teacher guide saves its board pictures to Google Slides.")
+        if row.get("output_template_id") == "key_terms" and req.kind != "doc":
+            raise _unavailable("Key terms go to Google as a Doc.")
         if req.kind == "student_slides":
             return await _save_student_slides(conn, teacher_id, aid, row, deck, again=req.again)
         variant = "student" if req.kind == "form" else req.variant
@@ -191,9 +193,10 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
         if subject is None:
             # Not connected (or needs reconnecting): let the token call say which.
             await connections.get_access_token(teacher_id, "drive")
+        fingerprint = exports.source_export_fingerprint(row) if req.kind in ("doc", "form") else None
         if not req.again:
             found = await asyncio.to_thread(exports.existing, teacher_id, req.kind, subject=subject, assignment_id=aid,
-                                            variant=variant, version=row.get("version"))
+                                            variant=variant, version=row.get("version"), fingerprint=fingerprint)
             if found:
                 return {"kind": req.kind, "url": found["url"], "responder_url": found.get("responder_url"),
                         "existing": True}
@@ -224,6 +227,6 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher), c
             name = (title.replace("Teacher guide", "Board pictures", 1) if guide
                     else title + (" - Teacher" if req.variant == "teacher" else ""))
         result = await exports.upload_office_file(teacher_id, req.kind, name, data, assignment_id=aid, variant=variant,
-                                                  version=row.get("version"))
+                                                  version=row.get("version"), fingerprint=fingerprint)
         record_event("drive_save", assignment_id=aid, teacher_id=teacher_id, made=req.kind, variant=variant)
         return {**result, "kind": req.kind}

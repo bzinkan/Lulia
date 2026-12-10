@@ -96,7 +96,7 @@ export default function ChangeBox({ id, title = 'Tell Lulia what to change', cha
       <div aria-live="polite">{feedback}</div>
       {wordless
         ? <p className="text-[12px] mt-2 font-bold" role="status" style={{ color: 'var(--text-mid)' }}>{NEEDS_WORDS} For example “make the first day’s worksheet like this”.</p>
-        : hint && <p className="text-[12px] mt-2" style={{ color: 'var(--text-light)' }}>{hint} You can paste a picture to show what you mean.</p>}
+        : hint && <p className="text-[12px] mt-2" style={{ color: 'var(--text-light)' }}>{hint} You can attach a picture, a PDF or a Word file to show what you mean.</p>}
     </div>
   );
 }

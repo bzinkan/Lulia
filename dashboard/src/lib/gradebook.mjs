@@ -85,6 +85,34 @@ export function markedLine(status, student, column, cell) {
   return null;
 }
 
+/**
+ * What Save does with the score box in a cell's popover: 'save' a new score, 'next' when
+ * nothing changes (the box is empty, or holds the score the teacher already typed), so the
+ * teacher can Enter past a student they leave as they are, or 'invalid'.
+ */
+export function scoreStep(text, cell) {
+  const typed = String(text ?? '').trim();
+  if (typed === '') return 'next';
+  const value = Number(typed);
+  if (Number.isNaN(value) || value < 0) return 'invalid';
+  if (cell?.state === 'typed' && cell.earned != null && Number(cell.earned) === value) return 'next';
+  return 'save';
+}
+
+// The lists on Review; an address that names one of them (?filter=ready) is asking for Review.
+const REVIEW_LISTS = ['review', 'ready', 'approved', 'all'];
+
+/**
+ * Which part of Grades opens (2026-12-09, Brian: "When i click on grades in the left panel it should open up
+ * the gradebook first"): the gradebook, unless the address asks for Review by name (?view=review) or by one
+ * of its lists, as a link that means "approve these papers" does.
+ */
+export function gradesView(params) {
+  const view = params?.get('view');
+  if (view === 'review' || view === 'gradebook') return view;
+  return REVIEW_LISTS.includes(params?.get('filter')) ? 'review' : 'gradebook';
+}
+
 /** What a student's own Google file is called on a button: slides, doc, sheet or form (Phase 149). */
 export function googleFileName(url) {
   const value = String(url || '');

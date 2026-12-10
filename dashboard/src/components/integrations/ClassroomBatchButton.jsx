@@ -15,7 +15,7 @@ const fieldStyle = { border: '1px solid var(--border)', background: 'white', col
  * Send several to Classroom (Phase 125): the pack's student materials, each as its own private
  * draft in one course. Hidden until the pack has two to send, or when Classroom is switched off.
  */
-export default function ClassroomBatchButton({ items, classroom, labelFor }) {
+export default function ClassroomBatchButton({ items, classroom, labelFor, preferredClassId }) {
   const [opened, setOpened] = useState(null);
   const [connecting, setConnecting] = useState(false);
   const ids = sendable(items).map((item) => item.assignment_id).join(',');
@@ -42,12 +42,12 @@ export default function ClassroomBatchButton({ items, classroom, labelFor }) {
         style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
         <Send className="w-3.5 h-3.5" aria-hidden /> {connecting ? 'Opening Google…' : 'Send several to Classroom'}
       </button>
-      {opened && <BatchWindow items={items} classroom={classroom} labelFor={labelFor} start={opened} onClose={() => setOpened(null)} />}
+      {opened && <BatchWindow preferredClassId={preferredClassId} items={items} classroom={classroom} labelFor={labelFor} start={opened} onClose={() => setOpened(null)} />}
     </>
   );
 }
 
-function BatchWindow({ items, classroom, labelFor, start, onClose }) {
+function BatchWindow({ items, classroom, labelFor, start, onClose, preferredClassId }) {
   const dialog = useRef(null);
   const live = useRef(true);
   const stop = useRef(false);
@@ -68,7 +68,9 @@ function BatchWindow({ items, classroom, labelFor, start, onClose }) {
   const [checking, setChecking] = useState(null);
   const [needsWrite, setNeedsWrite] = useState(!classroom.can_write);
 
-  const path = `/classroom/drafts?${list.map((item) => `assignment_id=${encodeURIComponent(item.assignment_id)}`).join('&')}`;
+  const query = new URLSearchParams(list.map(item => ['assignment_id', item.assignment_id]));
+  if (preferredClassId) query.set('class_id', preferredClassId);
+  const path = `/classroom/drafts?${query}`;
   const courses = choices?.courses || [];
   const chosen = courses.find((item) => item.id === course) || (courses.length === 1 ? courses[0] : null);
   const to = chosen?.id || '';
@@ -263,7 +265,7 @@ function BatchWindow({ items, classroom, labelFor, start, onClose }) {
       </dialog>
       {checking && (
         <DraftReview assignmentId={checking.id} initialTitle={titleOf(checking)} classroom={classroom}
-          initialCourse={to} uncertain onClose={checked} />
+          preferredClassId={preferredClassId} initialCourse={to} uncertain onClose={checked} />
       )}
     </>
   );

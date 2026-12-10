@@ -13,6 +13,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  lint:
+    name: Python undefined names
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff==0.15.12
+      - run: python -m ruff check src scripts tests infra alembic --isolated --select F821,F823
+
   api:
     name: API tests on a clean database
     runs-on: ubuntu-latest
@@ -49,10 +61,12 @@ jobs:
         run: node --test tests/*.test.mjs
       - name: Test Lulia for Chrome
         run: node --test ../extension/tests/*.test.mjs
-      - run: npm run build
-        env:
-          NEXT_PUBLIC_API_URL: https://api.lulialessonlab.com
-          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Build the production dashboard image
+        run: |
+          docker build --pull --tag lulia-dashboard-ci \
+            --build-arg NEXT_PUBLIC_API_URL=https://api.lulialessonlab.com \
+            --build-arg NEXT_PUBLIC_S3_PUBLIC_URL=https://files.lulialessonlab.com/lulia-generated \
+            .
 
   infrastructure:
     name: Terraform and file gate

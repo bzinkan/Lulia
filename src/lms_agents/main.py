@@ -1,10 +1,16 @@
 """Lulia Lesson Lab FastAPI application entry point."""
+import asyncio
 import logging
 import os
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
+from src.lms_agents.tools.credit_manager import InsufficientCredits
+from src.lms_agents.tools.db import check_database
 from src.lms_agents.tools.observability import (
     RequestIdMiddleware,
     configure_logging,
@@ -146,6 +152,12 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
+@app.exception_handler(InsufficientCredits)
+async def insufficient_credits(_request, exc: InsufficientCredits):
+    return JSONResponse({"error": str(exc), "cost": exc.cost, "balance": exc.balance, "needed": exc.cost}, status_code=402)
+
+
+
 @app.get("/health")
 async def health_check():
     """Liveness probe: fast, no external deps."""
@@ -172,33 +184,44 @@ async def public_config():
     }
 
 
+# The ALB waits five seconds. Leave time for the response after the DB check.
+_READINESS_RESPONSE_TIMEOUT = 4.0
+_readiness_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="db-readiness")
+_readiness_lock = threading.Lock()
+_readiness_check: Future[bool] | None = None
+_readiness_waiters: dict[asyncio.AbstractEventLoop, asyncio.Future[bool]] = {}
+
+
+def _check_readiness() -> bool:
+    try:
+        check_database()
+    except Exception as exc:
+        log.warning("readiness_failed", extra={"error_type": type(exc).__name__})
+        return False
+    return True
+
+
 @app.get("/ready")
 async def readiness_check():
-    """Readiness probe: verifies the app can serve traffic (DB reachable).
-
-    Used by cloud health probes so an app instance with a broken DB connection
-    is pulled out of rotation even if the process is alive.
-    """
+    """Check the database even when all application connections are in use."""
+    global _readiness_check
+    loop = asyncio.get_running_loop()
+    with _readiness_lock:
+        if _readiness_check is None or _readiness_check.done():
+            _readiness_check = _readiness_executor.submit(_check_readiness)
+            _readiness_waiters.clear()
+        waiter = _readiness_waiters.get(loop)
+        if waiter is None:
+            # Each wrapper adds a callback retained by the worker until it finishes.
+            waiter = asyncio.wrap_future(_readiness_check, loop=loop)
+            _readiness_waiters[loop] = waiter
     try:
-        from src.lms_agents.tools.db import get_connection
-        conn = get_connection()
-        try:
-            cur = conn.cursor()
-            cur.execute("SELECT 1")
-            cur.fetchone()
-            cur.close()
-        finally:
-            # get_connection() returns a live connection; close so we don't
-            # starve the pool (or leak a raw connection pre-pool).
-            try:
-                conn.close()
-            except Exception:
-                pass
-        return {"status": "ready"}
-    except Exception as e:
-        log.error("readiness_failed", extra={"exc": str(e)})
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=503, content={"status": "not_ready", "error": str(e)})
+        # Each request has its own deadline and leaves the shared wait intact.
+        if await asyncio.wait_for(asyncio.shield(waiter), _READINESS_RESPONSE_TIMEOUT):
+            return {"status": "ready"}
+    except TimeoutError:
+        log.warning("readiness_timed_out", extra={"timeout_seconds": _READINESS_RESPONSE_TIMEOUT})
+    return JSONResponse(status_code=503, content={"status": "not_ready"})
 
 
 # --- Route registration ---
@@ -209,7 +232,7 @@ from src.lms_agents.routers import (
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
     gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, score_files, bookmark, chat_pictures,
-    class_games, library, year_plan,
+    class_games, library, year_plan, own_days, course_standards,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -272,12 +295,14 @@ app.include_router(stripe_webhooks.router)  # No prefix — webhook path is hard
 app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(images.router, prefix="/api/v1")
 app.include_router(classes.router, prefix="/api/v1")
+app.include_router(course_standards.router, prefix="/api/v1")
 app.include_router(class_pacing.router, prefix="/api/v1")
 app.include_router(textbook.router, prefix="/api/v1")  # Phase 106: textbook lessons from the teacher's HMH pages
 app.include_router(class_intelligence.router, prefix="/api/v1")
 app.include_router(teacher_dna.router, prefix="/api/v1")
 app.include_router(next_week.router, prefix="/api/v1")
 app.include_router(year_plan.router, prefix="/api/v1")  # Phase 164: the rest of a class's year
+app.include_router(own_days.router, prefix="/api/v1")  # Phase 169: days a class keeps for the teacher's own plans
 app.include_router(quality.router, prefix="/api/v1")
 app.include_router(google_generate.router, prefix="/api/v1")
 app.include_router(canva.router, prefix="/api/v1")

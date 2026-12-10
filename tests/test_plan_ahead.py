@@ -327,6 +327,7 @@ def test_lulia_suggests_lessons_and_their_days_and_they_become_the_plan(monkeypa
     from tests.test_print_for_class import _sql
     from tests.test_scan_batches import _auth, _new_class, _register
     from src.lms_agents.tools import week_focus
+    _today(monkeypatch, date(2026, 12, 2))      # the week of 2026-12-07 is still ahead, as when this was written
     teacher = _register("plan-ahead-lulia")
     class_id = _new_class(teacher)
     client = _client(_auth(teacher))

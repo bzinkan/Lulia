@@ -38,27 +38,42 @@ def _usage(wo: dict, aid: str):
         browser_task_id=(wo.get("browser_material") or {}).get("pilot_task_id"),
     )
 
-def charge_for(wo: dict, aid: str) -> dict:
-    """Reserve a material's credits (gated by CREDITS_ENFORCED, default off)."""
-    from src.lms_agents.tools.credit_manager import (
-        credits_enforced, charge_credits, estimate_cost,
-    )
-    # A teacher is never charged for a draft they did not ask for.
+def check_funds_for(wo: dict, aid: str) -> dict:
+    """Skip terminal replays and check the wallet before doing model work."""
+    from src.lms_agents.tools.credit_manager import InsufficientCredits, check_generation_funds, credits_enforced
+
     if not credits_enforced() or wo.get("prepared"):
-        return {"enforced": False, "charged": False}
-    teacher_id = wo.get("teacher_id")
-    cost = estimate_cost(
-        wo.get("output_template_id", "worksheet"),
-        len(wo.get("accommodation_versions") or []),
-    )
-    if not teacher_id or cost <= 0:
-        return {"enforced": True, "charged": False, "cost": cost}
-    res = charge_credits(
-        teacher_id, cost, reference_type="assignment", reference_id=aid,
-        description=f"Assignment generation ({wo.get('output_template_id', 'worksheet')})",
-    )
-    return {"enforced": True, "charged": bool(res.get("success")),
-            "cost": cost, "error": res.get("error")}
+        return {}
+    with transaction() as cur:
+        cur.execute("""SELECT status, EXISTS (
+                         SELECT 1 FROM credit_transactions_v2 WHERE teacher_id=%s AND reference_id=%s
+                         AND reference_type='assignment' AND type='generation_charge') AS reserved
+                       FROM assignments WHERE teacher_id=%s AND assignment_id=%s""",
+                    (wo["teacher_id"], aid, wo["teacher_id"], aid))
+        material = cur.fetchone()
+    if not material:
+        raise ValueError("Assignment not found")
+    if material["status"] != "generating":
+        return {"terminal_status": material["status"]}
+    if not material["reserved"]:
+        try:
+            check_generation_funds(wo)
+        except InsufficientCredits:
+            return {"insufficient": True}
+    return {}
+
+
+def publish_material(aid, store, *args, **kwargs):
+    """Another job can spend the last credits between the early check and publication."""
+    from src.lms_agents.crews.assignment_crew import mark_assignment_failed
+    from src.lms_agents.tools.credit_manager import InsufficientCredits
+
+    try:
+        store(*args, **kwargs)
+    except InsufficientCredits as exc:
+        mark_assignment_failed(aid, str(exc))
+        return {"assignment_id": aid, "status": "failed", "error": "insufficient_credits"}
+    return {"assignment_id": aid, "status": "complete"}
 
 
 # Ship rule: assignment_crew.qa_verdict_passes (no blocking defect, no fixed check failed).
@@ -76,7 +91,8 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
         # Older direct invocations already supply the generation payload.
         trigger = data["event"]
         if not isinstance(trigger, dict) or trigger.get("name") not in (
-                "assignment/generation.requested", "guide/generation.requested", "slides/generation.requested"):
+                "assignment/generation.requested", "guide/generation.requested", "slides/generation.requested",
+                "key-terms/generation.requested"):
             return
         data = trigger.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("work_order"), dict):
@@ -111,6 +127,7 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
 @inngest_client.create_function(
     fn_id="assignment-generation",
     trigger=inngest.TriggerEvent(event="assignment/generation.requested"),
+    idempotency="event.data.assignment_id",
     retries=1,
     # Cap parallelism: a week-plan fan-out can request 10-20 of these at once,
     # and each step opens DB connections — keep well under the B2ms pool (50).
@@ -122,17 +139,18 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     aid = ctx.event.data["assignment_id"]
     skip_format = ctx.event.data.get("skip_format", False)
 
-    # Phase 0: reserve credits (gated by CREDITS_ENFORCED, default OFF). This is
-    # the single choke point for BOTH the direct POST /assignments/generate path
-    # AND the plan fan-out — every material runs through here — so charging here
-    # covers both with no double-charge. If the teacher can't afford it, abort
-    # before doing any LLM work. Refunded by _on_assignment_failure on failure.
+    # Preserve the step name so in-flight runs retain their historical reservation.
     @in_thread
     def _charge():
-        return charge_for(wo, aid)
+        from src.lms_agents.tools.humanities_sources import preflight
+        if issues := preflight(wo):
+            raise ValueError(" ".join(issues))
+        return check_funds_for(wo, aid)
 
     charge = await step.run("charge-credits", _charge)
-    if charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0:
+    if charge.get("terminal_status"):
+        return {"assignment_id": aid, "status": charge["terminal_status"]}
+    if charge.get("insufficient") or (charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0):
         @in_thread
         def _mark_broke():
             from src.lms_agents.crews.assignment_crew import mark_assignment_failed
@@ -191,7 +209,21 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     eff_wo = best.get("work_order") or wo
     if wo.get("prepared"):
         eff_wo = {**eff_wo, "prepared": True}
-    from src.lms_agents.tools import slide_artwork
+    from src.lms_agents.tools import science_drawings, slide_artwork
+
+    # Science pictures the checked sheet asks for, painted by Sunburst before anything is drawn (Phase 173).
+    if science_drawings.wanted(best["content"]):
+        @in_thread
+        def _draw():
+            from src.lms_agents.crews.assignment_crew import set_stage
+            set_stage(aid, "drawing")
+            with _usage(wo, aid):
+                drawn, report = science_drawings.draw_sheet(best["content"], eff_wo)
+            return {"content": drawn, "report": report}
+
+        painted = await step.run("draw-pictures", _draw)
+        best["content"] = painted["content"]
+        best["qa"] = {**(best.get("qa") or {}), "drawings": painted["report"]}
 
     student_slides = wo.get("delivery") == "student_slides"
     slide_lesson = {}
@@ -204,6 +236,19 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
                 return student_slide_lesson.write(eff_wo, best["content"])
 
         slide_lesson = await step.run("teach-student-slides", _teach)
+    tutorial_pictures = {}
+    if slide_lesson.get("slides"):
+        @in_thread
+        def _paint_tutorial():
+            from src.lms_agents.crews.assignment_crew import set_stage
+            set_stage(aid, "drawing")
+            with _usage(wo, aid):
+                return student_slide_lesson.paint(
+                    {**eff_wo, "teacher_id": wo["teacher_id"], "slide_image_style": wo.get("slide_image_style")},
+                    slide_lesson)
+
+        # A picture for each slide of the tutorial, painted at the same time and checked (Phase 174).
+        tutorial_pictures = await step.run("paint-tutorial", _paint_tutorial)
     worksheet_image = None
     if wo.get("illustrate_worksheet") and eff_wo.get("output_template_id") == "worksheet" and not student_slides:
         worksheet_image = slide_artwork.worksheet_image_request(best["content"])
@@ -214,7 +259,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         @in_thread
         def _illustrate():
             return slide_artwork.make_cover_art(wo["teacher_id"], topic, printable=bool(worksheet_image),
-                                                image_style=wo.get("slide_image_style"))
+                                                image_style=slide_artwork.image_style_for(wo), subject=slide_artwork.art_subject(wo))
 
         if cover := await step.run("illustrate-material", _illustrate):
             if worksheet_image:
@@ -235,7 +280,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
             }
             for field, scene in targets.items():
                 if scene and (picture := slide_artwork.make_cover_art(
-                        wo["teacher_id"], scene, image_style=wo.get("slide_image_style"), instructional=True)):
+                        wo["teacher_id"], scene, image_style=slide_artwork.image_style_for(wo), instructional=True)):
                     pictures[field] = picture
             return pictures
 
@@ -272,6 +317,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         best["content"][slide_artwork.FIELD] = slide_cover
     if slide_lesson:
         best["content"][student_slide_lesson.FIELD] = slide_lesson
+    if tutorial_pictures:
+        best["content"][slide_artwork.TUTORIAL_PICTURES] = tutorial_pictures
     best["content"].update(digital_images)
     format_output = {
         "student_html": fmt_student.get("student_html", ""),
@@ -285,10 +332,10 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     def _finalize():
         from src.lms_agents.crews.assignment_crew import finalize_assignment
         with _usage(wo, aid):
-            return finalize_assignment(
+            return publish_material(aid, finalize_assignment,
                 eff_wo, curriculum_output, best["content"], best["rubric"], best["qa"], format_output, aid,
                 pedagogy_brief=pedagogy_brief,
             )
 
-    await step.run("store", _finalize)
-    return {"assignment_id": aid, "status": "complete"}
+    published = await step.run("store", _finalize)
+    return published if isinstance(published, dict) and published.get("status") == "failed" else {"assignment_id": aid, "status": "complete"}

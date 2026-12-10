@@ -11,6 +11,7 @@ test('a sheet offers a Form, a Doc and Slides; a deck and student slides offer S
   assert.deepEqual(googleChoicesFor('teacher_guide'), [{ kind: 'slides', label: 'Google Slides' }]);
   assert.deepEqual(googleChoicesFor('student_slides').map((c) => c.kind), ['student_slides']);
   assert.deepEqual(googleChoicesFor('label_diagram'), []);
+  assert.deepEqual(googleChoicesFor('key_terms'), [{ kind: 'doc', label: 'Google Doc' }]);
   assert.deepEqual(googleChoicesFor(undefined).map((c) => c.kind), ['form', 'doc', 'slides']);
 });
 
@@ -20,6 +21,13 @@ test('a saved Form says how many questions mark themselves', () => {
     'Google Form made. 4 questions mark themselves, 2 for you to mark in Forms. 1 image could not go in. Check the Form.');
   assert.match(googleResult('form', { pictures_missing: 1, drawings_pending: true }).message, /Form is unpublished/);
   assert.equal(googleResult('form', { existing: true, url: 'u' }).message, 'This sheet already has a Google Form.');
+});
+
+test('a Form says which items Google would only take as plain text', () => {
+  assert.equal(googleResult('form', { graded: 4, manual: 4, plain: 1 }).message,
+    'Google Form made. 4 questions mark themselves, 4 for you to mark in Forms. Google would not take 1 item as written, so it is in the Form as plain text. Check it there.');
+  assert.match(googleResult('form', { graded: 2, manual: 3, plain: 2 }).message, /would not take 2 items as written, so they are in the Form as plain text\. Check them there\.$/);
+  assert.doesNotMatch(googleResult('form', { graded: 5, manual: 3, plain: 0 }).message, /plain text/);
 });
 
 test('other files name the Google place they went to', () => {

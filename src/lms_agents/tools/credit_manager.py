@@ -12,21 +12,16 @@ import psycopg2
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.config.feature_flags import billing_enabled
 from src.lms_agents.config.pricing import get_credit_cost, TIERS
 
 log = logging.getLogger(__name__)
 
 
 def credits_enforced() -> bool:
-    """Master switch for charging credits on assignment generation.
+    """Meter generated work when billing is on, or during an explicit metering pilot."""
+    return billing_enabled() or os.environ.get("CREDITS_ENFORCED", "0") == "1"
 
-    Default OFF so deploying the wiring can never 402 teachers who don't yet have
-    a provisioned balance. Flip CREDITS_ENFORCED=1 only AFTER (a) free-tier
-    grant-on-signup and (b) a one-time balance backfill for existing teachers are
-    in place. clips/videos/games already enforce unconditionally; this gate is
-    specific to the high-volume assignment path being turned on safely.
-    """
-    return os.environ.get("CREDITS_ENFORCED", "0") == "1"
 
 
 def get_balance(teacher_id: str) -> int:
@@ -64,6 +59,82 @@ def check_credits(teacher_id: str, cost: int) -> dict:
     }
 
 
+class InsufficientCredits(Exception):
+    def __init__(self, cost: int, balance: int):
+        self.cost = cost
+        self.balance = balance
+        unit = "credit" if cost == 1 else "credits"
+        super().__init__(f"This work needs {cost} {unit}. You have {balance} available.")
+
+
+def check_generation_funds(work_order: dict) -> None:
+    if credits_enforced() and not work_order.get("prepared"):
+        cost = estimate_cost(work_order.get("output_template_id", "worksheet"),
+                             len(work_order.get("accommodation_versions") or []))
+        funds = check_credits(work_order["teacher_id"], cost)
+        if not funds["sufficient"]:
+            raise InsufficientCredits(cost, funds["balance"])
+
+
+def _debit(cur, teacher_id, cost, reference_type, reference_id, description):
+    """Spend the teacher's monthly credits first, preserving purchased rollover."""
+    cur.execute(
+        """SELECT credit_balance, COALESCE(credits_purchased, 0)
+           FROM teachers WHERE teacher_id = %s FOR UPDATE""",
+        (teacher_id,),
+    )
+    row = cur.fetchone()
+    if not row:
+        return {"success": False, "error": "Teacher not found"}
+
+    monthly, purchased = row
+    monthly = monthly or 0
+    purchased = purchased or 0
+    total = monthly + purchased
+
+    if total < cost:
+        return {
+            "success": False, "error": "Insufficient credits",
+            "balance": total, "monthly": monthly, "purchased": purchased, "cost": cost,
+        }
+
+    # Spend monthly first, then purchased
+    monthly_used = min(cost, monthly)
+    purchased_used = cost - monthly_used
+    new_monthly = monthly - monthly_used
+    new_purchased = purchased - purchased_used
+    new_total = new_monthly + new_purchased
+
+    transaction_id = str(uuid4())
+
+    cur.execute(
+        "UPDATE teachers SET credit_balance = %s, credits_purchased = %s WHERE teacher_id = %s",
+        (new_monthly, new_purchased, teacher_id),
+    )
+    cur.execute(
+        """INSERT INTO credit_transactions_v2
+           (transaction_id, teacher_id, type, amount, balance_after,
+            reference_type, reference_id, description, metadata)
+           VALUES (%s, %s, 'generation_charge', %s, %s, %s, %s, %s, %s)""",
+        (transaction_id, teacher_id, -cost, new_total,
+         reference_type, reference_id, description,
+         Json({"monthly_used": monthly_used, "purchased_used": purchased_used})),
+    )
+    log.info(
+        f"[Credits] Charged {cost} from {teacher_id[:8]} "
+        f"({monthly_used} monthly + {purchased_used} purchased), total: {new_total}"
+    )
+    return {
+        "success": True,
+        "balance_after": new_total,
+        "monthly_after": new_monthly,
+        "purchased_after": new_purchased,
+        "monthly_used": monthly_used,
+        "purchased_used": purchased_used,
+        "transaction_id": transaction_id,
+    }
+
+
 def charge_credits(
     teacher_id: str,
     cost: int,
@@ -71,87 +142,32 @@ def charge_credits(
     reference_id: str = "",
     description: str = "",
 ) -> dict:
-    """
-    Atomically charge credits with dual-bucket spend order: monthly first, then purchased.
-
-    Monthly credits (credit_balance column) expire at the end of each billing cycle,
-    so we spend them first to avoid wasting them. Purchased credits (credits_purchased
-    column) never expire and roll over indefinitely.
-
-    Uses SELECT FOR UPDATE to prevent race conditions.
-    Returns {success, balance_after, monthly_used, purchased_used, transaction_id}.
-    """
-    conn = get_connection()
-    conn.autocommit = False
-    cur = conn.cursor()
-
+    """Atomically spend credits for products that manage their own lifecycle."""
     try:
-        cur.execute(
-            """SELECT credit_balance, COALESCE(credits_purchased, 0), tier
-               FROM teachers WHERE teacher_id = %s FOR UPDATE""",
-            (teacher_id,),
-        )
-        row = cur.fetchone()
-        if not row:
-            conn.rollback()
-            return {"success": False, "error": "Teacher not found"}
+        with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+            return _debit(cur, teacher_id, cost, reference_type, reference_id, description)
+    except Exception as exc:
+        log.exception("Credit charge failed")
+        return {"success": False, "error": str(exc)}
 
-        monthly, purchased, tier = row
-        monthly = monthly or 0
-        purchased = purchased or 0
-        total = monthly + purchased
 
-        if total < cost:
-            conn.rollback()
-            return {
-                "success": False, "error": "Insufficient credits",
-                "balance": total, "monthly": monthly, "purchased": purchased, "cost": cost,
-            }
-
-        # Spend monthly first, then purchased
-        monthly_used = min(cost, monthly)
-        purchased_used = cost - monthly_used
-        new_monthly = monthly - monthly_used
-        new_purchased = purchased - purchased_used
-        new_total = new_monthly + new_purchased
-
-        transaction_id = str(uuid4())
-
-        cur.execute(
-            "UPDATE teachers SET credit_balance = %s, credits_purchased = %s WHERE teacher_id = %s",
-            (new_monthly, new_purchased, teacher_id),
-        )
-        cur.execute(
-            """INSERT INTO credit_transactions_v2
-               (transaction_id, teacher_id, type, amount, balance_after,
-                reference_type, reference_id, description, metadata)
-               VALUES (%s, %s, 'generation_charge', %s, %s, %s, %s, %s, %s)""",
-            (transaction_id, teacher_id, -cost, new_total,
-             reference_type, reference_id, description,
-             Json({"monthly_used": monthly_used, "purchased_used": purchased_used})),
-        )
-        conn.commit()
-        log.info(
-            f"[Credits] Charged {cost} from {teacher_id[:8]} "
-            f"({monthly_used} monthly + {purchased_used} purchased), total: {new_total}"
-        )
-        return {
-            "success": True,
-            "balance_after": new_total,
-            "monthly_after": new_monthly,
-            "purchased_after": new_purchased,
-            "monthly_used": monthly_used,
-            "purchased_used": purchased_used,
-            "transaction_id": transaction_id,
-        }
-
-    except Exception as e:
-        conn.rollback()
-        log.error(f"[Credits] Charge failed: {e}")
-        return {"success": False, "error": str(e)}
-    finally:
-        cur.close()
-        conn.close()
+def debit_generated_material(cur, work_order: dict, assignment_id: str) -> None:
+    """Charge in the transaction publishing this material, including legacy reserved jobs."""
+    teacher = work_order["teacher_id"]
+    cur.execute("""SELECT 1 FROM credit_transactions_v2 WHERE teacher_id=%s
+                   AND type='generation_charge' AND reference_type='assignment' AND reference_id=%s""",
+                (teacher, assignment_id))
+    if cur.fetchone():
+        return
+    template = work_order.get("output_template_id", "worksheet")
+    cost = estimate_cost(template, len(work_order.get("accommodation_versions") or []))
+    if cost == 0:
+        return
+    result = _debit(cur, teacher, cost, "assignment", assignment_id, f"Assignment generation ({template})")
+    if not result["success"]:
+        if "balance" in result:
+            raise InsufficientCredits(cost, result["balance"])
+        raise RuntimeError(result["error"])
 
 
 def charge_for_clip(

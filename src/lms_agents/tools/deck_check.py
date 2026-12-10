@@ -18,6 +18,7 @@ from copy import deepcopy
 from typing import Any, Callable, Optional
 
 from src.lms_agents.tools import equation_check
+from src.lms_agents.tools.math_notation import unreadable_fields, unreadable_math
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ def slide_parts(content: dict, work_order: dict) -> list[tuple]:
     parts = []
     for slide in deck_slides(content, work_order, teacher=False):
         kind = {"worked": "worked_example", "practice": "question"}.get(slide["kind"], slide["kind"])
-        if kind in ("teach", "question", "passage"):
+        if kind in ("teach", "question", "passage", "rubric"):
             seen[kind] = seen.get(kind, 0) + 1
             parts.append((kind, seen[kind]))
         else:
@@ -71,7 +72,15 @@ def words_of(content: dict) -> list[dict]:
 
 def plain(content: dict, work_order: dict, *, own_questions: bool = True) -> list[dict]:
     """The slides as a person reads them, numbered, with what the teacher says and the key."""
+    from src.lms_agents.tools import science_drawings
+
+    content = science_drawings.for_model(content)         # a painted picture's storage key is not for the reader
     deck = content.get("deck") or {}
+    from src.lms_agents.tools.humanities_export import deck_readings, rubric_pages
+    from src.lms_agents.tools.slide_html_builder import band_for
+    meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    pages = deck_readings(content, band_for(work_order.get("grade_level") or meta.get("grade")))   # as deck_slides pages it
+    criteria = rubric_pages(content)
     notes = deck.get("practice_notes") or {}
     questions = _questions(content)
     out: list[dict] = []
@@ -101,10 +110,14 @@ def plain(content: dict, work_order: dict, *, own_questions: bool = True) -> lis
                 row["picture"] = q["visual"]
             if notes.get(str(q.get("question_number"))):
                 row["teacher_note"] = notes[str(q.get("question_number"))]
-            if not own_questions:
+            if q.get("evidence_refs"):
+                row["evidence_refs"] = q["evidence_refs"]
+            if not own_questions and not content.get("sources"):
                 row["checked_before"] = True
         elif part[0] == "passage":
-            row["reading"] = "part of the sheet's passage"
+            row["reading"] = pages[part[1] - 1]
+        elif part[0] == "rubric":
+            row["rubric"] = criteria[part[1] - 1]
         elif part[0] == "closing":
             row["exit_question"] = (deck.get("closing") or {}).get("prompt")
         out.append({k: v for k, v in row.items() if v not in (None, "", [])})
@@ -151,6 +164,33 @@ def _student_text(content: dict, *, own_questions: bool) -> list[tuple[tuple, st
     if deck.get("closing"):
         out.append((("closing",), str(deck["closing"].get("prompt") or "")))
     return out
+
+
+def unreadable_parts(content: dict, *, own_questions: bool = True) -> list[tuple[tuple, list[str]]]:
+    """Each part of the slides whose words would show LaTeX as it was written, as code and not as math, with what
+    would show: a slide's words, what the teacher says, a picture's labels and the key. A sheet's own questions and
+    words were checked with the sheet."""
+    deck = content.get("deck") or {}
+    notes = deck.get("practice_notes") or {}
+    places: list[tuple[tuple, Any]] = [
+        (("title",), deck.get("title")),
+        (("objective",), [deck.get("objective"), deck.get("objective_notes"), words_of(content) if own_questions else None]),
+        *((("teach", i), t) for i, t in enumerate(deck.get("teach") or [], start=1)),
+        (("worked_example",), deck.get("worked_example")),
+        (("closing",), deck.get("closing")),
+        *((("question", i), [q if own_questions else None, notes.get(str(q.get("question_number")))])
+          for i, q in enumerate(_questions(content), start=1)),
+    ]
+    return [(path, bad) for path, bad in ((path, unreadable_fields(value)) for path, value in places) if bad]
+
+
+def part_name(path: tuple) -> str:
+    """A part of the slides as a teacher or a writer reads it."""
+    named = {"title": "the title slide", "objective": "the goal slide", "worked_example": "the worked example",
+             "closing": "the exit question"}
+    if path[0] in named:
+        return named[path[0]]
+    return f"{'teach slide' if path[0] == 'teach' else 'practice question'} {path[1]}" if len(path) > 1 else "the slides"
 
 
 def problems(content: dict, work_order: dict, *, own_questions: bool = True) -> list[dict]:
@@ -202,10 +242,13 @@ def problems(content: dict, work_order: dict, *, own_questions: bool = True) -> 
         for path, text in shown:
             if pattern.search(text):
                 add(path, "above_grade", f"it says \"{term}\", which this grade does not use", f"Say it without \"{term}\".")
+    for path, bad in unreadable_parts(content, own_questions=own_questions):
+        add(path, "unreadable_math", f"{', '.join(bad[:3])} would show as code, not as math",
+            "Write that math with only the commands that typeset, or in words.")
     return found
 
 
-def without(content: dict, found: list[dict]) -> tuple[dict, list[dict]]:
+def without(content: dict, found: list[dict], *, own_questions: bool = True) -> tuple[dict, list[dict]]:
     """The deck with what is certainly wrong taken out where a deck can spare it, and what could not be taken out."""
     content = deepcopy(content)
     deck = content.get("deck") or {}
@@ -213,7 +256,35 @@ def without(content: dict, found: list[dict]) -> tuple[dict, list[dict]]:
     drop_questions: set[int] = set()
     for f in found:
         head = f["path"][0]
-        if head == "worked_example" and f["kind"] in ("wrong_answer", "false_statement"):
+        if f["kind"] == "unreadable_math":
+            # Math that would show as code goes with its bullet, step, teacher's note or question where the slide
+            # can spare it; what is left is listed for the teacher.
+            if head == "teach":
+                slide = deck["teach"][f["path"][1] - 1]
+                keep = [b for b in slide.get("bullets") or [] if not unreadable_math(b)]
+                if keep and len(keep) < len(slide.get("bullets") or []):
+                    slide["bullets"] = keep
+                still = unreadable_fields(slide)
+            elif head == "worked_example":
+                example = deck.get("worked_example") or {}
+                keep = [s for s in example.get("steps") or [] if not unreadable_math(s)]
+                if keep and len(keep) < len(example.get("steps") or []):
+                    example["steps"] = keep
+                still = unreadable_fields(example)
+            elif head == "question":
+                question = _questions(content)[f["path"][1] - 1]
+                notes = deck.get("practice_notes") or {}
+                if unreadable_math(notes.get(str(question.get("question_number")))):
+                    notes.pop(str(question.get("question_number")))
+                still = unreadable_fields(question) if own_questions else []
+                if still and len(_questions(content)) - len(drop_questions) > 1:
+                    drop_questions.add(f["path"][1])
+                    still = []
+            else:
+                still = True
+            if still:
+                left.append(f)
+        elif head == "worked_example" and f["kind"] in ("wrong_answer", "false_statement"):
             deck.pop("worked_example", None)
         elif head == "question" and f["kind"] != "above_grade" and len(_questions(content)) - len(drop_questions) > 1:
             drop_questions.add(f["path"][1])
@@ -286,9 +357,10 @@ def _ask(system: str, user: str, max_tokens: int, *, client=None) -> Any:
 
 
 def _head(work_order: dict) -> str:
+    from src.lms_agents.tools.create_catalog import teaching_direction
     from src.lms_agents.tools.slide_html_builder import shown_subject
     return (f"GRADE {work_order.get('grade_level')} {shown_subject(work_order.get('subject'))}. "
-            f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.")
+            f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.\n{teaching_direction(work_order)}").rstrip()
 
 
 def judge(work_order: dict, content: dict, *, own_questions: bool = True, client=None) -> list[dict]:
@@ -298,6 +370,11 @@ def judge(work_order: dict, content: dict, *, own_questions: bool = True, client
     parts = slide_parts(content, work_order)
     user = (f"{_head(work_order)}\n\nTHE SLIDES:\n"
             f"{json.dumps(plain(content, work_order, own_questions=own_questions), ensure_ascii=False, default=str)}")
+    if content.get("sources") or content.get("passage"):
+        from src.lms_agents.tools.deck_generator import hidden
+        user = hidden(work_order["teacher_id"], user)
+        user += ("\nVerify quotations, attribution and location against the numbered readings. Check the "
+                 "evidence in the key for each document in a comparison. Report unsupported claims.")
     for _ in range(2):          # an empty or cut-off reply is asked for once more
         raw = _ask(_JUDGE, user, 4096, client=client)
         if isinstance(raw, dict) and isinstance(raw.get("problems"), list):
@@ -318,7 +395,7 @@ def judge(work_order: dict, content: dict, *, own_questions: bool = True, client
         except (TypeError, ValueError):
             number = 0
         path = parts[number - 1] if 1 <= number <= len(parts) else ("deck",)
-        if not own_questions and path[0] == "question" and kind != "false_statement":
+        if not own_questions and not content.get("sources") and path[0] == "question" and kind != "false_statement":
             continue            # the sheet's own questions and key were checked with the sheet
         out.append({"path": path, "kind": kind, "what": what, "right": right,
                     "fix": " ".join(p for p in (right, _text(item.get("fix"), 260)) if p), "sure": False})
@@ -337,6 +414,9 @@ def confirmed(work_order: dict, content: dict, found: list[dict], *, own_questio
             f"{json.dumps(plain(content, work_order, own_questions=own_questions), ensure_ascii=False, default=str)}\n\n"
             f"THE REPORTS:\n{reports}")
     try:
+        if content.get("sources") or content.get("passage"):
+            from src.lms_agents.tools.deck_generator import hidden
+            user = hidden(work_order["teacher_id"], user)
         raw = _ask(_CONFIRM, user, 1500, client=client)
         verdicts = {v.get("n"): v.get("wrong") for v in raw["verdicts"] if isinstance(v, dict)}
     except Exception as exc:  # noqa: BLE001 - nobody read them again, so they stay
@@ -382,7 +462,7 @@ def checked(work_order: dict, content: dict, rewrite: Optional[Callable[[dict, l
             content = again
             sure, doubts = look(content, "the fix could not be read")
             fixed = max(0, before - len(sure) - len(doubts))
-    content, left = without(content, sure)
+    content, left = without(content, sure, own_questions=own_questions)
     doubts = confirmed(work_order, content, [d for d in doubts if d["kind"] in SHOWN_KINDS], own_questions=own_questions,
                        client=client) if read else []
     parts = slide_parts(content, work_order)

@@ -38,8 +38,16 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
     slides = qa.get("deck_check") if isinstance(qa.get("deck_check"), dict) else None
     guide = qa.get("guide") if isinstance(qa.get("guide"), dict) else None          # a teacher guide on Create (Phase 132)
     from_file = qa.get("from_file") if isinstance(qa.get("from_file"), dict) else None    # a quiz read from the teacher's file (Phase 162)
+    terms = qa.get("key_terms") if isinstance(qa.get("key_terms"), dict) else None      # key terms (Phase 184)
     look_at = []
-    if guide is not None:
+    if terms is not None:
+        # Every definition was given a verdict by a checker of the other family; what it held back was taken out.
+        checked, score_int, has_content = bool(terms.get("checked")), None, False
+        look_at = [{"slide": None, "what": str(c)} for c in terms.get("check_these") or [] if c]
+        problems = len(look_at)
+        label = ("Definitions not checked. Read them before class" if not checked
+                 else f"Definitions checked · {problems} to look at" if problems else "Definitions checked")
+    elif guide is not None:
         checked, score_int = bool(guide.get("checked")), None
         look_at = [{"slide": None, "what": str(c)} for c in guide.get("check_these") or [] if c]
         problems = len(look_at)
@@ -77,6 +85,9 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
         label = "From the Worksheet Library" + ("" if has_content else " · fixed copy")
     else:
         label = "Key not checked yet"
+    from src.lms_agents.tools.science_drawings import missing_note
+    if pictures := missing_note(qa.get("drawings")):        # a science picture Sunburst could not paint (Phase 173)
+        look_at = [*look_at, {"slide": None, "what": pictures}]
     return {
         "qa_score": score_int,
         "key_checked": checked,
@@ -106,7 +117,19 @@ def check_assignment_key(row: dict, *, client=None, conn=None) -> dict:
     subject = str(wo.get("subject") or row.get("class_subject") or "")
     client = client or crew._get_client()
     with usage_context(agent="key_check", assignment_id=str(row.get("assignment_id")), teacher_id=str(row.get("teacher_id") or "") or None):
-        verdict = check_changed_answers(client, questions, grade, subject)
+        if content.get("sources") or content.get("passage"):
+            from src.lms_agents.tools.answer_rules import grading_key
+            from src.lms_agents.tools.humanities_sources import read_sources
+            from src.lms_agents.tools.humanities_work import evidence_errors, update_key
+            key = {"answer_key": grading_key(row)}
+            update_key(content, key)
+            if problems := evidence_errors(content, key):
+                raise ValueError(" ".join(problems))
+            keyed = {str(k["question_number"]): k["correct_answer"] for k in key["answer_key"]}
+            questions = [{**q, "answer": keyed.get(str(q.get("question_number")), q.get("answer"))} for q in questions]
+            verdict = check_changed_answers(client, questions, grade, subject, documents=read_sources(content))
+        else:
+            verdict = check_changed_answers(client, questions, grade, subject)
     verdict["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     qa = dict(row.get("qa_report") or {}) if isinstance(row.get("qa_report"), dict) else {}
     qa["key_check"] = verdict

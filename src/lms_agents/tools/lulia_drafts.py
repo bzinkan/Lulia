@@ -170,11 +170,12 @@ def _use_shelf(conn, teacher_id: str, item: dict) -> dict:
 def keep(conn, teacher_id: str, assignment_id: str) -> bool:
     """The teacher keeps a prepared draft. Only now does it count."""
     from src.lms_agents.crews.assignment_crew import record_made
+    from src.lms_agents.tools.credit_manager import credits_enforced, debit_generated_material
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            """UPDATE assignments SET status = 'complete', kept_at = NOW()
+            """UPDATE assignments SET status = 'complete', kept_at = NOW(), work_order = work_order - 'prepared'
                WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid AND status = 'prepared'
                RETURNING class_id::text AS class_id, work_order, standards_ids, output_template_id, content_json""",
             (str(assignment_id), str(teacher_id)),
@@ -183,6 +184,12 @@ def keep(conn, teacher_id: str, assignment_id: str) -> bool:
         if not row:
             conn.rollback()
             return False
+        work_order = {k: v for k, v in (row["work_order"] or {}).items() if k != "prepared"}
+        work_order.update(teacher_id=str(teacher_id), class_id=row["class_id"],
+                          output_template_id=row["output_template_id"])
+        if credits_enforced():
+            with conn.cursor() as ledger:
+                debit_generated_material(ledger, work_order, str(assignment_id))
         cur.execute(
             """UPDATE create_threads t SET context = t.context - 'prepared'
                FROM lulia_items i
@@ -191,11 +198,11 @@ def keep(conn, teacher_id: str, assignment_id: str) -> bool:
         )
         touch(cur, teacher_id)
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         cur.close()
-    work_order = {k: v for k, v in (row["work_order"] or {}).items() if k != "prepared"}
-    work_order.update(teacher_id=str(teacher_id), class_id=row["class_id"],
-                      output_template_id=row["output_template_id"])
     record_made(work_order, str(assignment_id), [str(c) for c in (row["standards_ids"] or []) if c],
                 row["content_json"] or {})
     return True

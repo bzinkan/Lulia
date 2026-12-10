@@ -24,9 +24,9 @@ def student_question_text(row):
     paragraphs = [plan["description"]]
     for item in plan["items"][1:]:  # Classroom already knows the student.
         parts = [item["title"]]
-        if "textItem" in item:
+        if item.get("description"):         # a reading, the word bank, or the later lines of a question
             parts.append(item["description"])
-        else:
+        if "questionItem" in item:
             choices = item["questionItem"]["question"].get("choiceQuestion", {}).get("options", [])
             parts.extend(choice["value"] for choice in choices)
         paragraphs.append("\n".join(parts))
@@ -111,11 +111,12 @@ def _context(teacher, assignment, course, class_id, version):
         cur.execute(
             """SELECT r.google_draft_id,r.preview_id::text,r.preview_digest,r.material
                FROM google_classroom_draft_receipts r JOIN assignments a USING (assignment_id,teacher_id,version)
-               JOIN classes c ON c.class_id=a.class_id AND c.teacher_id=a.teacher_id AND c.archived_at IS NULL
+               JOIN assignment_class_uses u ON u.assignment_id=a.assignment_id
+               JOIN classes c ON c.class_id=u.class_id AND c.teacher_id=a.teacher_id AND c.archived_at IS NULL
                JOIN google_integration_sources s ON s.teacher_id=r.teacher_id AND s.provider='classroom'
-                 AND s.external_id=r.course_id AND s.class_id=a.class_id
+                 AND s.external_id=r.course_id AND s.class_id=c.class_id
                WHERE r.teacher_id=%s AND r.google_subject=%s AND r.course_id=%s AND r.assignment_id=%s
-                 AND r.version=%s AND a.class_id=%s AND r.status='created' AND r.google_draft_id IS NOT NULL""",
+                 AND r.version=%s AND c.class_id=%s AND r.status='created' AND r.google_draft_id IS NOT NULL""",
             (teacher, classroom["google_subject"], course, assignment, version, class_id),
         )
         row = cur.fetchone()

@@ -22,7 +22,10 @@ from uuid import uuid4
 import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
+from src.lms_agents.tools.course_standards import load_course_catalog
+from src.lms_agents.tools.create_catalog import reference
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools import humanities_sources, plan_humanities
 from src.lms_agents.tools.generation_history import query_history, build_exclusion_prompt
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
@@ -32,6 +35,7 @@ from src.lms_agents.config.feature_flags import generation_enabled, material_sou
 from src.lms_agents.tools import worksheet_library as _wslib
 from src.lms_agents.tools.feature_flags import is_feature_enabled
 from src.lms_agents.tools import day_shape, pacing_week, practice_sites, sheet_counts, sheet_level, textbook_sheets, week_focus, week_materials
+from src.lms_agents.tools import week_story
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.student_slides import WRITER_NOTE as STUDENT_SLIDES_NOTE
 
@@ -197,6 +201,7 @@ def run_planner(
     question_counts: dict | None = None,
     level: str | None = None,
     expected_dates: list[date] | None = None,
+    humanities_selections: list[dict] | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -243,7 +248,7 @@ def run_planner(
     try:
         from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
         filtered_days, non_school = filter_school_days_for_planner(
-            teacher_id, week_start, days
+            teacher_id, week_start, days, class_id=class_id
         )
         if non_school:
             non_school_info = non_school
@@ -271,7 +276,32 @@ def run_planner(
         return {"error": "The school days changed. Review the available dates before building a preview.",
                 "pacing_conflict": True}
 
-    client = _get_client()
+    source_days = {}
+    if humanities_selections:
+        if duration_type not in {"day", "week"}:
+            return {"error": "Choose a single week for these source activities."}
+        conn = get_connection()
+        try:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                source_days = plan_humanities.resolve(cur, teacher_id, grade, subject, days, humanities_selections)
+        except humanities_sources.SourceError as exc:
+            return {"error": str(exc)}
+        finally:
+            conn.close()
+    sources_enabled = bool(source_days) or plan_humanities.permitted(teacher_id, grade, subject)
+    requested_topic = " ".join([custom_prompt or "", (focus or {}).get("note") or ""])
+    requested_reading = plan_humanities.inferred_activity(requested_topic, enabled=sources_enabled)
+    if source_days:
+        documents = [doc for selected in source_days.values() for doc in selected["humanities_sources"]]
+        if issue := humanities_sources.named_source_error(requested_topic, documents):
+            return {"error": issue + " " + plan_humanities.HELP}
+    if humanities_sources.supported_class(grade, subject) and not source_days:
+        if not sources_enabled and any(kind in humanities_sources.ACTIVITIES for kind in material_types or []):
+            return {"error": plan_humanities.PILOT_ONLY}
+        kinds = [requested_reading, *(material_types or [])]
+        if any(kind in humanities_sources.ACTIVITIES and humanities_sources.ACTIVITIES[kind][0] for kind in kinds):
+            return {"error": plan_humanities.HELP if sources_enabled else plan_humanities.PILOT_ONLY}
+
     # Get curriculum calendar for context
     calendar = _get_calendar_week(class_id, week_start)
     calendar_context = ""
@@ -287,6 +317,17 @@ def run_planner(
     if focus is None and not calendar and content_source in (None, "curriculum"):
         focus = week_focus.current_unit_focus(class_id)
 
+    # A dated lesson or a chosen unit supplies its own standards. A free week uses
+    # the course catalog as possible citations; a week need not teach the whole course.
+    default_week = focus is None and not standards_from_calendar and content_source in (None, "curriculum")
+    note_only = focus and not (focus.get("unit_id") or focus.get("pacing_days") or focus.get("standards"))
+    if class_info.get("course_id") and (default_week or note_only):
+        catalog = load_course_catalog(class_id)
+        if catalog is not None:
+            if not catalog["standards"] and not (note_only or calendar):
+                return {"error": catalog["note"]}
+            focus = {**(focus or {"unit_id": None, "unit_name": None, "summary": "", "standards": [], "note": ""}),
+                     "course_standards": [reference(s) for s in catalog["standards"]]}
     paced = bool(focus and focus.get("pacing_days"))
     hidden_note = ""
     pacing_prompt = ""
@@ -337,11 +378,14 @@ def run_planner(
     # Handle content source — what should the planner teach?
     standards = []  # Initialize to empty list for all paths
     if focus:
-        standards = focus["standards"]
+        standards = focus.get("course_standards", focus["standards"])
         standards_from_calendar = [s["code"] for s in standards]
         standards_text = week_focus.standards_text(focus) or "No listed standards. Follow the teacher's choice below."
         if paced:
             calendar_context = "\nFollow the dated lesson selections below."
+        elif "course_standards" in focus:
+            if not calendar:
+                calendar_context = "\nPlan this week within the course's standards."
         else:
             calendar_context = (
                 f"\nThe teacher chose this week's unit: {focus['unit_name']}"
@@ -426,6 +470,7 @@ def run_planner(
         brief_topic = " / ".join(dict.fromkeys(day["title"] for day in focus["pacing_instruction"].values()))
 
     # Generate Pedagogy Brief for grade-band-appropriate lesson structure
+    client = _get_client()
     pedagogy_brief = generate_brief(
         work_order={
             "grade_level": grade,
@@ -500,6 +545,8 @@ def run_planner(
   standard on any day. Spiral/re-teach where it helps.
 - SUMMATIVE CAPSTONE: the FINAL day must be a summative task producing a CONCRETE student product (a complete
   argument/essay with revision, a performance task, a solved problem set) that integrates the week's standards."""
+    if focus and "course_standards" in focus:
+        assessment_instructions = "- Select only course standards taught this week. Cite each on the day it is taught."
     if paced:
         focus_prompt = pacing_prompt
         assessment_instructions = (
@@ -521,6 +568,11 @@ def run_planner(
             "  assign one different type per day (Mon=worksheet, Tue=slides, Wed=video, Thu=interactive, Fri=forms)."
         )
 
+    selected_texts = [{"day": day, "activity": spec["humanities_activity"], "question": spec["prompt"],
+                       "texts": [doc["title"] for doc in spec["humanities_sources"]]} for day, spec in source_days.items()]
+    reading_note = ("\nThe teacher selected these activities and texts for the named days. "
+                    "Use their titles when planning. Code supplies their contents. "
+                    + json.dumps(selected_texts, ensure_ascii=False)) if selected_texts else ""
     user = f"""Create a {duration_type} lesson plan for:
 
 CLASS: {class_info.get('name', 'Class')}
@@ -530,11 +582,11 @@ WEEK START: {week_start.isoformat()}
 SELECTED DAYS: {json.dumps(days)}
 CLASS PERIOD LENGTH: {period_len} minutes per day (procedures must fill this exactly)
 
-CURRICULUM CALENDAR:{calendar_context}
+CURRICULUM CALENDAR:{calendar_context}{reading_note}
 
 STANDARDS TO COVER:
 {standards_text}
-{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts, warm_up='warm_up' in [*(material_types or []), *own_kinds], lesson_before=(lesson_before or {}).get('topic', ''), guide='teacher_guide' in (material_types or []))}
+{focus_prompt}{practice_sites.prompt_section(practice or [])}{day_shape.prompt_section(period_len, grouping, by_lesson=materials_by_lesson, counts=counts, warm_up='warm_up' in [*(material_types or []), *own_kinds], lesson_before=(lesson_before or {}).get('topic', ''), guide='teacher_guide' in (material_types or []))}{week_story.prompt_section(subject)}
 AVAILABLE TEMPLATES (vary these across days):
 {json.dumps(available_templates)}
 
@@ -693,6 +745,10 @@ Respond with ONLY the JSON object."""
         # Measured before the hold, which gives a day with no valid standard all of them.
         plan_data["focus_missing"] = week_focus.missing_standards(daily_plans, focus)
         plan_data["daily_plans"] = week_focus.hold_days_to_focus(daily_plans, focus)
+        if is_unit and "course_standards" in focus:
+            for week in plan_data.get("weeks") or []:
+                if isinstance(week, dict):
+                    week["daily_plans"] = week_focus.hold_days_to_focus(week.get("daily_plans"), focus)
         plan_data["focus"] = focus
         plan_data["revision"] = 0
     if expected_dates is not None:
@@ -714,15 +770,17 @@ Respond with ONLY the JSON object."""
     plan_data["daily_plans"] = day_shape.settle_days(
         plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson,
         counts=shape.get("counts"))
+    # A science week's story: each day's step and question, held by code (Phase 176).
+    plan_data["daily_plans"] = week_story.settle(plan_data["daily_plans"], subject)
     for week in plan_data.get("weeks") or []:
         if isinstance(week, dict) and week.get("daily_plans"):
-            week["daily_plans"] = day_shape.settle_days(
+            week["daily_plans"] = week_story.settle(day_shape.settle_days(
                 week["daily_plans"], period_len, shape["include"], by_lesson=materials_by_lesson,
-                counts=shape.get("counts"))
+                counts=shape.get("counts")), subject)
 
     if expected_dates is not None:
         try:
-            current_days, _ = filter_school_days_for_planner(teacher_id, week_start, requested_days)
+            current_days, _ = filter_school_days_for_planner(teacher_id, week_start, requested_days, class_id=class_id)
         except Exception as e:
             log.warning(f"[Planner] Could not recheck the confirmed school days: {e}")
             return schedule_conflict
@@ -730,6 +788,16 @@ Respond with ONLY the JSON object."""
             return schedule_conflict
         if expected_dates[0] > week_start:
             plan_data["replace_from"] = expected_dates[0].isoformat()
+
+    # A model cannot add text to, choose documents for, or replace a teacher's selections.
+    plan_data.pop("humanities_days", None)
+    if source_days:
+        plan_data["humanities_days"] = source_days
+        plan_data["daily_plans"] = plan_humanities.apply_days(plan_data["daily_plans"], source_days)
+    try:
+        plan_humanities.validate_plan(plan_data, enabled=sources_enabled)
+    except humanities_sources.SourceError as exc:
+        return {"error": str(exc)}
 
     # Store plan in database
     plan_id = _store_plan(
@@ -978,11 +1046,8 @@ def _run_quality_safely(assignment_id: str | None, teacher_id: str | None) -> di
     if not assignment_id or not teacher_id:
         return None
     try:
-        from src.lms_agents.tools.content_quality_gate import (
-            latest_quality_for_assignment,
-            run_quality_for_assignment,
-        )
-        existing = latest_quality_for_assignment(str(assignment_id), str(teacher_id))
+        from src.lms_agents.tools.content_quality_gate import current_quality, run_quality_for_assignment
+        existing = current_quality(str(assignment_id), str(teacher_id))
         return existing or run_quality_for_assignment(str(assignment_id), str(teacher_id))
     except Exception as e:
         log.warning(f"[QualityGate] skipped for assignment {assignment_id}: {e}")
@@ -1046,18 +1111,26 @@ def _build_plan_work_orders(
     accommodation_versions is mapped to engine profile ids so the durable
     finalize step regenerates accommodation copies."""
     materials = []
-    teacher_note = bool((plan_data.get("focus") or {}).get("note"))
+    focus = plan_data.get("focus") or {}
+    teacher_note = bool(focus.get("note"))
+    # The printed code may also exist in a different framework. Keep the selected edition for generation.
+    catalog_refs = {s["code"]: s for s in focus.get("course_standards", focus.get("standards", []))
+                    if s.get("standard_id") and s.get("framework_id")}
     # The week's print look (Phase 86: standard, full colour or ink saver). A sheet always
     # renders in the default theme underneath, so the grade look applies (decision 34);
     # "modern_clean" here had been switching the grade looks off for every planned sheet.
     print_look = (plan_data.get("day_shape") or {}).get("print_look")
     counts = (plan_data.get("day_shape") or {}).get("counts")
     level = (plan_data.get("day_shape") or {}).get("level")      # how hard the class's work is (Phase 132)
+    from src.lms_agents.tools import week_figures
     from src.lms_agents.tools.teacher_guide import lesson_of
     illustrated_days = set(plan_data.get("illustrated_worksheet_days") or [])
-    for dp in plan_data.get("daily_plans", []):
+    sources_enabled = plan_humanities.permitted(teacher_id, plan_grade, plan_subject)
+    source_days = plan_data.get("humanities_days") or {}
+    for dp in plan_humanities.apply_days(plan_data.get("daily_plans", []), source_days):
         day = dp.get("day", "")
         paced = bool(dp.get("pacing_lesson"))
+        day_figures = week_figures.for_day(plan_data, day)       # the week's lettered figures this day uses (Phase 175)
         for i, wo in enumerate(dp.get("work_orders", [])):
             template = wo.get("output_template_id", "worksheet")
             variant = wo.get("variant")
@@ -1093,6 +1166,10 @@ def _build_plan_work_orders(
             }
             # A focused plan's material is written from that day's topic, and what the teacher
             # asked for by name is made fresh instead of being swapped for a shelf sheet.
+            if "course_standards" in focus or catalog_refs:
+                refs = [catalog_refs[c] for c in work_order["standards_ids"] if c in catalog_refs]
+                if len(refs) == len(work_order["standards_ids"]):
+                    work_order.update(standards_origin="matched", catalog_standards=refs)
             if dp.get("topic"):
                 work_order["topic"] = dp["topic"]
             if paced:
@@ -1137,8 +1214,20 @@ def _build_plan_work_orders(
             shown = (dp.get("asked_pictures") or {}).get(week_materials.kind_of(wo)) if isinstance(dp.get("asked_pictures"), dict) else None
             if isinstance(shown, dict):
                 work_order["picture_notes"] = shown
+            if day_figures and week_figures.takes(effective_template):
+                work_order[week_figures.FIELD] = day_figures
+            # The day's step and question of the week's story: its question is the material's title (Phase 176).
+            if (story := week_story.for_day(dp)) and week_story.takes(effective_template) and template != "warm_up":
+                work_order[week_story.FIELD] = story
+            # A sheet that uses the week's figures is written for them, never swapped for a shelf sheet.
             fresh = illustrate or paced or teacher_note or template in ("warm_up", "teacher_guide", *textbook_sheets.JOBS) \
-                or bool(wo_config.get("teacher_changed")) or isinstance(shown, dict)
+                or bool(wo_config.get("teacher_changed")) or isinstance(shown, dict) or bool(work_order.get(week_figures.FIELD))
+            source_fields = plan_humanities.for_order(dp, wo, source_days, plan_grade, plan_subject, enabled=sources_enabled)
+            if source_fields:
+                source_template = "quiz_test" if template == "quiz_test" else "worksheet"
+                work_order.update(source_fields, output_template_id=source_template, variant=source_template,
+                                  refinement_config={"question_count": count})
+                fresh = True
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
     return materials
 
@@ -1324,6 +1413,8 @@ def count_plan_terminal(plan_id: str) -> dict:
         cur.close()
         conn.close()
 
+    from src.lms_agents.tools.content_quality_gate import needs_rescore
+
     complete = failed = done = total = 0
     assignments = []
     updated_materials = []
@@ -1342,7 +1433,9 @@ def count_plan_terminal(plan_id: str) -> dict:
             # Scores are computed once per assignment; reuse the summary stored
             # on a previous poll instead of re-querying content_quality_scores.
             # A guide has no questions to score; its own checks are on it (Phase 119).
-            quality = m.get("quality") or (None if m.get("template") == "teacher_guide" else _quality_progress_summary(
+            # A repeat found by the old rule may be the sheet's own earlier version: score it again.
+            cached = None if needs_rescore(m.get("quality")) else m.get("quality")
+            quality = cached or (None if m.get("template") == "teacher_guide" else _quality_progress_summary(
                 _run_quality_safely(aid, plan_teacher_id)
             ))
             complete += 1; done += 1
@@ -1683,6 +1776,14 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
         plan_grade = plan_grade or class_info.get("grade_level") or "4"
         plan_subject = plan_subject or class_info.get("subject") or "Mathematics"
 
+    source_days = plan_data.get("humanities_days") or {}
+    plan_data["daily_plans"] = plan_humanities.apply_days(plan_data.get("daily_plans") or [], source_days)
+    sources_enabled = plan_humanities.permitted(teacher_id, plan_grade, plan_subject)
+    try:
+        plan_humanities.validate_plan({**plan_data, "grade_level": plan_grade, "subject": plan_subject}, enabled=sources_enabled)
+    except humanities_sources.SourceError as exc:
+        return {"error": str(exc)}
+
     # Update status to generating
     conn = get_connection()
     cur = conn.cursor()
@@ -1804,7 +1905,14 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
             # Pull a hand-built material from the library instead of generating.
             # The full AI-generate path below is preserved but gated; flip
             # LULIA_MATERIAL_SOURCE=generate to turn it back on. See feature_flags.
-            if not generation_enabled():
+            source_fields = plan_humanities.for_order(dp, wo, source_days, plan_grade, plan_subject, enabled=sources_enabled)
+            if source_fields:
+                source_template = "quiz_test" if template == "quiz_test" else "worksheet"
+                work_order.update(source_fields, output_template_id=source_template, variant=source_template,
+                                  refinement_config={"question_count": work_order["question_count"]})
+                if not work_order.get("topic"):
+                    work_order["topic"] = dp.get("topic") or dp.get("title") or ""
+            if not generation_enabled() and not source_fields:
                 library_entry = _attach_library_material(work_order, day, plan_id)
                 if library_entry.get("assignment_id"):
                     assignment_ids.append(library_entry)

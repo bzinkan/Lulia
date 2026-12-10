@@ -81,7 +81,7 @@ function HistoryResults({ scope, query, ...rowProps }) {
   );
 }
 
-function HistoryDrawer({ currentScope, onClose, ...rowProps }) {
+function HistoryDrawer({ currentScope, onClose, studio, ...rowProps }) {
   const dialog = useRef(null);
   const [scope, setScope] = useState(currentScope);
   const [query, setQuery] = useState('');
@@ -101,11 +101,11 @@ function HistoryDrawer({ currentScope, onClose, ...rowProps }) {
       </header>
       <div className="cw-history-tools">
         <label>Search threads<span className="cw-search"><Search size={16} aria-hidden="true" /><input type="search" maxLength={300} autoFocus placeholder="Search by title" value={query} onChange={e => setQuery(e.target.value)} /></span></label>
-        <label>Class<select value={scope} onChange={e => setScope(e.target.value)}>
-          <option value="all">All classes</option>
+        <label>{studio ? 'Period' : 'Class'}<select value={scope} onChange={e => setScope(e.target.value)}>
+          <option value="all">{studio ? 'All Studio periods' : 'All classes'}</option>
           {rowProps.classes.map(c => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
-          {currentScope !== 'none' && !rowProps.classes.some(c => c.class_id === currentScope) && <option value={currentScope}>Archived class</option>}
-          <option value="none">No class</option>
+          {!studio && currentScope !== 'none' && !rowProps.classes.some(c => c.class_id === currentScope) && <option value={currentScope}>Archived class</option>}
+          {!studio && <option value="none">No class</option>}
         </select></label>
       </div>
       <HistoryResults key={JSON.stringify([scope, query.trim()])} scope={scope} query={query.trim()} {...rowProps}

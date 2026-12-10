@@ -1,12 +1,12 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle, ListOrdered, Loader2, Plus, RefreshCw, Trash2, UserMinus, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { apiError } from '@/components/calendar/calendarShared';
 import { connectAndReturn, googleRequest, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  answerQuestion, mergeClassroom, movedNumbers, nameChanged, nameKey, newRow, putBack, renumber, rowKey, savePayload, toRow,
+  answerQuestion, mergeClassroom, movedNumbers, nameChanged, nameKey, newRow, putBack, renumber, rowKey, saveHolds, savePayload, toRow,
 } from '@/lib/classList.mjs';
 import { useLulia } from '@/components/lulia/LuliaContext';
 import { useLeaveGuard } from '@/components/ClassContext';
@@ -39,6 +39,10 @@ export default function ClassListEditor({ classId, onSaved }) {
   const [updating, setUpdating] = useState(false);
   const [notice, setNotice] = useState('');
   const [ordering, setOrdering] = useState(false);
+  const [shown, setShown] = useState(null);         // the row the hold line just jumped to, lit for a moment
+  const rowEls = useRef([]);
+  const questionsEl = useRef(null);
+  const shownTimer = useRef(null);
   const lulia = useLulia();
   useLeaveGuard(dirty, () => window.confirm('Leave this class list without saving your changes?'));
 
@@ -51,6 +55,8 @@ export default function ClassListEditor({ classId, onSaved }) {
   function loadRows() {
     return apiFetch(`/api/v1/classes/${classId}/students`).then((d) => { show(d.students); return d.students; });
   }
+
+  useEffect(() => () => clearTimeout(shownTimer.current), []);
 
   useEffect(() => {
     if (!classId) return;
@@ -150,6 +156,18 @@ export default function ClassListEditor({ classId, onSaved }) {
     setOrdering(false);
   }
 
+  // The hold line's jump: bring the row into view (the list scrolls in its own box) and put the cursor where the answer goes.
+  function showHold(hold) {
+    const el = hold.row < 0 ? questionsEl.current : rowEls.current[hold.row];
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const target = { who: 'input[type="radio"]', number: 'input[type="number"]', question: 'button' }[hold.focus];
+    el.querySelector(target)?.focus({ preventScroll: true });
+    setShown(hold.row);
+    clearTimeout(shownTimer.current);
+    shownTimer.current = setTimeout(() => setShown(null), 2000);
+  }
+
   async function save() {
     setSaving(true); setError(null);
     try {
@@ -162,7 +180,7 @@ export default function ClassListEditor({ classId, onSaved }) {
     setSaving(false);
   }
 
-  const unanswered = (rows || []).some((r) => nameChanged(r) && !r.who) || questions.length > 0;
+  const holds = rows ? saveHolds(rows, questions) : [];
   const moved = rows ? movedNumbers(rows) : [];
   // A student off the list whose name is on it again gets their own record back when it is saved.
   const onList = new Set((rows || []).map((r) => nameKey(r.display_name)).filter(Boolean));
@@ -183,7 +201,8 @@ export default function ClassListEditor({ classId, onSaved }) {
       ) : (
         <>
           {questions.length > 0 && (
-            <ul className="mb-3 space-y-1.5">
+            <ul ref={questionsEl} className="mb-3 space-y-1.5 rounded-xl"
+              style={{ background: shown === -1 ? '#FCE9C8' : 'transparent', transition: 'background 0.4s' }}>
               {questions.map((q) => (
                 <li key={q.key} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm" style={note}>
                   <span>Google Classroom has <b>{q.classroom}</b>, and your list has <b>{q.name}</b>. Same student?</span>
@@ -202,7 +221,8 @@ export default function ClassListEditor({ classId, onSaved }) {
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[420px] overflow-y-auto pr-1">
             {rows.map((r, i) => (
-              <div key={r.student_id || `new-${i}`}>
+              <div key={r.student_id || `new-${i}`} ref={(el) => { rowEls.current[i] = el; }} className="rounded-xl"
+                style={{ background: shown === i ? '#FCE9C8' : 'transparent', transition: 'background 0.4s' }}>
                 <div className="flex items-center gap-2">
                   <input
                     aria-label="Class number" type="number" min="0" max="99" value={r.class_number}
@@ -263,10 +283,18 @@ export default function ClassListEditor({ classId, onSaved }) {
             {rows.length > 0 && (
               <button style={ghost} onClick={removeEveryone}><UserMinus className="w-4 h-4" /> Remove everyone</button>
             )}
-            <button className="action-primary" style={primary} disabled={!dirty || saving || unanswered} onClick={save}>
+            <button className="action-primary" style={primary} disabled={!dirty || saving || holds.length > 0} onClick={save}
+              aria-describedby={dirty && holds.length > 0 ? 'save-list-hold' : undefined}>
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />} Save list
             </button>
           </div>
+          {dirty && holds.length > 0 && (
+            <p id="save-list-hold" className="text-[13px] mt-2" style={{ color: 'var(--text-mid)' }}>
+              To save:{' '}
+              <button type="button" style={{ ...link, textAlign: 'left' }} onClick={() => showHold(holds[0])}>{holds[0].text}</button>
+              {holds.length > 1 && <> (then {plural(holds.length - 1, 'more thing')})</>}
+            </p>
+          )}
           {dirty && (moved.length > 0 || leaving.length > 0) && (
             <div className="mt-3 px-3 py-2 text-[13px] space-y-1" style={note}>
               {moved.length > 0 && (

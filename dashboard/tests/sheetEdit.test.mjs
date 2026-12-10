@@ -21,6 +21,16 @@ test('the sheet as it opened is not a change', () => {
   assert.equal(payload(rows, words).lulia_adds, 0);
 });
 
+test('editing only a citation marks the sheet dirty and moves it with its question', () => {
+  const refs = [{ source_id: 'doc-a', start: 1, end: 2 }];
+  const rows = startRows([{ from: 1, question_text: 'Where?', answer: 'Here', evidence_refs: refs },
+    { from: 2, question_text: 'When?', answer: 'Soon', evidence_refs: refs }]);
+  const revised = [{ ...rows[0], evidence: [{ ...refs[0], start: 2, quote: 'here' }] }, rows[1]];
+  assert.equal(dirty(revised, rows, words, words), true);
+  assert.deepEqual(payload(moveRow(revised, 'q1', 1), words).questions.map(q => q.evidence_refs),
+    [refs, revised[0].evidence]);
+});
+
 test('removing renumbers, can be undone, and never empties the sheet', () => {
   const rows = start();
   const less = removeRow(rows, 'q1');

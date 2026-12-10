@@ -539,6 +539,7 @@ CREATE TABLE grades (
     reason TEXT,                  -- why Lulia marked it this way; for the teacher only (alembic 0015)
     decided_by VARCHAR,           -- rules, model, none or teacher
     ai_points DECIMAL,            -- the score Lulia first gave, kept when the teacher changes it
+    criterion_scores JSONB,       -- confirmed teacher-selected scores for this writing response
     read_confidence DECIMAL,      -- how sure the reader was of this answer
     comment TEXT,                 -- for the student: the teacher's own, or Lulia's draft (alembic 0060)
     comment_by VARCHAR,           -- lulia or teacher
@@ -1151,7 +1152,9 @@ CREATE TABLE scan_batches (
     completed_at TIMESTAMP,
     heartbeat_at TIMESTAMP,       -- last sign of work, so a stopped batch can be noticed (alembic 0016)
     checked JSONB,                -- what the teacher is shown before grading, emptied once graded (alembic 0059)
-    sides VARCHAR                 -- how a one-sided scanner's second pass came out: reverse or same
+    sides VARCHAR,                -- how a one-sided scanner's second pass came out: reverse or same
+    plain JSONB,                  -- which sheet the stack's pages printed without codes are, and for which class (alembic 0071)
+    no_codes BOOLEAN              -- the teacher said the stack is not Lulia sheets: no search for damaged codes (alembic 0072)
 );
 
 CREATE INDEX idx_scan_batches_teacher ON scan_batches(teacher_id, created_at DESC);
@@ -1183,6 +1186,7 @@ CREATE TABLE scan_pages (
     submission_id UUID,
     file_id UUID,
     file_page INTEGER,
+    name_key VARCHAR,             -- a plain copy's name, pictured for the teacher alone, kept two weeks (alembic 0071)
     created_at TIMESTAMP DEFAULT NOW()
 );
 

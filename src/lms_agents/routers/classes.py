@@ -3,7 +3,7 @@ import os
 from typing import Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -11,6 +11,8 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.grade_levels import grade_label
+from src.lms_agents.tools.studio_courses import distinct_period, same_subject
 
 router = APIRouter(prefix="/classes", tags=["Classes"])
 
@@ -58,26 +60,6 @@ async def create_class(
 ):
     """Create a new class for a teacher."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    # Tier class-limit gate (Free = 1 class; Pro = unlimited via -1). Additive guard —
-    # the limit was defined in pricing.TIERS but never enforced.
-    cur.execute("SELECT COALESCE(tier, 'free') AS tier FROM teachers WHERE teacher_id = %s::uuid", (teacher_id,))
-    trow = cur.fetchone()
-    tier = (trow or {}).get("tier") or "free"
-    from src.lms_agents.config.pricing import TIERS
-    from src.lms_agents.config.feature_flags import billing_enabled
-    max_classes = (TIERS.get(tier) or TIERS["free"]).get("max_classes", 1)
-    if billing_enabled() and isinstance(max_classes, int) and max_classes >= 0:
-        cur.execute(
-            "SELECT COUNT(*) AS n FROM classes WHERE teacher_id = %s::uuid AND archived_at IS NULL",
-            (teacher_id,),
-        )
-        if ((cur.fetchone() or {}).get("n") or 0) >= max_classes:
-            cur.close()
-            return JSONResponse(
-                {"error": f"Your plan allows {max_classes} class(es). Upgrade to Pro for unlimited classes.",
-                 "current_tier": tier, "max_classes": max_classes, "upgrade_to": "pro"},
-                status_code=402,
-            )
     class_id = str(uuid4())
     cur.execute(
         """INSERT INTO classes
@@ -103,12 +85,13 @@ async def list_classes(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     archive_filter = "" if include_archived else "AND c.archived_at IS NULL"
     cur.execute(
-        f"""SELECT c.*, t.state_code,
-                (SELECT count(*) FROM assignments WHERE class_id = c.class_id) AS assignment_count,
+        f"""SELECT c.*, t.state_code, course.name AS course_name, course.subject AS course_subject,
+                (SELECT count(*) FROM assignment_class_uses WHERE class_id = c.class_id) AS assignment_count,
                 (SELECT count(*) FROM knowledge_sources WHERE class_id = c.class_id) AS upload_count,
                 (SELECT count(*) FROM videos WHERE class_id = c.class_id) AS video_count
             FROM classes c
             LEFT JOIN teachers t ON c.teacher_id = t.teacher_id
+            LEFT JOIN teacher_courses course ON course.course_id = c.course_id AND course.teacher_id = c.teacher_id
             WHERE c.teacher_id = %s::uuid {archive_filter}
             ORDER BY c.created_at""",
         (teacher_id,),
@@ -127,12 +110,13 @@ async def get_class(
     """Get a single class with content counts."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT c.*, t.state_code,
-                (SELECT count(*) FROM assignments WHERE class_id = c.class_id) AS assignment_count,
+        """SELECT c.*, t.state_code, course.name AS course_name, course.subject AS course_subject,
+                (SELECT count(*) FROM assignment_class_uses WHERE class_id = c.class_id) AS assignment_count,
                 (SELECT count(*) FROM knowledge_sources WHERE class_id = c.class_id) AS upload_count,
                 (SELECT count(*) FROM videos WHERE class_id = c.class_id) AS video_count
             FROM classes c
             LEFT JOIN teachers t ON c.teacher_id = t.teacher_id
+            LEFT JOIN teacher_courses course ON course.course_id = c.course_id AND course.teacher_id = c.teacher_id
             WHERE c.class_id = %s::uuid AND c.teacher_id = %s::uuid""",
         (class_id, teacher_id),
     )
@@ -181,12 +165,24 @@ async def update_class(
     params.append(class_id)
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(
-        f"""UPDATE classes SET {', '.join(sets)}
-            WHERE class_id = %s::uuid AND teacher_id = %s::uuid
-            RETURNING *""",
-        params + [teacher_id],
-    )
+    cur.execute("""SELECT c.course_id, tc.subject FROM classes c
+                   LEFT JOIN teacher_courses tc ON tc.teacher_id = c.teacher_id AND tc.course_id = c.course_id
+                   WHERE c.class_id = %s AND c.teacher_id = %s FOR UPDATE OF c""", (class_id, teacher_id))
+    linked = cur.fetchone()
+    if linked and linked["course_id"]:
+        if req.subject is not None and not same_subject(req.subject, linked["subject"]):
+            raise HTTPException(400, "This period uses its course's subject.")
+        if req.grade_level is not None and grade_label(req.grade_level) not in {"9", "10", "11", "12"}:
+            raise HTTPException(400, "Choose a grade from 9 to 12 for a Studio period.")
+        if req.period is not None and (not req.period.strip() or len(req.period.strip()) > 60):
+            raise HTTPException(400, "Enter a period name of up to 60 characters.")
+    with distinct_period():
+        cur.execute(
+            f"""UPDATE classes SET {', '.join(sets)}
+                WHERE class_id = %s::uuid AND teacher_id = %s::uuid
+                RETURNING *""",
+            params + [teacher_id],
+        )
     row = cur.fetchone()
     conn.commit()
     cur.close()
@@ -225,12 +221,13 @@ async def unarchive_class(
 ):
     """Restore an archived class."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute(
-        """UPDATE classes SET archived_at = NULL, updated_at = NOW()
-           WHERE class_id = %s::uuid AND teacher_id = %s::uuid
-           RETURNING class_id, archived_at""",
-        (class_id, teacher_id),
-    )
+    with distinct_period():
+        cur.execute(
+            """UPDATE classes SET archived_at = NULL, updated_at = NOW()
+               WHERE class_id = %s::uuid AND teacher_id = %s::uuid
+               RETURNING class_id, archived_at""",
+            (class_id, teacher_id),
+        )
     row = cur.fetchone()
     conn.commit()
     cur.close()

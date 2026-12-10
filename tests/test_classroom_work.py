@@ -414,6 +414,105 @@ def test_slides_saved_to_drive_and_posted_by_hand_are_found(room):
     assert len(room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]) == 1
 
 
+def test_every_name_student_slides_are_saved_under_is_known_as_lulias(monkeypatch):
+    """Grades 6-12 with a cover picture are saved as "chromebook1071-a" and source-based sheets as
+    "chromebook-r…": Grade from Classroom read both as the teacher's own slides (2026-12-08)."""
+    import itertools
+    import re
+
+    from src.lms_agents.tools import student_slides
+
+    offsets = (1000, 100, 2000, student_slides.LESSON_LAYOUT_OFFSET, student_slides.TUTORIAL_LAYOUT_OFFSET,
+               student_slides.ARTWORK_LAYOUT_OFFSET, 4)
+    seen = set()
+    for base, chosen, art in itertools.product((1, 2), itertools.product((0, 1), repeat=len(offsets)), (False, True)):
+        layout = base + sum(o for o, on in zip(offsets, chosen) if on)
+        monkeypatch.setattr(student_slides, "_layout", lambda row, n=layout: n)
+        monkeypatch.setattr(student_slides, "encoded_art", lambda content, *a, on=art: "/9j/x" if on else "")
+        name = student_slides.drive_variant({"content_json": {}})
+        seen.add(name)
+        assert len(name) <= 16, name
+        for saved in (name, name.replace("chromebook", "classroom", 1)):       # Save to Google Slides, a draft
+            assert re.fullmatch(student_slides.DRIVE_VARIANTS, saved), saved
+    assert {"chromebook1071-a", "chromebook-s1071", "chromebook-r7db"} <= seen
+    for deck in ("student", "teacher", "board", "week", "classroom-deck", "classroom-deck-2-evidence-eq1"):
+        assert not re.fullmatch(student_slides.DRIVE_VARIANTS, deck), deck
+
+
+@pytest.mark.parametrize("variant", ["chromebook1071-a", "classroom1071-a", "chromebook-r7da", "classroom-rc62a"])
+def test_grade_6_to_12_and_source_based_slides_are_lulias(room, variant):
+    google = _post_slides(room, [_kid(1, "Ava Stone")], variant=variant)
+    [item] = room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]
+    assert (item["assignment_id"], item["own"], item["setup"]) == (google.assignment_id, False, None)
+    assert _detail(room)["papers"]
+
+
+def test_a_grade_6_photo_tutorials_look_closely_box_is_never_an_answer(monkeypatch):
+    """The slides behind the 2026-12-08 report: grade 6 science, a tutorial with pictures and a box to type
+    what you notice. Read as Lulia's, the questions are its two and the notice box is never read."""
+    from src.lms_agents.tools import lesson_photos
+    from src.lms_agents.tools.slide_artwork import FIELD
+    from src.lms_agents.tools.student_slides import NOTICE_PROMPT, drive_variant
+    from tests.test_lesson_photos import ART, CELLS, HAND, HEART, MUSCLE, NERVE, _made, _science_row
+
+    monkeypatch.setattr(lesson_photos, "art", lambda made: ART if lesson_photos.made_of(made) else "")
+    row = _science_row({HAND: _made(1), CELLS: _made(2), MUSCLE: _made(3), NERVE: _made(4), HEART: _made(5)})
+    row["content_json"][FIELD] = ART                        # a Classroom draft gives the cover a picture first
+    assert drive_variant(row) == "chromebook1071-a"         # a name the old pattern missed
+    given = build_student_slides_bytes(row, pictures=False)[0]
+    questions = sa.questions_for(row, given)
+    assert [q.number for q in questions] == [1, 2]
+
+    def typed(prs):
+        for slide in prs.slides:
+            for shape in slide.shapes:
+                if shape.has_text_frame and shape.text_frame.text == NOTICE_PROMPT:
+                    shape.text_frame.text = "The cells are in rows like bricks."
+                elif shape.has_text_frame and sa._prompt_kind(shape.text_frame.text) == sa.ANSWER:
+                    number = next(q.number for q in questions if _same_slide(slide, q))
+                    shape.text_frame.text = {1: "cells working together", 2: "to pull"}[number]
+
+    def _same_slide(slide, question):
+        return any(sh.has_text_frame and sh.text_frame.text.strip() == f"Question {question.number}" for sh in slide.shapes)
+
+    prs = Presentation(io.BytesIO(given))
+    typed(prs)
+    out = io.BytesIO()
+    prs.save(out)
+    read = sa.read_answers(out.getvalue(), questions)
+    assert read.answers == {1: "cells working together", 2: "to pull"}
+    assert "bricks" not in str(read.notes)
+
+
+def _own_setup(room, google, *, checked):
+    content = {"title": "Plant cells slides", "questions": [],
+               "own_slides": {"file_id": google.material, "course_id": room["course"], "coursework_id": "work1",
+                              "checked": checked, "items": {}, "slides": [], "boxes": []}}
+    return _sql("""INSERT INTO assignments (class_id,teacher_id,title,output_template_id,output_format,status,content_json,
+                                           questions,answer_key,renderer,version)
+                   VALUES (%s,%s,'Plant cells slides','own_slides','google_slides','classroom',%s,'[]','[]','own',1)
+                   RETURNING assignment_id::text""",
+                room["class_id"], room["teacher"]["teacher_id"], Json(content))[0][0]
+
+
+def test_lulias_slides_win_over_a_setup_of_them_never_finished(room):
+    """A setup started while Lulia did not know the file's name is passed over; a saved key is kept."""
+    google = _post_slides(room, [_kid(1, "Ava Stone")], variant="classroom1071-a")
+    _own_setup(room, google, checked=False)
+    [item] = room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]
+    assert (item["assignment_id"], item["own"], item["setup"]) == (google.assignment_id, False, None)
+    assert _detail(room)["papers"]
+    r = room["client"].get(f"{BASE}/{room['course']}/work1/own", params={"class_id": room["class_id"]})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "not_own", r.text
+
+
+def test_a_saved_key_on_lulias_slides_stays_the_teachers(room):
+    google = _post_slides(room, [_kid(1, "Ava Stone")], variant="classroom1071-a")
+    own = _own_setup(room, google, checked=True)
+    [item] = room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]
+    assert (item["assignment_id"], item["own"], item["setup"]) == (own, True, None)
+
+
 def test_a_homeroom_course_shows_a_sheet_in_its_own_class_only(room):
     from tests.test_scan_batches import _new_class
     _post_slides(room, [_kid(1, "Ava Stone")])
@@ -423,6 +522,69 @@ def test_a_homeroom_course_shows_a_sheet_in_its_own_class_only(room):
          room["teacher"]["teacher_id"], other, room["course"])
     assert room["client"].get(BASE, params={"class_id": other}).json()["work"] == []
     assert len(room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]) == 1
+
+
+def test_reused_slides_in_one_google_course_keep_period_rosters_and_scores_separate(room):
+    from tests.test_print_for_class import _roster
+    from tests.test_scan_batches import _new_class
+
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Dee Lane", _full())], points=10)
+    second = _new_class(room["teacher"])
+    _roster(room["teacher"], second, [(1, "Dee Lane")])
+    _sql("""INSERT INTO google_integration_sources (id,teacher_id,provider,class_id,external_id,name,url)
+            VALUES (gen_random_uuid(),%s,'classroom',%s,%s,'Homeroom','https://classroom.google.com/c/1')""",
+         room["teacher"]["teacher_id"], second, room["course"])
+    response = room["client"].post(f"/api/v1/assignments/{google.assignment_id}/use-in-class", json={"class_id": second})
+    assert response.status_code == 200, response.text
+    second_room = {**room, "class_id": second}
+    assert set(_papers(room)) == {"sub1"}
+    assert set(_papers(second_room)) == {"sub2"}
+    assert _grade(second_room, "sub1").json()["detail"]["code"] == "student_not_in_class"
+    _approve(room, "sub1")
+    _approve(second_room, "sub2")
+    sent = _send(second_room)
+    assert sent.status_code == 200, sent.text
+    assert [key for key, _, _ in google.patched] == ["sub2"]
+    assert _send(room).json()["sent"] == 1
+    assert [key for key, _, _ in google.patched] == ["sub2", "sub1"]
+
+
+def test_shared_google_course_only_exposes_work_to_its_explicit_reuse_period(room):
+    from tests.test_print_for_class import _roster
+    from tests.test_scan_batches import _new_class
+
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Dee Lane", _full())])
+    # Real Google slide attachments also look like teacher-owned slides to the setup route.
+    coursework = google.coursework
+    def with_slides_url():
+        row = coursework()
+        row["materials"][0]["driveFile"]["driveFile"]["alternateLink"] = f"https://docs.google.com/presentation/d/{google.material}/edit"
+        return row
+    room["monkeypatch"].setattr(google, "coursework", with_slides_url)
+    second, third = (_new_class(room["teacher"]) for _ in range(2))
+    second_room = {**room, "class_id": second, "course": "secondary-course"}
+    third_room = {**second_room, "class_id": third}
+    for cid, name in ((second, "Dee Lane"), (third, "Ava Stone")):
+        _roster(room["teacher"], cid, [(1, name)])
+        _sql("""INSERT INTO google_integration_sources (id,teacher_id,provider,class_id,external_id,name,url)
+                VALUES (gen_random_uuid(),%s,'classroom',%s,'secondary-course','Secondary','https://classroom.google.com/c/2')""",
+             room["teacher"]["teacher_id"], cid)
+    response = room["client"].post(f"/api/v1/assignments/{google.assignment_id}/use-in-class", json={"class_id": second})
+    assert response.status_code == 200, response.text
+    assert set(_papers(second_room)) == {"sub2"}
+    assert _grade(second_room, "sub1").json()["detail"]["code"] == "student_not_in_class"
+    _approve(second_room, "sub2")
+    second_item, = room["client"].get(BASE, params={"class_id": second}).json()["work"]
+    assert (second_item["total"], second_item["turned_in"], second_item["approved"]) == (1, 1, 1)
+    room["no_roster"] = True
+    without_roster, = room["client"].get(BASE, params={"class_id": second}).json()["work"]
+    assert without_roster["total"] is None and without_roster["turned_in"] is None
+    room["no_roster"] = False
+    assert room["client"].get(BASE, params={"class_id": third}).json()["work"] == []
+    assert _grade(third_room, "sub2").json()["detail"]["code"] == "not_ours"
+    assert _send(third_room).json()["detail"]["code"] == "not_ours"
+    own = room["client"].get(f"{BASE}/secondary-course/work1/own", params={"class_id": third})
+    assert own.json()["detail"]["code"] == "not_ours"
 
 
 def test_another_teacher_sees_nothing(room):
@@ -458,7 +620,7 @@ def test_drive_must_be_the_same_google_account(room):
 
 
 def test_the_page_says_what_each_student_needs(room):
-    _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", open=False), _kid(3, "Cy Reed", state="CREATED"),
+    _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", open=False), _kid(3, "Cy Reed", state="NEW", file=None),
                         _kid(4, "Dee Fox", file=None)])
     papers = _papers(room)
     assert [papers[k]["status"] for k in ("sub1", "sub2", "sub3", "sub4")] == ["ready", "needs_file", "not_turned_in", "no_slides"]
@@ -467,6 +629,54 @@ def test_the_page_says_what_each_student_needs(room):
     assert _grade(room, "sub2").json()["detail"]["code"] == "needs_file"
     assert _grade(room, "sub3").json()["detail"]["code"] == "not_turned_in"
     assert _grade(room, "sub4").json()["detail"]["code"] == "no_slides"
+
+
+def test_a_copy_not_turned_in_is_graded_too(room):
+    """Brian, 2026-12-08: "sometimes students forget to turn in". A student's copy is graded whether or not they
+    pressed Turn in; one with nothing typed in it is left alone, so that student stays not turned in."""
+    google = _post_slides(room, [_kid(1, "Ava Stone", _full(), state="CREATED"),
+                                 _kid(2, "Ben Cole", _copy(_row(), {}), state="CREATED"),
+                                 _kid(3, "Cy Reed", state="NEW", file=None),
+                                 _kid(4, "Dee Fox", _full(), state="RECLAIMED_BY_STUDENT", open=False)])
+    [item] = room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]
+    assert (item["turned_in"], item["started"]) == (0, 3)
+    papers = _papers(room)
+    assert [(papers[k]["status"], papers[k]["turned_in"]) for k in ("sub1", "sub2", "sub3", "sub4")] == [
+        ("ready", False), ("ready", False), ("not_turned_in", False), ("needs_file", False)]
+    assert papers["sub4"]["file_ids"] == ["copy4xx"]
+
+    r = _grade(room, "sub1")
+    assert r.status_code == 200, r.text
+    paper = r.json()["paper"]
+    assert (paper["review_state"], paper["earned"], paper["possible"]) == ("ready", 4, 4)
+    assert _review(room, paper["submission_id"])["student_id"] == room["kids"][1]
+
+    # Ben opened his copy and typed nothing: no paper, and nothing read again until his copy changes.
+    r = _grade(room, "sub2")
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["paper"]) == ("blank", None)
+    assert _papers(room)["sub2"]["status"] == "blank"
+    assert _sql("SELECT COUNT(*) FROM submissions WHERE assignment_id=%s::uuid", google.assignment_id)[0][0] == 1
+    _, _, cells = _book_cells(room, google)
+    assert cells[1]["state"] == "ready" and cells[2] == {"state": "missing", "auto": True}
+
+    assert _grade(room, "sub3").json()["detail"]["code"] == "not_turned_in"
+
+    google.students[1].update(data=_full(), modified="t2")
+    assert _papers(room)["sub2"]["status"] == "ready"
+    assert _grade(room, "sub2").json()["paper"]["earned"] == 4
+    _, _, cells = _book_cells(room, google)
+    assert cells[2]["state"] == "ready"
+
+    # Ava turns it in as it was: nothing to grade again.
+    google.students[0]["state"] = "TURNED_IN"
+    assert (_papers(room)["sub1"]["status"], _papers(room)["sub1"]["turned_in"]) == ("graded", True)
+
+
+def test_a_blank_copy_that_was_turned_in_is_still_graded(room):
+    _post_slides(room, [_kid(1, "Ava Stone", _copy(_row(), {}))])
+    paper = _grade(room, "sub1").json()["paper"]
+    assert paper["review_state"] == "needs_you" and paper["earned"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -486,6 +696,40 @@ def test_a_turned_in_copy_becomes_a_draft_for_its_student(room):
     assert "ocr_responses" not in review
     assert _sql("SELECT COUNT(*) FROM student_mastery WHERE submission_id=%s::uuid", paper["submission_id"])[0][0] == 0
     assert _papers(room)["sub1"]["status"] == "graded"
+
+
+def test_an_answered_copy_of_grade_6_tutorial_slides_is_graded_with_no_setup(room):
+    """The 2026-12-08 report end to end: Lulia's grade 6 slides with a photo tutorial and a cover picture, posted
+    through a Classroom draft, with a setup of them started and never saved. A turned-in copy is graded."""
+    from src.lms_agents.tools import lesson_photos
+    from src.lms_agents.tools.slide_artwork import FIELD
+    from src.lms_agents.tools.student_slides import NOTICE_PROMPT, drive_variant
+    from tests.test_lesson_photos import ART, CELLS, HAND, HEART, MUSCLE, NERVE, _made, _science_row
+
+    room["monkeypatch"].setattr(lesson_photos, "art", lambda made: ART if lesson_photos.made_of(made) else "")
+    row = _science_row({HAND: _made(1), CELLS: _made(2), MUSCLE: _made(3), NERVE: _made(4), HEART: _made(5)})
+    row["content_json"][FIELD] = ART
+
+    def notice(prs):
+        for slide in prs.slides:
+            for shape in slide.shapes:
+                if shape.has_text_frame and shape.text_frame.text == NOTICE_PROMPT:
+                    shape.text_frame.text = "The cells are in rows like bricks."
+
+    copy = _copy(row, {1: "A group of cells", 2: "They contract"}, change=notice)
+    google = _post_slides(room, [_kid(1, "Ava Stone", copy)], row=row,
+                          variant=drive_variant(row).replace("chromebook", "classroom", 1))
+    _own_setup(room, google, checked=False)
+    [item] = room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"]
+    assert (item["own"], item["setup"]) == (False, None)
+    r = _grade(room, "sub1")
+    assert r.status_code == 200, r.text
+    paper = r.json()["paper"]
+    assert (paper["review_state"], paper["earned"], paper["possible"]) == ("ready", 2, 2)
+    review = _review(room, paper["submission_id"])
+    assert review["student_id"] == room["kids"][1]
+    assert [g["student_response"] for g in review["grades"]] == ["A group of cells", "They contract"]
+    assert "bricks" not in str(review)
 
 
 def test_a_blank_and_typing_outside_the_box_go_to_the_teacher(room):
@@ -530,6 +774,71 @@ def test_a_student_not_on_the_list_waits_for_the_teacher_and_is_remembered(room)
     later = _post_slides(room, [_kid(1, "Avery S.", _full())])
     assert later is not google
     assert _papers(room)["sub1"]["student_id"] == room["kids"][3]
+
+
+def _add(room, sid, client=None):
+    return (client or room["client"]).post(f"/api/v1/submissions/{sid}/add-student")
+
+
+def _list(room):
+    return _sql("SELECT class_number, display_name, active, student_id::text FROM students WHERE class_id = %s::uuid "
+                "ORDER BY class_number", room["class_id"])
+
+
+def test_a_classroom_name_not_on_the_list_goes_on_it_and_the_paper_is_theirs(room):
+    """2026-12-09: Classroom gave the paper a name the class list does not have. On the teacher's press it goes on
+    the list with the next number, nobody else moves, and the next reading pairs the student by itself."""
+    _post_slides(room, [_kid(1, "Journee'  Thompson", _full())])
+    sid = _grade(room, "sub1").json()["paper"]["submission_id"]
+    before = _list(room)
+    paper = _review(room, sid)
+    assert paper["student_id"] is None and paper["student_name"] == "Journee' Thompson" and paper["classroom"]
+    r = _add(room, sid)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["added"] is True and out["student_name"] == "Journee' Thompson  (#4)" and out["class_id"] == room["class_id"]
+    after = _list(room)
+    assert after[:3] == before                                         # nobody else moved
+    assert after[3][:3] == (4, "Journee' Thompson", True) and after[3][3] == out["student_id"]
+    paper = _review(room, sid)
+    assert paper["student_id"] == out["student_id"] and "Say whose paper this is." not in paper["blockers"]
+    assert paper["review_state"] == "ready"
+    assert room["client"].post(f"/api/v1/submissions/{sid}/approve").status_code == 200
+    # The list now has her name, so the next reading of the course finds her with no question.
+    _post_slides(room, [_kid(1, "Journee'  Thompson", _full())])
+    assert _papers(room)["sub1"]["student_id"] == out["student_id"]
+
+
+def test_a_name_already_on_the_list_or_one_that_left_it_keeps_its_own_record(room):
+    _post_slides(room, [_kid(1, "Dee Lane", _full()), _kid(2, "Cy Reed", _full())])
+    # Cy left the list before the copies were read, and Dee was typed onto it after.
+    _sql("UPDATE students SET active = false WHERE student_id = %s::uuid", room["kids"][3])
+    dee, cy = (_grade(room, sub).json()["paper"]["submission_id"] for sub in ("sub1", "sub2"))
+    dee_id = _sql("INSERT INTO students (class_id, class_number, display_name) VALUES (%s::uuid, 9, 'Dee Lane') "
+                  "RETURNING student_id::text", room["class_id"])[0][0]
+    first = _add(room, dee).json()
+    assert first["added"] is False and first["student_id"] == dee_id and first["student_name"] == "Dee Lane  (#9)"
+    back = _add(room, cy).json()
+    assert back["added"] is True and back["student_id"] == room["kids"][3] and back["student_name"] == "Cy Reed  (#3)"
+    assert len(_list(room)) == 4 and all(row[2] for row in _list(room))
+
+
+def test_only_a_classroom_paper_with_a_name_and_no_student_is_added(room):
+    from tests.test_scan_batches import _auth, _register
+
+    _post_slides(room, [_kid(1, "Zed Quill", _full()), _kid(2, "Ava Stone", _full()), _kid(3, "Kim Ode", _full())])
+    zed, ava, kim = (_grade(room, sub).json()["paper"]["submission_id"] for sub in ("sub1", "sub2", "sub3"))
+    other = TestClient(room["app"], headers=_auth(_register("classroom-other")))
+    assert _add(room, zed, other).status_code in (403, 404)               # another teacher's paper
+    assert _add(room, ava).status_code == 409                             # already Ava's
+    _sql("UPDATE submissions SET submission_method = 'scan' WHERE submission_id = %s::uuid", kim)
+    assert _add(room, kim).json()["detail"].startswith("Only a paper from Google Classroom")
+    _sql("UPDATE submissions SET submission_method = %s, student_name = NULL WHERE submission_id = %s::uuid",
+         grading_crew.TYPED_METHOD, kim)
+    assert _add(room, kim).status_code == 409                             # Classroom gave no name
+    _sql("UPDATE submissions SET approved_at = NOW() WHERE submission_id = %s::uuid", zed)
+    assert "Reopen" in _add(room, zed).json()["detail"]
+    assert len(_list(room)) == 3                                          # nothing was added
 
 
 def test_a_close_name_is_paired_but_checked(room):

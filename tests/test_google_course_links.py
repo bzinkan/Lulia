@@ -84,6 +84,23 @@ def test_every_course_is_linked_in_one_save_and_a_course_can_serve_several_class
     assert links == {"c6math4": {math}, "c5sci": {science}}
 
 
+def test_teacher_can_link_all_google_courses_to_all_their_periods(monkeypatch):
+    from tests.test_print_for_class import _sql
+
+    client, classroom, (first, *_), _, _ = _setup(monkeypatch)
+    classes = _sql("""INSERT INTO classes (class_id, teacher_id, name, grade_level, subject, school_year)
+                      SELECT gen_random_uuid(), c.teacher_id, 'Period ' || n, '9', 'Math', '2026-2027'
+                      FROM classes c CROSS JOIN generate_series(1, 21) AS n
+                      WHERE c.class_id=%s RETURNING class_id::text""", first)
+    ids = [row[0] for row in classes]
+    classroom.courses.extend({"id": f"course{n}", "name": f"Course {n}"} for n in range(100))
+    links = [{"course_id": row["id"], "class_ids": ids if row["id"] == "homeroom" else [first]}
+             for row in classroom.courses]
+    saved = client.put(f"{BASE}/classroom/links", json={"links": links})
+    assert saved.status_code == 200, saved.text
+    assert _links(client)[0] == {link["course_id"]: set(link["class_ids"]) for link in links}
+
+
 def test_linking_one_course_no_longer_replaces_another_course_in_the_class(monkeypatch):
     client, _classroom, (math, _science, _extra), _foreign, _other = _setup(monkeypatch)
     for course in ("c6math", "c6math4"):

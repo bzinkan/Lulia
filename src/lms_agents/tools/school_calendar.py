@@ -40,13 +40,16 @@ def get_school_days(
     teacher_id: str,
     week_start: date,
     week_end: date | None = None,
+    class_id: str | None = None,
 ) -> list[dict]:
     """
     Get school calendar entries for a date range.
 
     Returns a list of dicts with {date, day_type, label, is_school_day, is_half_day}.
     Dates not in the calendar are assumed to be school days (Mon-Fri).
-    Weekends are always non-school days.
+    Weekends are always non-school days. With ``class_id``, a day that class keeps for the
+    teacher's own plans (``tools/own_days.py``, Phase 169) is not one of its teaching days:
+    its ``day_type`` is ``own_day``.
     """
     if week_end is None:
         week_end = week_start + timedelta(days=4)  # Mon-Fri
@@ -63,6 +66,13 @@ def get_school_days(
             (teacher_id, week_start, week_end),
         )
         cal_entries = {str(r["date"]): dict(r) for r in cur.fetchall()}
+        own: dict[str, str] = {}
+        if class_id:
+            from src.lms_agents.tools import own_days
+            cur.execute("SELECT template_prefs FROM classes WHERE class_id = %s::uuid AND teacher_id = %s::uuid",
+                        (str(class_id), teacher_id))
+            row = cur.fetchone()
+            own = own_days.stored(row["template_prefs"] if row else None)
     finally:
         cur.close()
         conn.close()
@@ -102,6 +112,9 @@ def get_school_days(
                 "is_school_day": True,
                 "is_half_day": False,
             })
+        if date_str in own and result[-1]["is_school_day"]:
+            from src.lms_agents.tools.own_days import shown
+            result[-1].update(day_type="own_day", label=shown(own[date_str]), is_school_day=False, is_half_day=False)
 
         current += timedelta(days=1)
 
@@ -112,6 +125,7 @@ def filter_school_days_for_planner(
     teacher_id: str,
     week_start: date,
     selected_days: list[str],
+    class_id: str | None = None,
 ) -> tuple[list[str], list[dict]]:
     """
     Filter selected_days to only include actual school days.
@@ -123,7 +137,7 @@ def filter_school_days_for_planner(
     """
     day_names = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
     week_end = week_start + timedelta(days=4)
-    cal = get_school_days(teacher_id, week_start, week_end)
+    cal = get_school_days(teacher_id, week_start, week_end, class_id=class_id)
 
     filtered = []
     non_school = []

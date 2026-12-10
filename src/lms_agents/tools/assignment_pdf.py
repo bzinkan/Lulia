@@ -40,12 +40,41 @@ def pdf_key(assignment_id: str, version: int | None, variant: str) -> str:
     return f"assignments/{assignment_id}/v{v}/{normalize_variant(variant)}.pdf"
 
 
-def html_for(row: dict, variant: str) -> str:
+def grids_redrawn(row: dict) -> bool:
+    """A sheet whose stored page printed its coordinate grids too small to count on (Phase 183,
+    `template_renderer.shrank_grids`): it is drawn again from its content, the way the Word copy
+    is. A shelf copy keeps its page. `sheet_codes.redraws_grids` says whether a sheet whose
+    copies were already printed with scan codes keeps the page they were printed from."""
+    fp = row.get("file_paths") or {}
+    content = row.get("content_json")
+    if not isinstance(fp, dict) or fp.get("source") or not isinstance(content, dict):
+        return False
+    from src.lms_agents.tools.template_renderer import shrank_grids
+    return shrank_grids(row.get("output_template_id") or "", content, fp.get("student_html") or "")
+
+
+def html_for(row: dict, variant: str, *, redraw_grids: bool = True) -> str:
+    """The page of a sheet as it is shown and printed: its stored HTML, or the page drawn
+    again from its content where the stored one is out of date. ``redraw_grids=False`` keeps
+    a stored page whose grids printed small (`grids_redrawn`), for copies printed from it."""
     fp = row.get("file_paths") or {}
     if not isinstance(fp, dict):
         return ""
     key = "answer_key_html" if normalize_variant(variant) == "teacher" else "student_html"
-    return fp.get(key) or ""
+    html = fp.get(key) or ""
+    if html and row.get("output_template_id") == "slide_deck":
+        from src.lms_agents.tools.slide_html_builder import current_student_deck_preview
+        return current_student_deck_preview(row, html, teacher=normalize_variant(variant) == "teacher")
+    if html and ((row.get("output_template_id") in ("worksheet", "reading_comprehension")
+                  and 'data-source-layout="2"' not in html and (row.get("content_json") or {}).get("passage")
+                  and (row.get("content_json") or {}).get("questions") and not fp.get("source"))
+                 or (redraw_grids and grids_redrawn(row))):
+        from src.lms_agents.crews.assignment_crew import render_python_view
+        from src.lms_agents.tools.answer_rules import grading_key
+        return render_python_view(row["output_template_id"], row["content_json"], {"answer_key": grading_key(row)},
+                                  row.get("design_theme") or "retro_earth", normalize_variant(variant) == "teacher",
+                                  row.get("work_order"))
+    return html
 
 
 def html_to_pdf_bytes(html: str, *, timeout_ms: int = 60_000) -> bytes:
@@ -85,16 +114,23 @@ def ensure_pdf(
     *,
     download_name: str | None = None,
     force: bool = False,
+    redraw_grids: bool = True,
 ) -> dict[str, Any]:
     """Render (or reuse) the PDF for ``row`` and return ``{key, url, cached, variant, version}``."""
     from src.lms_agents.tools import storage
 
     variant = normalize_variant(variant)
-    html = html_for(row, variant)
+    html = html_for(row, variant, redraw_grids=redraw_grids)
     if not html.strip():
         raise PdfUnavailable("This assignment has no rendered copy yet.")
     version = row.get("version") or 1
     key = pdf_key(assignment_id, version, variant)
+    if row.get("output_template_id") == "slide_deck" and 'data-reading-version="2"' in html:
+        key = key.removesuffix(".pdf") + ".slides2.pdf"
+    elif 'data-source-layout="2"' in html:
+        key = key.removesuffix(".pdf") + ".reading2.pdf"
+    if redraw_grids and grids_redrawn(row):        # not the file its small grids were cached in (Phase 183)
+        key = key.removesuffix(".pdf") + ".grids2.pdf"
     bucket = bucket_name()
     cached = (not force) and storage.exists(bucket, key)
     if not cached:

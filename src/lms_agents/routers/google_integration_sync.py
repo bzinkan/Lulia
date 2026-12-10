@@ -27,11 +27,11 @@ class SourceRequest(BaseModel):
 
 class CourseLink(BaseModel):
     course_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
-    class_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    class_ids: list[UUID] = Field(default_factory=list)
 
 
 class CourseLinksRequest(BaseModel):
-    links: list[CourseLink] = Field(min_length=1, max_length=100)
+    links: list[CourseLink] = Field(min_length=1)
 
 
 class DraftRequest(BaseModel):
@@ -165,16 +165,18 @@ async def dismiss_recommendation(recommendation_id: UUID, teacher_id: Teacher):
 
 @router.get("/classroom/drafts")
 async def draft_choices(teacher_id: Teacher,
-                        assignment_id: Annotated[list[UUID], Query(min_length=1, max_length=60)]):
+                        assignment_id: Annotated[list[UUID], Query(min_length=1, max_length=60)], class_id: UUID | None = None):
     """What several materials can send to Classroom, and which are already there. Sends nothing."""
     with service_errors():
-        return await asyncio.to_thread(sync.draft_choices, teacher_id, [str(item) for item in assignment_id])
+        return await asyncio.to_thread(sync.draft_choices, teacher_id, [str(item) for item in assignment_id],
+                                       str(class_id) if class_id else None)
 
 
 @router.get("/classroom/drafts/{assignment_id}")
-async def draft_attachments(assignment_id: UUID, teacher_id: Teacher):
+async def draft_attachments(assignment_id: UUID, teacher_id: Teacher, class_id: UUID | None = None):
     with service_errors():
-        return await asyncio.to_thread(sync.draft_attachments, teacher_id, str(assignment_id))
+        return await asyncio.to_thread(sync.draft_attachments, teacher_id, str(assignment_id),
+                                       str(class_id) if class_id else None)
 
 
 @router.post("/classroom/drafts/{assignment_id}")

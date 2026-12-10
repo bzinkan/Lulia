@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from psycopg2.extras import Json
 
-from src.lms_agents.tools.answer_rules import grading_key, has_key, score_answer, tidy
+from src.lms_agents.tools.answer_rules import grading_key, has_key, rubric_applies, score_answer, tidy
 
 # A student's own copy of a sheet, scanned or turned in on Google Classroom: one of them counts.
 PAPER_METHODS = ("scan_batch", "classroom_slides")
@@ -177,18 +177,43 @@ def reopen(cur, submission_id: str) -> dict:
 # Changing a mark
 # ---------------------------------------------------------------------------
 def forced(cur, submission_id: str) -> bool:
-    """A paper that goes to the teacher whatever its marks say: no student, a missing page, a second copy."""
+    """A paper that goes to the teacher whatever its marks say: no student, a missing page, a second copy. A note
+    that only says where a page or a name came from holds nothing back."""
+    from src.lms_agents.tools import name_reader
     cur.execute(
         """SELECT (s.student_id IS NULL)
                   OR EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id AND p.note IS NOT NULL
-                             AND p.note NOT LIKE 'Page %% is from the earlier scan.')
+                             AND BTRIM(REGEXP_REPLACE(REPLACE(p.note, %s, ''),
+                                                      'Page [0-9, ]+ is from the earlier scan[.]', '', 'g')) <> '')
                   OR EXISTS (SELECT 1 FROM classroom_papers c WHERE c.submission_id = s.submission_id AND c.note IS NOT NULL)
                   AS forced
            FROM submissions s WHERE s.submission_id = %s::uuid""",
-        (submission_id,),
+        (name_reader.READ, submission_id),
     )
     row = _as_dict(cur, cur.fetchone()) or {}
     return bool(row.get("forced"))
+
+
+WHOSE_NOTES = ("This paper has no Lulia code. Say whose it is.", "The class number was not filled in clearly.")
+
+
+def named(cur, submission_id: str) -> None:
+    """The teacher said whose a scanned paper is: what its pages said about not knowing goes, and a draft that
+    nothing else holds back is ready for "Approve the N" (Phase 181). A name Lulia had read on it (Phase 189) is
+    the teacher's now, so what its pages said about the reading goes too."""
+    from src.lms_agents.tools import name_reader
+    for note in WHOSE_NOTES + (name_reader.READ, name_reader.KEPT_BOTH):
+        cur.execute("UPDATE scan_pages SET note = NULLIF(BTRIM(REPLACE(note, %s, '')), '') "
+                    "WHERE submission_id = %s::uuid AND note IS NOT NULL", (note, submission_id))
+    cur.execute("UPDATE scan_pages SET note = NULLIF(BTRIM(REGEXP_REPLACE(note, 'No student has class number [0-9]+[.]', '')), '') "
+                "WHERE submission_id = %s::uuid AND note IS NOT NULL", (submission_id,))
+    cur.execute("SELECT approved_at, (SELECT BOOL_OR(needs_review) FROM grades g WHERE g.submission_id = s.submission_id) "
+                "AS flagged FROM submissions s WHERE s.submission_id = %s::uuid", (submission_id,))
+    row = _as_dict(cur, cur.fetchone()) or {}
+    if row.get("approved_at"):
+        return
+    status = "needs_review" if row.get("flagged") or forced(cur, submission_id) else "graded"
+    cur.execute("UPDATE submissions SET status = %s WHERE submission_id = %s::uuid", (status, submission_id))
 
 
 def for_the_judge(cur, grade: dict, item: dict, verdict: dict) -> dict:
@@ -214,30 +239,57 @@ def _rescore(cur, grade: dict, item: dict, pending: Optional[list] = None) -> bo
         if pending is not None and tidy(grade["student_response"]):
             pending.append(for_the_judge(cur, grade, item, verdict))
     else:
-        share, decided_by, review, reason = verdict["share"], "rules", verdict["needs_review"], verdict["reason"]
+        share, decided_by, review, reason = verdict["share"], verdict["decided_by"], verdict["needs_review"], verdict["reason"]
     points = round(share * float(grade["points_possible"] or 1), 2)
     cur.execute(
         "UPDATE grades SET points_earned = %s, ai_points = %s, correct_answer = %s, reason = %s, feedback = %s, "
         "decided_by = %s, needs_review = %s WHERE grade_id = %s::uuid",
-        (points, points, item["correct_answer"], reason, reason, decided_by, review, grade["grade_id"]),
+        (points, None if item.get("analytic_rubric") else points, item["correct_answer"], reason, reason, decided_by, review, grade["grade_id"]),
     )
     return bool(review)
 
 
-def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Optional[str] = None) -> dict:
+def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Optional[str] = None,
+                 criterion_scores: dict | None = None) -> dict:
     """The teacher sets a mark, corrects what Lulia read, or both. Lulia's first score
     stays in ``ai_points``. A corrected reading is marked again by the rules unless a
     score came with it. An approved paper's mastery follows the change."""
     cur.execute(
         """SELECT g.grade_id::text, g.submission_id::text, g.question_number, g.student_response, g.points_earned,
-                  g.points_possible, g.decided_by AS was, s.assignment_id::text, s.student_id::text, s.approved_at
+                  g.points_possible, g.decided_by AS was, s.assignment_id::text, s.student_id::text, s.approved_at,
+                  a.content_json->'analytic_rubric' AS analytic
            FROM grades g JOIN submissions s ON s.submission_id = g.submission_id
+           JOIN assignments a ON a.assignment_id = s.assignment_id
            WHERE g.grade_id = %s::uuid FOR UPDATE OF g, s""",
         (grade_id,),
     )
     grade = _as_dict(cur, cur.fetchone())
     if not grade:
         raise LookupError("Grade not found")
+    analytic = grade.get("analytic")
+    if rubric_applies(analytic, grade["question_number"]):
+        from src.lms_agents.tools.humanities_rubrics import score_rubric
+        if points is not None:
+            raise ValueError("Choose a score for each writing criterion.")
+        if criterion_scores is None and (read is None or grade.get("approved_at")):
+            raise ValueError("Score each criterion, or reopen this paper to correct its reading.")
+        if criterion_scores is not None:
+            earned = score_rubric(analytic, criterion_scores)
+            reason, marked = "You scored the writing rubric.", True
+        else:
+            earned, reason, marked = 0, "Reading corrected. Score the writing rubric.", False
+        cur.execute("""UPDATE grades SET points_earned = %s, points_possible = %s, criterion_scores = %s, ai_points = NULL,
+                          student_response = COALESCE(%s, student_response), reason = %s, feedback = %s,
+                          decided_by = %s, needs_review = %s, teacher_override = %s WHERE grade_id = %s::uuid""",
+                    (earned, analytic["total_points"], Json(criterion_scores) if marked else None, read, reason, reason,
+                     "teacher" if marked else "none", not marked, marked, grade_id))
+        if grade.get("approved_at"):
+            write_mastery(cur, grade)
+        return {"grade_id": grade_id, "submission_id": grade["submission_id"], "points_earned": earned,
+                "points_possible": analytic["total_points"], "criterion_scores": criterion_scores,
+                "needs_review": not marked, "decided_by": "teacher" if marked else "none"}
+    if criterion_scores is not None:
+        raise ValueError("This question does not use a writing rubric.")
     possible = float(grade["points_possible"] or 1)
     if points is not None and not 0 <= points <= possible:
         raise ValueError(f"The mark must be between 0 and {possible:g}.")

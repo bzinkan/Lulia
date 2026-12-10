@@ -277,6 +277,11 @@ body::before {
 .chat-pic-uploading img, .chat-pic-failed img { opacity: .45; }
 .chat-pic-failed { border-color: var(--coral); }
 .chat-pic-state { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-dark); }
+/* A PDF or a Word file waiting to be sent (Phase 185): its name and kind on a page-coloured tile. */
+.chat-doc { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 100%; padding: 6px 8px; background: white; color: var(--teal); }
+.chat-doc-name { font-size: 10.5px; font-weight: 700; line-height: 1.2; color: var(--text-dark); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.chat-doc-kind { font-size: 10px; color: var(--text-mid); }
+.chat-pic-uploading .chat-doc, .chat-pic-failed .chat-doc { opacity: .55; }
 .chat-pic-remove { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 99px; background: rgba(40, 32, 26, .8); color: white; }
 .chat-pic-remove:focus-visible, .chat-attach:focus-visible, .chat-sent-pic:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 .chat-pics-note { margin-top: 6px; font-size: 12px; color: var(--text-mid); }

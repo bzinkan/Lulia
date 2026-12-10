@@ -33,6 +33,7 @@ from src.lms_agents.tools.week_recap import (
 log = logging.getLogger(__name__)
 
 MAX_WEEKS = 4
+CALENDAR_WEEKS = 40                 # how far ahead the Calendar shows the plan's lessons: a school year
 MAX_CHANGE = 10                 # days a lesson may gain or lose against its calendar
 MAX_LESSON_DAYS = 30            # class_pacing.MAX_PERIODS
 BUILT = ("approved", "generating", "complete", "partial", "failed")
@@ -175,6 +176,10 @@ def _school_days(cur, teacher_id: str, class_id: str, first: date, last: date) -
                 (teacher_id, first, last))
     labels = {row["date"].isoformat(): (row["label"] or row["day_type"].replace("_", " ").capitalize())
               for row in cur.fetchall() if row["day_type"] not in ("school_day", "half_day")}
+    from src.lms_agents.tools.own_days import days_for, shown
+    for day, label in days_for(cur, class_id).items():
+        if first.isoformat() <= day <= last.isoformat():
+            labels.setdefault(day, shown(label))      # a day the class keeps for the teacher's own plans (Phase 169)
     return school_day, labels
 
 
@@ -280,9 +285,10 @@ def _stored(cur, class_id: str) -> dict:
 
 def _overlaid(cur, teacher_id: str, class_id: str, units: list[dict], before: Optional[date],
               lengths: Optional[list[dict]] = None) -> list[dict]:
+    from src.lms_agents.tools.own_days import days_for
     from src.lms_agents.tools.week_recap import overlay, recaps_for, school_day_check
     return overlay(units, recaps_for(cur, class_id, before), school_day_check(cur, teacher_id, class_id),
-                   lengths=lengths_for(cur, class_id) if lengths is None else lengths)
+                   lengths=lengths_for(cur, class_id) if lengths is None else lengths, own=sorted(days_for(cur, class_id)))
 
 
 def uses_plan(stored: dict, teacher_id: str) -> bool:
@@ -326,11 +332,15 @@ def board(class_id: str, teacher_id: str, monday: date, weeks: Optional[int], to
         sheet_done = sheets_made_before(cur, teacher_id, class_id, mondays[0])
     include = _class_settings(cls)["materials"] or list(DEFAULT_INCLUDE)
     dates = [m + timedelta(days=i) for m in mondays for i in range(5) if school_day(m + timedelta(days=i))]
+    built_dates = {day for week in built.values() if week["state"] not in (None, "preview") for day in week["days"]}
+    if map_kind(lesson for _, lesson in _active(units)) == "ordered":
+        # A plan of lessons in order goes on from its next lesson, which nobody has taught yet: never on a past day no
+        # week was built for, where Next Week would not put it either (Phase 168).
+        dates = [d for d in dates if d >= today or d.isoformat() in built_dates]
     options = pacing_options({**stored, "units": units}, dates)
     lessons = {lesson["id"]: lesson for lesson in options["lessons"]}
     slot = {item["date"]: item["lesson_id"] for item in options["days"]}
     counters: dict[str, int] = {}
-    built_dates = {day for week in built.values() if week["state"] not in (None, "preview") for day in week["days"]}
     shown_weeks, seen = [], {}
     for m in mondays:
         week = built.get(m) or {"state": None, "plan_id": None, "days": {}}
@@ -413,12 +423,14 @@ def board(class_id: str, teacher_id: str, monday: date, weeks: Optional[int], to
 
 def planned_days(class_id: str, teacher_id: str, first: date, last: date, today: date) -> dict[str, dict]:
     """The lessons the plan puts on the days from this week on that nothing was built for yet, for the Calendar's
-    month: {date: lesson}. Never raises: a calendar without them still shows."""
-    start = max(_monday(first), _monday(today))
+    month: {date: lesson}. Never raises: a calendar without them still shows. The plan is laid from this week whatever
+    the Calendar shows, so a later week goes on from the lessons before it (Phase 169): laid from the week on screen,
+    the week after next began the plan again at its first lesson."""
+    start = _monday(today)
     if start > last:
         return {}
     try:
-        shown = board(class_id, teacher_id, start, (last - start).days // 7 + 1, today, cap=8)
+        shown = board(class_id, teacher_id, start, (last - start).days // 7 + 1, today, cap=CALENDAR_WEEKS)
     except Exception as exc:  # noqa: BLE001
         log.warning("[plan-ahead] calendar lessons skipped for %s: %s", class_id, exc)
         return {}

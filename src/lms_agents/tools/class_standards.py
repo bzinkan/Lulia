@@ -17,7 +17,8 @@ from src.lms_agents.tools.class_intelligence import (
     _taught_codes,
     auto_advance_position,
 )
-from src.lms_agents.tools.curriculum_units import grade_fits, standard_details, standard_wordings
+from src.lms_agents.tools.curriculum_units import grade_fits, standard_details
+from src.lms_agents.tools.course_standards import load_course_catalog
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.standards_match import OWN_STANDARDS_SQL, code_key, standards_subject
 
@@ -39,13 +40,24 @@ def topic_from_wording(wording: Optional[str]) -> str:
 
 def _class_info(cur, class_id: str) -> dict:
     cur.execute(
-        """SELECT c.teacher_id, c.grade_level, c.subject, t.state_code
+        """SELECT c.teacher_id, c.course_id, c.grade_level, COALESCE(tc.subject, c.subject) AS subject, t.state_code
              FROM classes c LEFT JOIN teachers t ON t.teacher_id = c.teacher_id
+             LEFT JOIN teacher_courses tc ON tc.course_id = c.course_id AND tc.teacher_id = c.teacher_id
+                                         AND t.workspace_environment = 'high_school'
             WHERE c.class_id = %s::uuid""",
         (class_id,),
     )
     row = cur.fetchone()
     return dict(row) if row else {}
+
+
+def details_for_class(class_id, info, codes):
+    """Resolve course selections by framework, with the regular class lookup for other codes."""
+    course = load_course_catalog(class_id) if info.get("course_id") else None
+    selected = {row["code"]: row for row in (course or {}).get("standards", []) if row["code"] in codes}
+    other = standard_details(set(codes) - selected.keys(), info.get("state_code"), info.get("grade_level"),
+                             info.get("subject"), info.get("teacher_id"))
+    return {**other, **selected}
 
 
 def _scheduled_codes(cur, class_id: str) -> list[str]:
@@ -121,7 +133,7 @@ def standards_for_class(class_id: str) -> dict:
         cur.close()
         conn.close()
 
-    details = standard_details(codes, info.get("state_code"), info.get("grade_level"), info.get("subject"), info.get("teacher_id"))
+    details = details_for_class(class_id, info, codes)
     return {
         "standards": {
             code: {
@@ -178,8 +190,9 @@ def standard_detail(class_id: str, code: str) -> Optional[dict]:
     finally:
         cur.close()
         conn.close()
-    found = standard_details([code], info.get("state_code"), info.get("grade_level"), info.get("subject"), info.get("teacher_id")).get(code) or {}
+    found = details_for_class(class_id, info, [code]).get(code) or {}
     return {"code": code, "description": found.get("description"), "grade_level": found.get("grade_level"),
+            "framework_name": found.get("framework_name"), "tier": found.get("tier"),
             "other_grade": bool(found) and not grade_fits(found.get("grade_level"), info.get("grade_level")),
             "taught": cover["taught"], "taught_at": cover["taught_at"], "sheets": sheets[:SHEETS_SHOWN], "sheets_count": len(sheets),
             "hmh": cover["hmh"], "plan": cover["plan"]}
@@ -196,8 +209,11 @@ def class_standard(class_id: str, code: str) -> Optional[dict]:
     finally:
         cur.close()
         conn.close()
-    wordings = standard_wordings([code], info.get("state_code"), info.get("grade_level"), info.get("subject"), info.get("teacher_id"))
-    return {"code": code, "description": wordings.get(code)}
+    found = details_for_class(class_id, info, [code]).get(code) or {}
+    if found.get("framework_id"):
+        from src.lms_agents.tools.create_catalog import reference
+        return reference(found)
+    return {"code": code, "description": found.get("description")}
 
 
 def set_standard_taught(class_id: str, teacher_id: str, code: str, taught: bool) -> dict:

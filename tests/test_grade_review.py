@@ -152,6 +152,26 @@ def test_approve_the_clean_ones_leaves_what_needs_the_teacher(room, answers):
     assert httpx.get(f"{API}/api/v1/submissions/needs-review", headers=_auth(a), timeout=15).status_code == 200
 
 
+def test_an_approved_paper_names_the_next_one_waiting(room, answers):
+    """A plain Approve leaves the teacher on the paper, so its page must still lead on (Brian, 2026-12-08)."""
+    a = room["a"]
+    answers.extend([{"1": "7", "2": "11", "3": "12"}, {"1": "7", "2": "11", "3": "12"}, {"1": "7", "2": "11", "3": ""}])
+    _, _, copies = _papers(room, [1, 2, 3])
+    by_kid = {c["student_id"]: c["submission_id"] for c in copies}
+    ava, ben, cy = (by_kid[room["kids"][n]] for n in (1, 2, 3))
+    assert _post(a, f"submissions/{ava}/approve").status_code == 200
+    view = _review(a, ava)
+    assert view["review_state"] == "approved"
+    assert (view["next_id"], view["waiting"]) == (cy, 2)            # the paper that needs the teacher comes first
+    blank = next(g for g in _review(a, cy)["grades"] if g["question_number"] == 3)
+    assert _patch(a, blank["grade_id"], points_earned=0).status_code == 200
+    assert _post(a, f"submissions/{cy}/approve").status_code == 200
+    assert (_review(a, cy)["next_id"], _review(a, ava)["next_id"]) == (ben, ben)
+    assert _post(a, f"submissions/{ben}/approve").status_code == 200
+    done = _review(a, ava)
+    assert (done["next_id"], done["waiting"]) == (None, 0) and done["progress"] == {"reviewed": 3, "papers": 3}
+
+
 def test_a_rescan_never_deletes_an_approved_paper(room, answers):
     a = room["a"]
     aid = _new_assignment(a["teacher_id"], room["class_id"])

@@ -4,8 +4,9 @@ import { X, Trash2, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import BoardView from '@/components/BoardView';
+import { dayStory, storyHeading } from '@/lib/weekStory.mjs';
 import MakeForLesson from '@/components/next-week/MakeForLesson';
-import { DAY_TYPES, ITEM_KINDS, apiError, fromIso, longDate } from './calendarShared';
+import { DAY_TYPES, ITEM_KINDS, OWN_DAY, OWN_DEFAULT_LABEL, apiError, fromIso, iso, longDate } from './calendarShared';
 
 function Shell({ title, subtitle, onClose, children, footer }) {
   return (
@@ -162,28 +163,56 @@ export function weekdaysBetween(from, to) {
   return n;
 }
 
+/** The weekdays from `from` to `to`, both included, as YYYY-MM-DD. */
+export function weekdaysList(from, to) {
+  const out = [];
+  if (!from || !to || to < from) return out;
+  for (let d = new Date(`${from}T12:00:00`), end = new Date(`${to}T12:00:00`); d <= end && out.length < 400; d.setDate(d.getDate() + 1)) {
+    if (d.getDay() !== 0 && d.getDay() !== 6) out.push(iso(d));
+  }
+  return out;
+}
+
 /** Mark a day, or every weekday through a later date (a break): no school,
  *  half day, holiday, PD and so on, or back to a school day. Opened from a
- *  day, or from "Mark days off" with the dates to choose. */
-export function DayTypeModal({ date, school, onDone, onClose, pickDates = false }) {
+ *  day, or from "Mark days off" with the dates to choose. With a class open, a day
+ *  can also be kept for the teacher's own plans in that class only (Phase 169). */
+export function DayTypeModal({ date, school, onDone, onClose, pickDates = false, classId = null, className = '', ownDay = null }) {
   const [from, setFrom] = useState(date);
   const [through, setThrough] = useState(date);
   // A day already marked opens on its own type; an ordinary school day opens on No school, the usual reason to come here.
-  const [dayType, setDayType] = useState(school?.day_type && school.day_type !== 'school_day' ? school.day_type : 'no_school');
-  const [label, setLabel] = useState(school?.label || '');
+  const [dayType, setDayType] = useState(ownDay && !(school && !school.is_school_day) ? OWN_DAY.id
+    : school?.day_type && school.day_type !== 'school_day' ? school.day_type : 'no_school');
+  const [label, setLabel] = useState(ownDay ? (ownDay.label === OWN_DEFAULT_LABEL ? '' : ownDay.label || '') : school?.label || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const count = weekdaysBetween(from, through);
+  const types = classId ? [...DAY_TYPES, OWN_DAY] : DAY_TYPES;
+  const own = dayType === OWN_DAY.id;
 
   async function save() {
     if (!count) { setError(through < from ? 'The last day comes before the first day.' : 'Those dates are a weekend.'); return; }
     setSaving(true); setError(null);
+    const dates = weekdaysList(from, through);
+    const today = iso(new Date());
     try {
-      await apiFetch('/api/v1/manager/school-calendar/range', {
-        method: 'POST',
-        body: JSON.stringify({ start: from, end: through, day_type: dayType,
-          label: dayType === 'school_day' ? null : (label.trim() || null) }),
-      });
+      if (own) {
+        await apiFetch('/api/v1/own-days', {
+          method: 'PUT', body: JSON.stringify({ class_id: classId, dates, label: label.trim(), today }),
+        });
+      } else {
+        if (ownDay && classId) {
+          // The day was the teacher's own in this class: it goes back to Lulia's plan first.
+          await apiFetch('/api/v1/own-days', {
+            method: 'PUT', body: JSON.stringify({ class_id: classId, dates, own: false, today }),
+          });
+        }
+        await apiFetch('/api/v1/manager/school-calendar/range', {
+          method: 'POST',
+          body: JSON.stringify({ start: from, end: through, day_type: dayType,
+            label: dayType === 'school_day' ? null : (label.trim() || null) }),
+        });
+      }
       onDone(); onClose();
     } catch (e) { setError(apiError(e)); }
     finally { setSaving(false); }
@@ -209,7 +238,7 @@ export function DayTypeModal({ date, school, onDone, onClose, pickDates = false 
         </div>
       )}
       <div className="grid grid-cols-2 gap-2">
-        {DAY_TYPES.map(t => {
+        {types.map(t => {
           const on = dayType === t.id;
           return (
             <button key={t.id} onClick={() => setDayType(t.id)} aria-pressed={on}
@@ -221,9 +250,15 @@ export function DayTypeModal({ date, school, onDone, onClose, pickDates = false 
           );
         })}
       </div>
+      {own && (
+        <p className="text-[12px] mt-3" style={{ color: 'var(--text-mid)' }}>
+          Lulia plans no lesson or sheet on {count > 1 ? 'these days' : 'this day'} for {className || 'this class'} only,
+          and its lessons move to the next school days. Your other classes keep theirs.
+        </p>
+      )}
       {dayType !== 'school_day' && (
-        <input value={label} onChange={e => setLabel(e.target.value.slice(0, 120))}
-          placeholder="Label (optional), for example Winter break"
+        <input value={label} onChange={e => setLabel(e.target.value.slice(0, own ? 60 : 120))}
+          placeholder={own ? 'What is it? (optional), for example Class project' : 'Label (optional), for example Winter break'}
           aria-label="Label" className={`${inputClass} mt-3`} style={inputStyle} />
       )}
       {!pickDates && <div className="flex mt-3">{dateInput(through, setThrough, 'Through (for a break of several days)')}</div>}
@@ -243,13 +278,19 @@ export function LessonModal({ date, lesson, onClose, className, guideId = null, 
   const [board, setBoard] = useState(false);
   if (board) {
     return <BoardView day={{ title: lesson.title, date, learning_objectives: lesson.learning_objectives,
-      procedures: lesson.procedures }} className={className} guideId={guideId} onClose={() => setBoard(false)} />;
+      procedures: lesson.procedures, story: lesson.story }} className={className} guideId={guideId} onClose={() => setBoard(false)} />;
   }
   return (
     <Shell title={lesson.title} subtitle={`${longDate(date)}${total ? ` · ${total} minutes` : ''}`} onClose={onClose}>
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2 rounded-xl px-3 py-2"
         style={{ background: 'white', border: '1px solid var(--border)' }}>
         <div className="min-w-0">
+          {dayStory(lesson) && (
+            <div className="mb-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--sage, #6BA08A)' }}>{storyHeading(dayStory(lesson))}</p>
+              <p className="text-[13px] font-semibold" style={{ color: 'var(--text-dark)' }}>{dayStory(lesson).question}</p>
+            </div>
+          )}
           <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--teal, #4E8C96)' }}>Learning objectives</p>
           {(lesson.learning_objectives || []).length ? (
             lesson.learning_objectives.map(text => (

@@ -155,9 +155,10 @@ def test_slide_deck_renders_pages_and_notes_pages():
     assert key_view.count('class="notes-page"') == 16
     docs = shb.deck_documents(content, WO, teacher=False)
     assert len(docs) == 15 and all(d["html"].startswith("<!doctype html>") for d in docs)
-    # every font import opens the stylesheet (a late one is ignored); a grade 3-5 deck adds its look's fonts
+    # every font import opens the stylesheet (a late one is ignored); a grade 3-5 deck adds its look's fonts and its
+    # subject's title type (Phase 178)
     first = docs[0]["html"]
-    assert 1 <= first.count("@import") <= 2 and first.rindex("@import") < first.index(":root")
+    assert 1 <= first.count("@import") <= 3 and first.rindex("@import") < first.index(":root")
     assert first.index("<style>") + len("<style>") == first.index("@import")
     assert rubric["total_points"] == 9
 
@@ -263,7 +264,8 @@ def test_slides_detection_and_artifact_summary():
                                                "diagram_activity",   # Phase 49
                                                "look", "from_standard",   # Phases 51 and 61
                                                "from_lesson",        # Phase 132
-                                               "from_day"}           # Phase 140
+                                               "from_day",           # Phase 140
+                                               "from_catalog"}       # Studio state-standard selection
     assert orch.looks_like_slides("make slides for this") and orch.looks_like_slides("PowerPoint version please")
     assert orch.looks_like_slides("turn this into a presentation") and not orch.looks_like_slides("make 2 and 5 easier")
     row = {"assignment_id": ASSIGNMENT_ID, "title": "t", "status": "complete", "output_template_id": "slide_deck",

@@ -1,8 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Check, Loader2, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { localToday, namesText, spanText, daysText, teachLabel } from '@/lib/yearPlan.mjs';
+import { comingNote } from '@/lib/unitLessons.mjs';
+import AlreadyTaught from './AlreadyTaught';
+import TeachNow from './TeachNow';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import { createPacingDraft, moveEntry, pacingSaveBody } from './pacingDraft.mjs';
 import { reviewGooglePacing } from './googlePacingDraft.mjs';
@@ -251,17 +255,31 @@ function PacingEditor({ draft, setDraft, busy, issues, notice, onSave, onCancel,
 function SavedLesson({ program, edition, unitName, lesson, busy, onProgress }) {
   const count = lesson.periods_taught ?? 0;
   const pending = lesson.status === 'pending';
-  const progressLabel = lesson.status === 'completed' ? 'Completed'
+  const taught = lesson.status === 'completed';
+  const progressLabel = taught ? 'Taught'
     : lesson.status === 'skipped' ? 'Skipped'
     : `${count} of ${lesson.periods} estimated periods taught`;
 
   return (
     <li className="space-y-2 border-t py-3" style={{ borderColor: 'var(--border)' }}>
-      <div className="flex flex-wrap items-baseline justify-between gap-1">
-        <h4 className="text-[14px] font-bold" style={{ color: 'var(--text-dark)' }}>{lesson.title}</h4>
-        <span className="text-[12px] font-semibold" style={labelStyle}>{progressLabel}</span>
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span className="flex items-center gap-2 min-w-0">
+          {/* The taught tick (Phase 165): a lesson ticked is done, and the plan's later lessons move up. */}
+          <button type="button" role="checkbox" aria-checked={taught} disabled={busy || lesson.status === 'skipped'}
+            aria-label={taught ? `Mark ${lesson.title} as not taught` : `Mark ${lesson.title} as taught`}
+            title={taught ? 'Taught. Click to undo.' : 'Mark as taught'}
+            onClick={() => onProgress(count, taught ? 'pending' : 'completed')}
+            className="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 disabled:opacity-50"
+            style={{ background: taught ? 'var(--green-bg, #DCFCE7)' : 'white', border: taught ? 'none' : '1.5px solid #C5B29D' }}>
+            {taught && <Check className="w-3.5 h-3.5" style={{ color: 'var(--green-text, #16A34A)' }} />}
+          </button>
+          <h4 className="text-[14px] font-bold" style={{ color: taught ? 'var(--text-mid)' : 'var(--text-dark)' }}>{lesson.title}</h4>
+        </span>
+        <span className="text-[12px] font-semibold" style={{ color: taught ? 'var(--green-text, #16A34A)' : 'var(--text-mid)' }}>{progressLabel}</span>
       </div>
-      <p className="text-[13px] break-words" style={labelStyle}>{lesson.objective}</p>
+      {lesson.objective && lesson.objective !== lesson.title && (
+        <p className="text-[13px] break-words" style={labelStyle}>{lesson.objective}</p>
+      )}
       <PacingLessonReference lesson={{ ...lesson, program, edition, unit_name: unitName }} />
       {lesson.target_standards?.length > 0 && (
         <p className="text-[12px]" style={labelStyle}>Targets {lesson.target_standards.join(', ')}</p>
@@ -279,20 +297,80 @@ function SavedLesson({ program, edition, unitName, lesson, busy, onProgress }) {
                 aria-label={`Undo a period for ${lesson.title}`} onClick={() => onProgress(count - 1, 'pending')}>Undo period</button>
             )}
             <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy}
-              aria-label={`Mark ${lesson.title} complete`} onClick={() => onProgress(count, 'completed')}>Mark complete</button>
-            <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy}
               aria-label={`Skip ${lesson.title}`} onClick={() => onProgress(count, 'skipped')}>Skip lesson</button>
           </>
-        ) : (
+        ) : lesson.status === 'skipped' ? (
           <button type="button" className={secondaryButton} style={secondaryStyle} disabled={busy}
             aria-label={`Resume ${lesson.title}`} onClick={() => onProgress(count, 'pending')}>Resume lesson</button>
-        )}
+        ) : null}
       </div>
     </li>
   );
 }
 
-export default function PacingMap({ classId }) {
+/** A unit of the year still to come: where it falls, and its lessons when they are the teacher's. */
+function ComingUnit({ unit, units, busy, writing, onWrite, taughtOpen, onTaughtOpen, onTaught, nowOpen, onNowOpen, onNow, moving }) {
+  const lessons = unit.lessons || [];
+  const canMarkTaught = !unit.review_of;
+  const canTeachNow = Boolean(unit.teach?.can);
+  return (
+    <details className="mb-2 rounded-xl px-4 py-2" style={{ border: '1px dashed #C5B29D', background: '#FFFCF7' }}>
+      <summary className="cursor-pointer py-2 text-[14px] font-bold flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <span style={{ color: 'var(--text-dark)' }}>{unit.name}</span>
+        {unit.from_hmh && <span className="inline-flex items-center gap-1 text-[11px] font-bold" style={{ color: '#2F6B4F' }}><BookOpen className="w-3 h-3" aria-hidden="true" />HMH</span>}
+        <span className="text-[12px] font-semibold" style={labelStyle}>
+          {unit.after_test ? 'After the test · ' : ''}{unit.from ? spanText(unit.from, unit.to) : 'Past the last day'} · {daysText(unit.days)}
+        </span>
+      </summary>
+      <div className="pb-2 text-[13px]" style={labelStyle}>
+        {unit.codes?.length > 0 && <p className="text-[12px]">Standards {unit.codes.join(', ')}</p>}
+        <p className="mt-1">
+          {comingNote(unit)}
+          {unit.can_write && (
+            <button type="button" disabled={busy} onClick={() => onWrite(unit)}
+              className="ml-2 inline-flex items-center gap-1 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+              {writing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {writing ? 'Writing its lessons...' : lessons.length ? 'Add its lessons to the plan now' : 'Write its lessons now'}
+            </button>
+          )}
+          {canTeachNow && (
+            <button type="button" disabled={busy} aria-expanded={nowOpen}
+              onClick={() => { onTaughtOpen(''); onNowOpen(nowOpen ? '' : unit.key); }}
+              className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+              {teachLabel(unit)}
+            </button>
+          )}
+          {canMarkTaught && (
+            <button type="button" disabled={busy} aria-expanded={taughtOpen}
+              onClick={() => { onNowOpen(''); onTaughtOpen(taughtOpen ? '' : unit.key); }}
+              className="ml-2 font-extrabold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+              Already taught
+            </button>
+          )}
+        </p>
+        {canTeachNow && nowOpen && (
+          <TeachNow unit={unit} busy={moving} onConfirm={choice => onNow(unit, choice)} onCancel={() => onNowOpen('')} />
+        )}
+        {canMarkTaught && taughtOpen && (
+          <AlreadyTaught unit={unit} units={units} busy={busy} onConfirm={choice => onTaught(unit, choice)}
+            onCancel={() => onTaughtOpen('')} />
+        )}
+        {lessons.length > 0 && (
+          <ol className="mt-1.5">
+            {lessons.map((lesson, index) => (
+              <li key={index} className="flex flex-wrap justify-between gap-2 border-t py-1.5" style={{ borderColor: 'var(--border)' }}>
+                <span style={{ color: 'var(--text-dark)' }}>{index + 1}. {lesson.title}</span>
+                <span className="text-[12px]">{lesson.from ? spanText(lesson.from, lesson.to) : ''} · {daysText(lesson.days)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </details>
+  );
+}
+
+export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
   const path = `/api/v1/classes/${classId}/pacing`;
   const sequence = useRef(0);
   const [map, setMap] = useState(null);
@@ -305,6 +383,83 @@ export default function PacingMap({ classId }) {
   const [reload, setReload] = useState(0);
   const [googleSources, setGoogleSources] = useState([]);
   const [googleSource, setGoogleSource] = useState('');
+  const [coming, setComing] = useState([]);
+  const [comingRead, setComingRead] = useState(0);      // read again after a tick: the units still to come move
+  const [comingTaught, setComingTaught] = useState([]);  // the year's units marked Already taught (Phase 166)
+  const [taughtOpen, setTaughtOpen] = useState('');
+  const [taughtSaid, setTaughtSaid] = useState(null);    // { text, key, restore, now } for Undo
+  const [nowOpen, setNowOpen] = useState('');            // the unit whose Teach it now window is open (Phase 168)
+  const [marking, setMarking] = useState(false);
+  const [writing, setWriting] = useState('');
+
+  // The year's units still to come (Phase 165), so this list and The year name the same units.
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch(`/api/v1/year-plan/coming?class_id=${classId}&today=${localToday()}`, { signal: controller.signal })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setComing(data.units || []);
+        setComingTaught(data.taught || []);
+      })
+      .catch(() => { if (!controller.signal.aborted) { setComing([]); setComingTaught([]); } });
+    return () => controller.abort();
+  }, [classId, reload, comingRead, shown]);
+
+  async function writeComing(unit) {
+    if (busy || writing) return;
+    setWriting(unit.key);
+    setError('');
+    setNotice('');
+    try {
+      await apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(unit.key)}/lessons`, {
+        method: 'POST', body: JSON.stringify({ class_id: classId, today: localToday() }),
+      });
+      setNotice(`${unit.name}'s lessons are in your plan.`);
+      setReload(value => value + 1);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setWriting('');
+    }
+  }
+
+  /** Teach it now and its Undo (Phase 168): the same route as The year. */
+  async function putNow(key, now, choice, said) {
+    if (marking || busy || writing) return;
+    setMarking(true);
+    setError('');
+    try {
+      await apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(key)}/now`, {
+        method: 'PUT', body: JSON.stringify({ class_id: classId, now, ...choice, today: localToday() }),
+      });
+      setNowOpen('');
+      setTaughtSaid(said);
+      setReload(value => value + 1);       // its lessons are in the plan now, or out of it
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setMarking(false);
+    }
+  }
+
+  /** Already taught, Put it back and their Undo (Phase 166): the same route as The year. */
+  async function putTaught(key, taught, choice, said) {
+    if (marking || busy || writing) return;
+    setMarking(true);
+    setError('');
+    try {
+      await apiFetch(`/api/v1/year-plan/units/${encodeURIComponent(key)}/taught`, {
+        method: 'PUT', body: JSON.stringify({ class_id: classId, taught, ...choice, today: localToday() }),
+      });
+      setTaughtOpen('');
+      setTaughtSaid(said);
+      setReload(value => value + 1);       // a unit of the teacher's own lessons may have joined the plan
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setMarking(false);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -329,7 +484,7 @@ export default function PacingMap({ classId }) {
         if (!controller.signal.aborted && !/^API 404:/.test(err.message)) setLoadingError(errorText(err));
       });
     return () => controller.abort();
-  }, [path, reload]);
+  }, [path, reload, shown]);
 
   function nextDraftKey() {
     sequence.current += 1;
@@ -416,7 +571,8 @@ export default function PacingMap({ classId }) {
         body: JSON.stringify({ revision: map.revision, periods_taught: periodsTaught, status }),
       });
       setMap(updated);
-      setNotice('Lesson progress saved.');
+      setComingRead(value => value + 1);
+      setNotice(status === 'completed' ? `${lesson.title} is taught.` : 'Lesson progress saved.');
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -424,8 +580,10 @@ export default function PacingMap({ classId }) {
     }
   }
 
-  if (!map && !loadingError) return null;
+  if (!map && !loadingError && !coming.length && !comingTaught.length) return null;
   const activeUnits = map?.units.filter(unit => unit.lessons.some(lesson => !lesson.archived)) || [];
+  // A class whose lessons Lulia keeps (or that has none yet) takes units added here.
+  const takesUnits = Boolean(onAddUnit) && (!map || !map.revision || map.lulia_source);
 
   return (
     <section className="mb-6 rounded-card p-5 sm:p-6" style={panelStyle} aria-labelledby="pacing-map-title">
@@ -438,7 +596,17 @@ export default function PacingMap({ classId }) {
                 : 'Add the lessons your class teaches in order. Next Week uses them to suggest a plan.'}
             </p>
           )}
+          {map?.lulia_source && !draft && (
+            <p className="text-[12.5px] mt-0.5" style={labelStyle}>Every unit of your year, in order. Tick a lesson when it&apos;s taught.</p>
+          )}
         </div>
+        <div className="flex flex-wrap gap-2">
+        {takesUnits && !draft && (
+          <button type="button" className={secondaryButton} style={{ ...secondaryStyle, color: 'var(--coral)' }} disabled={busy}
+            onClick={() => onAddUnit()}>
+            <Plus className="inline w-3.5 h-3.5 mr-1 -mt-0.5" aria-hidden="true" />Add a unit
+          </button>
+        )}
         {map && !draft && map.editable !== false && (
           <button type="button" className={primaryButton} disabled={busy}
             onClick={() => {
@@ -449,6 +617,7 @@ export default function PacingMap({ classId }) {
             {map.revision ? 'Edit pacing map' : 'Add pacing map'}
           </button>
         )}
+        </div>
       </header>
       {map && !draft && map.editable === false && (
         <p className="mb-3 text-[13px]" style={labelStyle}>
@@ -492,18 +661,66 @@ export default function PacingMap({ classId }) {
           {map.revision > 0 && !activeUnits.length && (
             <p className="text-[13px]" style={labelStyle}>Edit the map to add or restore lessons.</p>
           )}
-          {activeUnits.map((unit, index) => (
-            <details key={unit.id} open={index === 0} className="mb-2 rounded-xl border px-4 py-2" style={secondaryStyle}>
-              <summary className="cursor-pointer py-2 text-[14px] font-bold">{unit.name}</summary>
-              <ul>
-                {unit.lessons.filter(lesson => !lesson.archived).map(lesson => (
-                  <SavedLesson key={lesson.id} program={map.program} edition={map.edition} unitName={unit.name} lesson={lesson} busy={busy}
-                    onProgress={(count, status) => recordProgress(lesson, count, status)} />
-                ))}
-              </ul>
-            </details>
-          ))}
+          {activeUnits.map((unit, index) => {
+            const live = unit.lessons.filter(lesson => !lesson.archived);
+            const done = live.filter(lesson => lesson.status === 'completed').length;
+            return (
+              <details key={unit.id} open={index === 0} className="mb-2 rounded-xl border px-4 py-2" style={secondaryStyle}>
+                <summary className="cursor-pointer py-2 text-[14px] font-bold">
+                  {unit.name}
+                  <span className="ml-2 text-[12px] font-semibold" style={{ color: done === live.length ? 'var(--green-text, #16A34A)' : 'var(--text-mid)' }}>
+                    {done} of {live.length} taught
+                  </span>
+                </summary>
+                <ul>
+                  {live.map(lesson => (
+                    <SavedLesson key={lesson.id} program={map.program} edition={map.edition} unitName={unit.name} lesson={lesson} busy={busy}
+                      onProgress={(count, status) => recordProgress(lesson, count, status)} />
+                  ))}
+                </ul>
+              </details>
+            );
+          })}
         </>
+      )}
+      {!draft && (coming.length > 0 || comingTaught.length > 0 || taughtSaid) && (
+        <div className="mt-3">
+          <h3 className="text-[12px] font-extrabold uppercase tracking-wide mb-1.5" style={{ color: 'var(--text-light)' }}>Still to come this year</h3>
+          {taughtSaid && (
+            <p className="mb-2 text-[13px]" style={labelStyle} role="status">
+              {taughtSaid.text}{' '}
+              {taughtSaid.key && (
+                <button type="button" disabled={marking} className="font-extrabold underline" style={{ color: 'var(--coral)' }}
+                  onClick={() => (taughtSaid.now ? putNow(taughtSaid.key, false, {}, null) : putTaught(taughtSaid.key, taughtSaid.restore, {}, null))}>Undo</button>
+              )}
+            </p>
+          )}
+          {coming.map(unit => (
+            <ComingUnit key={unit.key} unit={unit} units={coming} busy={busy || Boolean(writing) || marking} writing={writing === unit.key}
+              onWrite={writeComing} taughtOpen={taughtOpen === unit.key} onTaughtOpen={setTaughtOpen}
+              onTaught={(target, choice) => putTaught(target.key, true, choice,
+                { text: `${target.name} is marked taught.`, key: target.key, restore: false })}
+              nowOpen={nowOpen === unit.key} onNowOpen={setNowOpen} moving={marking}
+              onNow={(target, choice) => putNow(target.key, true, choice,
+                { text: `${target.name} is in your plan now, ahead of ${namesText([...(target.teach?.passes || []), ...(target.teach?.waiting || [])]) || 'the units after it'}.`,
+                  key: target.key, now: true })} />
+          ))}
+          {comingTaught.length > 0 && (
+            <p className="mt-1 text-[12.5px]" style={labelStyle}>
+              Already taught:{' '}
+              {comingTaught.map((item, index) => (
+                <span key={item.key}>
+                  {index > 0 && ' · '}
+                  <span style={{ color: 'var(--text-dark)' }}>{item.name}</span>{' '}
+                  <button type="button" disabled={marking || busy} className="font-extrabold underline" style={{ color: 'var(--coral)' }}
+                    onClick={() => putTaught(item.key, false, {}, { text: `${item.name} is back in the year.`, key: item.key, restore: true })}>
+                    Put it back
+                  </button>
+                </span>
+              ))}
+            </p>
+          )}
+        </div>
       )}
     </section>
   );

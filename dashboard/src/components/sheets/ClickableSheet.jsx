@@ -5,8 +5,8 @@ import { partAt } from '@/lib/sheetEdit.mjs';
 
 // Only on screen: the stored copy, its PDF and its HTML download never carry these.
 const HINTS = `
-  .question, .card.task-card, .instructions, h1 { cursor: pointer; }
-  .question:hover, .card.task-card:hover, .instructions:hover { outline: 2px solid #D86C52; outline-offset: 4px; border-radius: 6px; }
+  .question, .card.task-card, .instructions, h1, [data-lulia-part] { cursor: pointer; }
+  .question:hover, .card.task-card:hover, .instructions:hover, [data-lulia-part]:hover { outline: 2px solid #D86C52; outline-offset: 4px; border-radius: 6px; }
   .lulia-editing { outline: 2px solid #D86C52; outline-offset: 4px; border-radius: 6px; background: rgba(216,108,82,0.08); }
 `;
 
@@ -60,6 +60,8 @@ export default function ClickableSheet({ html, title, part = null, onPick = null
     const block = [...doc.querySelectorAll('.question, .card.task-card')]
       .find((el) => parseInt(el.querySelector('.qnum, .question-number')?.textContent, 10) === part);
     block?.classList.add('lulia-editing');
+    // On student slides, the question's slide (and its worked example) (Phase 186).
+    doc.querySelectorAll(`[data-lulia-part="${part}"]`).forEach((el) => el.classList.add('lulia-editing'));
   }
   useEffect(() => { mark(); }, [part, html]);
 

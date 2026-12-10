@@ -8,10 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from psycopg2.extras import RealDictCursor
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submission, grade_manual_submission
-from src.lms_agents.tools import classroom_work, grade_review, lulia_watchers, paper_comments, storage
+from src.lms_agents.tools import (classroom_work, grade_review, lulia_watchers, name_reader, paper_comments, plain_pages,
+                                 storage)
 from src.lms_agents.tools import trouble_notes
 from src.lms_agents.tools.gradebook import marks_on_papers, sheet_paper_possible, short_words
 from src.lms_agents.tools.standards_match import lookup_standard_descriptions
@@ -233,11 +234,20 @@ async def list_submissions(
     params.append(limit)
     # Percentage is earned/possible across the submission's grades (NULL until
     # something is graded). GROUP BY the PK so `s.*` is legal in Postgres.
+    # What is left on each paper, so the Review list can say why it waits (Phase 191): the questions nothing
+    # could mark (they block approval, grade_review.open_questions) and the ones Lulia flagged to check. A mark
+    # the teacher gives clears both. The class number orders a sheet's papers as its review queue does.
     cur.execute(
-        f"SELECT s.*, a.title AS assignment_title, "
-        f"ROUND(100.0 * SUM(g.points_earned) / NULLIF(SUM(g.points_possible), 0), 1) AS percentage "
+        f"SELECT s.*, a.title AS assignment_title, MIN(st.class_number) AS class_number, "
+        f"ROUND(100.0 * SUM(g.points_earned) / NULLIF(SUM(g.points_possible), 0), 1) AS percentage, "
+        f"ARRAY_AGG(g.question_number ORDER BY g.question_number) "
+        f"  FILTER (WHERE g.decided_by = 'none' AND NOT g.teacher_override) AS open_questions, "
+        f"ARRAY_AGG(g.question_number ORDER BY g.question_number) "
+        f"  FILTER (WHERE g.needs_review AND NOT g.teacher_override AND g.decided_by IS DISTINCT FROM 'none') "
+        f"  AS check_questions "
         f"FROM submissions s "
         f"JOIN assignments a ON s.assignment_id = a.assignment_id "
+        f"LEFT JOIN students st ON st.student_id = s.student_id "
         f"LEFT JOIN grades g ON g.submission_id = s.submission_id "
         f"{where} GROUP BY s.submission_id, a.title ORDER BY s.created_at DESC LIMIT %s",
         params,
@@ -245,6 +255,8 @@ async def list_submissions(
     subs = [dict(r) for r in cur.fetchall()]
     for sub in subs:
         sub["review_state"] = grade_review.review_state(sub.get("status"), sub.get("approved_at"))
+        sub["open_questions"] = [n for n in sub.get("open_questions") or [] if n is not None]
+        sub["check_questions"] = [n for n in sub.get("check_questions") or [] if n is not None]
     cur.close()
     return {"submissions": subs}
 
@@ -253,6 +265,7 @@ async def list_submissions(
 # Review: a grade is a draft until the teacher approves it
 # ---------------------------------------------------------------------------
 class GradeChange(BaseModel):
+    criterion_scores: Optional[dict[str, StrictInt]] = None
     points_earned: Optional[float] = None
     student_response: Optional[str] = Field(None, max_length=2000)
 
@@ -276,6 +289,32 @@ def _review_queue(cur, sub: dict) -> list[str]:
         (str(sub["assignment_id"]), str(sub["class_id"]) if sub.get("class_id") else None),
     )
     return [r["submission_id"] for r in cur.fetchall()]
+
+
+def _next_sheet(cur, sub: dict, teacher_id: str) -> Optional[dict]:
+    """Another sheet of this paper's class with papers still waiting, so finishing one sheet leads to the next
+    (Phase 191). It is the top one on the Review list: the sheet whose newest paper came in last. Its first
+    paper is the head of its own queue."""
+    if not sub.get("class_id"):
+        return None
+    cur.execute(
+        """SELECT s.assignment_id::text AS assignment_id, a.title,
+                  COUNT(*) FILTER (WHERE s.approved_at IS NULL) AS waiting
+           FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+           WHERE a.teacher_id = %s::uuid AND s.class_id = %s::uuid AND s.assignment_id <> %s::uuid
+           GROUP BY s.assignment_id, a.title
+           HAVING COUNT(*) FILTER (WHERE s.approved_at IS NULL) > 0
+           ORDER BY MAX(s.created_at) DESC, s.assignment_id
+           LIMIT 1""",
+        (teacher_id, str(sub["class_id"]), str(sub["assignment_id"])),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    queue = _review_queue(cur, {"assignment_id": row["assignment_id"], "class_id": sub["class_id"]})
+    if not queue:
+        return None
+    return {"assignment_id": row["assignment_id"], "title": row["title"], "waiting": len(queue), "first_id": queue[0]}
 
 
 @router.get("/submissions/{submission_id}/review")
@@ -304,12 +343,17 @@ async def review_submission(
     cur.execute(
         """SELECT grade_id::text, question_number, student_response, correct_answer, points_earned, points_possible,
                   ai_points, reason, decided_by, needs_review, teacher_override, read_confidence,
-                  comment, comment_by, comment_basis
+                  comment, comment_by, comment_basis, criterion_scores
            FROM grades WHERE submission_id = %s::uuid ORDER BY question_number""",
         (str(submission_id),),
     )
     questions = [{**dict(r), "question_text": text_of.get(r["question_number"], "")} for r in cur.fetchall()]
-    for q in questions:                       # the comment the student will read, if it still fits the mark (Phase 137)
+    from src.lms_agents.tools.answer_rules import rubric_applies
+    rubric = (sub.get("content_json") or {}).get("analytic_rubric")
+    for q in questions:
+        if rubric_applies(rubric, q["question_number"]):
+            q["analytic_rubric"] = rubric
+        # the comment the student will read, if it still fits the mark (Phase 137)
         q.update(paper_comments.view(q))
         q.pop("comment_basis", None)
     comments_class = paper_comments.class_of_paper(cur, str(submission_id))
@@ -325,6 +369,27 @@ async def review_submission(
                 "AND storage_key IS NOT NULL ORDER BY page_number", (str(submission_id),))
     bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")
     pages = [{"page": r["page_number"], "url": storage.presigned_get(bucket, r["storage_key"])} for r in cur.fetchall()]
+    # A copy printed without codes: where its name is written, for the teacher alone (plain_pages, Phase 181).
+    # It may be any of the teacher's students, since one stack can hold two classes (Phase 188).
+    cur.execute("SELECT MIN(name_key) AS name_key, BOOL_OR(code = %s) AS plain, "
+                "BOOL_OR(POSITION(%s IN COALESCE(note, '')) > 0) AS read_name FROM scan_pages "
+                "WHERE submission_id = %s::uuid", (plain_pages.PLAIN, name_reader.READ, str(submission_id)))
+    found = cur.fetchone() or {}
+    name_key, plain = found.get("name_key"), bool(found.get("plain"))
+    # Its student is the name Lulia read on it (Phase 189): the page shows the picture beside it, to check.
+    read_name = bool(plain and sub.get("student_id") and found.get("read_name"))
+    taken: list[str] = []
+    if plain:                       # students who already have a paper of this sheet are not offered again
+        cur.execute("SELECT DISTINCT student_id::text AS student_id FROM submissions WHERE assignment_id = %s::uuid "
+                    "AND student_id IS NOT NULL AND submission_id <> %s::uuid",
+                    (str(sub["assignment_id"]), str(submission_id)))
+        taken = [r["student_id"] for r in cur.fetchall()]
+    name_picture = None
+    if name_key:
+        try:
+            name_picture = storage.presigned_get(bucket, name_key)
+        except Exception:  # noqa: BLE001 - the paper is still shown without it
+            name_picture = None
     queue = _review_queue(cur, sub)
     here = queue.index(sub["submission_id"]) if sub["submission_id"] in queue else -1
     after = [q for q in queue[here + 1:] + queue[:max(here, 0)] if q != sub["submission_id"]]
@@ -337,6 +402,7 @@ async def review_submission(
         (str(sub["assignment_id"]), str(sub["class_id"]) if sub.get("class_id") else None),
     )
     progress = dict(cur.fetchone())
+    next_sheet = _next_sheet(cur, sub, teacher_id)
     trouble = trouble_notes.paper_note(questions, items)      # for the teacher only (Phase 102)
     if trouble and trouble.get("focus"):
         try:
@@ -354,11 +420,13 @@ async def review_submission(
     for field in ("questions", "answer_key", "content_json", "key_corrections", "ocr_responses"):
         sub.pop(field, None)
     return {**sub, "review_state": grade_review.review_state(sub["status"], sub.get("approved_at")),
-            "pages": pages, "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
+            "pages": pages, "name_picture": name_picture, "plain": plain, "taken": taken, "read_name": read_name,
+            "classroom": classroom, "grades": questions, "blockers": paper_blockers, "trouble": trouble,
             "comments": comments, "gradebook": book,
             "earned": round(earned, 2),
             "possible": round(possible, 2), "percentage": round(earned / possible * 100, 1) if possible else None,
             "next_id": after[0] if after else None, "waiting": len(queue), "open_questions": still,
+            "next_sheet": next_sheet,
             "progress": {"reviewed": int(progress["reviewed"]), "papers": int(progress["papers"])}}
 
 
@@ -374,7 +442,8 @@ async def change_grade(
     _assert_grade_owner(grade_id, teacher_id, conn)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        out = grade_review.change_grade(cur, str(grade_id), points=body.points_earned, read=body.student_response)
+        out = grade_review.change_grade(cur, str(grade_id), points=body.points_earned, read=body.student_response,
+                                        criterion_scores=body.criterion_scores)
         lulia_watchers.touch(cur, teacher_id)
         conn.commit()
     except ValueError as exc:

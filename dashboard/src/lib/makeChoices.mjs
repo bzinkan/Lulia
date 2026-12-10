@@ -1,6 +1,7 @@
 // What a teacher can make from a standard, an HMH lesson or a day's lesson, and the file they want it as (Phase 132;
 // a day's lesson, Phase 160). Plain functions, so the Curriculum page, Next Week, the Calendar, Create and the tests
 // share them. Every file is made from one finished material: choosing one only says which button to show first.
+import { studioMaterialLabel } from './studio.mjs';
 import { addDays, iso, mondayOf } from './schoolWeek.mjs';
 
 export const LEVELS = [
@@ -24,6 +25,7 @@ export const MAKE_GROUPS = [
     { id: 'task_cards', template: 'task_cards', label: 'Task cards', hint: 'Cards to cut out, with a recording sheet' },
     { id: 'homework_packet', template: 'homework_packet', label: 'Homework packet', hint: 'A page for each night' },
     { id: 'study_guide', template: 'study_guide', label: 'Study guide', hint: 'Examples, words and practice' },
+    { id: 'key_terms', template: 'key_terms', label: 'Key terms', hint: 'The words and what they mean' },
   ] },
   { id: 'teach', label: 'Teach', items: [
     { id: 'slide_deck', template: 'slide_deck', label: 'Slides to teach from', hint: 'PowerPoint or Google Slides' },
@@ -59,7 +61,8 @@ export function filesFor(item, driveOn) {
     : item?.id === 'slide_deck' ? ['pptx', 'slides']
       : item?.id === 'student_slides' ? ['slides', 'pptx']
         : item?.id === 'teacher_guide' ? ['pdf', 'pptx', 'slides']
-          : item ? ['pdf', 'docx', 'doc', 'form'] : [];
+          : item?.id === 'key_terms' ? ['pdf', 'docx', 'doc']
+            : item ? ['pdf', 'docx', 'doc', 'form'] : [];
   return ids.map((id) => FILES[id]).filter((file) => driveOn || !file.google);
 }
 
@@ -164,11 +167,13 @@ export function quickMakes(driveOn) {
 }
 
 /** The line under the topic box: what the topic will make. `day` names the day's lesson it is for. */
-export function choiceHint(choice, { noStandards = false, day = null } = {}) {
+export function choiceHint(choice, { noStandards = false, day = null, studio = false, selectedCode = null } = {}) {
   if (noStandards) return 'Just your topic, at your grade level';
   if (choice?.kind === 'slides' && !SLIDE_KINDS.some((k) => k.id === choice.slides)) return 'Choose which slides first';
-  const name = choice?.kind === 'slides' ? SLIDE_KINDS.find((k) => k.id === choice.slides).label
+  let name = choice?.kind === 'slides' ? SLIDE_KINDS.find((k) => k.id === choice.slides).label
     : choice?.kind && choice.kind !== 'worksheet' && itemFor(choice.kind) ? itemFor(choice.kind).label : 'A worksheet';
+  if (studio) name = choice?.kind === 'worksheet' ? 'A problem set' : studioMaterialLabel(choice?.kind, name);
+  if (selectedCode) return `${name}, aligned to ${selectedCode}`;
   if (day) return `${name} for ${day === 'today' ? 'today' : day}’s lesson, on your Calendar that day`;
   return `${name}, under the standard that fits your topic`;
 }

@@ -17,6 +17,9 @@ secret is copied anywhere (paths are the container's):
         -v <worktree>/src:/app/src -v <worktree>/scripts:/app/scripts -v <scratch>:/work \
         -w /app lulia-api:latest python scripts/build_diagram_library.py <command> ...
 
+Use --library-dir /work/candidates before the command to keep and inspect
+new drawings away from the bundled library until a person verifies their anchors.
+
 Commands:
     draft  --subject plant_cell --model gpt-image-2.6-flare --quality medium --n 2
            Make drafts into --work/drafts/ and log each call's tokens and cost
@@ -85,6 +88,49 @@ STYLE = (
 )
 
 SUBJECTS: dict[str, dict] = {
+    "animal_cell": {
+        "title": "animal cell", "size": "1536x1024", "grade": "high school",
+        "prompt": "An animal cell in cross-section with a thin plasma membrane, cytoplasm, round "
+                  "nucleus with nucleolus, folded rough ER with ribosomes, a curved stack of Golgi "
+                  "cisternae and two mitochondria with cristae. Separate structures for leader lines. "
+                  "No wall, chloroplasts or large central vacuole.",
+    },
+    "mitosis": {
+        "title": "phases of mitosis", "size": "1536x1024", "grade": "high school",
+        "prompt": "Four equal-sized animal-cell diagrams from left to right in a single strip. "
+                  "Draw prophase (condensed doubled chromosomes), metaphase (doubled chromosomes "
+                  "aligned at the equator), anaphase (sister chromatids separated towards opposite poles), "
+                  "telophase (two reforming nuclei, beginning cleavage furrow). Use a small consistent "
+                  "chromosome count throughout. No arrows, lettering, or extra cells.",
+    },
+    "dna": {
+        "title": "DNA double helix", "size": "1024x1536", "grade": "high school",
+        "prompt": "Close-up molecular schematic of double-stranded DNA. Show two sugar-phosphate "
+                  "backbones with alternating pentagonal deoxyribose and small circular phosphates, "
+                  "inward paired nitrogenous bases connected by dashed hydrogen bonds. Twist the "
+                  "antiparallel backbones and keep a central base pair in frontal view. No letters.",
+    },
+    "cell_membrane": {
+        "title": "cell membrane", "size": "1536x1024", "grade": "high school",
+        "prompt": "A short side-on section of a fluid mosaic membrane, with two layers of phospholipids. "
+                  "Round hydrophilic heads face the aqueous sides; paired hydrophobic tails face inward. "
+                  "One transmembrane channel spans the bilayer with an open aqueous pore. A short "
+                  "branched carbohydrate projects from one protein on the outer surface.",
+    },
+    "chloroplast": {
+        "title": "chloroplast", "size": "1536x1024", "grade": "high school",
+        "prompt": "An individual chloroplast cut away with distinct outer and inner envelope membranes. "
+                  "Inside the stroma show three grana as coin-like stacks of flattened thylakoid sacs, "
+                  "one exposed thylakoid, and stroma lamellae linking stacks. Leave open space around "
+                  "stacks and between membranes for pointing.",
+    },
+    "mitochondrion": {
+        "title": "mitochondrion", "size": "1536x1024", "grade": "high school",
+        "prompt": "A single mitochondrion in longitudinal section. Smooth uninterrupted outer "
+                  "membrane, inner membrane folded inward as cristae continuous with the inner "
+                  "membrane, visible intermembrane space and broad open matrix. Leave room for "
+                  "a leader to end within each compartment.",
+    },
     "plant_cell": {
         "title": "plant cell",
         "size": "1536x1024",
@@ -340,7 +386,8 @@ def cmd_draft(args) -> None:
     (work / "drafts").mkdir(parents=True, exist_ok=True)
     size = args.size or spec["size"]
     body = spec["variants"][args.variant] if args.variant else spec["prompt"]
-    prompt = f"{STYLE}\n\n{body}"
+    style = STYLE.replace("grade 5", spec.get("grade", "grade 5"))
+    prompt = f"{style}\n\n{body}"
     if args.extra:
         prompt += f"\n{args.extra}"
 
@@ -424,7 +471,7 @@ def cmd_keep(args) -> None:
         print(f"  WARNING: the drawing changed size {old_size} -> {(im.width, im.height)}; re-place every anchor")
     manifest["diagrams"][args.subject] = entry
     diagram_library.write_manifest_file(manifest)
-    print(f"kept {out.relative_to(ROOT)} {im.width}x{im.height} {len(data) // 1024} KB")
+    print(f"kept {out} {im.width}x{im.height} {len(data) // 1024} KB")
 
 
 COLOUR_PROMPT = (
@@ -509,7 +556,7 @@ def cmd_colour(args) -> None:
                                      "date": dt.date.today().isoformat(), "draft": name,
                                      "lines_kept": round(kept, 4)}}
     diagram_library.write_manifest_file(manifest)
-    print(f"  kept {out.relative_to(ROOT)} {im.width}x{im.height} {len(data) // 1024} KB")
+    print(f"  kept {out} {im.width}x{im.height} {len(data) // 1024} KB")
 
 
 def _font(size: int):
@@ -594,6 +641,7 @@ def cmd_spend(args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--work", default=os.environ.get("DIAGRAM_WORK_DIR", "/work"))
+    ap.add_argument("--library-dir", type=Path, help="separate library for drafts awaiting human anchor review")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     d = sub.add_parser("draft")
@@ -627,6 +675,8 @@ def main() -> None:
     sub.add_parser("spend")
 
     args = ap.parse_args()
+    if args.library_dir:
+        diagram_library.ASSET_DIR = args.library_dir
     {"draft": cmd_draft, "keep": cmd_keep, "grid": cmd_grid, "check": cmd_check, "spend": cmd_spend,
      "colour": cmd_colour}[args.cmd](args)
 

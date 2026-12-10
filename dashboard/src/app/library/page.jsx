@@ -49,7 +49,7 @@ const STATUS_STYLES = {
 };
 
 export default function ContentLibrary() {
-  const { teacherId, activeClassId, activeClass } = useClassContext();
+  const { teacherId, activeClassId, activeClass, environment } = useClassContext();
   const config = useReportShareConfig();
   const [showReports,setShowReports] = useState(false);
   const reportFolders = enabledReportFolders(config);
@@ -226,7 +226,7 @@ export default function ContentLibrary() {
         </p>
       </div>
 
-      <CreatedWork key={activeClassId} classId={activeClassId} className={activeClass?.name} />
+      <CreatedWork key={activeClassId} classId={activeClassId} className={activeClass?.name} allowUnfiled={environment !== 'high_school'} />
 
       {/* Upload cards */}
       {reportFolders.length > 0 && <details className="mb-5 rounded-xl border border-[var(--border)] bg-[var(--warm-card)] p-4"

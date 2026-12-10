@@ -550,6 +550,86 @@
   {
    "name": "snowy_cabin_woods",
    "prompt": "a cozy log cabin with smoke from the chimney in snowy woods"
+  },
+  {
+   "name": "math_pizza_slices",
+   "prompt": "a whole round pizza cut into eight equal slices, one slice pulled a little way out with a string of melted cheese, seen from slightly above"
+  },
+  {
+   "name": "math_measuring_cups",
+   "prompt": "a set of plain unmarked nested measuring cups and two measuring spoons beside a small heap of flour on a wooden board"
+  },
+  {
+   "name": "math_balance_level",
+   "prompt": "an old-fashioned brass two-pan balance scale hanging perfectly level, three red apples in the left pan and three wooden blocks in the right pan"
+  },
+  {
+   "name": "math_balance_tipped",
+   "prompt": "an old-fashioned brass two-pan balance scale tipped down on one side, a big green watermelon in the low pan and one small strawberry in the high pan"
+  },
+  {
+   "name": "math_egg_carton",
+   "prompt": "an open cardboard egg carton holding two neat rows of six brown eggs, seen from above at a slight angle"
+  },
+  {
+   "name": "math_pattern_blocks",
+   "prompt": "colorful wooden pattern blocks, hexagons, triangles, rhombuses and squares, fitted together into a flower shape on a table"
+  },
+  {
+   "name": "math_kid_abacus",
+   "prompt": "a smiling girl with dark curly hair sliding colorful beads along the rods of a wooden abacus, looking pleased and confident"
+  },
+  {
+   "name": "math_marble_jar",
+   "prompt": "a round glass jar full of colorful marbles, with a few marbles spilled and rolling on the table beside it"
+  },
+  {
+   "name": "math_sharing_apples",
+   "prompt": "a cheerful boy sharing red apples equally into four small wooden bowls in a row, each bowl holding the same number of apples"
+  },
+  {
+   "name": "math_hopscotch",
+   "prompt": "a hopscotch course of plain empty chalk squares drawn on a sidewalk, a small flat stone resting in one square and a sneaker at the edge"
+  },
+  {
+   "name": "math_kite",
+   "prompt": "a diamond-shaped kite with a crossed frame and a long bow-tie tail flying high in a soft blue sky"
+  },
+  {
+   "name": "math_honeycomb",
+   "prompt": "a piece of golden honeycomb with neat six-sided cells, some cells shining with honey, and one friendly bee resting on the edge"
+  },
+  {
+   "name": "math_cube_stack",
+   "prompt": "a neat rectangular stack of small wooden cubes, three layers tall, four cubes long and two cubes wide, seen at an angle"
+  },
+  {
+   "name": "math_lemonade_stand",
+   "prompt": "a smiling girl with braids at a little wooden lemonade stand with a blank sign, a pitcher of lemonade, paper cups and a jar of coins"
+  },
+  {
+   "name": "math_baking_bowl",
+   "prompt": "a mixing bowl with a wooden spoon, surrounded by two eggs, a cup of flour, a stick of butter and a small pitcher of milk"
+  },
+  {
+   "name": "math_sunflowers_heights",
+   "prompt": "three potted sunflowers standing side by side in a row, one short, one medium and one tall"
+  },
+  {
+   "name": "math_above_below_water",
+   "prompt": "a sailboat floating on a calm lake with a seagull flying high above it and a fish swimming deep below the water line, the water surface a clear straight line"
+  },
+  {
+   "name": "math_kid_hand_up",
+   "prompt": "a smiling boy with brown skin sitting at a school desk, raising his hand high with a pencil in his other hand, proud and confident"
+  },
+  {
+   "name": "math_dice",
+   "prompt": "two large wooden dice with round dot pips tumbling across a table"
+  },
+  {
+   "name": "math_treasure_map",
+   "prompt": "an old treasure map drawn on a square grid of faint lines, a dotted path leading to a small red star, a palm tree and a little hill"
   }
  ],
  "styles": {

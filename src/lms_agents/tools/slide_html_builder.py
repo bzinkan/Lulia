@@ -16,8 +16,9 @@ import html as _html
 import re
 
 from src.lms_agents.tools.template_renderer import THEMES
-from src.lms_agents.tools.visual_renderer import choices_are_drawn, for_answer_key, get_visual_css, render_visual
-from src.lms_agents.tools import sheet_looks as looks, slide_practice as practice
+from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
+from src.lms_agents.tools.visual_renderer import LABEL_TASK_TYPES, choices_are_drawn, for_answer_key, get_visual_css, render_visual
+from src.lms_agents.tools import sheet_looks as looks, slide_practice as practice, subject_themes
 
 
 def _fit_svg(svg_html: str) -> str:
@@ -52,7 +53,7 @@ _BIG_VISUALS = {
     "fraction_bar", "fraction_circle", "array", "bar_model", "area_model", "number_line",
     "coordinate_grid", "function_table", "polygon", "angle", "data_table", "labeled_diagram",
     "letter_box", "word_box", "cycle_diagram", "flow_chart", "timeline", "concept_map",
-    "clock", "shapes", "pictures",
+    "clock", "shapes", "pictures", "science_drawing",
 }
 _CHOICE_VISUALS = {"picture_choice", "picture_options"}
 _WRITING_VISUALS = {"handwriting_lines"}
@@ -138,7 +139,7 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .body.stack{{flex-direction:column;gap:30px;}}
     .body.stack .qcol{{flex:0 0 auto;justify-content:flex-start;}}
     .body.stack .vcol{{flex:1 1 0;width:100%;}}
-    .prompt{{font-weight:{800 if band == 'k2' else 700};line-height:1.18;color:var(--t-primary-darkest);}}
+    .prompt{{white-space:pre-line;font-weight:{800 if band == 'k2' else 700};line-height:1.18;color:var(--t-primary-darkest);}}
     .prompt.full{{font-size:{q_full}px;}}
     .prompt.split{{font-size:{q_split}px;}}
     .cards{{display:flex;gap:34px;justify-content:center;flex-wrap:wrap;margin-top:46px;}}
@@ -175,6 +176,7 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .vocab span{{font-size:{bullet - 6}px;font-weight:800;color:var(--t-primary-darkest);background:var(--t-primary-lightest);
       border:3px solid var(--t-primary-lighter);border-radius:40px;padding:10px 30px;}}
     .steps{{margin:0;padding:0 0 0 70px;display:flex;flex-direction:column;gap:18px;font-size:{bullet - 4}px;font-weight:700;line-height:1.3;}}
+    .problem, .steps li, .result, .bullets li{{white-space:pre-line;}}
     .steps li::marker{{color:var(--t-primary);font-weight:800;}}
     .problem{{font-size:{q_split}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.2;margin-bottom:26px;}}
     .result{{display:inline-block;margin-top:30px;font-size:{bullet}px;font-weight:800;color:#fff;background:var(--t-primary);border-radius:18px;padding:14px 34px;}}
@@ -195,6 +197,7 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .passage-title{{font-family:'DM Serif Display',Georgia,serif;font-size:{teach_title - 12}px;color:var(--t-primary-darkest);margin:14px 0 20px;}}
     .passage-text{{font-size:{ {'k2': 46, 'g35': 38, 'g68': 32, 'g912': 28}[band] }px;line-height:1.5;font-weight:600;max-width:1640px;color:var(--t-text);}}
     .passage-text p{{margin:0 0 .6em;}}
+    .passage-title,.passage-text{{overflow-wrap:anywhere;white-space:pre-wrap;}}
     .passage-text .pn{{display:inline-block;min-width:1.4em;font-weight:800;color:var(--t-primary);}}
     .closing{{font-size:{q_full}px;font-weight:800;color:var(--t-primary-darkest);line-height:1.2;max-width:1500px;}}
     """
@@ -205,7 +208,8 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
 
 def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
                       theme: str = "modern_clean") -> list[str]:
-    questions = content.get("questions") or []
+    from src.lms_agents.tools.humanities_export import cited_content
+    questions = cited_content(content).get("questions") or []
     grade = str(work_order.get("grade_level", ""))
     subject = work_order.get("subject", "")
     course = work_order.get("course") or subject
@@ -282,7 +286,8 @@ def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
 
         slides.append(page(inner))
 
-    return slides
+    from src.lms_agents.tools.math_html import typeset_document
+    return [typeset_document(page_html) for page_html in slides]
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +317,8 @@ def _short(code) -> str:
 
 
 def _esc(s) -> str:
-    return _html.escape(str(s if s is not None else ""))
+    from src.lms_agents.tools.math_notation import html_math
+    return html_math(str(s if s is not None else ""))
 
 
 def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
@@ -321,10 +327,9 @@ def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
     deck reveals answers; a teach slide shows its labels."""
     if not isinstance(visual, dict) or not visual.get("type"):
         return ""
-    if task and not reveal and str(visual.get("type") or "").strip().lower() in ("labeled_diagram", "diagram") \
-            and visual.get("labels"):
-        visual = {**visual, "hide_labels": True}
-    if reveal and visual.get("blanks"):
+    if str(visual.get("type") or "").strip().lower() in LABEL_TASK_TYPES and visual.get("labels"):
+        visual = {**visual, "hide_labels": bool(task and not reveal)}   # a teach slide names the parts
+    if reveal and visual.get("blanks") and str(visual.get("type") or "").lower() in MERMAID_TYPES:
         visual = {**visual, "reveal": True}   # the teacher deck shows a diagram's blanks
     elif reveal:
         visual = for_answer_key(visual)       # ... and a clock's hands and time, a shape's name
@@ -332,9 +337,25 @@ def _visual_col(visual, reveal: bool = False, task: bool = False) -> str:
     return f'<div class="vcol">{_fit_svg(svg)}</div>' if svg else ""
 
 
-def _art_col(art: str) -> str:
-    return (f'<div class="vcol"><img alt="Instructional illustration" '
-            f'src="data:image/jpeg;base64,{art}" style="width:100%;max-height:100%;object-fit:contain"></div>') if art else ""
+def _art_col(art: str, caption: str = "Illustration") -> str:
+    # A painted picture is never passed off as a photograph: it says Illustration, or Lulia's own label on a reading or
+    # social studies picture, under it (Phase 174). A real photo from the specimen library says whose it is (Phase 177).
+    painted = caption == "Illustration" or caption.startswith("Lulia generated")
+    alt = "Instructional illustration" if painted else "Photograph"
+    return (f'<div class="vcol" style="flex-direction:column;gap:8px"><img alt="{alt}" '
+            f'src="data:image/jpeg;base64,{art}" style="display:block;max-width:100%;max-height:calc(100% - 40px);'
+            'width:auto;height:auto;min-height:0;object-fit:contain;border-radius:10px">'
+            f'<div style="font-size:18px;color:#7A736C;flex:none">{_esc(caption)}</div></div>') if art else ""
+
+
+def _figure_col(content: dict, text) -> str:
+    """The week's figures a practice question names, with their letters, as the sheet prints them (Phase 175)."""
+    from src.lms_agents.tools import week_figures
+    art = week_figures.question_art(content, text)
+    shown = " and ".join(f"Figure {f['letter']}" for f in week_figures.named(content, text))
+    return (f'<div class="vcol"><img alt="{_esc(shown)}" src="data:image/jpeg;base64,{art}" style="display:block;'
+            'max-width:100%;max-height:100%;width:auto;height:auto;min-height:0;object-fit:contain;border-radius:10px">'
+            '</div>') if art else ""
 
 
 _VIEWBOX_RE = re.compile(r'viewBox="\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"')
@@ -427,8 +448,13 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     notes on every slide, and answer-key slides at the end."""
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
-    questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
     grade = str(work_order.get("grade_level") or meta.get("grade") or "")
+    from src.lms_agents.tools.sheet_text import display_content
+    content = display_content(content, grade)
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    from src.lms_agents.tools.humanities_export import cited_content
+    content = cited_content(content, teacher=teacher)
+    questions = [q for q in content.get("questions") or [] if isinstance(q, dict)]
     subject = shown_subject(work_order.get("subject") or meta.get("subject"))
     codes: list[str] = []
     for q in questions:
@@ -452,10 +478,13 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         slides.append(slide)
 
     # Title
-    from src.lms_agents.tools.slide_artwork import encoded_art, question_art, teaching_art
+    from src.lms_agents.tools.slide_artwork import (
+        artwork_caption, encoded_art, painted_caption, question_art, teaching_art, teaching_caption, teaching_notes)
     art = encoded_art(content)
     cover = (f'<img alt="" src="data:image/jpeg;base64,{art}" '
              'style="position:absolute;right:5%;top:14%;width:39%;border-radius:4%;">') if art else ""
+    if art and (caption := artwork_caption(work_order, title)):
+        cover += f'<small style="position:absolute;right:4%;bottom:7%;width:42%;text-align:center;font-size:22px">{_esc(caption)}</small>'
     title_width = "width:55%;" if art else ""
     add("title",
         f'<div class="wrap" style="justify-content:center;{title_width}">'
@@ -477,43 +506,33 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
             f'<div class="body center"><div class="objective"><span class="lead">Our goal</span>{_esc(objective)}</div>{vocab}</div></div>',
             title="Our goal", notes=deck.get("objective_notes") or "")
 
-    # Reading (chat-first Phase 4): the sheet's passage, a slide per ~110 words,
-    # at most four slides; a longer text stays on the printed sheet.
-    passage = content.get("passage") if isinstance(content.get("passage"), dict) else None
-    if passage and str(passage.get("text") or "").strip():
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", str(passage["text"]).strip()) if p.strip()]
-        chunks, cur, words = [], [], 0
-        for i, p in enumerate(paragraphs, 1):
-            n = len(p.split())
-            if cur and words + n > 110:
-                chunks.append(cur)
-                cur, words = [], 0
-            cur.append((i, p))
-            words += n
-        if cur:
-            chunks.append(cur)
-        total = min(len(chunks), 4)
-        for k, chunk in enumerate(chunks[:4], 1):
-            text_html = "".join(f'<p><span class="pn">{i}</span>{_esc(p)}</p>' for i, p in chunk)
-            more = ' <span style="font-size:.6em;color:var(--t-primary-dark);">(the rest is on your sheet)</span>' if k == 4 and len(chunks) > 4 else ""
-            ptitle = (f'<div class="passage-title">{_esc(passage.get("title") or "")}</div>' if k == 1 and passage.get("title") else "")
-            add("passage",
-                f'<div class="wrap">{_chip(f"Read {k} of {total}" if total > 1 else "Read", chip_meta)}'
-                f'<div class="body" style="flex-direction:column;justify-content:center;">{ptitle}<div class="passage-text">{text_html}{more}</div></div></div>',
-                title=passage.get("title") or "Read", notes=("Read aloud or have students read silently. " + str(passage.get("source") or "")).strip(), n=k)
+    from src.lms_agents.tools.humanities_export import deck_readings, reading_label
+    for index, page in enumerate(deck_readings(content, band), 1):
+        pieces = []
+        for n, line in page["paragraphs"]:
+            spacing = "margin:1em 0 0;" if n in page["breaks_before"] else "margin:0;" if page["unit"] == "line" else ""
+            pieces.append(f'<p style="{spacing}white-space:pre-wrap;"><span class="pn">{n}</span>{_esc(line)}</p>')
+        text_html = "".join(pieces)
+        credit = f'<p style="font-size:.65em">{_esc(page["credit"])}</p>' if page["credit"] else ""
+        add("passage",
+            f'<div class="wrap">{_chip(reading_label(page), chip_meta)}'
+            f'<div class="body" style="flex-direction:column;justify-content:center;gap:12px;">'
+            f'<div class="passage-title">{_esc(page["heading"])}</div>'
+            f'<div class="passage-text">{credit}{text_html}</div></div></div>',
+            title=page["heading"], notes=("Read aloud or have students read silently. " + page["credit"]).strip(), n=index)
 
     # Teach
     teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]
     for i, t in enumerate(teach, 1):
         bullets = "".join(f"<li>{_esc(b)}</li>" for b in (t.get("bullets") or []) if b)
-        vcol = _visual_col(t.get("visual")) or _art_col(teaching_art(content, t))
+        vcol = _visual_col(t.get("visual")) or _art_col(teaching_art(content, t), teaching_caption(content, t, work_order))
         text_col = (f'<div class="teach-title">{_esc(t.get("title") or "")}</div><ul class="bullets">{bullets}</ul>')
         label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"      # slides that are not a lesson (Phase 130)
         body = (f'<div class="wrap">{_chip(label, chip_meta)}'
                 + (_body(text_col, vcol) if vcol
                    else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
                 + "</div>")
-        add("teach", body, title=t.get("title") or f"Teach {i}", notes=t.get("notes") or "", n=i)
+        add("teach", body, title=t.get("title") or f"Teach {i}", notes=teaching_notes(content, t), n=i)
 
     # Worked example
     we = deck.get("worked_example") if isinstance(deck.get("worked_example"), dict) else {}
@@ -538,7 +557,10 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
     for q in questions:
         n = q.get("question_number")
         prompt = _esc(q.get("question_text") or "")
-        vcol = _visual_col(q.get("visual"), reveal=teacher, task=True) or _art_col(question_art(content, n))
+        vcol = (_visual_col(q.get("visual"), reveal=teacher, task=True)
+                or _art_col(question_art(content, n),
+                            painted_caption(work_order, (content.get("instructional_image") or {}).get("description", "")))
+                or _figure_col(content, q.get("question_text")))
         if teacher:
             box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(q.get("answer") or "")}</div>')
         else:
@@ -556,6 +578,13 @@ def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, 
         if teacher:
             note = (f"Answer: {q.get('answer')}. " if q.get("answer") else "") + note
         add("practice", body, title=f"Practice {n}", notes=note.strip(), n=n)
+
+    from src.lms_agents.tools.humanities_export import rubric_pages, rubric_title
+    for index, page in enumerate(rubric_pages(content), 1):
+        levels = "".join(f"<li>{_esc(line)}</li>" for line in page["lines"])
+        add("rubric", f'<div class="wrap">{_chip(rubric_title(content), chip_meta)}'
+            f'<div class="body"><div><div class="teach-title">{_esc(page["label"])}</div>'
+            f'<ul class="bullets">{levels}</ul></div></div></div>', title=page["label"], n=index)
 
     # Closing
     closing = deck.get("closing") if isinstance(deck.get("closing"), dict) else {}
@@ -591,12 +620,19 @@ def slide_document(slide: dict, theme: str, band: str, look_band: str | None = N
             f'<body><div class="slide"><div class="accent"></div>{slide["body"]}</div></body></html>')
 
 
-def current_student_deck_preview(row: dict, stored_html: str) -> str:
-    """Refresh the preview of an earlier math deck without changing the saved assignment."""
+def current_student_deck_preview(row: dict, stored_html: str, *, teacher: bool = False) -> str:
+    """Refresh earlier source or math decks from stored content, preserving the saved assignment."""
     from src.lms_agents.tools.assignment_pptx import deck_work_order, slides_export_variant
     from src.lms_agents.tools.template_renderer import render_template
 
-    if practice.MATH_LAYOUT_MARKER in stored_html or slides_export_variant(row, "student") == "student":
+    edition = slides_export_variant(row, "teacher" if teacher else "student")
+    # A preview is current when it carries the marker of every change in its edition: source readings their
+    # own, math work space and drawn equations the math layout's (a deck of equations alone has none, so it
+    # is drawn again from its content).
+    needed = (['data-reading-version="2"'] if "-evidence" in edition else []) + (
+        [practice.MATH_LAYOUT_MARKER] if practice.MATH_DRIVE_SUFFIX in edition or edition.endswith("-eq1") else [])
+    already_current = all(marker in stored_html for marker in needed)
+    if already_current or edition in ("student", "teacher"):
         return stored_html
     content = row.get("content_json")
     deck = content.get("deck")
@@ -605,21 +641,30 @@ def current_student_deck_preview(row: dict, stored_html: str) -> str:
     order = deck_work_order(row)
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
     meta = {**meta, "grade": order["grade_level"], "subject": order["subject"], "codes": order["standards_ids"]}
+    meta.update({k: order[k] for k in ("art_subject", "topic", "humanities_activity") if order.get(k)})
     refreshed = {**content, "deck": {**deck, "meta": meta}}
     theme = looks.base_theme(row.get("design_theme") or "retro_earth")
-    return render_template("slide_deck", refreshed, theme=theme)
+    return render_template("slide_deck", refreshed, theme=theme, answer_key=teacher)
 
 
 def deck_documents(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
     """[{kind, title, notes, html}] with a standalone document per slide."""
-    grade = work_order.get("grade_level") or ((content.get("deck") or {}).get("meta") or {}).get("grade")
+    meta = (content.get("deck") or {}).get("meta") or {} if isinstance(content.get("deck"), dict) else {}
+    grade = work_order.get("grade_level") or meta.get("grade")
     band, worn = band_for(grade), look_band_for(grade)
+    # The deck's subject theme (Phase 178): the one set around this build, else the deck's own.
+    dressed = subject_themes.active() or looks.subject_theme(
+        {"grade": grade, "subject": work_order.get("subject") or meta.get("subject"),
+         "topic": work_order.get("topic") or meta.get("topic"), "codes": work_order.get("standards_ids") or meta.get("codes") or ()},
+        theme, content.get("title"))
     theme = looks.slide_theme(worn, theme)      # the look the deck wears is the theme its diagrams are drawn in
     from src.lms_agents.tools import template_renderer as _tr
     _tr._current_theme = theme
     from src.lms_agents.tools.mermaid_renderer import warm
     warm(content, theme)
     out = []
-    for s in deck_slides(content, work_order, theme, teacher=teacher):
-        out.append({"kind": s["kind"], "title": s["title"], "notes": s["notes"], "html": slide_document(s, theme, band, worn)})
+    with subject_themes.wearing(dressed):
+        for s in deck_slides(content, work_order, theme, teacher=teacher):
+            html = looks.wear(slide_document(s, theme, band, worn), looks.LOOK_FOR_BAND.get(worn), dressed)
+            out.append({"kind": s["kind"], "title": s["title"], "notes": s["notes"], "html": html})
     return out

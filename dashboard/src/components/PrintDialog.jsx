@@ -73,11 +73,12 @@ export default function PrintDialog({
       .then((d) => {
         if (!live) return;
         setOptions(d);
-        if (d.class_id && !touched.current && classes.some((c) => c.class_id === d.class_id)) setClassId(d.class_id);
+        const target = defaultClassId || d.class_id;
+        if (target && !touched.current && classes.some(c => c.class_id === target)) setClassId(target);
       })
       .catch(() => { if (live) setOptions({ can_code: true }); });
     return () => { live = false; };
-  }, [assignmentId, classes]);
+  }, [assignmentId, classes, defaultClassId]);
 
   // A class list that could not be read is not an empty one: asking "how many students?" then would print numbered
   // copies for a class that has names (Phase 141). The dialog says so and waits for the list.

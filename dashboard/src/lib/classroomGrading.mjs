@@ -1,10 +1,10 @@
-// Grading student slides turned in on Google Classroom (Phase 126). Plain functions, so the page
+// Grading a class's student slides on Google Classroom, turned in or not (Phase 126). Plain functions, so the page
 // and the tests share them. Every paper is asked for on its own: leaving the page only means the
 // rest wait, and what was already graded is never graded twice.
 
 const GRADABLE = new Set(['ready', 'changed', 'key_changed']);
 
-/** The papers Lulia can grade now: turned in, opened, and not graded as they stand (or graded with an older key). */
+/** The papers Lulia can grade now: opened (turned in or not), and not graded as they stand (or graded with an older key). */
 export function gradable(papers) {
   return (papers || []).filter((p) => GRADABLE.has(p.status));
 }
@@ -40,17 +40,28 @@ const STATES = {
   approved: { text: 'Approved', tone: 'green' },
 };
 
+/** Whether Classroom has this student's work as turned in (an older answer has no `turned_in`). */
+export function turnedIn(row) {
+  return typeof row?.turned_in === 'boolean' ? row.turned_in : row?.status !== 'not_turned_in';
+}
+
+/** A copy the student never turned in that Lulia can grade or has graded: the row says "Not turned in" by the name. */
+export function notTurnedInCopy(row) {
+  return !turnedIn(row) && row?.status !== 'not_turned_in';
+}
+
 /** What a row says about a student's work: { text, tone }. */
 export function rowState(row, result) {
   if (result?.state === 'grading') return { text: 'Grading…', tone: 'teal' };
   if (result?.state === 'failed') return { text: result.why, tone: 'red' };
-  if (row.status === 'changed') return { text: 'Turned in again', tone: 'amber' };
+  if (row.status === 'changed') return { text: turnedIn(row) ? 'Turned in again' : 'Changed since graded', tone: 'amber' };
   if (row.status === 'key_changed') return { text: 'Key changed', tone: 'amber' };
   if (row.paper) return STATES[row.paper.review_state] || STATES.needs_you;
   return {
-    ready: { text: 'Turned in', tone: 'teal' },
+    ready: turnedIn(row) ? { text: 'Turned in', tone: 'teal' } : { text: 'Ready to grade', tone: 'teal' },
     needs_file: { text: 'Choose this copy', tone: 'amber' },
     no_slides: { text: 'Nothing Lulia can read', tone: 'red' },
+    blank: { text: 'Nothing typed yet', tone: 'grey' },
     not_turned_in: { text: 'Not turned in', tone: 'grey' },
   }[row.status] || { text: 'Not turned in', tone: 'grey' };
 }
@@ -60,12 +71,30 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 /** One line over the list: who turned it in and what is graded. */
 export function workSummary(papers) {
   const rows = papers || [];
-  const turnedIn = rows.filter((p) => p.status !== 'not_turned_in').length;
   const graded = rows.filter((p) => p.paper).length;
   const approved = rows.filter((p) => p.paper?.review_state === 'approved').length;
-  const parts = [`${turnedIn} of ${rows.length} turned in`, `${graded} graded`];
+  const parts = [`${rows.filter(turnedIn).length} of ${rows.length} turned in`, `${graded} graded`];
   if (approved) parts.push(`${approved} approved`);
   return parts.join(' · ');
+}
+
+/** The line under the summary when some copies were never turned in: they are graded too. Empty when none. */
+export function notTurnedInLine(papers) {
+  const rows = (papers || []).filter(notTurnedInCopy);
+  if (!rows.length) return '';
+  const blank = rows.filter((p) => p.status === 'blank').length;
+  const line = rows.length === 1
+    ? 'One student did not turn it in but has a copy. Lulia grades the copy as it is now.'
+    : `${rows.length} students did not turn it in but have a copy. Lulia grades each copy as it is now.`;
+  if (!blank) return line;
+  return `${line} ${blank === 1
+    ? 'One copy has nothing typed, so it is not graded and that student stays not turned in.'
+    : `${blank} copies have nothing typed, so they are not graded and those students stay not turned in.`}`;
+}
+
+/** How many of the papers Lulia can grade now are copies nobody turned in. */
+export function notTurnedInToGrade(papers) {
+  return gradable(papers).filter(notTurnedInCopy).length;
 }
 
 // The next one would be refused for the same reason: every assignment's (the connection, the class)...
@@ -130,13 +159,15 @@ export async function gradeEach(rows, { grade, readError, report, stopped = () =
 export function gradedSummary({ results, ended, left, closed = {} }) {
   const all = Object.values(results);
   const shut = Object.values(closed).reduce((sum, c) => sum + c.left, 0);
-  const done = all.filter((r) => r.state === 'done' && r.status !== 'unchanged');
+  const done = all.filter((r) => r.state === 'done' && r.status !== 'unchanged' && r.status !== 'blank');
   const same = all.filter((r) => r.state === 'done' && r.status === 'unchanged').length;
+  const blank = all.filter((r) => r.state === 'done' && r.status === 'blank').length;
   const failed = all.filter((r) => r.state === 'failed').length;
   const flagged = done.filter((r) => r.paper?.review_state === 'needs_you').length;
   const parts = [];
   if (done.length) parts.push(`${plural(done.length, 'paper', 'papers')} graded${flagged ? `, ${flagged} of them ${flagged === 1 ? 'needs' : 'need'} you` : ''}.`);
   if (same) parts.push(`${plural(same, 'paper has', 'papers have')} not changed since ${same === 1 ? 'it was' : 'they were'} graded.`);
+  if (blank) parts.push(`${plural(blank, 'copy', 'copies')} not turned in had nothing typed, so ${blank === 1 ? 'it was' : 'they were'} not graded.`);
   if (failed) parts.push(`${plural(failed, 'paper was', 'papers were')} not graded.`);
   if (shut) parts.push(`${plural(shut, 'paper was', 'papers were')} left where an assignment could not be graded; it says why below.`);
   if (left) parts.push(ended ? `Lulia stopped before the other ${left}: ${ended.why}` : `${left} left to grade.`);
@@ -196,7 +227,7 @@ export function scoresSummary(result) {
 // ---------------------------------------------------------------------------
 // Grade several (Phase 146): many Classroom assignments in one pass, with the same steps as one,
 // in order: the teacher's own slides are set up (one chooser for every file), each key is checked,
-// every turned-in copy is chosen, and then all of them are graded. Nothing is graded before its key
+// every student's copy is chosen, and then all of them are graded. Nothing is graded before its key
 // is saved, and every grade is still a draft.
 // ---------------------------------------------------------------------------
 export const MAX_SEVERAL = 40;     // what the list shows for a class
@@ -220,9 +251,9 @@ export function splitKey(key) {
   return { course_id, coursework_id };
 }
 
-/** What Select all ticks: every assignment something was turned in for. */
+/** What Select all ticks: every assignment with student work, turned in or only started. */
 export function choosable(work) {
-  return (work || []).filter((item) => item.turned_in > 0).slice(0, MAX_SEVERAL);
+  return (work || []).filter((item) => item.turned_in > 0 || item.started > 0).slice(0, MAX_SEVERAL);
 }
 
 function oncePer(items, by) {
@@ -294,7 +325,7 @@ export function severalRows(details, order = Object.keys(details || {})) {
     .map((row) => ({ ...row, id: `${key}.${row.id}`, key, submission: row.id })));
 }
 
-/** Every turned-in copy Google has not let Lulia open yet, across the assignments. */
+/** Every student's copy Google has not let Lulia open yet, across the assignments. */
 export function severalFiles(details) {
   return [...new Set(Object.values(details || {}).flatMap((detail) => filesToChoose(detail?.papers)))];
 }
@@ -311,15 +342,37 @@ export function severalLine(item, { detail, failed, closed, leftOut, notGraded =
   if (item.setup === 'needed') return { text: 'Your own slides · set up first', tone: 'amber' };
   if (item.setup === 'key') return { text: 'Check the key', tone: 'amber' };
   if (closed) return { text: `Stopped: ${closed.why}`, tone: 'red' };
-  if (!detail) return { text: 'Reading who turned it in…', tone: 'grey' };
+  if (!detail) return { text: 'Reading the copies…', tone: 'grey' };
   const papers = detail.papers || [];
   const parts = [workSummary(papers)];
   const toChoose = papers.filter((p) => p.status === 'needs_file').length;
   const toGrade = gradable(papers).length;
   const needsYou = papers.filter((p) => p.paper?.review_state === 'needs_you').length;
+  // A copy nobody turned in is graded with the rest, and the line says so: "13 of 21 turned in" alone reads as 13.
+  const late = notTurnedInToGrade(papers);
+  const lateNote = !late ? '' : late === toGrade ? ', not turned in' : `, ${late} of them not turned in`;
   if (toChoose) parts.push(`${plural(toChoose, 'copy', 'copies')} to choose`);
-  if (toGrade) parts.push(`${toGrade} to grade`);
+  if (toGrade) parts.push(`${toGrade} to grade${lateNote}`);
   if (needsYou) parts.push(`${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`);
   if (notGraded) parts.push(`${notGraded} not graded: open it to see why`);
   return { text: parts.join(' · '), tone: notGraded || needsYou ? 'amber' : toChoose || toGrade ? 'teal' : 'green' };
+}
+
+/**
+ * Under Grade several's button: how many of the papers it grades were never turned in, so a teacher who
+ * reads "13 of 21 turned in" knows the other copies are graded too. Empty when every one was turned in.
+ */
+export function severalNotTurnedInLine(details) {
+  const rows = Object.values(details || {}).flatMap((detail) => gradable(detail?.papers));
+  const late = rows.filter(notTurnedInCopy).length;
+  if (!late) return '';
+  const head = rows.length === 1 ? 'This copy was not turned in.'
+    : late === rows.length ? `None of these ${late} copies was turned in.`
+      : `${late} of these ${rows.length} ${late === 1 ? 'was' : 'were'} not turned in.`;
+  return `${head} Lulia grades a copy as it is now. One with nothing typed in it is not graded.`;
+}
+
+/** In the list of assignments, after "13 of 21 turned in": the students who opened their copy and never turned it in. */
+export function openedNote(item) {
+  return item?.started > 0 ? ` · ${item.started} more opened it` : '';
 }

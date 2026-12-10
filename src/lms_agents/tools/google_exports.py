@@ -21,7 +21,8 @@ import logging
 import re
 from uuid import uuid4
 
-from src.lms_agents.tools.google_integration_sync import SyncError, api_for, transaction
+from src.lms_agents.tools.math_notation import has_math, plain_math
+from src.lms_agents.tools.google_integration_sync import DRIVE, SyncError, api_for, transaction
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +45,11 @@ OPEN_URLS = {
     "form": "https://docs.google.com/forms/d/{id}/edit",
 }
 SHORT_ANSWER = 60            # a key answer this short can be matched by Forms
-TEXT_LIMIT = 4000            # Forms keeps item text short; a long passage stays on the sheet
+SHORT_WORDS = 4              # and of no more words than this: Forms matches a typed answer letter for letter
+TEXT_LIMIT = 4000            # Longer sources span multiple text items.
+TITLE_LIMIT = 2000           # a question longer than this goes into text items above its answer box
+BANK_BUTTONS = 5             # up to this many word-bank choices are buttons; more are a dropdown
+INVALID = "google_invalid_request"      # Google's 400: something in the request it will not take
 NO_ANSWER = ("(open response)", "(no answer yet)")      # what a sheet writes where its key has no answer
 LONG_ANSWER_WORDS = re.compile(r"\b(explain|describe|why|how do you know|justify|compare|show your work|tell how)\b", re.I)
 
@@ -135,6 +140,10 @@ def _norm(text) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
 
 
+def _math_choice(text) -> str:
+    return "".join(str(text or "").replace("−", "-").split())
+
+
 def _option_text(option) -> str:
     if isinstance(option, str):
         return option.strip()
@@ -157,7 +166,9 @@ def _choices(q: dict) -> list[str] | None:
         if any(isinstance(o, dict) and (o.get("clock") is not None or o.get("time") is not None) for o in raw or []):
             return None
     texts = [_option_text(o) for o in raw or []]
-    if len(texts) < 2 or not all(texts) or len({_norm(t) for t in texts}) != len(texts):
+    if len(texts) < 2 or not all(texts):
+        return None
+    if not any(has_math(t) for t in texts) and len({_norm(t) for t in texts}) != len(texts):
         return None
     return texts[:10]
 
@@ -183,33 +194,33 @@ def _choice_answer(options: list[str], answer: str) -> str | None:
     return inside[0] if len(inside) == 1 else None
 
 
-def _choice_answers(options: list[str], answer: str) -> list[str] | None:
+def _choice_answers(options: list[str], answer: str, normalize=_norm) -> list[str] | None:
     """Which options a "select all that apply" key names, in the options' order. None when any
     part of the key matches no option, so the Form never marks by half a key."""
     text = str(answer or "")
-    whole = _named_choice(options, text)
+    whole = _named_choice(options, text, normalize)
     if whole:
         return [whole]
     for separators in (r"\s*;\s*|\s*\n\s*", r"\s*,\s*|\s+and\s+|\s*&\s*"):
         parts = [p.strip() for p in re.split(separators, text) if p.strip()]
         if len(parts) >= 2:
-            found = [_named_choice(options, p) for p in parts]
+            found = [_named_choice(options, p, normalize) for p in parts]
             return [o for o in options if o in found] if all(found) else None
     return None
 
 
-def _named_choice(options: list[str], answer: str) -> str | None:
+def _named_choice(options: list[str], answer: str, normalize=_norm) -> str | None:
     """The option a key names by its own words or its letter. Never "an option the answer happens
     to contain": with several right answers, half a match would mark a student wrong."""
-    key = _norm(answer)
+    key = normalize(answer)
     for option in options:
-        if key and _norm(option) == key:
+        if key and normalize(option) == key:
             return option
     letter = re.match(r"^\s*\(?([A-Ja-j])[\).:]?(?:\s+(.*))?$", str(answer))
     if letter:
         index = ord(letter.group(1).upper()) - 65
-        rest = _norm(letter.group(2) or "")
-        if 0 <= index < len(options) and (not rest or rest == _norm(options[index])):
+        rest = normalize(letter.group(2) or "")
+        if 0 <= index < len(options) and (not rest or rest == normalize(options[index])):
             return options[index]
     return None
 
@@ -221,55 +232,207 @@ def _points(value) -> int:
         return 1
 
 
+def _one_line(text) -> str:
+    """Words on one line. Google Forms takes no line break in a title or in a choice: with one in either it
+    refuses the whole request and no Form is made (Brian's uploaded quiz, 2026-12-09)."""
+    return " ".join(str(text or "").split())
+
+
+def _title_and_rest(text) -> tuple[str, str]:
+    """A question of several lines as a Form shows it: the first line is its title, and the lines after it sit
+    under the title as its description, the one place a Form keeps line breaks."""
+    lines = [line for line in (_one_line(part) for part in str(text or "").splitlines()) if line]
+    return (lines[0], "\n".join(lines[1:])) if lines else ("", "")
+
+
+def _key_choice(options: list[str], answer: str) -> str | None:
+    """The one choice a key names, among choices as the Form will show them."""
+    shown = [_one_line(plain_math(option)) for option in options]
+    if any(has_math(option) for option in options):
+        return _named_choice(shown, answer, _math_choice)
+    return _choice_answer(shown, answer)
+
+
+def _stem_choices(stem: str) -> tuple[str, list[str]] | None:
+    """A question's choices from where a sheet's writer puts them, inside the question's own words
+    ("...What might it be?\\nA. A mineral\\nB. A cloud"), as (stem, choices). None unless they can be a Form's
+    choices: two to ten of them, no two the same."""
+    from src.lms_agents.tools.sheet_text import lettered_choices
+
+    found = lettered_choices(stem)
+    if not found or not 2 <= len(found[1]) <= 10:
+        return None
+    shown = [_one_line(plain_math(choice)) for choice in found[1]]
+    same = _math_choice if any(has_math(choice) for choice in found[1]) else (lambda c: _norm(c) or c.lower())
+    if not all(shown) or len({same(choice) for choice in shown}) != len(shown):
+        return None
+    return found[0], found[1]
+
+
+# A sheet's word bank (Phase 185), which a matching question answers from: "E. Condensation: water vapor cools".
+_BANK_LETTER = re.compile(r"^\(?([A-Za-z])[\).:]\s+(?=\S)")
+_BANK_KEY = re.compile(r"^\(?([A-Za-z])(?:[\).:]\s*(.*))?$", re.S)
+_BANK_RANGE = re.compile(r"\b([A-Z])\s*(?:[–—-]|to|through)\s*([A-Z])\b")
+
+
+def _bank(content: dict) -> list[str]:
+    """The sheet's word bank as a Form lists it: each entry on one line, none twice."""
+    raw = content.get("word_bank")
+    entries = [_one_line(plain_math(str(w))) for w in raw if isinstance(w, (str, int, float))] if isinstance(raw, list) else []
+    return list(dict.fromkeys(entry for entry in entries if entry))
+
+
+def _bank_parts(entry: str) -> tuple[str, str, str]:
+    """(letter, words, term) of a word-bank entry: its letter if it has one, the words after the letter, and
+    the term those words open with ("Condensation" of "Condensation: water vapor changes to liquid water")."""
+    lettered = _BANK_LETTER.match(entry)
+    words = entry[lettered.end():] if lettered else entry
+    term = re.split(r"\s*(?::|—|–|\s-\s|=)\s*", words, maxsplit=1)[0]
+    return (lettered.group(1).upper() if lettered else ""), words, term
+
+
+def _bank_entry(entries: list[str], answer: str) -> str | None:
+    """Which word-bank entry a key names: by its letter ("E", or "E. Condensation" for the entry that opens
+    that way), or by its words or its term alone. None when the key names none of them, could be two, or says
+    more than the entry does ("G. Igneous rock. It formed when melted rock cooled."): that answer is written."""
+    key = str(answer or "").strip()
+    if not _norm(key) or len(entries) < 2:
+        return None
+    parts = [_bank_parts(entry) for entry in entries]
+    letters = [letter for letter, _, _ in parts]
+    said = _BANK_KEY.match(key)
+    if said and all(letters) and len(set(letters)) == len(letters) and said.group(1).upper() in letters:
+        index = letters.index(said.group(1).upper())
+        rest = _norm(said.group(2) or "")
+        return entries[index] if rest in ("", _norm(parts[index][1]), _norm(parts[index][2])) else None
+    named = [entry for entry, (_, words, term) in zip(entries, parts)
+             if _norm(key) in (_norm(entry), _norm(words), _norm(term))]
+    return named[0] if len(named) == 1 else None
+
+
+def _bank_choices(entries: list[str], right: str, stem: str) -> list[str]:
+    """The entries one question chooses from: the letters its own words name ("Match the process to D–F") when
+    the right entry is among them, else the whole bank."""
+    letters = [_bank_parts(entry)[0] for entry in entries]
+    said = _BANK_RANGE.search(stem)
+    if said and all(letters) and said.group(1) in letters and said.group(2) in letters:
+        first, last = letters.index(said.group(1)), letters.index(said.group(2))
+        if first < last and first <= entries.index(right) <= last:
+            return entries[first:last + 1]
+    return entries
+
+
 def form_plan(row: dict) -> dict:
     """What the Form holds, in order, with image sources keyed by question position."""
     from src.lms_agents.tools.answer_rules import grading_key
     from src.lms_agents.tools.assignment_docx import check_exportable
     from src.lms_agents.tools.slide_artwork import question_art
-    from src.lms_agents.tools.template_renderer import passage_paragraphs
+    from src.lms_agents.tools.sheet_text import notation, question_lines, secondary
+    from src.lms_agents.tools.humanities_export import reading_pages, rubric_criteria, rubric_lines, rubric_title
+    from src.lms_agents.tools.humanities_sources import read_sources
 
     content = check_exportable(row)
     key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
-    title = str(content.get("title") or row.get("title") or "Quiz").strip()[:300]
+    title = plain_math(str(content.get("title") or row.get("title") or "Quiz")).strip()[:300]
     items: list[dict] = [{
         "title": "Your name",
         "questionItem": {"question": {"required": True, "textQuestion": {"paragraph": False}}},
     }]
-    passage = content.get("passage")
-    if passage:
-        p_title, source, paragraphs = passage_paragraphs(passage)
-        if paragraphs:
-            text = "\n\n".join(f"{i}. {p}" for i, p in enumerate(paragraphs, 1))
-            if source:
-                text += f"\n\n{source}"
-            if len(text) > TEXT_LIMIT:
-                text = text[:TEXT_LIMIT].rsplit(" ", 1)[0] + " ... (The rest is on the printed sheet.)"
-            items.append({"title": (p_title or "Read")[:300], "textItem": {}, "description": text})
+    instructions = plain_math(str(content.get("instructions") or "")).strip()
+    for start in range(TEXT_LIMIT, len(instructions), TEXT_LIMIT):
+        items.append({"title": "Directions (continued)", "textItem": {},
+                      "description": instructions[start:start + TEXT_LIMIT]})
+    from src.lms_agents.tools.humanities_export import cited_content
+    content = cited_content(content)
+    # Reserve space for unit numbers; one text item per page keeps every cited unit in the Form.
+    for page in reading_pages(read_sources(content), max_chars=TEXT_LIMIT - 300, max_units=14):
+        separator = "\n" if page["unit"] == "line" else "\n\n"
+        verses = [("\n" if i in page["breaks_before"] else "") + f"{i}. {plain_math(p)}" for i, p in page["paragraphs"]]
+        description = separator.join(verses)
+        heading = plain_math(page["heading"])
+        if page["pages"] > 1:
+            heading += f" ({page['page']} of {page['pages']})"
+        credit = plain_math(page["credit"])
+        if credit and page["page"] == 1:
+            if len(description) + len(credit) + 2 <= TEXT_LIMIT:
+                description = credit + "\n\n" + description
+            else:
+                for start in range(0, len(credit), TEXT_LIMIT):
+                    items.append({"title": heading[:300], "textItem": {},
+                                  "description": credit[start:start + TEXT_LIMIT]})
+        items.append({"title": heading[:300], "textItem": {}, "description": description})
+    for criterion in rubric_criteria(content):
+        items.append({"title": plain_math(rubric_title(content) + " — " + criterion["label"])[:300], "textItem": {},
+                      "description": plain_math("\n".join(rubric_lines(criterion)))})
+
+    # The word bank (Phase 185) is printed once above a sheet's questions, and its matching questions cannot be
+    # answered without it: the Form shows it above them too.
+    bank = _bank(content)
+    if bank:
+        items.append({"title": "Word bank", "textItem": {}, "description": "\n".join(bank)[:TEXT_LIMIT]})
 
     pictures: list[tuple[int, dict]] = []
     graded = manual = 0
     work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
     from_file = work_order.get("source") == "teacher_file"       # a quiz read from the teacher's own file (Phase 162)
+    last_section = ""
     for q in content.get("questions") or []:
         if not isinstance(q, dict):
             continue
+        section = _one_line(plain_math(str(q.get("section") or "")))[:80]
+        if section and section != last_section:          # each part's heading once, above its first question
+            items.append({"title": section, "textItem": {}})
+        last_section = section
         number = q.get("question_number")
         entry = key.get(str(number)) or {}
         answer = str(entry.get("correct_answer") or "").strip()
         if answer.lower() in NO_ANSWER:
             answer = ""
         points = _points(entry.get("points", 1))
-        stem = " ".join(str(q.get("question_text") or q.get("text") or "").split())
+        stem = str(q.get("question_text") or q.get("text") or "").strip()
         kind = str(q.get("question_type") or "")
         options = _choices(q)
-        if options:      # choices a sheet printed inside the question's own words are the Form's choices, once
-            folded = " Choose one: " + " | ".join(" ".join(o.split()) for o in options)
-            if stem.endswith(folded):
-                stem = stem[:-len(folded)].rstrip()
-        item: dict = {"title": f"{number}. {stem}"[:2000] if number not in (None, "") else stem[:2000]}
-        right = _choice_answer(options, answer) if options else None
-        if options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key
-            rights = _choice_answers(options, answer)
+        if options is None and kind != "open_response" and not entry.get("analytic_rubric"):
+            # A sheet's writer has no field for choices and writes them into the question. They are the Form's
+            # choices when the key names one of them; otherwise the question stays one to write an answer to.
+            found = _stem_choices(stem)
+            if found and _key_choice(found[1], answer):
+                stem, options = found
+            elif _norm(answer) in ("true", "false"):      # true or false is a pick, never a word to spell
+                options = ["True", "False"]
+        math_options = any(has_math(option) for option in options or [])
+        stem = question_lines(stem, options, form=True)
+        if secondary(work_order.get("grade_level")) and not content.get("sources"):
+            stem = notation(stem, work_order.get("grade_level"))
+        stem = plain_math(stem)
+        if options:
+            options = [_one_line(plain_math(option)) for option in options]
+        duplicate_labels = bool(options) and (
+            len(set(options)) < len(options) or (math_options and len({_math_choice(o) for o in options}) < len(options)))
+        if duplicate_labels:
+            # Forms requires unique values. Preserve position and send the ambiguous key to teacher review.
+            options = [f"{chr(65 + i)}. {label}" for i, label in enumerate(options)]
+        # A title is one line (`_one_line`): the first line of the question, with the rest under it.
+        head, rest = _title_and_rest(stem)
+        numbered = number not in (None, "")
+        item: dict = {"title": f"{number}. {head}" if numbered else head}
+        if len(stem) + (len(str(number)) + 2 if numbered else 0) > TITLE_LIMIT:
+            heading = f"Question {number}" if number is not None else "Question"
+            for start in range(0, len(stem), TEXT_LIMIT):
+                items.append({"title": heading, "description": stem[start:start + TEXT_LIMIT], "textItem": {}})
+            item = {"title": f"{heading} — response"}
+        elif rest:
+            item["description"] = rest
+        # A question answered from the word bank picks its entry, when the key names one and nothing more.
+        banked = _bank_entry(bank, answer) if bank and not options and kind != "open_response" else None
+        right = None
+        if options and not duplicate_labels:
+            right = _named_choice(options, answer, _math_choice) if math_options else _choice_answer(options, answer)
+        if entry.get("analytic_rubric"):
+            question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
+            manual += 1
+        elif options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key
+            rights = _choice_answers(options, answer, _math_choice if math_options else _norm) if not duplicate_labels else None
             question = {"required": True, "choiceQuestion": {"type": "CHECKBOX", "options": [{"value": o} for o in options]}}
             if rights:
                 question["grading"] = {"pointValue": points, "correctAnswers": {"answers": [{"value": r} for r in rights]}}
@@ -283,13 +446,24 @@ def form_plan(row: dict) -> dict:
                 graded += 1
             else:          # the key names no single choice: the teacher marks it in Forms
                 manual += 1
+        elif banked:
+            choices = _bank_choices(bank, banked, stem)
+            question = {"required": True,
+                        "choiceQuestion": {"type": "RADIO" if len(choices) <= BANK_BUTTONS else "DROP_DOWN",
+                                           "options": [{"value": choice} for choice in choices]},
+                        "grading": {"pointValue": points, "correctAnswers": {"answers": [{"value": banked}]}}}
+            graded += 1
+        elif kind != "open_response" and entry.get("symbolic_answer"):
+            # Forms compares literal strings and cannot recognize equivalent typed expressions.
+            question = {"required": True, "textQuestion": {"paragraph": False}, "grading": {"pointValue": points}}
+            manual += 1
         elif kind != "open_response" and answer and len(answer) <= SHORT_ANSWER and "\n" not in answer \
-                and not LONG_ANSWER_WORDS.search(stem):
+                and len(answer.split()) <= SHORT_WORDS and not LONG_ANSWER_WORDS.search(stem):
             # A key the teacher fixed keeps only the fixed answer: the old alternatives were for the old one.
             fixed = str(number) in (row.get("key_corrections") or {})
             accepted = [answer] + ([] if fixed else [
-                str(a).strip() for a in entry.get("acceptable_alternatives") or []
-                if str(a).strip() and len(str(a)) <= SHORT_ANSWER])
+                _one_line(a) for a in entry.get("acceptable_alternatives") or []
+                if _one_line(a) and len(str(a)) <= SHORT_ANSWER])
             question = {"required": True, "textQuestion": {"paragraph": False},
                         "grading": {"pointValue": points,
                                     "correctAnswers": {"answers": [{"value": a} for a in dict.fromkeys(accepted)]}}}
@@ -305,10 +479,21 @@ def form_plan(row: dict) -> dict:
         if visual.get("type") and not boxed_choices:
             pictures.append((len(items), visual))
         elif art := question_art(content, number):
+            from src.lms_agents.tools.slide_artwork import artwork_caption
+            caption = artwork_caption(work_order, content["instructional_image"]["description"])
+            pictures.append((len(items), {"artwork": art, **({"caption": caption} if caption else {})}))
+        elif art := _figure_art(content, q):         # the week's figures it names (Phase 175)
             pictures.append((len(items), {"artwork": art}))
         items.append(item)
-    return {"title": title, "description": str(content.get("instructions") or "").strip()[:TEXT_LIMIT],
+    for item in items:          # whatever built it, no title leaves with a line break in it
+        item["title"] = _one_line(item.get("title"))
+    return {"title": _one_line(title), "description": instructions[:TEXT_LIMIT],
             "items": items, "pictures": pictures, "graded": graded, "manual": manual}
+
+
+def _figure_art(content: dict, q: dict) -> str:
+    from src.lms_agents.tools import week_figures
+    return week_figures.question_art(content, q.get("question_text") or q.get("text"))
 
 
 def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[str | None]:
@@ -359,26 +544,112 @@ def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[st
     return urls
 
 
+def source_export_fingerprint(row: dict) -> str | None:
+    from src.lms_agents.tools.humanities_export import revised_export
+    material = row.get("content_json") or {}
+    long_item = len(str(material.get("instructions") or "")) > TEXT_LIMIT or any(
+        isinstance(q, dict) and len(f"{q.get('question_number')}. {q.get('question_text') or q.get('text') or ''}") > 2000
+        for q in material.get("questions") or [])
+    return "source-and-art-v3" if revised_export(row) or long_item else None
+
+
+def _creates(items: list[dict], start: int = 0) -> list[dict]:
+    return [{"createItem": {"item": item, "location": {"index": start + n}}} for n, item in enumerate(items)]
+
+
+def _plain_item(item: dict) -> dict:
+    """An item Google refused, as plainly as a Form can hold it: every word on one line and, for a question,
+    a box to write in that the teacher marks. Choices it had are kept in its words."""
+    question = (item.get("questionItem") or {}).get("question") or {}
+    choices = [_one_line(o.get("value")) for o in (question.get("choiceQuestion") or {}).get("options") or []]
+    words = [_one_line(item.get("description")), "Choices: " + " | ".join(choices) if choices else ""]
+    plain: dict = {"title": _one_line(item.get("title"))[:TITLE_LIMIT] or "Question"}
+    description = " ".join(part for part in words if part)[:TEXT_LIMIT]
+    if description:
+        plain["description"] = description
+    if "questionItem" in item:
+        plain["questionItem"] = {"question": {"required": False, "textQuestion": {"paragraph": True}}}
+    else:
+        plain["textItem"] = {}
+    return plain
+
+
+def _why(exc: SyncError) -> str:
+    return exc.detail or exc.code
+
+
+async def _discard(api, form_id: str) -> None:
+    """Moves a Form that could not be filled to the Drive trash, so a save that failed leaves no empty Form
+    behind for the teacher to find. It is Lulia's own file of a moment ago, which ``drive.file`` lets it trash."""
+    try:
+        await api.json("PATCH", f"{DRIVE}/files/{form_id}", params={"supportsAllDrives": "true"}, json={"trashed": True})
+    except Exception as exc:  # noqa: BLE001 - the teacher is told the Form was not made either way
+        log.warning("[google_exports] an unfilled Form stayed in Drive (%s)", type(exc).__name__)
+
+
 async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
-    """Create the Form in the teacher's Drive. Returns {url, responder_url, graded, manual, pictures_missing}."""
+    """Create the Form in the teacher's Drive. Returns {url, responder_url, graded, manual, plain, pictures_missing}.
+
+    The quiz goes in as one request. When Google refuses it (a 400), it says why only in words Lulia keeps for
+    its own log, and one item it will not take must not cost the teacher the Form: a fresh Form is filled one
+    item at a time, and an item Google refuses again goes in plainly (``_plain_item``) and is counted in
+    ``plain``. A Form that cannot be filled is moved to the trash, never left empty in the teacher's Drive."""
     plan = await asyncio.to_thread(form_plan, row)
+    items = list(plan["items"])
     drawing_positions = {position for position, visual in plan["pictures"] if visual.get("type")}
     subject = await asyncio.to_thread(drive_subject, teacher_id)
     api = await api_for(teacher_id, "drive")
     publication = {"params": {"unpublished": "true"}} if drawing_positions else {}
-    created = await api.json("POST", FORMS, json={"info": {"title": plan["title"], "documentTitle": plan["title"]}},
-                             **publication)
-    form_id = created.get("formId")
-    if not form_id:
-        raise SyncError("form_unconfirmed", "Google did not confirm the Form. Check your Drive before trying again.", 502)
-    responder = created.get("responderUri") or f"https://docs.google.com/forms/d/{form_id}/viewform"
-    requests: list[dict] = [{"updateSettings": {"settings": {"quizSettings": {"isQuiz": True}},
-                                                "updateMask": "quizSettings.isQuiz"}}]
+    head: list[dict] = [{"updateSettings": {"settings": {"quizSettings": {"isQuiz": True}},
+                                            "updateMask": "quizSettings.isQuiz"}}]
     if plan["description"]:
-        requests.append({"updateFormInfo": {"info": {"description": plan["description"]}, "updateMask": "description"}})
-    for index, item in enumerate(plan["items"]):
-        requests.append({"createItem": {"item": item, "location": {"index": index}}})
-    await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": requests})
+        head.append({"updateFormInfo": {"info": {"description": plan["description"]}, "updateMask": "description"}})
+
+    async def new_form() -> tuple[str, str]:
+        created = await api.json("POST", FORMS, json={"info": {"title": plan["title"], "documentTitle": plan["title"]}},
+                                 **publication)
+        if not created.get("formId"):
+            raise SyncError("form_unconfirmed", "Google did not confirm the Form. Check your Drive before trying again.", 502)
+        return created["formId"], created.get("responderUri") or f"https://docs.google.com/forms/d/{created['formId']}/viewform"
+
+    async def send(to: str, requests: list[dict]) -> None:
+        await api.json("POST", f"{FORMS}/{to}:batchUpdate", json={"requests": requests})
+
+    form_id, responder = await new_form()
+    plain: list[int] = []
+    try:
+        await send(form_id, head + _creates(items))
+    except SyncError as refused:
+        await _discard(api, form_id)
+        if refused.code != INVALID:
+            raise
+        log.warning("[google_exports] Google refused a Form (%s); adding its items one at a time", _why(refused))
+        form_id, responder = await new_form()
+        try:
+            await send(form_id, head)
+            for index, item in enumerate(items):
+                try:
+                    await send(form_id, _creates([item], index))
+                except SyncError as exc:
+                    if exc.code != INVALID:
+                        raise
+                    log.warning("[google_exports] Form item %s refused (%s); added as a plain item", index, _why(exc))
+                    items[index] = _plain_item(item)
+                    await send(form_id, _creates([items[index]], index))
+                    plain.append(index)
+        except SyncError as exc:
+            log.warning("[google_exports] the Form could not be made (%s)", _why(exc))
+            await _discard(api, form_id)
+            if exc.code != INVALID:
+                raise
+            raise SyncError("form_refused", "Google would not make a Form from this quiz, and nothing was left in "
+                                            "your Drive. Save it as a Google Doc for now, and press Report a "
+                                            "problem so Lulia can be fixed.", 422) from None
+    graded, manual = plan["graded"], plan["manual"]
+    for index in plain:         # a question that went in plainly no longer marks itself
+        question = (plan["items"][index].get("questionItem") or {}).get("question") or {}
+        if "correctAnswers" in (question.get("grading") or {}):
+            graded, manual = graded - 1, manual + 1
 
     missing = 0
     attached = set()
@@ -391,12 +662,17 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
         added = [(position, url) for (position, _), url in zip(plan["pictures"], urls) if url]
         missing = len(plan["pictures"]) - len(added)
         pictures = []
+        captions = {index: visual["caption"] for index, visual in plan["pictures"] if visual.get("caption")}
         for position, url in added:
-            item = plan["items"][position]
+            item = items[position]
             question_item = {**item["questionItem"], "image": {
-                "sourceUri": url, "altText": "Reference image for this question"}}
-            pictures.append({"updateItem": {"item": {**item, "questionItem": question_item},
-                                            "location": {"index": position}, "updateMask": "questionItem.image"}})
+                "sourceUri": url, "altText": captions.get(position, "Reference image for this question")}}
+            updated = {**item, "questionItem": question_item}
+            mask = "questionItem.image"
+            if position in captions:        # under the lines of the question the item already holds, if any
+                updated["description"] = "\n".join(part for part in (item.get("description"), captions[position]) if part)
+                mask += ",description"
+            pictures.append({"updateItem": {"item": updated, "location": {"index": position}, "updateMask": mask}})
         if pictures:
             try:
                 await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": pictures})
@@ -416,6 +692,6 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
         responder = None
     url = OPEN_URLS["form"].format(id=form_id)
     await asyncio.to_thread(_record, teacher_id, "form", form_id, url, subject=subject, assignment_id=assignment_id,
-                            version=row.get("version"), responder_url=responder)
-    return {"url": url, "responder_url": responder, "graded": plan["graded"], "manual": plan["manual"],
+                            version=row.get("version"), responder_url=responder, fingerprint=source_export_fingerprint(row))
+    return {"url": url, "responder_url": responder, "graded": graded, "manual": manual, "plain": len(plain),
             "pictures_missing": missing, "drawings_pending": drawings_pending, "existing": False}

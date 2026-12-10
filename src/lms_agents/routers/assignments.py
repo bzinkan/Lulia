@@ -3,10 +3,11 @@ import asyncio
 import logging
 import os
 import re
-from typing import Optional
+from datetime import date
+from typing import Literal, Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -137,7 +138,9 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         # A sheet made again keeps its job, and stays Lulia's own (Phase 127); slides from a topic stay slides (Phase 130).
         # The class's level and the textbook lesson it is for stay too (Phase 132).
         **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count",
-                                                      "no_standards", "slide_image_style", "google_quiz", "level", "textbook_lesson")
+                                                      "no_standards", "art_subject", "slide_image_style", "google_quiz", "level", "textbook_lesson",
+                                                      "catalog_standards", "standards_origin", "course_name", "class_name", "period",
+                                                      "humanities_activity", "humanities_sources", "source_set_id", "humanities_map_id")
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
         **({"subject": "General", "standards_origin": "matched"}
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("no_standards") else {}),
@@ -182,40 +185,14 @@ async def generate_assignment(
     _assert_class_owner(payload.get("class_id"), teacher_id)
     normalize_topic(payload)
 
-    # Credit gate — no-op unless CREDITS_ENFORCED=1. Fast-fail with 402 so the
-    # client gets immediate feedback; for the ASYNC path the actual reserve
-    # happens inside the durable assignment-generation function (which also
-    # covers the plan fan-out), so we only CHECK here, not charge.
-    from src.lms_agents.tools.credit_manager import (
-        credits_enforced, check_credits, charge_credits, estimate_cost,
-    )
-    cost = estimate_cost(
-        payload.get("output_template_id", "worksheet"),
-        len(payload.get("accommodation_versions") or []),
-    )
-    if credits_enforced():
-        bal = check_credits(teacher_id, cost)
-        if not bal["sufficient"]:
-            return JSONResponse(
-                {"error": "Insufficient credits", "cost": cost,
-                 "balance": bal["balance"], "needed": cost},
-                status_code=402,
-            )
-
-    if sync:
-        # Synchronous path does NOT run the durable function — charge on success here.
-        result = run_assignment_crew(payload)
-        if credits_enforced() and result.get("status") != "failed" and result.get("assignment_id"):
-            charge_credits(
-                teacher_id, cost, reference_type="assignment",
-                reference_id=result.get("assignment_id"),
-                description=f"Assignment generation ({payload.get('output_template_id', 'worksheet')})",
-            )
-        return result
-
+    from src.lms_agents.tools.credit_manager import InsufficientCredits
     from src.lms_agents.tools.launch_limits import DailyCapReached
     try:
+        if sync:
+            return run_assignment_crew(payload)
         assignment_id = await enqueue_generation(payload)
+    except InsufficientCredits as exc:
+        return JSONResponse({"error": str(exc), "cost": exc.cost, "balance": exc.balance, "needed": exc.cost}, status_code=402)
     except DailyCapReached as exc:
         return JSONResponse({"error": str(exc), "cap": exc.cap, "used": exc.used}, status_code=429)
     return {"assignment_id": assignment_id, "status": "generating"}
@@ -229,6 +206,11 @@ async def enqueue_generation(payload: dict) -> str:
     now so the client's poll terminates cleanly. Shared by POST /generate and
     the Create page's "make" turn. Raises launch_limits.DailyCapReached when
     the free-launch cap on fresh drafts is used up (chat-first plan, decision 4)."""
+    from src.lms_agents.tools.credit_manager import check_generation_funds
+    from src.lms_agents.tools.humanities_sources import preflight, SourceError
+    if errors := preflight(payload):
+        raise SourceError(" ".join(errors))
+    check_generation_funds(payload)
     # A draft Lulia prepares has its own weekly cap and never uses up the teacher's day.
     if payload.get("teacher_id") and not payload.get("prepared"):
         from src.lms_agents.tools.launch_limits import check_fresh_cap
@@ -250,11 +232,11 @@ async def dispatch_generation(assignment_id: str, payload: dict):
     import inngest
     from src.lms_agents.inngest.client import inngest_client
     from src.lms_agents.tools.teacher_guide import event_name
-    event_id = {"id": f"browser-material-{assignment_id}"} if "browser_material" in payload else {}
+    prefix = "browser-material" if "browser_material" in payload else "material"
     await inngest_client.send(inngest.Event(
         name=event_name(payload),
         data={"assignment_id": assignment_id, "work_order": payload, "skip_format": False},
-        **event_id,
+        id=f"{prefix}-{assignment_id}",
     ))
 
 
@@ -473,8 +455,10 @@ async def my_assignments(
         coded = "SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = assignments.assignment_id AND sc.class_id"
         wheres.append("status IN ('complete', 'ready')")
         wheres.append(f"(class_id = %s::uuid OR EXISTS ({coded} = %s::uuid) "
+                      "OR EXISTS (SELECT 1 FROM assignment_reuses r WHERE r.assignment_id = assignments.assignment_id "
+                      "AND r.class_id = %s::uuid) "
                       f"OR (class_id IS NULL AND NOT EXISTS ({coded} IS NOT NULL)))")
-        params.extend([str(class_id), str(class_id)])
+        params.extend([str(class_id)] * 3)
     cur.execute(
         f"""SELECT assignment_id, title, output_template_id, status, visibility,
                    class_id, created_at, use_count
@@ -513,6 +497,18 @@ def assignment_generation_status(
             **({"generation_started_at": row[3]} if row[3] else {})}
 
 
+class UseInClassRequest(BaseModel):
+    class_id: UUID
+    assigned_date: Optional[date] = None
+
+
+@router.post("/{assignment_id}/use-in-class")
+def use_assignment_in_class(assignment_id: UUID, req: UseInClassRequest,
+                            teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools.assignment_reuse import use_in_class
+    return use_in_class(conn, teacher_id, assignment_id, req.class_id, req.assigned_date)
+
+
 @router.get("/{assignment_id}")
 async def get_assignment(
     assignment_id: UUID,
@@ -543,6 +539,10 @@ async def get_assignment(
     from src.lms_agents.tools.fraction_worksheet import can_refresh
     d["can_refresh_fraction_layout"] = str(teacher_id) == str(row["teacher_id"]) and can_refresh(d)
     if str(teacher_id) == str(row["teacher_id"]):
+        with conn.cursor() as uses:
+            uses.execute("SELECT class_id::text FROM assignment_class_uses "
+                         "WHERE assignment_id = %s AND class_id IS NOT NULL", (str(assignment_id),))
+            d["used_class_ids"] = [r[0] for r in uses.fetchall()]
         from src.lms_agents.tools.sheet_editor import editor_view
         d["editor"] = editor_view(d)        # what clicking the sheet opens (Phase 112)
     # Community reader (viewing someone else's PUBLIC assignment): don't expose
@@ -560,11 +560,11 @@ async def get_assignment(
     # qa_score/qa_approved/question_count are derived from the stored columns.
     fp = d.get("file_paths") or {}
     if isinstance(fp, dict):
-        d["student_html"] = fp.get("student_html") or ""
-        if d["output_template_id"] == "slide_deck" and d["student_html"]:
-            from src.lms_agents.tools.slide_html_builder import current_student_deck_preview
-            d["student_html"] = await asyncio.to_thread(current_student_deck_preview, dict(row), d["student_html"])
-        d["answer_key_html"] = fp.get("answer_key_html", "")
+        from src.lms_agents.tools.assignment_pdf import html_for
+        from src.lms_agents.tools.sheet_codes import redraws_grids
+        redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page it prints (Phase 183)
+        d["student_html"] = await asyncio.to_thread(html_for, dict(row), "student", redraw_grids=redraw)
+        d["answer_key_html"] = await asyncio.to_thread(html_for, dict(row), "teacher", redraw_grids=redraw)
         if fp.get("error"):
             d["error"] = fp["error"]
     qr = d.get("qa_report") or {}
@@ -627,7 +627,7 @@ async def revise_assignment(
     if source["status"] != "complete":
         return JSONResponse({"error": "Only completed assignments can be revised."}, status_code=400)
 
-    from src.lms_agents.tools import teacher_guide
+    from src.lms_agents.tools import key_terms, teacher_guide
     if teacher_guide.is_guide(source):
         notes = (req.notes or "").strip()[:600]
         change = notes or ("" if action == "regenerate" else REVISION_ACTIONS[action])
@@ -635,8 +635,19 @@ async def revise_assignment(
             work_order = teacher_guide.again(_sheet_source(conn, assignment_id) or {}, change=change)
         except teacher_guide.GuideProblem as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)
+    elif key_terms.is_key_terms(source):
+        # Key terms (Phase 184): a change writes only what it names; "regenerate" writes the list again for the same plan.
+        notes = (req.notes or "").strip()[:600]
+        change = notes or ("" if action == "regenerate" else REVISION_ACTIONS[action])
+        try:
+            work_order = key_terms.again(_sheet_source(conn, assignment_id) or {}, change=change)
+        except key_terms.KeyTermsProblem as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
     else:
         work_order = build_revision_work_order(dict(source), action, req.notes)
+    from src.lms_agents.tools.credit_manager import check_generation_funds
+    work_order.pop("prepared", None)
+    check_generation_funds(work_order)
     new_assignment_id = create_pending_assignment(work_order)
     plan_replaced = False
 
@@ -707,12 +718,26 @@ def _take_place_in_plan(source: dict, result: dict, action: str) -> bool:
         return False
 
 
+class EditedEvidenceRef(BaseModel):
+    source_id: str = Field(min_length=1, max_length=100)
+    start: int = Field(ge=1, strict=True)
+    end: Optional[int] = Field(default=None, ge=1, strict=True)
+    quote: Optional[str] = Field(default=None, max_length=4000)
+
+
 class EditedQuestion(BaseModel):
     from_number: Optional[int] = Field(default=None, alias="from")     # its number on the sheet; None for a new one
     question_text: str = Field(default="", max_length=8000)
     answer: str = Field(default="", max_length=4000)
     choices: Optional[list[str]] = Field(default=None, max_length=40)
     drop_drawing: bool = False
+    evidence_refs: Optional[list[EditedEvidenceRef]] = Field(default=None, max_length=30)
+
+
+class EditedCriterion(BaseModel):
+    id: str = Field(min_length=1, max_length=50)
+    label: str = Field(min_length=1, max_length=120)
+    levels: list[str] = Field(min_length=2, max_length=5)
 
 
 class EditRequest(BaseModel):
@@ -720,7 +745,12 @@ class EditRequest(BaseModel):
     title: Optional[str] = Field(default=None, max_length=1000)
     instructions: Optional[str] = Field(default=None, max_length=4000)
     questions: list[EditedQuestion] = Field(max_length=100)
+    rubric_criteria: Optional[list[EditedCriterion]] = Field(default=None, max_length=10)
     lulia_adds: int = Field(default=0, ge=0, le=50)
+    # Typed on the student slides preview (Phase 186): words of the slides' own lesson and the word bank, by the
+    # preview's keys; ``on_slides`` keeps the lesson and its pictures as they are.
+    slide_text: Optional[dict[str, str]] = Field(default=None, max_length=200)
+    on_slides: bool = False
 
 
 @router.post("/{assignment_id}/edit")
@@ -742,7 +772,14 @@ def edit_assignment_endpoint(
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     assert_owner_or_403(teacher_id, source["teacher_id"])
     edit = {"title": req.title, "instructions": req.instructions, "lulia_adds": req.lulia_adds,
-            "questions": [{**q.model_dump(), "from": q.from_number} for q in req.questions]}
+            "questions": [{**q.model_dump(exclude_none=True), "from": q.from_number} for q in req.questions]}
+    if req.rubric_criteria is not None:
+        edit["rubric_criteria"] = [row.model_dump() for row in req.rubric_criteria]
+    if req.slide_text:
+        if any(len(key) > 80 or len(value) > 4000 for key, value in req.slide_text.items()):
+            return JSONResponse({"error": "That is too much to type on one slide."}, status_code=400)
+        edit["slide_text"] = req.slide_text
+    edit["on_slides"] = req.on_slides
     try:
         result = edit_sheet(source, str(teacher_id), edit)
     except RefineUnavailable as exc:
@@ -802,6 +839,8 @@ async def refine_assignment_endpoint(
         if req.refresh_fraction_layout:
             from src.lms_agents.tools.fraction_worksheet import REFRESH_LOOK
             result = await asyncio.to_thread(change_look, dict(source), str(teacher_id), REFRESH_LOOK)
+        elif source.get("output_template_id") == "key_terms":       # words, not questions (Phase 184)
+            return await _refine_key_terms(dict(source), str(teacher_id), req.message)
         elif source.get("output_template_id") == "slide_deck":      # slides change by message too (Phase 130)
             from src.lms_agents.tools.deck_generator import DeckFailed, DeckUnavailable, change_deck
             try:
@@ -829,6 +868,44 @@ async def refine_assignment_endpoint(
     return result
 
 
+async def _refine_key_terms(source: dict, teacher_id: str, message: str):
+    """Key terms changed on their own page (Phase 184): lines in place of the definitions, or the definitions back, are
+    a new version at once; anything else is their job, which writes only what the message names."""
+    from src.lms_agents.tools import key_terms
+    from src.lms_agents.tools.credit_manager import InsufficientCredits, check_generation_funds
+
+    message = (message or "").strip()
+    if not message:
+        return JSONResponse({"error": "Say what to change on the key terms."}, status_code=400)
+    if source.get("status") != "complete":
+        return JSONResponse({"error": "Wait until these key terms are finished.", "status": source.get("status")}, status_code=409)
+    try:
+        if wanted := key_terms.layout_from_text(message):
+            result = await asyncio.to_thread(key_terms.change_layout, source, teacher_id, wanted)
+            if result.get("applied"):
+                result.update(version=int(source.get("version") or 1) + 1, summary=result["note"],
+                              source_assignment_id=str(source["assignment_id"]))
+            return result
+        work_order = key_terms.again(source, change=message[:600])
+    except key_terms.KeyTermsProblem as exc:
+        return JSONResponse({"error": str(exc), "status": source.get("status")}, status_code=409)
+    work_order.pop("prepared", None)
+    try:
+        check_generation_funds(work_order)
+    except InsufficientCredits as exc:
+        return JSONResponse({"error": str(exc), "cost": exc.cost, "balance": exc.balance, "needed": exc.cost}, status_code=402)
+    new_id = create_pending_assignment(work_order)
+    try:
+        await dispatch_generation(new_id, work_order)
+    except Exception as exc:  # noqa: BLE001
+        mark_assignment_failed(new_id, f"could not enqueue key terms change: {exc}")
+        log.error(f"[Assignments] key terms change could not start for {source['assignment_id']}: {exc}")
+        return JSONResponse({"error": "Lulia couldn't start that change. Try again."}, status_code=502)
+    return {"applied": True, "assignment_id": new_id, "source_assignment_id": str(source["assignment_id"]),
+            "version": work_order["source_version"], "status": "generating",
+            "summary": "Changing the key terms. Every word you did not name stays as it is."}
+
+
 @router.get("/{assignment_id}/preview")
 async def preview_assignment(
     assignment_id: UUID,
@@ -840,7 +917,8 @@ async def preview_assignment(
     public) or `version=teacher` / `answer_key` (owner only)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT teacher_id, visibility, status, file_paths, output_template_id, design_theme, content_json, work_order
+        """SELECT teacher_id, visibility, status, file_paths, output_template_id, design_theme, content_json, work_order,
+                  answer_key, key_corrections, version
            FROM assignments WHERE assignment_id = %s""",
         (str(assignment_id),),
     )
@@ -852,13 +930,12 @@ async def preview_assignment(
     if not is_owner and row.get("visibility") != "public":
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.assignment_pdf import html_for, normalize_variant
+    from src.lms_agents.tools.sheet_codes import redraws_grids
     variant = normalize_variant(version)
     if variant == "teacher" and not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
-    html = html_for(dict(row), variant)
-    if variant == "student" and row["output_template_id"] == "slide_deck" and html:
-        from src.lms_agents.tools.slide_html_builder import current_student_deck_preview
-        html = await asyncio.to_thread(current_student_deck_preview, dict(row), html)
+    redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page it prints (Phase 183)
+    html = await asyncio.to_thread(html_for, dict(row), variant, redraw_grids=redraw)
     if not html.strip():
         return JSONResponse(
             {"error": "This assignment has no rendered copy yet", "status": row.get("status")},
@@ -868,6 +945,7 @@ async def preview_assignment(
 
 
 class ReportRequest(BaseModel):
+    category: Optional[Literal["source_reference", "export_omission", "key_correction", "layout_correction"]] = None
     message: str
     question_number: Optional[int] = None
 
@@ -915,7 +993,7 @@ async def report_problem(
     cur.close()
     from src.lms_agents.tools.assignment_events import record as record_event
     record_event("report", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
-                 ticket_id=ticket_id, question_number=req.question_number)
+                 ticket_id=ticket_id, question_number=req.question_number, category=req.category)
     return {"ticket_id": ticket_id, "status": "open",
             "message": "Thanks. We will look at it and fix the sheet, or the pattern behind it."}
 
@@ -932,7 +1010,7 @@ async def check_key(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT a.assignment_id, a.teacher_id, a.content_json, a.work_order, a.qa_report, a.status,
-                  a.file_paths, c.grade_level AS class_grade, c.subject AS class_subject
+                  a.file_paths, a.answer_key, a.key_corrections, c.grade_level AS class_grade, c.subject AS class_subject
            FROM assignments a LEFT JOIN classes c ON c.class_id = a.class_id
            WHERE a.assignment_id = %s""",
         (str(assignment_id),),
@@ -1015,11 +1093,13 @@ async def assignment_student_slides(
 async def assignment_student_slides_preview(
     request: Request,
     assignment_id: UUID,
+    editable: bool = False,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
     """The student slides as a web page, slide by slide, for the material's page (Phase 105):
-    the same slides the PowerPoint holds, with no answers and no model call. Owner only."""
+    the same slides the PowerPoint holds, with no answers and no model call. Owner only. With ``editable``, the
+    words the teacher may type over are marked and ``texts`` gives each one's stored words (Phase 186)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT assignment_id, teacher_id, status, title, version, output_template_id, design_theme, content_json, work_order, "
@@ -1042,15 +1122,17 @@ async def assignment_student_slides_preview(
         row = await asyncio.to_thread(slide_artwork.ensure_saved_cover, teacher_id, dict(row))
         if not slide_artwork.encoded_art(row.get("content_json")):
             return JSONResponse({"error": "Sunburst couldn't add artwork right now. Try again."}, status_code=503)
+    texts: dict | None = {} if editable else None
     try:
-        html, count = await asyncio.to_thread(student_slides_html, dict(row))
+        html, count = await asyncio.to_thread(lambda: student_slides_html(dict(row), texts=texts))
     except StudentSlidesUnavailable as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except Exception as exc:  # noqa: BLE001 - a preview that cannot be drawn says so
         log.error(f"[Assignments] student slides preview failed for {assignment_id}: {exc}")
         return JSONResponse({"error": "The slides could not be shown. Try again."}, status_code=502)
     return {"assignment_id": str(assignment_id), "html": html, "slide_count": count,
-            "illustrated": bool(slide_artwork.encoded_art(row.get("content_json")))}
+            "illustrated": bool(slide_artwork.encoded_art(row.get("content_json"))),
+            **({"texts": texts} if texts is not None else {})}
 
 
 @router.get("/{assignment_id}/board")
@@ -1061,12 +1143,14 @@ def assignment_board(
 ):
     """A teacher guide's board pictures (Phase 119) as one page, one picture above another, for the page to step
     through. Owner only. No model call."""
+    from src.lms_agents.tools import subject_themes
+    from src.lms_agents.tools.sheet_looks import theme_of_row
     from src.lms_agents.tools.teacher_guide import is_guide
     from src.lms_agents.tools.teacher_guide_pages import H, W, board_document, board_slides
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT teacher_id, title, status, output_template_id, content_json FROM assignments WHERE assignment_id = %s",
-                (str(assignment_id),))
+    cur.execute("SELECT teacher_id, title, status, output_template_id, content_json, work_order, design_theme "
+                "FROM assignments WHERE assignment_id = %s", (str(assignment_id),))
     row = cur.fetchone()
     cur.close()
     if not row:
@@ -1076,8 +1160,10 @@ def assignment_board(
     if not is_guide(row) or not content.get("guide"):
         return JSONResponse({"error": "This material has no board pictures.", "status": row.get("status")}, status_code=409)
     slides = board_slides(content)
+    with subject_themes.wearing(theme_of_row(row)):        # the guide's subject theme (Phase 178)
+        page = board_document(content)
     return {"assignment_id": str(assignment_id), "title": row["title"], "width": W, "height": H, "count": len(slides),
-            "notes": [s["notes"] for s in slides], "html": board_document(content)}
+            "notes": [s["notes"] for s in slides], "html": page}
 
 
 @router.get("/{assignment_id}/pptx")
@@ -1205,8 +1291,15 @@ async def assignment_pdf(
     the assignment's visibility."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id "
-        "FROM assignments WHERE assignment_id = %s",
+        # The content of a sheet the PDF may be drawn again from: a deck, a reading sheet, and a sheet with a
+        # coordinate grid whose stored page printed it small (Phase 183, `assignment_pdf.grids_redrawn`).
+        "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id, design_theme, "
+        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN content_json END AS content_json, "
+        "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN work_order END AS work_order, "
+        "CASE WHEN content_json ? 'passage' OR redrawn THEN answer_key END AS answer_key, key_corrections "
+        "FROM assignments, LATERAL (SELECT output_template_id IN ('warm_up', 'exit_ticket', 'worksheet') "
+        "AND content_json::text LIKE '%%coordinate_%%' AS redrawn) AS r "
+        "WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
@@ -1226,9 +1319,11 @@ async def assignment_pdf(
         download_name = f"{safe_title} - {'Answer Key' if variant == 'teacher' else 'Student'}.pdf"
         if row["output_template_id"] == "teacher_guide":
             download_name = f"{safe_title}.pdf"
+    from src.lms_agents.tools.sheet_codes import redraws_grids
+    redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page its coded copies print (Phase 183)
     try:
         info = await asyncio.to_thread(
-            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name
+            ensure_pdf, str(assignment_id), dict(row), variant, download_name=download_name, redraw_grids=redraw
         )
     except PdfUnavailable as exc:
         return JSONResponse({"error": str(exc), "status": row.get("status")}, status_code=409)
@@ -1264,7 +1359,8 @@ async def share_assignment(
     Unsharing flips it back to private (copies others already made are unaffected)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT teacher_id, status, title, questions, file_paths, output_template_id, work_order FROM assignments "
+        "SELECT teacher_id, status, title, questions, file_paths, output_template_id, work_order, content_json, "
+        "source_assignment_id, key_corrections FROM assignments "
         "WHERE assignment_id = %s",
         (str(assignment_id),),
     )
@@ -1273,6 +1369,23 @@ async def share_assignment(
         cur.close()
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     assert_owner_or_403(teacher_id, row["teacher_id"])
+    from src.lms_agents.tools import humanities_sources as humanities
+    if req.make_public:
+        blocked = not humanities.shareable_source_material(row)
+        if not blocked and row.get("source_assignment_id"):
+            # An export or conversion can change its schema. Keep the parent source policy
+            # even when only printable output remains on the child row.
+            cur.execute("""WITH RECURSIVE parent_ids(id) AS (
+                             SELECT %s::uuid UNION SELECT a.source_assignment_id FROM assignments a
+                             JOIN parent_ids p ON p.id=a.assignment_id WHERE a.source_assignment_id IS NOT NULL
+                           ) SELECT a.work_order, a.content_json FROM assignments a JOIN parent_ids p ON p.id=a.assignment_id
+                           WHERE a.work_order ? 'humanities_sources' OR a.content_json ? 'sources'""",
+                        (str(row["source_assignment_id"]),))
+            blocked = any(not humanities.shareable_source_material(parent) for parent in cur.fetchall())
+        if blocked:
+            cur.close()
+            return JSONResponse({"error": "This material includes a private reading and stays in your library."},
+                                status_code=409)
     if req.make_public and row.get("output_template_id") == "own_sheet":   # a teacher's own sheet may be bought: it stays theirs
         cur.close()
         return JSONResponse({"error": "Your own worksheets stay private to you."}, status_code=409)
@@ -1301,7 +1414,11 @@ async def share_assignment(
         fp = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
         extracted = (fp or {}).get("extracted_text", "") or ""
         is_upload = bool((fp or {}).get("original_file"))
-        gate_text = "\n".join(t for t in (row.get("title", ""), qtext, extracted) if t).strip()
+        readings = "\n".join("\n".join((s["title"], s["attribution"], s["text"]))
+                             for s in humanities.read_sources(row.get("content_json") or {}))
+        fixes = row.get("key_corrections") or {}
+        corrected_key = "\n".join(str(value) for value in fixes.values()) if isinstance(fixes, dict) else ""
+        gate_text = "\n".join(t for t in (row.get("title", ""), qtext, extracted, readings, corrected_key) if t).strip()
         if is_upload and not extracted.strip():
             # An upload we couldn't read any text from can't be auto-cleared — hold it.
             flag_for_review(conn, "assignment", str(assignment_id), teacher_id,
@@ -1318,6 +1435,11 @@ async def share_assignment(
             row.get("title", ""), gate_text,
             content_type="uploaded_resource" if is_upload else "worksheet",
         )
+        if (readings or corrected_key) and len(gate_text) > 6000 and verdict["action"] == "approve":
+            for offset in range(6000, len(gate_text), 5800):
+                verdict = moderate_content(row.get("title", ""), gate_text[offset-200:offset+5800], content_type="worksheet")
+                if verdict["action"] != "approve":
+                    break
         if verdict["action"] == "block":
             cur.close()
             return JSONResponse(
@@ -1369,7 +1491,7 @@ async def use_community_assignment(
     cur.execute(
         """SELECT teacher_id, visibility, title, output_template_id, output_format,
                   design_theme, standards_ids, standards_tier, questions, answer_key,
-                  rubric, qa_report, file_paths
+                  rubric, qa_report, file_paths, content_json, work_order, key_corrections
            FROM assignments WHERE assignment_id = %s FOR UPDATE""",
         (str(assignment_id),),
     )
@@ -1381,17 +1503,23 @@ async def use_community_assignment(
     if src["visibility"] != "public" and str(src["teacher_id"]) != str(teacher_id):
         cur.close()
         return JSONResponse({"error": "Not a community assignment."}, status_code=403)
+    from src.lms_agents.tools import humanities_sources as humanities
+    if str(src["teacher_id"]) != str(teacher_id) and not humanities.shareable_source_material(src):
+        cur.close()
+        return JSONResponse({"error": "This reading is private."}, status_code=403)
     new_id = str(uuid4())
     cur.execute(
         """INSERT INTO assignments
            (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
             design_theme, standards_ids, standards_tier, questions, answer_key, rubric,
-            qa_report, status, file_paths, visibility, source_assignment_id)
-           VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s, 'private', %s::uuid)""",
+            qa_report, status, file_paths, visibility, source_assignment_id, content_json, work_order, key_corrections)
+           VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s, 'private', %s::uuid, %s, %s, %s)""",
         (new_id, req.class_id, teacher_id, src["title"], src["output_template_id"],
          src["output_format"], src["design_theme"], Json(src["standards_ids"]), src["standards_tier"],
          Json(src["questions"]), Json(src["answer_key"]), Json(src["rubric"]),
-         Json(src["qa_report"]), Json(src["file_paths"]), str(assignment_id)),
+         Json(src["qa_report"]), Json(src["file_paths"]), str(assignment_id),
+         Json(src["content_json"]) if src.get("content_json") is not None else None, Json(humanities.copy_work_order(src)),
+         Json(src.get("key_corrections") or {})),
     )
     cur.execute("UPDATE assignments SET use_count = use_count + 1 WHERE assignment_id = %s", (str(assignment_id),))
     conn.commit()

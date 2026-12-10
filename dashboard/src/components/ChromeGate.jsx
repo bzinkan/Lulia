@@ -6,6 +6,7 @@ import { ClassProvider } from './ClassContext';
 import AppChrome from './AppChrome';
 import { isAdminRoute, isFullOnlyRoute, isStandaloneRoute, launchReplacement } from '@/lib/routeModes';
 import { fetchProductMode, isFullProduct } from '@/lib/productMode';
+import { workspaceHome } from '@/lib/studio.mjs';
 import { dashboardReturn, rememberBrowserReturn } from '@/lib/browserReturn.mjs';
 
 /**
@@ -85,7 +86,7 @@ export default function ChromeGate({ children }) {
     // Onboarding route: must be authed; bounce out if already done.
     if (isOnboarding) {
       if (!authed) { router.replace('/login'); return; }
-      if (teacher?.onboarding_complete) { router.replace(dashboardReturn()); return; }
+      if (teacher?.onboarding_complete) { router.replace(dashboardReturn(workspaceHome(teacher))); return; }
       return;
     }
 

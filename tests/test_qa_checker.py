@@ -341,7 +341,7 @@ def test_a_paragraph_that_is_not_there():
         "Question 2 cites paragraph 6 but the passage has 3",
         "Question 3 cites paragraph 14 but the passage has 3",
     ]
-    assert crew._detect_bad_paragraph_refs({"questions": content["questions"]}) == []    # no passage, nothing to count
+    assert len(crew._detect_bad_paragraph_refs({"questions": content["questions"]})) == 3
 
 
 def test_a_storys_own_chart_is_not_a_missing_picture():
@@ -558,3 +558,22 @@ def test_loop_stops_after_one_retry_and_says_it_was_not_approved(monkeypatch):
     result, calls = _run_crew(monkeypatch, [BAD, BAD])
     assert calls["content"] == 2 and calls["judge"] == 2 == crew.QA_MAX_RETRIES + 1
     assert result["qa_approved"] is False and result["qa_score"] == 75 and result["title"] == "Attempt 1"
+
+
+def test_respiration_mass_balance_and_explicitly_valid_control():
+    wrong = _defect(kind="false_statement", question=7,
+                    what="3 mg CO₂ per mg glucose exceeds the complete respiration maximum.",
+                    fix="Correct the mass and update the ratio in the key.")
+    control = _defect(kind="false_statement", question=7,
+                      what="1.4 mg is below the theoretical maximum, so it is fine.",
+                      fix="No change needed to the number.")
+    assert [d["severity"] for d in crew.normalize_defects([wrong, control])] == ["blocking", "minor"]
+
+
+def test_malformed_punnett_blocks_a_clean_judge_verdict(monkeypatch):
+    content = {"questions": [_q(1, "Model the cross.", "Aa",
+                                visual={"type": "punnett_square", "parents": ["AA", "Bb"]})]}
+    result, _ = _judge(monkeypatch, {"defects": []}, content=content,
+                       work_order=dict(WO, grade_level="10", subject="Biology", question_count=1))
+    assert not result["checks"]["structured_visual"]["pass"]
+    assert not crew.qa_verdict_passes(result)

@@ -26,6 +26,7 @@ class Picture:
     png: bytes
     width_in: float
     height_in: float
+    baseline_from_bottom_in: float | None = None
 
 
 def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str]:
@@ -48,32 +49,41 @@ def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str]:
     return looks.apply_print_look(css, print_look), body
 
 
-def _document(htmls: list[str], css: str, body_class: str, width_px: int) -> str:
+def _document(htmls: list[str], css: str, body_class: str, width_px: int, transparent: bool = False) -> str:
     holders = "".join(
         f'<div class="vx-row"><div class="vx" id="vx{i}">{html}</div></div>'
         for i, html in enumerate(htmls) if html
     )
+    paper = "transparent" if transparent else "#fff"
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">' + css
-        + "<style>html,body{margin:0;background:#fff!important;}"
+        + f"<style>html,body{{margin:0;background:{paper}!important;}}"
         f".vx-row{{width:{width_px}px;padding:4px 0;}}"
-        ".vx{width:fit-content;max-width:100%;background:#fff;padding:4px;}"
+        f".vx{{width:fit-content;max-width:100%;background:{paper};padding:4px;}}"
         ".vx > *{margin:0!important;}</style></head>"
         f'<body class="{body_class}">{holders}</body></html>'
     )
 
 
 def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int = DEFAULT_WIDTH_PX,
-         timeout_ms: int = 60_000) -> list[Picture | None]:
+         timeout_ms: int = 60_000, measure_baseline: bool = False, transparent: bool = False) -> list[Picture | None]:
     """One picture per drawing, in order; None where the HTML is empty or the
     drawing could not be captured. A failure never stops the file: the caller
-    leaves the picture out."""
+    leaves the picture out. ``transparent`` leaves the paper out of the picture,
+    for an equation set in a line of text: a white box would hide whatever the
+    line puts under it (Word's own PDF export draws text a little right of where
+    it laid it out)."""
     out: list[Picture | None] = [None] * len(htmls)
     if not any(h and h.strip() for h in htmls):
         return out
     from playwright.sync_api import sync_playwright
 
-    doc = _document([h if h and h.strip() else "" for h in htmls], css, body_class, width_px)
+    fragments = [h if h and h.strip() else "" for h in htmls]
+    if measure_baseline:
+        # An empty inline-block's bottom is on the surrounding text baseline. It adds no ink or width.
+        marker = '<span data-vx-baseline style="display:inline-block;width:0;height:0;vertical-align:baseline"></span>'
+        fragments = [h + marker if h else "" for h in fragments]
+    doc = _document(fragments, css, body_class, width_px, transparent)
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(args=["--no-sandbox"])
@@ -93,8 +103,13 @@ def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int
                         box = node.bounding_box()
                         if not box or box["width"] < 2 or box["height"] < 2:
                             continue
-                        png = node.screenshot(type="png")
-                        out[i] = Picture(png, box["width"] / PX_PER_INCH, box["height"] / PX_PER_INCH)
+                        png = node.screenshot(type="png", omit_background=transparent)
+                        below = None
+                        if measure_baseline:
+                            depth_px = node.evaluate("""el => el.getBoundingClientRect().bottom -
+                                el.querySelector('[data-vx-baseline]').getBoundingClientRect().bottom""")
+                            below = max(0, min(depth_px, box["height"])) / PX_PER_INCH
+                        out[i] = Picture(png, box["width"] / PX_PER_INCH, box["height"] / PX_PER_INCH, below)
                     except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
                         log.warning(f"[visual_images] drawing {i} not captured: {exc}")
             finally:

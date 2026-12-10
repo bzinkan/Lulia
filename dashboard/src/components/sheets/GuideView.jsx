@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import UseInClass from '@/components/UseInClass';
 import { ArrowLeft, FileDown, Loader2, Presentation, Printer, RefreshCw } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import BoardView from '@/components/BoardView';
@@ -101,6 +102,7 @@ export default function GuideView({ assignment, back, onReload }) {
         </div>
         {!making && !failed && (
           <div className="flex flex-wrap gap-2">
+            <UseInClass material={assignment} />
             <button type="button" onClick={() => setBoard(true)} className="action-primary px-3 py-2 rounded-lg font-medium text-sm flex items-center gap-2">
               <Presentation className="w-4 h-4" /> Show on the board
             </button>

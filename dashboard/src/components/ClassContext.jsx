@@ -1,7 +1,8 @@
 'use client';
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { workspaceClasses } from '@/lib/studio.mjs';
 import { classAddress, keepsItsPlace } from '@/lib/classRoutes.mjs';
 import { isClassOptionalRoute, isClassScopedRoute } from '@/lib/routeModes';
 import { useAuth } from './AuthContext';
@@ -45,7 +46,9 @@ export function ClassProvider({ children }) {
   const teacherId = teacher?.teacher_id || null;
   const stateCode = teacher?.state_code || null;
 
-  const [classes, setClasses] = useState([]);
+  const environment = teacher?.workspace_environment;
+  const [availableClasses, setClasses] = useState([]);
+  const classes = useMemo(() => workspaceClasses(availableClasses, environment), [availableClasses, environment]);
   const [activeClassId, setActiveClassIdState] = useState(null);
   const [loading, setLoading] = useState(true);
   // The list could not be read. That is not the same as having no classes, and no page may treat it as that (Phase 141):
@@ -60,13 +63,13 @@ export function ClassProvider({ children }) {
       const active = (res.classes || []).filter(c => !c.archived_at);
       setClasses(active);
       setLoadFailed(false);
-      return active;
+      return workspaceClasses(active, environment);
     } catch (e) {
       console.error('Failed to load classes:', e);
       setLoadFailed(true);
       return null;
     }
-  }, [teacherId]);
+  }, [teacherId, environment]);
 
   // Set active class and persist to localStorage. This moves the class and leaves the page where it is: it is for a page
   // that belongs to a class and says so. The teacher's own click on a class is enterClass.
@@ -128,6 +131,8 @@ export function ClassProvider({ children }) {
         setActiveClassIdState(stored);
       } else if (active.length > 0) {
         setActiveClassId(active[0].class_id);
+      } else {
+        setActiveClassId(null);
       }
     }
     setLoading(false);
@@ -177,6 +182,8 @@ export function ClassProvider({ children }) {
   return (
     <ClassContext.Provider value={{
       classes,
+      availableClasses,
+      environment,
       activeClassId,
       activeClass,
       setActiveClassId,

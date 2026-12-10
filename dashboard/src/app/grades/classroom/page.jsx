@@ -1,7 +1,7 @@
 'use client';
-// Grade from Classroom (Phase 126). Student slides the class turned in on Google Classroom: pick the assignment, let
-// Lulia open the turned-in copies (Google asks the teacher to choose them), and each copy becomes a draft grade to
-// review and approve. Approved scores can go back to Classroom as draft grades.
+// Grade from Classroom (Phase 126). Student slides the class did on Google Classroom: pick the assignment, let
+// Lulia open each student's copy, turned in or not (Google asks the teacher to choose them), and each copy becomes a
+// draft grade to review and approve. Approved scores can go back to Classroom as draft grades.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -14,7 +14,8 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 import { connectAndReturn, googleJson, googleRequest, loadGoogleProviders, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, readKeys, rowState, scoresSummary, unsent,
+  MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, notTurnedInCopy, notTurnedInLine, openedNote,
+  readKeys, rowState, scoresSummary, unsent,
   workKey, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
 
@@ -104,7 +105,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
             <>
               <button type="button" className={second} style={secondStyle} disabled={!all.length}
                 onClick={() => setChosen(everyOne ? new Set() : new Set(all))}>
-                {everyOne ? 'Clear' : `Select all with work turned in (${all.length})`}
+                {everyOne ? 'Clear' : `Select all with student work (${all.length})`}
               </button>
               <button type="button" className={second} style={secondStyle} onClick={() => { setPicking(false); setChosen(new Set()); }}>Cancel</button>
             </>
@@ -129,7 +130,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
                 <span className="block text-[12.5px]" style={{ color: 'var(--text-light)' }}>{item.course}{item.due ? ` · due ${day(item.due)}` : ''}</span>
               </span>
               <span className="text-[13px] text-right" style={{ color: 'var(--text-mid)' }}>
-                <b style={heading}>{item.turned_in}</b> of {item.total} turned in
+                {item.total == null ? 'Open to see the copies' : <><b style={heading}>{item.turned_in}</b> of {item.total} turned in{openedNote(item)}</>}
                 <span className="block text-[12px]" style={{ color: item.setup ? 'var(--coral)' : 'var(--text-light)', fontWeight: item.setup ? 700 : 400 }}>
                   {workLine(item)}
                 </span>
@@ -213,7 +214,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     if (!picked.length) return;
     const after = await load();
     const left = filesToChoose(after.papers).length;
-    if (live.current) setNotice(left ? `${left} ${left === 1 ? 'copy is' : 'copies are'} still to choose.` : 'Lulia can open every copy that was turned in.');
+    if (live.current) setNotice(left ? `${left} ${left === 1 ? 'copy is' : 'copies are'} still to choose.` : 'Lulia can open every copy.');
   });
 
   const grade = () => run('grade', async () => {
@@ -284,7 +285,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
             text="Connect Google Drive with the same Google account you use for Classroom, so Lulia can open the copies you choose." />
         ) : error ? <Note tone="bad">{error.message}</Note> : (
           <p className="py-12 flex items-center justify-center gap-2 text-[14px]" style={{ color: 'var(--text-mid)' }}>
-            <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Reading who turned it in…
+            <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Reading the copies…
           </p>
         )}
       </>
@@ -296,7 +297,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
   const toGrade = gradable(papers);
   const ready = approvable(papers);
   const toSend = unsent(papers, detail.max_points);
-  const unmatched = papers.filter((p) => !p.student_id && p.status !== 'not_turned_in').length;
+  const unmatched = papers.filter((p) => !p.student_id && !['not_turned_in', 'blank'].includes(p.status)).length;
   return (
     <>
       {back}
@@ -308,6 +309,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
               {detail.course}{detail.due ? ` · due ${day(detail.due)}` : ''} · <GoogleLink url={detail.url}>Open in Classroom</GoogleLink>
             </p>
             <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>{workSummary(papers)}</p>
+            {notTurnedInLine(papers) && <p className="text-[12.5px] mt-1" style={{ color: 'var(--text-light)' }}>{notTurnedInLine(papers)}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             {detail.own && (
@@ -396,6 +398,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
                   <td className="px-4 py-2.5 text-[13px] font-semibold" style={heading}>
                     {row.name}
                     {row.late && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Late</span>}
+                    {notTurnedInCopy(row) && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Not turned in</span>}
                     {row.paper?.note && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>{row.paper.note}</span>}
                   </td>
                   <td className="px-4 py-2.5 text-[12px]">
@@ -470,7 +473,7 @@ function ClassroomGradingInner() {
   let body;
   if (!providers) body = <p className="py-12 text-center text-[14px]" style={{ color: 'var(--text-light)' }}>Loading…</p>;
   else if (!classroom?.enabled || !drive?.enabled) body = <Note>Grading from Google Classroom is not available here.</Note>;
-  else if (!classroom.connected) body = <Connect label="Connect Google Classroom" busy={connecting} onPress={() => allow('classroom')} text="Connect Google Classroom to grade the student slides your class turned in there." />;
+  else if (!classroom.connected) body = <Connect label="Connect Google Classroom" busy={connecting} onPress={() => allow('classroom')} text="Connect Google Classroom to grade the student slides your class did there, turned in or not." />;
   else if (!drive.connected) body = <Connect label="Connect Google Drive" busy={connecting} onPress={() => allow('drive')} text="Connect Google Drive with the same Google account, so Lulia can open the copies you choose." />;
   else if (courseId && workId && activeClassId) {
     body = <Work key={`${activeClassId}.${courseId}.${workId}`} classId={activeClassId} courseId={courseId} workId={workId}
@@ -497,7 +500,7 @@ function ClassroomGradingInner() {
       </Link>
       <h1 className="font-serif text-[26px]" style={heading}>Grade from Classroom</h1>
       <p className="text-[14px] mb-4" style={{ color: 'var(--text-mid)' }}>
-        Slides your class turned in on Google Classroom, Lulia&apos;s and your own. Lulia drafts every grade, and nothing counts until you approve it.
+        Slides your class did on Google Classroom, Lulia&apos;s and your own. Lulia grades every student&apos;s copy, turned in or not, and nothing counts until you approve it.
       </p>
       {body}
     </div>

@@ -4,15 +4,20 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/components/AuthContext';
 import { useClassContext } from '@/components/ClassContext';
+import OptionCNames from '@/components/gradebook/OptionCNames';
 import ScoreFileImport from '@/components/gradebook/ScoreFileImport';
 import { sawBookmark } from '@/lib/luliaBookmark.mjs';
 import { OPTIONC_NONCE, OPTIONC_READY, optioncCsv, optioncMessage } from '@/lib/optioncImport.mjs';
+import { optioncNames } from '@/lib/optioncNames.mjs';
 
+// What the 🟧 Lulia bookmark brings from OptionC: a class gradebook's scores to review, or, from an assignment's grades
+// page, the names it could not find there, for Lulia to check their spelling (components/gradebook/OptionCNames).
 export default function OptionCImportPage() {
   const { teacher } = useAuth();
   const { classes, setActiveClassId } = useClassContext();
   const [incoming, setIncoming] = useState(false);
   const [report, setReport] = useState(null);
+  const [names, setNames] = useState(null);         // { handed, nonce, reply }
   const [classId, setClassId] = useState('');
   const [preview, setPreview] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -25,11 +30,14 @@ export default function OptionCImportPage() {
     const timer = window.setTimeout(() => setIncoming(false), 10000);
     function receive(event) {
       const message = optioncMessage(event, opener, nonce);
-      if (!message) return;
+      const handed = message ? null : optioncNames(event, opener, nonce);
+      if (!message && !handed) return;
       window.clearTimeout(timer);
       window.removeEventListener('message', receive);
-      sawBookmark(window.localStorage, message.bookmark);
-      setReport(message.report);
+      sawBookmark(window.localStorage, (message || handed).bookmark);
+      if (message) setReport(message.report);
+      // The answer goes back only to the OptionC page that sent the names, at the origin it sent them from.
+      else setNames({ handed, nonce, reply: (answer) => opener.postMessage(answer, event.origin) });
       setIncoming(false);
     }
     window.addEventListener('message', receive);
@@ -44,6 +52,15 @@ export default function OptionCImportPage() {
   const file = useMemo(() => report
     ? new File([optioncCsv(report)], 'OptionC bookmark grades.csv', { type: 'text/csv' }) : null, [report]);
   const destination = classes.find((cls) => cls.class_id === classId);
+
+  if (names) {
+    return (
+      <div className="mx-auto max-w-xl rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-5 sm:p-6">
+        <h1 className="font-serif text-[26px]">Names OptionC spells another way</h1>
+        <OptionCNames handed={names.handed} nonce={names.nonce} reply={names.reply} />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-xl rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-5 sm:p-6">

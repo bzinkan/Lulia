@@ -12,6 +12,11 @@ student IDs with each skill's SmartScore, questions answered and seconds, and th
 A column read from IXL remembers its skill (IXL's permanent skill ID), so the same skill read again fills the same
 column. A cell Lulia filled keeps what it was worked out from; a cell the teacher typed has no such note, and a
 later reading leaves it alone.
+
+Read again with ``keep_scores`` (Phase 192; Brian, 2026-12-09: students marked missing did the skill late), a reading
+fills only the cells with no score: a Missing, whoever marked it, and an empty cell. Every score already in the column,
+an excuse, and the column itself (its points, its dates) stay as they are, and a new score is worked out on the
+column's own points.
 """
 from __future__ import annotations
 
@@ -82,14 +87,40 @@ def rule_for(cur, class_id: str) -> dict:
 
 
 def columns_for(cur, class_id: str, teacher_id: str) -> list[dict]:
-    """The class's columns that came from IXL, by skill."""
+    """The class's columns that came from IXL, by skill, with each student's mark in it, so the page can show what a
+    reading will change: ``marks`` is {student id: {status, points, typed}}, ``typed`` when the teacher made the mark."""
     cur.execute(
-        """SELECT column_id::text, title, source FROM gradebook_columns
+        """SELECT column_id::text, title, source, points_possible FROM gradebook_columns
            WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND source->>'provider' = 'ixl'""",
         (class_id, teacher_id),
     )
-    return [{"key": f"c:{r['column_id']}", "title": r["title"], "skill": (r["source"] or {}).get("skill")}
-            for r in cur.fetchall()]
+    columns = cur.fetchall()
+    marks: dict[str, dict] = {}
+    if columns:
+        cur.execute(
+            """SELECT column_id::text, student_id::text, status, points, detail FROM gradebook_marks
+               WHERE column_id = ANY(%s::uuid[])""",
+            ([c["column_id"] for c in columns],),
+        )
+        for m in cur.fetchall():
+            marks.setdefault(m["column_id"], {})[m["student_id"]] = {
+                "status": m["status"], "points": None if m["points"] is None else float(m["points"]),
+                "typed": m["detail"] is None}
+    return [{"key": f"c:{r['column_id']}", "title": r["title"], "skill": (r["source"] or {}).get("skill"),
+             "points": None if r["points_possible"] is None else float(r["points_possible"]),
+             "marks": marks.get(r["column_id"], {})}
+            for r in columns]
+
+
+def fills(mark: Optional[dict], keep_scores: bool) -> bool:
+    """Whether a reading writes this student's cell. A mark the teacher made (no IXL note) is theirs, except that a
+    reading told to keep the scores fills a Missing whoever marked it; such a reading writes nothing over a score or an
+    excuse. The page's ``ixlGrid.readingFills`` answers the same: change both or neither."""
+    if mark is None:
+        return True
+    if keep_scores:
+        return mark.get("status") == "missing"
+    return mark.get("detail") is not None
 
 
 PLAN_STATUSES = ("approved", "generating", "complete")
@@ -179,10 +210,11 @@ def column_title(skill: dict) -> str:
 
 
 def apply(conn, teacher_id: str, class_id: str, rule: dict, skills: list[dict], cells: list[dict],
-          students: list[str], start: Optional[date], end: Optional[date]) -> dict:
+          students: list[str], start: Optional[date], end: Optional[date], keep_scores: bool = False) -> dict:
     """Fill one column for each skill, in one transaction. ``students`` are the class's students found on the
-    IXL page: one with no cell for a skill did not practise it in those dates and is marked missing.
-    Returns what happened to each column."""
+    IXL page: one with no cell for a skill did not practise it in those dates and is marked missing. With
+    ``keep_scores`` a column already there keeps every score and its own points and dates: only its Missing and empty
+    cells are filled. Returns what happened to each column."""
     rule = clean_rule(rule)
     by_cell = {(str(c["student_id"]), c["skill"]): c for c in cells}
     for_skill = {s["skill"]: {str(x) for x in s.get("students") or []} for s in skills}
@@ -207,13 +239,22 @@ def apply(conn, teacher_id: str, class_id: str, rule: dict, skills: list[dict], 
                       "name": skill.get("name") or "", "grade": skill.get("grade"),
                       "start": start.isoformat() if start else None, "end": end.isoformat() if end else None}
             cur.execute(
-                """SELECT column_id::text FROM gradebook_columns
+                """SELECT column_id::text, points_possible FROM gradebook_columns
                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid
                      AND source->>'provider' = 'ixl' AND source->>'skill' = %s""",
                 (class_id, teacher_id, skill["skill"]),
             )
             row = cur.fetchone()
-            if row:
+            here = rule
+            keeping = bool(row) and keep_scores
+            if keeping:
+                # The scores already there are out of the column's points, and so is a new one.
+                column_id = row["column_id"]
+                if row["points_possible"] is not None and float(row["points_possible"]) > 0:
+                    here = {**rule, "points": float(row["points_possible"])}
+                cur.execute("UPDATE gradebook_columns SET hidden = false WHERE column_id = %s::uuid", (column_id,))
+                made = False
+            elif row:
                 column_id = row["column_id"]
                 cur.execute("UPDATE gradebook_columns SET source = %s, points_possible = %s, hidden = false "
                             "WHERE column_id = %s::uuid", (Json(source), rule["points"], column_id))
@@ -227,23 +268,31 @@ def apply(conn, teacher_id: str, class_id: str, rule: dict, skills: list[dict], 
                 )
                 column_id = cur.fetchone()["column_id"]
                 made = True
-            cur.execute("SELECT student_id::text, detail FROM gradebook_marks WHERE column_id = %s::uuid", (column_id,))
-            existing = {r["student_id"]: r["detail"] for r in cur.fetchall()}
-            filled = missing = kept = 0
+            cur.execute("SELECT student_id::text, status, detail FROM gradebook_marks WHERE column_id = %s::uuid",
+                        (column_id,))
+            existing = {r["student_id"]: r for r in cur.fetchall()}
+            filled = missing = kept = left = 0
             # A skill suggested in IXL is for the students it was suggested to: only they can be missing on it.
             # Anyone who practised it is scored either way.
             pool = (for_skill.get(skill["skill"]) or known) | {sid for (sid, k) in by_cell if k == skill["skill"]}
             for sid in sorted(pool):
-                if sid in existing and existing[sid] is None:
-                    kept += 1                      # the teacher typed this one: theirs to change
-                    continue
+                mark = existing.get(sid)
                 cell = by_cell.get((sid, skill["skill"]))
+                if not fills(mark, keeping):
+                    if mark["detail"] is None:
+                        kept += 1                  # the teacher made this one: theirs to change
+                    else:
+                        left += 1                  # a score an earlier reading filled, kept as the teacher asked
+                    continue
+                if cell is None and mark is not None and mark["status"] == "missing" and keeping:
+                    missing += 1                   # still no practice: the Missing stays as it was
+                    continue
                 if cell is None:
                     status, points = "missing", None
                     detail = {"source": "ixl", "questions": 0, "read": read_on}
                     missing += 1
                 else:
-                    points, why = grade(int(cell["score"]), cell.get("questions"), rule)
+                    points, why = grade(int(cell["score"]), cell.get("questions"), here)
                     status = "score"
                     detail = {"source": "ixl", "smart_score": int(cell["score"]), "questions": cell.get("questions"),
                               "seconds": cell.get("seconds"), "why": why, "read": read_on}
@@ -256,13 +305,15 @@ def apply(conn, teacher_id: str, class_id: str, rule: dict, skills: list[dict], 
                     (teacher_id, column_id, sid, status, points, Json(detail)),
                 )
             # A mark this skill's earlier reading made for a student found in IXL that it is not for now (a star that
-            # moved to the other section) goes; a score the teacher typed stays.
-            stale = sorted(sid for sid in known - pool if sid in existing and existing[sid] is not None)
+            # moved to the other section) goes; a score the teacher typed stays, and a reading that keeps the scores
+            # takes nothing out.
+            stale = [] if keeping else sorted(
+                sid for sid in known - pool if sid in existing and existing[sid]["detail"] is not None)
             if stale:
                 cur.execute("DELETE FROM gradebook_marks WHERE column_id = %s::uuid AND student_id = ANY(%s::uuid[])",
                             (column_id, stale))
             out.append({"key": f"c:{column_id}", "skill": skill["skill"], "title": column_title(skill), "new": made,
-                        "filled": filled, "missing": missing, "kept": kept})
+                        "filled": filled, "missing": missing, "kept": kept, "left": left, "kept_scores": keeping})
         conn.commit()
         return {"rule": rule, "columns": out}
     except Exception:

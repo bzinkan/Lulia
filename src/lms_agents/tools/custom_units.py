@@ -23,6 +23,7 @@ from src.lms_agents.tools.class_intelligence import (
     mark_has_curriculum,
 )
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
+from src.lms_agents.tools.course_standards import course_catalog
 from src.lms_agents.tools.curriculum_units import grade_fits, load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_to_int
@@ -76,7 +77,7 @@ def _nearby_grades(grade: str) -> list[str]:
 
 def _class_row(cur, class_id: str) -> dict:
     cur.execute(
-        """SELECT c.grade_level, c.subject, t.state_code
+        """SELECT c.teacher_id, c.course_id, c.grade_level, c.subject, t.state_code
              FROM classes c LEFT JOIN teachers t ON t.teacher_id = c.teacher_id
             WHERE c.class_id = %s::uuid""",
         (class_id,),
@@ -87,11 +88,11 @@ def _class_row(cur, class_id: str) -> dict:
     return dict(row)
 
 
-def unit_catalog(class_id: str) -> dict:
-    """The standards a unit can use: this grade first, then the grades on either side.
+def unit_catalog(class_id: str, *, suggestions: bool = False) -> dict:
+    """State units and standards for a class. Studio suggestions use the course's selected rows.
 
-    `state_units` are the state's own units for the class's grade, offered as the grey suggestion
-    in the units box; `in_class` marks one the class already has under the same name.
+    A teacher picking standards manually can also use the class grade and its neighbors.
+    `in_class` marks a suggested unit the class already has under the same name.
     """
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -104,6 +105,7 @@ def unit_catalog(class_id: str) -> dict:
             (class_id,),
         )
         existing = {_unit_key(row["unit_name"]) for row in cur.fetchall()}
+        course = course_catalog(cur, info["teacher_id"], class_id) if info.get("course_id") else None
     finally:
         cur.close()
         conn.close()
@@ -117,7 +119,17 @@ def unit_catalog(class_id: str) -> dict:
     if not state:
         return {**base, "note": "Add your state to your profile so Lulia can find your standards."}
 
-    found = grade_catalog(state, grade, subject)
+    if course is None:
+        found = grade_catalog(state, grade, subject)
+    else:
+        base.update(subject=course["subject"], course_id=course["course_id"])
+        rows = [_unit_standard(row, grade, grade) for row in course["standards"]]
+        if not suggestions:
+            # Manual selection can extend the course, including to an adjacent grade.
+            already = {s["code"] for s in rows}
+            options = grade_catalog(state, grade, course["subject"])
+            rows.extend(s for s in options["standards"] if s["code"] not in already)
+        found = {**course, "standards": rows}
     base["note"] = found["note"]
     base["state_units"] = [
         {
@@ -128,6 +140,13 @@ def unit_catalog(class_id: str) -> dict:
         for unit in found["units"]
     ]
     return {**base, "standards": found["standards"]}
+
+
+def _unit_standard(standard: dict, grade: str, fallback_grade: str) -> dict:
+    label = standard.get("grade_level") or fallback_grade
+    return {"code": standard["code"], "tier": standard.get("tier"), "description": standard["description"],
+            "grade": label, "domain": standard.get("topic") or standard.get("strand") or "",
+            "other_grade": not grade_fits(label, grade)}
 
 
 def grade_catalog(state: str, grade: str, subject: str) -> dict:
@@ -145,15 +164,7 @@ def grade_catalog(state: str, grade: str, subject: str) -> dict:
                 if standard["code"] in seen:
                     continue
                 seen.add(standard["code"])
-                label = standard.get("grade_level") or nearby
-                standards.append({
-                    "code": standard["code"],
-                    "tier": standard.get("tier"),
-                    "description": standard["description"],
-                    "grade": label,
-                    "domain": standard.get("topic") or standard.get("strand") or "",
-                    "other_grade": not grade_fits(label, grade),
-                })
+                standards.append(_unit_standard(standard, grade, nearby))
     standards.sort(key=lambda s: s["other_grade"])     # stable: the class's own grade comes first
     return {"note": own.get("note"), "units": own.get("units") or [], "fallback": bool(own.get("is_fallback")),
             "standards": standards}
@@ -254,7 +265,7 @@ def draft_units(
     else:
         entries = [{**entry, "ask": entry["name"]} for entry in parse_unit_list(text)]
 
-    catalog = unit_catalog(class_id)
+    catalog = unit_catalog(class_id, suggestions=True)
     known = [s["code"] for s in catalog["standards"]]
     # A listed unit named like one of the state's units gets that unit's standards, with no model call.
     by_name = {} if single else {_unit_key(u["name"]): set(u["codes"]) for u in catalog["state_units"]}
@@ -297,9 +308,10 @@ def _checked_unit(unit: dict, allowed: set[str], roster) -> dict:
     return {"name": name, "summary": summary, "standards": codes}
 
 
-def save_units(class_id: str, teacher_id: str, units: list[dict]) -> list[dict]:
-    """Adds the teacher's units after the class's existing ones."""
-    allowed = {s["code"] for s in unit_catalog(class_id)["standards"]}
+def save_units(class_id: str, teacher_id: str, units: list[dict], *, extra_allowed: frozenset = frozenset()) -> list[dict]:
+    """Adds the teacher's units after the class's existing ones. ``extra_allowed`` are codes an HMH unit of the class's
+    own book brings from a grade further away (Phase 165): the teacher was told its grade and chose it."""
+    allowed = {s["code"] for s in unit_catalog(class_id)["standards"]} | set(extra_allowed)
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:

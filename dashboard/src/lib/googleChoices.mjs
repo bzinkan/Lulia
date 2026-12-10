@@ -18,6 +18,8 @@ export function googleChoicesFor(templateId) {
   if (NOT_SHEETS.has(template)) return [];
   // A teacher guide's board pictures (Phase 119); the guide itself stays a page to print.
   if (template === 'teacher_guide') return [{ kind: 'slides', label: 'Google Slides' }];
+  // Key terms (Phase 184) are a page of words and what they mean: a Doc, never a Form or slides.
+  if (template === 'key_terms') return [{ kind: 'doc', label: 'Google Doc' }];
   if (template === 'slide_deck') return [{ kind: 'slides', label: 'Google Slides' }];
   if (template === 'student_slides') return [{ kind: 'student_slides', label: 'Google Slides' }];
   return [
@@ -35,6 +37,9 @@ export function googleResult(kind, r = {}) {
       const graded = Number(r.graded || 0);
       const manual = Number(r.manual || 0);
       parts.push(`${graded === 1 ? '1 question marks itself' : `${graded} questions mark themselves`}${manual ? `, ${manual} for you to mark in Forms` : ''}.`);
+      // Google refused these as written, so they went in as plain text with a box to write in.
+      const plain = Number(r.plain || 0);
+      if (plain) parts.push(`Google would not take ${plain === 1 ? '1 item' : `${plain} items`} as written, so ${plain === 1 ? 'it is' : 'they are'} in the Form as plain text. Check ${plain === 1 ? 'it' : 'them'} there.`);
       const missing = Number(r.pictures_missing || 0);
       if (r.drawings_pending) parts.push('The Form is unpublished. Add the missing question visuals before sharing.');
       else if (missing) parts.push(`${missing} image${missing === 1 ? '' : 's'} could not go in. Check the Form.`);

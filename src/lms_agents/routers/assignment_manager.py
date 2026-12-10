@@ -37,7 +37,7 @@ async def list_classes(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT c.*,
-                  (SELECT COUNT(*) FROM assignments WHERE class_id = c.class_id) as assignment_count,
+                  (SELECT COUNT(*) FROM assignment_class_uses WHERE class_id = c.class_id) as assignment_count,
                   (SELECT COUNT(*) FROM submissions s
                    JOIN assignments a ON s.assignment_id = a.assignment_id
                    WHERE COALESCE(s.class_id, a.class_id) = c.class_id AND s.approved_at IS NULL) as pending_review
@@ -70,12 +70,16 @@ async def class_detail(
     friday = monday + timedelta(days=4)
 
     cur.execute(
-        """SELECT * FROM assignments
-           WHERE class_id = %s AND assigned_date BETWEEN %s AND %s
-           ORDER BY assigned_date, created_at""",
+        """SELECT a.*, u.class_id AS period_class_id, u.assigned_date AS period_date
+           FROM assignment_class_uses u JOIN assignments a USING (assignment_id)
+           WHERE u.class_id = %s AND u.assigned_date BETWEEN %s AND %s
+           ORDER BY u.assigned_date, a.created_at""",
         (str(class_id), monday, friday),
     )
     week_assignments = [dict(r) for r in cur.fetchall()]
+    for item in week_assignments:
+        item["class_id"] = item.pop("period_class_id")
+        item["assigned_date"] = item.pop("period_date")
     cur.close()
 
     result = dict(cls)
@@ -107,11 +111,12 @@ async def class_week_view(
         day_date = monday + timedelta(days=i)
         day_name = ["mon", "tue", "wed", "thu", "fri"][i]
         cur.execute(
-            """SELECT assignment_id, title, output_template_id, status, assigned_date,
-                      (SELECT COUNT(*) FROM submissions WHERE assignment_id = a.assignment_id) as submissions
-               FROM assignments a
-               WHERE class_id = %s AND assigned_date = %s AND a.status = 'complete'
-               ORDER BY created_at""",
+            """SELECT a.assignment_id, a.title, a.output_template_id, a.status, u.assigned_date,
+                      (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.assignment_id
+                         AND COALESCE(s.class_id, a.class_id) = u.class_id) AS submissions
+               FROM assignment_class_uses u JOIN assignments a USING (assignment_id)
+               WHERE u.class_id = %s AND u.assigned_date = %s AND a.status = 'complete'
+               ORDER BY a.created_at""",
             (str(class_id), day_date),
         )
         days[day_name] = {"date": day_date.isoformat(), "assignments": [dict(r) for r in cur.fetchall()]}
@@ -150,11 +155,12 @@ async def class_calendar(
 
     # Assignments per day (full rows, not just counts)
     cur.execute(
-        """SELECT assignment_id, title, output_template_id, status, assigned_date,
-                  (SELECT COUNT(*) FROM submissions WHERE assignment_id = a.assignment_id) as submissions
-           FROM assignments a
-           WHERE class_id = %s AND assigned_date >= %s AND assigned_date < %s AND a.status = 'complete'
-           ORDER BY assigned_date, created_at""",
+        """SELECT a.assignment_id, a.title, a.output_template_id, a.status, u.assigned_date,
+                  (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.assignment_id
+                     AND COALESCE(s.class_id, a.class_id) = u.class_id) AS submissions
+           FROM assignment_class_uses u JOIN assignments a USING (assignment_id)
+           WHERE u.class_id = %s AND u.assigned_date >= %s AND u.assigned_date < %s AND a.status = 'complete'
+           ORDER BY u.assigned_date, a.created_at""",
         (str(class_id), start, end),
     )
     assignments_by_date: dict[str, list[dict]] = {}
@@ -383,7 +389,8 @@ async def inbox_count(
 # --- Quick Actions ---
 
 class RescheduleRequest(BaseModel):
-    assigned_date: str
+    assigned_date: date
+    class_id: Optional[UUID] = None
 
 
 @router.post("/assignments/{assignment_id}/duplicate")
@@ -410,18 +417,20 @@ async def duplicate_assignment(
         assert_owner_or_403(teacher_id, target_cls["teacher_id"])
 
     new_id = str(uuid4())
-    target = target_class_id or str(orig["class_id"])
+    target = target_class_id or (str(orig["class_id"]) if orig.get("class_id") else None)
     cur2 = conn.cursor()
     cur2.execute(
         """INSERT INTO assignments
            (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
-            design_theme, standards_ids, questions, answer_key, status)
-           VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'complete')""",
+            design_theme, standards_ids, questions, answer_key, status, content_json, work_order, source_assignment_id, rubric, file_paths, qa_report, key_corrections)
+           VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s, %s, %s::uuid, %s, %s, %s, %s)""",
         (new_id, target, str(orig["teacher_id"]), f"{orig['title']} (Copy)",
          orig["output_template_id"], orig.get("output_format", "html"),
          orig.get("design_theme", "modern_clean"),
          Json(orig.get("standards_ids", [])), Json(orig.get("questions", [])),
-         Json(orig.get("answer_key", {}))),
+         Json(orig.get("answer_key", {})), Json(orig["content_json"]) if orig.get("content_json") is not None else None,
+         Json({**(orig.get("work_order") or {}), "class_id": target}), str(assignment_id), Json(orig.get("rubric")),
+         Json(orig.get("file_paths") or {}), Json(orig.get("qa_report") or {}), Json(orig.get("key_corrections") or {})),
     )
     conn.commit()
     cur.close(); cur2.close()
@@ -435,12 +444,20 @@ async def reschedule(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Change assigned_date."""
+    """Change one class's date. Existing callers without a class reschedule the source."""
     cur = conn.cursor()
-    cur.execute(
-        "UPDATE assignments SET assigned_date = %s WHERE assignment_id = %s AND teacher_id = %s::uuid",
-        (req.assigned_date, str(assignment_id), teacher_id),
-    )
+    if req.class_id is None:
+        cur.execute("UPDATE assignments SET assigned_date = %s WHERE assignment_id = %s AND teacher_id = %s::uuid",
+                    (req.assigned_date, str(assignment_id), teacher_id))
+    else:
+        args = (req.assigned_date, str(assignment_id), teacher_id, str(req.class_id))
+        cur.execute("""UPDATE assignments SET assigned_date = %s WHERE assignment_id = %s
+                        AND teacher_id = %s AND class_id = %s""", args)
+        if cur.rowcount == 0:
+            cur.execute("""UPDATE assignment_reuses r SET assigned_date = %s FROM assignments a, classes c
+                            WHERE a.assignment_id = r.assignment_id AND c.class_id = r.class_id
+                              AND a.assignment_id = %s AND a.teacher_id = %s AND r.class_id = %s
+                              AND c.teacher_id = a.teacher_id""", args)
     if cur.rowcount == 0:
         cur.close()
         return JSONResponse({"error": "Assignment not found"}, status_code=404)

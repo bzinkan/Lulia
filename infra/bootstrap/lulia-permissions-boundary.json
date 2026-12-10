@@ -23,7 +23,7 @@
     {
       "Sid": "AiAndSpeech",
       "Effect": "Allow",
-      "Action": ["polly:SynthesizeSpeech", "transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob"],
+      "Action": ["polly:SynthesizeSpeech", "transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob", "textract:DetectDocumentText"],
       "Resource": "*"
     },
     {

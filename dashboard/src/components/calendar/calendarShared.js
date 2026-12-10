@@ -1,4 +1,5 @@
 // Shared constants and date helpers for the teacher calendar (Phase 50).
+import { studioMaterialLabel } from '@/lib/studio.mjs';
 import { kindColour, kindLabel, kindOf } from '@/lib/materialKinds.mjs';
 
 export const DAY_TYPES = [
@@ -11,6 +12,12 @@ export const DAY_TYPES = [
   { id: 'break',                    label: 'Break',      color: '#F97316' },
 ];
 export const DAY_TYPE_BY_ID = Object.fromEntries(DAY_TYPES.map(t => [t.id, t]));
+// A day the open class keeps for the teacher's own plans (Phase 169): this class only, never the whole Calendar.
+export const OWN_DAY = { id: 'own_day', label: 'My own plans', color: '#4E8C96' };
+export const OWN_DEFAULT_LABEL = 'Your own plans';
+export function ownLabel(ownDay) {
+  return ownDay?.label && ownDay.label !== OWN_DEFAULT_LABEL ? ownDay.label : OWN_DAY.label;
+}
 
 export const ITEM_KINDS = [
   { id: 'note',     label: 'Note',     color: '#E9C93F' },
@@ -22,9 +29,10 @@ export const ITEM_KIND_BY_ID = Object.fromEntries(ITEM_KINDS.map(k => [k.id, k])
 
 // A material's [kind, colour, label] (Phase 154: a kind in words with its own icon, components/MaterialBadge.jsx,
 // in place of a letter). `job` is a worksheet's own job: a reteach, challenge or fluency sheet (decision 63).
-export function materialKind(templateId, delivery, job) {
+export function materialKind(templateId, delivery, job, environment) {
   const kind = kindOf(templateId, delivery, job);
-  return [kind, kindColour(kind), kindLabel(kind, templateId)];
+  const label = kindLabel(kind, templateId);
+  return [kind, kindColour(kind), environment === 'high_school' ? studioMaterialLabel(kind, label, templateId) : label];
 }
 
 // Local-date helpers, shared with Next Week.

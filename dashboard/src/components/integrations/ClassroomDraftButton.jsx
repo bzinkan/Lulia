@@ -23,7 +23,7 @@ export function useClassroomDraftAvailability() {
 }
 
 export default function ClassroomDraftButton({
-  assignmentId, title, classroom, publication, returnPath, label, className = button, style, disabled = false,
+  assignmentId, title, classroom, publication, returnPath, preferredClassId, label, className = button, style, disabled = false,
 }) {
   const [open, setOpen] = useState(Boolean(publication && classroom?.connected));
   const [connecting, setConnecting] = useState(false);
@@ -53,7 +53,7 @@ export default function ClassroomDraftButton({
         <Send className="h-4 w-4" aria-hidden /> {label || 'Send to Classroom as draft'}
       </button>
       {open && <DraftReview key={assignmentId} assignmentId={assignmentId} initialTitle={title}
-        classroom={classroom} publication={publication} returnPath={returnPath} onClose={() => setOpen(false)} />}
+        preferredClassId={preferredClassId} classroom={classroom} publication={publication} returnPath={returnPath} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -77,7 +77,7 @@ export function LinkCourse({ courses, busy, onLink }) {
 }
 
 /** One material's draft. `initialCourse` and `uncertain` open it on a draft Google never confirmed. */
-export function DraftReview({ assignmentId, initialTitle, classroom, publication, returnPath, initialCourse = null, uncertain = false, onClose }) {
+export function DraftReview({ assignmentId, initialTitle, classroom, publication, returnPath, preferredClassId, initialCourse = null, uncertain = false, onClose }) {
   const dialog = useRef(null);
   const [courses, setCourses] = useState([]);
   const [attachments, setAttachments] = useState([]);
@@ -100,6 +100,7 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
   const [activeCourses, setActiveCourses] = useState(null);
   const prepared = useRef(false);
   const path = '/classroom/drafts/' + encodeURIComponent(assignmentId);
+  const reviewPath = preferredClassId ? `${path}?class_id=${encodeURIComponent(preferredClassId)}` : path;
   const wantsPublication = Boolean(publication);
   const requestedCourse = publication?.requestedCourse || '';
   const requireChoice = Boolean(publication?.requireCourseChoice || requestedCourse);
@@ -156,7 +157,7 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
     setError(null);
     try {
       await googleJson('/classroom/sources', 'PUT', { class_id: classId, external_id: pick });
-      applyMaterial(await googleRequest(path));
+      applyMaterial(await googleRequest(reviewPath));
       setCourse(pick);
     } catch (cause) {
       setError(integrationError(cause));
@@ -169,7 +170,7 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
     dialog.current.showModal();
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    googleRequest(path, options)
+    googleRequest(reviewPath, options)
       .then((material) => {
         if (controller.signal.aborted) return;
         applyMaterial(material);
@@ -181,7 +182,7 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [path]);
+  }, [reviewPath]);
 
   const createDraft = useCallback(async () => {
     setBusy(true);

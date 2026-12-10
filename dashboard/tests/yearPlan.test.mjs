@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  UNIT_COLOURS, colourOf, daysOffSummary, dueLine, fitLine, fixLabel, localToday, longerThanPlanned, moveUnit, shortDate,
-  spanText, stepUnit, stripWeeks, unitStatus, waitingUnits, weekdayDate,
+  UNIT_COLOURS, colourOf, daysOffSummary, dueLine, fitLine, fixLabel, localToday, longerThanPlanned, moveUnit, reviewPlaces,
+  namesText, shortDate, spanText, stepUnit, stripWeeks, taughtText, teachLabel, teachLeftText, teachText, unitDayRange,
+  unitStatus, waitingUnits, weekdayDate,
 } from '../src/lib/yearPlan.mjs';
 import { classAddress } from '../src/lib/classRoutes.mjs';
 
@@ -105,3 +106,52 @@ test('days off are counted up to the last day, and a due unit is said plainly', 
 test('the year view is kept in the address when the class changes', () => {
   assert.equal(classAddress('/curriculum', '?view=year', SCIENCE), '/curriculum?view=year');
 });
+
+test('a unit already taught says what it does, and its review waits late in the year (Phase 166)', () => {
+  const units = [
+    { key: 'k0', name: 'The Solar System', written: true },
+    { key: 'k1', name: 'Rocks, Minerals and Soil', written: false, after_test: false, codes: ['6.ESS.1', '6.ESS.2'] },
+    { key: 'k2', name: 'Cellular to Multicellular', written: false, after_test: false },
+    { key: 'k3', name: 'Matter and Motion', written: false, after_test: false },
+    { key: 'k4', name: 'Field work', written: false, after_test: true },
+  ];
+  assert.deepEqual(reviewPlaces(units, 'k1'), {
+    options: [
+      { id: 'after:k2', label: 'After Cellular to Multicellular' }, { id: 'after:k3', label: 'After Matter and Motion' },
+      { id: 'after_test', label: 'After the test' },
+    ],
+    initial: 'after:k3',
+  });
+  assert.deepEqual(reviewPlaces(units.slice(0, 2), 'k1', false), { options: [{ id: 'next', label: 'Next' }], initial: 'next' });
+  assert.equal(taughtText(units[1]), 'Its 2 standards are marked taught, and it leaves the units still to come, so the units after it move up.');
+  assert.equal(taughtText({ codes: [] }), 'It leaves the units still to come, so the units after it move up.');
+  // A review may be one day; a unit has three at least.
+  assert.deepEqual(unitDayRange({ review: true }), { min: 1, max: 10 });
+  assert.deepEqual(unitDayRange({}), { min: 3, max: 60 });
+  const waiting = waitingUnits({ units: [{ key: 'r', days: 2, after_test: false, review_of: 'Rocks, Minerals and Soil' }] });
+  assert.deepEqual(waiting, [{ key: 'r', days: 2, after_test: false, review: true }]);
+  assert.deepEqual(stepUnit(waiting, 'r', -1).map(u => u.days), [1]);
+  assert.deepEqual(stepUnit(stepUnit(waiting, 'r', -1), 'r', -1).map(u => u.days), [1]);
+  assert.equal(unitStatus({ written: false, review_of: 'Rocks, Minerals and Soil', state: 'later' }),
+    'A review of Rocks, Minerals and Soil, taught earlier. Lulia writes its lessons when its turn comes.');
+});
+
+test('Teach it now says which units it goes ahead of and what Lulia writes (Phase 168)', () => {
+  assert.equal(namesText([]), '');
+  assert.equal(namesText(['A']), 'A');
+  assert.equal(namesText(['A', 'B', 'C']), 'A, B and C');
+  const cells = {
+    name: 'Cellular to Multicellular',
+    teach: { can: true, passes: ['Matter and Motion'], waiting: [], after: null, left: ['6.LS.4'], taught: ['6.LS.1', '6.LS.2', '6.LS.3'], days: 5, max_days: 21 },
+  };
+  assert.equal(teachLabel(cells), 'Teach it now');
+  assert.equal(teachText(cells), 'It goes ahead of Matter and Motion. Matter and Motion keeps its lessons and follows it.');
+  assert.equal(teachLeftText(cells), '6.LS.1, 6.LS.2 and 6.LS.3 are marked taught, so Lulia writes lessons for 6.LS.4 only.');
+  assert.equal(teachLeftText({ teach: { left: ['6.LS.4'], taught: [] } }), 'Lulia writes its lessons.');
+  assert.equal(unitStatus({ written: true, state: 'ahead', lessons: [{ title: 'Structure and function' }] }), '1 lesson written');
+  // In the middle of a unit, it is taught next, after that unit.
+  const next = { teach: { can: true, passes: [], waiting: ['Forces'], after: 'The Solar System' } };
+  assert.equal(teachLabel(next), 'Teach it next');
+  assert.equal(teachText(next), 'It comes right after The Solar System, which the class is on now. It goes ahead of Forces.');
+});
+

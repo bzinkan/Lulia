@@ -341,9 +341,14 @@ def test_page_layout_keeps_only_what_a_page_can_do():
     assert template_renderer.page_layout({"layout": {"text_size": "normal", "work_space": "large"}}) == {"work_space": "large"}
     assert template_renderer.page_layout({"layout": {"text_size": "extra-large"}}) == {"text_size": "extra_large"}
     assert template_renderer.page_layout({"layout": "big"}) == {} and template_renderer.page_layout({}) == {}
-    # a half-page ticket, a packet's boxes and task cards have no room to give
-    for fixed in ("exit_ticket", "warm_up", "homework_packet", "task_cards", "study_guide"):
-        assert template_renderer.page_layout({"layout": {"text_size": "large"}}, fixed) == {}
+    # a packet's boxes and task cards have no room to give
+    for fixed in ("homework_packet", "task_cards", "study_guide"):
+        assert template_renderer.page_layout({"layout": {"text_size": "large", "copies": "one"}}, fixed) == {}
+    # a warm-up or an exit ticket takes them, printed one to a page (Phase 182); only a ticket has copies
+    for ticket in ("exit_ticket", "warm_up"):
+        assert template_renderer.page_layout({"layout": {"text_size": "large", "copies": "one"}}, ticket) \
+            == {"text_size": "large", "copies": "one"}
+    assert template_renderer.page_layout({"layout": {"copies": "one"}}) == {}
 
 
 def test_bigger_print_and_work_space_are_a_stylesheet_added_last():
@@ -366,7 +371,7 @@ def test_bigger_print_and_work_space_are_a_stylesheet_added_last():
     # a quiz takes it, a packet does not
     quiz = _sheet({**content, "layout": {"work_space": "medium"}}, template="quiz_test")
     assert ".sheet .question > .answer-lines-multi { padding-top: 1.1in; }" in quiz
-    assert 'id="page-layout"' not in _sheet({**content, "layout": {"work_space": "medium"}}, template="exit_ticket")
+    assert 'id="page-layout"' not in _sheet({**content, "layout": {"work_space": "medium"}}, template="homework_packet")
 
 
 # ---------------------------------------------------------------------------
@@ -527,7 +532,7 @@ def test_a_size_on_a_drawing_that_cannot_grow_is_not_a_change(stored, monkeypatc
     assert not [s for s, _ in stored if "INSERT INTO assignments" in s]
 
 
-def test_a_packet_says_its_page_is_fixed_and_is_not_asked_twice(stored, monkeypatch):
+def test_a_ticket_says_its_drawings_are_fixed_and_is_not_asked_twice(stored, monkeypatch):
     content = _grid_sheet(4)
     edited = copy.deepcopy(content)
     for q in edited["questions"]:
@@ -537,7 +542,8 @@ def test_a_packet_says_its_page_is_fixed_and_is_not_asked_twice(stored, monkeypa
 
     out = refiner.refine_assignment(_grid_row(content, template="exit_ticket"), TEACHER_ID, "make the grids bigger", client=object())
 
-    assert out["applied"] is False and out["note"] == refiner.FIXED_PAGE and "worksheet first" in out["note"]
+    assert out["applied"] is False and "worksheet first" in out["note"]
+    assert out["note"].startswith("An exit ticket keeps its drawings at one size") and "one to a page" in out["note"]
     assert len(fake.edit_calls()) == 1 and not [s for s, _ in stored if "INSERT INTO assignments" in s]
 
 
@@ -579,7 +585,8 @@ def test_nothing_changed_sees_a_change_outside_the_questions():
 def test_the_writer_and_the_editor_are_told_what_the_page_can_do():
     rules = crew._CONTENT_STATIC_RULES
     assert 'Any visual may carry "size", only when the teacher asks for bigger drawings' in rules
-    assert '"layout": {"text_size": "large", "work_space": "medium"}' in rules and "`layout` is OPTIONAL" in rules
+    assert '"layout": {"text_size": "large", "work_space": "medium", "copies": "one"}' in rules
+    assert "`layout` is OPTIONAL" in rules and '"copies": "one" is for a warm-up or an exit ticket only' in rules
     assert "one whole number N on every side" in rules
     assert "Never change something else instead." in refiner._REFINE_RULES
     assert sorted(visual_renderer.GRID_SIDES) == ["full", "large"] == sorted(visual_renderer.SIZE_SCALE)

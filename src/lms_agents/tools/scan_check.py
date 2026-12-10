@@ -12,6 +12,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from src.lms_agents.tools import plain_pages as pp
 from src.lms_agents.tools import scan_ingest as si
 from src.lms_agents.tools import sheet_codes as sc
 
@@ -66,7 +67,8 @@ def report(conn, batch: dict, read: dict, found: dict) -> dict[str, Any]:
     for copy in found["copies"]:
         info = found["codes"][copy["code"]]
         pages = [copy["pages"][i] for i in sorted(copy["pages"])]
-        if si.names_to_cover(conn, info, known) is None:
+        plain = copy["code"] == pp.PLAIN                   # its Name boxes come from the sheet it was placed on
+        if not plain and si.names_to_cover(conn, info, known) is None:
             held += [{**p, "status": "unknown_code", "note": si.held_note(info, known)} for p in pages]
             continue
         class_id = info.get("class_id") or batch.get("class_id") or only_class
@@ -79,8 +81,11 @@ def report(conn, batch: dict, read: dict, found: dict) -> dict[str, Any]:
             earlier = si.earlier_scans(cur, copy["assignment_id"], student_id, [])
             if earlier:
                 missing = [i for i in missing if i not in si.earlier_pages(cur, earlier[0]["submission_id"], missing)]
+        title = si._title(conn, copy["assignment_id"])
+        if copy.get("earlier"):
+            title = f"{title} (the version printed before it was changed)"
         sheet = sheets.setdefault(copy["assignment_id"], {
-            "assignment_id": copy["assignment_id"], "title": si._title(conn, copy["assignment_id"]), "pages": expected,
+            "assignment_id": copy["assignment_id"], "title": title, "pages": expected,
             "papers": 0, "complete": 0, "classes": set(), "missing": Counter(), "ways": set()})
         sheet["papers"] += 1
         sheet["complete"] += not missing
@@ -89,7 +94,9 @@ def report(conn, batch: dict, read: dict, found: dict) -> dict[str, Any]:
         if class_id:
             sheet["classes"].add(class_id)
         papers.append({"assignment_id": copy["assignment_id"], "student_id": student_id, "class_id": class_id,
-                       "label": label, "missing": missing, "notes": notes, "key": (copy["assignment_id"], student_id)})
+                       "label": label or ("A copy with no code" if plain else None), "missing": missing,
+                       "notes": [n for n in notes if n != pp.WHOSE], "key": (copy["assignment_id"], student_id),
+                       "plain": plain, "earlier": bool(copy.get("earlier"))})
     twice = Counter(p["key"] for p in papers if p["student_id"])
     for p in papers:
         if p["student_id"] and twice[p["key"]] > 1:
@@ -98,7 +105,9 @@ def report(conn, batch: dict, read: dict, found: dict) -> dict[str, Any]:
     class_names = _class_names(cur, {c for s in sheets.values() for c in s["classes"]})
     absent = _absent(conn, papers, class_names)
     cur.close()
-    problems = group_problems([p for p in found["problems"] if p["status"] != "blank"] + held)
+    # A page with no code is counted on its own card, where the teacher can say which sheet it is.
+    problems = group_problems([p for p in found["problems"] if p["status"] != "blank"
+                               and not (p["status"] == "unreadable" and p.get("why") == "no_code")] + held)
     out_sheets = []
     for s in sheets.values():
         every = [n for n, count in sorted(s["missing"].items()) if count == s["papers"] and s["papers"] > 1]
@@ -121,7 +130,35 @@ def report(conn, batch: dict, read: dict, found: dict) -> dict[str, Any]:
         "problems": problems,
         "sides": {"offers": found["offers"], "chosen": found["sides"],
                   "waiting": sum(p["status"] == "needs_pairing" for p in found["problems"])},
+        "uncoded": _uncoded(conn, batch, read.get("plain") or {}, papers),
     }
+
+
+def _uncoded(conn, batch: dict, plain: dict, papers: list[dict]) -> dict[str, Any]:
+    """The stack's pages with no code: how many, the sheet and class the teacher said they are, how many lined up
+    and how many papers they make. ``reads_names`` says whether the name on each will be read (``name_reader``).
+    A worksheet of the teacher's own says what it still needs from them (``setup``) and whether it was made from
+    this stack (``made``, ``stack_blank``)."""
+    from src.lms_agents.tools import name_reader
+    out: dict[str, Any] = {"pages": int(plain.get("pages") or 0), "placed": int(plain.get("placed") or 0),
+                           "papers": sum(1 for p in papers if p.get("plain")), "error": plain.get("error"),
+                           "earlier": sum(1 for p in papers if p.get("earlier")), "chosen": None,
+                           "reads_names": name_reader.enabled()}
+    if plain.get("assignment_id"):
+        from psycopg2.extras import RealDictCursor
+        class_id = plain.get("class_id")
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        names = _class_names(cur, {class_id} if class_id else set())
+        cur.close()
+        row = pp.sheet_row(conn, plain["assignment_id"]) or {}
+        own = row.get("output_template_id") == "own_sheet"
+        asked = batch.get("plain") if isinstance(batch.get("plain"), dict) else {}
+        out["chosen"] = {"assignment_id": plain["assignment_id"],
+                         "title": plain.get("title") or si._title(conn, plain["assignment_id"]),
+                         "class_id": class_id, "class_name": names.get(class_id), "own": own,
+                         "setup": (pp.why_not(row) if own else None),
+                         "made": bool(own and asked.get("made") and asked.get("assignment_id") == plain["assignment_id"])}
+    return out
 
 
 def _class_names(cur, class_ids: set[str]) -> dict[str, str]:
@@ -135,6 +172,8 @@ def _absent(conn, papers: list[dict], class_names: dict[str, str]) -> list[dict]
     """Students on a class list with no paper of a sheet most of the class handed in, by sheet and class."""
     out = []
     for assignment_id, class_id in sorted({(p["assignment_id"], p["class_id"]) for p in papers if p["class_id"]}):
+        if any(p.get("plain") and p["assignment_id"] == assignment_id for p in papers):
+            continue                                       # nobody can say who is missing until they have names
         here = {p["student_id"] for p in papers if p["assignment_id"] == assignment_id}
         students = sc.roster(conn, class_id)
         gone = [sc.student_label(s) for s in students if s["student_id"] not in here]
@@ -167,18 +206,22 @@ def check_batch(batch_id: str) -> dict:
             looked = {f["file_id"] for f in here}
             stack = si.Stack(here, storage)
             try:
-                read = si.read_stack(conn, batch_id, stack)
+                read = si.read_and_place(conn, batch, stack)
             finally:
                 stack.close()
-            out = report(conn, batch, read, si.sort_stack(conn, batch, read["pages"]))
+            out = report(conn, batch, read, si.sort_stack(conn, batch, read["pages"], read.get("plain")))
             cur = conn.cursor()
             cur.execute("UPDATE scan_batches SET checked = %s, heartbeat_at = NOW() WHERE batch_id = %s::uuid",
                         (Json(out), batch_id))
             conn.commit()
             cur.execute("SELECT file_id::text, storage_key FROM scan_files WHERE batch_id = %s::uuid AND reading IS NULL", (batch_id,))
             more = [r for r in cur.fetchall() if r[0] not in looked and storage.size(si.scans_bucket(), r[1])]
+            # A file given only the quick look (the teacher said the stack is not Lulia sheets) is read again in
+            # full when they took that back while this was running.
+            cur.execute("SELECT 1 FROM scan_files WHERE batch_id = %s::uuid AND reading->>'quick' = 'true' LIMIT 1", (batch_id,))
+            stale = cur.fetchone() is not None and not si.said_no_codes(conn, batch_id)
             cur.execute("SELECT COUNT(*) FROM scan_files WHERE batch_id = %s::uuid", (batch_id,))
-            same = cur.fetchone()[0] >= len(looked) and not more
+            same = cur.fetchone()[0] >= len(looked) and not more and not stale
             if same:
                 cur.execute("UPDATE scan_batches SET status = 'open' WHERE batch_id = %s::uuid AND status = 'checking'", (batch_id,))
                 conn.commit()
@@ -220,6 +263,16 @@ def forget_unread(days: int = UNREAD_DAYS) -> int:
             if storage.exists(si.scans_bucket(), key):      # a delete that failed says nothing: it is tried again tomorrow
                 continue
             cur.execute("UPDATE scan_pages SET storage_key = NULL WHERE page_id = %s::uuid", (page_id,))
+            gone += 1
+        # The picture of where a copy printed without codes has its name (plain_pages.name_picture) goes too.
+        cur.execute("SELECT page_id::text, name_key FROM scan_pages WHERE name_key IS NOT NULL AND created_at < %s "
+                    "ORDER BY created_at LIMIT 2000",
+                    ((datetime.now(timezone.utc) - timedelta(days=days)).replace(tzinfo=None),))
+        for page_id, key in cur.fetchall():
+            storage.delete(si.scans_bucket(), key)
+            if storage.exists(si.scans_bucket(), key):
+                continue
+            cur.execute("UPDATE scan_pages SET name_key = NULL WHERE page_id = %s::uuid", (page_id,))
             gone += 1
         conn.commit()
         return gone

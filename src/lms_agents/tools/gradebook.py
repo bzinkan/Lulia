@@ -395,7 +395,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                    SELECT assignment_id, MIN(created_at) AS first_print FROM sheet_codes
                    WHERE teacher_id = %(t)s::uuid AND class_id = %(c)s::uuid GROUP BY assignment_id
                )
-               SELECT a.assignment_id::text, a.title, a.output_template_id, a.assigned_date, a.created_at,
+               SELECT a.assignment_id::text, a.title, a.output_template_id, u.assigned_date, a.created_at,
                       p.first_paper, COALESCE(p.n, 0) AS papers, pr.first_print,
                       gc.category AS category_override, COALESCE(gc.hidden, false) AS hidden,
                       gc.title AS title_override, gc.points_possible AS possible_override, gc.due_date,
@@ -403,6 +403,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                               AND cp.class_id = %(c)s::uuid) AS from_classroom,
                       a.questions, a.answer_key, a.content_json, a.key_corrections
                FROM assignments a
+               LEFT JOIN assignment_class_uses u ON u.assignment_id = a.assignment_id AND u.class_id = %(c)s::uuid
                LEFT JOIN papers p ON p.assignment_id = a.assignment_id
                LEFT JOIN printed pr ON pr.assignment_id = a.assignment_id
                LEFT JOIN gradebook_columns gc ON gc.class_id = %(c)s::uuid AND gc.assignment_id = a.assignment_id

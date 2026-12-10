@@ -29,12 +29,29 @@ export const SHEET_STAGES = [
   { id: 'checking', label: 'Checking the answer key' },
   { id: 'rendering', label: 'Laying out the sheet' },
 ];
+/** Science pictures painted by Sunburst (Phase 173): a step only while a material that asked for them is at it. */
+const DRAWING = { id: 'drawing', label: 'Drawing the pictures' };
+
 export function stagesFor(artifact) {
+  const stages = baseStages(artifact);
+  if (artifact?.stage !== 'drawing' || stages.some((s) => s.id === 'drawing')) return stages;
+  const at = stages.findIndex((s) => s.id === 'rendering');
+  return [...stages.slice(0, at), DRAWING, ...stages.slice(at)];
+}
+
+function baseStages(artifact) {
   if (artifact?.output_template_id === 'teacher_guide') {
     return [
       { id: 'writing', label: 'Writing the guide' },
       { id: 'checking', label: 'Checking every answer' },
       { id: 'rendering', label: 'Drawing the pictures' },
+    ];
+  }
+  if (artifact?.output_template_id === 'key_terms') {       // Phase 184: the server's KEY_TERMS_STAGE_LABELS
+    return [
+      { id: 'writing', label: 'Choosing the words' },
+      { id: 'checking', label: 'Checking the definitions' },
+      { id: 'rendering', label: 'Laying out the list' },
     ];
   }
   if (artifact?.output_template_id === 'slide_deck') {
@@ -58,6 +75,11 @@ export function fromNextWeek(week) {
 /** The same for the Calendar. */
 export function fromCalendar(week) {
   return `?from=calendar&week=${week}`;
+}
+
+/** The same for the Today page (Phase 167). */
+export function fromToday() {
+  return '?from=today';
 }
 
 /** How a class folder links to a material. A sheet printed for two classes is in both folders, so the address says which
@@ -92,6 +114,9 @@ export function backLink(search) {
     const viewedClass = CLASS_ID.test(classId) ? classId : null;
     const search = new URLSearchParams({ from, ...(viewedClass && { class: viewedClass }) });
     return { from, classId: viewedClass, href: '/library', label: 'Back to the Library', search: `?${search}` };
+  }
+  if (from === 'today') {
+    return { from, classId: null, href: '/dashboard', label: 'Back to Today', search: fromToday() };
   }
   if (from === 'calendar') {
     const week = weekNamed(params.get('week'));

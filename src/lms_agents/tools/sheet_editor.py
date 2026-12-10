@@ -14,7 +14,7 @@ from copy import deepcopy
 from uuid import uuid4
 
 from src.lms_agents.crews import assignment_crew as crew
-from src.lms_agents.tools.answer_rules import grading_key
+from src.lms_agents.tools.answer_rules import grading_key, rubric_applies
 from src.lms_agents.tools.assignment_refiner import (
     SWITCHABLE_TEMPLATES, RefineUnavailable, _work_order_from_row, refine_assignment, render_views,
 )
@@ -70,6 +70,8 @@ def why_not(row: dict) -> str | None:
         return "This is a slide deck. Edit the sheet it came from, then make slides again."
     if template == "teacher_guide":
         return "This is a teacher guide. Say what to change and Lulia changes it."
+    if template == "key_terms":
+        return "These are key terms. Say what to change on Create and Lulia changes only those words."
     if template not in EDITABLE:
         return "This kind of material can't be edited here."
     content = row.get("content_json")
@@ -92,7 +94,7 @@ def _numbered(content: dict) -> dict[int, dict]:
 
 def _key(row: dict, content: dict) -> dict[int, dict]:
     """The key as the grader reads it, a teacher's own corrections included."""
-    return {item["question_number"]: item for item in grading_key({**row, "questions": content.get("questions")})}
+    return {item["question_number"]: item for item in grading_key({**row, "questions": content.get("questions")}, source=True)}
 
 
 def editor_view(row: dict) -> dict:
@@ -100,6 +102,7 @@ def editor_view(row: dict) -> dict:
     reason = why_not(row)
     if reason:
         return {"can_edit": False, "reason": reason}
+    from src.lms_agents.tools.humanities_sources import read_sources
     content = row["content_json"]
     key = _key(row, content)
     questions = []
@@ -110,11 +113,15 @@ def editor_view(row: dict) -> dict:
             "question_text": str(question.get("question_text") or ""),
             "answer": (key.get(number) or {}).get("correct_answer") or "",
             "choices": plain_choices(question),
+            **({"evidence_refs": question.get("evidence_refs", [])} if content.get("sources") else {}),
             "drawing": str(visual.get("type") or "") if visual else None,
         })
     return {
         "can_edit": True, "title": str(content.get("title") or ""), "instructions": str(content.get("instructions") or ""),
         "questions": questions, "max_lulia_adds": MAX_LULIA_ADDS,
+        **({"sources": [{**{k: s[k] for k in ("id", "label", "title", "unit")}, "unit_count": len(s["units"])}
+                        for s in read_sources(content)]} if content.get("sources") else {}),
+        **({"analytic_rubric": content["analytic_rubric"]} if content.get("analytic_rubric") else {}),
         "max_questions": most_questions(row.get("output_template_id") or "worksheet"),
     }
 
@@ -166,6 +173,51 @@ def _edited_question(original: dict, shown_answer: str, entry: dict, where: str)
         for stale in ("solution_work", "explanation"):     # they worked the question as it was
             question.pop(stale, None)
     return question, wording, answered
+
+
+_STALE = "These slides changed since you opened them. Reload the page and try again."
+
+
+def _slide_words(content: dict, new_content: dict, typed) -> bool:
+    """Words the teacher typed over on the student slides preview (Phase 186) beyond the title, the directions and
+    the questions: the word bank and the lesson Lulia wrote for the slides (``student_slide_lesson.with_texts``).
+    Words that read the same as the stored ones change nothing."""
+    if not typed:
+        return False
+    if not isinstance(typed, dict):
+        raise EditProblem(_STALE)
+    from src.lms_agents.tools import student_slide_lesson as lesson_words
+
+    changed, lesson_changes = False, {}
+    for key, value in typed.items():
+        key, value = str(key), str(value if value is not None else "")
+        if key == "word_bank":
+            words = content.get("word_bank")
+            if not isinstance(words, list) or not all(isinstance(w, str) for w in words):
+                raise EditProblem(_STALE)
+            kept = [word for word in (clean_text(part, LIMITS["choice"]) for part in re.split(r"[·;\n]", value)) if word]
+            if [squash(w) for w in kept] != [squash(w) for w in words]:
+                if kept:
+                    new_content["word_bank"] = kept
+                else:
+                    new_content.pop("word_bank", None)     # every word taken out: the slides have no word bank
+                changed = True
+        elif key.startswith("lesson:"):
+            lesson_changes[key[len("lesson:"):]] = value
+        else:
+            raise EditProblem(_STALE)
+    if lesson_changes:
+        lesson = content.get(lesson_words.FIELD)
+        if not isinstance(lesson, dict) or any(lesson_words.text_at(lesson, key) is None for key in lesson_changes):
+            raise EditProblem(_STALE)
+        real = {key: value for key, value in lesson_changes.items() if squash(value) != squash(lesson_words.text_at(lesson, key))}
+        if real:
+            try:
+                new_content[lesson_words.FIELD] = lesson_words.with_texts(lesson, real, lambda v: clean_text(v, 10_000))
+            except ValueError as exc:
+                raise EditProblem(str(exc)) from exc
+            changed = True
+    return changed
 
 
 def _common_code(content: dict) -> str | None:
@@ -258,12 +310,34 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
                                 acceptable_alternatives=known.get("acceptable_alternatives") or [],
                                 scoring_notes=known.get("scoring_notes") or "")
                 moved[came_from] = number
+        if entry.get("evidence_refs") is not None and content.get("sources"):
+            if question.get("evidence_refs") != entry["evidence_refs"]:
+                question["evidence_refs"] = deepcopy(entry["evidence_refs"])
+                if number not in added and number not in changed:
+                    changed.append(number)
         questions.append(question)
         items.append(item)
 
     new_content = deepcopy(content)
     new_content["questions"] = questions
     _keep_artwork(content, new_content, moved)
+    rubric_changed = False
+    writing = new_content.get("analytic_rubric")
+    if edit.get("rubric_criteria") is not None:
+        if not writing:
+            raise EditProblem("This sheet has no writing rubric to edit.")
+        from src.lms_agents.tools.humanities_rubrics import edited_rubric
+        try:
+            updated = edited_rubric(writing, edit["rubric_criteria"])
+        except ValueError as exc:
+            raise EditProblem(str(exc)) from exc
+        rubric_changed = updated != writing
+        writing = new_content["analytic_rubric"] = updated
+    if writing:
+        target = next((n for n, entry in enumerate(entries, 1) if rubric_applies(writing, entry.get("from"))), None)
+        if target is None:
+            raise EditProblem("Keep the writing prompt that the rubric scores.")
+        writing["question_number"] = target
     text_changed = False
     for field, name in (("title", "title"), ("instructions", "instructions")):
         if edit.get(field) is None or squash(edit[field]) == squash(content.get(field)):
@@ -272,16 +346,32 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
         if field == "title" and not value:
             raise EditProblem("Give the sheet a title.")
         new_content[field], text_changed = value, True
+    slides_changed = _slide_words(content, new_content, edit.get("slide_text"))
 
     removed = sorted(set(old) - seen)
     reordered = [entry["from"] for entry in entries if entry.get("from") is not None] != [n for n in old if n in seen]
     record = {"changed": changed, "added": added, "removed": removed, "reordered": reordered,
               "text": text_changed, "by_lulia": adds}
-    if not (changed or added or removed or reordered or text_changed or adds):
+    if rubric_changed:
+        record["writing_rubric"] = True
+    if slides_changed:
+        record["slides"] = True
+    if edit.get("on_slides") or slides_changed:       # the lesson's own words were typed: never rewrite it over them
+        record["on_slides"] = True
+    if not (changed or added or removed or reordered or text_changed or rubric_changed or adds or slides_changed):
         raise EditProblem("Nothing has changed yet.")
+    if record.get("on_slides") and (added or removed or reordered or adds):
+        raise EditProblem("Words typed on the slides change words only. Add, remove or move questions in Edit.")
     rubric = {k: v for k, v in (stored if isinstance(stored, dict) else {}).items()
               if k not in ("answer_key", "total_points", "raw_response")}
     rubric["answer_key"] = items
+    order = row.get("work_order") or {}
+    if new_content.get("humanities_activity") or order.get("humanities_map_id"):
+        from src.lms_agents.tools.humanities_work import evidence_errors, requested_map_errors, update_key
+        update_key(new_content, rubric)
+        errors = evidence_errors(new_content, rubric) + requested_map_errors(order, new_content, rubric)
+        if errors:
+            raise EditProblem(" ".join(errors))
     return new_content, crew._recompute_total_points(rubric), record
 
 
@@ -304,6 +394,10 @@ def summary(record: dict) -> str:
         bits.append("changed the order")
     if record["text"]:
         bits.append("changed the title or directions")
+    if record.get("slides"):
+        bits.append("changed words on the slides")
+    if record.get("writing_rubric"):
+        bits.append("edited the writing rubric")
     text = "; ".join(bits)
     return text[:1].upper() + text[1:] + "."
 
@@ -318,6 +412,21 @@ def edit_sheet(source: dict, teacher_id: str, edit: dict, *, client=None) -> dic
     qa_report["edit"] = record
     if record["changed"] or record["added"]:
         qa_report.pop("key_check", None)        # that check was of other words
+
+    if content.get("sources") and (changed_numbers := set(record["added"] + record["changed"])):
+        from src.lms_agents.tools.assignment_refiner import check_changed_answers
+        keyed = {item["question_number"]: item for item in rubric["answer_key"]}
+        changed = [{**q, "answer": keyed[q["question_number"]]["correct_answer"]} for q in content["questions"]
+                   if q["question_number"] in changed_numbers]
+        order = _work_order_from_row(source)
+        try:
+            verified = check_changed_answers(client or crew._get_client(), changed, order.get("grade_level"),
+                                             order.get("subject"), documents=content["sources"])
+        except Exception as exc:
+            raise RefineUnavailable("The evidence check is unavailable. Your original sheet is saved.") from exc
+        if not verified["ok"]:
+            raise EditProblem("Check the changed questions, their answers and their document references.")
+        qa_report["key_check"] = verified
 
     if record["by_lulia"]:
         adds = record["by_lulia"]
@@ -337,10 +446,13 @@ def edit_sheet(source: dict, teacher_id: str, edit: dict, *, client=None) -> dic
     template_id = source.get("output_template_id") or work_order.get("output_template_id") or "worksheet"
     theme = source.get("design_theme") or work_order.get("design_theme") or "retro_earth"
     from src.lms_agents.tools import student_slide_lesson
-    try:
-        student_slide_lesson.refresh(source["content_json"], content, work_order, client=client)
-    except ValueError as exc:
-        raise EditProblem(str(exc)) from exc
+    # Words typed on the slides change those words only: the teacher was looking at every slide, so the lesson and
+    # its pictures stay as they are, with no model call (Phase 186). An edit made in the panel may need a new lesson.
+    if not record.get("on_slides"):
+        try:
+            student_slide_lesson.refresh(source["content_json"], content, work_order, client=client)
+        except ValueError as exc:
+            raise EditProblem(str(exc)) from exc
     views = render_views(template_id, content, rubric, theme, work_order=work_order)
     new_work_order = {**work_order, "work_order_id": f"EDIT-{source_id[:8]}-{uuid4().hex[:6]}",
                       "output_template_id": template_id, "question_count": len(content["questions"]),

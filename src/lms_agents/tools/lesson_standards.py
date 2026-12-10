@@ -78,8 +78,20 @@ def rows_for(cur, class_id: str) -> dict[str, dict]:
     cur.execute("SELECT to_regclass('public.class_lesson_standards') IS NOT NULL AS present")
     if not cur.fetchone()["present"]:
         return {}
-    cur.execute("SELECT lesson_key, codes, source FROM class_lesson_standards WHERE class_id = %s::uuid", (class_id,))
-    return {row["lesson_key"]: {"codes": list(row["codes"] or []), "source": row["source"]} for row in cur.fetchall()}
+    cur.execute("""SELECT ls.lesson_key, ls.codes, ls.source, c.teacher_id, c.course_id
+                   FROM class_lesson_standards ls JOIN classes c ON c.class_id = ls.class_id
+                   WHERE ls.class_id = %s::uuid""", (class_id,))
+    rows = cur.fetchall()
+    if rows and rows[0]["course_id"] and any(row["source"] == "lulia" and row["codes"] for row in rows):
+        from src.lms_agents.tools.course_standards import course_catalog
+
+        course = course_catalog(cur, rows[0]["teacher_id"], class_id)
+        if course is not None:
+            allowed = {s["code"] for s in course["standards"]}
+            # A class can be linked or its scope edited after a match. A stale suggestion
+            # needs another match. Explicit teacher picks and imported codes stay intact.
+            rows = [row for row in rows if row["source"] != "lulia" or allowed.issuperset(row["codes"] or ())]
+    return {row["lesson_key"]: {"codes": list(row["codes"] or []), "source": row["source"]} for row in rows}
 
 
 def enrich_units(units: list[dict], rows: dict[str, dict]) -> None:
@@ -272,7 +284,7 @@ def match_lessons(class_id: str, teacher_id: str, lesson_ids: list[str], client=
     pending = pending[:MAX_LESSONS_ASKED]
     note = None
     if pending:
-        catalog = unit_catalog(class_id)
+        catalog = unit_catalog(class_id, suggestions=True)
         if not catalog["standards"]:
             return {**public(class_id, teacher_id), "note": catalog.get("note") or NO_MATCH_NOTE}
 
@@ -284,8 +296,9 @@ def match_lessons(class_id: str, teacher_id: str, lesson_ids: list[str], client=
         picks = None
         if asked:
             shown = [{**unit, "lessons": [l for l in unit.get("lessons") or [] if may_send(l)]} for unit in open_units]
-            with _cursor() as cur:
-                catalog = _with_parts(cur, catalog)
+            if not catalog.get("course_id"):
+                with _cursor() as cur:
+                    catalog = _with_parts(cur, catalog)
             picks = _ask(shown, numbers, catalog, teacher_id, roster.hide, client=client)
         answers: list[tuple[dict, dict, list[str]]] = []
         for unit, lesson in pending:

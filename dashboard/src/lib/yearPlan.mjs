@@ -89,12 +89,75 @@ export function fixLabel(fix, year) {
 
 /** The units not written yet, as the server takes them back: in order, with their days and side of the test. */
 export function waitingUnits(year) {
-  return (year?.units || []).filter(unit => !unit.written).map(unit => ({ key: unit.key, days: unit.days, after_test: unit.after_test }));
+  return (year?.units || []).filter(unit => !unit.written)
+    .map(unit => ({ key: unit.key, days: unit.days, after_test: unit.after_test, review: Boolean(unit.review_of) }));
+}
+
+/** The fewest and most days a unit not written yet may have: a review of a unit taught earlier may be short. */
+export function unitDayRange(unit) {
+  return unit?.review || unit?.review_of ? { min: 1, max: 10 } : { min: 3, max: 60 };
 }
 
 /** One more or one fewer day for a unit not written yet. */
 export function stepUnit(units, key, step) {
-  return units.map(unit => (unit.key === key ? { ...unit, days: Math.max(3, Math.min(60, unit.days + step)) } : unit));
+  return units.map(unit => {
+    if (unit.key !== key) return unit;
+    const { min, max } = unitDayRange(unit);
+    return { ...unit, days: Math.max(min, Math.min(max, unit.days + step)) };
+  });
+}
+
+/**
+ * Where a review of the unit `key` can wait in the year (Phase 166): after any other unit still to come before the
+ * test, or after the test. It starts after the last of them, so the review comes late in the year.
+ */
+export function reviewPlaces(units, key, hasTest = true) {
+  const before = (units || []).filter(unit => !unit.written && !unit.after_test && unit.key !== key);
+  const options = before.map(unit => ({ id: `after:${unit.key}`, label: `After ${unit.name}` }));
+  if (!options.length) options.push({ id: 'next', label: 'Next' });
+  if (hasTest) options.push({ id: 'after_test', label: 'After the test' });
+  const last = before.length ? `after:${before[before.length - 1].key}` : 'next';
+  return { options, initial: last };
+}
+
+/** What Already taught will do to a unit, said before the teacher presses it. */
+export function taughtText(unit) {
+  const n = (unit?.codes || []).length;
+  const marks = n ? `Its ${n === 1 ? 'standard is' : `${n} standards are`} marked taught, and it` : 'It';
+  return `${marks} leaves the units still to come, so the units after it move up.`;
+}
+
+/** Names said as a list: "A", "A and B", "A, B and C". */
+export function namesText(names) {
+  const list = (names || []).filter(Boolean);
+  if (list.length <= 1) return list[0] || '';
+  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+}
+
+/** Teach it now, or Teach it next when the class is in the middle of another unit (Phase 168). */
+export function teachLabel(unit) {
+  return unit?.teach?.after ? 'Teach it next' : 'Teach it now';
+}
+
+/** What Teach it now will do to the year, said before the teacher presses it. */
+export function teachText(unit) {
+  const teach = unit?.teach || {};
+  const passes = teach.passes || [];
+  const ahead = [...passes, ...(teach.waiting || [])];
+  const out = [];
+  if (teach.after) out.push(`It comes right after ${teach.after}, which the class is on now.`);
+  if (ahead.length) out.push(`It goes ahead of ${namesText(ahead)}.`);
+  if (passes.length) out.push(`${namesText(passes)} ${passes.length === 1 ? 'keeps its' : 'keep their'} lessons and ${passes.length === 1 ? 'follows' : 'follow'} it.`);
+  return out.join(' ');
+}
+
+/** What Lulia writes lessons for when a unit taught now has no lessons of the teacher's. */
+export function teachLeftText(unit) {
+  const teach = unit?.teach || {};
+  const left = teach.left || [];
+  const taught = teach.taught || [];
+  if (!taught.length) return 'Lulia writes its lessons.';
+  return `${namesText(taught)} ${taught.length === 1 ? 'is' : 'are'} marked taught, so Lulia writes lessons for ${namesText(left)} only.`;
 }
 
 /** A unit moved up or down among the units on its side of the test. */
@@ -135,9 +198,18 @@ export function unitStatus(unit) {
     if (unit.state === 'taught') return 'Taught';
     const longer = unit.planned_days && unit.days !== unit.planned_days
       ? ` · ${daysText(Math.abs(unit.days - unit.planned_days))} ${unit.days > unit.planned_days ? 'longer' : 'shorter'} than planned` : '';
-    return `${unit.lessons.length} lessons written${longer}`;
+    const n = unit.lessons.length;
+    return `${n} ${n === 1 ? 'lesson' : 'lessons'} written${longer}`;
   }
   if (unit.beyond) return 'Past the last day of school';
+  if (unit.review_of) {
+    return `A review of ${unit.review_of}, taught earlier. ${unit.state === 'next' ? 'Its lessons are written when Next Week reaches it, or now.' : 'Lulia writes its lessons when its turn comes.'}`;
+  }
+  const mine = (unit.lessons || []).length;
+  if (unit.mine && mine) {
+    const what = unit.from_hmh ? `${mine} HMH ${mine === 1 ? 'lesson' : 'lessons'}` : `Your ${mine} ${mine === 1 ? 'lesson' : 'lessons'}`;
+    return `${what}. ${mine === 1 ? 'It joins' : 'They join'} your plan when this unit comes up.`;
+  }
   if (unit.state === 'next') return 'Its lessons are written when Next Week reaches it, or now.';
   return 'Its lessons come later.';
 }

@@ -26,6 +26,8 @@ from fractions import Fraction
 from math import gcd
 from typing import Any, Optional
 
+from src.lms_agents.tools.math_notation import has_math, plain_fields, plain_math
+
 READ_SURE = 0.7                 # below this the reader is not sure what the page says
 
 _VULGAR = {
@@ -504,7 +506,7 @@ def _compare_numbers(question_text: str, key_text: str, read: str, key: Number, 
     return _decided(0.0, f'Read "{read}". The key is {key_text}.')
 
 
-def _choices(question: dict) -> dict[str, str]:
+def _choices(question: dict, *, format_text=tidy) -> dict[str, str]:
     """``{"A": "text", ...}`` from lettered choices in the question, else its options."""
     text = str(question.get("question_text") or "")
     marks, want = [], "A"
@@ -513,7 +515,7 @@ def _choices(question: dict) -> dict[str, str]:
             marks.append(mark)
             want = chr(ord(want) + 1)
     if len(marks) >= 2:
-        return {m.group(1): tidy(text[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(text))])
+        return {m.group(1): format_text(text[m.end():(marks[i + 1].start() if i + 1 < len(marks) else len(text))])
                 for i, m in enumerate(marks)}
     visual = question.get("visual") if isinstance(question.get("visual"), dict) else {}
     out: dict[str, str] = {}
@@ -521,7 +523,7 @@ def _choices(question: dict) -> dict[str, str]:
         label = option if isinstance(option, str) else (option or {}).get("label") or (option or {}).get("text") \
             if isinstance(option, (str, dict)) else None
         if label and index < 8:
-            out[chr(65 + index)] = tidy(re.sub(r"^\(?[A-H][.)]\s+", "", str(label)))
+            out[chr(65 + index)] = format_text(re.sub(r"^\(?[A-H][.)]\s+", "", str(label)))
     return out
 
 
@@ -613,6 +615,24 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
     return _undecided()
 
 
+def _math_spelling(text) -> str:
+    # Retain every operator (including !), letter case and significant spaces between words.
+    words = " ".join(plain_math(str(text)).translate(_PLAIN_MARKS).split())
+    return re.sub(r"\s*([+*/^_=()!<>±×÷−-])\s*", r"\1", words)
+
+
+def _score_symbolic(question: dict, key_item: dict, response) -> dict:
+    # A different expression could be equivalent. Only an exact spelling can earn credit here.
+    read = _math_spelling(response)
+    choices = _choices(question, format_text=_math_spelling)
+    picked = _LETTER_RE.fullmatch(read)
+    given = choices.get(picked[1].upper(), read) if picked else read
+    expected = [key_item["correct_answer"], *key_item.get("acceptable_alternatives", [])]
+    if any(given == _math_spelling(answer) for answer in expected):
+        return _decided(1.0, f'Read "{read}", which matches the key.')
+    return _undecided(note="Check the expression against the key.")
+
+
 def score_answer(question: dict, key_item: dict, response: Any, confidence: Optional[float] = None) -> dict:
     """``{"share", "decided_by", "reason", "needs_review"}`` for one answer.
 
@@ -621,12 +641,18 @@ def score_answer(question: dict, key_item: dict, response: Any, confidence: Opti
     no reading to doubt). A blank, a skipped question or an unclear read is
     flagged, never a silent zero.
     """
+    if key_item.get("analytic_rubric"):
+        # This score waits for the teacher's criterion selections, including an apparently blank response.
+        return {"share": 0.0, "decided_by": "none", "needs_review": True, "reason": "Score the writing rubric."}
     read = tidy(response)
     if not read or _norm(read) in _BLANK_WORDS:
         return _decided(0.0, "Lulia found no answer here. Check the page in case it is written lightly.", True)
     key_text = _answer_text(key_item.get("correct_answer"))
     whole = re.sub(r"(?<=[\d%])\s*[-+=*×÷]+$", "", read)     # "3/10 +": a sign with nothing after it
-    result = _decide(question or {}, key_item or {}, key_text, whole)
+    if key_item.get("symbolic_answer"):
+        result = _score_symbolic(question or {}, key_item, response)
+    else:
+        result = _decide(question or {}, key_item or {}, key_text, whole)
     if whole != read and result["share"] is not None:
         result = {**result, "needs_review": True, "reason": f"{result['reason']} The page has more after it: \"{read}\"."}
     if confidence is not None and confidence < READ_SURE:
@@ -645,6 +671,12 @@ def _question_number(value: Any) -> Optional[int]:
         return None
 
 
+def rubric_applies(rubric, number) -> bool:
+    """Stored sheets may use a numeric string for their question number."""
+    target = _question_number(rubric.get("question_number")) if isinstance(rubric, dict) else None
+    return target is not None and target == _question_number(number)
+
+
 def _points(value: Any) -> float:
     try:
         points = float(value)
@@ -653,7 +685,13 @@ def _points(value: Any) -> float:
     return points if points > 0 else 1.0
 
 
-def grading_key(assignment: dict) -> list[dict]:
+# A number, a fraction or a mixed number, with an optional "x =" before it and an optional unit after.
+_PLAIN_NUMBER_KEY = re.compile(
+    r"(?:[A-Za-z]\s*=\s*)?[+−-]?\$?(?:\d+\s+(?=\d+/))?(?:\d+(?:\.\d+)?|\.\d+)(?:/[+−-]?\d+)?"
+    r"(?:\s*(?:%|°[CF]?|[A-Za-z][A-Za-z ]*))?")
+
+
+def grading_key(assignment: dict, *, source: bool = False) -> list[dict]:
     """One entry per question, the same way for every kind of sheet.
 
     A generated sheet keeps a rubric (``{"answer_key": [{question_number,
@@ -662,7 +700,7 @@ def grading_key(assignment: dict) -> list[dict]:
     and an accommodation copy only the answers on its questions. A teacher's fix to
     a wrong answer (``key_corrections``) wins over all of them. Returns
     ``[{question_number, question, correct_answer, acceptable_alternatives, points,
-    scoring_notes}]`` in question order.
+    scoring_notes}]`` in question order. Editors and rich exports request the original math with source=True.
     """
     questions = assignment.get("questions")
     if not isinstance(questions, list) or not questions:
@@ -680,6 +718,8 @@ def grading_key(assignment: dict) -> list[dict]:
         if number is not None:
             rubric.setdefault(number, entry)
 
+    content = assignment.get("content_json") or {}
+    analytic = content.get("analytic_rubric") if isinstance(content, dict) else None
     corrections = assignment.get("key_corrections")
     corrections = corrections if isinstance(corrections, dict) else {}
     out: list[dict] = []
@@ -693,14 +733,25 @@ def grading_key(assignment: dict) -> list[dict]:
         if str(number) in corrections:
             answer = corrections[str(number)]
         alternatives = entry.get("acceptable_alternatives")
-        out.append({
+        item = {
             "question_number": number,
             "question": question,
             "correct_answer": _answer_text(answer),
             "acceptable_alternatives": alternatives if isinstance(alternatives, list) else [],
             "points": _points(entry.get("points", question.get("points"))),
             "scoring_notes": str(entry.get("scoring_notes") or ""),
-        })
+        }
+        if not source:
+            symbolic = has_math(item["correct_answer"]) or any(has_math(str(a)) for a in item["acceptable_alternatives"])
+            item = plain_fields(item)
+            # A key whose math only wrote a number ("x = \(\frac{3}{4}\)", "\(2\frac{1}{2}\) cups") is marked
+            # by the number rules as the same key typed plainly is. Anything else is an expression the
+            # number parser would misread (it strips sentence punctuation, and "5!" is not 5).
+            if symbolic and not _PLAIN_NUMBER_KEY.fullmatch(item["correct_answer"]):
+                item["symbolic_answer"] = True
+        out.append(item)
+        if rubric_applies(analytic, number):
+            out[-1].update(analytic_rubric=analytic, points=analytic["total_points"])
     return out
 
 

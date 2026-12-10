@@ -42,6 +42,7 @@ import os
 import re
 import tarfile
 import tempfile
+import textwrap
 import threading
 import time
 import urllib.request
@@ -131,6 +132,15 @@ def _esc(label: Any) -> str:
     return "".join(out)
 
 
+def _node_text(label: Any) -> str:
+    """Give SVG flowchart nodes a safe break between words or at a hyphen."""
+    text = _plain(label)
+    if not any(len(word) > 13 for word in text.split()):
+        return _esc(text)
+    lines = textwrap.wrap(text, width=14, break_long_words=False)
+    return "<br/>".join(_esc(line) for line in lines)
+
+
 def _timeline_text(label: Any) -> str:
     """Timeline lines are `period : event`, so a colon inside a label would split it."""
     return _plain(label).replace(":", ",").replace("#", "no.").replace("`", "'") or "?"
@@ -174,7 +184,7 @@ def code_for(visual: Any) -> Optional[str]:
         direction = "LR" if len(shown) <= 4 else "TB"
         lines = [f"flowchart {direction}"]
         for i, lab in enumerate(shown):
-            lines.append(f'  n{i}["{_esc(lab)}"]')
+            lines.append(f'  n{i}["{_node_text(lab)}"]')
         for i in range(len(shown)):
             lines.append(f"  n{i} --> n{(i + 1) % len(shown)}")
         return "\n".join(lines)
@@ -205,7 +215,7 @@ def code_for(visual: Any) -> Optional[str]:
             direction = "LR" if (n <= 4 and not branching) else "TB"
         lines = [f"flowchart {direction}"]
         for i, lab in enumerate(shown):
-            lines.append(f'  n{i}["{_esc(lab)}"]')
+            lines.append(f'  n{i}["{_node_text(lab)}"]')
         for a, b, lab in edges:
             lines.append(f'  n{a} -->|"{_esc(lab)}"| n{b}' if lab else f"  n{a} --> n{b}")
         return "\n".join(lines)
@@ -241,18 +251,18 @@ def code_for(visual: Any) -> Optional[str]:
     if not center or not items:
         return None
     blanks = _blanks(visual, len(items))
-    lines = ["flowchart TB", f'  c(("{_esc(center)}"))']
+    lines = ["flowchart TB", f'  c(("{_node_text(center)}"))']
     count = 0
     for i, (r, lab) in enumerate(items):
         shown = lab if (reveal or i not in blanks) else BLANK
-        lines.append(f'  n{i}["{_esc(shown)}"]')
+        lines.append(f'  n{i}["{_node_text(shown)}"]')
         lines.append(f"  c --- n{i}")
         count += 1
         children = r.get("children") if isinstance(r, dict) else None
         for j, ch in enumerate(children if isinstance(children, list) else []):
             if count >= MAX_NODES or not _plain(ch):
                 continue
-            lines.append(f'  n{i}_{j}["{_esc(ch)}"]')
+            lines.append(f'  n{i}_{j}["{_node_text(ch)}"]')
             lines.append(f"  n{i} --- n{i}_{j}")
             count += 1
     return "\n".join(lines)
@@ -420,7 +430,8 @@ def _theme_config(theme: str, code: str = "") -> dict:
     return {
         "startOnLoad": False, "securityLevel": "strict", "theme": "base", "htmlLabels": False,
         "fontFamily": font, "themeVariables": tv,
-        "flowchart": {"htmlLabels": False, "curve": "basis", "useMaxWidth": True, "padding": 12},
+        "flowchart": {"htmlLabels": False, "curve": "basis", "useMaxWidth": True, "padding": 12,
+                      **({"wrappingWidth": 720} if "<br/>" in code else {})},
         "timeline": {"useMaxWidth": True, "disableMulticolor": False},
     }
 

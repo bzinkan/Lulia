@@ -1,4 +1,6 @@
 'use client';
+import PlannedHumanities from '@/components/next-week/PlannedHumanities';
+import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -10,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
+import CourseStandards from '@/components/curriculum/CourseStandards';
 import QualityScorecard from '@/components/QualityScorecard';
 import { gradeLabel } from '@/components/OwnUnitsDialog';
 import PacingLessonReference from '@/components/PacingLessonReference';
@@ -24,7 +27,9 @@ import { BuiltWeekBanner, StartOverDialog } from '@/components/next-week/StartOv
 import ChangeBox from '@/components/next-week/ChangeBox';
 import MakeForLesson from '@/components/next-week/MakeForLesson';
 import ScheduleFeedback from '@/components/next-week/ScheduleFeedback';
+import OwnDaysCard from '@/components/next-week/OwnDaysCard';
 import { previewDayLimit, scheduleRequest } from '@/lib/scheduleRequest.mjs';
+import { ownDaysRequest, remainingDates } from '@/lib/ownDays.mjs';
 import WeekRecap from '@/components/next-week/WeekRecap';
 import PlanAhead, { LessonSuggestions } from '@/components/next-week/PlanAhead';
 import YearDue from '@/components/next-week/YearDue';
@@ -35,6 +40,7 @@ import { dayList, weekSlots } from '@/lib/weekRecap.mjs';
 import { linesFromEntries, practiceKey, practicePayload as practiceEntries } from '@/lib/practiceLines.mjs';
 import { fromNextWeek } from '@/lib/materialView.mjs';
 import { LEVELS, dayTarget } from '@/lib/makeChoices.mjs';
+import { dayStory, storyHeading } from '@/lib/weekStory.mjs';
 import { firstPlanningDay, iso, mondayOf, planningWeek, schoolDay, weekNamed } from '@/lib/schoolWeek.mjs';
 import BoardView from '@/components/BoardView';
 import { guideForDay } from '@/lib/boardPictures.mjs';
@@ -120,7 +126,7 @@ function orderLabel(order) {
 const DAY_LABELS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday' };
 
 function templateLabel(id) {
-  return TEMPLATE_LABELS[id] || String(id || 'Material').replace(/_/g, ' ');
+  return TEMPLATE_LABELS[id] || humanitiesActivities[id]?.[0] || String(id || 'Material').replace(/_/g, ' ');
 }
 
 // What is left to teach in a unit. A finished unit offers all of it again.
@@ -191,12 +197,14 @@ function NextWeek() {
     if (url.href !== window.location.href) window.history.replaceState(null, '', url.pathname + url.search + url.hash);
   }, [weekStart, params]);
 
-  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} activeClassId={activeClassId} activeClass={activeClass}
+  return <ClassNextWeek key={JSON.stringify([teacherId, activeClassId, visit])} teacherId={teacherId} studio={teacher?.workspace_environment === 'high_school'} activeClassId={activeClassId} activeClass={activeClass}
+    sourcePilot={Boolean(teacher?.humanities_sources_enabled)}
     weekStart={weekStart} setWeekStart={setWeekStart} firstDay={firstDay} setFirstDay={setFirstDay} cameBackTo={cameBackTo}
     days={days} setDays={setDays} include={include} setInclude={setInclude} savedPlan={savedPlan} />;
 }
 
-function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
+function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePilot, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan }) {
+  const [sourceDays, setSourceDays] = useState({});
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
   const [pack, setPack] = useState(null);
@@ -249,6 +257,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   const [openDay, setOpenDay] = useState(null);
   const [revising, setRevising] = useState(false);
   const [scheduleFeedback, setScheduleFeedback] = useState(null);
+  // Days the teacher keeps for their own plans (Phase 169): asked, kept, then the preview is built without them.
+  const [ownCard, setOwnCard] = useState(null);
   const [changedDays, setChangedDays] = useState([]);
   // Changing a pack that is already built (Phase 118)
   const [packBusy, setPackBusy] = useState(false);
@@ -285,6 +295,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     if (activeClassId) loadDna();
     return () => { classIsOpen.current = false; };
   }, [activeClassId]);
+
+  useEffect(() => { setOwnCard(null); }, [activeClassId, weekDate]);
 
   useEffect(() => {
     if (!activeClassId) return;
@@ -364,6 +376,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
       if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
       const materials = (restored.day_shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
       if (materials.length) setInclude(materials);
+      setSourceDays(Object.fromEntries(Object.entries(restored.humanities_days || restored.plan_data?.humanities_days || {})
+        .map(([day, item]) => [day, { day, activity: item.humanities_activity, source_ids: item.source_ids || [],
+          source_set_id: item.source_set_id || null, prompt: item.prompt || '' }])));
       setPracticeLines(linesFromEntries(restored.practice));
       setPlan(restored);
       if (data.pack) {
@@ -555,6 +570,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     resetPreview();
     setFocus(null);
     setFirstDay(first);
+    setSourceDays({});
     setWeekStart(next);
     reopenWeek({ week_start: iso(next) }, first);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -587,6 +603,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     resetPreview();
     if (iso(next) === weekDate) return;
     setFocus(null);
+    setSourceDays({});
     setWeekStart(next);
     reopenWeek({ week_start: iso(next) }, iso(day));
   }
@@ -616,6 +633,14 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
   async function reviseWeek(message, pictures) {
     if (!canRevise || planningBusy) return false;
     const previousDates = dailyPlans.map(day => day.date?.slice(0, 10)).filter(Boolean).sort();
+    // "Leave Thursday and Friday blank" (Phase 169): asked here with no model, kept only on Keep.
+    const own = ownDaysRequest(message, { weekDate, dates: previousDates });
+    if (own) {
+      setScheduleFeedback(null);
+      setOwnCard(own.reason ? { stage: own.reason } : { stage: 'ask', dates: own.dates, rest: own.rest });
+      return pictures?.length ? 'words' : true;
+    }
+    setOwnCard(null);
     const reply = scheduleRequest(message, {
       weekDate, firstDay: previousDates[0] || startDate, teachingDays: dailyPlans.length,
       dates: draftUsesPacing ? pacingDates : schoolDates,
@@ -642,6 +667,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
         body: JSON.stringify(pictures?.length ? { message, pictures } : { message }),
       });
       applyRevision(result);
+      // Lulia read days to keep for the teacher in a less plain message; the teacher still presses Keep.
+      if (result.own_days?.length) setOwnCard({ stage: 'ask', dates: result.own_days });
       return true;
     } catch (e) {
       setError(plainError(e));
@@ -649,6 +676,51 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
     } finally {
       setRevising(false);
     }
+  }
+
+  async function keepOwnDays(dates, label) {
+    if (!activeClassId || !dates?.length) return;
+    const previousDates = dailyPlans.map(day => day.date?.slice(0, 10)).filter(Boolean).sort();
+    setOwnCard(card => ({ ...card, busy: true, error: null }));
+    try {
+      await apiFetch('/api/v1/own-days', {
+        method: 'PUT',
+        body: JSON.stringify({ class_id: activeClassId, dates, label, today: iso(new Date()) }),
+      });
+      if (!classIsOpen.current) return;
+      setOwnCard({ stage: 'kept', dates, previousDates, remaining: remainingDates(previousDates, dates) });
+      setFocusRefresh(value => value + 1);        // the week's teaching days leave out the teacher's days now
+    } catch (e) {
+      if (classIsOpen.current) setOwnCard(card => ({ ...card, busy: false, error: plainError(e) }));
+    }
+  }
+
+  async function giveBackOwnDays() {
+    const card = ownCard;
+    if (!activeClassId || !card?.dates?.length) return;
+    setOwnCard({ ...card, busy: true, error: null });
+    try {
+      await apiFetch('/api/v1/own-days', {
+        method: 'PUT',
+        body: JSON.stringify({ class_id: activeClassId, dates: card.dates, own: false, today: iso(new Date()) }),
+      });
+      if (!classIsOpen.current) return;
+      setOwnCard(null);
+      setFocusRefresh(value => value + 1);
+    } catch (e) {
+      if (classIsOpen.current) setOwnCard({ ...card, busy: false, error: plainError(e) });
+    }
+  }
+
+  function rebuildWithoutOwnDays() {
+    const remaining = ownCard?.remaining || [];
+    if (!remaining.length) return;
+    const change = {
+      proposal: { firstDay: remaining[0], teachingDays: remaining.length, dates: remaining },
+      previousDates: ownCard.previousDates,
+    };
+    setOwnCard(null);
+    preview(null, change);
   }
 
   // A built pack changes by message too (Phase 118): its sheets, never the lessons. New sheets are watched until made.
@@ -849,6 +921,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           week_start: weekDate,
           days: paced ? target.span.span : previewDayLimit(weekDate, target.dates),
           include: materials,
+          humanities_selections: sourcePilot && supportsHumanities(activeClass) ? plannedDays(target.dates)
+            .map(d => sourceDays[d.key]).filter(item => item && !keptKeys.has(item.day)) : [],
           content_source: 'curriculum',
           period_length_minutes: (proposal ? savedShape?.period : null) || periodLength || undefined,
           grouping: (proposal ? savedShape?.grouping : null) || grouping,
@@ -976,6 +1050,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
             {activeClass?.name} · {weekLabel} · {usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}
           </p>
+          {/* The same week as the Calendar shows it: its lessons, what is made and what is printed (Phase 167). */}
+          <Link href={`/calendar?week=${weekDate}`} className="inline-block mt-1 text-[13px] font-bold underline underline-offset-2"
+            style={{ color: 'var(--coral)' }}>
+            See this week on the Calendar ›
+          </Link>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/library"
@@ -1047,7 +1126,9 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             ? 'Each day starts on the lesson your calendar dates for it. Change any day, or choose the same lesson again for a lesson that takes longer.'
             : 'Choose a lesson for each day you want to plan. For multi-day lessons, choose the same lesson again.'}`}
           {!usePacing && focus?.source === 'curriculum' && 'Your current unit is selected, with the standards you have not taught yet.'}
-          {!usePacing && focus?.source === 'state' && (pacing
+          {!usePacing && (focus?.source === 'national' || (studio && activeClass?.course_id && focus?.source === 'state')) &&
+            `Choose a unit from the standards for ${activeClass?.course_name || 'this course'}.`}
+          {!usePacing && focus?.source === 'state' && !(studio && activeClass?.course_id) && (pacing
             ? `Choose from ${focus.state_code}'s units for this class.`
             : `You have no curriculum yet, so these are ${focus.state_code}'s units for this class.`)}
           {!usePacing && focus?.source === 'none' && !focus.failed && 'Tell Lulia what you are teaching this week.'}
@@ -1066,6 +1147,11 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
             {focus.note}
           </p>
         )}
+        {!usePacing && studio && activeClass?.course_id && focus?.source === 'none' && !focus.failed && !focus.state_code &&
+          <Link href="/settings" className="font-bold underline">Choose a state in Settings</Link>}
+        {!usePacing && studio && activeClass?.course_id && focus?.source === 'none' && !focus.failed && focus.available_tier &&
+          <CourseStandards classId={activeClassId} courseName={activeClass.course_name} state={focus.state_code}
+            label="Choose course standards" onSaved={() => setFocusRefresh(n => n + 1)} />}
         <DrivePacingOffer offer={focus?.drive_pacing} disabled={planningBusy} onUsed={() => setFocusRefresh(n => n + 1)} />
         <YearDue classId={activeClassId} due={focus?.year_due} disabled={planningBusy} onWritten={() => setFocusRefresh(n => n + 1)} />
 
@@ -1279,6 +1365,8 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
           <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
             Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
           </p>
+          {sourcePilot && supportsHumanities(activeClass) && <PlannedHumanities days={practiceDays} grade={activeClass.grade_level} subject={activeClass.subject}
+            busy={planningBusy} selections={sourceDays} onChange={next => { setSourceDays(next); resetPreview(); }} />}
           {counts && countIds.length > 0 && (
             <fieldset className="mt-4" disabled={planningBusy}>
               <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each</legend>
@@ -1424,6 +1512,16 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                   <h3 className="font-serif text-[17px] mt-1" style={{ color: 'var(--text-dark)' }}>
                     {day.title || 'Lesson day'}
                   </h3>
+                  {dayStory(day) && (
+                    <p className="text-[12px] mt-1" style={{ color: 'var(--text-dark)' }}>
+                      {dayStory(day).step && (
+                        <span className="text-[10px] font-bold uppercase tracking-wider mr-1" style={{ color: 'var(--sage, #6BA08A)' }}>
+                          {dayStory(day).step}
+                        </span>
+                      )}
+                      {dayStory(day).question}
+                    </p>
+                  )}
                   {day.pacing_lesson && day.pacing_lesson.title !== day.title && (
                     <p className="text-[12px] mt-1 font-bold" style={{ color: 'var(--text-mid)' }}>{day.pacing_lesson.title}</p>
                   )}
@@ -1477,9 +1575,18 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               disabled={busy}
               placeholder='Try "start Wednesday and plan three days" or "make it more hands-on"'
               hint="Schedule requests show dates for you to confirm. Approve the preview when you’re ready to build materials."
-              feedback={scheduleFeedback && (
-                <ScheduleFeedback feedback={scheduleFeedback} applying={busy} disabled={planningBusy}
-                  paced={pacedPreview} onApply={() => preview(null, scheduleFeedback)} onCancel={() => setScheduleFeedback(null)} />
+              feedback={(scheduleFeedback || ownCard) && (
+                <>
+                  {scheduleFeedback && (
+                    <ScheduleFeedback feedback={scheduleFeedback} applying={busy} disabled={planningBusy}
+                      paced={pacedPreview} onApply={() => preview(null, scheduleFeedback)} onCancel={() => setScheduleFeedback(null)} />
+                  )}
+                  {ownCard && (
+                    <OwnDaysCard card={ownCard} disabled={planningBusy || !focus || Boolean(focus?.failed)}
+                      onKeep={keepOwnDays} onRebuild={rebuildWithoutOwnDays} onGiveBack={giveBackOwnDays}
+                      onCancel={() => setOwnCard(null)} />
+                  )}
+                </>
               )} />
           )}
         </section>
@@ -1501,6 +1608,15 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                 </h3>
                 {shownDay.topic && shownDay.topic !== shownDay.title && (
                   <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{shownDay.topic}</p>
+                )}
+                {dayStory(shownDay) && (
+                  <div className="mt-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--sage, #6BA08A)' }}>
+                      {storyHeading(dayStory(shownDay))}
+                    </p>
+                    <p className="text-[15px] font-semibold" style={{ color: 'var(--text-dark)' }}>{dayStory(shownDay).question}</p>
+                    <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>The title of this day’s sheets.</p>
+                  </div>
                 )}
               </div>
               <button type="button" aria-label="Close" onClick={() => setOpenDay(null)} className="p-1 rounded-lg" style={{ color: 'var(--text-mid)' }}>
@@ -1609,7 +1725,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <ClassroomBatchButton items={generatedAssignments} classroom={classroom} labelFor={templateLabel} />
+              <ClassroomBatchButton preferredClassId={activeClassId} items={generatedAssignments} classroom={classroom} labelFor={templateLabel} />
               {(() => {
                 const sheets = generatedAssignments.filter(item => item.status === 'complete' && item.assignment_id
                   && SLIDE_SOURCES.has(item.template) && !['exit_ticket', 'warm_up'].includes(item.template) && !slides[item.assignment_id]?.deckId);
@@ -1680,7 +1796,7 @@ function ClassNextWeek({ teacherId, activeClassId, activeClass, weekStart, setWe
                           style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
                           <Presentation className="w-3.5 h-3.5" /> Show on the board
                         </button>
-                      ) : <ClassroomDraftButton assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
+                      ) : <ClassroomDraftButton preferredClassId={activeClassId} assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
                       {item.template === 'student_slides' && (
                         <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"

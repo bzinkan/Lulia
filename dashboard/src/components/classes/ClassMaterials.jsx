@@ -9,6 +9,8 @@ import {
   cardStatus, countWords, dayRange, filterCards, filtersFor, isToday, mainPrint, materialName, materialNote, printLabel,
   sections, shortDay,
 } from '@/lib/classMaterials.mjs';
+import { useClassContext } from '@/components/ClassContext';
+import { studioMaterialLabel } from '@/lib/studio.mjs';
 import MaterialBadge from '@/components/MaterialBadge';
 import PrintDialog from '@/components/PrintDialog';
 
@@ -98,7 +100,15 @@ function Heading({ children, aside }) {
  * changed some other way (a worksheet of the teacher's own was uploaded).
  */
 export default function ClassMaterials({ classId, hrefFor, reload = 0 }) {
-  const [data, setData] = useState(null);
+  const { environment } = useClassContext();
+  const studio = environment === 'high_school';
+  const [result, setData] = useState(null);
+  const data = useMemo(() => {
+    if (!studio || !result) return result;
+    return { ...result, lessons: result.lessons.map(lesson => ({ ...lesson, materials: lesson.materials.map(m => (
+      { ...m, label: studioMaterialLabel(m.kind, m.label, m.output_template_id) }
+    )) })) };
+  }, [studio, result]);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('all');
@@ -157,7 +167,7 @@ export default function ClassMaterials({ classId, hrefFor, reload = 0 }) {
           <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--text-light)' }} aria-hidden="true" />
           <span className="sr-only">Find a material</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
-            placeholder="Find a lesson or a sheet: fractions, warm-up, Tuesday, not printed"
+            placeholder={studio ? 'Find a lesson, problem set or bell ringer' : 'Find a lesson or a sheet: fractions, warm-up, Tuesday, not printed'}
             className="flex-1 min-w-0 text-sm outline-none bg-transparent" style={{ color: 'var(--text-dark)' }} />
         </label>
         {filters.length > 1 && (
@@ -166,7 +176,7 @@ export default function ClassMaterials({ classId, hrefFor, reload = 0 }) {
               <button key={f.id} type="button" onClick={() => setGroup(f.id)} aria-pressed={group === f.id}
                 className="px-3 py-1 rounded-full text-[12.5px] font-bold"
                 style={group === f.id ? { background: 'var(--teal)', color: 'white' } : { background: 'var(--cream)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-                {f.label}
+                {studio ? ({ worksheet: 'Problem sets', warm_up: 'Bell ringers' }[f.id] || f.label) : f.label}
               </button>
             ))}
           </div>

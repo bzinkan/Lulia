@@ -59,6 +59,19 @@ def test_each_unsafe_setting_stops_a_production_process(change, word):
         rc.validate_runtime_config(good_env(**change))
 
 
+def test_names_are_read_only_once_amazon_is_set_not_to_keep_them():
+    """Phase 189: the name on a paper with no code is read by Amazon Textract. Amazon may keep what it is sent
+    unless the AWS organization opts out, so production will not start with the reader on and that unsaid."""
+    assert rc.production_problems(good_env(NAME_READER="off")) == []
+    assert rc.production_problems(good_env(NAME_READER="textract", NAME_READER_AI_OPT_OUT="true")) == []
+    with pytest.raises(RuntimeError, match="NAME_READER_AI_OPT_OUT"):
+        rc.validate_runtime_config(good_env(NAME_READER="textract"))
+    with pytest.raises(RuntimeError, match="NAME_READER_AI_OPT_OUT"):
+        rc.validate_runtime_config(good_env(NAME_READER="Textract", NAME_READER_AI_OPT_OUT="false"))
+    with pytest.raises(RuntimeError, match="NAME_READER must be off or textract"):
+        rc.validate_runtime_config(good_env(NAME_READER="openai"))      # never a model that writes or grades
+
+
 def test_local_runs_are_not_held_to_production_rules():
     rc.validate_runtime_config({"ENVIRONMENT": "development", "ADMIN_PASSWORD": "admin"})
     rc.validate_runtime_config({})

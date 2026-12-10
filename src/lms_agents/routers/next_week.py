@@ -15,7 +15,8 @@ from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
-from src.lms_agents.routers.plans import start_plan_generation
+from src.lms_agents.routers.plans import PlannedSourceActivity, start_plan_generation
+from src.lms_agents.tools import humanities_sources
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
     lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
@@ -23,7 +24,7 @@ from src.lms_agents.tools import (
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.class_textbook import HMH_USES
-from src.lms_agents.tools.content_quality_gate import latest_quality_for_assignment
+from src.lms_agents.tools.content_quality_gate import current_quality, needs_rescore
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.feature_flags import is_feature_enabled
 from src.lms_agents.tools.launch_limits import DailyCapReached
@@ -104,6 +105,7 @@ class PracticeSitesRequest(BaseModel):
 
 
 class NextWeekPreviewRequest(BaseModel):
+    humanities_selections: list[PlannedSourceActivity] = Field(default_factory=list, max_length=5)
     class_id: str
     week_start: str | None = None
     days: int = Field(5, ge=1, le=5)
@@ -284,8 +286,9 @@ def _merge_progress_metadata(plan_data: dict) -> list[dict]:
     return merged
 
 
-def _school_dates(teacher_id: str, week_start: date) -> list[date]:
-    eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS)
+def _school_dates(teacher_id: str, week_start: date, class_id: str | None = None) -> list[date]:
+    # The class's own days are not its teaching days (Phase 169).
+    eligible, _ = filter_school_days_for_planner(teacher_id, week_start, DAY_IDS, class_id=class_id)
     return [week_start + timedelta(days=DAY_IDS.index(day)) for day in eligible]
 
 
@@ -303,7 +306,7 @@ def _pacing_options(
             and not is_feature_enabled(teacher_id, "class_pacing"):
         return None
     if school_dates is None:
-        school_dates = _school_dates(teacher_id, week_start)
+        school_dates = _school_dates(teacher_id, week_start, class_id)
     # The dates as the weeks before went, not only as the calendar has them (Phase 131).
     pacing_map = week_recap.with_answers(pacing_map, teacher_id, class_id, week_start)
     result = pacing_week.pacing_options(pacing_map, school_dates)
@@ -465,7 +468,7 @@ def next_week_focus(
     cls = _class_for_teacher(str(class_id), teacher_id)
     options = focus_options(str(class_id))
     options["class_settings"] = _class_settings(cls)
-    school_dates = _school_dates(teacher_id, week_start) if week_start and week_start.weekday() == 0 else None
+    school_dates = _school_dates(teacher_id, week_start, str(class_id)) if week_start and week_start.weekday() == 0 else None
     if school_dates is not None:
         options["school_dates"] = [day.isoformat() for day in school_dates]
     pacing = _pacing_options(str(class_id), teacher_id, week_start, school_dates)
@@ -784,6 +787,7 @@ def preview_next_week(
         week_start_date=week_start,
         design_theme="retro_earth",
         material_types=_safe_include(req.include),
+        humanities_selections=[item.model_dump() for item in req.humanities_selections],
         content_source=req.content_source,
         custom_prompt=req.custom_prompt,
         standards_input=req.standards_input,
@@ -946,9 +950,10 @@ async def get_next_week(
     for item in assignments:
         aid = item.get("assignment_id")
         # count_plan_terminal already writes the quality summary into progress;
-        # only hit content_quality_scores for entries that don't carry one yet.
-        if aid and not item.get("quality") and item.get("template") != "teacher_guide":
-            item["quality"] = latest_quality_for_assignment(str(aid), teacher_id)
+        # only hit content_quality_scores for entries that don't carry one yet,
+        # or carry a repeat found before a sheet's own versions were left out.
+        if aid and (not item.get("quality") or needs_rescore(item["quality"])) and item.get("template") != "teacher_guide":
+            item["quality"] = current_quality(str(aid), teacher_id)
     return {
         "plan_id": str(plan["plan_id"]),
         "status": plan["status"],
@@ -1095,6 +1100,13 @@ async def approve_next_week(
     conn = get_connection()
     try:
         cur = conn.cursor(cursor_factory=RealDictCursor)
+        # A preview made before the teacher kept some of its days for their own plans (Phase 169) is built again first.
+        from src.lms_agents.tools import own_days
+        if week_start and class_id and (mine := own_days.planned_on(cur, str(class_id), week_start,
+                                                                    plan.get("plan_data") or {})):
+            them = "it" if len(mine) == 1 else "them"
+            return JSONResponse({"error": f"{own_days.names(mine)} {'is' if len(mine) == 1 else 'are'} yours now. "
+                                          f"Build the preview again so Lulia plans round {them}."}, status_code=409)
         if week_start and class_id and plan.get("duration_type") == "week":
             starts = week_replace.first_day(plan.get("plan_data") or {}, week_start)
             week = week_replace.built_week(cur, teacher_id, str(class_id), week_start, str(plan_id))
@@ -1109,6 +1121,8 @@ async def approve_next_week(
                    if req.illustrated_worksheet_days is not None else {})
         await start_plan_generation(str(plan_id), req.sync_to_classroom, **options)
         conn.commit()
+    except humanities_sources.SourceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
     except week_replace.WeekBusy as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except DailyCapReached as exc:
