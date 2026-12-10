@@ -239,7 +239,20 @@ def read_pdf(key: str) -> Optional[bytes]:
     return buf.getvalue() or None
 
 
-def ensure_looked(conn, assignment_id: str) -> bool:
+def prepare_look(own: dict) -> tuple[str, bytes, bool] | None:
+    """Read and orient a legacy PDF without borrowing a database connection."""
+    from src.lms_agents.tools.sheet_codes import upright
+
+    if looked(own) or not (key := own.get("pdf_key")):
+        return None
+    data = read_pdf(key)
+    if not data:
+        return None
+    fixed = upright(data)
+    return key, fixed, fixed != data
+
+
+def ensure_looked(conn, assignment_id: str, *, prepared: tuple[str, bytes, bool] | None = None) -> bool:
     """Look once at a sheet stored before Phase 128; True when its row changed.
 
     Turned pages: its copies printed sideways with the name box in the wrong place, so a scan of
@@ -249,7 +262,6 @@ def ensure_looked(conn, assignment_id: str) -> bool:
     drawn on the upright page); the other pages are looked at, and a sheet of several pages waits
     for the teacher's word on them all unless its text settles it. SYNC: reads storage."""
     from psycopg2.extras import Json, RealDictCursor
-    from src.lms_agents.tools.sheet_codes import upright
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -262,12 +274,13 @@ def ensure_looked(conn, assignment_id: str) -> bool:
                     "FOR NO KEY UPDATE", (str(assignment_id),))
         row = cur.fetchone() or {}
         own = dict(own_meta(row))
-        data = read_pdf(own["pdf_key"]) if own.get("pdf_key") and not looked(own) else None
-        if not data:
+        copy = prepared if prepared is not None else prepare_look(own)
+        # The teacher may have uploaded another copy or a concurrent request
+        # may have finished the repair while this caller read the PDF.
+        if not copy or looked(own) or copy[0] != own.get("pdf_key"):
             conn.commit()
             return False
-        fixed = upright(data)
-        turned = fixed != data
+        _, fixed, turned = copy
         if turned:
             own["pdf_key"] = store_pdf(row["teacher_id"], fixed)
         own = settle_old_names(own, fixed)

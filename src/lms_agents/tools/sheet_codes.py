@@ -26,7 +26,10 @@ import logging
 import os
 import re
 import secrets
+from contextlib import closing
 from typing import Any
+
+from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
@@ -622,7 +625,7 @@ def tops_of_stored_sheet(conn, assignment_id: str) -> dict[str, float]:
         cur.close()
 
 
-def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
+def ensure_coded_pdf(assignment_id: str, row: dict, *, teacher_id: str,
                      class_id: str | None = None, kind: str | None = None, duplex: bool = False,
                      spares: int = 0, download_name: str | None = None, force: bool = False,
                      student_ids: list[str] | None = None) -> dict[str, Any]:
@@ -656,39 +659,40 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
     # A page stored with small grids is printed drawn again, unless this version's copies came from it (Phase 183).
     from src.lms_agents.tools.assignment_pdf import grids_redrawn
     old_page = grids_redrawn(row)
-    redraw = old_page and not printed_from_stored_page(conn, assignment_id, version)
     kind = kind or ("class_set" if class_id else "master")
-    students = roster(conn, class_id) if class_id and kind in ("class_set", "students") else []
-    if kind == "students":
-        chosen = {str(s) for s in student_ids or []}
-        students = [s for s in students if s["student_id"] in chosen]
-        if not students or len(students) != len(chosen):
-            raise ValueError("Choose students from this class's list.")
-        spares = 0
-    if kind == "class_set" and not students:
-        raise CodesUnavailable("This class has no students yet. Add the class list first.")
+    with closing(get_connection()) as conn:
+        redraw = old_page and not printed_from_stored_page(conn, assignment_id, version)
+        students = roster(conn, class_id) if class_id and kind in ("class_set", "students") else []
+        if kind == "students":
+            chosen = {str(s) for s in student_ids or []}
+            students = [s for s in students if s["student_id"] in chosen]
+            if not students or len(students) != len(chosen):
+                raise ValueError("Choose students from this class's list.")
+            spares = 0
+        if kind == "class_set" and not students:
+            raise CodesUnavailable("This class has no students yet. Add the class list first.")
 
-    if kind in ("class_set", "students"):
-        sig = hashlib.sha1(repr([(s["student_id"], s["class_number"], s.get("display_name")) for s in students]
-                                + [bool(duplex), int(spares)]).encode()).hexdigest()[:10]
-        variant = kind
-        key = f"coded/{assignment_id}/v{version}/{kind}_l{LAYOUT}_{sig}.pdf"
-        bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")     # names: never a public bucket
-        copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
-                                      class_id=class_id, student_id=s["student_id"]),
-                   "label": student_label(s)} for s in students]
-        if spares:
-            spare_code = issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
-                                    class_id=class_id)
-            copies += [{"code": spare_code, "label": None, "spare": True}] * int(spares)
-    else:
-        variant = "class_master" if class_id else "coded"
-        name = f"class_master_{class_id}{'_duplex' if duplex else ''}_l{LAYOUT}.pdf" if class_id else f"coded_l{LAYOUT}.pdf"
-        key = f"assignments/{assignment_id}/v{version}/{name}"
-        bucket = bucket_name()
-        copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
-                                      class_id=class_id),
-                   "label": None}]
+        if kind in ("class_set", "students"):
+            sig = hashlib.sha1(repr([(s["student_id"], s["class_number"], s.get("display_name")) for s in students]
+                                    + [bool(duplex), int(spares)]).encode()).hexdigest()[:10]
+            variant = kind
+            key = f"coded/{assignment_id}/v{version}/{kind}_l{LAYOUT}_{sig}.pdf"
+            bucket = os.environ.get("S3_BUCKET_SCANS", "lulia-scans")     # names: never a public bucket
+            copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
+                                          class_id=class_id, student_id=s["student_id"]),
+                       "label": student_label(s)} for s in students]
+            if spares:
+                spare_code = issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
+                                        class_id=class_id)
+                copies += [{"code": spare_code, "label": None, "spare": True}] * int(spares)
+        else:
+            variant = "class_master" if class_id else "coded"
+            name = f"class_master_{class_id}{'_duplex' if duplex else ''}_l{LAYOUT}.pdf" if class_id else f"coded_l{LAYOUT}.pdf"
+            key = f"assignments/{assignment_id}/v{version}/{name}"
+            bucket = bucket_name()
+            copies = [{"code": issue_code(conn, teacher_id=teacher_id, assignment_id=assignment_id, version=version,
+                                          class_id=class_id),
+                       "label": None}]
 
     cached = (not force) and storage.exists(bucket, key)
     pages = None
@@ -696,17 +700,17 @@ def ensure_coded_pdf(conn, assignment_id: str, row: dict, *, teacher_id: str,
         from src.lms_agents.tools.own_sheets import name_boxes, own_meta
         pdf, meta = stamp_pdf(_source_pdf(row, template, redraw_grids=redraw), copies, row.get("title") or "",
                               duplex=duplex, name_box=name_boxes(own_meta(row)) if template == "own_sheet" else None)
-        storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
         pages = meta["pages"]
         from psycopg2.extras import Json
         marks = {"name_rect": meta["name_rect"], "name_rects": meta["name_rects"], "tops": meta["tops"]}
         if old_page:                                # which page these copies are: `printed_from_stored_page`
             marks["page"] = "drawn" if redraw else "stored"
-        cur = conn.cursor()
-        cur.execute("UPDATE sheet_codes SET pages = %s, meta = meta || %s WHERE code = ANY(%s)",
-                    (pages, Json(marks), [c["code"] for c in copies]))
-        conn.commit()
-        cur.close()
+        with closing(get_connection()) as conn, conn.cursor() as cur:
+            cur.execute("UPDATE sheet_codes SET pages = %s, meta = meta || %s WHERE code = ANY(%s)",
+                        (pages, Json(marks), [c["code"] for c in copies]))
+            conn.commit()
+        # A cache hit is usable only after the code has its scan/redaction metadata.
+        storage.put_bytes(bucket, key, pdf, content_type="application/pdf")
         log.info(f"[sheet_codes] stamped {key}: {len(copies)} copies x {pages} pages")
     url = storage.presigned_get(bucket, key, download_name=download_name)
     return {"key": key, "bucket": bucket, "url": url, "cached": cached, "variant": variant, "version": version,

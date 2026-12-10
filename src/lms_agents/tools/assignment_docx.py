@@ -423,19 +423,20 @@ def _pictures_for(parts: dict, row: dict) -> dict:
     if not asked:
         return {}
     meta = looks.meta_from(_work_order(row))
-    css, body = sheet_css(meta, row.get("design_theme"))
+    css, body, theme = sheet_css(meta, row.get("design_theme"))
     from src.lms_agents.tools import template_renderer as tr
-    try:
-        warm({"questions": [{"visual": q["visual"]} for q in asked]}, tr._current_theme)
-    except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
-        log.warning(f"[assignment_docx] diagrams not warmed: {exc}")
-    htmls = []
-    for q in asked:
+    with tr.using_theme(theme):
         try:
-            htmls.append(render_visual(q["visual"]) or "")
-        except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
-            log.warning(f"[assignment_docx] drawing for question {q.get('number')} failed: {exc}")
-            htmls.append("")
+            warm({"questions": [{"visual": q["visual"]} for q in asked]}, theme)
+        except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
+            log.warning(f"[assignment_docx] diagrams not warmed: {exc}")
+        htmls = []
+        for q in asked:
+            try:
+                htmls.append(render_visual(q["visual"]) or "")
+            except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
+                log.warning(f"[assignment_docx] drawing for question {q.get('number')} failed: {exc}")
+                htmls.append("")
     drawn = draw(htmls, css=css, body_class=body)
     for n, q in enumerate(asked):
         q["picture"] = n

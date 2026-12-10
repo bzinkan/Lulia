@@ -439,6 +439,14 @@ def shown_subject(subject) -> str:
 
 
 def deck_slides(content: dict, work_order: dict, theme: str = "retro_earth", *, teacher: bool = False) -> list[dict]:
+    """Build slide bodies with a palette scoped to this deck."""
+    from src.lms_agents.tools.template_renderer import using_theme
+
+    with using_theme(theme):
+        return _deck_slides(content, work_order, teacher=teacher)
+
+
+def _deck_slides(content: dict, work_order: dict, *, teacher: bool) -> list[dict]:
     """The slides of a deck, in order, each {kind, title, body, notes}. `body` is
     the inner HTML of a 1920x1080 .slide (after the accent bar).
 
@@ -658,8 +666,6 @@ def deck_documents(content: dict, work_order: dict, theme: str = "retro_earth", 
          "topic": work_order.get("topic") or meta.get("topic"), "codes": work_order.get("standards_ids") or meta.get("codes") or ()},
         theme, content.get("title"))
     theme = looks.slide_theme(worn, theme)      # the look the deck wears is the theme its diagrams are drawn in
-    from src.lms_agents.tools import template_renderer as _tr
-    _tr._current_theme = theme
     from src.lms_agents.tools.mermaid_renderer import warm
     warm(content, theme)
     out = []

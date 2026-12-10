@@ -80,18 +80,19 @@ def _screen_pictures(parts: dict, row: dict) -> dict:
     asked = [q for group in parts["groups"] for q in group["questions"] if q.get("visual")]
     if not asked:
         return {}
-    css, body = sheet_css(looks.meta_from(_work_order(row)), row.get("design_theme"))
-    try:
-        warm({"questions": [{"visual": q["visual"]} for q in asked]}, tr._current_theme)
-    except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
-        log.warning(f"[student_slides] diagrams not warmed: {exc}")
-    htmls = []
-    for q in asked:
+    css, body, theme = sheet_css(looks.meta_from(_work_order(row)), row.get("design_theme"))
+    with tr.using_theme(theme):
         try:
-            htmls.append(render_visual(q["visual"]) or "")
-        except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
-            log.warning(f"[student_slides] drawing for question {q.get('number')} failed: {exc}")
-            htmls.append("")
+            warm({"questions": [{"visual": q["visual"]} for q in asked]}, theme)
+        except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
+            log.warning(f"[student_slides] diagrams not warmed: {exc}")
+        htmls = []
+        for q in asked:
+            try:
+                htmls.append(render_visual(q["visual"]) or "")
+            except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
+                log.warning(f"[student_slides] drawing for question {q.get('number')} failed: {exc}")
+                htmls.append("")
     drawn = draw(htmls, css=css + SCREEN_CSS, body_class=body)
     for n, q in enumerate(asked):
         q["picture"] = n
@@ -588,12 +589,12 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
     questions = [q for group in parts["groups"] for q in group["questions"]]
     if not questions:
         raise StudentSlidesUnavailable("This sheet has no questions to put on slides.")
-    css, body = sheet_css(looks.meta_from(_work_order(row)), row.get("design_theme"))
+    css, body, theme = sheet_css(looks.meta_from(_work_order(row)), row.get("design_theme"))
     asked = [q for q in questions if q.get("visual")]
     if asked:
         try:
             from src.lms_agents.tools.mermaid_renderer import warm
-            warm({"questions": [{"visual": q["visual"]} for q in asked]}, tr._current_theme)
+            warm({"questions": [{"visual": q["visual"]} for q in asked]}, theme)
         except Exception as exc:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
             log.warning(f"[student_slides] diagrams not warmed for the preview: {exc}")
 
@@ -696,7 +697,8 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
         drawing = ""
         if q.get("visual"):
             try:
-                drawing = render_visual(q["visual"]) or ""
+                with tr.using_theme(theme):
+                    drawing = render_visual(q["visual"]) or ""
             except Exception as exc:  # noqa: BLE001 - one bad drawing is left out, as in the file
                 log.warning(f"[student_slides] preview drawing for question {q.get('number')} failed: {exc}")
         if not drawing:
