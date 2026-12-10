@@ -32,6 +32,7 @@ from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_j
 from src.lms_agents.tools import humanities_sources as humanities
 from src.lms_agents.tools import chat_pictures, create_catalog, create_slides, key_terms, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
+from src.lms_agents.tools.student_support import StudentSupport
 from src.lms_agents.tools.trust import trust_summary
 from src.lms_agents.tools.sheet_looks import TEACHER_LOOKS
 from src.lms_agents.tools.assignment_events import record as record_event
@@ -953,6 +954,7 @@ async def run_turn(
     google: str | None = None,
     illustrate_worksheet: bool = False,
     slide_image_style: str | None = None,
+    student_support: StudentSupport | None = None,
     no_standards: bool | None = None,
     pictures: list[str] | None = None,
     upload: dict | None = None,
@@ -970,6 +972,9 @@ async def run_turn(
     try:
         thread = load_thread(cur, teacher_id, thread_id) if thread_id else new_thread(teacher_id, None)
         ctx = thread["context"]
+        if student_support is not None and action in (None, "make", *FROM_ACTIONS):
+            # A first turn may need a grade, subject or slide kind before we can enqueue it.
+            ctx["student_support"] = student_support
         if slide_image_style in ("standard", "photorealistic"):
             ctx["slide_image_style"] = slide_image_style
 
@@ -1746,6 +1751,8 @@ async def run_turn(
                 "original_prompt": message or topic,
                 "create_thread_id": thread["thread_id"],
             }
+            if tid not in (GUIDE, KEY_TERMS, "study_guide") and ctx.get("student_support"):
+                payload["student_support"] = ctx["student_support"]
             if plain and cls and cls.get("subject"):
                 payload["art_subject"] = cls["subject"]
             if humanities_map_id:
@@ -1822,7 +1829,8 @@ async def run_turn(
                 if plain and not asked_count and topic_deck.asks_for_questions(slides_said):
                     asked_count = count = topic_deck.PLAIN_QUESTIONS
                 payload["question_count"] = int(count)
-                slide_total = topic_deck.plan(wanted, int(count) if asked_count else None, plain=plain)["total"]
+                slide_total = topic_deck.plan(wanted, int(count) if asked_count else None, plain=plain,
+                                              student_support=payload.get("student_support"))["total"]
                 payload.update(deck_from="topic", slide_count=wanted, count_asked=bool(asked_count), original_prompt=topic)
             if slides in create_slides.KINDS and ctx.get("slide_image_style"):
                 payload["slide_image_style"] = ctx["slide_image_style"]
@@ -1852,6 +1860,7 @@ async def run_turn(
             from src.lms_agents.tools.credit_manager import InsufficientCredits
             try:
                 new_id = await enqueue_generation(payload)
+                ctx.pop("student_support", None)
                 ctx.pop("pending_humanities", None)
             except InsufficientCredits as exc:
                 reply = _message("lulia", str(exc), kind="error", cost=exc.cost, balance=exc.balance)
@@ -2054,7 +2063,7 @@ async def run_turn(
             source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
             from src.lms_agents.tools.deck_generator import DeckFailed, DeckUnavailable, make_deck
             try:
-                result = await asyncio.to_thread(make_deck, source, teacher_id, client=client)
+                result = await asyncio.to_thread(make_deck, source, teacher_id, client=client, student_support=student_support)
             except (DeckUnavailable, DeckFailed, ValueError) as exc:
                 reply = _message("lulia", str(exc), kind="error")
                 thread["messages"].append(reply)
@@ -2086,7 +2095,7 @@ async def run_turn(
                 from src.lms_agents.tools.assignment_refiner import RefineUnavailable, as_student_slides
                 source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
                 try:
-                    result = await asyncio.to_thread(as_student_slides, source, teacher_id)
+                    result = await asyncio.to_thread(as_student_slides, source, teacher_id, client=client, student_support=student_support)
                 except (RefineUnavailable, ValueError) as exc:
                     result = {"applied": False, "note": str(exc)}
                 if result.get("applied"):

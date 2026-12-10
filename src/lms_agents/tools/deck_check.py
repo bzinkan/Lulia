@@ -370,7 +370,7 @@ def judge(work_order: dict, content: dict, *, own_questions: bool = True, client
     parts = slide_parts(content, work_order)
     user = (f"{_head(work_order)}\n\nTHE SLIDES:\n"
             f"{json.dumps(plain(content, work_order, own_questions=own_questions), ensure_ascii=False, default=str)}")
-    if content.get("sources") or content.get("passage"):
+    if content.get("sources") or content.get("passage") or (content.get("deck") or {}).get("reading"):
         from src.lms_agents.tools.deck_generator import hidden
         user = hidden(work_order["teacher_id"], user)
         user += ("\nVerify quotations, attribution and location against the numbered readings. Check the "
@@ -414,7 +414,7 @@ def confirmed(work_order: dict, content: dict, found: list[dict], *, own_questio
             f"{json.dumps(plain(content, work_order, own_questions=own_questions), ensure_ascii=False, default=str)}\n\n"
             f"THE REPORTS:\n{reports}")
     try:
-        if content.get("sources") or content.get("passage"):
+        if content.get("sources") or content.get("passage") or (content.get("deck") or {}).get("reading"):
             from src.lms_agents.tools.deck_generator import hidden
             user = hidden(work_order["teacher_id"], user)
         raw = _ask(_CONFIRM, user, 1500, client=client)

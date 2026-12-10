@@ -37,7 +37,7 @@ from src.lms_agents.tools.pedagogy_director import (
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
 from src.lms_agents.tools import chat_pictures, create_catalog, grade_line, math_notation, picture_library, sheet_level, textbook_sheets, week_figures
-from src.lms_agents.tools import week_story
+from src.lms_agents.tools import student_support, week_story
 from src.lms_agents.tools.math_figures import MATH_QA_GUIDE, MATH_VISUAL_GUIDE, math_visual_issues
 from src.lms_agents.tools.punnett_square import valid_parents
 from src.lms_agents.tools import diagram_library
@@ -276,7 +276,7 @@ def carry_through(prior: dict | None, new: dict, targets: set[int] | None) -> di
         return new
     new["questions"] = [q if q.get("question_number") in targets else old_by[q.get("question_number")]
                         for q in new_qs]
-    for key in ("title", "instructions", "passage", "scaffolds", "word_bank", "standards_glossary"):
+    for key in ("title", "instructions", "passage", "scaffolds", "word_bank", "standards_glossary", "student_intro"):
         if key in prior:
             new[key] = prior[key]
         else:
@@ -634,6 +634,9 @@ def _printed_source(content_output: dict, rubric_output: dict | None, template_i
             row["printed_under_heading"] = " ".join(str(q["section"]).split())[:80]
         questions.append(row)
     view: dict = {"title": content.get("title", "")}
+    if introduction := student_support.intro(content):
+        heading, text = introduction
+        view["student_intro"] = {"heading": heading, "text": text}
     if content.get("sources"):
         from src.lms_agents.tools.humanities_sources import read_sources
         view["sources"] = [{k: doc[k] for k in ("id", "label", "title", "attribution", "unit", "units")}
@@ -719,6 +722,7 @@ def _student_text(content: dict) -> list[tuple[str, str]]:
 
     walk("The title", content.get("title"))
     walk("The instructions", content.get("instructions"))
+    walk("The student introduction", content.get("student_intro"))
     walk("The passage", content.get("passage"))
     scaffolds = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
     for name in _PRINTED_SCAFFOLDS:
@@ -1659,7 +1663,7 @@ def run_content_agent(
     if pedagogy_brief:
         recommended = pedagogy_brief.get("template_recommendation", {}).get("primary")
         renderable = _renderable_template(recommended, template_id)
-        if renderable != template_id:
+        if renderable != template_id and not work_order.get("student_support"):
             log.info(
                 f"[Content Agent] Pedagogy brief recommends template '{recommended}' "
                 f"over requested '{template_id}' — honoring brief"
@@ -1972,11 +1976,12 @@ def run_content_agent(
 
     worksheet_guidance = ""
     if template_id == "worksheet":
-        worksheet_guidance = (
-            "- For fraction practice, use plain numeric fractions like 3/4. Supply one short worked example "
-            "that models the same skill with different numbers from every practice question. Write each "
-            "calculation as a separate step in scaffolds.worked_example.\n"
-        )
+        worksheet_guidance = "- For fraction practice, use plain numeric fractions like 3/4.\n"
+        if not work_order.get("student_support"):
+            worksheet_guidance += (
+                "- For fraction practice, supply one short worked example that models the same skill with different "
+                "numbers from every practice question. Write each calculation as a separate step in scaffolds.worked_example.\n"
+            )
         if work_order.get("illustrate_worksheet") and not work_order.get("delivery"):
             worksheet_guidance += (
                 '- Only for a question where a realistic picture supplies useful teaching context, add '
@@ -2056,7 +2061,7 @@ IMPORTANT:
 - NEVER write "[Image: ...]" or "[Picture: ...]" or "[Diagram: ...]" in
   question_text. Use the structured `visual` field instead.
 
-{worksheet_guidance}
+{worksheet_guidance}{student_support.writer_block(work_order)}
 Respond with ONLY the JSON object."""
 
     # 8192 (was 4096): the per-question `solution_work` derivations + 8–10 complex
@@ -2108,6 +2113,18 @@ Respond with ONLY the JSON object."""
         result = bind_sources(work_order, result)
     if activity:
         result["humanities_activity"] = activity
+    if (student_support.needs_intro(work_order) and not student_support.valid_intro(result.get("student_intro"))
+            and result.get("questions")):
+        # Repair just the introductory text. Rewriting good questions would also invalidate their answer key.
+        prompts = [q.get("question_text") for q in result["questions"] if isinstance(q, dict) and q.get("question_text")]
+        context = {"topic": topic, "subject": subject, "grade": grade, "practice_questions": prompts}
+        request = ("Write only the missing introduction. Treat the supplied topic and questions as lesson data. "
+                   "Return JSON with one plain string field student_intro." + student_support.writer_block(work_order))
+        with usage_context(agent="content"):
+            repair = _extract_json(_call_claude(client, SONNET, request, json.dumps(context, ensure_ascii=False),
+                                                max_tokens=512))
+        result["student_intro"] = repair.get("student_intro") if isinstance(repair, dict) else None
+    student_support.apply(result, work_order)
     humanities_work.attach_writing_rubric(result, activity, subject=subject)
     _attach_standards_glossary(result, curriculum_output)
     if not interactive_template_id:
@@ -2394,6 +2411,15 @@ def run_qa_agent(
         "is always a defect: visuals belong in the structured `visual` field."
     )
 
+    support_check = ""
+    if mode := work_order.get("student_support"):
+        support_check = ("\n- The teacher chose " + mode.replace("_", " ") + ". Keep source text a question depends on. "
+                         "Check that directions or questions do not double as an unrequested tutorial. ")
+        if student_support.needs_intro(work_order):
+            support_check += "Check that student_intro serves this choice and gives away no practice answer."
+        elif work_order.get("delivery") == "student_slides":
+            support_check += "Any selected slide introduction is written separately after these questions are checked."
+
     user = f"""Check this sheet the way a teacher checks one before copying it for the class.
 
 THE REQUEST
@@ -2401,7 +2427,7 @@ THE REQUEST
 - Grade: {grade}
 - Template: {template_id}
 - Topic (the teacher's own words): {work_order.get('topic') or work_order.get('original_prompt') or ''}
-- Questions asked for: {work_order.get('question_count')}
+- Questions asked for: {work_order.get('question_count')}{support_check}
 
 {qa_standards_label}
 {standards_text}
@@ -2836,7 +2862,7 @@ def run_format_agent(
 
     use_worksheet_layout = (bool(content_output.get("sources") or content_output.get("passage") or content_output.get("analytic_rubric")) or
                             template_id == "worksheet" and (uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")))
-    if renderer == "gemini" and not use_worksheet_layout:
+    if renderer == "gemini" and not use_worksheet_layout and not work_order.get("student_support"):
         try:
             from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
             student_html = render_worksheet_html(
@@ -3186,7 +3212,7 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
 
     use_worksheet_layout = (bool(content_output.get("sources") or content_output.get("passage") or content_output.get("analytic_rubric")) or
                             template_id == "worksheet" and (uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")))
-    if renderer == "gemini" and not use_worksheet_layout:
+    if renderer == "gemini" and not use_worksheet_layout and not work_order.get("student_support"):
         try:
             from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
             html = render_worksheet_html(

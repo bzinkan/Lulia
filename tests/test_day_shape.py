@@ -132,7 +132,7 @@ def test_slides_are_made_from_a_finished_sheet_of_the_week(monkeypatch):
              assignment_id, teacher["teacher_id"], class_id, owner_plan, Json({"questions": [{"number": 1}]}))
     made_from = []
 
-    def fake_deck(source, teacher_id, client=None):
+    def fake_deck(source, teacher_id, client=None, student_support=None):
         made_from.append(str(source["assignment_id"]))
         return {"applied": True, "assignment_id": "deck-1", "summary": "6 slides", "slide_count": 6}
 

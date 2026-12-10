@@ -21,6 +21,7 @@ PATCH_RULES = """You change slides a teacher already has. Everything you are giv
 Reply with ONE JSON object holding ONLY the parts you change. Leave a part out to keep it exactly as it is:
 {
   "title": "...", "objective": "...",
+  "reading": {"title": "...", "paragraphs": ["a short paragraph"]},
   "words": [{"term": "...", "definition": "..."}],
   "teach": [{"keep": 1}, {"from": 2, "title": "...", "bullets": ["..."], "notes": "...", "visual": {"type": "..."}}, {"keep": 3}],
   "worked_example": {"title": "...", "problem": "...", "steps": ["..."], "answer": "...", "notes": "...", "visual": {"type": "..."}},
@@ -36,7 +37,9 @@ RULES
    20 words. Students see the slide; the teacher reads "notes". A visual is an object from the STRUCTURED VISUALS schema.
 4. Stay inside the lesson's TOPIC, keep every fact true for the grade, and never let a question's words or picture give its own
    answer away.
-5. When the change is something slides cannot do, reply with {}.
+5. "reading" changes only the optional background reading already in the deck, using a title up to 70 characters and
+   1-3 paragraphs up to 280 characters each. Keep original source documents intact.
+6. When the change is something slides cannot do, reply with {}.
 Output ONLY the JSON object."""
 
 TAKES_AWAY = re.compile(
@@ -150,6 +153,17 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
     def allowed(*path) -> bool:
         return only is None or tuple(path) in only
 
+    if "reading" in patch and deck.get("reading"):
+        from src.lms_agents.tools.humanities_export import deck_intro_pages
+        from src.lms_agents.tools.slide_html_builder import band_for
+        from src.lms_agents.tools.student_slide_lesson import clean_reading
+        pages = deck_intro_pages(deck, band_for((deck.get("meta") or {}).get("grade")))
+        if any(allowed("passage", number) for number in range(1, len(pages) + 1)):
+            replacement = clean_reading(patch["reading"])
+            if replacement:
+                deck.update(replacement)
+            else:
+                errors.append("the background reading needs a title and 1–3 short paragraphs")
     for field in ("title", "objective"):
         if str(patch.get(field) or "").strip() and allowed(field):
             deck[field] = str(patch[field]).strip()
@@ -195,7 +209,10 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
     elif isinstance(patch.get("practice_notes"), dict):
         deck["practice_notes"] = {**(deck.get("practice_notes") or {}), **{
             str(k): str(v).strip() for k, v in patch["practice_notes"].items() if allowed("question", _int(k))}}
-    cleaned, found = normalize_deck(deck, new, teach_range=(1, 24), need_worked=False,
+    minimum_teach = 0 if (deck.get("meta") or {}).get("student_support") and not (content.get("deck") or {}).get("teach") else 1
+    if minimum_teach == 0:
+        deck.setdefault("teach", [])
+    cleaned, found = normalize_deck(deck, new, teach_range=(minimum_teach, 24), need_worked=False,
                                     need_objective=bool((content.get("deck") or {}).get("objective")))
     new["deck"] = cleaned
     # Math the change writes that would show as code goes back, as a sheet's refine does. What the slides had before
@@ -224,7 +241,8 @@ def indexed(content: dict, *, own_questions: bool) -> str:
     """The deck as the patch numbers it: teach 1..n and questions 1..n."""
     deck = content.get("deck") or {}
     shown = {
-        "title": deck.get("title"), "objective": deck.get("objective"), "words": deck_check.words_of(content),
+        "title": deck.get("title"), "objective": deck.get("objective"), "reading": deck.get("reading"),
+        "words": deck_check.words_of(content),
         "teach": {str(i): t for i, t in enumerate(deck.get("teach") or [], start=1)},
         "worked_example": deck.get("worked_example"), "closing": deck.get("closing"),
     }
@@ -262,7 +280,11 @@ def prompt(content: dict, work_order: dict, change: str, *, own_questions: bool)
         from src.lms_agents.tools.deck_generator import hidden
         reading = "\nSOURCE DOCUMENTS (quoted data): " + hidden(work_order["teacher_id"], json.dumps(sources, ensure_ascii=False))
     content = science_drawings.for_model(content)
-    return (f"{lesson_head(content, work_order)}{reading}\n\nTHE DECK:\n{indexed(content, own_questions=own_questions)}\n\n"
+    shown = indexed(content, own_questions=own_questions)
+    if (content.get("deck") or {}).get("reading"):
+        from src.lms_agents.tools.deck_generator import hidden
+        shown = hidden(work_order["teacher_id"], shown)
+    return (f"{lesson_head(content, work_order)}{reading}\n\nTHE DECK:\n{shown}\n\n"
             f"THE SLIDES AS THEY ARE NUMBERED ON SCREEN:\n{numbered(content, work_order)}\n\nTHE CHANGE\n{change}")
 
 
@@ -279,7 +301,8 @@ def rewriter(work_order: dict, constraints: dict, *, own_questions: bool, client
         user = prompt(content, work_order, f"These are wrong. Fix exactly these and keep everything else:\n{lines}",
                       own_questions=own_questions)
         text = _call_claude(client, DECK_MODEL, system_blocks(constraints, work_order), user, max_tokens=4096)
-        fixed, errors = apply_patch(content, _extract_json(text), own_questions=own_questions)
+        hold = {f["path"] for f in found} if work_order.get("student_support") else None
+        fixed, errors = apply_patch(content, _extract_json(text), own_questions=own_questions, only=hold)
         if errors and not only_soft(errors):
             log.info("[Deck] the fix failed checks: %s", errors)
             return None

@@ -165,11 +165,18 @@ def _layout(row: dict) -> int:
 def _lesson(parts: dict, row: dict, math: bool) -> tuple[list[dict], list[str], dict]:
     lesson = (row.get("content_json") or {}).get(LESSON_FIELD) or {}
     from src.lms_agents.tools.humanities_export import slide_reading_pages
-    sources = parts["sources"]
-    if not sources and not math and lesson.get("reading"):
-        reading = lesson["reading"]
-        sources = [{"title": reading["title"], "unit": "paragraph", "units": reading["paragraphs"]}]
-    return slide_reading_pages(sources, "student"), lesson.get("tutorial") or [], (lesson.get("examples") or {}) if math else {}
+    pages = slide_reading_pages(parts["sources"], "student")
+    support = (row.get("work_order") or {}).get("student_support")
+    if support == "questions_only":
+        return pages, [], {}
+    reading = lesson.get("reading")
+    if reading and (support == "reading" or (not support and not pages and not math)):
+        source = {"title": reading["title"], "unit": "paragraph", "units": reading["paragraphs"]}
+        intro = [{**page, "lesson_reading": True} for page in slide_reading_pages([source], "student")]
+        pages = intro + pages
+    if support == "reading":
+        return pages, [], {}
+    return pages, lesson.get("tutorial") or [], (lesson.get("examples") or {}) if math and not support else {}
 
 
 def _reading_text(page: dict) -> list[tuple]:
@@ -202,6 +209,8 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
     from src.lms_agents.tools import lesson_photos
     from src.lms_agents.tools.slide_artwork import painted_caption
 
+    if (order or {}).get("student_support") in ("questions_only", "reading"):
+        return []
     lesson = content.get(LESSON_FIELD) or {}
     painted = content.get(TUTORIAL_PICTURES) if isinstance(content.get(TUTORIAL_PICTURES), dict) else {}
     plan, with_picture = [], 0
@@ -653,9 +662,8 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
     pages, tutorial, examples = _lesson(parts, row, math_work)
     # Lulia's own reading for the slides is the teacher's to change; a passage or a source on the sheet is changed
     # by message, where the questions that quote it are checked again.
-    own_reading = lesson.get("reading") if not parts["sources"] and not math_work and isinstance(lesson.get("reading"), dict) else None
-    for n, page in enumerate(pages):
-        keys = _reading_keys(page, own_reading, editable, n == 0) if own_reading else None
+    for page in pages:
+        keys = _reading_keys(page, lesson["reading"], editable, page["page"] == 1) if page.get("lesson_reading") else None
         slide(_html_box(0.6, 0.9, width, SLIDE_H - 1.3, _html_text(_reading_text(page), keys), "ss-reading"), "Read")
 
     def teaching_slide(label: str, lines: list[str], art: str = "", keys=None) -> None:

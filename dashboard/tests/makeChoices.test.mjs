@@ -139,3 +139,28 @@ test('both types of slides can explicitly request the Sunburst photo style or th
   }
   assert.deepEqual(choiceTurn({ kind: 'worksheet', imageStyle: 'photorealistic' }, true), {});
 });
+test('the Create workspace sends the chosen student support for a worksheet or either slide deck', () => {
+  for (const studentSupport of ['questions_only', 'tutorial', 'reading']) {
+    assert.deepEqual(choiceTurn({ kind: 'worksheet', studentSupport }, false), { student_support: studentSupport });
+    for (const slides of ['slide_deck', 'student_slides']) {
+      assert.deepEqual(choiceTurn({ kind: 'slides', slides, studentSupport }, true),
+        { template_id: slides, google: 'slides', student_support: studentSupport });
+    }
+  }
+  for (const studentSupport of ['', 'unknown']) {
+    assert.deepEqual(choiceTurn({ kind: 'worksheet', studentSupport }, true), {});
+  }
+  assert.deepEqual(choiceTurn({ kind: 'teacher_guide', studentSupport: 'reading' }, false), { template_id: 'teacher_guide' });
+});
+
+test('the Make dialog and day shortcuts carry the support into Create', () => {
+  for (const target of [{ standard: '6.G.1' }, { lesson: '6.1' }, { day: '2026-12-10' }]) {
+    for (const item of ['worksheet', 'slide_deck', 'student_slides']) {
+      const href = makeHref('c1', target, item, null, 'questions_only');
+      assert.equal(makeTurn(href.split('?')[1]).student_support, 'questions_only');
+    }
+  }
+  for (const [item, support] of [['worksheet', 'unknown'], ['key_terms', 'reading']]) {
+    assert.equal(makeTurn(`class=c1&standard=X&make=${item}&student_support=${support}`).student_support, undefined);
+  }
+});

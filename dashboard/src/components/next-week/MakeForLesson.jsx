@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
+import StudentSupportSelect from '@/components/StudentSupportSelect';
 import MakeChoices from '@/components/curriculum/MakeChoices';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { makeHref, quickMakes } from '@/lib/makeChoices.mjs';
@@ -13,6 +14,7 @@ import { makeHref, quickMakes } from '@/lib/makeChoices.mjs';
 export default function MakeForLesson({ classId, target, dayName, className = '' }) {
   const [driveOn, setDriveOn] = useState(false);
   const [more, setMore] = useState(false);
+  const [studentSupport, setStudentSupport] = useState('');
 
   useEffect(() => {
     let live = true;
@@ -26,9 +28,10 @@ export default function MakeForLesson({ classId, target, dayName, className = ''
     <section aria-label="Make something for this lesson" className={`rounded-xl px-3 py-2.5 ${className}`}
       style={{ background: 'white', border: '1px solid var(--border)' }}>
       <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--teal, #4E8C96)' }}>Make something for this lesson</p>
+      <StudentSupportSelect value={studentSupport} onChange={setStudentSupport} />
       <div className="flex flex-wrap gap-2 mt-2">
         {quickMakes(driveOn).map((make) => (
-          <Link key={make.id} href={makeHref(classId, target, make.id, make.file)} className={button}
+          <Link key={make.id} href={makeHref(classId, target, make.id, make.file, studentSupport)} className={button}
             style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> {make.label}
           </Link>
@@ -43,7 +46,7 @@ export default function MakeForLesson({ classId, target, dayName, className = ''
       </p>
       {more && (
         <div className="mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
-          <MakeChoices classId={classId} target={target} />
+          <MakeChoices classId={classId} target={target} lessonSupport={studentSupport} />
         </div>
       )}
     </section>

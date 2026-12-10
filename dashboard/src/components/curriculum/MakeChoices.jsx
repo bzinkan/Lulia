@@ -7,7 +7,8 @@ import { Loader2, Sparkles } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
-import { LEVELS, filesFor, groupsFor, itemFor, levelOf, makeHref } from '@/lib/makeChoices.mjs';
+import StudentSupportSelect from '@/components/StudentSupportSelect';
+import { LEVELS, canChooseSupport, filesFor, groupsFor, itemFor, levelOf, makeHref } from '@/lib/makeChoices.mjs';
 
 const LAST = 'lulia.make.last';
 
@@ -23,11 +24,12 @@ function Chip({ on, disabled, title, onClick, children }) {
 }
 
 /** `target` is { standard: code } or { lesson: key }. `note` is a line above the button, such as another grade's. */
-export default function MakeChoices({ classId, target, note }) {
+export default function MakeChoices({ classId, target, note, lessonSupport }) {
   const { classes, refreshClasses } = useClassContext();
   const [driveOn, setDriveOn] = useState(false);
   const [chosen, setChosen] = useState('worksheet');
   const [file, setFile] = useState(null);
+  const [studentSupport, setStudentSupport] = useState('');
   const [level, setLevel] = useState(() => levelOf(classes.find((c) => c.class_id === classId)));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -81,6 +83,9 @@ export default function MakeChoices({ classId, target, note }) {
       </div>
       <p className="text-[12.5px] mt-2" style={{ color: 'var(--text-mid)' }}>{item.hint}.</p>
 
+      {lessonSupport === undefined && canChooseSupport(item.id) &&
+        <StudentSupportSelect value={studentSupport} onChange={setStudentSupport} />}
+
       {files.length > 1 && (
         <div className="mt-4" role="radiogroup" aria-label="As a">
           <p className={label} style={{ color: 'var(--text-mid)' }}>As a</p>
@@ -102,7 +107,7 @@ export default function MakeChoices({ classId, target, note }) {
       {note && <p className="text-[12.5px] mt-3 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>{note}</p>}
       {error && <p role="alert" className="text-[12.5px] mt-3" style={{ color: 'var(--red, #B91C1C)' }}>{error}</p>}
 
-      <Link href={makeHref(classId, target, item.id, as?.id)} aria-disabled={saving} onClick={(e) => { if (saving) e.preventDefault(); }}
+      <Link href={makeHref(classId, target, item.id, as?.id, lessonSupport ?? studentSupport)} aria-disabled={saving} onClick={(e) => { if (saving) e.preventDefault(); }}
         className={`action-primary mt-4 w-full py-2.5 rounded-xl font-semibold text-[14px] flex items-center justify-center gap-2 ${saving ? 'opacity-60' : ''}`}>
         <Sparkles className="w-4 h-4" aria-hidden="true" /> Make {item.label.replace(/^(?!Google)./, (c) => c.toLowerCase())}
       </Link>

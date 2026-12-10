@@ -67,7 +67,8 @@ def test_grade_7_catalog_pick_keeps_period_2_audience_key_and_exact_alignment(st
                                                    "tier": "state", "search": code})
     assert [s["standard_id"] for s in band.json()["standards"]] == [rows[-1][1]]
 
-    body = {"class_id": section, "action": "from_catalog", "catalog_grade": "7", "template_id": "worksheet"}
+    body = {"class_id": section, "action": "from_catalog", "catalog_grade": "7", "template_id": "worksheet",
+            "student_support": "questions_only"}
     for _, wrong in rows[1:]:
         denied = client.post("/api/v1/create/turns", json={**body, "catalog_standard_id": wrong})
         assert denied.status_code == 400, denied.text
@@ -76,6 +77,7 @@ def test_grade_7_catalog_pick_keeps_period_2_audience_key_and_exact_alignment(st
     assert response.status_code == 200, response.text
     aid = response.json()["message"]["artifact_id"]
     work = sent[0]
+    assert work["student_support"] == "questions_only"
     assert (work["class_id"], work["course_name"], work["period"], work["grade_level"]) == (section, "Algebra 1", "Period 2", "9")
     assert _sql("SELECT class_id::text, work_order FROM assignments WHERE assignment_id=%s", (aid,)) == (section, work)
     assert _sql("SELECT COUNT(*) FROM assignments WHERE class_id=%s", (other_period,))[0] == 0

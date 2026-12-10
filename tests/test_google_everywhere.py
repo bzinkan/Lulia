@@ -274,7 +274,7 @@ def test_google_slides_of_a_sheet_makes_the_slides_first(world, google_on, monke
     world["threads"][tid]["context"]["artifact_id"] = ARTIFACT_ID
     deck_id = str(uuid.uuid4())
 
-    def _deck(source, teacher, client=None):
+    def _deck(source, teacher, client=None, student_support=None):
         world["artifacts"][deck_id] = _artifact("complete", assignment_id=deck_id, output_template_id="slide_deck")
         return {"applied": True, "assignment_id": deck_id, "version": 2, "summary": "6 slides."}
     monkeypatch.setattr(deck_generator, "make_deck", _deck)
