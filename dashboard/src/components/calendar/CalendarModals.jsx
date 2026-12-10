@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { X, Trash2, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useChangedSince, useCloseGuard } from '@/components/CloseGuard';
+import { hasEntries } from '@/lib/closeGuard.mjs';
 import PacingLessonReference from '@/components/PacingLessonReference';
 import BoardView from '@/components/BoardView';
 import { dayStory, storyHeading } from '@/lib/weekStory.mjs';
@@ -78,6 +80,9 @@ export function ItemModal({ date, item, onDone, onClose }) {
   const [day, setDay] = useState(item?.date || date);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const changed = useChangedSince({ kind, title, details, start, end, day });
+  const unsaved = item ? changed : hasEntries({ title, details, start, end });
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: item ? 'your change' : 'this item' });
 
   async function run(fn) {
     setSaving(true); setError(null);
@@ -96,7 +101,7 @@ export function ItemModal({ date, item, onDone, onClose }) {
     <Shell
       title={item ? 'Edit' : `Add to ${longDate(date)}`}
       subtitle={item ? longDate(day) : 'Only you see this. It shows on the calendar for every class.'}
-      onClose={onClose}
+      onClose={requestClose}
       footer={<>
         {item && (
           <button onClick={remove} disabled={saving}
@@ -105,9 +110,10 @@ export function ItemModal({ date, item, onDone, onClose }) {
             <Trash2 className="w-4 h-4" /> Delete
           </button>
         )}
-        <CancelSave onClose={onClose} onSave={save} saving={saving} disabled={!title.trim()} />
+        <CancelSave onClose={requestClose} onSave={save} saving={saving} disabled={!title.trim()} />
       </>}
     >
+      {guard}
       <div className="grid grid-cols-4 gap-1.5 mb-3">
         {ITEM_KINDS.map(k => {
           const on = kind === k.id;
@@ -186,6 +192,8 @@ export function DayTypeModal({ date, school, onDone, onClose, pickDates = false,
   const [label, setLabel] = useState(ownDay ? (ownDay.label === OWN_DEFAULT_LABEL ? '' : ownDay.label || '') : school?.label || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const unsaved = useChangedSince({ from, through, dayType, label });
+  const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: pickDates ? 'these days off' : 'your change to this day' });
   const count = weekdaysBetween(from, through);
   const types = classId ? [...DAY_TYPES, OWN_DAY] : DAY_TYPES;
   const own = dayType === OWN_DAY.id;
@@ -229,8 +237,9 @@ export function DayTypeModal({ date, school, onDone, onClose, pickDates = false,
   return (
     <Shell title={pickDates ? 'Mark days off' : longDate(date)}
       subtitle={pickDates ? 'A break, a holiday, a PD day: Next Week plans no lessons on days off.' : 'What kind of day is it?'}
-      onClose={onClose}
-      footer={<CancelSave onClose={onClose} onSave={save} saving={saving} />}>
+      onClose={requestClose}
+      footer={<CancelSave onClose={requestClose} onSave={save} saving={saving} />}>
+      {guard}
       {pickDates && (
         <div className="flex gap-2 mb-3">
           {dateInput(from, v => { setFrom(v); if (through < v) setThrough(v); }, 'From')}

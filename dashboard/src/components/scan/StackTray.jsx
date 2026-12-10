@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { AlertTriangle, CheckCircle, FileQuestion, FileText, Lightbulb, Loader2, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
+import { useCloseGuard } from '@/components/CloseGuard';
 import {
   NOT_LULIA, PAGE_KINDS, SIDES, canGrade, fileLine, gradeBlock, headline, kindSheets, pagesWords, papersToGrade, readingLine,
   scanTip, sheetGroups, showNotLulia, startingClass, startingKind, uncodedLine, whyNotYet,
@@ -96,9 +97,11 @@ function SheetCheck({ assignmentId, made, onClose, onReady }) {
     }
   }, [assignmentId]);
   useEffect(() => { load(); }, [load]);
+  const [keyUnsaved, setKeyUnsaved] = useState(false);
+  const { requestClose, guard } = useCloseGuard(keyUnsaved, onClose, { what: 'your changes to the key' });
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[70]" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[70]" onClick={requestClose}>
       <div
         className="rounded-card w-full max-w-5xl mx-4 max-h-[92vh] overflow-y-auto p-5" role="dialog" aria-modal="true" aria-label="Check this worksheet"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }} onClick={(e) => e.stopPropagation()}
@@ -113,8 +116,9 @@ function SheetCheck({ assignmentId, made, onClose, onReady }) {
               {' '}Names are covered before any page is graded.
             </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
+          <button type="button" onClick={requestClose} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
         </div>
+        {guard}
         {!sheet && !failed && (
           <p className="text-[13px] flex items-center gap-2" style={{ color: 'var(--text-mid)' }}><Loader2 className="w-4 h-4 animate-spin" /> Opening the worksheet…</p>
         )}
@@ -126,7 +130,7 @@ function SheetCheck({ assignmentId, made, onClose, onReady }) {
         )}
         {sheet && (
           <>
-            <OwnSheetEditor sheet={sheet} onSaved={setSheet} />
+            <OwnSheetEditor sheet={sheet} onSaved={setSheet} onUnsaved={setKeyUnsaved} />
             <div className="flex flex-wrap items-center gap-3 mt-4 pt-4" style={{ borderTop: '1px solid var(--border)' }}>
               <button type="button" className={`action-primary ${button}`} disabled={!sheet.ready} onClick={onReady}>
                 Line the pages up with it
