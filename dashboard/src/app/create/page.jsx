@@ -26,7 +26,8 @@ import { opensUpload } from '@/lib/fileQuiz.mjs';
 import { keptIn } from '@/lib/ownSheets.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
-import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems } from '@/lib/makeChoices.mjs';
+import StudentSupportSelect from '@/components/StudentSupportSelect';
+import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, canChooseSupport, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems } from '@/lib/makeChoices.mjs';
 import { iso, planningDay } from '@/lib/schoolWeek.mjs';
 import { dayTurn, todayCard } from '@/lib/todayCard.mjs';
 import useChatPictures from '@/components/chat/useChatPictures';
@@ -368,7 +369,7 @@ export default function CreatePage() {
   }
 
   function chooseKind(kind) {
-    setChoice((was) => (kind === 'slides' && was.kind === 'slides' ? was : { kind }));
+    setChoice((was) => (kind === was.kind ? was : { kind, studentSupport: was.studentSupport }));
     setMoreOpen(false);
   }
 
@@ -572,6 +573,9 @@ export default function CreatePage() {
               </label>
             ))}</div>
           </fieldset>}
+          {fresh && canChooseSupport(choice.kind === 'slides' ? choice.slides : choice.kind) &&
+            <StudentSupportSelect value={choice.studentSupport} disabled={busy}
+              onChange={studentSupport => setChoice(current => ({ ...current, studentSupport }))} />}
           {fresh && choice.kind === 'slides' && choice.slides && <fieldset className="cw-slide-kinds">
             <legend>Image style</legend>
             <div>{SLIDE_IMAGE_STYLES.filter(style => !photoClass || style.id === 'photorealistic').map(style => (

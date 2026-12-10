@@ -285,6 +285,9 @@ def fit_brief_to_sheet(brief: dict, work_order: dict) -> dict:
         return brief
     if "scaffolds_required" in brief:
         brief["scaffolds_required"] = normalize_scaffolds(brief.get("scaffolds_required"))
+        if work_order.get("student_support"):
+            from src.lms_agents.tools.student_support import OPTIONAL_SCAFFOLDS
+            brief["scaffolds_required"] = [box for box in brief["scaffolds_required"] if box not in OPTIONAL_SCAFFOLDS]
         shown = shown_boxes(work_order)
         if shown is not None:           # built like the teacher's sheet: its help boxes, and no others (Phase 185)
             brief["scaffolds_required"] = [box for box in brief["scaffolds_required"] if box in shown]
@@ -637,7 +640,9 @@ for review. The curriculum_context section of your brief should reflect this."""
         curriculum_section = "\n\nCURRICULUM POSITION: (no curriculum set for this class — generate from standards alone)\n"
 
     from src.lms_agents.tools import grade_line, sheet_level
-    limits = grade_line.writer_block(curriculum_output.get("grade_line")) + sheet_level.writer_block(work_order)
+    from src.lms_agents.tools import student_support
+    limits = (grade_line.writer_block(curriculum_output.get("grade_line")) + sheet_level.writer_block(work_order)
+              + student_support.writer_block(work_order))
 
     return f"""Generate a Pedagogy Brief for the following assignment request.
 

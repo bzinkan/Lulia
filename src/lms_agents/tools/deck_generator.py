@@ -103,6 +103,10 @@ def build_prompt(content: dict, work_order: dict, *, constraints: dict, revision
         {"type": "text", "text": _CONTENT_STATIC_RULES, "cache_control": {"type": "ephemeral"}},
         {"type": "text", "text": _DECK_RULES + "\n" + _constraints_block(constraints, grade, subject) + crew.math_writing_guidance(grade, subject)},
     ]
+    if work_order.get("student_support") == "tutorial":
+        system_blocks[1]["text"] += ("\nFor this short tutorial write exactly ONE teach slide and ONE short worked "
+                                     "example using different details from the practice questions. Omit the "
+                                     "objective, closing and vocabulary. Build on the supplied introduction if present.")
     questions = [q for q in (content.get("questions") or []) if isinstance(q, dict)]
     codes = sorted({str(q.get("standard_code")) for q in questions if q.get("standard_code")})
     glossary = content.get("standards_glossary") if isinstance(content.get("standards_glossary"), dict) else {}
@@ -118,6 +122,8 @@ def build_prompt(content: dict, work_order: dict, *, constraints: dict, revision
     }
     from src.lms_agents.tools.humanities_export import model_readings
     sources = model_readings(content)
+    if work_order.get("student_support") == "tutorial" and content.get("student_support") == "tutorial" and content.get("student_intro"):
+        sheet["introduction"] = content["student_intro"]
     if sources:
         sheet["sources"] = sources
     sections = [
@@ -305,13 +311,19 @@ def report_of(report: dict, slides: list[dict], *, attempts: int = 1) -> dict:
 
 
 def summary_of(counts: dict) -> str:
-    bits = (["the goal"] if counts.get("objective") else []) + [f"{counts.get('teach', 0)} teach slides"]
+    bits = ["the goal"] if counts.get("objective") else []
+    if counts.get("passage"):
+        bits.append("a reading")
+    if counts.get("teach"):
+        bits.append(f"{counts['teach']} teach slide{'' if counts['teach'] == 1 else 's'}")
     if counts.get("worked"):
         bits.append("a worked example")
     if counts.get("practice"):
         bits.append(f"{counts['practice']} practice slide{'' if counts['practice'] == 1 else 's'}")
     if counts.get("closing"):
         bits.append("a closing question")
+    if not bits:
+        return "the title"
     return (", ".join(bits[:-1]) + " and " if len(bits) > 1 else "") + bits[-1]
 
 
@@ -326,7 +338,7 @@ def checked_words(report: dict) -> str:
     return "Every slide was checked."
 
 
-def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
+def make_deck(source: dict, teacher_id: str, *, client=None, student_support: str | None = None) -> dict:
     """Write the `deck` section for ``source`` and store the deck as a new
     assignment row. Returns ``applied`` True with the new ``assignment_id`` /
     ``version`` / ``slide_count`` / ``summary``, or ``applied`` False with a
@@ -350,6 +362,9 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
     source_id = str(source.get("assignment_id"))
     work_order = _work_order_from_row(source)
     work_order["teacher_id"] = str(teacher_id)
+    if student_support is not None:
+        work_order["student_support"] = student_support
+    support = work_order.get("student_support")
     grade = str(work_order.get("grade_level") or "")
     subject = str(work_order.get("subject") or "")
     constraints = pack_constraints(grade, subject)
@@ -364,30 +379,51 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
     notes: list[str] = []
     deck: dict = {}
     with usage_context(agent="deck", assignment_id=source_id, teacher_id=str(teacher_id), work_order_id=tag):
-        for attempt in range(MAX_ATTEMPTS):
-            system_blocks, user = build_prompt(content, work_order, constraints=constraints, revision_notes=notes or None)
-            try:
-                if content.get("sources") or content.get("passage"):
-                    user = hidden(teacher_id, user)
-                text = _call_claude(client, DECK_MODEL, system_blocks, user, max_tokens=4096)
-            except Exception as exc:  # noqa: BLE001
-                raise DeckFailed(f"the model call failed: {exc}") from exc
-            deck, errors = normalize_deck(_extract_json(text), content)
-            if not errors:
-                break
-            notes = errors
-            log.info(f"[Deck] attempt {attempt + 1} failed checks: {errors}")
+        if support:
+            content = deepcopy(content)
+            if isinstance(content.get("scaffolds"), dict):
+                content["scaffolds"].pop("self_check_prompt", None)
+        if support in ("questions_only", "reading"):
+            # The source sheet already has checked practice questions; only a missing reading needs writing.
+            if support == "reading":
+                from src.lms_agents.tools import student_slide_lesson
+                lesson = student_slide_lesson.saved_section(content, support) or student_slide_lesson.write(work_order, content, client=client)
+                reading = lesson.get("reading")
+                if not reading:
+                    raise DeckFailed("Lulia could not write the background reading for these slides.")
+                deck["reading"] = reading
         else:
-            return {
-                "applied": False,
-                "assignment_id": source_id,
-                "source_assignment_id": source_id,
-                "version": version,
-                "template": source.get("output_template_id"),
-                "note": "I could not write a clean deck for that sheet. " + " ".join(notes[:3]),
-                "errors": notes,
-                "model": DECK_MODEL,
-            }
+            for attempt in range(MAX_ATTEMPTS):
+                system_blocks, user = build_prompt(content, work_order, constraints=constraints, revision_notes=notes or None)
+                try:
+                    if content.get("sources") or content.get("passage") or content.get("student_intro"):
+                        user = hidden(teacher_id, user)
+                    text = _call_claude(client, DECK_MODEL, system_blocks, user, max_tokens=4096)
+                except Exception as exc:  # noqa: BLE001
+                    raise DeckFailed(f"the model call failed: {exc}") from exc
+                raw = _extract_json(text)
+                if support == "tutorial" and isinstance(raw, dict):
+                    raw = {k: raw.get(k) for k in ("title", "teach", "worked_example", "practice_notes")}
+                    if isinstance(raw["teach"], list):
+                        raw["teach"] = raw["teach"][:1]
+                    deck, errors = normalize_deck(raw, content, teach_range=(1, 1), need_objective=False)
+                else:
+                    deck, errors = normalize_deck(raw, content)
+                if not errors:
+                    break
+                notes = errors
+                log.info(f"[Deck] attempt {attempt + 1} failed checks: {errors}")
+            else:
+                return {
+                    "applied": False,
+                    "assignment_id": source_id,
+                    "source_assignment_id": source_id,
+                    "version": version,
+                    "template": source.get("output_template_id"),
+                    "note": "I could not write a clean deck for that sheet. " + " ".join(notes[:3]),
+                    "errors": notes,
+                    "model": DECK_MODEL,
+                }
 
         from src.lms_agents.tools import science_drawings, slide_artwork
 
@@ -398,7 +434,7 @@ def make_deck(source: dict, teacher_id: str, *, client=None) -> dict:
         new_content = deepcopy(content)
         deck["meta"] = {"grade": grade, "subject": subject, "codes": codes, "model": DECK_MODEL,
                         "source_assignment_id": source_id,
-                        **{k: work_order[k] for k in ("art_subject", "topic", "humanities_activity") if work_order.get(k)}}
+                        **{k: work_order[k] for k in ("art_subject", "topic", "humanities_activity", "student_support") if work_order.get(k)}}
         deck["title"] = deck.get("title") or f"{content.get('title') or 'Lesson'}"
         new_content["deck"] = deck
         # The cover picture and the check take about as long as each other, so they run side by side.

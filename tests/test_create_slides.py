@@ -314,6 +314,42 @@ def test_slides_with_no_topic_ask_for_one_and_then_make_them(science):
     assert science["enqueued"][0][1]["output_template_id"] == "slide_deck" and science["enqueued"][0][1]["topic"] == "photosynthesis"
 
 
+@pytest.mark.parametrize("template_id", ["worksheet", "student_slides", "slide_deck"])
+@pytest.mark.parametrize("mode", ["questions_only", "tutorial", "reading"])
+def test_create_support_choice_reaches_the_assignment_and_its_next_version(science, template_id, mode):
+    from src.lms_agents.routers.assignments import WorkOrder, build_revision_work_order
+    from src.lms_agents.routers.create import TurnRequest
+
+    request = TurnRequest(message="Make a worksheet on animal body systems 6.LS.4", class_id=CLASS_ID,
+                          template_id=template_id, student_support=mode)
+    turn(**request.model_dump(exclude_none=True))
+    (_, order), = science["enqueued"]
+    assert order["student_support"] == WorkOrder(student_support=mode).student_support
+    assert (order.get("delivery") or order["output_template_id"]) == template_id
+    again = build_revision_work_order({"assignment_id": ASSIGNMENT_ID, "teacher_id": TEACHER_ID,
+                                       "work_order": order}, "regenerate")
+    assert again["student_support"] == mode
+
+
+def test_regenerating_questions_only_keeps_the_requested_number_of_problems():
+    from src.lms_agents.routers.assignments import build_revision_work_order
+
+    source = {"assignment_id": ASSIGNMENT_ID, "teacher_id": TEACHER_ID, "output_template_id": "slide_deck",
+              "questions": [{"question_number": n} for n in range(1, 13)],
+              "work_order": {"student_support": "questions_only", "deck_from": "topic", "count_asked": True}}
+    again = build_revision_work_order(source, "make_easier")
+    assert again["count_asked"] and again["question_count"] == 12
+    assert td.plan(question_count=again["question_count"], student_support=again["student_support"])["questions"] == 12
+
+
+def test_clarification_keeps_the_choice_until_that_material_is_made(science):
+    asked = turn(message="Make a presentation on body systems", student_support="questions_only")
+    assert asked["message"]["pending"] == "grade_subject"
+    made = turn(thread_id=asked["thread_id"], message="6th grade science")
+    assert science["enqueued"][0][1]["student_support"] == "questions_only"
+    assert "student_support" not in made["context"]
+
+
 def test_the_pages_slides_choice_makes_that_kind(science):
     out = turn(message="Animal Body Systems 6.LS.4", class_id=CLASS_ID, google="slides", template_id="student_slides")
     (_, order), = science["enqueued"]
@@ -388,7 +424,7 @@ def test_a_sheet_on_screen_becomes_slides_students_fill_in_with_no_model(science
     from src.lms_agents.tools import assignment_refiner
     made = str(uuid.uuid4())
 
-    def _as(source, teacher):
+    def _as(source, teacher, *, client=None, student_support=None):
         science["artifacts"][made] = _artifact("complete", assignment_id=made, delivery="student_slides")
         return {"applied": True, "assignment_id": made, "version": 2, "summary": "12 slides, one for each question, with a box to type in."}
     monkeypatch.setattr(assignment_refiner, "as_student_slides", _as)
@@ -459,6 +495,84 @@ def test_student_slides_are_named_and_staged_as_slides():
 # ---------------------------------------------------------------------------
 # 4. Writing slides from a topic
 # ---------------------------------------------------------------------------
+@pytest.mark.parametrize("mode", ["questions_only", "reading", "tutorial"])
+def test_teaching_deck_matches_selected_introduction_in_preview_and_export(mode):
+    from src.lms_agents.tools.assignment_pptx import deck_outline
+    from src.lms_agents.tools.slide_html_builder import deck_slides
+
+    order = {**SCIENCE, "student_support": mode}
+    counts = td.plan(None, 3, student_support=mode)
+    raw = {**_topic_raw(teach=6), "reading": {"title": "Background", "paragraphs": ["Tissues form organs."]}}
+    content, errors = td.build_content(raw, order, counts)
+    assert not errors
+    preview = deck_slides(content, order)
+    export = deck_outline(content, order)
+    kinds = [s["kind"] for s in preview]
+    assert kinds == [s["kind"] for s in export]
+    assert len(kinds) == counts["total"] and kinds.count("practice") == 3
+    assert kinds.count("passage") == int(mode == "reading")
+    assert ("teach" in kinds) == ("worked" in kinds) == (mode == "tutorial")
+    assert all("It does job" not in s["body"] for s in preview)
+    assert all(not s.get("answer") for s in export if s["kind"] == "practice")
+    assert deck_outline(content, order, teacher=True)[-1]["kind"] == "answer_key"
+
+
+def test_background_reading_and_source_are_both_kept_when_a_sheet_becomes_teaching_slides(stored, monkeypatch):
+    content = {**_content(3), "student_support": "reading", "student_intro": "A grid locates points.",
+               "passage": {"title": "The source map", "text": "The fountain is at the origin."}}
+    monkeypatch.setattr(dg, "_call_claude", lambda *_args, **_kwargs: pytest.fail("the sheet already has a reading"))
+    out = dg.make_deck(_row(content), TEACHER_ID, client=object(), student_support="reading")
+    assert out["applied"]
+    assert out["student_html"].count("A grid locates points.") == 1
+    assert out["student_html"].count("The fountain is at the origin.") == 1
+    assert "Show your work" not in out["student_html"]
+    assert _inserted(stored)[2]["questions"] == content["questions"]
+
+
+def test_small_plain_tutorial_deck_keeps_practice_and_large_decks_keep_the_tutorial_short():
+    for plain in (True, False):
+        small = td.plan(4, 1, plain=plain, student_support="tutorial")
+        assert small == {"teach": 1, "questions": 1, "goal": False, "worked": True, "closing": False, "total": 4}
+        assert td.plan(3, plain=plain, student_support="tutorial")["questions"] == 1
+        long = td.plan(20, plain=plain, student_support="tutorial")
+        assert long["total"] == 20 and long["questions"] == 17 and long["teach"] == 1 and long["worked"]
+
+
+@pytest.mark.parametrize("mode", ["tutorial", "questions_only", "reading"])
+def test_fixing_a_practice_question_keeps_exactly_the_selected_introduction(mode, monkeypatch):
+    from src.lms_agents.crews import assignment_crew
+    from src.lms_agents.tools.slide_html_builder import deck_slides
+
+    order = {**SCIENCE, "student_support": mode}
+    raw = {**_topic_raw(), "reading": {"title": "Background", "paragraphs": ["Tissues form organs."]}}
+    counts = td.plan(3, student_support=mode)
+    original, errors = td.build_content(raw, order, counts)
+    assert not errors and counts["teach"] == 0
+    patch = {**raw, "questions": [{"from": 1, "question_text": "Which organs help a dog run?", "answer": "Muscles."}]}
+    monkeypatch.setattr(dg, "hidden", lambda _teacher_id, text: text)
+    monkeypatch.setattr(assignment_crew, "_call_claude", lambda *_, **__: json.dumps(patch))
+    revised = dp.rewriter(order, {}, own_questions=True, client=object())(
+        original, [{"path": ("question", 1), "what": "Ambiguous question.", "fix": "Clarify."}])
+    assert revised and revised["questions"][0]["question_text"] == "Which organs help a dog run?"
+    assert [s["kind"] for s in deck_slides(revised, order)] == [s["kind"] for s in deck_slides(original, order)]
+
+
+def test_generated_background_can_be_corrected_without_changing_the_original_document():
+    order = {**SCIENCE, "student_support": "reading"}
+    raw = {**_topic_raw(), "reading": {"title": "Background", "paragraphs": ["The original line."]}}
+    content, errors = td.build_content(raw, order, td.plan(4, student_support="reading"))
+    assert not errors
+    content["passage"] = {"title": "Observation log", "text": "The sample has three layers."}
+    change = {"reading": {"title": "Background", "paragraphs": ["An accurate introduction."]},
+              "passage": {"text": "Invented document."}}
+    assert "The original line." in dp.indexed(content, own_questions=True)
+    parts = dc.slide_parts(content, order)
+    for slide, expected in ((2, "An accurate introduction."), (3, "The original line.")):
+        patched, problems = dp.apply_patch(content, change, own_questions=True, only={parts[slide - 1]})
+        assert not problems and patched["deck"]["reading"]["paragraphs"] == [expected]
+        assert patched["passage"] == content["passage"]
+
+
 def test_how_many_slides_there_are():
     assert td.plan() == {"teach": 4, "questions": 3, "goal": True, "worked": True, "closing": True, "total": 11}
     for n in range(td.FEWEST, td.MOST + 1):

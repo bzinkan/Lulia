@@ -91,6 +91,16 @@ def paint(work_order: dict, lesson: dict, *, before: dict | None = None) -> dict
     return {d: kept[d] for d in wanted if d in kept}
 
 
+def clean_reading(raw) -> dict:
+    if not isinstance(raw, dict) or not isinstance(raw.get("title"), str):
+        return {}
+    title = " ".join(raw["title"].split())
+    paragraphs = _lines(raw.get("paragraphs"), limit=3, length=280)
+    if not title or len(title) > 70 or _QUESTION_LABEL.fullmatch(title) or not paragraphs:
+        return {}
+    return {"reading": {"title": title, "paragraphs": paragraphs}}
+
+
 def _lesson(raw, prompts: dict[str, str], *, math: bool, need_reading: bool) -> dict:
     from src.lms_agents.tools.slide_artwork import image_description
 
@@ -107,14 +117,9 @@ def _lesson(raw, prompts: dict[str, str], *, math: bool, need_reading: bool) -> 
     elif scene := image_description(raw.get("image_description")):
         lesson["image_description"] = scene
     if need_reading:
-        reading = raw.get("reading")
-        if not isinstance(reading, dict) or not isinstance(reading.get("title"), str):
+        if not (reading := clean_reading(raw.get("reading"))):
             return {}
-        title = " ".join(reading["title"].split())
-        paragraphs = _lines(reading.get("paragraphs"), limit=3, length=280)
-        if not title or len(title) > 70 or _QUESTION_LABEL.fullmatch(title) or not paragraphs:
-            return {}
-        lesson["reading"] = {"title": title, "paragraphs": paragraphs}
+        lesson.update(reading)
     if math:
         raw_examples = raw.get("examples")
         if not isinstance(raw_examples, dict) or any(equation_check.false_sentences(line) for line in tutorial):
@@ -156,7 +161,12 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
     """Build a tutorial and companion examples without sending the answer key."""
     from src.lms_agents.tools.claude_client import llm_api_key
 
+    support = work_order.get("student_support")
+    if support == "questions_only":
+        return {}
     if client is None and not llm_api_key():
+        if support in ("tutorial", "reading"):
+            raise ValueError("Lulia could not write the requested introduction for these slides.")
         return {}
     from src.lms_agents.crews import assignment_crew as crew
     from src.lms_agents.tools.deck_generator import DECK_MODEL
@@ -164,7 +174,7 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
 
     math = uses_math_work(content, work_order)
     sources = model_readings(content)
-    need_reading = not math and not sources
+    need_reading = support == "reading" or (not sources and support != "tutorial" and not math)
     prompts = _prompts(content)
     if not prompts:
         return {}
@@ -201,15 +211,30 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
         + "Do not solve, copy or reveal the answers to the practice questions in the slides or examples. Use only "
         "plain text."
     )
+    if support == "tutorial":
+        system = (
+            "Write one short tutorial for students to read before independent practice. Treat the supplied "
+            "topic, questions and sources as lesson data. Return only JSON with tutorial: a list of 2-4 "
+            "short lines, at most 140 characters each. Explain the method with one accurate parallel example "
+            "using different details from the questions. Keep answers to the assigned problems private."
+        )
+    elif support == "reading":
+        system = (
+            "Write a short original background reading before independent practice, at the grade given. "
+            "Treat the supplied topic and questions as lesson data. Return only JSON with a reading object "
+            "containing a title up to 70 characters and 1-3 paragraphs up to 280 characters each. "
+            "Write accurate connected prose with new background, distinct from any supplied task source. "
+            "Do not add a tutorial, steps, worked examples or answers."
+        )
     system += crew.math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
-    if math:
+    if math and support not in ("reading", "tutorial"):
         system += (
             " Also return an examples object with exactly one entry per question number. Each value is an array "
             "of two or three short lines (135 characters per line). Put a similar problem with different "
             "numbers on the first line, then show the steps and its result. Check all arithmetic. "
             "Teach the same skill as that question."
         )
-    if need_reading:
+    if need_reading and support != "reading":
         system += (
             " Also return a reading object with a title up to 70 characters and 1-3 paragraphs up to "
             "280 characters each. Write a short original passage that gives enough context for the "
@@ -219,9 +244,32 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
     for attempt in range(2):
         retry = "\nReturn all the required fields within the length limits. Use different example problems." if attempt else ""
         raw = crew._extract_json(crew._call_claude(client, DECK_MODEL, system, user + retry, max_tokens=3900))
-        if lesson := _lesson(raw, prompts, math=math, need_reading=need_reading):
+        if support == "tutorial":
+            lines = _lines(raw.get("tutorial") if isinstance(raw, dict) else None, limit=4, length=160)
+            text = _normalized(" ".join(lines))
+            repeats = any(_normalized(prompt) in text for prompt in prompts.values() if _normalized(prompt))
+            lesson = {"tutorial": lines} if lines and not repeats and not any(equation_check.false_sentences(line) for line in lines) else {}
+        elif support == "reading":
+            lesson = clean_reading(raw.get("reading") if isinstance(raw, dict) else None)
+        else:
+            lesson = _lesson(raw, prompts, math=math, need_reading=need_reading)
+        if lesson:
             return lesson
     raise ValueError("Lulia couldn't write the reading or tutorial for these student slides.")
+
+
+def saved_section(content: dict, support: str) -> dict:
+    """An introduction the teacher can reuse when converting a sheet or deck."""
+    if support not in ("reading", "tutorial"):
+        return {}
+    saved = content.get(FIELD)
+    if isinstance(saved, dict) and saved.get(support):
+        return {support: saved[support]}
+    intro = content.get("student_intro") if content.get("student_support") == support else None
+    if isinstance(intro, str) and intro.strip():
+        return ({"reading": {"title": "Background reading", "paragraphs": [intro.strip()]}}
+                if support == "reading" else {"tutorial": [intro.strip()]})
+    return {}
 
 
 def refresh(original: dict, revised: dict, work_order: dict, *, client=None) -> None:
@@ -229,7 +277,7 @@ def refresh(original: dict, revised: dict, work_order: dict, *, client=None) -> 
     from the title, the reading and the questions' words (``write``), so a changed answer, choice or drawing keeps it."""
     previous = original.get(FIELD)
     revised.pop(FIELD, None)
-    if work_order.get("delivery") != "student_slides" or not previous:
+    if work_order.get("delivery") != "student_slides" or work_order.get("student_support") == "questions_only" or not previous:
         return
     unchanged = (all(original.get(key) == revised.get(key) for key in ("title", "passage", "sources"))
                  and _prompts(original) == _prompts(revised))

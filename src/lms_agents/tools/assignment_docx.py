@@ -172,6 +172,7 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     from src.lms_agents.tools.template_renderer import organizer_wants_lines, packet_days, passage_paragraphs
     from src.lms_agents.tools.humanities_export import cited_content, planner_prompts, rubric_criteria, rubric_lines, rubric_title
     from src.lms_agents.tools.humanities_sources import read_sources
+    from src.lms_agents.tools.student_support import intro
 
     content = check_exportable(row)
     teacher = normalize_variant(variant) == "teacher"
@@ -247,6 +248,9 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
         groups.append({"heading": "", "note": "", "questions": [_question(q, key, teacher, show_points, grade=meta.get("grade"), math_work=math_course(meta)) for q in questions]})
 
     title, source, paragraphs = passage_paragraphs(content.get("passage")) if content.get("passage") else ("", "", [])
+    if section := intro(content):
+        heading, text = section
+        before.insert(0, _box(heading, lines=[text]))
     for prompt in planner_prompts(content, template):
         after.append(_box(prompt, write_lines=2))
     for criterion in rubric_criteria(content):

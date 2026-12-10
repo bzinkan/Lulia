@@ -367,6 +367,7 @@ def form_plan(row: dict) -> dict:
     from src.lms_agents.tools.sheet_text import notation, question_lines, secondary
     from src.lms_agents.tools.humanities_export import reading_pages, rubric_criteria, rubric_lines, rubric_title
     from src.lms_agents.tools.humanities_sources import read_sources
+    from src.lms_agents.tools.student_support import intro
 
     content = check_exportable(row)
     key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
@@ -381,6 +382,11 @@ def form_plan(row: dict) -> dict:
                       "description": instructions[start:start + TEXT_LIMIT]})
     from src.lms_agents.tools.humanities_export import cited_content
     content = cited_content(content)
+    if section := intro(content):
+        heading, text = section
+        text = plain_math(text)
+        for start in range(0, len(text), TEXT_LIMIT):
+            items.append({"title": heading, "textItem": {}, "description": text[start:start + TEXT_LIMIT]})
     # Reserve space for unit numbers; one text item per page keeps every cited unit in the Form.
     for page in reading_pages(read_sources(content), max_chars=TEXT_LIMIT - 300, max_units=14):
         separator = "\n" if page["unit"] == "line" else "\n\n"

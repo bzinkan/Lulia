@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
+from src.lms_agents.tools.student_support import StudentSupport
 from psycopg2.extras import RealDictCursor, Json
 from pydantic import BaseModel, Field
 
@@ -69,6 +70,7 @@ class WorkOrder(BaseModel):
     standards_ids: list[str] = []
     subject: str = "Mathematics"
     grade_level: str = "4"
+    student_support: Optional[StudentSupport] = None
     question_count: int = 10
     difficulty_distribution: dict = {"easy": 3, "medium": 4, "hard": 3}
     has_kb_coverage: bool = False
@@ -138,7 +140,7 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("delivery") else {}),
         # A sheet made again keeps its job, and stays Lulia's own (Phase 127); slides from a topic stay slides (Phase 130).
         # The class's level and the textbook lesson it is for stay too (Phase 132).
-        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count",
+        **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count", "count_asked", "student_support",
                                                       "no_standards", "art_subject", "slide_image_style", "google_quiz", "level", "textbook_lesson",
                                                       "catalog_standards", "standards_origin", "course_name", "class_name", "period",
                                                       "humanities_activity", "humanities_sources", "source_set_id", "humanities_map_id")

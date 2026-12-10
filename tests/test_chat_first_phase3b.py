@@ -221,7 +221,7 @@ def test_decks_are_not_refined_and_not_re_decked():
 def test_slides_turn_makes_a_deck_from_the_sheet_on_screen(world, monkeypatch):
     made = []
 
-    def _make_deck(source, tid, client=None):
+    def _make_deck(source, tid, client=None, student_support=None):
         new_id = str(uuid.uuid4())
         made.append(source["assignment_id"])
         world["artifacts"][new_id] = _artifact("complete", assignment_id=new_id, version=2, output_template_id="slide_deck")

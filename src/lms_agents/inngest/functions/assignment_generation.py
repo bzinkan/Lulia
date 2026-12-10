@@ -227,7 +227,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
 
     student_slides = wo.get("delivery") == "student_slides"
     slide_lesson = {}
-    if student_slides:
+    if student_slides and eff_wo.get("student_support") != "questions_only":
         from src.lms_agents.tools import student_slide_lesson
 
         @in_thread

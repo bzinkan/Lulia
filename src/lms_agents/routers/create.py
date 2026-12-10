@@ -23,6 +23,7 @@ from src.lms_agents.tools import create_orchestrator as orch, humanities_sources
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
+from src.lms_agents.tools.student_support import StudentSupport
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/create", tags=["Create"])
@@ -49,6 +50,7 @@ class TurnRequest(BaseModel):
     activity_id: Optional[str] = None       # for use_shelf
     template_id: Optional[str] = None       # for make / refine; slide_deck or student_slides for slides (Phase 130)
     question_count: Optional[int] = None
+    student_support: Optional[StudentSupport] = None
     illustrate_worksheet: bool = False
     slide_image_style: Optional[Literal["standard", "photorealistic"]] = None
     artifact_id: Optional[str] = None       # the sheet on screen; an edit applies to it (default: the thread's latest)
@@ -186,7 +188,7 @@ async def post_turn(
             catalog_grade=req.catalog_grade, lesson_key=req.lesson_key, day=req.day.isoformat() if req.day else None,
             plan_id=str(req.plan_id) if req.plan_id else None, file=req.file,
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
-            slide_image_style=req.slide_image_style,
+            slide_image_style=req.slide_image_style, student_support=req.student_support,
             pictures=[str(p) for p in req.pictures or []],
             humanities_map_id=req.humanities_map_id, humanities_activity=req.humanities_activity, source_ids=req.source_ids, source_set_id=req.source_set_id,
         )

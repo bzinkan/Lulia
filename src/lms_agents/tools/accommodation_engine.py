@@ -308,8 +308,15 @@ Respond with ONLY the JSON object."""
         return {**content, **layout}
 
     log.info(f"[Accommodation] Modified content for {profile_name}: {len(questions)} questions")
-    from src.lms_agents.tools import humanities_work
+    from src.lms_agents.tools import humanities_work, student_support
+    # An adaptation can simplify the chosen introduction, but cannot change the teacher's choice or
+    # add an introduction to a questions-only sheet. A slide introduction lives on the slide lesson.
+    result.pop("student_support", None)
+    if not content.get("student_intro") or not student_support.valid_intro(result.get("student_intro")):
+        result.pop("student_intro", None)
     modified = humanities_work.preserve_sources(content, {**content, **result, **layout})
+    if content.get("student_support"):
+        student_support.omit_extra_scaffolds(modified)
     if content.get("passage"):
         modified["passage"] = deepcopy(content["passage"])
     if content.get("sources"):

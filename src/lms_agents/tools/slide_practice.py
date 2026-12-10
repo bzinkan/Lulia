@@ -174,6 +174,8 @@ def uses_math_work(content: dict, work_order: dict) -> bool:
 
     deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
     meta = deck.get("meta") if isinstance(deck.get("meta"), dict) else {}
+    if (work_order.get("student_support") or meta.get("student_support") or content.get("student_support")) in ("questions_only", "reading", "tutorial"):
+        return False  # Independent questions have an answer box instead of procedural hints.
     subject = standards_subject(work_order.get("subject") or meta.get("subject") or content.get("subject"))
     if subject == "Math":
         return True

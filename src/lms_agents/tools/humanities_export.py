@@ -186,9 +186,18 @@ def revised_export(row: dict) -> bool:
     return bool(has_art and artwork_caption(order))
 
 
+def deck_intro_pages(deck: dict, band: str) -> list[dict]:
+    """Pages belonging to the optional, editable background reading before the original documents."""
+    reading = deck.get("reading")
+    if not reading:
+        return []
+    source = {"title": reading["title"], "unit": "paragraph", "units": reading["paragraphs"]}
+    return slide_reading_pages([source], band)
+
+
 def deck_readings(content: dict, band: str) -> list[dict]:
     """The reading slides of a deck whose sizes are `band`'s (slide_html_builder.band_for of its grade)."""
-    return slide_reading_pages(read_sources(content), band)
+    return deck_intro_pages(content.get("deck") or {}, band) + slide_reading_pages(read_sources(content), band)
 
 
 def reading_label(page: dict) -> str:
