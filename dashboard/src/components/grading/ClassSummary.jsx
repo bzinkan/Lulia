@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
-import { amount, leadSentence, orderedQuestions, waitingSentence } from '@/lib/classSummary.mjs';
+import { amount, leadSentence, orderedQuestions, questionList, waitingSentence } from '@/lib/classSummary.mjs';
 import { kindLabel } from '@/lib/materialKinds.mjs';
 import { plainError } from '@/lib/plainError.mjs';
 import styles from './ClassSummary.module.css';
@@ -58,6 +58,10 @@ function Question({ question: q, compact }) {
             {q.others > 0 && <span>{amount(q.others, 'other answer')}</span>}
           </div>
         )}
+        {!compact && q.answers.some((a) => a.label) && <p className={styles.detail}>
+          <span className={styles.reading}>Lulia&apos;s reading</span>{' '}
+          {q.answers.filter((a) => a.label).map((a) => `“${a.wrote}” — ${a.label}`).join(' · ')}
+        </p>}
         {(q.blank > 0 || q.scored_only_zero > 0) && <p className={styles.detail}>
           {[q.blank > 0 && `${q.blank} left blank`, q.scored_only_zero > 0 && `${q.scored_only_zero} scored zero with no recorded answer`].filter(Boolean).join(' · ')}
         </p>}
@@ -74,7 +78,13 @@ function Pattern({ pattern }) {
   return (
     <article className={styles.pattern}>
       <div>
-        <strong>{line}</strong>
+        <strong>{pattern.label || line}</strong>
+        {pattern.label && <>
+          <span className={styles.reading}>Lulia&apos;s reading</span>
+          <p>On question {example.n}, students wrote <b>{example.wrote}</b>{example.key && <> for <b>{example.key}</b></>}.</p>
+          <p className={styles.detail}>{pattern.questions.length === 1 ? 'Question' : 'Questions'} {questionList(pattern.questions)}
+            {' · '}{amount(pattern.students, 'student')} did this at least once.</p>
+        </>}
       </div>
       <div className={styles.actions}>
         <PaperLinks papers={pattern.papers} question={example.n} />
@@ -131,7 +141,7 @@ function SummaryBody({ data, standalone, renderWaiting }) {
   );
 }
 
-/** Mounted only for the opened sheet. Loads approved counts on demand. */
+/** Mounted only for the opened sheet. Names are optional and arrive after the approved counts. */
 export default function ClassSummary({ assignmentId, classId, standalone = false, renderWaiting }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -148,6 +158,12 @@ export default function ClassSummary({ assignmentId, classId, standalone = false
       const summary = await apiFetch(`${base}?${scope}`, options);
       if (controller.signal.aborted) return;
       setData(summary);
+      if (summary.to_name > 0) {
+        try {
+          const named = await apiFetch(`${base}/names?${scope}`, { ...options, method: 'POST' });
+          if (!controller.signal.aborted) setData(named);
+        } catch { /* The approved counts and examples already on screen stand on their own. */ }
+      }
     }
     load().catch((e) => {
       if (!controller.signal.aborted) setError(plainError(e, "Lulia couldn't load this class summary."));

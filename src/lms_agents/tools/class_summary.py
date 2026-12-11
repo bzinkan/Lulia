@@ -99,6 +99,33 @@ def _question(item, rows, counted):
     return result, patterns
 
 
+def apply_readings(summary, labels):
+    """Apply saved {group_id: {label: words or None}} to an unlabelled build result."""
+    def reading(gid):
+        return (labels.get(gid) or {}).get("label")
+
+    questions = [{**q, "answers": [{**a, "label": reading(a["id"])} for a in q["answers"]]}
+                 for q in summary["questions"]]
+    merged = {}
+    for pattern in summary["patterns"]:
+        label = reading(pattern["id"])
+        key = ("label", label.casefold()) if label else ("group", pattern["id"])
+        if key not in merged:
+            merged[key] = {**pattern, "label": label, "questions": set(), "papers": {}}
+        row = merged[key]
+        row["questions"].update(pattern["questions"])
+        for paper in pattern["papers"]:
+            row["papers"].setdefault(paper["submission_id"], paper)
+
+    patterns = []
+    for row in merged.values():
+        papers = sorted(row["papers"].values(), key=_paper_order)
+        patterns.append({**row, "questions": sorted(row["questions"]), "papers": papers, "students": len(papers)})
+    patterns.sort(key=lambda p: (-p["students"], p["questions"], p["id"]))
+    return {**summary, "patterns": patterns, "questions": questions,
+            "to_name": sum(p["id"] not in labels for p in summary["patterns"])}
+
+
 def build(cur, teacher_id, assignment_id, class_id):
     """Count approved, effective marks. The caller supplies a dictionary cursor."""
     teacher_id, assignment_id, class_id = map(str, (teacher_id, assignment_id, class_id))
@@ -182,5 +209,5 @@ def build(cur, teacher_id, assignment_id, class_id):
         "waiting": waiting, "left_out": len(newest) - len(kept), "counted": len(totals),
         "average": float(round(sum(percentages) / len(percentages), 1)) if percentages else None,
         "credit_line_percent": float(CREDIT_PERCENT), "under": under,
-        "questions": questions, "patterns": patterns, "to_name": 0,
+        "questions": questions, "patterns": patterns, "to_name": len(patterns),
     }
