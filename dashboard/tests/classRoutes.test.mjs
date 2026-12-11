@@ -32,6 +32,7 @@ test('the same part of the page opens in the new class, and nothing that names t
   assert.equal(classAddress('/curriculum', '?tab=hmh', SCIENCE), '/curriculum?tab=hmh');
   assert.equal(classAddress('/grades', '?view=gradebook&filter=review', SCIENCE), '/grades?view=gradebook');
   assert.equal(classAddress('/grades', '?view=review', SCIENCE), '/grades?view=review');
+  assert.equal(classAddress('/grades', '?view=review&filter=all&summary=old-sheet', SCIENCE), '/grades?view=review');
   assert.equal(classAddress('/next-week', '?week=2026-12-07', SCIENCE), '/next-week?week=2026-12-07');
   assert.equal(classAddress('/calendar', '?view=month&week=2026-12-14&drive_calendar=x', SCIENCE), '/calendar?week=2026-12-14&view=month');
   assert.equal(classAddress('/library/worksheets', '?standard_code=3-ESS3-1&grade_level=3', SCIENCE), '/library/worksheets');

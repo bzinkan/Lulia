@@ -231,7 +231,7 @@ from src.lms_agents.routers import (
     accommodations, settings, standards, knowledge, history, admin, videos, games, lulings, design, assignment_manager, onboarding, admin_extended, support, billing, stripe_webhooks, assistant, images, classes, class_intelligence, google_generate,
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, quality, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
-    gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, score_files, bookmark, chat_pictures,
+    gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, class_summary, score_files, bookmark, chat_pictures,
     class_games, library, year_plan, own_days, course_standards,
 )
 
@@ -247,6 +247,7 @@ app.include_router(prebuilt_activities.router, prefix="/api/v1")
 app.include_router(prebuilt_worksheets.router, prefix="/api/v1")
 app.include_router(student_auth.router, prefix="/api/v1")
 app.include_router(grading.router, prefix="/api/v1")
+app.include_router(class_summary.router, prefix="/api/v1")
 app.include_router(paper_comments.router, prefix="/api/v1")  # Phase 137: comments for students
 app.include_router(scan_batches.router, prefix="/api/v1")  # Lulia Scan stage 1
 app.include_router(analytics.router, prefix="/api/v1")

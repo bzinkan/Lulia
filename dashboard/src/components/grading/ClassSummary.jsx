@@ -1,0 +1,165 @@
+'use client';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { apiFetch } from '@/lib/api';
+import { amount, leadSentence, orderedQuestions, waitingSentence } from '@/lib/classSummary.mjs';
+import { kindLabel } from '@/lib/materialKinds.mjs';
+import { plainError } from '@/lib/plainError.mjs';
+import styles from './ClassSummary.module.css';
+
+const RESULTS = [
+  ['right', 'right'], ['part', 'part credit'], ['wrong', 'wrong'], ['blank', 'left blank'],
+  ['scored_only_zero', 'zero points, answer unavailable'],
+];
+
+function PaperLinks({ papers, question }) {
+  if (!papers?.length) return null;
+  return (
+    <details className={styles.disclosure}>
+      <summary>See {papers.length === 1 ? 'the paper' : `the ${papers.length} papers`}</summary>
+      <ul>{papers.map((p) => (
+        <li key={p.submission_id}>
+          <Link href={`/grades/${encodeURIComponent(p.submission_id)}#q-${p.n ?? question}`}>{p.name}</Link>
+        </li>
+      ))}</ul>
+    </details>
+  );
+}
+
+function ResultBar({ question }) {
+  const parts = RESULTS.filter(([key]) => question[key] > 0);
+  return (
+    <span role="img" className={styles.bar} aria-label={parts.map(([key, label]) => `${question[key]} ${label}`).join(', ') || 'No scores'}>
+      {parts.map(([key, label]) => <i key={key} className={styles[key]}
+        style={{ flexGrow: question[key] }} title={`${question[key]} ${label}`} />)}
+    </span>
+  );
+}
+
+function Question({ question: q, compact }) {
+  const oldKey = q.old_key > 0 && (
+    <p className={styles.keyNote}>{amount(q.old_key, 'approved paper')} {q.old_key === 1 ? 'was' : 'were'} marked with the old key.
+      {' '}Reopen {q.old_key === 1 ? 'it' : 'them'} to mark {q.old_key === 1 ? 'it' : 'them'} again.</p>
+  );
+  return (
+    <article className={compact ? styles.compact : styles.question} aria-label={`Question ${q.n}`}>
+      <span className={styles.number}>{q.n}</span>
+      <div className={styles.questionBody}>
+        <div className={styles.stem}><strong>{q.text || `Question ${q.n}`}</strong>
+          {q.key && <span>Answer <b>{q.key}</b></span>}{q.has_drawing && <small>Includes a drawing</small>}</div>
+        {q.marked > 0 ? <div className={styles.barRow}><ResultBar question={q} /><span>
+          <b>{q.right} of {q.marked} right</b>{q.part > 0 && ` · ${q.part} part credit`}
+          {!compact && q.wrong > 0 && ` · ${q.wrong} wrong`}
+        </span></div> : <p className={styles.detail}>No scores recorded for this question.</p>}
+        {q.marked > 0 && (!compact || q.rubric) && <p className={styles.detail}>{q.earned} of {q.possible} points earned</p>}
+        {!q.rubric && (q.answers.length > 0 || q.others > 0) && (
+          <div className={styles.answers}><span>What students wrote</span>
+            {q.answers.map((a) => <span className={styles.chip} key={a.id}><b>{a.wrote}</b> · {amount(a.students, 'student')}</span>)}
+            {q.others > 0 && <span>{amount(q.others, 'other answer')}</span>}
+          </div>
+        )}
+        {(q.blank > 0 || q.scored_only_zero > 0) && <p className={styles.detail}>
+          {[q.blank > 0 && `${q.blank} left blank`, q.scored_only_zero > 0 && `${q.scored_only_zero} scored zero with no recorded answer`].filter(Boolean).join(' · ')}
+        </p>}
+        {oldKey}
+      </div>
+      {(!compact || q.old_key > 0) && <PaperLinks papers={q.papers} question={q.n} />}
+    </article>
+  );
+}
+
+function Pattern({ pattern }) {
+  const example = pattern.example;
+  const line = `${amount(pattern.students, 'student')} wrote “${example.wrote}” on question ${example.n}.`;
+  return (
+    <article className={styles.pattern}>
+      <div>
+        <strong>{line}</strong>
+      </div>
+      <div className={styles.actions}>
+        <PaperLinks papers={pattern.papers} question={example.n} />
+      </div>
+    </article>
+  );
+}
+
+function SummaryBody({ data, standalone, renderWaiting }) {
+  const { look, rest } = orderedQuestions(data.questions);
+  const waiting = waitingSentence(data.counted, data.waiting);
+  const showNote = data.questions.some((q) => q.marked > 0) && !look.length && !data.patterns.length;
+  return (
+    <>
+      {standalone && <h2 className="text-[16px] font-bold">{data.title}</h2>}
+      <div className={styles.sheetTitle}><h3 className="font-serif">How the class did</h3>
+        <span>{kindLabel(data.kind === 'reteach' ? 'worksheet' : data.kind)}</span></div>
+      {data.left_out > 0 && <p className={styles.detail}>{amount(data.left_out, 'paper')} {data.left_out === 1 ? 'was' : 'were'} left out
+        {' '}because a gradebook entry covers {data.left_out === 1 ? 'it' : 'them'}.</p>}
+      {data.counted > 0 ? <>
+        <p className={styles.lead}>{leadSentence(data.questions, data.credit_line_percent, Boolean(waiting))}</p>
+        <div className={styles.average}>
+          {data.average != null && <span>{waiting ? `Average of the ${amount(data.counted, 'approved paper')}` : 'Class average'} <b>{data.average}%</b></span>}
+          {data.under.length > 0 ? <details>
+            <summary>{amount(data.under.length, 'student')} under {data.credit_line_percent}% · See who</summary>
+            <ul>{data.under.map((s) => <li key={s.submission_id}>
+              <Link href={`/grades/${encodeURIComponent(s.submission_id)}`}>{s.name} · {s.percent}%</Link>
+            </li>)}</ul>
+          </details> : <span>Nobody under {data.credit_line_percent}%</span>}
+        </div>
+      </> : <p>{data.left_out ? 'There are no remaining approved papers with question scores.' : 'Approve papers with question scores to see how the class did.'}</p>}
+      {waiting && <div className={styles.waiting}><p>{waiting}</p>{renderWaiting(data)}</div>}
+      {showNote && <p className={styles.good}>Nothing here needs going over.</p>}
+      {data.patterns.length > 0 && <section className={styles.block}>
+        <h4>What to go over</h4>
+        {data.patterns.map((p) => <Pattern key={p.id}
+          pattern={p} />)}
+      </section>}
+      {data.questions.length > 0 && <>
+        <div className={styles.legend} aria-label="Question results">
+          {RESULTS.filter(([key]) => key !== 'scored_only_zero' || data.questions.some((q) => q[key] > 0)).map(([key, label]) => (
+            <span key={key}><i className={styles[key]} />{label}</span>
+          ))}
+        </div>
+        {look.length > 0 && <section className={styles.block}>
+          <div className={styles.sectionHead}><h4>Questions that need a look</h4><span>Most points lost first</span></div>
+          {look.map((q) => <Question key={q.n} question={q} />)}
+        </section>}
+        {rest.length > 0 && <section className={styles.block}><h4>{look.length ? 'The other questions' : 'Question by question'}</h4>
+          <div className={styles.rest}>{rest.map((q) => <Question key={q.n} question={q} compact />)}</div>
+        </section>}
+      </>}
+    </>
+  );
+}
+
+/** Mounted only for the opened sheet. Loads approved counts on demand. */
+export default function ClassSummary({ assignmentId, classId, standalone = false, renderWaiting }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!classId || !assignmentId) return undefined;
+    const controller = new AbortController();
+    const base = `/api/v1/class-summaries/${encodeURIComponent(assignmentId)}`;
+    const scope = new URLSearchParams({ class_id: classId });
+    const options = { signal: controller.signal };
+    setData(null);
+    setError(null);
+    async function load() {
+      const summary = await apiFetch(`${base}?${scope}`, options);
+      if (controller.signal.aborted) return;
+      setData(summary);
+    }
+    load().catch((e) => {
+      if (!controller.signal.aborted) setError(plainError(e, "Lulia couldn't load this class summary."));
+    });
+    return () => controller.abort();
+  }, [assignmentId, classId, attempt]);
+
+  return (
+    <div className={styles.summary}>
+      {error ? <div role="alert"><p>{error}</p><button className={styles.retry} type="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button></div>
+        : data ? <SummaryBody data={data} standalone={standalone} renderWaiting={renderWaiting} />
+          : <p role="status">Loading the class summary…</p>}
+    </div>
+  );
+}

@@ -415,6 +415,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
         cur.execute(
             """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.status, s.approved_at,
                       s.created_at, SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible,
+                      BOOL_OR(g.question_number IS NOT NULL AND g.points_possible > 0 AND g.points_earned IS NOT NULL) AS has_item_marks,
                       (SELECT cp.file_url FROM classroom_papers cp WHERE cp.submission_id = s.submission_id LIMIT 1) AS file_url
                FROM submissions s
                JOIN assignments a ON a.assignment_id = s.assignment_id
@@ -452,6 +453,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
 
     by_sheet_student: dict[tuple, list] = {}
     max_possible: dict[str, float] = {}
+    sheets_with_items = {p["assignment_id"] for p in all_papers if p.get("has_item_marks")}
     waiting = {"ready": 0, "needs_you": 0}
     for paper in all_papers:
         paper["state"] = review_state(paper.get("status"), paper.get("approved_at"))
@@ -480,6 +482,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                         "date": day.isoformat() if day else None,
                         "possible": float(possible) if possible else None,
                         "possible_override": float(override) if override is not None else None, "hidden": bool(row.get("hidden")),
+                        "has_item_marks": row["assignment_id"] in sheets_with_items,
                         "scanned": int(row.get("papers") or 0) > 0, "classroom": bool(row.get("from_classroom")),
                         "turned_in": turn_ins.get(row["assignment_id"], {})})
     for row in added:

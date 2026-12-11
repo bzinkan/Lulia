@@ -44,6 +44,16 @@ test('papers become one card a sheet, with what waits on it and where its queue 
   assert.deepEqual(start, { href: '/grades/p2', papers: 4, sheets: 2 });
 });
 
+test('legacy rows use the effective class and availability includes approved items outside the list', () => {
+  const [sheet] = sheetsOf([
+    paper('legacy', { class_id: null, effective_class_id: 'c1', has_approved_item_marks: true }),
+    paper('new', { class_id: 'c1', has_approved_item_marks: true }),
+  ]);
+  assert.equal(sheet.rows.length, 2);
+  assert.equal(sheet.approved, 0);
+  assert.equal(sheet.hasApprovedItemMarks, true);
+});
+
 test('a sheet with papers waiting comes before one that is done, then the newest first', () => {
   const rows = [
     paper('old', { assignment_id: 'old', created_at: '2026-12-01T10:00:00Z' }),

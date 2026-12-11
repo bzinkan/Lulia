@@ -32,7 +32,7 @@ export function queueOrder(rows) {
 export function sheetsOf(rows) {
   const by = new Map();
   for (const row of rows || []) {
-    const key = `${row.assignment_id}|${row.class_id || ''}`;
+    const key = `${row.assignment_id}|${row.effective_class_id || row.class_id || ''}`;
     if (!by.has(key)) by.set(key, { key, assignment_id: row.assignment_id, title: row.assignment_title || 'Untitled sheet', rows: [] });
     by.get(key).rows.push(row);
   }
@@ -47,6 +47,7 @@ export function sheetsOf(rows) {
       needs: count('needs_you'),
       ready: count('ready'),
       approved: count('approved'),
+      hasApprovedItemMarks: ordered.some((r) => r.has_approved_item_marks),
       waiting: ordered.filter(isWaiting).length,
       average: scores.length ? Math.round(scores.reduce((s, p) => s + p, 0) / scores.length) : null,
       methods: [...new Set(ordered.map((r) => r.submission_method).filter(Boolean))],

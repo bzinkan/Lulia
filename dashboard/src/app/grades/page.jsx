@@ -1,5 +1,5 @@
 'use client';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { CheckCircle, AlertTriangle, ArrowRight, Camera, ChevronDown, ChevronRight, Clock, Inbox, Loader2, Play } from 'lucide-react';
@@ -8,6 +8,7 @@ import { plainError } from '@/lib/plainError.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
 import Gradebook from '@/components/gradebook/Gradebook';
+import ClassSummary from '@/components/grading/ClassSummary';
 import { gradesView } from '@/lib/gradebook.mjs';
 import { isWaiting, lowScore, rowReason, sheetsOf, startReviewing } from '@/lib/reviewQueue.mjs';
 
@@ -38,8 +39,10 @@ function GradesInner() {
   const router = useRouter();
   const { activeClassId, classes } = useClassContext();
   const activeClass = (classes || []).find(c => c.class_id === activeClassId);
-  const [tab, setTab] = useState(TAB_OF[params.get('filter')] || 'review');
-  const [view, setViewState] = useState(() => gradesView(params));
+  const tab = TAB_OF[params.get('filter')] || 'review';
+  const view = gradesView(params);
+  const summaryId = view === 'review' ? params.get('summary') : null;
+  const listRequest = useRef(0);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [approving, setApproving] = useState(null);   // the key of the sheet being approved
@@ -52,41 +55,55 @@ function GradesInner() {
     loadGoogleProviders().then((p) => setClassroom(Boolean(p.classroom?.enabled && p.drive?.enabled)));
   }, []);
 
-  useEffect(() => { load(); }, [activeClassId]);
-
-  async function load() {
+  const load = useCallback(async () => {
+    if (!activeClassId) return;
+    const request = ++listRequest.current;
     setLoading(true); setLoadError(null);
     try {
-      // Scope to the active class. /grades is class-scoped, so activeClassId is set; guard anyway.
-      const clsParam = activeClassId ? `class_id=${activeClassId}` : '';
-      const all = await apiFetch(`/api/v1/submissions?limit=500${clsParam ? `&${clsParam}` : ''}`);
-      setItems(all.submissions || []);
+      const all = await apiFetch(`/api/v1/submissions?limit=500&class_id=${encodeURIComponent(activeClassId)}`);
+      if (request === listRequest.current) setItems(all.submissions || []);
     } catch (e) {
       // A list that could not be read is not an empty list: never say there is nothing waiting (Phase 141).
+      if (request !== listRequest.current) return;
       console.error(e);
       setItems([]);
       setLoadError(plainError(e, "Lulia couldn't load this class's papers. Nothing was changed."));
     }
-    finally { setLoading(false); }
-  }
+    finally { if (request === listRequest.current) setLoading(false); }
+  }, [activeClassId]);
 
-  function writeView(next) {
+  useEffect(() => {
+    load();
+    return () => { listRequest.current += 1; };
+  }, [load]);
+
+  function writeAddress(nextView, nextTab, assignmentId) {
     const url = new URL(window.location.href);
-    url.searchParams.delete('filter');
-    if (next === 'review') url.searchParams.set('view', 'review'); else url.searchParams.delete('view');
-    window.history.replaceState(null, '', url);      // null so the router knows this address too
+    for (const key of ['view', 'filter', 'summary']) url.searchParams.delete(key);
+    if (nextView === 'review') {
+      url.searchParams.set('view', 'review');
+      if (nextTab !== 'review') url.searchParams.set('filter', nextTab);
+      if (assignmentId) url.searchParams.set('summary', assignmentId);
+    }
+    window.history.replaceState(null, '', url);
   }
-  function setView(next) {
-    setViewState(next);
-    writeView(next);
-  }
-  // Opened on Review by one of its lists (?filter=review): say so in the address, so a class tab keeps Review.
-  useEffect(() => { if (view === 'review' && params.get('view') !== 'review') writeView('review'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  function setView(next) { writeAddress(next, tab, null); }
+  function setTab(next) { writeAddress('review', next, null); }
+  function toggleSummary(id) { writeAddress('review', tab, id === summaryId ? null : id); }
+
+  // A legacy filter-only address still identifies Review when the teacher switches classes.
+  useEffect(() => {
+    if (view === 'review' && !params.get('view')) writeAddress(view, tab, summaryId);
+  }, [params, view, tab, summaryId]);
+
+  useEffect(() => {
+    if (summaryId && !loading) document.getElementById(`summary-${summaryId}`)?.scrollIntoView({ block: 'nearest' });
+  }, [summaryId, loading]);
 
   async function approveReady(sheet) {
     const ids = sheet.readyIds.slice(0, 200);
     if (!ids.length) return;
-    setApproving(sheet.key); setNotice(null);
+    setApproving(sheet.assignment_id); setNotice(null);
     try {
       const r = await apiFetch('/api/v1/submissions/approve', { method: 'POST', body: JSON.stringify({ submission_ids: ids }) });
       const left = r.skipped?.length ? ` ${r.skipped.length} still need${r.skipped.length === 1 ? 's' : ''} you.` : '';
@@ -94,6 +111,12 @@ function GradesInner() {
       await load();
     } catch (e) { setNotice({ bad: true, text: plainError(e, "Lulia couldn't approve those papers. They are as they were.") }); }
     setApproving(null);
+  }
+
+  function summaryActions(data) {
+    const { first_id, ready_ids, needs, ready } = data.waiting;
+    return <QueueActions firstId={first_id} readyIds={ready_ids} waiting={needs + ready}
+      approving={approving === data.assignment_id} onApprove={() => approveReady({ ...data, readyIds: ready_ids })} />;
   }
 
   const sheets = useMemo(() => sheetsOf(items), [items]);
@@ -108,6 +131,9 @@ function GradesInner() {
   };
   const waiting = counts.review;
   const startHere = view === 'review' && start;
+  // The gradebook can point at a sheet older than Review's newest 500 papers.
+  const separateSummary = activeClassId && summaryId && !loading && !shown.some((s) => s.assignment_id === summaryId);
+  const selectedSheet = sheets.find((s) => s.assignment_id === summaryId);
 
   return (
     <div className={view === 'gradebook' ? 'max-w-[1400px] mx-auto' : 'max-w-[1100px] mx-auto'}>
@@ -187,6 +213,16 @@ function GradesInner() {
 
       {notice && <p role={notice.bad ? 'alert' : 'status'} className="text-[13px] mb-3 font-semibold" style={{ color: notice.bad ? 'var(--red)' : 'var(--green-text)' }}>{notice.text}</p>}
 
+      {separateSummary && (
+        <section id={`summary-${summaryId}`} className="mb-4 overflow-hidden rounded-card border border-[var(--border)] bg-[var(--warm-card)]">
+          <button type="button" onClick={() => toggleSummary(summaryId)} className="m-3 px-2 text-[13px] font-bold underline">Close summary</button>
+          {selectedSheet ? (selectedSheet.hasApprovedItemMarks
+            ? <ClassSummary assignmentId={summaryId} classId={activeClassId} standalone renderWaiting={summaryActions} />
+            : <p className="px-4 pb-3 text-[13px]">Approve papers to see how the class did.</p>)
+            : <OlderSheetSummary key={`${activeClassId}|${summaryId}`} assignmentId={summaryId}
+              classId={activeClassId} renderWaiting={summaryActions} />}
+        </section>
+      )}
       {loading ? (
         <div className="space-y-2">
           {[1,2,3].map(i => (
@@ -229,10 +265,11 @@ function GradesInner() {
       ) : (
         <div className="space-y-3">
           {shown.map((sheet) => (
-            <SheetCard key={sheet.key} sheet={sheet} tab={tab}
+            <SheetCard key={sheet.key} sheet={sheet} tab={tab} classId={activeClassId}
+              summaryOpen={summaryId === sheet.assignment_id} onToggleSummary={() => toggleSummary(sheet.assignment_id)}
               open={opened[sheet.key] ?? shown.length === 1}
               onToggle={() => setOpened((o) => ({ ...o, [sheet.key]: !(o[sheet.key] ?? shown.length === 1) }))}
-              approving={approving === sheet.key} onApprove={() => approveReady(sheet)}
+              approving={approving === sheet.assignment_id} onApprove={() => approveReady(sheet)} renderWaiting={summaryActions}
               onOpenPaper={(id) => router.push(`/grades/${id}`)} />
           ))}
         </div>
@@ -242,8 +279,34 @@ function GradesInner() {
   );
 }
 
+/** A gradebook link can open a sheet outside the list. Read its availability before opening its summary. */
+function OlderSheetSummary({ classId, assignmentId, renderWaiting }) {
+  const [paper, setPaper] = useState(undefined);
+  const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ class_id: classId, assignment_id: assignmentId, limit: '1' });
+    setError(null);
+    apiFetch(`/api/v1/submissions?${query}`, { signal: controller.signal }).then((data) => {
+      if (!controller.signal.aborted) setPaper(data.submissions[0] || null);
+    }).catch((e) => {
+      if (!controller.signal.aborted) setError(plainError(e, "Lulia couldn't load this sheet's papers."));
+    });
+    return () => controller.abort();
+  }, [classId, assignmentId, attempt]);
+
+  if (error) return <div className="px-4 pb-3" role="alert"><p>{error}</p>
+    <button className="font-bold underline" onClick={() => setAttempt((n) => n + 1)}>Try again</button></div>;
+  if (paper === undefined) return <p className="px-4 pb-3" role="status">Loading this sheet…</p>;
+  if (!paper) return <p className="px-4 pb-3">There are no papers for this sheet in this class.</p>;
+  if (!paper.has_approved_item_marks) return <div className="px-4 pb-3"><h2 className="font-bold">{paper.assignment_title}</h2>
+    <p>Approve papers to see how the class did.</p></div>;
+  return <ClassSummary assignmentId={assignmentId} classId={classId} standalone renderWaiting={renderWaiting} />;
+}
+
 /** One sheet: what waits on it, a button into its queue, and its papers in the order the queue takes them. */
-function SheetCard({ sheet, tab, open, onToggle, approving, onApprove, onOpenPaper }) {
+function SheetCard({ sheet, tab, open, onToggle, approving, onApprove, onOpenPaper, classId, summaryOpen, onToggleSummary, renderWaiting }) {
   const methods = sheet.methods.map((m) => METHODS[m] || m).join(' and ');
   const facts = [
     methods,
@@ -255,28 +318,28 @@ function SheetCard({ sheet, tab, open, onToggle, approving, onApprove, onOpenPap
   ].filter(Boolean);
   const rows = sheet.shownRows;
   const listId = `papers-${sheet.key.replace(/[^a-zA-Z0-9-]/g, '')}`;
+  const summaryPanelId = `summary-panel-${sheet.key}`;
+  const showSummary = summaryOpen && sheet.hasApprovedItemMarks;
   return (
-    <section className="rounded-card overflow-hidden" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+    <section id={`summary-${sheet.assignment_id}`} className="rounded-card overflow-hidden" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
       <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
         <div className="flex-1 min-w-[240px]">
           <h2 className="text-[15px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{sheet.title}</h2>
           <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{facts.join(' · ')}</p>
         </div>
-        {sheet.ready > 0 && (
-          <button type="button" disabled={approving} onClick={onApprove}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold disabled:opacity-60"
-            style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--teal)' }}>
-            {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-            Approve the {sheet.ready} ready
+        {!showSummary && <QueueActions readyIds={sheet.readyIds} firstId={sheet.firstId} waiting={sheet.waiting}
+          approving={approving} onApprove={onApprove} />}
+        {sheet.hasApprovedItemMarks ? (
+          <button type="button" aria-expanded={summaryOpen} aria-controls={summaryPanelId} onClick={onToggleSummary}
+            className="px-3.5 py-2 rounded-xl border border-[var(--border)] text-[13px] font-bold"
+            style={{ background: summaryOpen ? 'var(--text-dark)' : 'white', color: summaryOpen ? 'white' : 'var(--text-dark)' }}>
+            How the class did
           </button>
-        )}
-        {sheet.firstId && (
-          <Link href={`/grades/${sheet.firstId}`}
-            className="action-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-extrabold">
-            Review {sheet.waiting} <ArrowRight className="w-4 h-4" aria-hidden />
-          </Link>
-        )}
+        ) : !sheet.approved && <span className="text-[13px] text-[var(--text-mid)]">Approve papers to see how the class did.</span>}
       </div>
+      {showSummary && (
+        <div id={summaryPanelId}><ClassSummary assignmentId={sheet.assignment_id} classId={classId} renderWaiting={renderWaiting} /></div>
+      )}
       <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={listId}
         className="w-full flex items-center gap-1.5 px-4 py-2 text-[12.5px] font-bold text-left"
         style={{ borderTop: '1px solid var(--border)', color: 'var(--text-mid)' }}>
@@ -329,6 +392,27 @@ function SheetCard({ sheet, tab, open, onToggle, approving, onApprove, onOpenPap
         </table>
       )}
     </section>
+  );
+}
+
+function QueueActions({ readyIds, firstId, waiting, approving, onApprove }) {
+  return (
+    <>
+      {readyIds.length > 0 && (
+        <button type="button" disabled={approving} onClick={onApprove}
+          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold disabled:opacity-60"
+          style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--teal)' }}>
+          {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+          Approve the {Math.min(readyIds.length, 200)} ready
+        </button>
+      )}
+      {firstId && (
+        <Link href={`/grades/${firstId}`}
+          className="action-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-extrabold">
+          Review {waiting} <ArrowRight className="w-4 h-4" aria-hidden />
+        </Link>
+      )}
+    </>
   );
 }
 

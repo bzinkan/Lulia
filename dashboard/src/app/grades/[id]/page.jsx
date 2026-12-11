@@ -289,6 +289,12 @@ export default function ReviewPaper() {
   const [error, setError] = useState(null);
   const [added, setAdded] = useState(null);            // the Classroom name just put on the class list (2026-12-09)
   const [busy, setBusy] = useState(null);
+  // A link from a class summary names a question; its anchor exists only after the paper has loaded.
+  useEffect(() => {
+    if (paper?.submission_id !== id) return;
+    const anchor = window.location.hash.slice(1);
+    if (/^q-\d+$/.test(anchor)) document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
+  }, [id, paper?.submission_id]);
   useItemClass(paper?.class_id);          // a paper is reviewed in its own class
   const onPage = useRef(true);
   useEffect(() => { onPage.current = true; return () => { onPage.current = false; }; }, []);
