@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { amount, leadSentence, orderedQuestions, questionList, waitingSentence } from '@/lib/classSummary.mjs';
 import { kindLabel } from '@/lib/materialKinds.mjs';
+import { makeHref } from '@/lib/makeChoices.mjs';
 import { plainError } from '@/lib/plainError.mjs';
 import styles from './ClassSummary.module.css';
 
@@ -65,6 +66,11 @@ function Question({ question: q, compact }) {
         {(q.blank > 0 || q.scored_only_zero > 0) && <p className={styles.detail}>
           {[q.blank > 0 && `${q.blank} left blank`, q.scored_only_zero > 0 && `${q.scored_only_zero} scored zero with no recorded answer`].filter(Boolean).join(' · ')}
         </p>}
+        {q.rubric && q.criteria?.length > 0 && (
+          <dl className={styles.criteria}>{q.criteria.map((c) => (
+            <div key={c.label}><dt>{c.label}</dt><dd>{c.average == null ? 'No criterion scores recorded' : `${c.average} of ${c.max_points} on average`}</dd></div>
+          ))}</dl>
+        )}
         {oldKey}
       </div>
       {(!compact || q.old_key > 0) && <PaperLinks papers={q.papers} question={q.n} />}
@@ -72,7 +78,7 @@ function Question({ question: q, compact }) {
   );
 }
 
-function Pattern({ pattern }) {
+function Pattern({ pattern, assignmentId, classId }) {
   const example = pattern.example;
   const line = `${amount(pattern.students, 'student')} wrote “${example.wrote}” on question ${example.n}.`;
   return (
@@ -87,6 +93,10 @@ function Pattern({ pattern }) {
         </>}
       </div>
       <div className={styles.actions}>
+        {pattern.label && <Link className={`action-primary ${styles.action}`}
+          href={makeHref(classId, { summary: assignmentId, questions: pattern.questions, pattern: pattern.id }, 'warm_up')}>
+          Make a warm-up on this
+        </Link>}
         <PaperLinks papers={pattern.papers} question={example.n} />
       </div>
     </article>
@@ -121,7 +131,7 @@ function SummaryBody({ data, standalone, renderWaiting }) {
       {data.patterns.length > 0 && <section className={styles.block}>
         <h4>What to go over</h4>
         {data.patterns.map((p) => <Pattern key={p.id}
-          pattern={p} />)}
+          pattern={p} assignmentId={data.assignment_id} classId={data.class_id} />)}
       </section>}
       {data.questions.length > 0 && <>
         <div className={styles.legend} aria-label="Question results">

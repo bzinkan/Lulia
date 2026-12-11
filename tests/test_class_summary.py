@@ -117,6 +117,9 @@ def test_counts_current_key_representation_and_one_vote_per_pattern(room):
     assert len(a["id"]) == 64 and all(p["n"] == 1 for p in a["papers"])
     assert q2["marked"] == 4 and (q2["wrong"], q2["blank"]) == (3, 1)
     assert q3["rubric"] and q3["answers"] == [] and q3["part"] == 1 and not q3["needs_look"]
+    assert q3["criteria"] == [{"label": "Claim", "max_points": 1, "average": 0.5},
+                              {"label": "Reasoning", "max_points": 3, "average": 2.5}]
+
     labels = {p["id"]: {"label": "Used one half"} for p in summary["patterns"]}
     merged = class_summary.apply_readings(summary, labels)
     pattern, = merged["patterns"]

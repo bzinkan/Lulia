@@ -88,10 +88,14 @@ export function filesFor(item, driveOn) {
 }
 
 /** Where the Make button goes: Create, which makes it at once. `target` is { standard }, { lesson } or a day's lesson
- * { day, plan } (`dayTarget`). */
+ * { day, plan } (`dayTarget`) or a named mistake { summary, questions, pattern }. */
 export function makeHref(classId, target, itemId, fileId, studentSupport) {
   const params = new URLSearchParams({ class: classId, ...studentSupportFields(itemId, studentSupport) });
-  if (target?.day) {
+  if (target?.summary) {
+    params.set('summary', target.summary);
+    params.set('q', target.questions.join(','));
+    if (target.pattern) params.set('pattern', target.pattern);
+  } else if (target?.day) {
     params.set('day', target.day);
     if (target.plan) params.set('plan', target.plan);
   } else if (target?.lesson) params.set('lesson', target.lesson);
@@ -105,6 +109,18 @@ export function makeHref(classId, target, itemId, fileId, studentSupport) {
 export function makeTurn(search) {
   const params = new URLSearchParams(search || '');
   const classId = params.get('class');
+  if (params.has('summary')) {
+    const summary = params.get('summary');
+    const numbers = params.get('q') || '';
+    const pattern = params.get('pattern');
+    if (!classId || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(summary)
+        || !/^[1-9]\d*(,[1-9]\d*)*$/.test(numbers) || params.get('make') !== 'warm_up'
+        || (pattern !== null && !/^[a-f0-9]{64}$/.test(pattern))) return null;
+    const questions = numbers.split(',').map(Number);
+    if (!questions.every(Number.isSafeInteger)) return null;
+    return { thread_id: null, class_id: classId, artifact_id: null, action: 'from_mistake',
+      summary_id: summary, question_numbers: questions, ...(pattern ? { pattern_id: pattern } : {}), template_id: 'warm_up' };
+  }
   const lesson = params.get('lesson');
   const standard = params.get('standard');
   const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get('day') || '') ? params.get('day') : null;

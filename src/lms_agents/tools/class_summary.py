@@ -52,12 +52,16 @@ def _question(item, rows, counted):
         "earned": 0, "possible": 0, "criteria": [], "answers": [], "others": 0,
     }
     groups = defaultdict(list)
+    criterion_scores = defaultdict(list)
     for row in rows:
         earned, possible = row["points_earned"], row["points_possible"]
         result["earned"] += earned
         result["possible"] += possible
         if row["correct_answer"] is not None and row["correct_answer"].strip() != key.strip():
             result["old_key"] += 1
+        for criterion_id, score in (row["criterion_scores"] or {}).items():
+            if type(score) is int:
+                criterion_scores[criterion_id].append(score)
         if earned >= possible:
             result["right"] += 1
             continue
@@ -80,6 +84,11 @@ def _question(item, rows, counted):
     result["papers"].sort(key=_paper_order)
     result["needs_look"] = result["possible"] > 0 and 100 * result["earned"] < CREDIT_PERCENT * result["possible"]
     result["earned"], result["possible"] = float(result["earned"]), float(result["possible"])
+    for criterion in rubric.get("criteria", []):
+        scores = criterion_scores[criterion["id"]]
+        result["criteria"].append({"label": criterion["label"], "max_points": criterion["max_points"],
+                                   "average": round(sum(scores) / len(scores), 1) if scores else None})
+
     patterns = []
     for group, entries in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0])):
         students = len(entries)
