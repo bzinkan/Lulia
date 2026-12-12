@@ -774,6 +774,14 @@ CREATE TABLE tts_usage (
 
 -- Phase 31 (chat-first Phase 0): one row per Claude call, written by
 -- tools/llm_usage.py from the shared client. Cost per artifact is a query.
+CREATE TABLE IF NOT EXISTS class_summary_readings (
+    assignment_id UUID REFERENCES assignments(assignment_id) ON DELETE CASCADE,
+    class_id UUID REFERENCES classes(class_id) ON DELETE CASCADE,
+    labels JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (assignment_id, class_id)
+);
+
 CREATE TABLE llm_usage (
     usage_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     assignment_id UUID,

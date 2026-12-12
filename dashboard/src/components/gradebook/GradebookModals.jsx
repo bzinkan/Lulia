@@ -9,6 +9,7 @@ import {
   CATEGORY_LABELS, CATEGORY_ORDER, asideScore, cellText, columnType, copyScores, googleFileName, markedLine, scoreStep, shortDate, teacherMarkWords,
 } from '@/lib/gradebook.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
+import { summaryAddress } from '@/lib/classSummary.mjs';
 import { firstName } from '@/lib/printChoices.mjs';
 
 const input = 'w-full px-3 py-2 rounded-xl text-[13px] outline-none';
@@ -364,6 +365,9 @@ export function ColumnMenu({ classId, column, students, rect, onClose, onSaved, 
       <div className="flex flex-wrap gap-1.5 mb-3">
         {onClassEdit && <button type="button" onClick={() => onClassEdit(column)} className={`${pill} action-primary`}>Edit grades for the class</button>}
         {column.kind === 'sheet' && <Link href={`/assignments/${column.assignment_id}`} className={pill} style={quiet}>Open the sheet</Link>}
+        {column.kind === 'sheet' && column.has_item_marks && (
+          <Link href={summaryAddress(column.assignment_id)} className={pill} style={quiet}>How the class did</Link>
+        )}
         {onSchool ? <button type="button" onClick={() => onSchool(column)} className={pill} style={quiet}>Send to school gradebook</button>
           : <button type="button" onClick={copy} className={pill} style={quiet}>Copy scores</button>}
       </div>

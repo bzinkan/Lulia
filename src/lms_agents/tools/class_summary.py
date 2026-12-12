@@ -1,0 +1,222 @@
+"""Question-level results from the approved papers of one teacher's sheet and class."""
+from collections import Counter, defaultdict
+from decimal import Decimal
+from hashlib import sha256
+import json
+import re
+
+from src.lms_agents.tools import answer_matcher, answer_rules, gradebook
+from src.lms_agents.tools.class_materials import kind_of
+from src.lms_agents.tools.grade_review import CREDIT_LINE, review_state
+
+CREDIT_PERCENT = 100 * Decimal(str(CREDIT_LINE))
+MIN_PAPERS = 5
+MIN_SAME = 3
+MIN_SHARE = 0.25
+MAX_APPROVE_BATCH = 200  # grading.ApproveMany's request limit
+MAX_CHIPS = 4
+MAX_SINGLE_ANSWER = 40
+
+# Case and punctuation can carry meaning in notation (Co/CO, x!/x, x=2/y=2).
+_NOTATION = re.compile(r"[=\\^_{}|<>±×÷∑√]|[)\dA-Za-z]!(?:\s|$)|\b(?:[A-Z][a-z]?\d*){2,}\b")
+_MANUAL_SCORE = re.compile(r"\([^()]* pts\)")
+
+
+def _answer_group(text: str, symbolic: bool) -> str:
+    if symbolic or _NOTATION.search(text):
+        return "literal:" + text
+    number = answer_rules.parse_number(text)
+    if number is not None:
+        return f"number:{number.value}:{number.unit}"
+    return "words:" + answer_matcher._same(text)
+
+
+def _group_id(n, group, key):
+    parts = json.dumps([n, group, key], ensure_ascii=False, separators=(",", ":"))
+    return sha256(parts.encode()).hexdigest()
+
+
+def _paper_order(paper):
+    return paper["name"].casefold(), paper["submission_id"]
+
+
+def _question(item, rows, counted):
+    n, key = item["question_number"], item["correct_answer"]
+    question = item["question"]
+    rubric = item.get("analytic_rubric") or {}
+    result = {
+        "n": n, "text": question.get("question_text") or f"Question {n}",
+        "has_drawing": bool(question.get("visual")), "key": key, "points": item["points"],
+        "rubric": bool(rubric), "marked": len(rows), "old_key": 0, "papers": [],
+        "right": 0, "part": 0, "wrong": 0, "blank": 0, "scored_only_zero": 0,
+        "earned": 0, "possible": 0, "criteria": [], "answers": [], "others": 0,
+    }
+    groups = defaultdict(list)
+    criterion_scores = defaultdict(list)
+    for row in rows:
+        earned, possible = row["points_earned"], row["points_possible"]
+        result["earned"] += earned
+        result["possible"] += possible
+        if row["correct_answer"] is not None and row["correct_answer"].strip() != key.strip():
+            result["old_key"] += 1
+        for criterion_id, score in (row["criterion_scores"] or {}).items():
+            if type(score) is int:
+                criterion_scores[criterion_id].append(score)
+        if earned >= possible:
+            result["right"] += 1
+            continue
+        paper = {"submission_id": row["submission_id"], "name": row["name"], "n": n}
+        result["papers"].append(paper)
+        wrote = " ".join((row["student_response"] or "").split())
+        score_only = row["submission_method"] == "manual" and (not wrote or _MANUAL_SCORE.fullmatch(wrote))
+        blank = not wrote or answer_rules._norm(wrote) in answer_rules._BLANK_WORDS
+        if earned > 0:
+            bucket = "part"
+        elif score_only:
+            bucket = "scored_only_zero"
+        else:
+            bucket = "blank" if blank else "wrong"
+        result[bucket] += 1
+        if not (rubric or blank or score_only):
+            group = _answer_group(wrote, bool(item.get("symbolic_answer")))
+            groups[group].append((wrote, paper))
+
+    result["papers"].sort(key=_paper_order)
+    result["needs_look"] = result["possible"] > 0 and 100 * result["earned"] < CREDIT_PERCENT * result["possible"]
+    result["earned"], result["possible"] = float(result["earned"]), float(result["possible"])
+    for criterion in rubric.get("criteria", []):
+        scores = criterion_scores[criterion["id"]]
+        result["criteria"].append({"label": criterion["label"], "max_points": criterion["max_points"],
+                                   "average": round(sum(scores) / len(scores), 1) if scores else None})
+
+    patterns = []
+    for group, entries in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0])):
+        students = len(entries)
+        spellings = Counter(wrote for wrote, _ in entries)
+        wrote = min(spellings, key=lambda text: (-spellings[text], text))
+        shared = counted >= MIN_PAPERS and students >= MIN_SAME and students >= MIN_SHARE * counted
+        papers = sorted((paper for _, paper in entries), key=_paper_order)
+        gid = _group_id(n, group, key)
+        if shared:
+            patterns.append({"id": gid, "label": None, "questions": [n], "students": students,
+                             "example": {"n": n, "wrote": wrote, "key": key}, "papers": papers})
+        if len(result["answers"]) < MAX_CHIPS and (students >= 2 or len(wrote) <= MAX_SINGLE_ANSWER):
+            result["answers"].append({"id": gid, "wrote": wrote, "students": students, "shared": shared,
+                                      "label": None, "papers": papers})
+        else:
+            result["others"] += students
+    return result, patterns
+
+
+def apply_readings(summary, labels):
+    """Apply saved {group_id: {label: words or None}} to an unlabelled build result."""
+    def reading(gid):
+        return (labels.get(gid) or {}).get("label")
+
+    questions = [{**q, "answers": [{**a, "label": reading(a["id"])} for a in q["answers"]]}
+                 for q in summary["questions"]]
+    merged = {}
+    for pattern in summary["patterns"]:
+        label = reading(pattern["id"])
+        key = ("label", label.casefold()) if label else ("group", pattern["id"])
+        if key not in merged:
+            merged[key] = {**pattern, "label": label, "questions": set(), "papers": {}}
+        row = merged[key]
+        row["questions"].update(pattern["questions"])
+        for paper in pattern["papers"]:
+            row["papers"].setdefault(paper["submission_id"], paper)
+
+    patterns = []
+    for row in merged.values():
+        papers = sorted(row["papers"].values(), key=_paper_order)
+        patterns.append({**row, "questions": sorted(row["questions"]), "papers": papers, "students": len(papers)})
+    patterns.sort(key=lambda p: (-p["students"], p["questions"], p["id"]))
+    return {**summary, "patterns": patterns, "questions": questions,
+            "to_name": sum(p["id"] not in labels for p in summary["patterns"])}
+
+
+def build(cur, teacher_id, assignment_id, class_id):
+    """Count approved, effective marks. The caller supplies a dictionary cursor."""
+    teacher_id, assignment_id, class_id = map(str, (teacher_id, assignment_id, class_id))
+    cur.execute(
+        """SELECT a.title, a.questions, a.answer_key, a.content_json, a.key_corrections, a.output_template_id,
+                  a.work_order->>'delivery' AS delivery, a.work_order->>'sheet_job' AS job,
+                  a.work_order ? 'class_game_id' AS game
+             FROM assignments a JOIN classes c ON c.teacher_id = a.teacher_id
+            WHERE a.teacher_id = %s::uuid AND a.assignment_id = %s::uuid AND c.class_id = %s::uuid""",
+        (teacher_id, assignment_id, class_id),
+    )
+    assignment = cur.fetchone()
+    if assignment is None:
+        raise LookupError("Sheet or class not found.")
+    cur.execute(
+        """SELECT s.submission_id::text, s.student_id::text, s.submission_method, s.status, s.approved_at,
+                  COALESCE(NULLIF(st.display_name, ''), NULLIF(s.student_name, ''), 'Student') AS name
+             FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+             LEFT JOIN students st ON st.student_id = s.student_id AND st.class_id = %s::uuid
+            WHERE a.teacher_id = %s::uuid AND s.assignment_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid
+            ORDER BY CASE WHEN s.approved_at IS NULL THEN s.status = 'graded' END,
+                     CASE WHEN s.approved_at IS NULL THEN st.class_number END NULLS LAST,
+                     CASE WHEN s.approved_at IS NULL THEN s.created_at END,
+                     s.created_at DESC NULLS LAST, s.submission_id""",
+        (class_id, teacher_id, assignment_id, class_id),
+    )
+    waiting = {"needs": 0, "ready": 0, "first_id": None, "ready_ids": []}
+    newest = {}
+    for paper in cur.fetchall():
+        state = review_state(paper["status"], paper["approved_at"])
+        if state != "approved":
+            waiting["ready" if state == "ready" else "needs"] += 1
+            if waiting["first_id"] is None:
+                waiting["first_id"] = paper["submission_id"]
+            if state == "ready" and len(waiting["ready_ids"]) < MAX_APPROVE_BATCH:
+                waiting["ready_ids"].append(paper["submission_id"])
+        elif paper["student_id"]:
+            newest.setdefault(paper["student_id"], paper)
+
+    book = gradebook.marks_on_papers(cur, [p["submission_id"] for p in newest.values()])
+    kept = {p["submission_id"]: p for p in newest.values() if not book.get(p["submission_id"], {}).get("status")}
+    grades = defaultdict(list)
+    totals = defaultdict(lambda: [0, 0])
+    if kept:
+        cur.execute(
+            """SELECT submission_id::text, question_number, student_response, correct_answer,
+                      points_earned, points_possible, criterion_scores
+                 FROM grades WHERE submission_id = ANY(%s::uuid[]) AND question_number IS NOT NULL
+                   AND points_possible > 0 AND points_earned IS NOT NULL ORDER BY question_number, submission_id""",
+            (list(kept),),
+        )
+        for row in cur.fetchall():
+            sid = row["submission_id"]
+            grades[row["question_number"]].append({**kept[sid], **row})
+            totals[sid][0] += row["points_earned"]
+            totals[sid][1] += row["points_possible"]
+
+    under, percentages = [], []
+    for sid, (earned, possible) in totals.items():
+        percent = 100 * earned / possible
+        percentages.append(percent)
+        if percent < CREDIT_PERCENT:
+            paper = kept[sid]
+            under.append({"submission_id": sid, "name": paper["name"], "student_id": paper["student_id"],
+                          "percent": float(round(percent, 1))})
+    under.sort(key=lambda p: (p["percent"], _paper_order(p)))
+    items = {item["question_number"]: item for item in answer_rules.grading_key(assignment)}
+    # A manual or older paper can have a numbered mark outside today's key. Retain the score and review link.
+    for n, rows in grades.items():
+        if n not in items:
+            items[n] = {"question_number": n, "correct_answer": "", "question": {}, "points": float(rows[0]["points_possible"])}
+    questions, patterns = [], []
+    for n in sorted(items) if totals else ():
+        result, shared = _question(items[n], grades[n], len(totals))
+        questions.append(result)
+        patterns.extend(shared)
+    patterns.sort(key=lambda p: (-p["students"], p["questions"], p["id"]))
+    return {
+        "assignment_id": assignment_id, "class_id": class_id, "title": assignment["title"],
+        "kind": kind_of(assignment["output_template_id"], assignment["delivery"], assignment["job"], assignment["game"]),
+        "waiting": waiting, "left_out": len(newest) - len(kept), "counted": len(totals),
+        "average": float(round(sum(percentages) / len(percentages), 1)) if percentages else None,
+        "credit_line_percent": float(CREDIT_PERCENT), "under": under,
+        "questions": questions, "patterns": patterns, "to_name": len(patterns),
+    }

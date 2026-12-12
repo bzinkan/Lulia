@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grades: how the class did (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --action-terracotta: #B24E39; --action-terracotta-hover: #9F422F; --action-focus: #275D63;
+    --sage: #6BA08A; --mustard: #DAB04E; --teal: #4E8C96; --deep-teal: #275D63;
+    --warm-bg: #F5EDE0; --warm-card: #FFFAF3;
+    --text-dark: #3D2B1F; --text-mid: #6B5344; --text-light: #9A8678;
+    --border: #E8DDD0; --amber-bg: #FEF3C7;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: 'Nunito', system-ui, sans-serif; color: var(--text-dark); background: var(--warm-bg); font-size: 14px; line-height: 1.45; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  h1, h2, h3 { font-family: 'DM Serif Display', Georgia, serif; font-weight: 400; margin: 0; }
+  p { margin: 0; }
+  :focus-visible { outline: 3px solid var(--action-focus); outline-offset: 2px; }
+
+  .mocknote { background: #3D2B1F; color: #FBF3E8; font-size: 12.5px; padding: 7px 16px; text-align: center; }
+  .mocknote b { color: #F2D58A; }
+  .tabs { display: flex; gap: 4px; padding: 0 18px; background: #FBF3E8; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .tab { padding: 12px 14px 10px; font-size: 13px; color: var(--text-light); white-space: nowrap; border-bottom: 2px solid transparent; }
+  .tab.on { color: var(--text-dark); font-weight: 800; border-bottom-color: var(--action-terracotta); }
+  .tab.cls { margin-left: auto; color: var(--text-dark); font-weight: 800; }
+
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 60px; }
+  .head h1 { font-size: 28px; line-height: 1.15; }
+  .sub { color: var(--text-mid); }
+  .subtabs { display: flex; gap: 6px; margin: 16px 0 12px; border-bottom: 1px solid var(--border); }
+  .st { background: none; border: 0; padding: 8px 12px; font-size: 14px; font-weight: 800; color: var(--text-mid); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .st.on { color: var(--text-dark); border-bottom-color: var(--action-terracotta); }
+  .new { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 999px; padding: 1px 7px; background: var(--amber-bg); color: #78350F; border: 1px solid #F2D58A; margin-left: 6px; }
+  .scen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: #756A5F; border: 1.5px dashed #C9B9A6; border-radius: 12px; padding: 6px 10px; margin-bottom: 14px; }
+  .scen button { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 3px 12px; font-size: 12px; font-weight: 700; }
+  .scen button.on { background: var(--text-dark); border-color: var(--text-dark); color: #fff; }
+
+  .card { background: var(--warm-card); border: 1px solid var(--border); border-radius: 20px; padding: 18px 20px; margin-top: 14px; }
+  .kicker { font-size: 11px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: #756A5F; }
+  .help { font-size: 12.5px; color: var(--text-mid); }
+
+  .btn { border-radius: 12px; padding: 7px 14px; font-weight: 800; font-size: 13px; border: 1px solid #C5B29D; background: #fff; }
+  .btn:hover { background: #F4E9DC; }
+  .btn.small { padding: 4px 10px; font-size: 12px; border-radius: 9px; }
+  .btn.on { background: var(--text-dark); border-color: var(--text-dark); color: #fff; }
+  .primary { border-radius: 12px; padding: 8px 16px; font-weight: 800; font-size: 13px; border: 0; background: var(--action-terracotta); color: #fff; }
+  .primary:hover { background: var(--action-terracotta-hover); }
+  .link { background: none; border: 0; padding: 0; color: var(--action-terracotta); font-weight: 800; text-decoration: underline; font-size: inherit; }
+
+  /* A sheet's card on Review */
+  .sheet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+  .sheet-name { flex: 1 1 260px; min-width: 0; }
+  .sheet-name b { font-size: 15.5px; font-weight: 800; }
+  .kind { font-size: 11px; font-weight: 800; border-radius: 6px; padding: 1px 7px; background: #E0EEF0; color: #275D63; margin-left: 6px; white-space: nowrap; }
+  .facts { font-size: 12.5px; color: var(--text-mid); margin-top: 2px; }
+  .folded { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; font-size: 13px; color: var(--text-mid); display: flex; align-items: center; gap: 8px; }
+
+  /* The summary */
+  .summary { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 16px; }
+  .summary h3 { font-size: 21px; }
+  .lead { font-size: 16px; margin-top: 6px; }
+  .how { font-size: 13.5px; color: var(--text-mid); margin-top: 4px; }
+  .how b { color: var(--text-dark); }
+  .bar-note { margin-top: 12px; border-radius: 14px; padding: 11px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13.5px; }
+  .bar-note.ask { background: var(--amber-bg); border: 1px solid #F2D58A; }
+  .bar-note.ok { background: #E3F0E9; border: 1px solid #BFDCCD; }
+  .bar-note p { flex: 1 1 320px; }
+  .block { margin-top: 22px; }
+  .block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 8px; }
+  .block-head .help { margin-left: auto; }
+
+  .pat { background: #fff; border: 1px solid var(--border); border-left: 5px solid var(--action-terracotta); border-radius: 14px; padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 8px; }
+  .pat-main { flex: 1 1 320px; min-width: 0; }
+  .pat-main b { font-size: 15px; }
+  .pat-main .eg { display: block; font-size: 13.5px; margin-top: 2px; }
+  .pat-main .where { display: block; font-size: 12.5px; color: var(--text-mid); margin-top: 2px; }
+  .pat-act { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font-size: 10.5px; font-weight: 800; letter-spacing: 0.03em; border-radius: 6px; padding: 1px 6px; background: #E0EEF0; color: #275D63; white-space: nowrap; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-mid); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; }
+  .right { background: var(--sage); }
+  .part { background: var(--mustard); }
+  .wrong { background: #D98A76; }
+  .blank { background: repeating-linear-gradient(135deg, #CFC3B5 0 3px, #F4ECE1 3px 6px); }
+
+  .q { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 4px 12px; padding: 14px 0; border-top: 1px solid var(--border); align-items: start; }
+  .q:first-child { border-top: 0; }
+  .qn { width: 30px; height: 30px; border-radius: 50%; background: var(--text-dark); color: #fff; font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+  .qtop { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+  .stem { font-size: 15px; font-weight: 700; }
+  .key { font-size: 12.5px; color: var(--text-mid); }
+  .key b { color: var(--text-dark); }
+  .barrow { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+  .bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: #EFE6DA; flex: 1 1 auto; max-width: 420px; min-width: 120px; }
+  .bar i { display: block; height: 100%; }
+  .count { font-size: 13.5px; font-weight: 800; white-space: nowrap; }
+  .count small { font-weight: 700; color: var(--text-mid); font-size: 12.5px; }
+  .wrote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; }
+  .wrote .lbl { font-size: 12.5px; color: var(--text-mid); margin-right: 2px; }
+  .chip { display: inline-flex; gap: 7px; align-items: baseline; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 3px 10px; }
+  .chip b { font-size: 14.5px; }
+  .chip span { font-size: 12px; color: var(--text-mid); }
+  .read { font-size: 13px; color: var(--text-mid); margin-top: 8px; }
+  .read .tag { margin-right: 6px; }
+
+  .row { display: grid; grid-template-columns: 34px minmax(0, 1.5fr) minmax(110px, 1fr) 96px minmax(0, 1.1fr); gap: 4px 12px; align-items: center; padding: 8px 0; border-top: 1px dashed #EADFD2; font-size: 13px; }
+  .row:first-child { border-top: 0; }
+  .row .qn { width: 24px; height: 24px; font-size: 12px; background: #fff; color: var(--text-dark); border: 1.5px solid #C5B29D; margin-left: 3px; }
+  .row .bar { height: 10px; max-width: none; }
+  .row .stem { font-size: 13.5px; }
+  .row .key { display: block; font-size: 12px; }
+  .row .also { color: var(--text-mid); font-size: 12.5px; }
+  .rest { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 4px 14px; }
+
+  .about { font-size: 13px; color: var(--text-mid); }
+  .about h2 { font-size: 18px; color: var(--text-dark); margin-bottom: 6px; }
+  .about li { margin: 4px 0; }
+  .about ul { margin: 0; padding-left: 20px; }
+
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #3D2B1F; color: #FBF3E8; border-radius: 14px; padding: 11px 16px; font-size: 13.5px; max-width: min(560px, calc(100vw - 32px)); box-shadow: 0 6px 24px rgba(61, 43, 31, 0.25); display: none; }
+  .toast.show { display: block; }
+  .toast b { color: #F2D58A; }
+
+  @media (max-width: 720px) {
+    .q { grid-template-columns: 34px minmax(0, 1fr); }
+    .q .qact { grid-column: 2; }
+    .row { grid-template-columns: 34px minmax(0, 1fr) 90px; }
+    .row .bar { grid-column: 2 / -1; }
+    .row .also { grid-column: 2 / -1; }
+    .block-head .help { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+
+<div class="mocknote"><b>Mockup.</b> Nothing here is built. The sheet, the answers and the numbers are made up; no real student is in it.</div>
+
+<nav class="tabs" aria-label="Menu (mockup)">
+  <span class="tab">Today</span><span class="tab">Classes</span><span class="tab">Curriculum</span>
+  <span class="tab">Next Week</span><span class="tab">Calendar</span><span class="tab">Create</span>
+  <span class="tab">Games</span><span class="tab on">Grades</span><span class="tab">Library</span>
+  <span class="tab cls">5th Grade Math</span>
+</nav>
+
+<main>
+  <div class="head">
+    <h1>Grades</h1>
+    <p class="sub">Lulia drafts every grade. Nothing counts until you approve it.</p>
+  </div>
+
+  <div class="subtabs">
+    <button class="st" type="button" data-say="The Gradebook is as it is today. A sheet's column there would open this same summary.">Gradebook</button>
+    <button class="st on" type="button">Review</button>
+  </div>
+
+  <div class="scen" role="group" aria-label="Mockup: which case to show">
+    <span>Mockup, show me:</span>
+    <button type="button" data-scene="done" class="on">A stack you approved</button>
+    <button type="button" data-scene="waiting">7 papers still waiting</button>
+    <button type="button" data-scene="fine">A sheet the class got</button>
+  </div>
+
+  <section class="card" id="sheet"></section>
+
+  <section class="card">
+    <div class="sheet-head">
+      <div class="sheet-name">
+        <b>Comparing fractions</b><span class="kind">Warm-up</span>
+        <p class="facts">Scan · Dec 5 · 19 of 19 approved · average 86%</p>
+      </div>
+      <button class="btn" type="button" data-say="Every sheet with approved papers gets the same summary.">How the class did</button>
+    </div>
+  </section>
+
+  <section class="card about">
+    <h2>What this mockup is asking you</h2>
+    <ul>
+      <li><b>It counts approved papers only</b>, as the gradebook does. With papers still waiting it says so, and the numbers move as you approve.</li>
+      <li><b>A question needs a look when the class earned under 70% of its points.</b> That is the same line the class card uses for a student.</li>
+      <li><b>The counts are exact, made by code.</b> The name of each mistake is Lulia's reading of the wrong answers, in one small call a sheet. Only the answers are sent, never a name.</li>
+      <li><b>Nothing is made until you press.</b> "Make a warm-up on this" opens Create; "See the papers" opens Review on those papers.</li>
+      <li><b>It opens from two places:</b> a sheet's card here on Review, and that sheet's column in the Gradebook.</li>
+    </ul>
+  </section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+  // Made-up data. Each question: how many papers were right, part credit, wrong (answer, how many), blank.
+  const SCENES = {
+    done: {
+      title: 'Adding and subtracting fractions', kind: 'Worksheet', n: 20,
+      facts: 'Scan · Dec 9 · 20 of 20 approved · average 71%',
+      lead: 'Questions <b>6, 10, 8 and 9</b> cost the class the most points. On the other six, at least 14 of 20 were right.',
+      how: 'Class average <b>71%</b> · <b>5 students</b> under 70%',
+      note: null,
+      patterns: [
+        { name: 'Adding the tops and the bottoms', eg: '2/3 + 3/4 = <b>5/7</b> &nbsp;·&nbsp; 7/8 − 1/2 = <b>6/6</b>', where: 'Questions 6, 7 and 8 most of all', students: 11, topic: 'adding and subtracting fractions with unlike denominators' },
+        { name: 'Added when the problem asked "how much more"', eg: '3/4 cup and 2/3 cup became <b>17/12</b>', where: 'Question 10', students: 6, topic: 'fraction word problems that ask how much more' },
+        { name: 'Right answer, no explanation', eg: '"Less than 1" with nothing after it', where: 'Question 9', students: 8, topic: 'explaining an estimate with fractions' },
+      ],
+      questions: [
+        { n: 1, stem: '1/2 + 1/4', key: '3/4', right: 19, wrong: [['2/6', 1]] },
+        { n: 2, stem: '2/3 + 1/6', key: '5/6', right: 18, wrong: [['3/9', 2]] },
+        { n: 3, stem: '3/4 − 1/8', key: '5/8', right: 17, wrong: [['2/4', 2]], blank: 1 },
+        { n: 4, stem: '1/4 + 3/8', key: '5/8', right: 17, wrong: [['4/12', 3]] },
+        { n: 5, stem: '5/6 − 1/3', key: '1/2', right: 13, part: 3, partNote: '3 wrote 3/6: right value, not in simplest form', wrong: [['4/3', 3]], blank: 1 },
+        { n: 6, stem: '2/3 + 3/4', key: '1 5/12', right: 7, wrong: [['5/7', 8], ['5/12', 3]], blank: 2,
+          read: '5/7 adds the tops and adds the bottoms. 5/12 finds twelfths but never renames 2/3 and 3/4.' },
+        { n: 7, stem: '7/8 − 1/2', key: '3/8', right: 14, wrong: [['6/6', 4], ['5/8', 1]], blank: 1 },
+        { n: 8, stem: 'Maya read 1/3 of her book on Monday and 1/4 on Tuesday. What fraction has she read?', key: '7/12', right: 13, wrong: [['2/7', 5], ['1/12', 2]],
+          read: '2/7 adds the tops and the bottoms. 1/12 subtracts where the story adds.' },
+        { n: 9, stem: 'Is 1/2 + 1/3 more or less than 1? Explain how you know.', key: 'Less than 1, with a reason', right: 9, part: 8, partNote: '8 gave the right answer with no explanation', wrong: [['"More than 1"', 2]], blank: 1,
+          read: 'This question is marked in two halves: the answer, then the reason. Most lost the second half.' },
+        { n: 10, stem: 'A recipe needs 3/4 cup of flour and 2/3 cup of sugar. How much more flour than sugar?', key: '1/12 cup', right: 10, wrong: [['17/12', 6], ['1/1', 2]], blank: 2,
+          read: '17/12 adds the two amounts. 1/1 subtracts the tops and the bottoms.' },
+      ],
+    },
+    waiting: {
+      title: 'Adding and subtracting fractions', kind: 'Worksheet', n: 13,
+      facts: 'Scan · Dec 9 · 3 need you · 4 ready to approve · 13 of 20 approved · average 74%',
+      lead: 'So far, questions <b>6, 10, 9 and 8</b> cost the class the most points.',
+      how: 'Average of the 13 approved papers <b>74%</b> · <b>3 students</b> under 70%',
+      note: { kind: 'ask', text: '<b>This counts the 13 papers you approved.</b> 7 are still waiting, so these numbers will move.', buttons: [['Approve the 4 ready', 'Approves the 4 papers with nothing flagged, as the button on this card does today.'], ['Review 7', 'Opens the first waiting paper, as today.', true]] },
+      patterns: [
+        { name: 'Adding the tops and the bottoms', eg: '2/3 + 3/4 = <b>5/7</b> &nbsp;·&nbsp; 7/8 − 1/2 = <b>6/6</b>', where: 'Questions 6, 7 and 8 most of all', students: 7, topic: 'adding and subtracting fractions with unlike denominators' },
+        { name: 'Added when the problem asked "how much more"', eg: '3/4 cup and 2/3 cup became <b>17/12</b>', where: 'Question 10', students: 4, topic: 'fraction word problems that ask how much more' },
+        { name: 'Right answer, no explanation', eg: '"Less than 1" with nothing after it', where: 'Question 9', students: 5, topic: 'explaining an estimate with fractions' },
+      ],
+      questions: [
+        { n: 1, stem: '1/2 + 1/4', key: '3/4', right: 13, wrong: [] },
+        { n: 2, stem: '2/3 + 1/6', key: '5/6', right: 12, wrong: [['3/9', 1]] },
+        { n: 3, stem: '3/4 − 1/8', key: '5/8', right: 11, wrong: [['2/4', 1]], blank: 1 },
+        { n: 4, stem: '1/4 + 3/8', key: '5/8', right: 11, wrong: [['4/12', 2]] },
+        { n: 5, stem: '5/6 − 1/3', key: '1/2', right: 9, part: 2, partNote: '2 wrote 3/6: right value, not in simplest form', wrong: [['4/3', 2]] },
+        { n: 6, stem: '2/3 + 3/4', key: '1 5/12', right: 5, wrong: [['5/7', 5], ['5/12', 2]], blank: 1,
+          read: '5/7 adds the tops and adds the bottoms. 5/12 finds twelfths but never renames 2/3 and 3/4.' },
+        { n: 7, stem: '7/8 − 1/2', key: '3/8', right: 10, wrong: [['6/6', 2]], blank: 1 },
+        { n: 8, stem: 'Maya read 1/3 of her book on Monday and 1/4 on Tuesday. What fraction has she read?', key: '7/12', right: 9, wrong: [['2/7', 3], ['1/12', 1]],
+          read: '2/7 adds the tops and the bottoms. 1/12 subtracts where the story adds.' },
+        { n: 9, stem: 'Is 1/2 + 1/3 more or less than 1? Explain how you know.', key: 'Less than 1, with a reason', right: 6, part: 5, partNote: '5 gave the right answer with no explanation', wrong: [['"More than 1"', 1]], blank: 1,
+          read: 'This question is marked in two halves: the answer, then the reason. Most lost the second half.' },
+        { n: 10, stem: 'A recipe needs 3/4 cup of flour and 2/3 cup of sugar. How much more flour than sugar?', key: '1/12 cup', right: 7, wrong: [['17/12', 4], ['1/1', 1]], blank: 1,
+          read: '17/12 adds the two amounts. 1/1 subtracts the tops and the bottoms.' },
+      ],
+    },
+    fine: {
+      title: 'Equivalent fractions', kind: 'Exit ticket', n: 20,
+      facts: 'Scan · Dec 8 · 20 of 20 approved · average 93%',
+      lead: 'The class has this. No question was missed by more than 3 students.',
+      how: 'Class average <b>93%</b> · nobody under 70%',
+      note: { kind: 'ok', text: '<b>Nothing here needs going over.</b>', buttons: [] },
+      patterns: [],
+      questions: [
+        { n: 1, stem: 'Write a fraction equal to 1/2.', key: 'Any equal fraction', right: 20, wrong: [] },
+        { n: 2, stem: '2/3 = ?/12', key: '8', right: 19, wrong: [['6', 1]] },
+        { n: 3, stem: 'Circle the fraction equal to 3/4:  6/8,  4/5,  9/16', key: '6/8', right: 17, wrong: [['9/16', 2], ['4/5', 1]] },
+        { n: 4, stem: 'Write 4/10 in simplest form.', key: '2/5', right: 18, wrong: [['2/10', 1]], blank: 1 },
+      ],
+    },
+  };
+
+  const LINE = 0.7;                                  // under 70% of the points: the question needs a look
+  const earned = (q) => q.right + (q.part || 0) / 2;
+  const lost = (q, n) => n - earned(q);
+  const people = (k) => `${k} ${k === 1 ? 'student' : 'students'}`;
+  const missed = (q, n) => n - q.right;
+
+  function bar(q, n) {
+    const wrong = q.wrong.reduce((sum, w) => sum + w[1], 0);
+    const parts = [['right', q.right], ['part', q.part || 0], ['wrong', wrong], ['blank', q.blank || 0]];
+    const words = parts.filter(([, k]) => k).map(([name, k]) => `${k} ${name === 'part' ? 'part credit' : name}`).join(', ');
+    return `<div class="bar" role="img" aria-label="${words}">` +
+      parts.filter(([, k]) => k).map(([name, k]) => `<i class="${name}" style="width:${(100 * k / n).toFixed(2)}%"></i>`).join('') + '</div>';
+  }
+
+  function bigQuestion(q, n) {
+    const chips = q.wrong.map(([answer, k]) => `<span class="chip"><b>${answer}</b><span>${people(k)}</span></span>`);
+    if (q.blank) chips.push(`<span class="chip"><b>left blank</b><span>${people(q.blank)}</span></span>`);
+    return `<article class="q">
+      <div class="qn" aria-label="Question ${q.n}">${q.n}</div>
+      <div>
+        <div class="qtop"><span class="stem">${q.stem}</span><span class="key">Answer: <b>${q.key}</b></span></div>
+        <div class="barrow">${bar(q, n)}<span class="count">${q.right} of ${n} right${q.part ? ` <small>· ${q.part} part credit</small>` : ''}</span></div>
+        ${q.partNote ? `<p class="read">${q.partNote}.</p>` : ''}
+        <div class="wrote"><span class="lbl">Instead they wrote</span>${chips.join('')}</div>
+        ${q.read ? `<p class="read"><span class="tag">Lulia's reading</span>${q.read}</p>` : ''}
+      </div>
+      <div class="qact"><button class="btn small" type="button" data-say="Opens Review on the ${missed(q, n)} papers that lost points on question ${q.n}, at that question.">See the ${missed(q, n)} papers</button></div>
+    </article>`;
+  }
+
+  function smallQuestion(q, n) {
+    const also = q.wrong.map(([answer, k]) => `${answer} ×${k}`);
+    if (q.blank) also.push(`blank ×${q.blank}`);
+    return `<div class="row">
+      <div class="qn" aria-label="Question ${q.n}">${q.n}</div>
+      <div><span class="stem">${q.stem}</span><span class="key">Answer: <b>${q.key}</b></span></div>
+      ${bar(q, n)}
+      <span class="count">${q.right} of ${n}</span>
+      <span class="also">${[q.partNote, ...also].filter(Boolean).join(' · ') || 'Everyone got it'}</span>
+    </div>`;
+  }
+
+  function render(name) {
+    const s = SCENES[name];
+    const look = s.questions.filter((q) => earned(q) / s.n < LINE).sort((a, b) => lost(b, s.n) - lost(a, s.n) || a.n - b.n);
+    const rest = s.questions.filter((q) => !look.includes(q));
+    const note = s.note ? `<div class="bar-note ${s.note.kind}"><p>${s.note.text}</p>${s.note.buttons.map(([label, say, main]) =>
+      `<button type="button" class="${main ? 'primary' : 'btn'}" data-say="${say}">${label}</button>`).join('')}</div>` : '';
+    const patterns = s.patterns.length ? `<div class="block">
+        <div class="block-head"><span class="kicker">What to go over</span><span class="help">The mistakes behind most of the lost points. <span class="tag">Lulia's reading</span></span></div>
+        ${s.patterns.map((p) => `<div class="pat">
+          <div class="pat-main"><b>${p.name}</b><span class="eg">${p.eg}</span><span class="where">${p.where} · ${people(p.students)} did it at least once</span></div>
+          <div class="pat-act">
+            <button type="button" class="primary" data-say="Opens Create, which makes a 4-question warm-up on <b>${p.topic}</b> with standard 5.NF.1.">Make a warm-up on this</button>
+            <button type="button" class="btn" data-say="Opens Review on the ${p.students} papers with this mistake.">See the ${p.students} papers</button>
+          </div></div>`).join('')}
+      </div>` : '';
+    const legend = `<span class="legend"><span><i class="right"></i>right</span><span><i class="part"></i>part credit</span><span><i class="wrong"></i>wrong</span><span><i class="blank"></i>left blank</span></span>`;
+    const needs = look.length ? `<div class="block">
+        <div class="block-head"><span class="kicker">Questions that need a look</span><span class="help">Hardest first</span></div>
+        ${look.map((q) => bigQuestion(q, s.n)).join('')}
+      </div>` : '';
+    const others = `<div class="block">
+        <div class="block-head"><span class="kicker">${look.length ? 'The other questions' : 'Question by question'}</span>${legend}</div>
+        <div class="rest">${rest.map((q) => smallQuestion(q, s.n)).join('')}</div>
+      </div>`;
+    document.getElementById('sheet').innerHTML = `
+      <div class="sheet-head">
+        <div class="sheet-name"><b>${s.title}</b><span class="kind">${s.kind}</span><p class="facts">${s.facts}</p></div>
+        <button class="btn on" type="button" aria-expanded="true" data-say="Folds the summary away. The card is then as it is today.">How the class did<span class="new">New</span></button>
+      </div>
+      <div class="summary">
+        <h3>How the class did</h3>
+        <p class="lead">${s.lead}</p>
+        <p class="how">${s.how}${name === 'fine' ? '' : ' · <button type="button" class="link" data-say="Opens the Gradebook on this sheet\'s column, lowest scores first.">See who</button>'}</p>
+        ${note}${patterns}${needs}${others}
+      </div>
+      <div class="folded">▸ <b>Papers</b> · ${name === 'waiting' ? '20, 7 of them waiting' : '20, all approved'} <span class="help">(the list of papers, as today)</span></div>`;
+    document.querySelectorAll('.scen button').forEach((b) => b.classList.toggle('on', b.dataset.scene === name));
+  }
+
+  let timer;
+  function say(html) {
+    const toast = document.getElementById('toast');
+    toast.innerHTML = `<b>In Lulia:</b> ${html}`;
+    toast.classList.add('show');
+    clearTimeout(timer);
+    timer = setTimeout(() => toast.classList.remove('show'), 6000);
+  }
+
+  document.addEventListener('click', (e) => {
+    const scene = e.target.closest('[data-scene]');
+    if (scene) {
+      document.getElementById('toast').classList.remove('show');
+      return render(scene.dataset.scene);
+    }
+    const told = e.target.closest('[data-say]');
+    if (told) say(told.dataset.say);
+  });
+  render('done');
+</script>
+</body>
+</html>

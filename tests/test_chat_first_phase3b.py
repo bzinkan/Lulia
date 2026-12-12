@@ -265,7 +265,8 @@ def test_slides_detection_and_artifact_summary():
                                                "look", "from_standard",   # Phases 51 and 61
                                                "from_lesson",        # Phase 132
                                                "from_day",           # Phase 140
-                                               "from_catalog"}       # Studio state-standard selection
+                                               "from_catalog",       # Studio state-standard selection
+                                               "from_mistake"}       # a named pattern on a graded sheet
     assert orch.looks_like_slides("make slides for this") and orch.looks_like_slides("PowerPoint version please")
     assert orch.looks_like_slides("turn this into a presentation") and not orch.looks_like_slides("make 2 and 5 easier")
     row = {"assignment_id": ASSIGNMENT_ID, "title": "t", "status": "complete", "output_template_id": "slide_deck",

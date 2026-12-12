@@ -238,7 +238,12 @@ async def list_submissions(
     # could mark (they block approval, grade_review.open_questions) and the ones Lulia flagged to check. A mark
     # the teacher gives clears both. The class number orders a sheet's papers as its review queue does.
     cur.execute(
-        f"SELECT s.*, a.title AS assignment_title, MIN(st.class_number) AS class_number, "
+        f"SELECT s.*, a.title AS assignment_title, COALESCE(s.class_id, a.class_id) AS effective_class_id, "
+        f"MIN(st.class_number) AS class_number, "
+        # Compute availability before the class-wide LIMIT. The first 500 papers can omit a sheet's approved ones.
+        f"BOOL_OR(COUNT(*) FILTER (WHERE g.question_number IS NOT NULL AND g.points_possible > 0 AND g.points_earned IS NOT NULL) > 0 "
+        f"AND s.approved_at IS NOT NULL AND s.student_id IS NOT NULL) "
+        f"OVER (PARTITION BY s.assignment_id, COALESCE(s.class_id, a.class_id)) AS has_approved_item_marks, "
         f"ROUND(100.0 * SUM(g.points_earned) / NULLIF(SUM(g.points_possible), 0), 1) AS percentage, "
         f"ARRAY_AGG(g.question_number ORDER BY g.question_number) "
         f"  FILTER (WHERE g.decided_by = 'none' AND NOT g.teacher_override) AS open_questions, "
@@ -249,7 +254,7 @@ async def list_submissions(
         f"JOIN assignments a ON s.assignment_id = a.assignment_id "
         f"LEFT JOIN students st ON st.student_id = s.student_id "
         f"LEFT JOIN grades g ON g.submission_id = s.submission_id "
-        f"{where} GROUP BY s.submission_id, a.title ORDER BY s.created_at DESC LIMIT %s",
+        f"{where} GROUP BY s.submission_id, a.title, a.class_id ORDER BY s.created_at DESC LIMIT %s",
         params,
     )
     subs = [dict(r) for r in cur.fetchall()]

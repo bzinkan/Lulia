@@ -43,6 +43,25 @@ test('Make’s address is read back as the turn Create sends', () => {
   assert.equal(turn({ standard: 'x' }, 'teacher_guide', 'pptx').file, 'pptx');
 });
 
+test('a warm-up from a mistake passes only the class, sheet, question numbers and group ID', () => {
+  const sheet = '8dd2bca9-68af-4557-8cd5-52508b22c703';
+  const pattern = 'ab'.repeat(32);
+  const url = makeHref('c1', { summary: sheet, questions: [6, 8], pattern, wrote: 'private answer' }, 'warm_up');
+  const query = new URL(url, 'https://localhost').searchParams;
+  assert.deepEqual([...query.keys()], ['class', 'summary', 'q', 'pattern', 'make']);
+  assert.deepEqual(makeTurn(query), {
+    thread_id: null, class_id: 'c1', artifact_id: null, action: 'from_mistake',
+    summary_id: sheet, question_numbers: [6, 8], pattern_id: pattern, template_id: 'warm_up',
+  });
+  query.delete('pattern');
+  assert.equal(makeTurn(query).action, 'from_mistake', 'an unambiguous question set can resolve on the server');
+  for (const [field, bad] of [['q', '6,no'], ['pattern', 'private answer'], ['make', 'worksheet'], ['summary', 'words']]) {
+    const invalid = new URLSearchParams(query);
+    invalid.set(field, bad);
+    assert.equal(makeTurn(invalid), null);
+  }
+});
+
 test('an older link still makes a worksheet, and what is not known is left out', () => {
   assert.deepEqual(makeTurn('?class=c1&standard=6.LS.1'),
     { thread_id: null, class_id: 'c1', artifact_id: null, action: 'from_standard', standard_code: '6.LS.1' });

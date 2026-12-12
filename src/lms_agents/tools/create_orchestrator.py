@@ -57,7 +57,7 @@ GUIDE = "teacher_guide"
 KEY_TERMS = key_terms.TEMPLATE
 MAKE_KINDS = (*MAKE_TEMPLATES, *create_slides.KINDS, GUIDE, KEY_TERMS)
 # What makes something for a standard, an HMH lesson or a day's lesson (Phases 61, 132, 140), the kind chosen on the page.
-FROM_ACTIONS = ("from_catalog", "from_standard", "from_lesson", "from_day")
+FROM_ACTIONS = ("from_catalog", "from_standard", "from_lesson", "from_day", "from_mistake")
 # The file a teacher asked for, shown first once the material is ready. Google's are `GOOGLE_TARGETS`.
 FILE_TARGETS = ("pdf", "docx", "pptx")
 TEMPLATE_PHRASES: dict[str, tuple[str, ...]] = {
@@ -950,6 +950,9 @@ async def run_turn(
     lesson_key: str | None = None,
     day: str | None = None,
     plan_id: str | None = None,
+    summary_id: str | None = None,
+    question_numbers: list[int] | None = None,
+    pattern_id: str | None = None,
     file: str | None = None,
     google: str | None = None,
     illustrate_worksheet: bool = False,
@@ -1394,6 +1397,22 @@ async def run_turn(
                     thread["messages"].append(reply)
                     return _finish(conn, thread, ctx, reply, artifacts)
                 decided, template_id = "make", slides_kind
+        mistake_note = None
+        if decided == "from_mistake":
+            if not cls or not summary_id or not question_numbers:
+                raise CreateError("Open a mistake on the class summary first.")
+            topic, codes, mistake_note = _mistake_for_create(
+                cur, teacher_id, str(cls["class_id"]), summary_id, question_numbers, pattern_id)
+            _set_no_standards(ctx, False)
+            ctx["topic"] = topic
+            ctx["codes"] = _codes_of(teacher_id, str(cls["class_id"]), codes)
+            ctx.pop("codes_note", None)
+            ctx.pop("day", None)
+            ctx.pop("lesson", None)
+            if not thread.get("title"):
+                thread["title"] = _title_for(topic)
+            decided, template_id = "make", WARM_UP
+
         if decided in ("from_standard", "from_catalog"):
             if not cls:
                 raise CreateError("Choose a class first.")
@@ -1751,6 +1770,8 @@ async def run_turn(
                 "original_prompt": message or topic,
                 "create_thread_id": thread["thread_id"],
             }
+            if mistake_note:
+                payload["topic"] = f"{topic} {mistake_note}"
             if tid not in (GUIDE, KEY_TERMS, "study_guide") and ctx.get("student_support"):
                 payload["student_support"] = ctx["student_support"]
             if plain and cls and cls.get("subject"):
@@ -2289,6 +2310,41 @@ def _topic_of(codes: list[dict] | None) -> str:
     return (topic_from_wording(codes[0].get("description")) or codes[0]["code"]) if codes else ""
 
 
+def _mistake_for_create(cur, teacher_id, class_id, assignment_id, numbers, pattern_id):
+    """Read the selected pattern again so a stale link cannot use an old grade or another class's work."""
+    from src.lms_agents.tools.answer_rules import grading_key
+    from src.lms_agents.tools.class_summary_readings import read_summary
+    from src.lms_agents.tools.roster_privacy import TOKEN_RE, load_roster
+
+    sheet = _load_assignment_row(cur, teacher_id, assignment_id)
+    try:
+        summary = read_summary(cur, teacher_id, assignment_id, class_id)
+    except LookupError as exc:
+        raise CreateError("Class summary not found.") from exc
+    wanted = set(numbers)
+    patterns = [p for p in summary["patterns"] if p.get("label") and set(p["questions"]) == wanted
+                and (not pattern_id or p["id"] == pattern_id)]
+    if len(patterns) != 1:
+        raise CreateError("This mistake has changed. Open the class summary and choose it again.")
+    pattern = patterns[0]
+    roster = load_roster(cur, teacher_id)
+    topic = (sheet.get("work_order") or {}).get("topic") or sheet["title"]
+    topic = TOKEN_RE.sub("a student", roster.hide(topic))
+    label = roster.hide(pattern["label"])
+    if TOKEN_RE.search(label):
+        raise CreateError("Open the class summary and choose a different mistake.")
+    codes = list(dict.fromkeys(item["question"]["standard_code"] for item in grading_key(sheet)
+                               if item["question_number"] in wanted and item["question"].get("standard_code")))
+    example = pattern["example"]
+    # Student wording and the answer key can both mention a classmate. Omit that whole example.
+    wrote, key = roster.hide(example.get("wrote") or ""), roster.hide(example.get("key") or "")
+    hint = ""
+    if wrote and not TOKEN_RE.search(f"{wrote} {key}"):
+        hint = f" An example answer was {wrote!r} where the key was {key!r}."
+    note = f"(Write new practice on this mistake: {label}.{hint} Use fresh problems and wording.)"
+    return topic, codes, note
+
+
 def _codes_of(teacher_id: str, class_id: str, codes: list[str]) -> list[dict]:
     """A lesson's codes as Create pins them, with the class's state's own wording of each."""
     if not codes:
@@ -2561,7 +2617,7 @@ def _load_assignment_row(cur, teacher_id: str, assignment_id: str) -> dict:
         """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id, a.work_order_id,
                   a.title, a.output_template_id, a.output_format, a.design_theme,
                   a.standards_ids, a.answer_key, a.qa_report, a.status, a.file_paths,
-                  a.content_json, a.work_order, a.pack_id, a.version, a.key_corrections, a.assigned_date,
+                  a.questions, a.content_json, a.work_order, a.pack_id, a.version, a.key_corrections, a.assigned_date,
                   c.subject AS class_subject, c.grade_level AS class_grade
            FROM assignments a
            LEFT JOIN classes c ON c.class_id = a.class_id

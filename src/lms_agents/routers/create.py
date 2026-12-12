@@ -39,7 +39,7 @@ def get_db():
 
 # The buttons the page can press. Mirrors the explicit actions create_orchestrator.run_turn accepts.
 TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_slides", "diagram_activity", "look", "from_standard",
-                "from_lesson", "from_day", "from_catalog")
+                "from_lesson", "from_day", "from_catalog", "from_mistake")
 
 
 class TurnRequest(BaseModel):
@@ -65,6 +65,9 @@ class TurnRequest(BaseModel):
     lesson_key: Optional[str] = Field(default=None, max_length=200)     # from_lesson: an HMH lesson of the class (Phase 132)
     day: Optional[date] = None              # from_day: the day whose lesson it is for (Phase 140)
     plan_id: Optional[UUID] = None          # from_day: the week open on Next Week, a preview included (Phase 160)
+    summary_id: Optional[UUID] = None       # from_mistake: the sheet reviewed in this class
+    question_numbers: Optional[List[Annotated[int, Field(gt=0)]]] = None
+    pattern_id: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     file: Optional[Literal["pdf", "docx", "pptx"]] = None               # the file the teacher wants once it is ready
     google: Optional[Literal["form", "slides", "doc"]] = None  # the material is for Google (Phase 90): a Form quiz, Slides or a Doc
     humanities_activity: Optional[Literal["close_reading", "paired_texts", "historical_corroboration",
@@ -178,6 +181,11 @@ async def post_turn(
     if req.action and req.action not in TURN_ACTIONS:
         return JSONResponse({"error": f"action must be one of {', '.join(TURN_ACTIONS)}"}, status_code=400)
     try:
+        if req.action == "from_mistake":
+            # A pattern link starts a fresh warm-up. Only its identifiers come from the browser.
+            return await orch.run_turn(conn, teacher_id, class_id=req.class_id, action=req.action,
+                                       summary_id=str(req.summary_id) if req.summary_id else None,
+                                       question_numbers=req.question_numbers, pattern_id=req.pattern_id)
         return await orch.run_turn(
             conn, teacher_id,
             thread_id=req.thread_id, message=req.message, class_id=req.class_id, action=req.action,
