@@ -378,7 +378,7 @@ The ingestion pipeline is idempotent — each source gets a deterministic `name`
 | Phase | Change |
 |---|---|
 | 198 | Grades → Review shows how the class did on a sheet, with links to papers, writing criteria and a warm-up from a shared mistake. |
-| 199 | Grades → Review supports applying the same teacher mark to matching answers, with Undo. |
+| 199 | Grades → Review supports applying the same teacher mark to matching answers, with Undo on the paper and in question-by-question review. |
 
 See [CHANGELOG.md](CHANGELOG.md) for delivered features and the phase history. Use the [roadmap](docs/NEXT_STEPS_PLAN.md) for planned work.
 
