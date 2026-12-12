@@ -153,6 +153,10 @@ def test_the_reader_is_told_how_each_kind_of_file_points_at_a_picture():
     assert "answer key, given last" in fq.prompt(pages, pages) and "answer key, given last" not in fq.prompt(pages, None)
     for text in (fq.prompt(pages, None), fq.prompt(word, None)):
         assert "Copy what is printed" in text and "select all that apply" in text and "matching" in text
+        # A matching exercise is handed over whole, under its own number (Phase 201).
+        assert "stays ONE question" in text and "Never make its items questions of their own" in text
+        assert "Only when the file gives every item a question number of its own" in text      # the paper's numbers decide
+        assert '"match"' in text and '[{"text": "", "answer": ""}]' in text and '"items": [], "answer"' in text
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +274,153 @@ def test_only_answers_lulia_worked_out_from_words_get_a_second_look():
     assert "What fraction is shaded" not in sent              # it needs its picture, which this check cannot see
     assert "Explain how you know" not in sent                 # an open answer is the teacher's to mark
     assert list(doubts) == [3] and "5/8 is also greater" in doubts[3] and "3/4" in doubts[3]
+
+
+# ---------------------------------------------------------------------------
+# 3b. A matching exercise stays one question, as the file numbers it (Phase 201)
+#
+# Brian, 2026-12-12: "the pdf has 8 questions, the Google Forms Lulia made has 14". Each item of his quiz's three
+# matching exercises had been made a question of its own. The exercise below is made up, in the shape of his.
+# ---------------------------------------------------------------------------
+ROCK_CHOICES = ["heat and pressure", "melting and cooling", "pressing and sticking"]
+ROCKS = {"text": "Match each type of rock with the process that forms it.", "kind": "match",
+         "choices": ["A) heat and pressure", "B) melting and cooling", "C) pressing and sticking"],
+         "items": [{"text": "_____ igneous", "answer": "melting and cooling"}, {"text": "_____ sedimentary", "answer": "C"},
+                   {"text": "_____ metamorphic", "answer": "heat and pressure"}],
+         "answer": "", "from_key": True, "points": 1, "picture": None, "unsure": None}
+ROCK_KEY = "a. melting and cooling; b. pressing and sticking; c. heat and pressure"
+
+
+def _matching(*questions, source=None):
+    return _built({**READING, "questions": list(questions)}, source)
+
+
+def test_a_matching_exercise_is_one_question_with_its_items_in_its_drawing():
+    from src.lms_agents.crews import assignment_crew as crew
+    built, _ = _matching(READING["questions"][0], ROCKS)
+    assert len(built["content"]["questions"]) == 2                  # never a question for each rock
+    q = built["content"]["questions"][1]
+    assert (q["question_number"], q["question_type"]) == (2, "matching")
+    assert q["question_text"] == "Match each type of rock with the process that forms it."
+    assert q["visual"] == {"type": "match_list", "items": ["igneous", "sedimentary", "metamorphic"], "choices": ROCK_CHOICES}
+    assert "options" not in q                                       # the choices are stored once, in the drawing
+    assert q["answer"] == ROCK_KEY                                  # "C" is the third choice
+    key = built["rubric"]["answer_key"][1]
+    assert (key["correct_answer"], key["points"], key["scoring_notes"]) == (ROCK_KEY, 3, fq.MATCH_NOTE)
+    assert built["rubric"]["total_points"] == 5 and 2 not in built["notes"] and 2 not in built["worked_out"]
+    stored = json.loads(json.dumps(q))
+    crew.fold_unprinted_options(built["content"])                   # as `create` stores it: nothing is written twice
+    assert built["content"]["questions"][1] == stored
+
+
+def test_a_reader_that_hands_a_matching_exercise_over_another_way_is_still_understood():
+    apart = {**ROCKS, "items": ["a) igneous ____", "b) sedimentary ____", "c) metamorphic ____"],
+             "answers": ["B", "C", "A"], "points": 6}
+    built, _ = _matching(apart)
+    q = built["content"]["questions"][0]
+    assert q["visual"]["items"] == ["igneous", "sedimentary", "metamorphic"] and q["answer"] == ROCK_KEY
+    assert built["rubric"]["answer_key"][0]["points"] == 6          # two points a part, as printed
+    assert _matching({**ROCKS, "points": 2})[0]["rubric"]["answer_key"][0]["points"] == 3     # a whole point a part
+    # An item's own number or letter is dropped, with the blank after it: the page and the Form letter the parts.
+    for own in (["1. ____ igneous", "2. ____ sedimentary", "3. ____ metamorphic"], ["a) ____ igneous", "b) ____ sedimentary", "c) ____ metamorphic"]):
+        assert _matching({**apart, "items": own})[0]["content"]["questions"][0]["visual"]["items"] == ["igneous", "sedimentary", "metamorphic"]
+    kept = ["1.5 cm of rain", "2.5 cm of rain"]                # numbers that are the item's own words stay
+    assert _matching({**apart, "items": kept, "answers": ["A", "B"]})[0]["content"]["questions"][0]["visual"]["items"] == kept
+    # One item is a question with choices, and nothing to choose from or to match is an answer to write.
+    one = _matching({**ROCKS, "items": ROCKS["items"][:1]})[0]["content"]["questions"][0]
+    assert one["question_type"] == "multiple_choice" and one["question_text"].endswith("that forms it. igneous")
+    assert one["options"] == ROCK_CHOICES and one["answer"] == "melting and cooling" and "visual" not in one
+    bare = _matching({**ROCKS, "choices": []})[0]["content"]["questions"][0]
+    assert bare["question_type"] == "open_response" and bare["question_text"].endswith("a. igneous b. sedimentary c. metamorphic")
+    assert bare["answer"] == "a. melting and cooling; b. C; c. heat and pressure" and "visual" not in bare
+    empty = _matching({**ROCKS, "items": []})[0]["content"]["questions"][0]
+    assert empty["question_type"] == "open_response" and empty["answer"] == fq.OPEN_ANSWER
+
+
+def test_a_part_with_no_answer_or_one_that_is_no_choice_is_said_by_its_letter():
+    def given(*answers):
+        items = [{"text": rock, "answer": answer} for rock, answer in zip(("igneous", "sedimentary", "metamorphic"), answers)]
+        built, _ = _matching({**ROCKS, "items": items})
+        return built["content"]["questions"][0]["answer"], built["notes"].get(1)
+
+    assert given("melting and cooling", "", "") == ("a. melting and cooling; b. ?; c. ?", "No answer was found for parts b and c.")
+    assert given("melting and cooling", "erosion", "A") == (
+        "a. melting and cooling; b. erosion; c. heat and pressure", "The answer to part b is not one of the choices as printed.")
+    assert given("B", "C", "A") == (ROCK_KEY, None)
+
+
+def test_a_picture_a_matching_exercise_is_answered_from_sits_in_its_drawing():
+    built, kept = _matching({**ROCKS, "picture": {"page": 1, "box": [0.4, 0.3, 0.6, 0.42]}})
+    visual = built["content"]["questions"][0]["visual"]
+    assert visual["type"] == "match_list" and visual["picture"]["key"].endswith("/1.jpg") and 1 in kept and built["pictures"] == 1
+    assert fq.picture_keys(built["content"]) == {visual["picture"]["key"]}
+    assert fq.second_look({**built, "worked_out": [1]}, client=_client(CHECK)) == {}        # it cannot see the picture
+    # A question has one drawing: a table beside a matching exercise is left out, and the teacher is told.
+    tabled = {**ROCKS, "table": {"headers": ["Rock", "Found"], "rows": [["granite", "mountains"]]}}
+    built, _ = _matching(tabled, source=fq.load([("Water.docx", _quiz_docx())]))
+    assert built["content"]["questions"][0]["visual"]["type"] == "match_list" and "table in your file" in built["notes"][1]
+
+
+def test_a_matching_exercise_lulia_worked_out_gets_its_second_look_with_its_items():
+    built, _ = _matching({**ROCKS, "from_key": False})
+    assert built["worked_out"] == [1] and built["key_from"] == "lulia"
+    client = _client({"results": []})
+    assert fq.second_look(built, client=client) == {}
+    sent = client.messages.create.call_args.kwargs["messages"][0]["content"]
+    sent = sent if isinstance(sent, str) else json.dumps(sent)
+    assert "a. igneous" in sent and "c. metamorphic" in sent
+    assert "Choices: heat and pressure | melting and cooling | pressing and sticking" in sent
+
+
+def test_the_page_prints_a_matching_exercise_once_with_a_blank_for_each_item():
+    from src.lms_agents.tools.assignment_refiner import render_views
+    from src.lms_agents.tools.template_renderer import answers_on_picture
+    from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS, render_visual, supported_visual_types
+    built, _ = _matching(READING["questions"][0], ROCKS)
+    q = built["content"]["questions"][1]
+    drawn = render_visual(q["visual"])
+    assert drawn.count("match-blank") == 3 and "Choose from" in drawn
+    assert all(f">{words}<" in drawn for words in ("a.", "igneous", "c.", "metamorphic", "pressing and sticking"))
+    assert answers_on_picture(q)                                    # its blanks are its answer lines
+    assert "nothing to match" in render_visual({"type": "match_list", "items": [], "choices": ["x", "y"]})
+    assert "&lt;b&gt;x" in render_visual({"type": "match_list", "items": ["<b>x"], "choices": ["1", "2"]})
+    # Only the reader of a teacher's file makes one: a writer is never offered it.
+    assert "match_list" in VISUAL_HANDLERS and "match_list" not in supported_visual_types()
+    work_order = {"output_template_id": "quiz_test", "grade_level": "5", "subject": "Science", "source": "teacher_file"}
+    views = render_views("quiz_test", built["content"], built["rubric"], "retro_earth", work_order=work_order)
+    assert views["student_html"].count('class="match-row"') == 3 and "b. pressing and sticking" not in views["student_html"]
+    assert "b. pressing and sticking" in views["answer_key_html"]   # the key's own line, an answer a part
+
+
+def test_a_change_by_message_keeps_a_matching_exercise_and_only_ever_the_sheets_own_picture():
+    from src.lms_agents.tools import assignment_refiner as refiner
+    built, _ = _matching({**ROCKS, "picture": {"page": 1, "box": [0.4, 0.3, 0.6, 0.42]}})
+    old = built["content"]
+    intent = refiner.parse_intent("make the title shorter", "quiz_test", 1)
+    fixed, _, errors = refiner.normalize_and_check(old, json.loads(json.dumps(old)), intent)
+    assert not errors and fixed["questions"][0]["visual"] == old["questions"][0]["visual"]
+    other = json.loads(json.dumps(old))
+    other["questions"][0]["visual"]["picture"]["key"] = old["questions"][0]["visual"]["picture"]["key"].replace("/1.jpg", "/9.jpg")
+    _, _, errors = refiner.normalize_and_check(old, other, intent)
+    assert any("picture from the teacher's file that this sheet does not have" in e for e in errors)
+
+
+@pytest.mark.parametrize("answer, count, parts", [
+    (ROCK_KEY, 3, ["melting and cooling", "pressing and sticking", "heat and pressure"]),
+    ("a) igneous b) sedimentary", 2, ["igneous", "sedimentary"]),                # as a teacher may type a correction
+    ("a. M; b. E; c. D", 3, ["M", "E", "D"]),
+    ("a. b; b. c; c. a", 3, ["b", "c", "a"]),                                    # answers that are letters themselves
+    ("a. heat, then pressure; b. cooling", 2, ["heat, then pressure", "cooling"]),
+    ("a. only one", 1, ["only one"]),
+    ("melting and cooling, pressing and sticking", 2, None),                     # not written a part at a time
+    ("a. igneous; c. metamorphic", 3, None),                                     # a part left out names none of them
+    ("", 2, None), (None, 1, None),
+])
+def test_a_matching_key_is_read_an_answer_a_part(answer, count, parts):
+    from src.lms_agents.tools import match_list
+    assert match_list.part_answers(answer, count) == parts
+    if parts:
+        assert match_list.part_answers(match_list.key_text(parts), count) == parts        # what is written is read back
 
 
 # ---------------------------------------------------------------------------
