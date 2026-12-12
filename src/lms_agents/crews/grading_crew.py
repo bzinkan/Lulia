@@ -273,6 +273,8 @@ def grade_typed_copy(
     stored = {str(number): text for number, text in responses.items()}
     if work:
         stored["work"] = {str(number): lines for number, lines in work.items()}
+    if notes:
+        stored["notes"] = {str(number): entries for number, entries in notes.items()}
     if not key_is_usable(key_items):
         return _store_without_key(assignment_id, key_items, student_id=student_id, student_name=student_name,
                                   method=method, file_url=None, responses=stored, class_id=class_id)
@@ -560,6 +562,8 @@ def judge_stack(pending: list[dict]) -> int:  # noqa: C901 - one pass: judge, st
         conn = get_connection()
         cur = conn.cursor(cursor_factory=RealDictCursor)
         try:
+            from src.lms_agents.tools.grade_review import lock_submissions
+            lock_submissions(cur, ids={item["submission_id"] for item in items})
             for item in items:
                 got = judged.get((item["submission_id"], item["n"]))
                 if not got:

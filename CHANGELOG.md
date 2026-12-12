@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Mark an answer once** (Phase 199). Grades → Review can reuse a teacher’s mark across matching answers on waiting papers in the same sheet and class. The paper page asks before applying the mark and offers Undo.
+
 - Student activities and teaching decks use existing Lulia illustrations for new covers, and already saved covers keep their artwork. PowerPoint, Google Slides, and Classroom use the visuals already available when a teacher exports. On a finished worksheet, Google Slides saves its questions as student slides. Making teaching slides is a separate action, and new material still gets the science diagrams and teaching visuals it needs.
 
 - **How the class did** (Phase 198). Open a sheet in Grades → Review or from its Gradebook column to see which questions cost the class the most points. The summary counts each student's latest approved paper, identifies gradebook overrides, and links to the papers behind each shared answer. Lulia can give a shared mistake a short name. Choose **Make a warm-up on this** to take that mistake to Create. Writing questions show the average for each scored criterion. Alembic `0073_class_summary_readings` stores the optional labels.

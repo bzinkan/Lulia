@@ -175,6 +175,8 @@ Production is `lulia-prod`, built by `infra/terraform` (run it only through `inf
 
 100. **How the class did counts approved question marks for one sheet in one class** (Phase 198). `class_summary.build` takes the newest approved paper per student and applies the gradebook's set-aside rules. Review shows the average of those paper percentages and groups the answers that lost points. Counts, links to papers and the teaching summary come from code. The optional naming POST passes only roster-scrubbed examples to the fast model. A saved reading belongs to the question, answer group and current key. A teacher can use a named mistake to start a fresh warm-up in Create. Writing criteria show the average of the scores the teacher actually recorded.
 
+101. **A teacher can reuse a mark on matching answers in one sheet and class** (Phase 199). `same_answer` matches the written answer, points possible, and ordered typed steps. The preview binds the action to its cohort. Group marks change drafts only. Undo checks the grade revision and current key. Batch approval rechecks readiness under the paper lock.
+
 ## Project Structure
 ```
 src/lms_agents/
@@ -248,6 +250,7 @@ src/lms_agents/
 │   ├── grade_review.py             # Phase 55: draft grades, approval, mastery on approval, key fixes
 │   ├── class_summary.py            # Approved question marks and class patterns on a sheet
 │   ├── class_summary_readings.py   # Optional cached names for repeated answers
+│   ├── same_answer.py              # Teacher-applied marks, match previews, and Undo
 │   ├── paper_comments.py           # Phase 137: comments for the student on a marked paper (class switch, drafts on tap)
 │   ├── gradebook.py                # Phase 89: the gradebook: cells, what counts, weights, terms, no model
 │   ├── class_textbook.py           # Phase 106: HMH lessons read by the bookmark; fills calendar lessons' standards and I Can
@@ -375,6 +378,7 @@ The ingestion pipeline is idempotent — each source gets a deterministic `name`
 | Phase | Change |
 |---|---|
 | 198 | Grades → Review shows how the class did on a sheet, with links to papers, writing criteria and a warm-up from a shared mistake. |
+| 199 | Grades → Review supports applying the same teacher mark to matching answers, with Undo. |
 
 See [CHANGELOG.md](CHANGELOG.md) for delivered features and the phase history. Use the [roadmap](docs/NEXT_STEPS_PLAN.md) for planned work.
 

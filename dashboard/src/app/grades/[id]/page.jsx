@@ -7,6 +7,7 @@ import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle, ExternalLink, KeyRound, Loader2, Pencil, RotateCcw, UserPlus, X,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import SameAnswer from '@/components/grading/SameAnswer';
 import { useClassContext, useItemClass } from '@/components/ClassContext';
 import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
 import {
@@ -87,6 +88,7 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
   const [points, setPoints] = useState(String(Number(grade.points_earned ?? 0)));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
+  const [offer, setOffer] = useState(false);
   const possible = Number(grade.points_possible || 1);
 
   useEffect(() => {
@@ -101,6 +103,7 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
       await apiFetch(`/api/v1/grades/${grade.grade_id}`, { method: 'PATCH', body: JSON.stringify(body) });
       setEditingRead(false);
       await onChanged();
+      setOffer(Object.hasOwn(body, 'points_earned'));
     } catch (e) {
       setError(errorText(e));
       setPoints(String(Number(grade.points_earned ?? 0)));
@@ -189,6 +192,11 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
           <div className="flex justify-end gap-1 mt-1.5">
             <button type="button" disabled={busy} style={smallBtn} onClick={() => savePoints('0', true)}>None</button>
             <button type="button" disabled={busy} style={smallBtn} onClick={() => savePoints(String(possible), true)}>Full</button>
+            {!grade.teacher_override && grade.same?.papers.length > 0 && grade.points_earned > 0
+              && grade.points_earned < possible && (
+              <button type="button" disabled={busy} style={smallBtn}
+                onClick={() => savePoints(String(grade.points_earned), true)}>Keep {Number(grade.points_earned)}</button>
+            )}
           </div>
         </div>}
       </div>
@@ -202,6 +210,7 @@ function Question({ grade, assignmentId, typed = false, commentsOn = false, onCh
           </span>
         </p>
       )}
+      <SameAnswer grade={grade} offer={offer} dismiss={() => setOffer(false)} disabled={busy} onChanged={onChanged} />
       {note && <p className="text-[12px] mt-1.5 font-semibold" style={{ color: 'var(--green-text)' }}>{note}</p>}
       {commentsOn && <StudentComment grade={grade} onError={(m) => setError(errorText(m))} />}
     </article>
@@ -295,7 +304,7 @@ export default function ReviewPaper() {
     const anchor = window.location.hash.slice(1);
     if (/^q-\d+$/.test(anchor)) document.getElementById(anchor)?.scrollIntoView({ block: 'start' });
   }, [id, paper?.submission_id]);
-  useItemClass(paper?.class_id);          // a paper is reviewed in its own class
+  useItemClass(paper?.effective_class_id || paper?.class_id);          // a paper is reviewed in its own class
   const onPage = useRef(true);
   useEffect(() => { onPage.current = true; return () => { onPage.current = false; }; }, []);
 
