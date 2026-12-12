@@ -215,7 +215,8 @@ function StageStrip({ artifact }) {
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending,
   onRefine, onLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
-  googleTarget = null, googleRun = null, onMakeSlidesForGoogle = null, fileTarget = null, classroom, classroomReturnPath,
+  googleTarget = null, googleRun = null, onGoogleRan = null, onMakeSlidesForGoogle = null, fileTarget = null,
+  classroom, classroomReturnPath,
 }) {
   const [tab, setTab] = useState('student');
   const [busy, setBusy] = useState(null);
@@ -512,7 +513,7 @@ export default function ArtifactPane({
         {!isActivity && artifact.editable !== false && (
           <GoogleButtons assignmentId={artifact.assignment_id}
             templateId={isStudentSlides ? 'student_slides' : artifact.output_template_id}
-            highlight={googleTarget} run={googleRun} disabled={sending} className="mt-2" label="Save to"
+            highlight={googleTarget} run={googleRun} onRan={onGoogleRan} disabled={sending} className="mt-2" label="Save to"
             onMakeSlides={!isDeck && !isGuide && !isStudentSlides && onMakeSlidesForGoogle ? onMakeSlidesForGoogle : null} />
         )}
       </div>

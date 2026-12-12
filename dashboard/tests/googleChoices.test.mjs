@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  googleChoicesFor, googleErrorCode, googleResult, needsGooglePermission,
+  googleChoicesFor, googleErrorCode, googleResult, needsGooglePermission, needsOkLine, saveNowRun, savingLabel,
 } from '../src/lib/googleChoices.mjs';
 
 test('a sheet offers a Form, a Doc and Slides; a deck and student slides offer Slides', () => {
@@ -31,6 +31,35 @@ test('a Form says which items Google would only take as plain text', () => {
     'Google Form made. 4 questions mark themselves, 4 for you to mark in Forms. Google would not take 1 item as written, so it is in the Form as plain text. Check it there.');
   assert.match(googleResult('form', { graded: 2, manual: 3, plain: 2 }).message, /would not take 2 items as written, so they are in the Form as plain text\. Check them there\.$/);
   assert.doesNotMatch(googleResult('form', { graded: 5, manual: 3, plain: 0 }).message, /plain text/);
+});
+
+test('a quiz asked for as a Google Form is made into one with no second press', () => {
+  // The reply of a turn that copied or made the quiz says so; the page presses the button itself, quietly.
+  assert.deepEqual(saveNowRun({ kind: 'from_file', artifact_id: 'a1', save_now: 'form' }),
+    { kind: 'form', assignmentId: 'a1', quiet: true });
+  assert.deepEqual(saveNowRun({ kind: 'make', artifact_id: 'a2', save_now: 'form' }),
+    { kind: 'form', assignmentId: 'a2', quiet: true });
+  // Nothing else is saved unasked: no flag, another kind, or a reply with nothing made.
+  assert.equal(saveNowRun({ kind: 'make', artifact_id: 'a3' }), null);
+  assert.equal(saveNowRun({ kind: 'make', artifact_id: 'a4', save_now: 'doc' }), null);
+  assert.equal(saveNowRun({ kind: 'make', artifact_id: 'a5', save_now: 'slides' }), null);
+  assert.equal(saveNowRun({ kind: 'info', save_now: 'form' }), null);
+  assert.equal(saveNowRun(null), null);
+});
+
+test('a save Lulia started says which button to press when Google has to ask first', () => {
+  assert.equal(needsOkLine('form'), 'Google needs your OK before Lulia can make this. Press Google Form and allow it.');
+  assert.match(needsOkLine('student_slides'), /Press Google Slides and allow it\.$/);
+  assert.match(needsOkLine('other'), /Press the Google button and allow it\.$/);
+});
+
+test('a Form being made says so, and a made Form carries the link students answer at', () => {
+  assert.equal(savingLabel('form'), 'Making the Form…');
+  assert.equal(savingLabel('doc'), 'Saving…');
+  assert.deepEqual(googleResult('form', { graded: 6, manual: 2, url: 'edit', responder_url: 'answer' }),
+    { message: 'Google Form made. 6 questions mark themselves, 2 for you to mark in Forms.', url: 'edit', link: 'Open the Form', student: 'answer' });
+  assert.equal(googleResult('form', { existing: true, url: 'edit', responder_url: 'answer' }).student, 'answer');
+  assert.equal(googleResult('form', { graded: 1, drawings_pending: true, url: 'edit', responder_url: null }).student, null);
 });
 
 test('other files name the Google place they went to', () => {

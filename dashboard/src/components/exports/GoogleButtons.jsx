@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Loader2, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
-import { googleChoicesFor, googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
+import { googleChoicesFor, googleResult, needsGooglePermission, needsOkLine, savingLabel } from '@/lib/googleChoices.mjs';
 import { errorText } from './ExportMenu';
 
 /**
@@ -16,15 +16,18 @@ import { errorText } from './ExportMenu';
  * Saving a sheet as student slides uses its existing questions. The separate teaching
  * slides button saves `deckId` or asks `onMakeSlides` to create a deck first.
  * `highlight` marks the button the teacher asked for; `run` ({kind, assignmentId, nonce})
- * presses one from elsewhere, such as a button in the Create thread.
+ * presses one from elsewhere, such as a button in the Create thread, and `onRan` hears
+ * that it was pressed. A `quiet` run is one Lulia started by itself (a quiz asked for as a
+ * Google Form, Phase 200): it never opens Google's permission page, it says to press the button.
  */
 export default function GoogleButtons({
-  assignmentId, templateId, deckId = null, onMakeSlides = null, highlight = null, run = null,
+  assignmentId, templateId, deckId = null, onMakeSlides = null, highlight = null, run = null, onRan = null,
   label = 'Google', className = '', disabled = false,
 }) {
   const [drive, setDrive] = useState(null);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
+  const [copied, setCopied] = useState(false);
   const ran = useRef(null);
 
   useEffect(() => {
@@ -43,11 +46,12 @@ export default function GoogleButtons({
   useEffect(() => {
     if (!run?.nonce || ran.current === run.nonce || run.assignmentId !== assignmentId) return;
     ran.current = run.nonce;
-    press(run.kind);
+    press(run.kind, !!run.quiet);
+    onRan?.(run.nonce);
   }, [run?.nonce, assignmentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function save(kind, target) {
-    setBusy(kind); setResult(null);
+  async function save(kind, target, quiet = false) {
+    setBusy(kind); setResult(null); setCopied(false);
     try {
       const r = await apiFetch('/api/v1/google-exports', {
         method: 'POST',
@@ -55,7 +59,10 @@ export default function GoogleButtons({
       });
       setResult(googleResult(kind, r));
     } catch (e) {
-      if (needsGooglePermission(e)) {
+      if (needsGooglePermission(e) && quiet) {
+        // Nobody pressed anything, so Google's page is not opened: the teacher is told which button asks.
+        setResult({ error: true, message: needsOkLine(kind) });
+      } else if (needsGooglePermission(e)) {
         try {
           await connectAndReturn('drive', {
             resume: { type: 'google_button', kind, assignment_id: target, source_id: assignmentId },
@@ -72,10 +79,17 @@ export default function GoogleButtons({
     }
   }
 
-  async function press(kind) {
+  async function copyStudentLink(link) {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+    } catch { /* the Form's own Send button has the link too */ }
+  }
+
+  async function press(kind, quiet = false) {
     const choice = googleChoicesFor(templateId).find((c) => c.kind === kind);
     if (!choice || busy) return;
-    if (!choice.needsDeck) return save(kind, assignmentId);
+    if (!choice.needsDeck) return save(kind, assignmentId, quiet);
     if (deckId) return save('slides', deckId);
     if (!onMakeSlides) return undefined;
     setBusy('making'); setResult(null);
@@ -107,19 +121,37 @@ export default function GoogleButtons({
             className={`${marked ? 'action-primary ' : ''}inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50`}
             style={marked ? { border: 'none' } : { background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
             {working && <Loader2 className="w-3 h-3 animate-spin" />}
-            {working && busy === 'making' ? 'Making slides…' : working ? 'Saving…' : buttonLabel}
+            {working && busy === 'making' ? 'Making slides…' : working ? savingLabel(busy) : buttonLabel}
           </button>
         );
       })}
-      {result && (
+      {result && !result.error && result.url && (
+        // What was made, on a line of its own with a button to open it: a teacher who asked for a Google Form
+        // looks for the Form, not for a note beside the buttons.
+        <div role="status" className="basis-full flex flex-wrap items-center gap-2 text-[13px] rounded-xl px-3 py-2"
+          style={{ background: 'var(--sage-bg, #E8F1EC)', color: 'var(--text-dark)', border: '1px solid var(--sage, #6BA08A)' }}>
+          <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--sage, #6BA08A)' }} />
+          <span className="min-w-0 flex-1">{result.message}</span>
+          <a href={result.url} target="_blank" rel="noopener noreferrer"
+            className="action-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12.5px] font-bold" style={{ border: 'none' }}>
+            {result.link} <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+          {result.student && (
+            <button type="button" onClick={() => copyStudentLink(result.student)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12.5px] font-bold"
+              style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
+              <Copy className="w-3.5 h-3.5" /> {copied ? 'Copied' : 'Copy student link'}
+            </button>
+          )}
+          <button type="button" aria-label="Close" onClick={() => setResult(null)} style={{ background: 'transparent', border: 'none' }}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      {result && (result.error || !result.url) && (
         <span role="status" className="inline-flex flex-wrap items-center gap-1.5 text-[12px] rounded-lg px-2 py-1"
           style={{ background: result.error ? 'var(--amber-bg, #FEF3C7)' : 'var(--cream)', color: result.error ? 'var(--amber, #B45309)' : 'var(--text-dark)' }}>
           {result.message}
-          {result.url && (
-            <a href={result.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-bold underline">
-              {result.link} <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
           <button type="button" aria-label="Close" onClick={() => setResult(null)} style={{ background: 'transparent', border: 'none' }}>
             <X className="w-3 h-3" />
           </button>
