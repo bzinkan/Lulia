@@ -140,7 +140,7 @@ function GradesInner() {
   return (
     <div className={view === 'gradebook' ? 'max-w-[1400px] mx-auto' : 'max-w-[1100px] mx-auto'}>
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+      <div className="fn-work-heading flex flex-wrap items-center justify-between gap-3 mb-3">
         <div>
           <h1 className="font-serif text-[26px]" style={{ color: 'var(--text-dark)' }}>Grades</h1>
           <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
@@ -172,7 +172,7 @@ function GradesInner() {
       </div>
 
       {/* Gradebook | Review */}
-      <div className="flex gap-1.5 mb-4" role="tablist" style={{ borderBottom: '1px solid var(--border)' }}>
+      <div className="fn-work-tabs flex gap-1.5 mb-4" role="tablist" style={{ borderBottom: '1px solid var(--border)' }}>
         {[['gradebook', 'Gradebook'], ['review', 'Review']].map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
             className="px-3.5 pt-2 pb-2.5 text-[14px] font-extrabold flex items-center gap-2"
@@ -233,7 +233,7 @@ function GradesInner() {
           ))}
         </div>
       ) : loadError ? (
-        <div role="alert" className="rounded-card p-10 text-center"
+        <div role="alert" className="fn-work-empty rounded-card p-10 text-center"
           style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <AlertTriangle className="w-10 h-10 mx-auto mb-3" style={{ color: 'var(--amber)' }} />
           <h3 className="font-serif text-[18px] mb-1" style={{ color: 'var(--text-dark)' }}>These papers didn&apos;t load</h3>
@@ -241,7 +241,7 @@ function GradesInner() {
           <button type="button" onClick={load} className="action-primary px-4 py-2 rounded-xl text-[13px] font-bold">Try again</button>
         </div>
       ) : shown.length === 0 ? (
-        <div className="rounded-card p-12 text-center"
+        <div className="fn-work-empty rounded-card p-12 text-center"
           style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <CheckCircle className="w-12 h-12 mx-auto mb-3" style={{ color: 'var(--sage)', opacity: 0.4 }} />
           <h3 className="font-serif text-[18px] mb-1" style={{ color: 'var(--text-dark)' }}>
@@ -323,7 +323,7 @@ function SheetCard({ sheet, tab, open, onToggle, approving, onApprove, onOpenPap
   const summaryPanelId = `summary-panel-${sheet.key}`;
   const showSummary = summaryOpen && sheet.hasApprovedItemMarks;
   return (
-    <section id={`summary-${sheet.assignment_id}`} className="rounded-card overflow-hidden" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
+    <section id={`summary-${sheet.assignment_id}`} className="fn-grade-review rounded-card overflow-hidden" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
       <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
         <div className="flex-1 min-w-[240px]">
           <h2 className="text-[15px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{sheet.title}</h2>

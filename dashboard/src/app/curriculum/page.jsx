@@ -333,7 +333,7 @@ function Curriculum() {
 
   if (!activeClassId && !classesLoading) {
     return (
-      <div className="max-w-[900px] mx-auto text-center py-16">
+      <div className="fn-work-empty max-w-[900px] mx-auto text-center py-16">
         <Image src="/icons/calendar.png" alt="" width={48} height={48} className="mx-auto mb-4" style={{ opacity: 0.5 }} />
         <h2 className="font-serif text-[22px] mb-2" style={{ color: 'var(--text-dark)' }}>
           Select a class to view curriculum
@@ -367,7 +367,7 @@ function Curriculum() {
   return (
     <div className="max-w-[900px] mx-auto">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="fn-work-heading flex items-center justify-between mb-6">
         <div>
           <h1 className="font-serif text-[26px]" style={{ color: 'var(--text-dark)' }}>
             Curriculum
@@ -388,7 +388,7 @@ function Curriculum() {
         )}
       </div>
 
-      <div className="flex flex-wrap gap-x-1.5 mb-5" role="tablist" aria-label="Curriculum" style={{ borderBottom: '1px solid var(--border)' }}>
+      <div className="fn-work-tabs flex flex-wrap gap-x-1.5 mb-5" role="tablist" aria-label="Curriculum" style={{ borderBottom: '1px solid var(--border)' }}>
         {[['plan', 'My Plan'], ['hmh', 'HMH'], ['state', studioCourse ? 'Course Standards' : `${shownState ? stateName(shownState) : 'State'} Standards`], ['own', 'My Standards']].map(([id, label]) => (
           <button key={id} id={`curriculum-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`curriculum-panel-${id}`}
             onClick={() => setTab(id)} className="px-3.5 pt-2 pb-2.5 text-[14px] font-extrabold flex items-center gap-2"
@@ -473,7 +473,7 @@ function Curriculum() {
       {/* No curriculum — show setup options */}
       {!loading && coverage && !hasCurriculum && (
         <div
-          className="rounded-card p-8 text-center"
+          className="fn-work-empty rounded-card p-8 text-center"
           style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}
         >
           <Image src="/icons/calendar.png" alt="" width={56} height={56} className="mx-auto mb-4" />
@@ -736,7 +736,8 @@ function Curriculum() {
             return (
               <div
                 key={unit.calendar_id}
-                className="rounded-card overflow-hidden"
+                data-current={isCurrent || undefined}
+                className="fn-curriculum-unit rounded-card overflow-hidden"
                 style={{
                   background: 'var(--warm-card)',
                   border: isCurrent
@@ -747,6 +748,7 @@ function Curriculum() {
               >
                 {/* Unit header */}
                 <button
+                  aria-expanded={isExpanded}
                   onClick={() => setExpandedUnit(isExpanded ? null : unit.calendar_id)}
                   className="w-full flex items-center gap-3 p-4 text-left"
                   style={{ background: 'transparent', border: 'none', cursor: 'pointer' }}

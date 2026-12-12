@@ -12,6 +12,7 @@ import { useClassContext } from '@/components/ClassContext';
 import OwnSheetUpload from '@/components/ownSheets/OwnSheetUpload';
 import ClassListEditor from '@/components/classes/ClassListEditor';
 import ClassMaterials from '@/components/classes/ClassMaterials';
+import { SubjectIcon } from '@/lib/subjectIcons';
 import MaterialBadge from '@/components/MaterialBadge';
 import { inLessonOrder } from '@/lib/materialKinds.mjs';
 import ImportedReports from '@/components/report-share/ImportedReports';
@@ -35,7 +36,7 @@ const panel = { background: 'var(--warm-card)', border: '1px solid var(--border)
 
 function Empty({ children, action }) {
   return (
-    <div className="rounded-card p-10 text-center" style={panel}>
+    <div className="fn-work-empty rounded-card p-10 text-center" style={panel}>
       <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>{children}</p>
       {action}
     </div>
@@ -246,7 +247,8 @@ function Folder({id}) {
       <Link href={studio ? '/studio' : '/classes'} className="inline-flex items-center gap-1 text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
         <ArrowLeft className="w-4 h-4" /> {studio ? 'Courses and periods' : 'Classes'}
       </Link>
-      <header className="flex flex-wrap items-center gap-3 mb-4">
+      <header className="fn-work-heading flex flex-wrap items-center gap-3 mb-4">
+        <span className="fn-object"><SubjectIcon subject={folder.subject} /></span>
         <div className="flex-1 min-w-[220px]">
           <h1 className="font-serif text-[28px] leading-tight" style={{ color: 'var(--text-dark)' }}>{studio && section ? `${section.course_name} · ${section.period}` : folder.name}</h1>
           <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
@@ -263,7 +265,7 @@ function Folder({id}) {
         </Link>
       </header>
 
-      <div role="tablist" aria-label={`${folder.name} folder`} className="flex flex-wrap gap-1.5 mb-4">
+      <div role="tablist" aria-label={`${folder.name} folder`} className="fn-work-tabs flex flex-wrap gap-1.5 mb-4">
         {TABS.filter(t => t.id !== 'reports' || reportsEnabled).map(({ id: tabId, label, Icon }) => (
           <button key={tabId} type="button" role="tab" aria-selected={tab === tabId} onClick={() => setTab(tabId)}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold"

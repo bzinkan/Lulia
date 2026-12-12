@@ -98,7 +98,7 @@ function AppShellInner({ children }) {
       }}>
         {/* A class clicked open starts its page again (the key), and while its address is still coming the page of the
             class before is already gone, so nothing of it can be read, saved or pressed (Phase 129). */}
-        <div className={pathname === '/create' ? 'p-3 sm:p-6' : 'p-6'}>
+        <div className={pathname === '/create' ? 'p-3 sm:p-6' : 'teacher-content'}>
           {entering ? (
             <p role="status" className="py-16 flex items-center justify-center gap-2 text-[14px]" style={{ color: 'var(--text-mid)' }}>
               <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Opening {activeClass?.name || 'your class'}…

@@ -16,6 +16,7 @@ import { keyTermsChips, termCountLine } from '@/lib/keyTerms.mjs';
 import ClassroomDraftButton from '@/components/integrations/ClassroomDraftButton';
 import { stagesFor } from '@/lib/materialView.mjs';
 import { LEVELS, fileShownFirst } from '@/lib/makeChoices.mjs';
+import ProjectionDeck from '@/components/sheets/ProjectionDeck';
 import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
 
 // The stored sheet is a fixed-width print document. Fit its printed pages only
@@ -541,7 +542,9 @@ export default function ArtifactPane({
           )
         ) : assignment ? (
           <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
-          {html ? (
+          {html && isDeck && tab === 'student' ? (
+            <ProjectionDeck key={artifact.assignment_id} title={artifact.title} html={html} notesHtml={assignment.answer_key_html} />
+          ) : html ? (
             <SheetFrame title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`} html={html} />
           ) : tab === 'slides' ? (
             <div className="h-full min-h-[320px] flex items-center justify-center gap-2 text-[13px] text-center px-6" style={{ color: 'var(--text-light)' }}>

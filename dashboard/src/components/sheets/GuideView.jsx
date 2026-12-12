@@ -104,7 +104,7 @@ export default function GuideView({ assignment, back, onReload }) {
           <div className="flex flex-wrap gap-2">
             <UseInClass material={assignment} />
             <button type="button" onClick={() => setBoard(true)} className="action-primary px-3 py-2 rounded-lg font-medium text-sm flex items-center gap-2">
-              <Presentation className="w-4 h-4" /> Show on the board
+              <Presentation className="w-4 h-4" /> Present
             </button>
             <button type="button" disabled={!!busy} onClick={() => open('print')} className={btn}>
               {busy === 'print' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} Print

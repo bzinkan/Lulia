@@ -48,7 +48,7 @@ export default function SettingsPage() {
   ].filter(([, value]) => value);
 
   return (
-    <div>
+    <div className="max-w-[1040px] mx-auto px-4 py-6 sm:p-8 break-words">
       <header className="mb-6">
         <h1 className="font-serif text-2xl font-semibold text-gray-900">Settings</h1>
         <p className="mt-1 text-sm text-gray-500">Your account and connected apps</p>

@@ -1,0 +1,258 @@
+/* Fieldnotes teacher workspace styles. Shared controls keep their existing behavior. */
+.fieldnotes:is([data-workspace="curriculum"], [data-workspace="calendar"], [data-workspace="grades"], [data-workspace="classes"], [data-workspace="studio"]) {
+  --fn-heading: var(--font-display, Georgia), Georgia, serif;
+}
+
+/* The small labels and text actions on these pages need stronger contrast
+   than decorative coral and beige. Keep the illustrated tab strip unchanged. */
+.fieldnotes:is([data-workspace="curriculum"], [data-workspace="calendar"], [data-workspace="grades"], [data-workspace="classes"], [data-workspace="studio"]) .teacher-content {
+  --text-light: var(--text-muted);
+  --coral: var(--action-terracotta);
+}
+
+.fieldnotes .fn-work-heading {
+  margin-bottom: clamp(1rem, 2.1vw, 1.65rem);
+  padding-bottom: clamp(.9rem, 1.9vw, 1.4rem);
+  border-bottom: 1px solid var(--border);
+}
+
+.fieldnotes .fn-work-heading h1 {
+  color: var(--text-dark);
+  font: 400 clamp(2.5rem, 4.6vw, 4.5rem)/.99 var(--fn-heading);
+  letter-spacing: -.038em;
+  overflow-wrap: anywhere;
+}
+
+.fieldnotes .fn-work-heading h1 + p {
+  margin-top: .55rem;
+  line-height: 1.5;
+}
+
+.fieldnotes .fn-work-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  padding: .3rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--warm-card);
+}
+
+.fieldnotes .fn-work-tabs > [role="tab"] {
+  min-height: 38px;
+  margin: 0 !important;
+  padding: .48rem .85rem;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  color: var(--text-muted) !important;
+  font-size: .85rem;
+  font-weight: 650;
+}
+
+.fieldnotes .fn-work-tabs > [role="tab"][aria-selected="true"] {
+  color: var(--text-dark) !important;
+  background: var(--selection-bg) !important;
+  box-shadow: inset 0 0 0 1px var(--selection-border);
+}
+
+.fieldnotes .fn-work-tabs > [role="tab"]:hover,
+.fieldnotes .fn-work-tabs > [role="tab"]:focus-visible {
+  color: var(--action-terracotta) !important;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+}
+
+.fieldnotes .fn-object {
+  flex: none;
+  display: grid;
+  place-items: center;
+  height: 48px;
+  width: 48px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--selection-bg);
+}
+.fieldnotes .fn-object img { width: 27px; height: 27px; object-fit: contain; }
+
+.fieldnotes .fn-class-card,
+.fieldnotes .fn-course-card {
+  min-width: 0;
+  border-radius: 12px;
+  border-color: var(--border);
+  background: var(--warm-card);
+  box-shadow: none !important;
+}
+.fieldnotes .fn-class-card:hover,
+.fieldnotes .fn-class-card:focus-visible {
+  border-color: var(--action-terracotta) !important;
+  background: var(--cream) !important;
+  transform: none;
+}
+.fieldnotes .fn-class-card h2,
+.fieldnotes .fn-course-card h2 {
+  font: 400 clamp(1.65rem, 2.8vw, 2.25rem)/1.08 var(--fn-heading);
+  letter-spacing: -.025em;
+  color: var(--text-dark);
+}
+.fieldnotes .fn-class-card dl { padding-top: .85rem; border-top: 1px solid var(--border); }
+.fieldnotes .fn-course-id { display: flex; align-items: center; gap: .9rem; margin-bottom: .9rem; }
+.fieldnotes .fn-course-id > div { min-width: 0; }
+.fieldnotes .fn-course-id h2 { overflow-wrap: anywhere; margin: .15rem 0 0; }
+.fieldnotes .fn-course-card li:first-child { border-top: 1px solid var(--border); }
+.fieldnotes .fn-course-card li a { font-weight: 600; }
+.fieldnotes .fn-course-card li a:hover { background: var(--cream); }
+.fieldnotes .fn-course-card li button { min-height: 36px; }
+.fieldnotes .fn-studio { max-width: 72rem; padding: 0; margin-top: 0; }
+.fieldnotes .fn-studio .fn-work-heading { border-bottom-width: 1px; }
+.fieldnotes .fn-studio section > h2 { font: 400 2rem/1.15 var(--fn-heading); }
+.fieldnotes .fn-studio :is(button, a):focus-visible,
+.fieldnotes .fn-work-tabs button:focus-visible { outline: 2px solid var(--action-terracotta); outline-offset: 2px; }
+
+
+/* Studio's CSS module supplies its structure. The teacher palette follows the period into the workspace. */
+.fieldnotes nav[aria-label="Studio section"] {
+  color: var(--text-dark); background: var(--cream); border-color: var(--border);
+}
+.fieldnotes nav[aria-label="Studio section"] select,
+.fieldnotes .fn-studio form :is(input, select) {
+  color: var(--text-dark); background: var(--warm-card); border-color: var(--control-border);
+}
+.fieldnotes .fn-studio { color: var(--text-dark); }
+.fieldnotes .fn-studio > section, .fieldnotes .fn-studio form fieldset > div[class*="courseFields"] {
+  background: var(--warm-card); border-color: var(--border);
+}
+.fieldnotes .fn-studio .fn-work-heading, .fieldnotes .fn-course-card li { border-color: var(--border); }
+.fieldnotes .fn-course-id p, .fieldnotes .fn-studio form label { color: var(--text-mid); }
+.fieldnotes .fn-course-card li a { color: var(--text-dark); }
+.fieldnotes .fn-course-card li a:is(:hover,:focus-visible) { color: var(--action-terracotta); }
+.fieldnotes .fn-studio [class*="Studio_primary"] {
+  color: white; background: var(--action-terracotta);
+}
+.fieldnotes .fn-studio [class*="Studio_primary"]:hover { background: var(--action-terracotta-hover); }
+.fieldnotes .fn-studio :is([class*="Studio_secondary"],[class*="Studio_iconButton"]) {
+  color: var(--text-dark); background: var(--warm-card); border-color: var(--control-border);
+}
+.fieldnotes .fn-studio :is([class*="Studio_secondary"],[class*="Studio_iconButton"]):hover { background: var(--cream); }
+.fieldnotes .fn-studio form [class*="sectionFields"] { border-color: var(--selection-border); }
+
+.fieldnotes .fn-calendar { container: weekplanner / inline-size; }
+.fieldnotes .fn-cal-tools { border-radius: .65rem; box-shadow: none; }
+.fieldnotes .fn-cal-tools > span:first-of-type {
+  min-width: 0;
+  font: 400 1.38rem/1.2 var(--fn-heading);
+  letter-spacing: -.025em;
+}
+.fieldnotes .fn-cal-tools [role="group"] { padding: 3px; border-radius: 7px; }
+.fieldnotes .fn-cal-tools [aria-pressed] { border-radius: 4px; }
+.fieldnotes .fn-cal-tools [aria-pressed="true"] { background: var(--action-terracotta) !important; }
+.fieldnotes .fn-calendar-day {
+  padding: .85rem .7rem;
+  border-radius: 9px;
+}
+.fieldnotes .fn-calendar-day > div:first-child {
+  padding: .1rem .05rem .6rem;
+  border-bottom: 1px solid var(--border);
+}
+.fieldnotes .fn-calendar-day > div:first-child > :last-child {
+  font: 400 2.1rem/.95 var(--fn-heading);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.fieldnotes .fn-calendar-day[aria-current="date"],
+.fieldnotes .fn-calendar-monthday[aria-current="date"] { border-color: var(--action-terracotta) !important; }
+.fieldnotes .fn-calendar-day[aria-current="date"] > div:first-child {
+  border-color: var(--action-terracotta);
+  color: var(--action-terracotta);
+}
+.fieldnotes .fn-calendar-monthday { border-radius: 5px; }
+.fieldnotes .fn-calendar .cal-lesson { border-radius: 5px; }
+.fieldnotes .fn-calendar .cal-row:hover,
+.fieldnotes .fn-calendar .cal-lesson:hover { outline: 1px solid var(--action-terracotta); box-shadow: none; }
+.fieldnotes .fn-calendar-day .cal-add { border-radius: 5px; min-height: 36px; }
+
+.fieldnotes .fn-curriculum-unit,
+.fieldnotes .fn-grade-grid {
+  box-shadow: none !important;
+  border-radius: 9px;
+}
+.fieldnotes .fn-curriculum-unit[data-current="true"] {
+  border-color: var(--action-terracotta) !important;
+}
+.fieldnotes .fn-curriculum-unit > button:has(+ div),
+.fieldnotes .fn-curriculum-unit > button:hover { background: var(--cream) !important; }
+
+.fieldnotes .fn-grade-grid {
+  scrollbar-color: var(--control-border) var(--warm-card);
+  font-variant-numeric: tabular-nums;
+}
+.fieldnotes .fn-grade-grid th,
+.fieldnotes .fn-grade-review thead th {
+  background-color: var(--cream) !important;
+  color: var(--text-dark) !important;
+  border-bottom: 1px solid var(--control-border);
+  font-size: .78rem;
+  letter-spacing: 0;
+}
+.fieldnotes .fn-grade-grid tbody tr,
+.fieldnotes .fn-grade-review tbody tr { border-bottom: 1px solid var(--border); }
+.fieldnotes .fn-grade-grid tbody tr:hover td:not(:has(button:focus-visible)) { background-color: var(--cream); }
+.fieldnotes .fn-grade-grid:focus-visible { outline: 2px solid var(--action-terracotta); outline-offset: 2px; }
+.fieldnotes .fn-grade-review { overflow-x: auto; border-radius: 9px; }
+.fieldnotes .fn-grade-review th,
+.fieldnotes .fn-grade-review td { padding: .62rem .8rem; font-variant-numeric: tabular-nums; }
+.fieldnotes .fn-work-empty {
+  background: var(--warm-card);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: clamp(1.5rem, 5vw, 3.2rem) 1.25rem;
+  box-shadow: none !important;
+}
+.fieldnotes .fn-work-empty h2,
+.fieldnotes .fn-work-empty h3 { font: 400 1.85rem/1.12 var(--fn-heading); color: var(--text-dark); }
+.fieldnotes .fn-work-empty > p { max-width: 62ch; margin-inline: auto; }
+.fieldnotes:is([data-workspace="curriculum"],[data-workspace="grades"],[data-workspace="classes"],[data-workspace="calendar"]) .animate-pulse.rounded-card {
+  background: var(--cream) !important; box-shadow: none !important; border-color: var(--border) !important;
+}
+@container weekplanner (min-width: 46rem) and (max-width: 64rem) {
+  .fieldnotes .fn-calendar-day { padding-inline: .45rem; }
+}
+@container weekplanner (max-width: 46rem) {
+  .fieldnotes .fn-week-columns { grid-template-columns: 1fr; }
+  .fieldnotes .fn-calendar-day { min-height: auto; }
+  .fieldnotes .fn-calendar-day > div:first-child { justify-content: start; gap: .7rem; }
+}
+@media (max-width: 640px) {
+  .fieldnotes .fn-work-heading { align-items: start; }
+  .fieldnotes .fn-work-heading h1 { font-size: clamp(2.2rem, 9vw, 3rem); }
+  .fieldnotes .fn-studio { margin-inline: 0; }
+  .fieldnotes .fn-work-tabs { gap: 2px; }
+  .fieldnotes .fn-work-tabs > [role="tab"] { min-height: 40px; padding-inline: .6rem; }
+  .fieldnotes .fn-course-card { padding: 1rem; }
+  .fieldnotes .fn-grade-review th, .fieldnotes .fn-grade-review td { padding: .55rem .45rem; }
+}
+
+.fieldnotes .fn-grade-stat { border-radius: 9px; box-shadow: none !important; }
+.fieldnotes .fn-grade-stat > :first-child { font-size: .73rem; font-weight: 650; text-transform: none; letter-spacing: 0; }
+.fieldnotes .fn-grade-stat > :nth-child(2) { font: 400 2.2rem/1.12 var(--fn-heading); margin: .2rem 0; }
+.fieldnotes .fn-grid-tools { border-bottom: 1px solid var(--border); padding-bottom: .8rem; }
+.fieldnotes:is([data-workspace="grades"],[data-workspace="calendar"],[data-workspace="classes"]) [role="dialog"][aria-modal="true"],
+body:has(.fieldnotes[data-workspace="curriculum"]) .fn-curriculum-dialog {
+  border: 1px solid var(--border); border-radius: 13px; background-color: var(--warm-card) !important;
+  box-shadow: 0 14px 48px rgb(61 43 31 / 16%) !important;
+}
+body:has(.fieldnotes[data-workspace="curriculum"]) .fn-curriculum-dialog h2 {
+  font-family: var(--font-display, Georgia), Georgia, serif; font-weight: 400;
+}
+@media (max-width: 640px) {
+  .fieldnotes .fn-grade-stat { padding: .75rem; }
+  .fieldnotes .fn-grade-stat > :nth-child(2) { font-size: 1.8rem; }
+  .fieldnotes .fn-grade-feedback { bottom: max(1.25rem, env(safe-area-inset-bottom)); max-width: calc(100vw - 2rem); }
+}
+
+/* The side panel can shrink a desktop workspace to the width of a phone. */
+.fieldnotes .fn-class-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); }
+.fieldnotes .fn-grade-summary { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); }
+.fieldnotes .fn-grade-grid { container: gradeledger / inline-size; }
+@container gradeledger (max-width: 38rem) {
+  .fieldnotes .fn-grade-grid :is(th, td)[class~="sm:sticky"] { position: static; }
+}

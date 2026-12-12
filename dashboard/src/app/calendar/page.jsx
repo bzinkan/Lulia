@@ -191,7 +191,8 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson, onPri
   const own = !off && day.own_day;
   return (
     <section aria-label={d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
-      className="flex flex-col gap-2.5 rounded-[18px] p-3 md:min-h-[430px] min-w-0"
+      aria-current={isToday ? 'date' : undefined}
+      className="fn-calendar-day flex flex-col gap-2.5 rounded-[18px] p-3 md:min-h-[430px] min-w-0"
       style={{ background: off ? HATCH : 'var(--warm-card)', border: isToday ? '2px solid var(--coral)' : '1px solid var(--border)' }}>
       <div className="flex items-baseline justify-between">
         <span className="text-[11px] font-extrabold uppercase tracking-wider"
@@ -291,8 +292,8 @@ function MonthCell({ day, inMonth, isToday, onOpen }) {
     (day.classroom || []).length ? `${day.classroom.length} due in Classroom` : null,
   ].filter(Boolean).join(' · ');
   return (
-    <button onClick={onOpen} title="Open this week"
-      className="cal-row min-h-[92px] p-1.5 text-left rounded-[10px] min-w-0 flex flex-col"
+    <button onClick={onOpen} title="Open this week" aria-current={isToday ? 'date' : undefined}
+      className="fn-calendar-monthday cal-row min-h-[92px] p-1.5 text-left rounded-[10px] min-w-0 flex flex-col"
       style={{
         background: off ? HATCH : 'var(--warm-card)', opacity: inMonth ? 1 : 0.5, cursor: 'pointer',
         border: isToday ? '2px solid var(--coral)' : '1px solid var(--border)',
@@ -489,7 +490,7 @@ function TeacherCalendar() {
   const navBtn = { color: 'var(--text-mid)', background: 'var(--cream)', border: '1px solid var(--border)', cursor: 'pointer' };
 
   return (
-    <div className="max-w-[1280px] mx-auto">
+    <div className="fn-calendar max-w-[1280px] mx-auto">
       <style>{`
         .cal-row, .cal-lesson, .cal-add, .cal-quiet { transition: border-color .15s, box-shadow .15s, color .15s; }
         .cal-row:hover, .cal-lesson:hover { box-shadow: 0 2px 10px var(--shadow); }
@@ -498,7 +499,7 @@ function TeacherCalendar() {
       `}</style>
 
       {/* Header */}
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
+      <div className="fn-work-heading flex items-center justify-between mb-4 flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-[12px] flex items-center justify-center"
             style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
@@ -530,7 +531,7 @@ function TeacherCalendar() {
       </div>
 
       {/* Range bar */}
-      <div className="rounded-card px-3 py-2.5 mb-3.5 flex items-center gap-2 flex-wrap"
+      <div className="fn-cal-tools rounded-card px-3 py-2.5 mb-3.5 flex items-center gap-2 flex-wrap"
         style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
         <button onClick={() => shift(-1)} className="p-1.5 rounded-lg" style={navBtn}
           aria-label={view === 'week' ? 'Previous week' : 'Previous month'}>
@@ -590,14 +591,14 @@ function TeacherCalendar() {
 
       {!shown ? (
         !error && (
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+          <div className="fn-week-columns grid grid-cols-1 md:grid-cols-5 gap-2.5">
             {WEEKDAY_NAMES.map(n => (
               <div key={n} className="rounded-[18px] h-[220px] animate-pulse" style={{ background: 'var(--border)', opacity: 0.35 }} />
             ))}
           </div>
         )
       ) : view === 'week' ? (
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+        <div className="fn-week-columns grid grid-cols-1 md:grid-cols-5 gap-2.5">
           {shown.map(day => (
             <DayColumn key={day.date} day={day} isToday={day.date === todayIso}
               onAdd={() => setModal({ type: 'item', day })}

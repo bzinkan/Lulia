@@ -164,7 +164,7 @@ export default function LuliaPanel() {
         type="button"
         onClick={() => toggle(true)}
         aria-label={`Open Lulia. ${waitingLine(items.length)}.`}
-        className="action-primary fixed right-0 bottom-24 z-40 flex items-center gap-1.5 pl-3 pr-2.5 min-h-[44px] rounded-l-xl text-[13px] font-extrabold shadow-lg"
+        className="lulia-launch action-primary fixed right-0 bottom-24 z-40 flex items-center gap-1.5 pl-3 pr-2.5 min-h-[44px] rounded-l-xl text-[13px] font-extrabold shadow-lg"
       >
         <Sparkles className="w-4 h-4" /> Lulia
         {items.length > 0 && <span className="min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center text-[11.5px]" style={{ background: 'white', color: '#8F3D2B' }}>{items.length}</span>}

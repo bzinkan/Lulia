@@ -2,8 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
+import styles from './Library.module.css';
 import { apiFetch } from '@/lib/api';
 import { CATEGORIES, PAGE_SIZE, moreLabel, workSections } from '@/lib/createdWork.mjs';
+
+const MATERIAL_ART = {
+  'Teacher guide': 'book.png', 'Study guide': 'book.png', 'Warm-up': 'lightbulb.png', Quiz: 'clipboard.png',
+  'Exit ticket': 'postit.png', Reteach: 'reteach.svg', 'Student slides': 'interactive.png',
+  print: 'document.png', slides: 'chalkboard.svg', plans: 'planner.png', activities: 'interactive.png', games: 'gamepad.png',
+};
 
 const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const deletePaths = { assignment: '/assignments', plan: '/library/work/plans', game: '/class-games' };
@@ -22,9 +30,9 @@ export default function CreatedWork({ classId, className, allowUnfiled = true })
   const [unfiled, setUnfiled] = useState(false);
   const scope = allowUnfiled && unfiled ? null : classId;
   return (
-    <section aria-labelledby="created-work" className="mb-6 rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="created-work" className="font-serif text-xl text-[var(--text-dark)]">Created work</h2>
+    <section aria-labelledby="created-work" className={styles.work}>
+      <div className={styles.workHead}>
+        <h2 id="created-work">Created work</h2>
         {classId && allowUnfiled && <label className="flex items-center gap-2 text-sm text-[var(--text-mid)]">
           <input type="checkbox" checked={unfiled} onChange={e => setUnfiled(e.target.checked)} />
           Show work without a class
@@ -99,54 +107,59 @@ function WorkList({ classId, className }) {
   const { matching, sections } = workSections(items, { category, search, shown });
   return (
     <div className="mt-3 space-y-4">
-      {items.length > 0 && <div className="flex flex-wrap gap-2">
+      {items.length > 0 && <div className={styles.filters}>
         <input type="search" aria-label="Search created work" placeholder="Search created work"
-          value={search} onChange={e => { setSearch(e.target.value); setShown({}); }}
-          className="w-full max-w-md rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-sm" />
-        <select aria-label="Material type" value={category} onChange={e => { setCategory(e.target.value); setShown({}); }}
-          className="max-w-full rounded-lg border border-[var(--border)] bg-[var(--warm-card)] px-3 py-2 text-sm">
+          value={search} onChange={e => { setSearch(e.target.value); setShown({}); }} />
+        <select aria-label="Material type" value={category} onChange={e => { setCategory(e.target.value); setShown({}); }}>
           <option value="">All types</option>
           {CATEGORIES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </div>}
       {message && <p role={message.error ? 'alert' : 'status'} className="text-sm text-[var(--text-dark)]">{message.text}</p>}
-      {!items.length && <p className="text-sm text-[var(--text-mid)]">
+      {!items.length && <p className={styles.empty}>
         {classId ? `No created work for ${className || 'this class'} yet.` : 'No created work without a class yet.'}
       </p>}
-      {!!items.length && !matching && <p className="text-sm text-[var(--text-mid)]">No work matches your search.</p>}
-      {sections.map(({ id, heading, entries, hidden }) => {
-        return <div key={id}>
-          <h3 className="font-serif text-base text-[var(--text-dark)]">{heading}</h3>
-          <ul className="mt-1 divide-y divide-[var(--border)] border-y border-[var(--border)]">
-            {entries.map(item => {
-              const href = workHref(item, classId);
-              const date = item.week_start_date ? `${item.week_start_date}T12:00:00` : item.created_at;
-              const making = item.type === 'plan' && ['approved', 'generating'].includes(item.status);
-              return <li key={`${item.type}:${item.id}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
-                <div className="min-w-0 flex-1">
-                  <p className="break-words text-sm font-semibold text-[var(--text-dark)]">{item.title}</p>
-                  <p className="mt-0.5 text-xs text-[var(--text-mid)]">
-                    {[item.label, date ? DATE.format(new Date(date)) : null, item.version > 1 ? `Version ${item.version}` : null,
-                      making || item.status === 'writing' ? 'In progress' : null].filter(Boolean).join(' · ')}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-3 text-sm">
-                  {href ? <Link href={href} prefetch={false} aria-label={`Open ${item.title}`} className="font-bold underline">Open</Link>
-                    : <button type="button" disabled={Boolean(busy)} onClick={() => openPlan(item)}
-                        aria-label={`Open ${item.title}`} className="font-bold underline disabled:opacity-50">Open</button>}
-                  <button type="button" disabled={Boolean(busy) || making} onClick={() => remove(item)}
-                    aria-label={`Delete ${item.title}`} className="rounded-md px-2 py-1 text-[var(--text-mid)] underline disabled:opacity-50">
-                    Delete
-                  </button>
-                </div>
-              </li>;
-            })}
-          </ul>
-          {hidden > 0 && <button type="button" aria-label={`${moreLabel({ hidden })} in ${heading}`}
-            onClick={() => setShown(previous => ({ ...previous, [id]: entries.length + PAGE_SIZE }))}
-            className="mt-2 text-sm font-bold underline">{moreLabel({ hidden })}</button>}
-        </div>;
-      })}
+      {!!items.length && !matching && <p className={styles.empty}>No work matches your search.</p>}
+      <div className={styles.groups}>
+        {sections.map(({ id, heading, entries, hidden }) => (
+          <section key={id} data-kind={id} className={styles.group}>
+            <div className={styles.groupHead}>
+              <h3>{heading}</h3><span>{entries.length + hidden} {entries.length + hidden === 1 ? 'item' : 'items'}</span>
+            </div>
+            <ul className={styles.rows}>
+              {entries.map(item => {
+                const href = workHref(item, classId);
+                const date = item.week_start_date ? `${item.week_start_date}T12:00:00` : item.created_at;
+                const making = item.type === 'plan' && ['approved', 'generating'].includes(item.status);
+                return <li key={`${item.type}:${item.id}`} className={styles.row}>
+                  <span className={styles.materialArt} data-category={item.category}>
+                    <Image src={`/icons/${MATERIAL_ART[item.label] || MATERIAL_ART[item.category] || 'document.png'}`} width={42} height={42} alt="" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words text-sm font-semibold text-[var(--text-dark)]">{item.title}</p>
+                    <p className="mt-0.5 text-xs text-[var(--text-mid)]">
+                      {[item.label, date ? DATE.format(new Date(date)) : null, item.version > 1 ? `Version ${item.version}` : null,
+                        making || item.status === 'writing' ? 'In progress' : null].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <div className={styles.actions}>
+                    {href ? <Link href={href} prefetch={false} aria-label={`Open ${item.title}`} className="font-bold underline">Open</Link>
+                      : <button type="button" disabled={Boolean(busy)} onClick={() => openPlan(item)}
+                          aria-label={`Open ${item.title}`} className="font-bold underline disabled:opacity-50">Open</button>}
+                    <button type="button" disabled={Boolean(busy) || making} onClick={() => remove(item)}
+                      aria-label={`Delete ${item.title}`} className="rounded-md px-2 py-1 text-[var(--text-mid)] underline disabled:opacity-50">
+                      Delete
+                    </button>
+                  </div>
+                </li>;
+              })}
+            </ul>
+            {hidden > 0 && <button type="button" aria-label={`${moreLabel({ hidden })} in ${heading}`}
+              onClick={() => setShown(previous => ({ ...previous, [id]: entries.length + PAGE_SIZE }))}
+              className={styles.more}>{moreLabel({ hidden })}</button>}
+          </section>
+        ))}
+      </div>
     </div>
   );
 }

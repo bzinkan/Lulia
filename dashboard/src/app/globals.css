@@ -2,44 +2,46 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Nunito:wght@400;600;700;800&family=Caveat:wght@500;600&display=swap');
 
 /* ============================================================
-   RETRO EARTH DESIGN SYSTEM — CSS Custom Properties
+   RESOURCE CABINET DESIGN SYSTEM — CSS Custom Properties
    ============================================================ */
 :root {
+  --cabinet-peacock: #103c3c;
+  --cabinet-heading: "Century Gothic", "Trebuchet MS", Arial, sans-serif;
+  --cabinet-mono: Consolas, "Courier New", monospace;
   /* Primary palette */
-  --coral: #D86C52;
-  --coral-light: #E8927A;
-  --coral-dark: #C25A3E;
-  --action-terracotta: #B24E39;
-  --action-terracotta-hover: #9F422F;
-  --action-terracotta-pressed: #873728;
-  --action-focus: #275D63;
-  --sage: #6BA08A;
-  --sage-light: #8FBFAB;
-  --mustard: #DAB04E;
-  --mustard-light: #E8C872;
-  --teal: #4E8C96;
-  --teal-light: #6AABB5;
+  --coral: #25635C;
+  --coral-light: #BBD1BE;
+  --coral-dark: #164641;
+  --action-terracotta: #13544F;
+  --action-terracotta-hover: #0F4541;
+  --action-terracotta-pressed: #0C3632;
+  --action-focus: #277D85;
+  --sage: #43745B;
+  --sage-light: #AEC8B5;
+  --mustard: #A66B1C;
+  --mustard-light: #F2CD76;
+  --teal: #326965;
+  --teal-light: #A6C7C4;
 
   /* Accents */
-  --dusty-pink: #C3787E;
-  --plum: #8C5A82;
-  --warm-brown: #78503C;
+  --dusty-pink: #B16D62;
+  --plum: #79586F;
+  --warm-brown: #6B5347;
 
   /* Neutrals & backgrounds */
-  --cream: #FAF5ED;
-  --warm-bg: #F5EDE0;
-  --warm-card: #FFFAF3;
+  --cream: #ECE8D9;
+  --warm-bg: #F3EFE2;
+  --warm-card: #FFFCF3;
 
   /* Text */
-  --text-dark: #3D2B1F;
-  --text-mid: #6B5344;
-  --text-light: #9A8678;
+  --text-dark: #123D3C;
+  --text-mid: #405951;
+  --text-light: #55695F;
 
   /* Borders & shadows */
-  --border: #E8DDD0;
+  --border: #B9C2AE;
   --shadow: rgba(60, 40, 20, 0.08);
   --shadow-md: rgba(60, 40, 20, 0.12);
 
@@ -110,29 +112,6 @@ button.action-secondary:disabled {
 /* ============================================================
    WARM BACKGROUND ATMOSPHERE
    ============================================================ */
-
-/* Subtle radial gradient overlay for warmth */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background:
-    radial-gradient(circle at 20% 80%, rgba(107,160,138,0.08) 0%, transparent 50%),
-    radial-gradient(circle at 80% 20%, rgba(216,108,82,0.06) 0%, transparent 50%),
-    radial-gradient(circle at 50% 50%, rgba(218,175,78,0.04) 0%, transparent 60%);
-  pointer-events: none;
-  z-index: 0;
-}
-
-/* Subtle retro dot-grid texture */
-.retro-pattern {
-  position: fixed;
-  inset: 0;
-  opacity: 0.03;
-  background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%233D2B1F' fill-opacity='1'%3E%3Ccircle cx='30' cy='30' r='2'/%3E%3Ccircle cx='0' cy='0' r='2'/%3E%3Ccircle cx='60' cy='0' r='2'/%3E%3Ccircle cx='0' cy='60' r='2'/%3E%3Ccircle cx='60' cy='60' r='2'/%3E%3C/g%3E%3C/svg%3E");
-  pointer-events: none;
-  z-index: 0;
-}
 
 /* ============================================================
    SCROLL REVEAL ANIMATIONS
@@ -227,7 +206,7 @@ body::before {
    TYPOGRAPHY UTILITIES
    ============================================================ */
 .font-heading {
-  font-family: 'DM Serif Display', serif;
+  font-family: var(--cabinet-heading);
 }
 
 /* ============================================================

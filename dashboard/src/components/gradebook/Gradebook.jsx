@@ -55,7 +55,7 @@ function cellStyle(cell, column, selected) {
 
 function Card({ label, value, children }) {
   return (
-    <div className="rounded-[16px] px-4 py-3 min-w-0" style={card}>
+    <div className="fn-grade-stat rounded-[16px] px-4 py-3 min-w-0" style={card}>
       <div className="text-[10.5px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>{label}</div>
       <div className="font-serif text-[26px] leading-tight" style={{ color: 'var(--text-dark)' }}>{value}</div>
       <div className="text-[12px] leading-snug" style={{ color: 'var(--text-mid)' }}>{children}</div>
@@ -323,7 +323,7 @@ export default function Gradebook({ classId, className, onReview }) {
   return (
     <div className="relative">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2.5 mb-3">
+      <div className="fn-grid-tools flex flex-wrap items-center gap-2.5 mb-3">
         <Seg value={view} onChange={setView} options={[['assign', 'By assignment'], ['std', 'By standard']]} />
         {view === 'assign' && <Seg value={mode} onChange={setMode} options={[['points', 'Points'], ['percent', 'Percent']]} />}
         <label className="sr-only" htmlFor="gb-term">Term</label>
@@ -386,7 +386,7 @@ export default function Gradebook({ classId, className, onReview }) {
       </div>
 
       {/* Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+      <div className="fn-grade-summary grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
         <Card label="Class average" value={summary.class_average != null ? `${Math.round(summary.class_average)}%` : '–'}>
           {data.term ? `${data.term.name}, approved work` : 'All year, approved work'}
         </Card>
@@ -431,7 +431,7 @@ export default function Gradebook({ classId, className, onReview }) {
           </button>
         </div>
       )}
-      <div className="rounded-[18px] overflow-x-auto" style={card}>
+      <div className="fn-grade-grid rounded-[18px] overflow-x-auto" style={card} role="region" aria-label="Gradebook" tabIndex={0}>
         {data.students.length === 0 ? (
           <div className="p-10 text-center text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
             This class has no students yet. Add them in the{' '}
@@ -463,7 +463,7 @@ export default function Gradebook({ classId, className, onReview }) {
       )}
 
       {toast && (
-        <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-[13px] font-bold text-white"
+        <div role="status" className="fn-grade-feedback fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-[13px] font-bold text-white"
           style={{ background: 'var(--text-dark)' }}>{toast}</div>
       )}
 

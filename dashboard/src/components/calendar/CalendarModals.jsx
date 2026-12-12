@@ -287,12 +287,10 @@ export function DayTypeModal({ date, school, onDone, onClose, pickDates = false,
 export function LessonModal({ date, lesson, onClose, className, guideId = null, classId = null }) {
   const total = lesson.procedures.reduce((n, p) => n + (p.duration_minutes || 0), 0);
   const [board, setBoard] = useState(false);
-  if (board) {
-    return <BoardView day={{ title: lesson.title, date, learning_objectives: lesson.learning_objectives,
-      procedures: lesson.procedures, story: lesson.story }} className={className} guideId={guideId} onClose={() => setBoard(false)} />;
-  }
   return (
     <Shell title={lesson.title} subtitle={`${longDate(date)}${total ? ` · ${total} minutes` : ''}`} onClose={onClose}>
+      {board && <BoardView day={{ title: lesson.title, date, learning_objectives: lesson.learning_objectives,
+        procedures: lesson.procedures, story: lesson.story }} className={className} guideId={guideId} onClose={() => setBoard(false)} />}
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2 rounded-xl px-3 py-2"
         style={{ background: 'white', border: '1px solid var(--border)' }}>
         <div className="min-w-0">
@@ -310,7 +308,7 @@ export function LessonModal({ date, lesson, onClose, className, guideId = null, 
           ) : <p className="text-[12px]" style={{ color: 'var(--text-mid)' }}>None in this plan.</p>}
         </div>
         <button type="button" onClick={() => setBoard(true)} className="action-primary rounded-xl px-3 py-1.5 text-[12px] font-bold">
-          Show on the board
+          Present
         </button>
       </div>
       {lesson.pacing_lesson && (

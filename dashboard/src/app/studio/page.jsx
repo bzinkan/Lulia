@@ -8,6 +8,7 @@ import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { studioCourses, studioGrade } from '@/lib/studio.mjs';
+import { SubjectIcon } from '@/lib/subjectIcons';
 import CourseStandards from '@/components/curriculum/CourseStandards';
 import PeriodSettings from '@/components/studio/PeriodSettings';
 import CourseSetup from '@/components/studio/CourseSetup';
@@ -53,8 +54,8 @@ export default function StudioHome() {
   }
 
   return (
-    <section className={styles.home}>
-      <header className={styles.heading}>
+    <section className={`${styles.home} fn-studio`}>
+      <header className={`${styles.heading} fn-work-heading`}>
         <h1>{studio ? 'Courses and periods' : 'High School Studio'}</h1>
         {studio && courses.length > 0 && !adding && !editing && <button type="button" className={styles.primary} onClick={() => setAdding('new')}>
           <Plus size={17} /> Add course</button>}
@@ -73,9 +74,14 @@ export default function StudioHome() {
         {error && <p role="alert" className={styles.error}>{error}</p>}
       </section> : <div className={styles.courseGrid}>
         {courses.map(course => (
-          <article key={course.id} className={styles.course}>
-            <p className={styles.subject}>{course.subject}</p>
-            <h2>{course.name}</h2>
+          <article key={course.id} className={`${styles.course} fn-course-card`}>
+            <div className="fn-course-id">
+              <span className="fn-object"><SubjectIcon subject={course.subject} /></span>
+              <div>
+                <p className={styles.subject}>{course.subject}</p>
+                <h2>{course.name}</h2>
+              </div>
+            </div>
             <ul>{course.sections.map(section => (
               <li key={section.class_id} className={styles.periodRow}>
                 <Link className={styles.period} href={`/classes/${encodeURIComponent(section.class_id)}?tab=materials`}

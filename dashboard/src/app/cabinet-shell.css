@@ -1,0 +1,78 @@
+/* The teacher workspace uses an index-card palette and a dark cabinet rail. */
+.cabinet-books {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 3px;
+  width: 27px;
+  height: 30px;
+  transform: skewY(-9deg);
+}
+.cabinet-books i { display: block; width: 6px; height: 17px; background: #e1af46; }
+.cabinet-books i:nth-child(2) { height: 23px; background: #dd987d; }
+.cabinet-books i:nth-child(3) { height: 29px; background: #91bba0; }
+.cabinet-rail-brand { border-bottom: 1px solid #466966; margin-bottom: 7px; }
+.cabinet-rail-brand, .cabinet-mobilebar, .cabinet-homebar {
+  --text-dark: #fff5dc;
+  --text-mid: #e4ebde;
+  --text-light: #c4d5ca;
+}
+.cabinet-rail-brand .font-serif, .cabinet-mobilebar .font-serif,
+.cabinet-homebar .font-serif, .cabinet-landing header .font-serif {
+  font-family: Georgia, serif;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -.065em;
+}
+.cabinet-mobilebar, .cabinet-homebar { background: var(--cabinet-peacock) !important; }
+.cabinet-rail-nav > a { color: #c8d9cc !important; }
+.cabinet-rail-nav > div > a { border-radius: 6px; min-height: 42px; }
+.cabinet-rail-nav > div > a:not([aria-current]):hover { background: #214d49; }
+.cabinet-rail-nav > div > a > span:has(.nav-icon-img) {
+  background: #efe9d5;
+  border-radius: 5px;
+}
+.cabinet-rail-nav .nav-icon-img { width: 26px; height: 26px; object-fit: contain; }
+.cabinet-account { background: #194541; }
+.cabinet-account button[aria-expanded], .cabinet-homebar button[aria-expanded] {
+  --text-dark: #fff5dc;
+  --text-mid: #d4e1d4;
+  --cream: #28564e;
+}
+.cabinet-homebar nav[aria-label="Account"] {
+  --text-dark: #123d3c;
+  --text-mid: #405951;
+}
+.cabinet-landing h1 {
+  font-family: var(--cabinet-heading);
+  font-weight: 700;
+  letter-spacing: -.055em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+.cabinet-auth-file::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  bottom: 100%;
+  width: 27%;
+  height: 12px;
+  background: inherit;
+  border: 1px solid #819287;
+  border-bottom: none;
+  border-radius: 6px 9px 0 0;
+}
+.cabinet-auth-file {
+  position: relative;
+  border-radius: 0 10px 10px 10px;
+}
+.cabinet-auth-file::before { height: 18px; background: #e9bd65; }
+.cabinet-auth-file h1 { display: flex; align-items: center; gap: 9px; font: bold 32px/1.1 Georgia, serif; letter-spacing: -.06em; }
+.cabinet-auth-file .cabinet-books { height: 34px; }
+.cabinet-landing header { border-bottom: 1px solid var(--border); }
+.cabinet-landing h3 { font-weight: 700; letter-spacing: -.04em; }
+.cabinet-landing .action-primary { border-radius: 6px; }
+.cabinet-landing figure { border-radius: 9px 9px 12px 0; }
+@media (max-width: 480px) {
+  .cabinet-rail-brand .font-serif, .cabinet-mobilebar .font-serif { font-size: 24px; }
+}
