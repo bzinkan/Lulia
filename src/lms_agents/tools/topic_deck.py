@@ -341,18 +341,15 @@ def check(work_order: dict, content: dict, *, client=None) -> tuple[dict, dict]:
                               own_questions=True, client=client)
 
 
-def store(work_order: dict, content: dict, report: dict, cover: str, assignment_id: str,
+def store(work_order: dict, content: dict, report: dict, assignment_id: str,
           drawings: Optional[dict] = None) -> str:
     from src.lms_agents.crews import assignment_crew as crew
-    from src.lms_agents.tools import slide_artwork
     from src.lms_agents.tools.assignment_refiner import pack_constraints
     from src.lms_agents.tools.deck_generator import report_of, rubric_for, views_for
     from src.lms_agents.tools.sheet_looks import base_theme
     from src.lms_agents.tools.slide_html_builder import deck_slides
 
     content = deepcopy(content)
-    if cover:
-        content[slide_artwork.FIELD] = cover
     theme = base_theme(work_order.get("design_theme") or "retro_earth")
     slides = deck_slides(content, work_order, theme, teacher=False)
     content["deck"]["slide_count"] = len(slides)

@@ -97,8 +97,8 @@ def test_student_tutorial_and_question_images_survive_google_slides_source_expor
     raw, slide_count = student_slides.build_student_slides_bytes(row, pictures=False)
     deck = Presentation(io.BytesIO(raw))
     assert preview_count == slide_count == 4
-    assert html.count("data:image/jpeg;base64,") == 2
-    assert all(any(s.shape_type == 13 for s in deck.slides[i].shapes) for i in (1, 2))
+    assert html.count("data:image/jpeg;base64,") == 3
+    assert all(any(s.shape_type == 13 for s in deck.slides[i].shapes) for i in (0, 1, 2))
 
 
 def test_a_form_attaches_context_artwork_to_the_matching_question_only():

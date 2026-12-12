@@ -649,7 +649,7 @@ def test_the_slides_are_stored_as_a_deck_with_no_sheet_behind_it(monkeypatch):
     monkeypatch.setattr(crew, "_store_assignment", lambda order, content, rubric, qa, views, **kw: saved.update(
         order=order, content=content, rubric=rubric, qa=qa, views=views, kw=kw) or kw["assignment_id"])
     report = {"checked": True, "check_these": [], "fixed": 0}
-    assert td.store(SCIENCE, _topic_content(), report, "", "row-1") == "row-1"
+    assert td.store(SCIENCE, _topic_content(), report, "row-1") == "row-1"
     assert saved["content"]["deck"]["slide_count"] == 11 and saved["order"]["question_count"] == 3
     assert saved["rubric"] == {"answer_key": [{"question_number": n, "correct_answer": f"It does job {n}.", "points": 1} for n in (1, 2, 3)],
                                "total_points": 3}
@@ -811,7 +811,7 @@ def test_the_teacher_sees_what_the_check_came_to():
 def test_slides_made_from_a_sheet_are_checked_and_never_carry_its_score(stored, monkeypatch):
     from src.lms_agents.tools import slide_artwork
     monkeypatch.setattr(dg, "_call_claude", lambda *a, **k: json.dumps(DECK_RAW))
-    monkeypatch.setattr(slide_artwork, "make_cover_art", lambda *a, **k: "")
+    monkeypatch.setattr(slide_artwork, "make_cover_art", lambda *a, **k: pytest.fail("Deck generation requested new cover art"))
     judge = _Judge(CLEAN)
     out = dg.make_deck({**_row(_content(8)), "qa_report": {"score": 90, "approved": True}}, TEACHER_ID, client=judge)
     assert out["applied"] and out["checked"] == {"checked": True, "check_these": [], "fixed": 0} and out["summary"].endswith("Every slide was checked.")

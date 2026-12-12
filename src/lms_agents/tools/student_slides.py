@@ -20,7 +20,7 @@ import re
 from typing import Any
 
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
-from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, TUTORIAL_PICTURES, encoded_art, question_art
+from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, TUTORIAL_PICTURES, cover_for, encoded_art, question_art
 from src.lms_agents.tools import subject_themes, week_figures
 from src.lms_agents.tools.assignment_pdf import bucket_name
 from src.lms_agents.tools import slide_practice as practice
@@ -394,7 +394,7 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
 
     from src.lms_agents.tools.slide_artwork import artwork_caption
     cover = prs.slides.add_slide(blank)
-    art = encoded_art(row.get("content_json"))
+    art, cover_caption = cover_for(row.get("content_json"), order, parts["title"])
     # A cover with a picture is a dark hero (Phase 178): the slide in the theme's dark, the words light, the boxes white.
     if art:
         _panel(cover, 0, 0, SLIDE_W, SLIDE_H, DARK)
@@ -404,7 +404,7 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
     title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
     _textbox(cover, 0.6, 1.0, cover_width, 1.4, [(parts["title"], title_size, True, ink)])
     if art:
-        _place_art(cover, art, 8.0, 1.1, 4.7, 5.2, artwork_caption(order, parts["title"]), caption_colour=quiet)
+        _place_art(cover, art, 8.0, 1.1, 4.7, 5.2, cover_caption, caption_colour=quiet)
     _textbox(cover, 0.6, 2.5, 1.4, 0.6, [("Name", 22, True, ink)], anchor="middle")
     _answer_box(cover, 2.0, 2.5, 5.7 if art else 6.0, 0.7, "Type your name.")
     video_url = _video_url(row)
@@ -632,7 +632,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
             band += _html_box(0.6, 0.3, SLIDE_W - 1.2, 0.5, _html_text([(label, 16, True, label_colour)]))
         slides.append((band + inner, part))
 
-    art = encoded_art(row.get("content_json"))
+    art, cover_caption = cover_for(row.get("content_json"), order, parts["title"])
     ink, quiet, head = (WHITE, SOFT, LIGHT) if art else (INK, GREY, TEAL)       # a dark hero with a picture (Phase 178)
     cover_width = 7.1 if art else width
     title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
@@ -655,8 +655,8 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
         cover += _html_box(0.6, 5.9, cover_width, 1.2, _html_text(
             [("Word bank: " + " · ".join(parts["word_bank"]), 18, False, GREY)], [("Word bank: ", bank) if bank else None]))
     from src.lms_agents.tools.slide_artwork import artwork_caption
-    if art and (caption := artwork_caption(order, parts["title"])):
-        cover += _html_box(8.0, 5.85, 4.7, 0.5, _html_text([(caption, 12, False, quiet)]))
+    if cover_caption:
+        cover += _html_box(8.0, 5.85, 4.7, 0.5, _html_text([(cover_caption, 12, False, quiet)]))
     slide(cover, under=_html_panel(0, 0, SLIDE_W, SLIDE_H, DARK) if art else "", part="title")
 
     pages, tutorial, examples = _lesson(parts, row, math_work)
@@ -777,8 +777,8 @@ def slides_key(assignment_id: str, row: dict) -> str:
         version = max(1, int(row.get("version") or 1))
     except (TypeError, ValueError):
         version = 1
-    illustrated = ".illustrated" if encoded_art(row.get("content_json")) else ""
-    return f"assignments/{assignment_id}/v{version}/student-slides.s{_layout(row)}{illustrated}.pptx"
+    cover = ".illustrated" if encoded_art(row.get("content_json")) else ".house-cover"
+    return f"assignments/{assignment_id}/v{version}/student-slides.s{_layout(row)}{cover}.pptx"
 
 
 def ensure_student_slides(assignment_id: str, row: dict, *, download_name: str | None = None) -> dict[str, Any]:

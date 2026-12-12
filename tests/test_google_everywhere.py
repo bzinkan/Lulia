@@ -278,6 +278,10 @@ def test_google_slides_of_a_sheet_makes_the_slides_first(world, google_on, monke
         world["artifacts"][deck_id] = _artifact("complete", assignment_id=deck_id, output_template_id="slide_deck")
         return {"applied": True, "assignment_id": deck_id, "version": 2, "summary": "6 slides."}
     monkeypatch.setattr(deck_generator, "make_deck", _deck)
+    saved = turn(thread_id=tid, message="save this to Google Slides")
+    assert saved["message"]["kind"] == "google"
+    assert saved["message"]["actions"][0]["kind"] == "student_slides"
+    assert saved["message"]["actions"][0]["assignment_id"] == ARTIFACT_ID
     asked = turn(thread_id=tid, message="google slides")
     assert asked["message"]["kind"] == "clarify" and [a["type"] for a in asked["message"]["actions"]] == ["slides", "student_slides"]
     out = turn(thread_id=tid, message="make a google slides presentation of this")

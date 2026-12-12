@@ -63,7 +63,7 @@ def test_student_previews_show_the_steps_and_refresh_old_cached_math_files():
     assert html.count(">Show your work</div>") == html.count(">Final answer</div>") == 2
     assert "common denominator" in html and "measurements" in html and "SECRET" not in html
     assert student_slides.drive_variant(row) == "chromebook-s6"
-    assert student_slides.slides_key("assignment", row) == "assignments/assignment/v1/student-slides.s6.pptx"
+    assert student_slides.slides_key("assignment", row) == "assignments/assignment/v1/student-slides.s6.house-cover.pptx"
     assert both_fraction_fields_are_blank(html) and "Type your final answer." not in html
 
     slides = slide_html_builder.deck_slides(row["content_json"], row["work_order"])
@@ -119,7 +119,8 @@ def test_classroom_draft_uploads_native_slides_with_editable_math_steps(monkeypa
     monkeypatch.setattr(sync, "_complete_draft", lambda *args: None)
     monkeypatch.setattr(google_exports, "existing", existing)
     monkeypatch.setattr(google_exports, "_record", lambda *args, **kwargs: None)
-    monkeypatch.setattr("src.lms_agents.tools.slide_artwork.ensure_saved_cover", lambda teacher, material: material)
+    monkeypatch.setattr("src.lms_agents.tools.slide_artwork.make_cover_art",
+                        lambda *a, **k: pytest.fail("Classroom draft requested new cover art"))
     monkeypatch.setattr(student_slides, "student_slides_bytes",
                         lambda *args: bytes_for(student_slides.build_student_slides_bytes, *args))
     monkeypatch.setattr(assignment_pptx, "pptx_bytes",

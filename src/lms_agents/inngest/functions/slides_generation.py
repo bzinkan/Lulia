@@ -1,5 +1,5 @@
-"""Slides to teach from, made by the job runner straight from a topic (Phase 130): the words, the checker's reading, a cover
-picture, the pages. Each part is its own step, so a restart goes on from the last one finished."""
+"""Slides to teach from, made by the job runner straight from a topic (Phase 130): the words, the checker's reading,
+teaching visuals, and the pages. Each part is its own step, so a restart goes on from the last one finished."""
 import logging
 
 import inngest
@@ -74,16 +74,6 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         read = {**read, "content": painted["content"], "drawings": painted["report"]}
 
     @in_thread
-    def _illustrate():
-        from src.lms_agents.crews.assignment_crew import set_stage
-        from src.lms_agents.tools import slide_artwork
-        set_stage(aid, "rendering")
-        return slide_artwork.make_cover_art(wo["teacher_id"], read["content"]["deck"]["title"],
-                                            image_style=slide_artwork.image_style_for(wo))
-
-    cover = await step.run("illustrate", _illustrate)
-
-    @in_thread
     def _illustrate_instruction():
         from src.lms_agents.tools import slide_artwork
 
@@ -95,10 +85,12 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
 
     @in_thread
     def _store():
+        from src.lms_agents.crews.assignment_crew import set_stage
         from src.lms_agents.tools.slide_artwork import TEACHING_FIELD
 
+        set_stage(aid, "rendering")
         content = {**read["content"], TEACHING_FIELD: teaching_art} if teaching_art else read["content"]
-        return publish_material(aid, topic_deck.store, wo, content, read["report"], cover, aid,
+        return publish_material(aid, topic_deck.store, wo, content, read["report"], aid,
                                 drawings=read.get("drawings"))
 
     published = await step.run("store", _store)

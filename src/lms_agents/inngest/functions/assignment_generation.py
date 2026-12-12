@@ -252,20 +252,14 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
     worksheet_image = None
     if wo.get("illustrate_worksheet") and eff_wo.get("output_template_id") == "worksheet" and not student_slides:
         worksheet_image = slide_artwork.worksheet_image_request(best["content"])
-    slide_cover = ""
-    if student_slides or worksheet_image:
-        topic = worksheet_image["description"] if worksheet_image else best["content"].get("title") or wo.get("topic")
-
+    if worksheet_image:
         @in_thread
         def _illustrate():
-            return slide_artwork.make_cover_art(wo["teacher_id"], topic, printable=bool(worksheet_image),
+            return slide_artwork.make_cover_art(wo["teacher_id"], worksheet_image["description"], printable=True,
                                                 image_style=slide_artwork.image_style_for(wo), subject=slide_artwork.art_subject(wo))
 
-        if cover := await step.run("illustrate-material", _illustrate):
-            if worksheet_image:
-                best["content"][slide_artwork.WORKSHEET_FIELD] = cover
-            else:
-                slide_cover = cover
+        if picture := await step.run("illustrate-material", _illustrate):
+            best["content"][slide_artwork.WORKSHEET_FIELD] = picture
 
     digital_question = (slide_artwork.worksheet_image_request(best["content"], digital=True)
                         if student_slides or wo.get("google_quiz") else None)
@@ -313,8 +307,6 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
 
     fmt_student = await step.run("format-student", _format_student)
     fmt_key = await step.run("format-key", _format_key)
-    if slide_cover:
-        best["content"][slide_artwork.FIELD] = slide_cover
     if slide_lesson:
         best["content"][student_slide_lesson.FIELD] = slide_lesson
     if tutorial_pictures:

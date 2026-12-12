@@ -27,10 +27,11 @@ def images(deck):
 def test_typed_student_math_stays_readable_and_gradeable():
     raw, _ = build_student_slides_bytes(ROW)
     slides = Presentation(io.BytesIO(raw))
-    pictures = images(slides)
-    assert len(pictures) == 1
-    assert pictures[0].image.blob.startswith(b"\x89PNG")
-    assert pictures[0]._element.nvPicPr.cNvPr.get("descr") == plain_math(QUESTION)
+    cover, equation = images(slides)
+    assert cover.image.blob.startswith(b"\xff\xd8")
+    assert cover.image.size[0] == cover.image.size[1]
+    assert equation.image.blob.startswith(b"\x89PNG")
+    assert equation._element.nvPicPr.cNvPr.get("descr") == plain_math(QUESTION)
     [question] = template_questions(raw, [1])
     assert question.prompt == plain_math(QUESTION)
     assert question.answer.boxes and question.steps

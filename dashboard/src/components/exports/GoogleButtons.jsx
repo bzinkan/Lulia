@@ -13,9 +13,8 @@ import { errorText } from './ExportMenu';
  * Google Drive switched off. A first save asks Google for permission on the spot and
  * finishes after coming back.
  *
- * Google Slides of a sheet needs its teaching slides first. `deckId` is a deck already
- * made; `onMakeSlides` makes one and returns its id (Next Week), or returns nothing
- * when the deck arrives as its own material with its own buttons (Create).
+ * Saving a sheet as student slides uses its existing questions. The separate teaching
+ * slides button saves `deckId` or asks `onMakeSlides` to create a deck first.
  * `highlight` marks the button the teacher asked for; `run` ({kind, assignmentId, nonce})
  * presses one from elsewhere, such as a button in the Create thread.
  */
@@ -91,7 +90,7 @@ export default function GoogleButtons({
     return undefined;
   }
 
-  // Google Slides of a sheet shows only where slides can be made or already exist.
+  // Offer the separate teaching deck action where a deck can be opened or made.
   const choices = googleChoicesFor(templateId).filter((c) => !c.needsDeck || deckId || onMakeSlides);
   if (!drive?.enabled || !assignmentId || !choices.length) return null;
 
@@ -100,6 +99,7 @@ export default function GoogleButtons({
       <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>{label}</span>
       {choices.map((choice) => {
         const marked = highlight === choice.kind || (highlight === 'slides' && choice.kind === 'student_slides');
+        const buttonLabel = choice.needsDeck && deckId ? 'Save teaching deck' : choice.label;
         const working = busy === choice.kind || (busy === 'making' && choice.needsDeck)
           || (busy === 'slides' && choice.needsDeck);
         return (
@@ -107,7 +107,7 @@ export default function GoogleButtons({
             className={`${marked ? 'action-primary ' : ''}inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50`}
             style={marked ? { border: 'none' } : { background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
             {working && <Loader2 className="w-3 h-3 animate-spin" />}
-            {working && busy === 'making' ? 'Making slides…' : working ? 'Saving…' : choice.label}
+            {working && busy === 'making' ? 'Making slides…' : working ? 'Saving…' : buttonLabel}
           </button>
         );
       })}

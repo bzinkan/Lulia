@@ -253,7 +253,7 @@ def test_student_slides_rechecks_receipt_and_uses_its_upload_lease(monkeypatch, 
 
     lease = Connection(None)
     steps = []
-    row = {"title": "Slides", "version": 2}
+    row = {"title": "Slides", "version": 2, "content_json": {"questions": [{"question_number": 1}]}}
 
     def render(*args):
         assert steps == []
@@ -288,7 +288,7 @@ def test_student_slides_rechecks_receipt_and_uses_its_upload_lease(monkeypatch, 
     monkeypatch.setattr(google_exports.exports, "api_for", drive_api)
     monkeypatch.setattr(google_exports.exports, "upload_office_file", upload)
     monkeypatch.setattr(assignment_events, "record", lambda *args, **kwargs: None)
-    monkeypatch.setattr(slide_artwork, "ensure_saved_cover", lambda teacher, row: row)
+    monkeypatch.setattr(slide_artwork, "make_cover_art", lambda *a, **k: pytest.fail("Export requested new cover art"))
     monkeypatch.setattr(student_slides, "drive_variant", lambda row: "chromebook")
     monkeypatch.setattr(student_slides, "student_slides_bytes", render)
     result = asyncio.run(google_exports._save_student_slides(TEACHER, MATERIAL, row, False, again=False))
@@ -394,7 +394,7 @@ def test_cancelling_student_slides_joins_the_lease_worker(monkeypatch, pause_at)
     monkeypatch.setattr(google_exports.exports, "drive_subject", lambda teacher: "account")
     monkeypatch.setattr(google_exports.exports, "api_for", drive_api)
     monkeypatch.setattr(google_exports.exports, "_record", persist)
-    monkeypatch.setattr(slide_artwork, "ensure_saved_cover", lambda teacher, row: row)
+    monkeypatch.setattr(slide_artwork, "make_cover_art", lambda *a, **k: pytest.fail("Export requested new cover art"))
     monkeypatch.setattr(student_slides, "drive_variant", lambda row: "chromebook")
     monkeypatch.setattr(student_slides, "student_slides_bytes", lambda *args: b"pptx")
 
