@@ -82,6 +82,12 @@ def material_source() -> str:
     return v if v in _VALID else "library"
 
 
+def reader_score_table_mode() -> str:
+    """Pilot enables the review flow. Public also promotes Store installation."""
+    mode = os.environ.get("LULIA_READER_SCORE_TABLE_MODE", "off").strip().lower()
+    return mode if mode in ("pilot", "public") else "off"
+
+
 def report_share_providers() -> list[str]:
     """Report sources a teacher may bring results from."""
     configured = set(os.environ.get("LULIA_REPORT_SHARE_PROVIDERS", "").lower().split(","))

@@ -31,9 +31,13 @@ function today() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-async function readFile(classId, file, scoreColumn, signal) {
+async function readFile(classId, file, scoreColumn, signal, scoreTableTitle) {
   const form = new FormData();
   form.append('file', file);
+  if (scoreTableTitle) {
+    form.append('source', 'reader-table');
+    form.append('assignment_title', scoreTableTitle);
+  }
   if (scoreColumn !== null && scoreColumn !== undefined) form.append('score_column', String(scoreColumn));
   const res = await fetch(`${API_BASE}/api/v1/gradebook/classes/${classId}/score-file/read`, {
     method: 'POST', body: form, signal, headers: { Authorization: `Bearer ${getAuthToken()}` },
@@ -118,7 +122,10 @@ function Columns({ reading, choices, setChoice, pairs, optionc }) {
                   setChoice(choice.id, { fill: e.target.value, ...(fill ? { title: fill.title, ...(fill.points_possible ? { worth: String(fill.points_possible) } : {}) } : {}) });
                 }} className={input} style={inputStyle} aria-label="Gradebook column it goes into">
                   <option value="">A new column</option>
-                  {fillable.map((f) => <option key={f.key} value={f.key}>{f.imported ? 'Update: ' : 'Fill: '}{f.title}</option>)}
+                  {fillable.map((f) => <option key={f.key} value={f.key}>
+                    {f.imported ? 'Update: ' : 'Fill: '}{f.title}
+                    {reading.reader_table ? [' · ', f.due_date || 'Undated', f.category && ' · ' + (CATEGORY_LABELS[f.category] || f.category)] : ''}
+                  </option>)}
                 </select>
               </td>
             </tr>
@@ -199,15 +206,22 @@ function ScoreReview({ reading, choices, pairs }) {
             </tr>
           </thead>
           <tbody>
-            {reading.people.filter((person) => pairs[person.key]).map((person) => (
-              <tr key={person.key} className="border-t border-[var(--border)]">
-                <th scope="row" className="min-w-40 p-2 text-left">{roster.get(pairs[person.key])}</th>
-                {columns.map(({ choice, column }) => {
-                  const score = pointsFor(column.values[person.key], choice.outOf, choice.worth);
-                  return <td key={choice.id} className="min-w-24 p-2">{score === null ? '—' : `${score} / ${choice.worth}`}</td>;
-                })}
-              </tr>
-            ))}
+            {reading.people.filter((person) => reading.reader_table || pairs[person.key]).map((person) => {
+              const target = roster.get(pairs[person.key]);
+              return (
+                <tr key={person.key} className="border-t border-[var(--border)]">
+                  <th scope="row" className="min-w-40 p-2 text-left">{target || person.name}
+                    {!target && <span className="block font-normal">No student selected</span>}
+                  </th>
+                  {columns.map(({ choice, column }) => {
+                    const raw = column.values[person.key];
+                    const score = pointsFor(raw, choice.outOf, choice.worth);
+                    const missing = reading.reader_table ? (raw === 'Excused' ? 'Excused' : raw ? 'Unrecognized' : 'Blank') : '—';
+                    return <td key={choice.id} className="min-w-24 p-2">{score === null ? missing : score + ' / ' + choice.worth}</td>;
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -215,8 +229,11 @@ function ScoreReview({ reading, choices, pairs }) {
   );
 }
 
-export default function ScoreFileImport({ classId, initialFile, optioncClass, onClose, onSaved }) {
+export default function ScoreFileImport({ classId, initialFile, optioncClass, scoreTableTitle, scoreTableClass, onClose, onSaved }) {
+  const destinationName = optioncClass || scoreTableClass;
+  const reviewTitle = scoreTableTitle ? 'Review score table' : optioncClass ? 'Review OptionC scores' : 'Import scores from a file';
   const picker = useRef(null);
+  const readerImportId = useRef(null);
   const [file, setFile] = useState(null);
   const [reading, setReading] = useState(null);
   const [choices, setChoices] = useState([]);
@@ -240,7 +257,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
     if (!initialFile) return undefined;
     const controller = new AbortController();
     setFile(initialFile);
-    readFile(classId, initialFile, null, controller.signal).then((next) => {
+    readFile(classId, initialFile, null, controller.signal, scoreTableTitle).then((next) => {
       if (!controller.signal.aborted) start(next);
     }).catch((e) => {
       if (!controller.signal.aborted) setError(problem(e));
@@ -248,7 +265,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
       if (!controller.signal.aborted) setBusy(false);
     });
     return () => controller.abort();
-  }, [classId, initialFile, start]);
+  }, [classId, initialFile, scoreTableTitle, start]);
 
   async function choose(chosen) {
     if (!chosen) return;
@@ -267,14 +284,14 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
   const problems = useMemo(() => {
     if (!reading) return [];
     const invalid = importProblems(reading, choices, pairs);
-    if (optioncClass && !invalid.length) {
+    if (destinationName && !invalid.length) {
       const empty = choices.find((choice) => choice.on && !columnPreview(
         reading.columns.find((column) => column.id === choice.id), choice, pairs,
       ).scores);
       if (empty) invalid.push(`Match a student's score for ${empty.title} or untick the column.`);
     }
     return invalid;
-  }, [reading, choices, pairs, optioncClass]);
+  }, [reading, choices, pairs, destinationName]);
   const chosen = choices.filter((c) => c.on).length;
   const needsDate = optioncClass && choices.some((choice) => choice.on && !reading?.columns.find((column) => column.id === choice.id)?.date);
   const blocked = problems[0] || (needsDate && !day ? 'Choose a date for assignments that have no date in OptionC.' : '');
@@ -283,7 +300,12 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
     if (blocked) { setError(blocked); return; }
     setBusy(true); setSaving(true); setError(null);
     try {
-      const body = importBody({ reading, choices, pairs, site, category, day, markMissing });
+      const body = importBody({ reading, choices, pairs, site, category, day, markMissing: !scoreTableTitle && markMissing });
+      if (scoreTableTitle) {
+        readerImportId.current ||= crypto.randomUUID();
+        body.source = 'reader-table';
+        body.reader_import_id = readerImportId.current;
+      }
       const result = await apiFetch(`/api/v1/gradebook/classes/${classId}/score-file`, { method: 'PUT', body: JSON.stringify(body) });
       onSaved(result);
     } catch (e) { setError(problem(e)); setBusy(false); setSaving(false); }
@@ -302,14 +324,14 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={saving ? undefined : requestClose}>
       <div className="rounded-card w-full max-w-3xl mx-4 max-h-[92vh] overflow-hidden flex flex-col"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
-        onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={optioncClass ? 'Review OptionC scores' : 'Import scores from a file'}>
+        onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={reviewTitle}>
         <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-3">
           <div>
             <h3 className="font-serif text-[20px] leading-tight" style={{ color: 'var(--text-dark)' }}>
-              {optioncClass ? 'Review OptionC scores' : 'Import scores from a file'}
+              {reviewTitle}
             </h3>
             <p className="text-[12px] mt-0.5" style={{ color: 'var(--text-light)' }}>
-              {optioncClass ? `Importing into ${optioncClass}` : 'From i-Ready, Quizlet, Khan Academy, a Google Form, a quiz game, or any site that downloads a report.'}
+              {destinationName ? `Importing into ${destinationName}` : 'From i-Ready, Quizlet, Khan Academy, a Google Form, a quiz game, or any site that downloads a report.'}
             </p>
           </div>
           <button type="button" onClick={requestClose} disabled={saving} aria-label="Close" style={{ color: 'var(--text-light)' }}><X className="w-5 h-5" /></button>
@@ -351,7 +373,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
               )}
 
               <div className="grid sm:grid-cols-3 gap-2 mb-3">
-                {!optioncClass && <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Where is it from?
+                {!destinationName && <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Where is it from?
                   <input list="score-file-sites" value={site} onChange={(e) => setSite(e.target.value.slice(0, 60))} placeholder="i-Ready"
                     className={`${input} mt-1`} style={inputStyle} />
                   <datalist id="score-file-sites">{SITES.map((s) => <option key={s} value={s} />)}</datalist>
@@ -400,16 +422,21 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, on
                 </p>
               )}
 
+              {reading.conflicts?.length > 0 && (
+                <p role="status" className="my-2 text-[13px] font-bold">
+                  Repeated names were skipped. Check {reading.conflicts.join(', ')} in the source report.
+                </p>
+              )}
               <People reading={reading} pairs={pairs} setPair={setPair} />
-              {optioncClass && <ScoreReview reading={reading} choices={choices} pairs={pairs} />}
+              {destinationName && <ScoreReview reading={reading} choices={choices} pairs={pairs} />}
 
-              {!optioncClass && <fieldset className="text-[12.5px]" style={{ color: 'var(--text-dark)' }}>
+              {!destinationName && <fieldset className="text-[12.5px]" style={{ color: 'var(--text-dark)' }}>
                 <legend className="font-extrabold mb-1">Students on your class list with no score in a column</legend>
                 <label className="flex items-center gap-2"><input type="radio" checked={!markMissing} onChange={() => setMarkMissing(false)} /> Leave their cells as they are</label>
                 <label className="flex items-center gap-2"><input type="radio" checked={markMissing} onChange={() => setMarkMissing(true)} /> Mark them missing</label>
               </fieldset>}
               <p className="text-[11.5px] mt-2" style={{ color: 'var(--text-light)' }}>
-                {optioncClass ? 'Blank, missing, and excused scores are left alone. Scores you typed in Lulia are kept.'
+                {destinationName ? 'Blank, missing, and excused scores are left alone. Scores you typed in Lulia are kept.'
                   : 'A score you typed yourself is never replaced. Importing the same file again later updates these columns.'}
               </p>
             </>

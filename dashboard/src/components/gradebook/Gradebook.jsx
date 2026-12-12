@@ -10,6 +10,7 @@ import { apiFetch } from '@/lib/api';
 import { IXL_ICON, ixlNote } from '@/lib/ixlGrid.mjs';
 import { fileNote } from '@/lib/scoreFile.mjs';
 import ClassFiles from '@/components/exports/ClassFiles';
+import ReaderInstallLink from '@/components/bookmarks/ReaderInstallLink';
 import PrintDialog from '@/components/PrintDialog';
 import {
   CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, shortDate,
@@ -357,6 +358,7 @@ export default function Gradebook({ classId, className, onReview }) {
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
           <FileUp className="w-3.5 h-3.5" /> Import scores
         </button>
+        <ReaderInstallLink />
         <div className="relative">
           <button type="button" onClick={() => setExportOpen(!exportOpen)} aria-expanded={exportOpen}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-extrabold"

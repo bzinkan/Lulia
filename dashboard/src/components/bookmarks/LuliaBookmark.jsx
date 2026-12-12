@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check } from 'lucide-react';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
+import ReaderInstallLink from '@/components/bookmarks/ReaderInstallLink';
 import { apiFetch } from '@/lib/api';
 import {
   LULIA_BOOKMARK_NAME, bookmarkCard, bookmarkHere, bookmarkPurpose, keepBookmark, luliaBookmarkHref, newSince,
@@ -79,6 +80,7 @@ export default function LuliaBookmark() {
           className="rounded-xl border border-gray-200 px-3.5 py-1.5 text-[13px] font-bold text-gray-700 hover:bg-gray-50">
           Get the bookmark
         </button>
+        <ReaderInstallLink />
       </section>
     );
   }
@@ -92,6 +94,8 @@ export default function LuliaBookmark() {
       <p className="mt-1 text-sm text-gray-600">
         {bookmarkPurpose(sites)} This is always the newest one.
       </p>
+
+      <div className="mt-2 empty:hidden"><ReaderInstallLink /></div>
 
       {changes.length > 0 && (
         <div className="mt-3 text-sm text-gray-700">
