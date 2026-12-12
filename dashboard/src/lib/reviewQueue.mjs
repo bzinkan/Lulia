@@ -49,6 +49,7 @@ export function sheetsOf(rows) {
       approved: count('approved'),
       hasApprovedItemMarks: ordered.some((r) => r.has_approved_item_marks),
       waiting: ordered.filter(isWaiting).length,
+      totalWaiting: Math.max(ordered.filter(isWaiting).length, ...ordered.map((r) => Number(r.sheet_waiting) || 0)),
       average: scores.length ? Math.round(scores.reduce((s, p) => s + p, 0) / scores.length) : null,
       methods: [...new Set(ordered.map((r) => r.submission_method).filter(Boolean))],
       latest: Math.max(...ordered.map(time)),

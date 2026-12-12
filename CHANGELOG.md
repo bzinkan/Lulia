@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Mark an answer once** (Phase 199). Grades → Review can reuse a teacher’s mark across matching answers on waiting papers in the same sheet and class. The paper page asks before applying the mark and offers Undo.
+- **Mark an answer once** (Phase 199). Grades → Review can reuse a teacher’s mark across matching answers on waiting papers in the same sheet and class. The paper page asks before applying the mark and offers Undo. Choose **Question by question** on a sheet to mark grouped answers and then approve the ready papers.
 
 - Student activities and teaching decks use existing Lulia illustrations for new covers, and already saved covers keep their artwork. PowerPoint, Google Slides, and Classroom use the visuals already available when a teacher exports. On a finished worksheet, Google Slides saves its questions as student slides. Making teaching slides is a separate action, and new material still gets the science diagrams and teaching visuals it needs.
 
