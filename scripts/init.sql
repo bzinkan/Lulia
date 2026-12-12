@@ -547,6 +547,36 @@ CREATE TABLE grades (
 );
 CREATE INDEX idx_grades_submission ON grades(submission_id);
 
+CREATE TABLE grade_spreads (
+    spread_id UUID PRIMARY KEY,
+    teacher_id UUID NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
+    assignment_id UUID NOT NULL REFERENCES assignments(assignment_id) ON DELETE CASCADE,
+    class_id UUID NOT NULL REFERENCES classes(class_id) ON DELETE CASCADE,
+    anchor_grade_id UUID NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('paper', 'group')),
+    preview TEXT NOT NULL,
+    points DECIMAL NOT NULL,
+    changes JSONB NOT NULL,
+    result JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    undo_result JSONB
+);
+CREATE INDEX idx_grade_spreads_scope ON grade_spreads(assignment_id, class_id) WHERE undo_result IS NULL;
+
+ALTER TABLE grades ADD COLUMN mark_revision UUID NOT NULL DEFAULT gen_random_uuid();
+
+CREATE FUNCTION revise_grade_mark() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.mark_revision := gen_random_uuid();
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER grades_mark_revision
+BEFORE UPDATE OF points_earned, points_possible, student_response, correct_answer, decided_by, needs_review,
+                 teacher_override, ai_points, reason, feedback, read_confidence, criterion_scores
+ON grades FOR EACH ROW EXECUTE FUNCTION revise_grade_mark();
+
 -- ============================================
 -- LAUNCH ROADMAP: DNA, QUALITY, RETEACH
 -- ============================================

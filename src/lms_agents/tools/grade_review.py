@@ -140,16 +140,19 @@ def blockers(cur, paper: dict) -> list[str]:
     return reasons
 
 
-def approve(cur, submission_id: str, teacher_id: str) -> dict:
+def approve(cur, submission_id: str, teacher_id: str, *, ready_only: bool = False) -> dict:
     """Make a paper count. Raises ``NotReady`` with what is left to settle."""
     paper = _paper(cur, submission_id)
     if paper.get("approved_at"):
         return {"submission_id": submission_id, "review_state": "approved", "already": True}
     reasons = blockers(cur, paper)
+    if ready_only and not reasons and not batch_ready_ids(cur, [submission_id]):
+        reasons = ["This paper still needs individual review."]
     if reasons:
         raise NotReady(reasons)
     cur.execute("UPDATE submissions SET approved_at = NOW(), approved_by = %s::uuid, status = 'graded' "
                 "WHERE submission_id = %s::uuid", (teacher_id, submission_id))
+    cur.execute("UPDATE grades SET mark_revision = gen_random_uuid() WHERE submission_id = %s::uuid", (submission_id,))
     write_mastery(cur, paper)
     return {"submission_id": submission_id, "review_state": "approved", "already": False}
 
@@ -176,18 +179,74 @@ def reopen(cur, submission_id: str) -> dict:
 # ---------------------------------------------------------------------------
 # Changing a mark
 # ---------------------------------------------------------------------------
+def lock_submissions(cur, *, ids=None, assignment_id=None, class_id=None):
+    """Lock submissions in ID order before writing grades or settling their status."""
+    if ids is not None:
+        cur.execute("SELECT submission_id FROM submissions WHERE submission_id = ANY(%s::uuid[]) "
+                    "ORDER BY submission_id FOR UPDATE", (list(ids),))
+    else:
+        cur.execute(
+            """SELECT s.submission_id FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+                WHERE s.assignment_id = %s::uuid AND s.approved_at IS NULL"""
+            + (" AND COALESCE(s.class_id, a.class_id) = %s::uuid" if class_id is not None else "")
+            + " ORDER BY s.submission_id FOR UPDATE OF s",
+            (assignment_id, class_id) if class_id is not None else (assignment_id,),
+        )
+    return {str(_as_dict(cur, row)["submission_id"]) for row in cur.fetchall()}
+
+
+def settle_status(cur, submission_id: str) -> Optional[str]:
+    """Set a waiting paper's status from its current marks and paper-level checks."""
+    cur.execute(
+        """SELECT approved_at, ARRAY(SELECT question_number FROM grades g
+                                       WHERE g.submission_id = s.submission_id AND NOT g.teacher_override
+                                         AND (g.needs_review OR g.decided_by = 'none')
+                                    ORDER BY question_number) AS flags
+             FROM submissions s WHERE s.submission_id = %s::uuid""",
+        (submission_id,),
+    )
+    row = _as_dict(cur, cur.fetchone())
+    if not row or row["approved_at"]:
+        return None
+    status = "needs_review" if row["flags"] or forced(cur, submission_id) else "graded"
+    cur.execute("UPDATE submissions SET status = %s, flagged_questions = %s WHERE submission_id = %s::uuid",
+                (status, Json(row["flags"]), submission_id))
+    return status
+
+
+_FORCE_CHECKS = """s.student_id IS NULL
+    OR EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id AND p.note IS NOT NULL
+                 AND BTRIM(REGEXP_REPLACE(REPLACE(p.note, %s, ''),
+                                          'Page [0-9, ]+ is from the earlier scan[.]', '', 'g')) <> '')
+    OR EXISTS (SELECT 1 FROM classroom_papers c WHERE c.submission_id = s.submission_id AND c.note IS NOT NULL)"""
+
+
+def batch_ready_ids(cur, submission_ids):
+    """Ready papers in input order, including the checks used at batch approval time."""
+    from src.lms_agents.tools import name_reader
+
+    cur.execute(
+        f"""SELECT s.submission_id::text AS submission_id FROM submissions s
+             WHERE s.submission_id = ANY(%s::uuid[]) AND s.approved_at IS NULL AND s.status = 'graded'
+               AND NOT ({_FORCE_CHECKS})
+               AND NOT EXISTS (SELECT 1 FROM grades g WHERE g.submission_id = s.submission_id
+                                AND NOT g.teacher_override AND (g.needs_review OR g.decided_by = 'none'))
+               AND NOT (s.submission_method = ANY(%s) AND EXISTS (
+                   SELECT 1 FROM submissions other
+                    WHERE other.assignment_id = s.assignment_id AND other.student_id = s.student_id
+                      AND other.submission_method = ANY(%s) AND other.approved_at IS NOT NULL))""",
+        (submission_ids, name_reader.READ, list(PAPER_METHODS), list(PAPER_METHODS)),
+    )
+    ready = {(_as_dict(cur, row) or {})["submission_id"] for row in cur.fetchall()}
+    return [sid for sid in submission_ids if sid in ready]
+
+
 def forced(cur, submission_id: str) -> bool:
     """A paper that goes to the teacher whatever its marks say: no student, a missing page, a second copy. A note
     that only says where a page or a name came from holds nothing back."""
     from src.lms_agents.tools import name_reader
     cur.execute(
-        """SELECT (s.student_id IS NULL)
-                  OR EXISTS (SELECT 1 FROM scan_pages p WHERE p.submission_id = s.submission_id AND p.note IS NOT NULL
-                             AND BTRIM(REGEXP_REPLACE(REPLACE(p.note, %s, ''),
-                                                      'Page [0-9, ]+ is from the earlier scan[.]', '', 'g')) <> '')
-                  OR EXISTS (SELECT 1 FROM classroom_papers c WHERE c.submission_id = s.submission_id AND c.note IS NOT NULL)
-                  AS forced
-           FROM submissions s WHERE s.submission_id = %s::uuid""",
+        f"SELECT ({_FORCE_CHECKS}) AS forced FROM submissions s WHERE s.submission_id = %s::uuid",
         (name_reader.READ, submission_id),
     )
     row = _as_dict(cur, cur.fetchone()) or {}
@@ -207,13 +266,7 @@ def named(cur, submission_id: str) -> None:
                     "WHERE submission_id = %s::uuid AND note IS NOT NULL", (note, submission_id))
     cur.execute("UPDATE scan_pages SET note = NULLIF(BTRIM(REGEXP_REPLACE(note, 'No student has class number [0-9]+[.]', '')), '') "
                 "WHERE submission_id = %s::uuid AND note IS NOT NULL", (submission_id,))
-    cur.execute("SELECT approved_at, (SELECT BOOL_OR(needs_review) FROM grades g WHERE g.submission_id = s.submission_id) "
-                "AS flagged FROM submissions s WHERE s.submission_id = %s::uuid", (submission_id,))
-    row = _as_dict(cur, cur.fetchone()) or {}
-    if row.get("approved_at"):
-        return
-    status = "needs_review" if row.get("flagged") or forced(cur, submission_id) else "graded"
-    cur.execute("UPDATE submissions SET status = %s WHERE submission_id = %s::uuid", (status, submission_id))
+    settle_status(cur, submission_id)
 
 
 def for_the_judge(cur, grade: dict, item: dict, verdict: dict) -> dict:
@@ -254,6 +307,8 @@ def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Op
     """The teacher sets a mark, corrects what Lulia read, or both. Lulia's first score
     stays in ``ai_points``. A corrected reading is marked again by the rules unless a
     score came with it. An approved paper's mastery follows the change."""
+    cur.execute("SELECT s.submission_id FROM submissions s JOIN grades g ON g.submission_id = s.submission_id "
+                "WHERE g.grade_id = %s::uuid FOR UPDATE OF s", (grade_id,))
     cur.execute(
         """SELECT g.grade_id::text, g.submission_id::text, g.question_number, g.student_response, g.points_earned,
                   g.points_possible, g.decided_by AS was, s.assignment_id::text, s.student_id::text, s.approved_at,
@@ -337,7 +392,8 @@ def fix_key(cur, assignment_id: str, question_number: int, answer: str) -> dict:
     answer = " ".join(str(answer).split())
     if not has_key(answer):
         raise ValueError("Give the right answer.")
-    cur.execute("SELECT 1 FROM assignments WHERE assignment_id = %s::uuid FOR UPDATE", (assignment_id,))
+    cur.execute("SELECT 1 FROM assignments WHERE assignment_id = %s::uuid FOR NO KEY UPDATE", (assignment_id,))
+    lock_submissions(cur, assignment_id=assignment_id)
     cur.execute("UPDATE assignments SET key_corrections = COALESCE(key_corrections, '{}'::jsonb) || %s "
                 "WHERE assignment_id = %s::uuid", (Json({str(question_number): answer}), assignment_id))
     items = {i["question_number"]: i for i in grading_key(_assignment(cur, assignment_id))}

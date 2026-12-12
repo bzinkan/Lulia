@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grades: mark an answer once (mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --action-terracotta: #B24E39; --action-terracotta-hover: #9F422F; --action-focus: #275D63;
+    --sage: #6BA08A; --mustard: #DAB04E; --teal: #4E8C96; --deep-teal: #275D63;
+    --warm-bg: #F5EDE0; --warm-card: #FFFAF3;
+    --text-dark: #3D2B1F; --text-mid: #6B5344; --text-light: #9A8678;
+    --border: #E8DDD0; --amber-bg: #FEF3C7;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: 'Nunito', system-ui, sans-serif; color: var(--text-dark); background: var(--warm-bg); font-size: 14px; line-height: 1.45; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  h1, h2, h3 { font-family: 'DM Serif Display', Georgia, serif; font-weight: 400; margin: 0; }
+  p { margin: 0; }
+  :focus-visible { outline: 3px solid var(--action-focus); outline-offset: 2px; }
+
+  .mocknote { background: #3D2B1F; color: #FBF3E8; font-size: 12.5px; padding: 7px 16px; text-align: center; }
+  .mocknote b { color: #F2D58A; }
+  .tabs { display: flex; gap: 4px; padding: 0 18px; background: #FBF3E8; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .tab { padding: 12px 14px 10px; font-size: 13px; color: var(--text-light); white-space: nowrap; border-bottom: 2px solid transparent; }
+  .tab.on { color: var(--text-dark); font-weight: 800; border-bottom-color: var(--action-terracotta); }
+  .tab.cls { margin-left: auto; color: var(--text-dark); font-weight: 800; }
+
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 60px; }
+  .head h1 { font-size: 28px; line-height: 1.15; }
+  .sub { color: var(--text-mid); }
+  .scen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: #756A5F; border: 1.5px dashed #C9B9A6; border-radius: 12px; padding: 6px 10px; margin: 16px 0 14px; }
+  .scen button { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 3px 12px; font-size: 12px; font-weight: 700; }
+  .scen button.on { background: var(--text-dark); border-color: var(--text-dark); color: #fff; }
+
+  .card { background: var(--warm-card); border: 1px solid var(--border); border-radius: 20px; padding: 18px 20px; margin-top: 14px; }
+  .help { font-size: 12.5px; color: var(--text-mid); }
+  .btn { border-radius: 12px; padding: 7px 14px; font-weight: 800; font-size: 13px; border: 1px solid #C5B29D; background: #fff; }
+  .btn:hover { background: #F4E9DC; }
+  .btn.small { padding: 4px 11px; font-size: 12.5px; border-radius: 9px; }
+  .btn.on { background: var(--text-dark); border-color: var(--text-dark); color: #fff; }
+  .primary { border-radius: 12px; padding: 8px 16px; font-weight: 800; font-size: 13px; border: 0; background: var(--action-terracotta); color: #fff; }
+  .primary:hover { background: var(--action-terracotta-hover); }
+  .link { background: none; border: 0; padding: 0; color: var(--action-terracotta); font-weight: 800; text-decoration: underline; font-size: inherit; }
+  .kind { font-size: 11px; font-weight: 800; border-radius: 6px; padding: 1px 7px; background: #E0EEF0; color: #275D63; margin-left: 6px; white-space: nowrap; }
+  .new { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 999px; padding: 1px 7px; background: var(--amber-bg); color: #78350F; border: 1px solid #F2D58A; margin-left: 6px; vertical-align: middle; }
+  .hand { font-family: 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive; font-weight: 700; }
+  .crumbs { font-size: 13px; color: var(--text-mid); }
+
+  /* One paper */
+  .paper-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  .paper-head .who-is { flex: 1 1 240px; min-width: 0; }
+  .paper-head h2 { font-size: 22px; }
+  .facts { font-size: 12.5px; color: var(--text-mid); margin-top: 2px; }
+  .need { font-size: 13px; font-weight: 800; border-radius: 10px; padding: 5px 10px; background: var(--amber-bg); border: 1px solid #F2D58A; color: #78350F; }
+  .need.ok { background: #E3F0E9; border-color: #BFDCCD; color: #1F5C45; }
+  .two { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 14px; align-items: start; }
+  .scan { padding: 14px; }
+  .scan .cap { font-size: 12px; color: var(--text-mid); margin-bottom: 8px; }
+  .page { background: #fff; border: 1px solid #D9CDBE; border-radius: 6px; padding: 16px 16px 26px; box-shadow: 0 2px 8px rgba(61, 43, 31, 0.08); font-size: 13px; }
+  .pg-name { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-mid); border-bottom: 2px solid var(--text-dark); padding-bottom: 8px; margin-bottom: 12px; }
+  .covered { display: inline-block; background: #E9E1D6; color: #8A7B6C; font-style: normal; font-size: 10.5px; border-radius: 3px; padding: 2px 26px; }
+  .pg-line { display: inline-block; width: 70px; border-bottom: 1px solid #9A8678; height: 12px; }
+  .pg-q { padding: 9px 8px; border-radius: 8px; margin-top: 4px; }
+  .pg-q .hand { font-size: 17px; margin-left: 6px; color: #2B3A67; }
+  .pg-q.mark { background: #FFF6D9; outline: 2px solid var(--mustard); }
+  .qs { display: grid; gap: 10px; }
+  .qcard { background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 13px 15px; }
+  .qcard.flag { border: 1.5px solid var(--mustard); }
+  .qc-top { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-start; }
+  .qc-main { flex: 1 1 260px; min-width: 0; }
+  .stem { font-size: 14.5px; font-weight: 700; }
+  .readline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; font-size: 13.5px; }
+  .lbl { font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-light); }
+  .readline .hand { font-size: 16px; }
+  .icon { border: 1px solid var(--border); background: #fff; border-radius: 7px; width: 24px; height: 24px; font-size: 12px; padding: 0; line-height: 1; margin-right: 8px; }
+  .qc-mark { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .pts { display: flex; align-items: center; gap: 6px; font-weight: 800; }
+  .pts input { width: 58px; border: 1px solid #C5B29D; border-radius: 9px; padding: 5px 8px; text-align: center; font-weight: 800; background: #fff; }
+  .mk { display: flex; flex-wrap: wrap; gap: 5px; }
+  .why { font-size: 12.5px; color: var(--text-mid); margin-top: 9px; }
+  .why b { color: var(--text-dark); }
+
+  /* The new part: the same answer on other papers */
+  .same { margin-top: 11px; border-radius: 13px; padding: 10px 13px; font-size: 13.5px; }
+  .same.quiet { background: #F6EFE5; border: 1px dashed #C9B9A6; }
+  .same.ask { background: var(--amber-bg); border: 1px solid #F2D58A; }
+  .same.ok { background: #E3F0E9; border: 1px solid #BFDCCD; }
+  .same .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+  .whose { margin-top: 9px; padding-top: 9px; border-top: 1px dashed #C9B9A6; }
+  .names { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+  .names button { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 2px 10px; font-size: 12.5px; font-weight: 700; }
+
+  /* Question by question */
+  .sheet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+  .sheet-name { flex: 1 1 260px; min-width: 0; }
+  .sheet-name b { font-size: 15.5px; font-weight: 800; }
+  .seg { display: inline-flex; border: 1px solid #C5B29D; border-radius: 12px; overflow: hidden; background: #fff; }
+  .seg button { border: 0; background: none; padding: 7px 13px; font-size: 13px; font-weight: 800; }
+  .seg button.on { background: var(--text-dark); color: #fff; }
+  .progress { margin-top: 12px; border-radius: 13px; padding: 10px 13px; font-size: 13.5px; background: #F6EFE5; border: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .progress.ok { background: #E3F0E9; border-color: #BFDCCD; }
+  .progress p { flex: 1 1 320px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  .stepchip { border: 1px solid #C5B29D; background: #fff; border-radius: 999px; padding: 5px 13px; font-size: 13px; font-weight: 800; }
+  .stepchip.on { background: var(--text-dark); border-color: var(--text-dark); color: #fff; }
+  .stepchip small { font-weight: 700; opacity: 0.8; margin-left: 4px; }
+  .qhead { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 4px 12px; margin-top: 16px; }
+  .qn { width: 30px; height: 30px; border-radius: 50%; background: var(--text-dark); color: #fff; font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+  .qhead .stem { font-size: 16px; }
+  .key { font-size: 13px; color: var(--text-mid); margin-top: 2px; }
+  .key b { color: var(--text-dark); }
+  .grp { background: #fff; border: 1px solid var(--border); border-left: 5px solid var(--mustard); border-radius: 14px; padding: 12px 14px; margin-top: 9px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+  .grp.done { border-left-color: var(--sage); background: #F4FAF6; }
+  .grp-main { flex: 1 1 300px; min-width: 0; }
+  .grp-main .wrote { font-size: 19px; }
+  .grp-main .wrote.long { font-size: 15.5px; }
+  .grp-main .n { font-size: 13px; font-weight: 800; margin-left: 8px; white-space: nowrap; }
+  .grp-main .lulia { display: block; font-size: 12.5px; color: var(--text-mid); margin-top: 3px; }
+  .grp .mk .btn.draft { border-style: dashed; border-width: 2px; border-color: var(--teal); }
+  .done-mark { font-size: 13.5px; }
+  .tick { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--sage); color: #fff; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; margin-right: 4px; }
+  .grp .whose { flex: 1 1 100%; margin-top: 0; }
+  .ruled { margin-top: 10px; font-size: 13px; color: var(--text-mid); }
+  .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 16px; }
+
+  .about { font-size: 13px; color: var(--text-mid); }
+  .about h2 { font-size: 18px; color: var(--text-dark); margin-bottom: 6px; }
+  .about li { margin: 4px 0; }
+  .about ul { margin: 0; padding-left: 20px; }
+  .about b { color: var(--text-dark); }
+
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #3D2B1F; color: #FBF3E8; border-radius: 14px; padding: 11px 16px; font-size: 13.5px; max-width: min(560px, calc(100vw - 32px)); box-shadow: 0 6px 24px rgba(61, 43, 31, 0.25); display: none; }
+  .toast.show { display: block; }
+
+  @media (max-width: 760px) {
+    .two { grid-template-columns: minmax(0, 1fr); }
+    .qc-mark { align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+
+<div class="mocknote"><b>Mockup.</b> Nothing here is built. The sheet, the students and the answers are made up; no real student is in it.</div>
+
+<nav class="tabs" aria-label="Menu (mockup)">
+  <span class="tab">Today</span><span class="tab">Classes</span><span class="tab">Curriculum</span>
+  <span class="tab">Next Week</span><span class="tab">Calendar</span><span class="tab">Create</span>
+  <span class="tab">Games</span><span class="tab on">Grades</span><span class="tab">Library</span>
+  <span class="tab cls">5th Grade Math</span>
+</nav>
+
+<main>
+  <div class="head">
+    <h1>Grades</h1>
+    <p class="sub">Lulia drafts every grade. Nothing counts until you approve it.</p>
+  </div>
+
+  <div class="scen" role="group" aria-label="Mockup: which way to show">
+    <span>Mockup, show me:</span>
+    <button type="button" data-scene="paper" class="on" aria-pressed="true">On one paper</button>
+    <button type="button" data-scene="byq" aria-pressed="false">Question by question</button>
+  </div>
+
+  <div id="view"></div>
+
+  <section class="card about">
+    <h2>What this mockup is asking you</h2>
+    <ul>
+      <li><b>Two sizes.</b> "On one paper" adds one bar to the page you review on today. "Question by question" is a second way through a stack, and is the bigger build. You can have the first without the second.</li>
+      <li><b>The same answer means the same written answer</b>, apart from capitals and spaces. 14/24 and 7/12 are not the same answer here, because you may mark them differently.</li>
+      <li><b>Only papers still waiting change.</b> A paper you approved is never changed this way.</li>
+      <li><b>A paper Lulia was not sure it read right is left out</b> and stays for you to check on the page.</li>
+      <li><b>It asks before it changes other papers</b>, and Undo puts them back. The other choice is no question: your mark goes to all of them at once, with Undo.</li>
+      <li><b>Nothing is approved by this.</b> You still approve each paper, or press Approve the N ready.</li>
+      <li>This idea is mine. GradeThis only prompted it with the order of its review list.</li>
+    </ul>
+  </section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const SHEET = 'Adding and subtracting fractions';
+const STEM9 = '3/4 − 1/6 = ?  Write your answer in simplest form.';
+const OTHERS = ['Ben T.', 'Cora M.', 'Dev P.', 'Eli S.', 'Fay L.'];
+const UNSURE = "Gus N.'s paper may say 14/24 too, but Lulia was not sure what it read there. It is left for you to check on the page.";
+const of2 = (x) => `${x} of 2`;
+const view = document.getElementById('view');
+const toast = document.getElementById('toast');
+let scene = 'paper';
+
+/* ---------- On one paper ---------- */
+const A = { points: 1, step: 'hint', open: false };
+
+function names(list, n) {
+  return `<div class="names">${list.map((who) =>
+    `<button type="button" data-say="In Lulia: opens ${who}'s paper at question ${n}.">${who}</button>`).join('')}</div>`;
+}
+
+function sameBar() {
+  const whose = A.open ? `<div class="whose">${names(OTHERS, 9)}<p class="help">${UNSURE}</p></div>` : '';
+  const see = `<button class="link" type="button" data-a="who" aria-expanded="${A.open}">${A.open ? 'Hide the names' : 'See whose'}</button>`;
+  const wrote = '<b class="hand">14/24</b>';
+  if (A.step === 'hint') {
+    return `<div class="same quiet"><p><b>5 other papers</b> still waiting say ${wrote} on question 9. ${see}<span class="new">New</span></p>${whose}</div>`;
+  }
+  if (A.step === 'ask') {
+    const said = A.points === 1 ? `You kept Lulia's <b>${of2(1)}</b>.` : `You gave <b>${of2(A.points)}</b>.`;
+    return `<div class="same ask"><p>${said} Give the same to the <b>5 other papers</b> that say ${wrote}? ${see}</p>
+      <div class="acts"><button class="primary" type="button" data-a="all">Yes, all 6 papers</button>
+      <button class="btn" type="button" data-a="one">Only this paper</button></div>${whose}</div>`;
+  }
+  if (A.step === 'done') {
+    return `<div class="same ok"><p>Question 9 is <b>${of2(A.points)}</b> on <b>6 papers</b>. 3 of the others now have nothing left to check. ${see}</p>
+      <div class="acts"><button class="btn" type="button" data-a="undo">Undo</button></div>${whose}</div>`;
+  }
+  return `<div class="same quiet"><p>Only this paper changed. The 5 others keep Lulia's ${of2(1)} and still wait for you. ${see}</p>
+    <div class="acts"><button class="btn small" type="button" data-a="all">Give them ${of2(A.points)} too</button></div>${whose}</div>`;
+}
+
+function settled(n, stem, read, key) {
+  return `<article class="qcard"><div class="qc-top">
+    <div class="qc-main"><p class="stem">${n}. ${stem}</p>
+      <p class="readline"><span class="lbl">Lulia read</span><b class="hand">${read}</b><span class="lbl">Key</span><span>${key}</span></p></div>
+    <div class="qc-mark"><div class="pts"><input type="number" value="2" aria-label="Points for question ${n}" disabled><span>/ 2</span></div></div>
+  </div><p class="why"><b>Marked by rule:</b> matches the key.</p></article>`;
+}
+
+function renderPaper() {
+  const waiting = A.step === 'hint';       // once a mark is given, this paper's question is settled
+  const why = waiting
+    ? `<b>⚠ Lulia marked:</b> the value is right, but the question asks for simplest form. Lulia gave half.`
+    : `<b>You marked this.</b>${A.points === 1 ? '' : ' Lulia first gave 1.'}`;
+  view.innerHTML = `
+    <p class="crumbs"><button class="link" type="button" data-say="In Lulia: back to the Review list.">← Review</button> · ${SHEET}</p>
+    <section class="card paper-head">
+      <div class="who-is"><h2>Ava R.</h2><p class="facts">Scan · paper 4 of 12 waiting · ${17 + A.points} of 20 so far</p></div>
+      <span class="need ${waiting ? '' : 'ok'}">${waiting ? '⚠ Question 9 needs a look' : 'Nothing left to check on this paper'}</span>
+      <button class="btn" type="button" data-say="In Lulia: goes to the next paper and leaves this one waiting.">Skip for now</button>
+      <button class="primary" type="button" data-say="In Lulia: approves Ava's paper and opens the next one.">Approve and next</button>
+    </section>
+    <div class="two">
+      <section class="card scan" aria-label="The scanned page (mockup)">
+        <p class="cap">The scanned page, with the name covered</p>
+        <div class="page">
+          <div class="pg-name"><span>Name</span><i class="covered">covered</i><span>Date</span><i class="pg-line"></i></div>
+          <div class="pg-q"><b>8.</b> 2/5 + 1/5 = <span class="hand">3/5</span></div>
+          <div class="pg-q mark"><b>9.</b> 3/4 − 1/6 = <span class="hand">14/24</span></div>
+          <div class="pg-q"><b>10.</b> 5/8 − 1/4 = <span class="hand">3/8</span></div>
+        </div>
+      </section>
+      <div class="qs">
+        ${settled(8, '2/5 + 1/5 = ?', '3/5', '3/5')}
+        <article class="qcard ${waiting ? 'flag' : ''}"><div class="qc-top">
+          <div class="qc-main"><p class="stem">9. ${STEM9}</p>
+            <p class="readline"><span class="lbl">Lulia read</span><b class="hand">14/24</b>
+              <button class="icon" type="button" title="Lulia misread this" aria-label="Correct what Lulia read" data-say="In Lulia: you type what the student really wrote, as today.">✎</button>
+              <span class="lbl">Key</span><span>7/12</span>
+              <button class="icon" type="button" title="The key is wrong" aria-label="The key is wrong" data-say="In Lulia: you fix the key for the whole sheet, as today.">🔑</button></p></div>
+          <div class="qc-mark">
+            <div class="pts"><input id="pts" type="number" min="0" max="2" step="0.5" value="${A.points}" aria-label="Points for question 9"><span>/ 2</span></div>
+            <div class="mk"><button class="btn small" type="button" data-a="mark" data-val="0">None</button>
+              <button class="btn small" type="button" data-a="mark" data-val="2">Full</button></div>
+          </div></div>
+          <p class="why">${why}</p>
+          ${sameBar()}
+        </article>
+        ${settled(10, '5/8 − 1/4 = ?', '3/8', '3/8')}
+      </div>
+    </div>`;
+  const box = document.getElementById('pts');
+  box.addEventListener('change', () => {
+    const v = Number(box.value);
+    if (!Number.isFinite(v) || v < 0 || v > 2) { box.value = A.points; return; }
+    A.points = v; A.step = 'ask'; renderPaper();
+  });
+}
+
+function onPaper(act, el) {
+  if (act === 'who') A.open = !A.open;
+  if (act === 'mark') { A.points = Number(el.dataset.val); A.step = 'ask'; }
+  if (act === 'all') A.step = 'done';
+  if (act === 'one' || act === 'undo') A.step = 'one';
+  renderPaper();
+  if (act === 'undo') say("The 5 other papers are back to Lulia's 1 of 2.");
+}
+
+/* ---------- Question by question ---------- */
+const QS = {
+  9: {
+    stem: STEM9, key: '7/12',
+    note: '8 answers need your mark. Lulia marked 3 by rule.',
+    items: [
+      { id: 'g1', wrote: '14/24', who: ['Ava R.', ...OTHERS], lulia: 1, why: 'The value is right, but the question asks for simplest form.' },
+      { id: 'g2', wrote: '0.58', who: ['Hana K.', 'Ivo B.'], lulia: 1, why: 'Close to the right value as a decimal. The question asks for a fraction.' },
+    ],
+    ruled: '<b class="hand">7/12</b> on 3 papers got 2 of 2 by rule.',
+    aside: "Gus N.'s answer may be 14/24, but Lulia was not sure what it read. That one is checked on the paper.",
+  },
+  12: {
+    stem: 'Which is greater, 2/3 or 3/5? Explain how you know.', key: '2/3, because 10/15 is greater than 9/15',
+    note: '5 answers need your mark. Each child explained it differently, so each gets its own mark.',
+    items: [
+      { id: 'e1', wrote: '2/3. I made them 10/15 and 9/15', who: ['Ben T.'], lulia: 1, why: 'Finds a common denominator but does not say which is greater.' },
+      { id: 'e2', wrote: '2/3 its closer to 1', who: ['Dev P.'], lulia: 1, why: 'True, but it does not show how you know.' },
+      { id: 'e3', wrote: '2/3 because I drew it', who: ['Fay L.'], lulia: 1, why: 'Says a drawing was used. The drawing is on the paper.' },
+      { id: 'e4', wrote: '3/5 because 5 is more than 3', who: ['Hana K.'], lulia: 0, why: 'Picks the wrong fraction.' },
+      { id: 'e5', wrote: '2/3', who: ['Lena F.'], lulia: 1, why: 'Right fraction, with no explanation.' },
+    ],
+    ruled: '7 answers got 2 of 2.',
+  },
+};
+const ORDER = [9, 12];
+const B = { q: 9, marks: {}, open: {} };
+const allItems = () => ORDER.flatMap((n) => QS[n].items);
+const left = (n) => QS[n].items.filter((it) => B.marks[it.id] == null).length;
+
+function control(it) {
+  const m = B.marks[it.id];
+  if (m != null) {
+    const on = it.who.length > 1 ? ` on ${it.who.length} papers` : '';
+    return `<div class="done-mark"><span class="tick" aria-hidden="true">✓</span><b>${of2(m)}</b>${on}
+      <button class="link" type="button" data-b="undo" data-id="${it.id}" style="margin-left:8px">Undo</button></div>`;
+  }
+  const one = (val, word) => `<button class="btn small ${it.lulia === val ? 'draft' : ''}" type="button" data-b="mark" data-id="${it.id}" data-val="${val}"
+    ${it.lulia === val ? 'title="Lulia\'s draft"' : ''}>${word}</button>`;
+  return `<div class="mk">${one(0, 'None')}${one(1, 'Half')}${one(2, 'Full')}</div>`;
+}
+
+function group(it, n) {
+  const many = it.who.length > 1;
+  const open = B.open[it.id];
+  const count = many
+    ? `<span class="n">${it.who.length} papers</span> <button class="link" type="button" data-b="who" data-id="${it.id}" aria-expanded="${!!open}">${open ? 'Hide the names' : 'See whose'}</button>`
+    : `<span class="n">${it.who[0]}</span> <button class="link" type="button" data-say="In Lulia: opens ${it.who[0]}'s paper at question ${n}.">Open the paper</button>`;
+  return `<div class="grp ${B.marks[it.id] != null ? 'done' : ''}">
+    <div class="grp-main"><b class="hand wrote ${many ? '' : 'long'}">${it.wrote}</b>${count}
+      <span class="lulia">Lulia's draft: ${of2(it.lulia)}. ${it.why}</span></div>
+    ${control(it)}
+    ${many && open ? `<div class="whose">${names(it.who, n)}</div>` : ''}
+  </div>`;
+}
+
+function renderByQuestion() {
+  const q = QS[B.q];
+  const items = allItems();
+  const given = items.filter((it) => B.marks[it.id] != null).length;
+  const answers = items.reduce((sum, it) => sum + it.who.length, 0);
+  const finished = given === items.length;
+  const at = ORDER.indexOf(B.q);
+  const progress = finished
+    ? `<div class="progress ok"><p><b>Everything that needed your mark has one.</b> 11 papers have nothing left to check. Gus N.'s paper still has an unsure reading on question 9.</p>
+        <button class="primary" type="button" data-say="In Lulia: approves the 11 papers with nothing left to check.">Approve the 11 ready</button>
+        <button class="btn" type="button" data-say="In Lulia: opens Gus N.'s paper at question 9.">Open Gus N.'s paper</button></div>`
+    : `<div class="progress"><p><b>${given} of ${items.length} marks given.</b> Those ${items.length} marks settle ${answers} answers on 12 papers.</p></div>`;
+  const chips = ORDER.map((n) => {
+    const l = left(n);
+    return `<button class="stepchip ${n === B.q ? 'on' : ''}" type="button" data-b="go" data-q="${n}">Question ${n}<small>${l ? `${l} to mark` : '✓ done'}</small></button>`;
+  }).join('');
+  view.innerHTML = `
+    <p class="crumbs"><button class="link" type="button" data-say="In Lulia: back to the Review list.">← Review</button> · 5th Grade Math</p>
+    <section class="card">
+      <div class="sheet-head">
+        <div class="sheet-name"><b>${SHEET}</b><span class="kind">Worksheet</span>
+          <p class="facts">Scan · 12 papers waiting · ${finished ? 'no question needs your mark' : '2 questions need you'}</p></div>
+        <div class="seg" role="group" aria-label="How to go through the stack">
+          <button type="button" data-say="In Lulia: this is today's Review, one paper at a time.">Paper by paper</button>
+          <button type="button" class="on" aria-pressed="true">Question by question<span class="new">New</span></button>
+        </div>
+      </div>
+      ${progress}
+      <div class="steps">${chips}</div>
+      <div class="qhead"><span class="qn">${B.q}</span>
+        <div><p class="stem">${q.stem}</p><p class="key">Key: <b>${q.key}</b></p></div></div>
+      <p class="help" style="margin-top:10px">${q.note} The dashed button is Lulia's draft.</p>
+      ${q.items.map((it) => group(it, B.q)).join('')}
+      <p class="ruled">${q.ruled} <button class="link" type="button" data-say="In Lulia: lists those answers too, in case you want to change one.">See them</button></p>
+      ${q.aside ? `<p class="ruled">${q.aside}</p>` : ''}
+      <div class="foot">
+        ${at > 0 ? `<button class="btn" type="button" data-b="go" data-q="${ORDER[at - 1]}">← Question ${ORDER[at - 1]}</button>` : '<span></span>'}
+        ${at < ORDER.length - 1 ? `<button class="primary" type="button" data-b="go" data-q="${ORDER[at + 1]}">Next: question ${ORDER[at + 1]} →</button>` : ''}
+      </div>
+    </section>`;
+}
+
+function onByQuestion(act, el) {
+  const id = el.dataset.id;
+  if (act === 'mark') B.marks[id] = Number(el.dataset.val);
+  if (act === 'undo') delete B.marks[id];
+  if (act === 'who') B.open[id] = !B.open[id];
+  if (act === 'go') B.q = Number(el.dataset.q);
+  renderByQuestion();
+}
+
+/* ---------- Shared ---------- */
+let hide = null;
+function say(text) {
+  toast.textContent = text;
+  toast.classList.add('show');
+  clearTimeout(hide);
+  hide = setTimeout(() => toast.classList.remove('show'), 4200);
+}
+function render() { (scene === 'paper' ? renderPaper : renderByQuestion)(); }
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('button');
+  if (!el) return;
+  if (el.dataset.scene) {
+    scene = el.dataset.scene;
+    document.querySelectorAll('.scen button').forEach((b) => {
+      b.classList.toggle('on', b === el);
+      b.setAttribute('aria-pressed', String(b === el));
+    });
+    toast.classList.remove('show');
+    render();
+    return;
+  }
+  if (el.dataset.a) return onPaper(el.dataset.a, el);
+  if (el.dataset.b) return onByQuestion(el.dataset.b, el);
+  if (el.dataset.say) say(el.dataset.say);
+});
+
+render();
+</script>
+</body>
+</html>

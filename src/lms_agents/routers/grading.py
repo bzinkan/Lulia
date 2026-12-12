@@ -1,7 +1,8 @@
 """Grading routes — submissions, grades, review."""
 import asyncio
 import os
-from typing import Optional
+from decimal import Decimal
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,7 +14,7 @@ from pydantic import BaseModel, Field, StrictInt
 from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submission, grade_manual_submission
 from src.lms_agents.tools import (classroom_work, grade_review, lulia_watchers, name_reader, paper_comments, plain_pages,
                                  storage)
-from src.lms_agents.tools import trouble_notes
+from src.lms_agents.tools import same_answer, trouble_notes
 from src.lms_agents.tools.gradebook import marks_on_papers, sheet_paper_possible, short_words
 from src.lms_agents.tools.standards_match import lookup_standard_descriptions
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
@@ -240,6 +241,8 @@ async def list_submissions(
     cur.execute(
         f"SELECT s.*, a.title AS assignment_title, COALESCE(s.class_id, a.class_id) AS effective_class_id, "
         f"MIN(st.class_number) AS class_number, "
+        f"COUNT(*) FILTER (WHERE s.approved_at IS NULL AND s.status IN ('graded', 'needs_review')) "
+        f"OVER (PARTITION BY s.assignment_id, COALESCE(s.class_id, a.class_id)) AS sheet_waiting, "
         # Compute availability before the class-wide LIMIT. The first 500 papers can omit a sheet's approved ones.
         f"BOOL_OR(COUNT(*) FILTER (WHERE g.question_number IS NOT NULL AND g.points_possible > 0 AND g.points_earned IS NOT NULL) > 0 "
         f"AND s.approved_at IS NOT NULL AND s.student_id IS NOT NULL) "
@@ -288,10 +291,12 @@ def _review_queue(cur, sub: dict) -> list[str]:
     """Papers of this sheet and class still waiting, the ones that need the teacher first."""
     cur.execute(
         """SELECT s.submission_id::text
-           FROM submissions s LEFT JOIN students st ON st.student_id = s.student_id
-           WHERE s.assignment_id = %s::uuid AND s.class_id IS NOT DISTINCT FROM %s::uuid AND s.approved_at IS NULL
-           ORDER BY (s.status = 'graded'), st.class_number NULLS LAST, s.created_at""",
-        (str(sub["assignment_id"]), str(sub["class_id"]) if sub.get("class_id") else None),
+           FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+           LEFT JOIN students st ON st.student_id = s.student_id
+           WHERE s.assignment_id = %s::uuid AND COALESCE(s.class_id, a.class_id) IS NOT DISTINCT FROM %s::uuid
+             AND s.approved_at IS NULL
+           ORDER BY (s.status = 'graded'), st.class_number NULLS LAST, s.created_at, s.submission_id""",
+        (str(sub["assignment_id"]), sub["effective_class_id"]),
     )
     return [r["submission_id"] for r in cur.fetchall()]
 
@@ -300,23 +305,24 @@ def _next_sheet(cur, sub: dict, teacher_id: str) -> Optional[dict]:
     """Another sheet of this paper's class with papers still waiting, so finishing one sheet leads to the next
     (Phase 191). It is the top one on the Review list: the sheet whose newest paper came in last. Its first
     paper is the head of its own queue."""
-    if not sub.get("class_id"):
+    class_id = sub["effective_class_id"]
+    if not class_id:
         return None
     cur.execute(
         """SELECT s.assignment_id::text AS assignment_id, a.title,
                   COUNT(*) FILTER (WHERE s.approved_at IS NULL) AS waiting
            FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
-           WHERE a.teacher_id = %s::uuid AND s.class_id = %s::uuid AND s.assignment_id <> %s::uuid
+           WHERE a.teacher_id = %s::uuid AND COALESCE(s.class_id, a.class_id) = %s::uuid AND s.assignment_id <> %s::uuid
            GROUP BY s.assignment_id, a.title
            HAVING COUNT(*) FILTER (WHERE s.approved_at IS NULL) > 0
            ORDER BY MAX(s.created_at) DESC, s.assignment_id
            LIMIT 1""",
-        (teacher_id, str(sub["class_id"]), str(sub["assignment_id"])),
+        (teacher_id, class_id, str(sub["assignment_id"])),
     )
     row = cur.fetchone()
     if not row:
         return None
-    queue = _review_queue(cur, {"assignment_id": row["assignment_id"], "class_id": sub["class_id"]})
+    queue = _review_queue(cur, {"assignment_id": row["assignment_id"], "effective_class_id": class_id})
     if not queue:
         return None
     return {"assignment_id": row["assignment_id"], "title": row["title"], "waiting": len(queue), "first_id": queue[0]}
@@ -334,11 +340,12 @@ async def review_submission(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT s.submission_id::text, s.assignment_id::text, s.student_id::text, s.student_name, s.status,
-                  s.class_id::text, s.approved_at, s.submission_method, s.grader, s.ocr_responses, a.title AS assignment_title,
+                  s.class_id::text, COALESCE(s.class_id, a.class_id)::text AS effective_class_id,
+                  s.approved_at, s.submission_method, s.grader, s.ocr_responses, a.title AS assignment_title,
                   a.questions, a.answer_key, a.content_json, a.key_corrections, c.name AS class_name
            FROM submissions s
            JOIN assignments a ON a.assignment_id = s.assignment_id
-           LEFT JOIN classes c ON c.class_id = s.class_id
+           LEFT JOIN classes c ON c.class_id = COALESCE(s.class_id, a.class_id)
            WHERE s.submission_id = %s::uuid""",
         (str(submission_id),),
     )
@@ -361,6 +368,11 @@ async def review_submission(
         # the comment the student will read, if it still fits the mark (Phase 137)
         q.update(paper_comments.view(q))
         q.pop("comment_basis", None)
+    if not sub["approved_at"] and sub["effective_class_id"]:
+        matches = same_answer.paper_matches(cur, teacher_id, sub["assignment_id"], sub["effective_class_id"],
+                                            sub["submission_id"], {item["question_number"]: item for item in items})
+        for q in questions:
+            q["same"] = matches.get(q["grade_id"])
     comments_class = paper_comments.class_of_paper(cur, str(submission_id))
     comments = {"on": paper_comments.comments_on(cur, comments_class), "class_id": comments_class}
     # Student slides from Google Classroom: what was typed in the steps, and the student's own copy.
@@ -403,8 +415,9 @@ async def review_submission(
     # How far through this sheet's papers for this class the teacher is (Phase 136).
     cur.execute(
         """SELECT COUNT(*) AS papers, COUNT(*) FILTER (WHERE s.approved_at IS NOT NULL) AS reviewed
-           FROM submissions s WHERE s.assignment_id = %s::uuid AND s.class_id IS NOT DISTINCT FROM %s::uuid""",
-        (str(sub["assignment_id"]), str(sub["class_id"]) if sub.get("class_id") else None),
+           FROM submissions s JOIN assignments a ON a.assignment_id = s.assignment_id
+           WHERE s.assignment_id = %s::uuid AND COALESCE(s.class_id, a.class_id) IS NOT DISTINCT FROM %s::uuid""",
+        (str(sub["assignment_id"]), sub["effective_class_id"]),
     )
     progress = dict(cur.fetchone())
     next_sheet = _next_sheet(cur, sub, teacher_id)
@@ -471,10 +484,57 @@ async def _judge_after(pending: list[dict]) -> int:
         return 0
 
 
-def _approve_one(conn, submission_id: str, teacher_id: str) -> dict:
+class SameAnswerMark(BaseModel):
+    spread_id: UUID
+    mode: Literal["paper", "group"]
+    points: Decimal = Field(ge=0, allow_inf_nan=False)
+    preview: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.post("/grades/{grade_id}/same")
+def give_same_answer_mark(
+    grade_id: UUID, body: SameAnswerMark, teacher_id: str = Depends(require_teacher), conn=Depends(get_db),
+):
+    with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        try:
+            result = same_answer.give(cur, teacher_id, str(grade_id), spread_id=str(body.spread_id),
+                                      mode=body.mode, points=body.points, preview=body.preview)
+            lulia_watchers.touch(cur, teacher_id)
+            return result
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except same_answer.Changed as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/grade-spreads/{spread_id}/undo")
+def undo_same_answer_mark(spread_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        try:
+            result = same_answer.undo(cur, teacher_id, str(spread_id))
+            lulia_watchers.touch(cur, teacher_id)
+            return result
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/review-questions/{assignment_id}")
+def review_questions(
+    assignment_id: UUID, class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db),
+):
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        try:
+            return same_answer.questions(cur, teacher_id, str(assignment_id), str(class_id))
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _approve_one(conn, submission_id: str, teacher_id: str, *, ready_only: bool = False) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        out = grade_review.approve(cur, submission_id, teacher_id)
+        out = grade_review.approve(cur, submission_id, teacher_id, ready_only=ready_only)
         lulia_watchers.touch(cur, teacher_id)
         conn.commit()
         return out
@@ -492,7 +552,7 @@ async def approve_many(body: ApproveMany, teacher_id: str = Depends(require_teac
     for submission_id in body.submission_ids:
         _assert_submission_owner(submission_id, teacher_id, conn)
         try:
-            _approve_one(conn, str(submission_id), teacher_id)
+            _approve_one(conn, str(submission_id), teacher_id, ready_only=True)
             approved.append(str(submission_id))
         except grade_review.NotReady as exc:
             skipped.append({"submission_id": str(submission_id), "reasons": exc.reasons})
