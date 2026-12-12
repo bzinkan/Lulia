@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { CheckCircle, AlertTriangle, ArrowRight, Camera, ChevronDown, ChevronRight, Clock, Inbox, Loader2, Play } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { questionReviewHref } from '@/lib/sameAnswer.mjs';
 import { plainError } from '@/lib/plainError.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
@@ -116,6 +117,7 @@ function GradesInner() {
   function summaryActions(data) {
     const { first_id, ready_ids, needs, ready } = data.waiting;
     return <QueueActions firstId={first_id} readyIds={ready_ids} waiting={needs + ready}
+      questionHref={questionReviewHref(data.assignment_id, activeClassId, needs + ready)}
       approving={approving === data.assignment_id} onApprove={() => approveReady({ ...data, readyIds: ready_ids })} />;
   }
 
@@ -328,6 +330,7 @@ function SheetCard({ sheet, tab, open, onToggle, approving, onApprove, onOpenPap
           <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{facts.join(' · ')}</p>
         </div>
         {!showSummary && <QueueActions readyIds={sheet.readyIds} firstId={sheet.firstId} waiting={sheet.waiting}
+          questionHref={questionReviewHref(sheet.assignment_id, classId, sheet.totalWaiting)}
           approving={approving} onApprove={onApprove} />}
         {sheet.hasApprovedItemMarks ? (
           <button type="button" aria-expanded={summaryOpen} aria-controls={summaryPanelId} onClick={onToggleSummary}
@@ -395,7 +398,7 @@ function SheetCard({ sheet, tab, open, onToggle, approving, onApprove, onOpenPap
   );
 }
 
-function QueueActions({ readyIds, firstId, waiting, approving, onApprove }) {
+function QueueActions({ readyIds, firstId, waiting, questionHref, approving, onApprove }) {
   return (
     <>
       {readyIds.length > 0 && (
@@ -406,6 +409,9 @@ function QueueActions({ readyIds, firstId, waiting, approving, onApprove }) {
           Approve the {Math.min(readyIds.length, 200)} ready
         </button>
       )}
+      {questionHref && <Link href={questionHref} className="rounded-xl border border-[var(--border)] px-3.5 py-2 text-[13px] font-bold">
+        Question by question
+      </Link>}
       {firstId && (
         <Link href={`/grades/${firstId}`}
           className="action-primary flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-extrabold">
