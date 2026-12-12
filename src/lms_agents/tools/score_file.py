@@ -18,10 +18,12 @@ and the class list: no model sees them, and the import itself carries only Lulia
 """
 from __future__ import annotations
 
+import csv
 import io
 import json
 import math
 import re
+import unicodedata
 from collections import Counter
 from datetime import date, datetime
 from typing import Callable, Optional
@@ -35,6 +37,9 @@ MAX_PEOPLE = 300            # more than this is a school's report, not a class's
 MAX_COLUMNS = 60
 MAX_ROWS = 20000
 MAX_POINTS = 1000.0
+READER_TABLE_SITE = "Score table"
+_READER_SCORE = re.compile(r"\d{1,6}(?:\.\d{1,6})?(?:%|/\d{1,6}(?:\.\d{1,6})?)")
+_READER_STATUS = {"", "Excused", "Unrecognized"}
 
 NO_NAMES = ("Lulia could not find the students' names in that file. Check that it has a heading row with Name or "
             "Student (or Last name and First name) and a row for each student.")
@@ -532,17 +537,92 @@ def read_scores(content: bytes, filename: str, roster: list[dict], score_column:
         raise FileProblem(IXL_FILE if hint == "ixl" else NO_NAMES)
     if not found["columns"]:
         raise FileProblem(NO_SCORES)
-    paired = sg.pair([{"position": n, "name": p["name"]} for n, p in enumerate(found["people"], start=1)], roster)
-    optionc_bookmark = filename.casefold() == OPTIONC_BOOKMARK
-    found["people"] = [
-        {**person, "student_id": None, "how": None}
-        if optionc_bookmark and row["how"] == "close"
-        else {**person, "student_id": row["student_id"], "how": row["how"]}
-        for person, row in zip(found["people"], paired)
-    ]
+    found["people"] = _match_people(found["people"], roster, exact=filename.casefold() == OPTIONC_BOOKMARK)
     found["hint"] = hint
     found["site"] = site_from(filename)
     return found
+
+
+def _match_people(people: list[dict], roster: list[dict], *, exact: bool) -> list[dict]:
+    paired = sg.pair([{"position": n, "name": p["name"]} for n, p in enumerate(people, start=1)], roster)
+    return [
+        {**person, "student_id": None, "how": None}
+        if exact and row["how"] == "close"
+        else {**person, "student_id": row["student_id"], "how": row["how"]}
+        for person, row in zip(people, paired)
+    ]
+
+
+def _reader_name_key(name: str) -> str:
+    if any(char.isalpha() and not char.isascii() for char in unicodedata.normalize("NFKD", name)):
+        return "unicode:" + " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    return " ".join(sorted(sg.name_words(name)))
+
+
+def read_score_table(content: bytes, title: str, roster: list[dict]) -> dict:
+    """Read the Reader's selected columns without guessing scales, titles, or repeated names."""
+    title = " ".join(title.split())
+    problem = "Lulia couldn't read those score columns. Return to the report and select them again."
+    if not title or len(title) > 120 or len(content) > sg.MAX_FILE:
+        raise FileProblem(problem)
+    try:
+        reader = csv.reader(io.StringIO(content.decode("utf-8"), newline=""), strict=True)
+        if next(reader, None) != ["Student Name", "Score"]:
+            raise FileProblem(problem)
+        entries = []
+        for position, row in enumerate(reader):
+            if position >= MAX_PEOPLE or len(row) != 2 or not row[0].strip() or len(row[0]) > 120:
+                raise FileProblem(problem)
+            name, raw = row
+            if raw not in _READER_STATUS and not _READER_SCORE.fullmatch(raw):
+                raise FileProblem(problem)
+            if not any(char.isalpha() for char in name) or SUMMARY_LINE.match(fold(name)):
+                continue
+            key = _reader_name_key(name)
+            entries.append((key, name, raw))
+    except (UnicodeError, csv.Error) as error:
+        raise FileProblem(problem) from error
+
+    counts = Counter(key for key, _, _ in entries)
+    conflicts, people, values, scales = [], [], {}, set()
+    for person_key, name, raw in entries:
+        if counts[person_key] > 1:
+            conflicts.append(name)
+            continue
+        person = {"key": f"p{len(people) + 1}", "name": name}
+        people.append(person)
+        if raw:
+            values[person["key"]] = raw
+        if raw in _READER_STATUS:
+            continue
+        parsed = parse(raw)
+        if parsed is None:
+            raise FileProblem(problem)
+        kind, _, denominator = parsed
+        scales.add((kind, denominator if kind == "fraction" else 100.0))
+    if len(scales) != 1:
+        if not scales and conflicts:
+            raise FileProblem("No scores could be read after skipping repeated student names. Check the report or import a file.")
+        raise FileProblem("Choose scores for one assignment with the same points possible, or use a file import.")
+    kind, maximum = scales.pop()
+    if not 0 < maximum <= MAX_POINTS:
+        raise FileProblem(problem)
+    ignored = sum(value in _READER_STATUS for value in values.values())
+    # The file name matcher normalizes Latin names. Keep other scripts for explicit pairing.
+    auto = [person for person in people if not _reader_name_key(person["name"]).startswith("unicode:")]
+    latin_roster = [student for student in roster if not _reader_name_key(student.get("display_name") or "").startswith("unicode:")]
+    matches = {person["key"]: person for person in _match_people(auto, latin_roster, exact=True)}
+    return {
+        "layout": "wide", "score_columns": [], "score_column": None, "more_columns": 0, "sheet": "",
+        "header_row": 1, "hint": None, "site": READER_TABLE_SITE, "reader_table": True,
+        "conflicts": list(dict.fromkeys(conflicts)),
+        "people": [matches.get(person["key"], dict(person, student_id=None, how=None)) for person in people],
+        "columns": [{
+            "id": "c1", "heading": title, "title": title, "kind": kind, "out_of": maximum, "sure": True,
+            "plain": False, "default": True, "values": values, "tries": {}, "date": None,
+            "scores": len(values) - ignored, "not_scores": ignored,
+        }],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -574,13 +654,13 @@ def matches(existing: list[dict], site: Optional[str], columns: list[dict], *, o
 def imported_columns(cur, class_id: str, teacher_id: str) -> list[dict]:
     """The class's columns an import made, with the heading and site each came from."""
     cur.execute(
-        """SELECT column_id::text, title, points_possible, source FROM gradebook_columns
+        """SELECT column_id::text, title, points_possible, source, due_date, category FROM gradebook_columns
            WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND assignment_id IS NULL AND source->>'provider' = 'file'
            ORDER BY created_at DESC""",
         (class_id, teacher_id),
     )
     return [{"key": f"c:{r['column_id']}", "title": r["title"], "heading": (r["source"] or {}).get("heading"),
-             "site": (r["source"] or {}).get("site"),
+             "site": (r["source"] or {}).get("site"), "due_date": r["due_date"], "category": r["category"],
              "points_possible": float(r["points_possible"]) if r["points_possible"] else None} for r in cur.fetchall()]
 
 
@@ -599,7 +679,7 @@ def _fillable(cur, class_id: str, teacher_id: str, key: str) -> str:
 
 
 def apply(conn, teacher_id: str, class_id: str, site: Optional[str], columns: list[dict], mark_missing: bool,
-          today: Optional[date] = None) -> dict:
+          today: Optional[date] = None, *, reader_import_id: Optional[str] = None) -> dict:
     """Fill a gradebook column for each chosen column of the file, in one transaction. ``columns`` carry heading,
     title, category, points_possible, out_of, due_date, column_key (or None for a new column) and cells:
     [{student_id, raw}]. A score the teacher typed or an excuse they gave stays. With ``mark_missing`` every student on
@@ -629,11 +709,27 @@ def apply(conn, teacher_id: str, class_id: str, site: Optional[str], columns: li
                 made = False
             else:
                 cur.execute(
-                    """INSERT INTO gradebook_columns (teacher_id, class_id, title, category, points_possible, due_date, source)
-                       VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s) RETURNING column_id::text""",
-                    (teacher_id, class_id, title, column["category"], worth, due, Json(source)),
+                    """INSERT INTO gradebook_columns
+                       (column_id, teacher_id, class_id, title, category, points_possible, due_date, source)
+                       VALUES (COALESCE(%s::uuid, uuid_generate_v4()), %s::uuid, %s::uuid, %s, %s, %s, %s, %s)
+                       ON CONFLICT (column_id) DO NOTHING RETURNING column_id::text""",
+                    (reader_import_id, teacher_id, class_id, title, column["category"], worth, due, Json(source)),
                 )
-                column_id = cur.fetchone()["column_id"]
+                created = cur.fetchone()
+                if not created:
+                    # A lost response can be retried without adding grades a second time.
+                    cur.execute(
+                        """SELECT title FROM gradebook_columns WHERE column_id = %s::uuid
+                           AND teacher_id = %s::uuid AND class_id = %s::uuid AND source->>'site' = %s""",
+                        (reader_import_id, teacher_id, class_id, READER_TABLE_SITE),
+                    )
+                    prior = cur.fetchone()
+                    if not prior:
+                        raise LookupError("This score-table import is unavailable. Open the source report again.")
+                    out.append({"key": f"c:{reader_import_id}", "title": prior["title"], "new": False, "filled": 0,
+                                "missing": 0, "kept": 0, "not_scores": 0})
+                    continue
+                column_id = created["column_id"]
                 made = True
             cur.execute("SELECT student_id::text, detail FROM gradebook_marks WHERE column_id = %s::uuid", (column_id,))
             typed = {r["student_id"] for r in cur.fetchall() if r["detail"] is None}
@@ -655,18 +751,23 @@ def apply(conn, teacher_id: str, class_id: str, site: Optional[str], columns: li
                     status, points = "score", scores[sid][0]
                     detail = {"source": "file", "site": site, "raw": scores[sid][1], "out_of": out_of,
                               "read": today.isoformat()}
-                    filled += 1
                 else:
                     status, points = "missing", None
                     detail = {"source": "file", "site": site, "raw": words.get(sid, ""), "read": today.isoformat()}
-                    missing += 1
                 cur.execute(
                     """INSERT INTO gradebook_marks (teacher_id, column_id, student_id, status, points, detail)
                        VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s)
                        ON CONFLICT (column_id, student_id) DO UPDATE SET status = EXCLUDED.status, points = EXCLUDED.points,
-                         detail = EXCLUDED.detail, updated_at = NOW()""",
+                         detail = EXCLUDED.detail, updated_at = NOW()
+                       WHERE gradebook_marks.detail IS NOT NULL""",
                     (teacher_id, column_id, sid, status, points, Json(detail)),
                 )
+                if not cur.rowcount:
+                    kept += 1
+                elif status == "score":
+                    filled += 1
+                else:
+                    missing += 1
             out.append({"key": f"c:{column_id}", "title": title, "new": made, "filled": filled, "missing": missing,
                         "kept": kept, "not_scores": sum(1 for sid in words if sid not in scores)})
         conn.commit()

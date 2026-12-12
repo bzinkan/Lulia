@@ -10,9 +10,11 @@ if (!output || !isAbsolute(output) || (existsSync(output) && readdirSync(output)
 
 const code = luliaBookmarkCode('https://lulialessonlab.com', 'extension');
 mkdirSync(output, { recursive: true });
-for (const name of ['manifest.json', 'background.js']) {
+for (const name of ['manifest.json', 'background.js', 'score-table.js']) {
   copyFileSync(new URL(name, import.meta.url), join(output, name), constants.COPYFILE_EXCL);
 }
+copyFileSync(new URL('../../dashboard/src/lib/scoreTableImport.mjs', import.meta.url),
+  join(output, 'score-table-data.mjs'), constants.COPYFILE_EXCL);
 mkdirSync(join(output, 'icons'));
 for (const size of [16, 32, 48, 128]) {
   const name = 'icon' + size + '.png';

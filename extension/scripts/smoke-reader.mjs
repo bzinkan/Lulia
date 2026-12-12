@@ -20,6 +20,7 @@ const lulia = 'https://lulialessonlab.com';
 const ixl = 'https://www.ixl.com';
 const hmh = 'https://www.hmhco.com';
 const optionc = 'https://nextgensms.optionc.com';
+const practice = 'https://practice.example';
 
 // Stub only the remote pages. Clicking the toolbar, injection, window.open and the
 // cross-origin exchanges all run in Chrome with the ZIP's actual scripts.
@@ -52,6 +53,26 @@ th{background:#e8eff1}input,select,button{font:inherit;padding:6px 12px}input{wi
 <button onclick="window.saves++">Save Grades</button></main>
 <script>window.saves=0;window.edited=[];document.addEventListener('change',e=>{if(e.target.matches('.points'))window.edited.push(e.target.closest('tr').cells[0].textContent)})</script>`;
 
+const scoreTable = `<!doctype html><meta charset="utf-8"><title>Practice quiz results</title>
+<style>
+body{margin:0;background:#eef3f6;color:#243747;font:17px/1.5 system-ui,sans-serif}
+main{width:min(720px,65%);margin:60px 44px}
+h1{margin:6px 0 24px;font-size:36px;letter-spacing:-.02em}
+small{font-weight:700;color:#506578}table{width:100%;border-collapse:collapse;margin:24px 0;background:white}
+caption{text-align:left;margin-bottom:8px;font-weight:700}td,th{padding:14px 16px;text-align:left;border-bottom:1px solid #dae3e9}
+th{background:#dbe7ee}table table{margin:0}
+</style><main><small>Practice report · Fictional class data</small><h1>Fractions quiz results</h1>
+<table><caption>Other table</caption><tr><th>Other</th><th>Thing</th></tr><tr><td>Ignore</td><td>1</td></tr></table>
+<table id="practice"><caption>Quiz report</caption><tr><th>Student</th><th>Fractions quiz</th><th>Notes</th></tr>
+<tr><td>Alex Finch<span aria-hidden="true" style="display:contents">PRIVATE NAME</span><span style="opacity:0">INVISIBLE NAME</span></td><td><span>8</span><span hidden>0</span></td><td>Private notes</td></tr>
+<tr><td>Sam Grove</td><td>0<table hidden><tr><td>99</td></tr></table></td><td>Private notes</td></tr>
+<tr><td>Robin Moss</td><td>Excused</td><td>Private notes</td></tr></table></main>`;
+const scoreGrid = `<main><h1>Practice results · fictional data</h1>
+<div role="grid" aria-rowcount="9"><div role="row"><span role="columnheader">Student</span><span role="columnheader">Equivalent fractions</span></div>
+<div role="row"><span role="gridcell">Jordan Reed</span><span role="gridcell">85%</span></div>
+<div role="row"><span role="gridcell">Maya Flint</span><span role="gridcell">0%</span></div></div></main>`;
+const scoreReceiver = '<h1>Review score table</h1>';
+
 const report = `<h1>Math Gradebook</h1><table aria-label="Class grades"><tr><th>Student</th><th data-points-possible="10">Fractions</th></tr>
 <tr><td>Alex Finch</td><td>8</td></tr></table>`;
 const book = `<title>Grade 6 Science</title><iframe></iframe><script>
@@ -64,7 +85,12 @@ try {
     const url = new URL(route.request().url());
     if (url.protocol === 'chrome-extension:') return route.continue();
     let html;
-    if (url.origin === lulia) html = receiver;
+    if (url.origin === lulia) html = url.pathname === '/grades/score-table' ? scoreReceiver : receiver;
+    if (url.origin === practice) {
+      html = url.pathname === '/grid' ? scoreGrid : scoreTable;
+      if (url.pathname === '/showcase') html = html.replace('PRIVATE NAME', '').replace('Private notes', 'Reviewed')
+        .replaceAll('Private notes', '—').replace('Other table', 'Report filters').replace('Ignore', 'Week 4');
+    }
     if (url.origin === ixl) html = '<div class="score-grid-cell"></div>';
     if (url.origin === optionc) html = url.pathname === '/fill' ? fill : report;
     if (url.origin === hmh && url.pathname === '/ui/') {
@@ -76,7 +102,7 @@ try {
     }
     if (url.hostname === 'unrelated.example') html = '<h1>Unrelated site</h1>';
     if (html === undefined) return route.abort();
-    await route.fulfill({ contentType:'text/html', body:html });
+    await route.fulfill({ contentType:'text/html; charset=utf-8', body:html });
   });
   const cdp = await context.browser().newBrowserCDPSession();
   const {id} = await cdp.send('Extensions.loadUnpacked', {path:resolve(process.argv[2])});
@@ -116,6 +142,99 @@ try {
     throw new Error('Missing unsupported-page feedback on tab '+tab.id+' ('+await chrome.action.getTitle({tabId:tab.id})+')');
   });
   assert.deepEqual(await outside.evaluate(() => [window.mutations,window.clipReads]),[0,0]);
+
+  async function picker(page) {
+    await click(page);
+    await page.waitForSelector('lulia-score-table');
+    const dom = await context.newCDPSession(page);
+    async function query(selector) {
+      const { root } = await dom.send('DOM.getDocument', { depth: 3, pierce: true });
+      const { nodeId } = await dom.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'lulia-score-table' });
+      const { node } = await dom.send('DOM.describeNode', { nodeId, depth: 1, pierce: true });
+      return (await dom.send('DOM.querySelector', { nodeId: node.shadowRoots[0].nodeId, selector })).nodeId;
+    }
+    async function press(selector) {
+      const nodeId = await query(selector);
+      const { model: { content } } = await dom.send('DOM.getBoxModel', { nodeId });
+      await page.mouse.click((content[0] + content[4]) / 2, (content[1] + content[5]) / 2);
+    }
+    async function select(name, index) {
+      const selector = 'select[name="' + name + '"]';
+      let nodeId;
+      for (let tries = 0; tries < 30 && !nodeId; tries++) {
+        nodeId = await query(selector);
+        if (!nodeId) await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      assert.ok(nodeId, name + ' selector');
+      await dom.send('DOM.focus', { nodeId });
+      await page.keyboard.press('Home');
+      for (let i = 0; i < index; i++) await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+    }
+    return { press, select, query, dom };
+  }
+
+  const schoolReport = await open(practice + '/report');
+  const scorePicker = await picker(schoolReport);
+  await scorePicker.press('button:first-of-type');
+  await scorePicker.select('table', 2);
+  await scorePicker.select('student', 1);
+  await scorePicker.select('score', 2);
+  await scorePicker.select('mode', 1);
+  await scorePicker.dom.send('DOM.focus', { nodeId: await scorePicker.query('input[name="maximum"]') });
+  await schoolReport.keyboard.insertText('10');
+  await schoolReport.evaluate(() => document.querySelector('#practice tr:nth-child(2) td:nth-child(2)').prepend('1'));
+  await scorePicker.press('button[type="submit"]');
+  const staleNotice = await scorePicker.dom.send('DOM.getOuterHTML', { nodeId: await scorePicker.query('div + p') });
+  assert.match(staleNotice.outerHTML, /report changed/i);
+  await schoolReport.evaluate(() => document.querySelector('#practice tr:nth-child(2) td:nth-child(2)').firstChild.remove());
+  const reviewPage = context.waitForEvent('page');
+  await scorePicker.press('button[type="submit"]');
+  const review = await reviewPage;
+  await review.waitForURL(lulia + '/grades/score-table*');
+  const send = page => page.evaluate(extension => new Promise(resolve => {
+    const token = location.hash.slice(1);
+    chrome.runtime.sendMessage(extension, { type: 'claim-score-table', id: token }, value => {
+      if (chrome.runtime.lastError) return resolve(null);
+      resolve(value ?? null);
+    });
+  }), id);
+  const wrongTab = await open(review.url());
+  assert.equal(await send(wrongTab), null);
+  assert.deepEqual(await send(review), {
+    title: 'Fractions quiz', partial: false, skipped: 0,
+    rows: [['Alex Finch', '8/10'], ['Sam Grove', '0/10'], ['Robin Moss', 'Excused']],
+  });
+  assert.equal(await send(review), null);
+
+  const accessibleReport = await open(practice + '/grid');
+  const accessiblePicker = await picker(accessibleReport);
+  await accessiblePicker.press('button:first-of-type');
+  await accessiblePicker.select('table', 1);
+  await accessiblePicker.select('student', 1);
+  await accessiblePicker.select('score', 2);
+  await accessiblePicker.select('mode', 2);
+  const accessibleReview = context.waitForEvent('page');
+  await accessiblePicker.press('button[type="submit"]');
+  const secondReview = await accessibleReview;
+  await secondReview.waitForURL(lulia + '/grades/score-table*');
+  assert.deepEqual(await send(secondReview), {
+    title: 'Equivalent fractions', partial: true, skipped: 0,
+    rows: [['Jordan Reed', '85%'], ['Maya Flint', '0%']],
+  });
+  console.log('Score table and accessible grid reached only the intended Lulia review tab.');
+  if (process.env.SCORE_TABLE_SCREENSHOT) {
+    const shotPage = await open(practice + '/showcase');
+    const shot = await picker(shotPage);
+    await shot.press('button:first-of-type');
+    await shot.select('table', 2);
+    await shot.select('student', 1);
+    await shot.select('score', 2);
+    await shot.select('mode', 1);
+    await shot.dom.send('DOM.focus', { nodeId: await shot.query('input[name="maximum"]') });
+    await shotPage.keyboard.insertText('10');
+    await shotPage.screenshot({ path: process.env.SCORE_TABLE_SCREENSHOT });
+  }
 
   const grid = await open(ixl+'/analytics/score-grid');
   const installGrid = (page, student) => page.evaluate(student => {

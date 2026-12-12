@@ -138,21 +138,23 @@ def test_release_applies_report_switches_and_preserves_other_live_configuration(
     config = json.loads(deploy.REPORT_SHARE_CONFIG.read_text(encoding="utf-8"))
     assert set(config) == {"LULIA_REPORT_SHARE_PROVIDERS", "LULIA_REPORT_SHARE_MODES",
                            "LULIA_REPORT_SHARE_EXTENSION_IDS", "LULIA_BROWSER_ASSISTANT_ENABLED",
-                           "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256"}
+                           "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256", "LULIA_READER_SCORE_TABLE_MODE"}
     assert config["LULIA_BROWSER_ASSISTANT_ENABLED"] == "pilot"
+    assert config["LULIA_READER_SCORE_TABLE_MODE"] == "pilot"
     assert config["LULIA_OPTIONC_PILOT_ACCOUNT_SHA256"] == "b1c9f41698db1086916d87cf6a33306f773bd3b990277786851cc93716dc756d"
     google = {"name": "GOOGLE_DRIVE_ENABLED", "value": "1"}
-    stale = {"name": "LULIA_REPORT_SHARE_PROVIDERS", "value": ""}
+    stale = [{"name": "LULIA_REPORT_SHARE_PROVIDERS", "value": ""},
+             {"name": "LULIA_READER_SCORE_TABLE_MODE", "value": "off"}]
     secret = {"name": "DB_PASSWORD", "valueFrom": "example-parameter-reference"}
     for name in ("api", "migrate", "dashboard"):
-        original = {"containerDefinitions": [{"name": name, "environment": [google, stale], "secrets": [secret]}]}
+        original = {"containerDefinitions": [{"name": name, "environment": [google, *stale], "secrets": [secret]}]}
         result = deploy.with_image(original, name, "new")["containerDefinitions"][0]
-        expected = [google, stale] if name == "dashboard" else [
+        expected = [google, *stale] if name == "dashboard" else [
             google, *({"name": key, "value": value} for key, value in config.items())
         ]
         assert result["environment"] == expected
         assert result["secrets"] == [secret]
-        assert original["containerDefinitions"][0]["environment"] == [google, stale]
+        assert original["containerDefinitions"][0]["environment"] == [google, *stale]
 
 
 def test_picker_references_only_join_the_api_after_provisioning():
