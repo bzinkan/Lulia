@@ -393,6 +393,54 @@ def test_an_import_can_fill_a_column_the_teacher_added(book):
     assert cells[ids[1]]["earned"] == 16 and cells[ids[2]]["earned"] == 20
 
 
+def test_reader_review_and_save_keep_existing_marks_and_do_not_mark_missing(book):
+    a, b, cid, ids = book
+    scores = _csv("Student Name,Score\nJordan Reed,0/10\nMaya Flint,9/10\nAvery Stone,Excused\nNoah Vale,")
+    url = f"{_base()}/classes/{cid}"
+    report = {"file": ("Score table.csv", scores, "text/csv")}
+    metadata = {"source": "reader-table", "assignment_title": "Fractions check"}
+    args = {"files": report, "data": metadata, "timeout": 20}
+    assert httpx.post(url + "/score-file/read", headers=_headers(b), **args).status_code == 403
+    added = httpx.post(url + "/columns", headers=_headers(a), timeout=15,
+                       json={"title": "Fractions check", "category": "quiz", "points_possible": 10})
+    assert added.status_code == 200, added.text
+    key = added.json()["key"]
+    typed = httpx.put(url + "/marks", headers=_headers(a), timeout=15,
+                      json={"column": key, "student_id": ids[2], "status": "score", "points": 7})
+    assert typed.status_code == 200
+    result = httpx.post(url + "/score-file/read", headers=_headers(a), **args)
+    assert result.status_code == 200, result.text
+    reading = result.json()
+    assert reading["reader_table"] and reading["columns"][0]["match"] is None
+    grid = httpx.get(url + "?term_id=all", headers=_headers(a), timeout=20).json()
+    assert all(student["cells"][key]["state"] == "empty" for student in grid["students"] if student["student_id"] != ids[2])
+    body = _import_body(reading, source="reader-table", mark_missing=True)
+    body["columns"][0]["column_key"] = key
+    saved = httpx.put(url + "/score-file", headers=_headers(a), json=body, timeout=20)
+    assert saved.status_code == 200, saved.text
+    summary = saved.json()["columns"][0]
+    assert not summary["new"] and (summary["filled"], summary["missing"], summary["kept"]) == (1, 0, 1)
+    grid = httpx.get(url + "?term_id=all", headers=_headers(a), timeout=20).json()
+    cells = {student["student_id"]: student["cells"][key] for student in grid["students"]}
+    assert cells[ids[1]]["earned"] == 0 and cells[ids[2]]["earned"] == 7
+    assert cells[ids[3]]["state"] == cells[ids[4]]["state"] == "empty"
+    again = httpx.post(url + "/score-file/read", headers=_headers(a), **args).json()
+    assert again["columns"][0]["match"] is None
+    assert any(column["key"] == key and column.get("due_date") for column in again["fillable"])
+
+    from uuid import uuid4
+    new_id = str(uuid4())
+    body["columns"][0]["column_key"] = None
+    body["reader_import_id"] = new_id
+    first = httpx.put(url + "/score-file", headers=_headers(a), json=body, timeout=20)
+    retry = httpx.put(url + "/score-file", headers=_headers(a), json=body, timeout=20)
+    assert first.status_code == retry.status_code == 200
+    assert first.json()["columns"][0]["key"] == retry.json()["columns"][0]["key"] == f"c:{new_id}"
+    grid = httpx.get(url + "?term_id=all", headers=_headers(a), timeout=20).json()
+    reader_columns = [column for column in grid["columns"] if (column.get("source") or {}).get("site") == sf.READER_TABLE_SITE]
+    assert {column["key"] for column in reader_columns} == {key, f"c:{new_id}"}
+
+
 def test_only_the_teacher_their_students_and_their_own_columns(book):
     a, b, cid, ids = book
     assert _read(b, cid).status_code == 403

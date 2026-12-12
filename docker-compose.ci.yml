@@ -59,6 +59,7 @@ services:
       DB_PASSWORD: ci-only-database-password
       JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else
       DEV_AUTH_BYPASS: "1"
+      LULIA_READER_SCORE_TABLE_MODE: pilot
       REDIS_HOST: redis
       S3_ENDPOINT: http://minio:9000
       S3_PUBLIC_ENDPOINT: http://minio:9000

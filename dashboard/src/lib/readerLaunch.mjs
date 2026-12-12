@@ -27,6 +27,6 @@ export function recordReaderLaunch(storage, job, message) {
   return { via, version };
 }
 
-const SITES = new Map([['/grades/ixl', 'IXL'], ['/curriculum/hmh', 'HMH'], ['/grades/optionc', 'OptionC']]);
+const SITES = new Map([['/grades/ixl', 'IXL'], ['/curriculum/hmh', 'HMH'], ['/grades/optionc', 'OptionC'], ['/grades/score-table', 'score report']]);
 
 export const readerSite = (path) => SITES.get(path) ?? null;

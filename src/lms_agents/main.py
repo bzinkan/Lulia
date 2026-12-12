@@ -171,7 +171,7 @@ async def public_config():
     frontend rebuild. See config.feature_flags."""
     from src.lms_agents.config.feature_flags import (
         billing_enabled, browser_assistant_enabled, material_source, product_mode, report_share_extension_ids, report_share_modes,
-        report_share_providers,
+        report_share_providers, reader_score_table_mode,
     )
     return {
         "product_mode": product_mode(),
@@ -181,6 +181,7 @@ async def public_config():
         "report_share_modes": report_share_modes(),
         "report_share_extension_ids": report_share_extension_ids(),
         "browser_assistant_enabled": browser_assistant_enabled(),
+        "reader_score_table_mode": reader_score_table_mode(),
     }
 
 

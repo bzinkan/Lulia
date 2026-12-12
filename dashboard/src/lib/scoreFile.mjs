@@ -59,7 +59,7 @@ export function startingColumns(reading) {
   const fillable = Object.fromEntries((reading.fillable || []).map((f) => [f.key, f]));
   return (reading.columns || []).map((c) => {
     const fill = c.match && fillable[c.match] ? c.match : '';
-    const named = site && !c.title.toLowerCase().includes(site.toLowerCase()) ? `${site} ${c.title}` : c.title;
+    const named = site && !reading.reader_table && !c.title.toLowerCase().includes(site.toLowerCase()) ? `${site} ${c.title}` : c.title;
     return { id: c.id, on: Boolean(c.default), title: named.slice(0, 120), outOf: String(c.out_of ?? ''), worth: startingWorth(c, fillable[fill]), fill };
   });
 }

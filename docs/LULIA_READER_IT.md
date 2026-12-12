@@ -1,0 +1,17 @@
+# Lulia Reader for school IT
+
+Lulia Reader from SchoolPilot is a Chrome toolbar extension for Lulia Lesson Lab. A teacher can select a score report on a school website and review the chosen names and scores against a Lulia class before importing. [Chrome Web Store listing](https://chromewebstore.google.com/detail/lulia-reader/mbhfognbencdgpilbniopckpbkcjpfeb)
+
+## Allow a pilot group
+
+1. In Google Admin, open **Devices → Chrome → Apps & extensions**. Select the pilot teachers’ group or organizational unit.
+2. Add the Chrome Web Store extension using item ID **mbhfognbencdgpilbniopckpbkcjpfeb**. Choose **Allow install** if teachers should opt in. Confirm the Chrome Web Store is available to that group.
+3. Have a teacher use the Store link in their school Chrome profile and try the workflow on an authorized class. Record whether installation worked under the school’s existing policy or after IT approved it. [Google’s managed Chrome guidance](https://support.google.com/chrome/a/answer/6177431?hl=en)
+
+## Permissions and records
+
+- **activeTab** gives temporary access to the tab where the teacher clicks. **scripting** runs the code packaged in the extension in that tab.
+- **storage** keeps optional column choices and temporary picker state. Saved preferences include the site origin, layout fingerprint, column positions, and score format.
+- The selected names and scores go to the designated Lulia review tab after the teacher clicks **Review in Lulia**. Lulia receives the rows for preview after the teacher chooses a class. Lulia keeps scores the teacher imports. The score-table workflow uses deterministic matching. [Reader privacy policy](LULIA_READER_PRIVACY.md) · [Lulia service policy](https://lulialessonlab.com/privacy)
+
+Teachers whose Chrome profile blocks installation can use **Gradebook → Import scores** with CSV or Excel. For support, share the Chrome version and the step that failed. Leave student names and school-report screenshots out of the request. [Contact Lulia support](mailto:bzinkan@school-pilot.net)

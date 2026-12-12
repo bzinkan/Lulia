@@ -4,7 +4,7 @@ import { backLink } from './materialView.mjs';
 
 // Pages that stay where they are and work on whichever class is open: Create keeps a class for each conversation, and the
 // bookmark pages hold a live line to the teacher's source tab, which opening them again would cut.
-const KEEP_THEIR_PLACE = ['/create', '/curriculum/hmh', '/grades/ixl', '/grades/optionc'];
+const KEEP_THEIR_PLACE = ['/create', '/curriculum/hmh', '/grades/ixl', '/grades/optionc', '/grades/score-table'];
 
 export function keepsItsPlace(pathname = '') {
   return KEEP_THEIR_PLACE.some((p) => pathname === p || pathname.startsWith(`${p}/`));
