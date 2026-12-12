@@ -501,58 +501,78 @@ def test_through_the_api_an_attached_quiz_reaches_the_reader_that_copies_it():
 # ---------------------------------------------------------------------------
 def _reading():
     """A quiz built like the one he attached, in made-up words, as the reader of a teacher's file hands it over:
-    three questions with choices, three matching exercises of three items (a pick an item), and two to write,
-    every answer from the file's own key pages."""
-    def ask(text, kind, answer, choices=()):
-        return {"text": text, "kind": kind, "choices": list(choices), "answer": answer, "alternatives": [], "from_key": True,
-                "points": 1, "picture": None, "unsure": None}
+    eight questions, as his paper numbers them. Three have choices, three are matching exercises of three items
+    (each ONE question, Phase 201), and two are to write, with every answer from the file's own key pages."""
+    def ask(text, kind, answer, choices=(), items=()):
+        return {"text": text, "kind": kind, "choices": list(choices), "items": [{"text": t, "answer": a} for t, a in items],
+                "answer": answer, "alternatives": [], "from_key": True, "points": 1, "picture": None, "unsure": None}
 
     def match(lead, pairs, choices):
-        return [ask(f"{lead}: {item}", "choice", answer, choices) for item, answer in pairs]
+        return ask(lead, "match", "", choices, pairs)
 
-    kinds, cycle, rocks = (["an experiment", "a demonstration", "a model"], ["evaporation", "condensation", "precipitation"],
-                           ["igneous", "sedimentary", "metamorphic"])
     questions = [
         ask("List three properties used to describe a mineral.", "open", "Any three of color, luster, hardness and streak."),
         ask("What is a natural, nonliving solid with its own properties called?", "choice", "a mineral", ["a mineral", "a cloud", "a leaf"]),
-        *match("Write whether each project is an experiment, a demonstration or a model",
-               [("A clay volcano that shows the parts of a volcano", "a model"), ("Testing which soil holds the most water", "an experiment"),
-                ("Showing the class how vinegar fizzes on chalk", "a demonstration")], kinds),
+        match("Write whether each project is an experiment, a demonstration or a model.",
+              [("A clay volcano that shows the parts of a volcano", "a model"), ("Testing which soil holds the most water", "an experiment"),
+               ("Showing the class how vinegar fizzes on chalk", "a demonstration")], KINDS),
         ask("What is the dark part of soil made from rotted plants and animals?", "choice", "humus", ["humus", "sand", "clay", "gravel"]),
         ask("Explain what the words inorganic and abiotic have in common.", "open", "Both describe things that are not living."),
         ask("Why do scientists repeat an experiment?", "choice", "to check that the result happens again",
             ["to check that the result happens again", "to make it take longer", "to use more supplies"]),
-        *match("Match each word to what it describes", [("Water falls from clouds", "precipitation"),
-               ("Liquid water becomes water vapor", "evaporation"), ("Water vapor becomes drops of liquid", "condensation")], cycle),
-        *match("Match each rock to how it forms", [("Melted rock cools and hardens", "igneous"),
-               ("Layers of sediment press together", "sedimentary"), ("Heat and pressure change a rock", "metamorphic")], rocks),
+        match("Match each word to what it describes.", [("Water falls from clouds", "precipitation"),
+              ("Liquid water becomes water vapor", "evaporation"), ("Water vapor becomes drops of liquid", "condensation")], CYCLE),
+        match("Match each rock to how it forms.", [("Melted rock cools and hardens", "igneous"),
+              ("Layers of sediment press together", "sedimentary"), ("Heat and pressure change a rock", "metamorphic")], ROCKS),
     ]
     return {"title": "Earth Science Quiz", "subject": "Science", "grade": "5", "instructions": "Answer every question.",
             "passage": None, "about": "rocks, minerals and the water cycle", "questions": questions}
 
 
-def test_a_quiz_like_his_goes_from_attached_pages_to_a_form_that_marks_itself(saving):
+KINDS, CYCLE, ROCKS = (["an experiment", "a demonstration", "a model"], ["evaporation", "condensation", "precipitation"],
+                       ["igneous", "sedimentary", "metamorphic"])
+# The Form of that quiz: his paper's own numbers, with each part of a matching exercise under its question.
+NUMBERS = ["1", "2", "3", "3a", "3b", "3c", "4", "5", "6", "7", "7a", "7b", "7c", "8", "8a", "8b", "8c"]
+
+
+def _copied(reading=None):
+    """The quiz of `_reading` as `file_quiz.create` stores it, as a row."""
     from src.lms_agents.crews import assignment_crew as crew
 
     source = fq.load([(cp.ATTACHED, _png())] * 4)           # two pages of quiz and two of key, as page pictures
-    built = fq.build(_reading(), source)
-    crew.fold_unprinted_options(built["content"])            # as `file_quiz.create` stores it
+    built = fq.build(reading or _reading(), source)
+    crew.fold_unprinted_options(built["content"])
     content = built["content"]
-    assert (content["title"], built["key_from"], len(content["questions"])) == ("Earth Science Quiz", "file", 14)
-    row = {"title": content["title"], "version": 1, "output_template_id": "quiz_test", "content_json": content,
-           "answer_key": built["rubric"], "work_order": {"source": "teacher_file", "grade_level": "5", "subject": "Science"}}
+    return built, {"title": content["title"], "version": 1, "output_template_id": "quiz_test", "content_json": content,
+                   "answer_key": built["rubric"],
+                   "work_order": {"source": "teacher_file", "grade_level": "5", "subject": "Science"}}
+
+
+def _numbers(items):
+    return [i["title"].split(".")[0] for i in items]
+
+
+def test_a_quiz_like_his_goes_from_attached_pages_to_a_form_that_marks_itself(saving):
+    built, row = _copied()
+    content = built["content"]
+    assert (content["title"], built["key_from"], len(content["questions"])) == ("Earth Science Quiz", "file", 8)
+    assert built["rubric"]["total_points"] == 14 and not built["notes"]
 
     google = saving(Google(_no_line_breaks))
     result = asyncio.run(ge.make_form("teacher", "assignment", row))
     assert google.made == 1 and not google.trashed() and result["url"].endswith("/form1/edit")
-    assert (result["graded"], result["manual"], result["plain"], result["pictures_missing"]) == (12, 2, 0, 0)
+    # Eight questions, as on his paper: six mark themselves and the two to write are his to mark.
+    assert (result["graded"], result["manual"], result["plain"], result["pictures_missing"]) == (6, 2, 0, 0)
     items = _created(google.batches("form1")[0])
-    assert len(items) == 15 and items[0]["title"] == "Your name"
-    volcano = next(i for i in items if "A clay volcano" in i["title"])["questionItem"]["question"]
-    assert volcano["choiceQuestion"]["type"] == "RADIO" and _values(volcano) == ["an experiment", "a demonstration", "a model"]
-    assert _right(volcano) == ["a model"]
-    written = [i for i in items[1:] if "textQuestion" in i["questionItem"]["question"]]
-    assert [i["title"][:3] for i in written] == ["1. ", "7. "]                     # the two to write are the teacher's to mark
+    assert items[0]["title"] == "Your name" and _numbers(items[1:]) == NUMBERS
+    volcano = next(i for i in items if "A clay volcano" in i["title"])
+    assert volcano["title"] == "3a. A clay volcano that shows the parts of a volcano"
+    assert volcano["questionItem"]["question"]["choiceQuestion"]["type"] == "RADIO"
+    assert _values(volcano["questionItem"]["question"]) == KINDS and _right(volcano["questionItem"]["question"]) == ["a model"]
+    asked = [i["questionItem"]["question"] for i in items[1:] if "questionItem" in i]
+    assert sum(q["grading"]["pointValue"] for q in asked) == 14                     # the Form's total is the quiz's
+    written = [i for i in items[1:] if "textQuestion" in i.get("questionItem", {}).get("question", {})]
+    assert [i["title"][:3] for i in written] == ["1. ", "5. "]                     # the two to write are the teacher's to mark
     assert all("correctAnswers" not in i["questionItem"]["question"]["grading"] for i in written)
     assert all("Choose one" not in i["title"] and "\n" not in i["title"] for i in items)
 
@@ -664,3 +684,99 @@ def test_only_a_form_is_made_unasked_and_only_with_drive_connected(world, drive,
     form = turn(message="Google Form quiz on comparing fractions", class_id=CLASS_ID)["message"]
     assert form["kind"] == "make" and "save_now" not in form
     assert "tap Google Form above the sheet. The first time, Google asks you to allow Lulia" in form["text"]
+
+
+# ---------------------------------------------------------------------------
+# 6. A matching exercise is one question, and its parts are numbered like the paper (Phase 201)
+#
+# Brian, 2026-12-12: "If i upload a pdf like this one and aske for a google forms quiz I want lulia to replicate
+# the pdf as much as possible. the pdf has 8 questions, the Google Forms Lulia made has 14". Each item of his
+# three matching exercises had been made a question of its own, so question 8 of his paper was 12, 13 and 14 of
+# the Form. Asked whether each match should still mark itself: "Yes, number like PDF".
+# ---------------------------------------------------------------------------
+def test_a_matching_exercise_has_its_directions_once_and_a_pick_for_each_part():
+    _, row = _copied()
+    plan = ge.form_plan(row)
+    items = plan["items"]
+    assert _numbers(items[1:]) == NUMBERS and (plan["graded"], plan["manual"]) == (6, 2)
+    lead, first, second, third = items[14:18]
+    assert lead == {"title": "8. Match each rock to how it forms.", "textItem": {}}      # the directions, once, and no box
+    assert [i["title"] for i in (first, second, third)] == [
+        "8a. Melted rock cools and hardens", "8b. Layers of sediment press together", "8c. Heat and pressure change a rock"]
+    for part, right in zip((first, second, third), ROCKS):
+        question = part["questionItem"]["question"]
+        assert question["required"] and question["choiceQuestion"]["type"] == "RADIO" and _values(question) == ROCKS
+        assert question["grading"] == {"pointValue": 1, "correctAnswers": {"answers": [{"value": right}]}}
+    # Which items are one question, so a part Google refuses is counted once (`make_form`).
+    assert plan["parts"] == {4: [3, True], 5: [3, True], 6: [3, True], 11: [10, True], 12: [10, True], 13: [10, True],
+                             15: [14, True], 16: [14, True], 17: [14, True]}
+    assert not plan["pictures"]                                 # the list itself is never sent as a picture of words
+
+
+def test_the_keys_own_line_marks_each_part_and_a_key_the_teacher_fixed_travels():
+    _, row = _copied()
+    assert row["answer_key"]["answer_key"][7]["correct_answer"] == "a. igneous; b. sedimentary; c. metamorphic"
+    fixed = ge.form_plan({**row, "key_corrections": {"8": "a) sedimentary b) igneous c) metamorphic"}})
+    assert [_right(i["questionItem"]["question"]) for i in fixed["items"][15:18]] == [["sedimentary"], ["igneous"], ["metamorphic"]]
+    assert (fixed["graded"], fixed["manual"]) == (6, 2)
+    # A key that names no choice for a part leaves that part to the teacher, and the question is theirs to mark.
+    half = ge.form_plan({**row, "key_corrections": {"8": "a. igneous; b. the layered one; c. metamorphic"}})
+    marked = ["grading" in i["questionItem"]["question"] for i in half["items"][15:18]]
+    assert marked == [True, False, True] and (half["graded"], half["manual"]) == (5, 3)
+    assert half["parts"][15] == [14, False]
+    # One not written a part at a time marks none of them: a part is never marked by a guess.
+    loose = ge.form_plan({**row, "key_corrections": {"8": "igneous, sedimentary, metamorphic"}})
+    assert not any("grading" in i["questionItem"]["question"] for i in loose["items"][15:18])
+    assert (loose["graded"], loose["manual"]) == (5, 3)
+
+
+def test_points_printed_for_an_exercise_are_shared_by_its_parts_and_a_long_list_is_a_dropdown():
+    reading = _reading()
+    reading["questions"][7]["points"] = 6                                             # "(6 points)" on the paper
+    reading["questions"][6]["choices"] = CYCLE + ["runoff", "infiltration", "transpiration"]
+    built, row = _copied(reading)
+    assert built["rubric"]["answer_key"][7]["points"] == 6
+    items = ge.form_plan(row)["items"]
+    assert [i["questionItem"]["question"]["grading"]["pointValue"] for i in items[15:18]] == [2, 2, 2]
+    assert {i["questionItem"]["question"]["choiceQuestion"]["type"] for i in items[11:14]} == {"DROP_DOWN"}     # six choices
+
+
+def test_a_part_google_refuses_goes_in_plainly_and_its_question_is_counted_once(saving):
+    def refuses(requests):                                    # for a reason nobody foresaw, two parts of question 7
+        return next(("INVALID_ARGUMENT something about a part" for item in _created(requests)
+                     if item["title"].startswith(("7a.", "7b.")) and "choiceQuestion" in item["questionItem"]["question"]), None)
+
+    _, row = _copied()
+    google = saving(Google(refuses))
+    result = asyncio.run(ge.make_form("teacher", "assignment", row))
+    assert google.made == 2 and google.trashed() == ["form1"]
+    assert (result["graded"], result["manual"], result["plain"]) == (5, 3, 2)          # one question, two of its items
+    sent = [item for batch in google.batches("form2")[1:] for item in _created(batch)]
+    plain = [i for i in sent if i["title"].startswith("7a.")][-1]
+    assert plain == {"title": "7a. Water falls from clouds", "description": "Choices: evaporation | condensation | precipitation",
+                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}}}}
+
+
+def test_choices_a_form_cannot_tell_apart_leave_the_exercise_as_one_question_to_write():
+    reading = _reading()
+    reading["questions"][7]["choices"] = ["igneous", "Igneous!", "metamorphic"]         # the same words on a Form
+    _, row = _copied(reading)
+    plan = ge.form_plan(row)
+    assert _numbers(plan["items"][1:]) == NUMBERS[:13] + ["8"] and (plan["graded"], plan["manual"]) == (5, 3)
+    whole = plan["items"][-1]
+    assert whole["questionItem"]["question"]["textQuestion"] == {"paragraph": True}
+    assert plan["pictures"] == [(len(plan["items"]) - 1, row["content_json"]["questions"][7]["visual"])]     # its list, as drawn
+
+
+def test_a_quiz_stored_before_keeps_the_form_it_had():
+    """A quiz copied before Phase 201 holds a question for each item, and nothing here regroups it."""
+    def ask(number, text, answer, options):
+        return ({"question_number": number, "question_text": text, "question_type": "multiple_choice", "answer": answer,
+                 "options": options}, {"question_number": number, "correct_answer": answer, "points": 1})
+
+    pairs = [ask(n, f"Match each rock to how it forms: {words}", rock, ROCKS) for n, (words, rock) in enumerate(
+        zip(("Melted rock cools and hardens", "Layers of sediment press together"), ROCKS), start=1)]
+    row = {"title": "Old", "output_template_id": "quiz_test", "work_order": {"source": "teacher_file"},
+           "content_json": {"title": "Old", "questions": [q for q, _ in pairs]}, "answer_key": {"answer_key": [k for _, k in pairs]}}
+    plan = ge.form_plan(row)
+    assert _numbers(plan["items"][1:]) == ["1", "2"] and plan["parts"] == {} and (plan["graded"], plan["manual"]) == (2, 0)

@@ -43,7 +43,7 @@ import math
 import re
 from typing import Any
 
-from src.lms_agents.tools import function_graphs, math_figures, picture_library
+from src.lms_agents.tools import function_graphs, match_list, math_figures, picture_library
 from src.lms_agents.tools.geometry_figures import render_figure
 from src.lms_agents.tools.punnett_square import render_punnett_square
 
@@ -3050,6 +3050,7 @@ VISUAL_HANDLERS = {
     "picture_choice": _render_picture_choice,
     "picture_options": _render_picture_choice,    # alias
     "file_picture": _render_file_picture,         # a picture from the teacher's own file (Phase 162)
+    match_list.TYPE: match_list.render,           # a matching exercise from the teacher's file, kept whole (Phase 201)
 }
 
 
@@ -3082,6 +3083,8 @@ def answered_on_drawing(visual) -> bool:
     vtype = str(visual.get("type") or "").strip().lower()
     if vtype in _CHOICE_TYPES:
         return True
+    if vtype == match_list.TYPE:
+        return match_list.read(visual) is not None      # a blank beside every item
     if vtype in _LABELED_DIAGRAM_TYPES:
         # A library drawing carries a write-on line at every callout.
         plan = _library_plan(visual.get("subject"), [l for l in (visual.get("labels") or []) if str(l or "").strip()])

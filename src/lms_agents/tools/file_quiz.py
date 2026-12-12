@@ -4,6 +4,8 @@ The teacher uploads a PDF, a Word file (.docx) or photos of the pages on Create.
 call copies the questions as printed: the words, the choices, the answers (from a key in the
 file or a key uploaded beside it, else worked out and checked once more by text) and which
 picture a question needs. Nothing is rewritten: it is the teacher's own quiz in another form.
+It keeps the file's own numbers too: a matching exercise is one question (``match_list``,
+Phase 201), never a question for each of its items.
 
 What is stored is an ordinary quiz (``output_template_id = 'quiz_test'``, the whole content in
 ``content_json``), so the page, the click-to-edit window, a change by message, the key check and
@@ -48,9 +50,9 @@ MAX_PICTURES = 30
 MAX_PASSAGE = 8_000
 PICTURE_WIDTH = 1000              # pixels: wide enough for a graph's labels, small enough to embed
 DEFAULT_DAILY_READS = 25
-KINDS = ("choice", "choices", "short", "open")
+KINDS = ("choice", "choices", "short", "open", "match")
 QUESTION_TYPES = {"choice": "multiple_choice", "choices": "multi_select", "short": "short_answer",
-                  "open": "open_response"}
+                  "open": "open_response", "match": "matching"}
 OPEN_ANSWER = "Answers will vary."
 OPEN_NOTE = "An open answer: full credit when it covers what the key describes, part credit for part of it."
 _PICTURE_KEY = re.compile(r"^file-quizzes/[0-9a-f-]{36}/[0-9a-f]{32}/\d{1,3}\.jpg$")
@@ -198,10 +200,11 @@ Copy what is printed. Do not rewrite, reorder, add or leave out questions.
 
 List every question a student answers, in the file's order. For each:
 - "text": the question as printed, without its number and without its points ("(2 points)" goes in "points"). Write a blank to fill in as ____ and math on one line (3/4, x^2). When several questions lean on one lead-in ("Use the table for 4-6", a short story problem), each of them needs it: put it at the start of each one's text. Directions that only say how to answer ("Circle the best answer") are left out.
-- "kind": "choice" when ONE of the printed choices is picked (true or false counts: its choices are True and False); "choices" when MORE than one is picked ("select all that apply", "choose two"); "short" for a number, a word or a short phrase; "open" for a sentence or more, work that must be shown, or a drawing.
-- "choices": the choices as printed, in order, without their letters. An empty list unless the kind is "choice" or "choices".
-- A matching exercise becomes one "choice" question for each item to match: its text is the exercise's directions and then the item ("Match each decimal with the fraction it equals: 0.5"), and its choices are the whole list it is matched against.
-- A question with lettered parts (3a, 3b) becomes one question for each part, each with the shared words it needs.
+- "kind": "choice" when ONE of the printed choices is picked (true or false counts: its choices are True and False); "choices" when MORE than one is picked ("select all that apply", "choose two"); "match" for a matching exercise (see below); "short" for a number, a word or a short phrase; "open" for a sentence or more, work that must be shown, or a drawing.
+- "choices": the choices as printed, in order, without their letters. An empty list unless the kind is "choice", "choices" or "match".
+- A matching exercise stays ONE question, under the number the file gives it: several items under one set of directions, each answered from the same list ("Match each word with its meaning", "Write E, D or M beside each sentence"). Never make its items questions of their own. (Only when the file gives every item a question number of its own, like 11, 12 and 13 down the page, is each one a question: kind "choice", with the shared list as its choices.) Its kind is "match"; its "text" is the directions as printed; its "choices" are the whole list the items are answered from (when the directions give letters or words to write, like E, D and M, those are the choices); and "items" lists what is matched, in the file's order: [{{"text": "", "answer": ""}}], each item's text as printed without its blank and without its own letter, and its answer the exact words of its right choice. Leave its own "answer" as "". Its "points" are the points printed for the whole exercise, else one for each item.
+- "items": an empty list unless the kind is "match".
+- A question with lettered parts (3a, 3b) that is not a matching exercise becomes one question for each part, each with the shared words it needs.
 - "answer": the right answer. For "choice", the exact words of the right choice. For "choices", the right choices joined by " ; ". For "short", what a student would type. For "open", what a full-credit answer must include.
 - "alternatives": other short answers that are also right ("1/2" for "0.5"). Usually empty.
 - "from_key": true when the answer comes from an answer key (a key page, or answers that are marked, bold, circled or highlighted in the file); false when you worked it out.
@@ -218,7 +221,7 @@ Also give:
 - "passage": when the questions are about a reading printed in the file, {{"title": "", "text": ""}} with the reading as printed and a blank line between paragraphs; else null.
 - "about": the file's topic in a few words of your own, like "the water cycle" or "adding fractions with unlike denominators".
 
-Return only a JSON object: {{"title": "", "subject": "", "grade": "", "instructions": "", "passage": null, "about": "", "questions": [{{"text": "", "kind": "choice", "choices": [], "answer": "", "alternatives": [], "from_key": false, "points": 1, "picture": null{table_key}, "unsure": null}}]}}"""
+Return only a JSON object: {{"title": "", "subject": "", "grade": "", "instructions": "", "passage": null, "about": "", "questions": [{{"text": "", "kind": "choice", "choices": [], "items": [], "answer": "", "alternatives": [], "from_key": false, "points": 1, "picture": null{table_key}, "unsure": null}}]}}"""
 
 
 def _blocks(source: Source, model_id: str, label: str) -> list[dict]:
@@ -385,10 +388,13 @@ def picture_uri(key: Any) -> Optional[str]:
 
 
 def picture_keys(content: Any) -> set[str]:
-    """The keys of every file picture on a sheet."""
+    """The keys of every file picture on a sheet: a question's own, and one a matching exercise is answered from."""
+    from src.lms_agents.tools import match_list
+
     questions = content.get("questions") if isinstance(content, dict) else None
-    return {str(q["visual"].get("key")) for q in questions or []
-            if isinstance(q, dict) and isinstance(q.get("visual"), dict) and q["visual"].get("type") == PICTURE_TYPE}
+    visuals = [q["visual"] for q in questions or [] if isinstance(q, dict) and isinstance(q.get("visual"), dict)]
+    return ({str(v.get("key")) for v in visuals if v.get("type") == PICTURE_TYPE}
+            | {key for key in map(match_list.picture_key, visuals) if key})
 
 
 # ---------------------------------------------------------------------------
@@ -426,18 +432,68 @@ def table_visual(raw: Any) -> Optional[dict]:
 _LETTERED = re.compile(r"^\(?([A-Ja-j])[\).:]\s+(?=\S)")
 
 
+def _unlettered(lines: list[str]) -> list[str]:
+    """Lines without "A." in front, when every one of them has its own letter, in order."""
+    letters = [_LETTERED.match(c) for c in lines]
+    if len(lines) >= 2 and all(letters) and [m.group(1).upper() for m in letters] == [chr(65 + i) for i in range(len(lines))]:
+        return [c[m.end():].strip() for c, m in zip(lines, letters)]
+    return lines
+
+
+_NUMBERED = re.compile(r"^\(?(\d{1,2})[\).:]\s+(?=\S)")
+
+
+def _unnumbered(lines: list[str]) -> list[str]:
+    """Lines without "1." in front, when every one of them has its own number, counting up by one."""
+    numbers = [_NUMBERED.match(c) for c in lines]
+    if len(lines) >= 2 and all(numbers):
+        first = int(numbers[0].group(1))
+        if [int(m.group(1)) for m in numbers] == list(range(first, first + len(lines))):
+            return [c[m.end():].strip() for c, m in zip(lines, numbers)]
+    return lines
+
+
 def clean_choices(raw: Any) -> list[str]:
     """The choices as text, in order, once each, without "A." in front when every one has its letter."""
-    items = [c for c in (_line(c, 300) for c in (raw if isinstance(raw, list) else [])) if c]
-    letters = [_LETTERED.match(c) for c in items]
-    if len(items) >= 2 and all(letters) and [m.group(1).upper() for m in letters] == [chr(65 + i) for i in range(len(items))]:
-        items = [c[m.end():].strip() for c, m in zip(items, letters)]
+    items = _unlettered([c for c in (_line(c, 300) for c in (raw if isinstance(raw, list) else [])) if c])
     out, seen = [], set()
     for c in items:
         if c and c.lower() not in seen:
             seen.add(c.lower())
             out.append(c)
     return out[:10]
+
+
+# A matching exercise kept as one question (Phase 201): see ``match_list``.
+MATCH_NOTE = "A matching exercise: the same share of the points for each part that is right."
+_BLANK = re.compile(r"^\s*_{2,}\s*|\s*_{2,}\s*$")           # an item's own blank, before or after its words
+
+
+def match_pairs(q: dict) -> list[tuple[str, str]]:
+    """A matching exercise's items, each with the answer the reader gave it, in the file's order."""
+    from src.lms_agents.tools import match_list
+
+    raw = q.get("items") if isinstance(q.get("items"), list) else []
+    spare = q.get("answers") if isinstance(q.get("answers"), list) else []      # a reader may list them apart
+    words, answers = [], []
+    for index, entry in enumerate(raw[:match_list.MAX_ITEMS * 2]):
+        text, answer = (entry.get("text") or entry.get("item"), entry.get("answer")) if isinstance(entry, dict) else (entry, None)
+        if answer in (None, "") and index < len(spare):
+            answer = spare[index]
+        text = _BLANK.sub("", _line(text, 400)).strip()
+        if text:
+            words.append(text)
+            answers.append(_line(answer, 300))
+    # An item's own "a)" or "1." goes: the page and the Form letter the parts themselves. A blank after it goes too.
+    words = [_BLANK.sub("", text).strip() or text for text in _unnumbered(_unlettered(words))]
+    return list(zip(words, answers))[:match_list.MAX_ITEMS]
+
+
+def _parts(labels: list[str]) -> str:
+    """"part b", "parts b and c", "parts a, b and c"."""
+    if len(labels) == 1:
+        return f"part {labels[0]}"
+    return "parts " + ", ".join(labels[:-1]) + " and " + labels[-1]
 
 
 def many_answers(choices: list[str], answer: str) -> Optional[list[str]]:
@@ -469,6 +525,7 @@ def build(raw: dict, source: Source, *, save_picture: Optional[Callable[[int, by
     ``content`` is in the shape every sheet has, ``rubric`` its key, ``notes`` what the teacher should look
     at (``{question number: why}``), ``worked_out`` the numbers whose answer Lulia worked out itself.
     ``save_picture(question number, jpeg)`` keeps a picture and returns its key; with none, pictures are left out."""
+    from src.lms_agents.tools import match_list
     from src.lms_agents.tools.google_exports import _choice_answer
 
     questions: list[dict] = []
@@ -483,12 +540,30 @@ def build(raw: dict, source: Source, *, save_picture: Optional[Callable[[int, by
             continue
         number = len(questions) + 1
         kind = q.get("kind") if q.get("kind") in KINDS else "short"
-        choices = clean_choices(q.get("choices")) if kind in ("choice", "choices") else []
+        choices = clean_choices(q.get("choices")) if kind in ("choice", "choices", "match") else []
+        answer = _line(q.get("answer"), 500)
+        pairs = match_pairs(q) if kind == "match" else []
+        if kind == "match" and len(pairs) == 1 and len(choices) >= 2:
+            # One item to match is a question with choices.
+            kind, text, answer, pairs = "choice", _line(f"{text} {pairs[0][0]}", 1500), pairs[0][1], []
+        elif kind == "match" and (len(pairs) < 2 or len(choices) < 2):
+            # Nothing to choose from, or nothing to match: a written answer, with what was read kept in its words.
+            said = [given for _, given in pairs]
+            text = _line(" ".join([text] + [f"{match_list.label(i)}. {words}" for i, (words, _) in enumerate(pairs)]), 1500)
+            kind, answer, choices, pairs = "open", answer or (match_list.key_text(said) if any(said) else ""), [], []
         if kind in ("choice", "choices") and len(choices) < 2:
             kind, choices = "short", []
-        answer = _line(q.get("answer"), 500)
         why = _line(q.get("unsure"), 200) or None
-        if kind == "choice":
+        if kind == "match":
+            # One key line, an answer a part: the page prints it, a teacher can correct it, the Form reads it.
+            rights = [_choice_answer(choices, given) for _, given in pairs]
+            answer = match_list.key_text([right or given for right, (_, given) in zip(rights, pairs)])
+            unmatched = [i for i, right in enumerate(rights) if not right]
+            if unmatched:
+                named = _parts([match_list.label(i) for i in unmatched])
+                why = why or (f"No answer was found for {named}." if not any(pairs[i][1] for i in unmatched)
+                              else f"The answer to {named} is not one of the choices as printed.")
+        elif kind == "choice":
             right = _choice_answer(choices, answer)
             if right:
                 answer = right
@@ -511,7 +586,7 @@ def build(raw: dict, source: Source, *, save_picture: Optional[Callable[[int, by
 
         item: dict[str, Any] = {"question_number": number, "question_text": text, "question_type": QUESTION_TYPES[kind],
                                 "answer": answer or "(no answer yet)", "difficulty": "medium", "standard_code": None}
-        if choices:
+        if choices and kind != "match":                  # a matching exercise keeps its choices in its drawing
             item["options"] = choices
         if q.get("picture") not in (None, "", False):
             jpeg = _picture_for(q.get("picture"), source)
@@ -524,12 +599,28 @@ def build(raw: dict, source: Source, *, save_picture: Optional[Callable[[int, by
         table = table_visual(q.get("table")) if "visual" not in item else None
         if table:
             item["visual"] = table
+        points = _points(q.get("points"))
+        if kind == "match":
+            # The items and the list they are answered from are the question's drawing. A picture the exercise
+            # is answered from sits inside it; a question has one drawing, so a table beside it is left out.
+            drawing: dict[str, Any] = {"type": match_list.TYPE, "items": [words for words, _ in pairs], "choices": choices}
+            held = item.get("visual") or {}
+            if held.get("type") == PICTURE_TYPE:
+                drawing["picture"] = {"key": held["key"], "alt": held["alt"]}
+            elif held:
+                why = why or "This question has a table in your file that Lulia could not bring over."
+            item["visual"] = drawing
+            # A whole number of points a part, so the Form's parts add up to the question's points.
+            if points < len(pairs) or points % len(pairs):
+                points = float(len(pairs))
         questions.append(item)
         items.append({"question_number": number, "correct_answer": item["answer"], "acceptable_alternatives": alternatives,
-                      "points": _points(q.get("points")), "scoring_notes": OPEN_NOTE if kind == "open" else ""})
+                      "points": points,
+                      "scoring_notes": OPEN_NOTE if kind == "open" else MATCH_NOTE if kind == "match" else ""})
         if why:
             notes[number] = why
-        if q.get("from_key") is True and answer:
+        keyed = any(given for _, given in pairs) if kind == "match" else bool(answer)
+        if q.get("from_key") is True and keyed:
             from_key += 1
         elif kind != "open":
             worked_out.append(number)
@@ -572,6 +663,7 @@ def _picture_for(raw: Any, source: Source) -> Optional[bytes]:
 def second_look(built: dict, *, client=None, teacher_id: Optional[str] = None) -> dict[int, str]:
     """The answers Lulia worked out, checked once more by text. ``{question number: what may be wrong}``.
     A question that needs its picture is left to the teacher: this check cannot see it."""
+    from src.lms_agents.tools import match_list
     from src.lms_agents.tools.assignment_refiner import check_changed_answers
     from src.lms_agents.tools.claude_client import get_client, llm_api_key
     from src.lms_agents.tools.llm_usage import usage_context
@@ -580,9 +672,14 @@ def second_look(built: dict, *, client=None, teacher_id: Optional[str] = None) -
     payload = []
     for q in built["content"]["questions"]:
         visual = q.get("visual") if isinstance(q.get("visual"), dict) else {}
-        if q["question_number"] not in worked_out or visual.get("type") == PICTURE_TYPE or q["question_number"] in built["notes"]:
+        pictured = visual.get("type") == PICTURE_TYPE or match_list.picture_key(visual)
+        if q["question_number"] not in worked_out or pictured or q["question_number"] in built["notes"]:
             continue
         text = q["question_text"] + ("\nChoices: " + " | ".join(q["options"]) if q.get("options") else "")
+        matched = match_list.read(visual)
+        if matched:                                      # a matching exercise: its items and what they are answered from
+            text += ("\n" + "\n".join(f"{match_list.label(i)}. {words}" for i, words in enumerate(matched[0]))
+                     + "\nChoices: " + " | ".join(matched[1]))
         entry = {"question_number": q["question_number"], "question_text": text, "answer": q["answer"]}
         if visual.get("type") == "data_table":          # the table it is answered from goes with it
             entry["visual"] = visual

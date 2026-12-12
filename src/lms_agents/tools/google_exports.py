@@ -359,8 +359,29 @@ def _bank_choices(entries: list[str], right: str, stem: str) -> list[str]:
     return entries
 
 
+def _match_parts(q: dict) -> tuple[list[str], list[str]] | None:
+    """A matching exercise kept as one question (``match_list``, Phase 201) as a Form can hold it: its items
+    and the choices they are answered from, each on one line. None when the question is not one, or when two of
+    its choices read the same on a Form: Google refuses those, so that question is one to write an answer to."""
+    from src.lms_agents.tools import match_list
+
+    found = match_list.read(q.get("visual"))
+    if not found:
+        return None
+    rows = [_one_line(plain_math(row)) for row in found[0]]
+    options = [_one_line(plain_math(option)) for option in found[1]]
+    if not all(rows) or not all(options) or len({_norm(option) or option.lower() for option in options}) != len(options):
+        return None
+    return rows, options
+
+
 def form_plan(row: dict) -> dict:
-    """What the Form holds, in order, with image sources keyed by question position."""
+    """What the Form holds, in order, with image sources keyed by question position.
+
+    ``graded`` and ``manual`` count questions as the sheet numbers them. A matching exercise is one question on
+    the sheet and several items here (its directions, then a pick for each part: 8a, 8b, 8c), so ``parts`` says
+    which items belong to one: ``{item index: [index of its directions, whether the whole exercise marks itself]}``."""
+    from src.lms_agents.tools import match_list
     from src.lms_agents.tools.answer_rules import grading_key
     from src.lms_agents.tools.assignment_docx import check_exportable
     from src.lms_agents.tools.slide_artwork import question_art
@@ -415,6 +436,7 @@ def form_plan(row: dict) -> dict:
         items.append({"title": "Word bank", "textItem": {}, "description": "\n".join(bank)[:TEXT_LIMIT]})
 
     pictures: list[tuple[int, dict]] = []
+    parts: dict[int, list] = {}
     graded = manual = 0
     work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
     from_file = work_order.get("source") == "teacher_file"       # a quiz read from the teacher's own file (Phase 162)
@@ -434,6 +456,50 @@ def form_plan(row: dict) -> dict:
         points = _points(entry.get("points", 1))
         stem = str(q.get("question_text") or q.get("text") or "").strip()
         kind = str(q.get("question_type") or "")
+        matching = _match_parts(q) if not entry.get("analytic_rubric") else None
+        if matching:
+            # A matching exercise stays one question, numbered as the teacher's file numbers it (Phase 201): its
+            # directions once, then a pick for each part (8a, 8b, 8c) that marks itself from the key's own line.
+            rows, choices = matching
+            words = notation(stem, work_order.get("grade_level")) if (
+                secondary(work_order.get("grade_level")) and not content.get("sources")) else stem
+            words = plain_math(words)
+            numbered = number not in (None, "")
+            head, rest = _title_and_rest(words)
+            lead: dict = {"title": f"{number}. {head}" if numbered else head, "textItem": {}}
+            if len(words) + (len(str(number)) + 2 if numbered else 0) > TITLE_LIMIT:
+                lead = {"title": f"Question {number}" if numbered else "Question", "textItem": {},
+                        "description": words[:TEXT_LIMIT]}
+            elif rest:
+                lead["description"] = rest
+            directions = len(items)
+            items.append(lead)
+            said = match_list.part_answers(answer, len(rows)) or [""] * len(rows)
+            rights = [_choice_answer(choices, given) for given in said]
+            each = points // len(rows) if points % len(rows) == 0 else 1
+            picked = "RADIO" if len(choices) <= BANK_BUTTONS else "DROP_DOWN"
+            if key_of_picture := match_list.picture_key(q.get("visual")):     # the picture it is answered from, on its first part
+                pictures.append((len(items), {"type": "file_picture", "key": key_of_picture}))
+            for index, (matched, right) in enumerate(zip(rows, rights)):
+                name = f"{number}{match_list.label(index)}" if numbered else match_list.label(index)
+                part: dict = {"title": f"{name}. {matched}"}
+                if len(part["title"]) > TITLE_LIMIT:
+                    part = {"title": name, "description": matched[:TEXT_LIMIT]}
+                question = {"required": True, "choiceQuestion": {"type": picked, "options": [{"value": c} for c in choices]}}
+                if right:
+                    question["grading"] = {"pointValue": each, "correctAnswers": {"answers": [{"value": right}]}}
+                part["questionItem"] = {"question": question}
+                parts[len(items)] = [directions, all(rights)]
+                items.append(part)
+            if all(rights):
+                graded += 1
+            else:          # the key names no choice for a part: the teacher marks that part in Forms
+                manual += 1
+            continue
+        if match_list.read(q.get("visual")):
+            # A matching exercise a Form cannot hold a part at a time is one answer to write, with its list as
+            # a picture: the teacher marks it, and its key line ("a. …; b. …") is never what a student must type.
+            kind = "open_response"
         options = _choices(q)
         if options is None and kind != "open_response" and not entry.get("analytic_rubric"):
             # A sheet's writer has no field for choices and writes them into the question. They are the Form's
@@ -531,7 +597,7 @@ def form_plan(row: dict) -> dict:
     for item in items:          # whatever built it, no title leaves with a line break in it
         item["title"] = _one_line(item.get("title"))
     return {"title": _one_line(title), "description": instructions[:TEXT_LIMIT],
-            "items": items, "pictures": pictures, "graded": graded, "manual": manual}
+            "items": items, "pictures": pictures, "parts": parts, "graded": graded, "manual": manual}
 
 
 def _figure_art(content: dict, q: dict) -> str:
@@ -633,6 +699,7 @@ async def _discard(api, form_id: str) -> None:
 
 async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
     """Create the Form in the teacher's Drive. Returns {url, responder_url, graded, manual, plain, pictures_missing}.
+    ``graded`` and ``manual`` count questions as the sheet numbers them (``form_plan``); ``plain`` counts items.
 
     The quiz goes in as one request. When Google refuses it (a 400), it says why only in words Lulia keeps for
     its own log, and one item it will not take must not cost the teacher the Form: a fresh Form is filled one
@@ -690,10 +757,16 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
                                             "your Drive. Save it as a Google Doc for now, and press Report a "
                                             "problem so Lulia can be fixed.", 422) from None
     graded, manual = plan["graded"], plan["manual"]
+    lost = set()
     for index in plain:         # a question that went in plainly no longer marks itself
         question = (plan["items"][index].get("questionItem") or {}).get("question") or {}
         if "correctAnswers" in (question.get("grading") or {}):
-            graded, manual = graded - 1, manual + 1
+            # A matching exercise is one question however many of its parts went in plainly, and it is counted
+            # here only if it was counted as marking itself.
+            question_of, counted = plan["parts"].get(index, (index, True))
+            if counted:
+                lost.add(question_of)
+    graded, manual = graded - len(lost), manual + len(lost)
 
     missing = 0
     attached = set()
