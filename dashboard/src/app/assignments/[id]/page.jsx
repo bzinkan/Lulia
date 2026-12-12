@@ -18,6 +18,7 @@ import UseInClass from '@/components/UseInClass';
 import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import ClickableSheet from '@/components/sheets/ClickableSheet';
+import ProjectionDeck from '@/components/sheets/ProjectionDeck';
 import EditableSlides from '@/components/sheets/EditableSlides';
 import SheetEditor from '@/components/sheets/SheetEditor';
 import { changeCount, slidePayload, stripMarks } from '@/lib/slideEdit.mjs';
@@ -538,7 +539,9 @@ export default function AssignmentDetail() {
               </div>
         )}
         {!ownSheet && !generating && !failed && !(showingSlides && !html) && <VideoAnswerKey rows={tab === 'teacher' && assignment.video_answer_sources}>
-        {html && typingOnSlides ? (
+        {html && isDeck && tab === 'student' && !canEdit ? (
+          <ProjectionDeck key={assignment.assignment_id} title={assignment.title} html={html} notesHtml={keyHtml} />
+        ) : html && typingOnSlides ? (
           <EditableSlides
             key={slidesFrame}
             title={`${assignment.title} (student slides)`}

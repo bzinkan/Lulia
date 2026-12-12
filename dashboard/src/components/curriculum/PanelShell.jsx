@@ -26,7 +26,7 @@ export default function PanelShell({ titleId, onClose, unsaved = false, what = '
   return createPortal(
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[110] p-4" onClick={requestClose}>
       <div ref={box} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onClick={(e) => e.stopPropagation()}
-        className="relative rounded-card p-6 w-full max-w-xl max-h-[92vh] overflow-y-auto outline-none"
+        className="fn-curriculum-dialog relative rounded-card p-6 w-full max-w-xl max-h-[92vh] overflow-y-auto outline-none"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}>
         <button type="button" onClick={requestClose} aria-label="Close" className="absolute right-4 top-4 rounded-lg p-1" style={{ color: 'var(--text-mid)' }}>
           <X className="w-5 h-5" aria-hidden="true" />

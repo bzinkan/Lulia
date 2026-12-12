@@ -1,0 +1,212 @@
+/* The teacher shell supplies the palette to its portals as well as the work area. */
+@font-face {
+  font-family: 'Instrument Serif';
+  src: url('/fonts/instrument-serif.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'DM Sans';
+  src: url('/fonts/dm-sans.woff2') format('woff2');
+  font-weight: 100 1000;
+  font-display: swap;
+}
+
+:root {
+  --font-display: 'Instrument Serif', Georgia, serif;
+  --font-sans: 'DM Sans', 'Segoe UI', sans-serif;
+}
+/* Retro Earth belongs to teacher pages and their dialogs. The evergreen rail
+   and Night Lab keep their own colors. */
+body:has(main.fieldnotes) {
+  --warm-bg: #F5EDE0;
+  --warm-card: #FFFAF3;
+  --cream: #FAF5ED;
+  --text-dark: #3D2B1F;
+  --text-mid: #6B5344;
+  --text-light: #9A8678;
+  --text-muted: #795F4F;
+  --border: #E8DDD0;
+  --control-border: #C5B29D;
+  --selection-bg: #F8E3D6;
+  --selection-border: #DEAC95;
+  --coral: #D86C52;
+  --coral-light: #E8927A;
+  --coral-dark: #C25A3E;
+  --action-terracotta: #B24E39;
+  --action-terracotta-hover: #9F422F;
+  --action-terracotta-pressed: #873728;
+  --action-focus: #275D63;
+  --sage: #6BA08A;
+  --sage-light: #8FBFAB;
+  --mustard: #DAB04E;
+  --mustard-light: #E8C872;
+  --teal: #4E8C96;
+  --teal-light: #6AABB5;
+  --dusty-pink: #C3787E;
+  --plum: #8C5A82;
+  --warm-brown: #78503C;
+  --wash-rose: #EED5CE;
+  --wash-gold: #F1DCA8;
+  --wash-sage: #CEDFD4;
+  --wash-teal: #D1E2E2;
+  --cabinet-heading: var(--font-display);
+  background: var(--warm-bg);
+  color: var(--text-dark);
+  font-family: var(--font-sans);
+}
+body:has(main.fieldnotes) :where(button, input, textarea, select) { font-family: inherit; }
+.fieldnotes {
+  min-width: 0;
+  background: var(--warm-bg);
+  color: var(--text-dark);
+  font-family: var(--font-sans);
+}
+.fieldnotes .font-sans { font-family: var(--font-sans); }
+.fieldnotes :is(.font-serif, .font-heading) {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -.02em;
+}
+.fieldnotes :is(h1,h2,h3).font-serif {
+  line-height: 1.12;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.fieldnotes h1.font-serif { font-size: clamp(36px, 3.8vw, 54px); }
+.fieldnotes h2.font-serif { font-size: clamp(25px, 2.2vw, 32px); }
+.fieldnotes h3.font-serif { font-size: 23px; }
+.fieldnotes .action-secondary { border-color: var(--control-border); }
+.fieldnotes :is(button,a,input,textarea,select,summary):focus-visible {
+  outline: 3px solid var(--action-focus);
+  outline-offset: 3px;
+}
+.fieldnotes .bg-warm-card { background-color: var(--warm-card); }
+.fieldnotes .bg-warm-bg { background-color: var(--warm-bg); }
+.fieldnotes .text-text-dark { color: var(--text-dark); }
+.fieldnotes .text-text-light { color: var(--text-light); }
+.fieldnotes .border-border { border-color: var(--border); }
+.fieldnotes .rounded-card { border-radius: 14px; }
+.fieldnotes .teacher-content {
+  padding: clamp(16px, 2.3vw, 36px);
+  min-width: 0;
+}
+
+/* The class row scrolls independently of the date on crowded screens. */
+.fieldnotes .cabinet-classbar {
+  background: var(--warm-card);
+  border-bottom: 1px solid var(--border);
+  padding: 12px clamp(16px, 2.3vw, 36px);
+  container-type: inline-size;
+  z-index: 20;
+  position: sticky;
+  top: 0;
+}
+.classbar-inner { display: flex; align-items: center; gap: 20px; }
+.classbar-inner > .hide-scrollbar { flex: 1; min-width: 0; }
+.cabinet-classbar [role="tab"] {
+  border-radius: 28px;
+  color: var(--text-mid);
+  padding: 10px 15px;
+  gap: 9px;
+  line-height: 1.35;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 560;
+  scroll-snap-align: start;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex: none;
+}
+.cabinet-classbar [role="tab"]:hover { background: var(--selection-bg); color: var(--text-dark); }
+.cabinet-classbar [role="tab"][aria-selected="true"] {
+  background: var(--cream);
+  box-shadow: inset 0 -2px var(--coral);
+  color: var(--text-dark);
+  font-weight: 680;
+}
+.cabinet-classbar [role="tab"]:focus-visible { outline-offset: -3px; }
+.class-date { display: flex; gap: 8px; align-items: center; color: var(--text-mid); font-size: 14px; font-weight: 550; }
+@container (max-width: 595px) { .class-date { display: none; } }
+
+/* Class picker and account pages */
+.fieldnotes .cabinet-picker { padding-block: clamp(32px, 5vw, 74px); }
+.cabinet-picker h1 {
+  font: 400 clamp(40px, 4.6vw, 62px)/1.05 var(--font-display);
+  letter-spacing: -.035em;
+  margin-bottom: 12px;
+}
+.cabinet-picker .class-folder {
+  --wash: var(--wash-sage);
+  border-radius: 15px;
+  min-width: 0;
+  background: var(--warm-card);
+  border: 1px solid var(--border);
+  transition: transform .18s, box-shadow .18s;
+}
+.class-folder:nth-child(4n + 2) { --wash: var(--wash-gold); }
+.class-folder:nth-child(4n + 3) { --wash: var(--wash-rose); }
+.class-folder:nth-child(4n + 4) { --wash: var(--wash-teal); }
+.cabinet-picker .class-folder:hover { transform: translateY(-3px); box-shadow: 0 6px 18px var(--shadow); }
+.class-folder .class-thumbnail {
+  width: 68px;
+  height: 68px;
+  display: grid;
+  place-items: center;
+  background: var(--wash);
+  border-radius: 50%;
+}
+.class-folder .class-name { font: 400 31px/1.1 var(--font-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.fieldnotes:is([data-workspace="settings"], [data-workspace="billing"], [data-workspace="accommodations"]) :where(section,.bg-white) {
+  background-color: var(--warm-card);
+  border-color: var(--border);
+}
+.fieldnotes:is([data-workspace="settings"], [data-workspace="billing"], [data-workspace="accommodations"]) :is(.text-gray-900,.text-gray-800) { color: var(--text-dark); }
+.fieldnotes:is([data-workspace="settings"], [data-workspace="billing"], [data-workspace="accommodations"]) :is(.text-gray-600,.text-gray-500) { color: var(--text-muted); }
+.fieldnotes:is([data-workspace="settings"], [data-workspace="billing"], [data-workspace="accommodations"]) :is(.border-gray-200,.border-gray-300) { border-color: var(--border); }
+@media (max-width: 767px) {
+  .fieldnotes .cabinet-classbar, .fieldnotes .mobile-classbar { top: 56px; }
+  .fieldnotes .teacher-content { padding-inline: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fieldnotes .class-folder:hover, .fieldnotes .hover-lift:hover { transform: none; }
+}
+/* Keep the assistant within reach without covering classwork and print controls. */
+.lulia-launch { text-wrap: nowrap; }
+main.fieldnotes:has([role="dialog"]) ~ .lulia-launch { visibility: hidden; }
+@media (min-width: 768px) {
+  main.fieldnotes:has(~ .lulia-launch) .cabinet-classbar { padding-right: 152px; }
+  main.fieldnotes:has(.cabinet-classbar) ~ .lulia-launch {
+    top: 11px;
+    bottom: auto;
+    right: clamp(16px, 2.3vw, 36px);
+    border-radius: 24px;
+    box-shadow: none;
+  }
+}
+@media (max-width: 767px) {
+  .cabinet-mobilebar ~ .lulia-launch {
+    top: 6px;
+    bottom: auto;
+    right: 60px;
+    width: 63px;
+    font-size: 0;
+    justify-content: center;
+    gap: 3px;
+    padding-inline: 6px;
+    border-radius: 24px;
+    box-shadow: none;
+  }
+  .cabinet-mobilebar > a { min-width: 0; max-width: calc(100% - 116px); }
+  .cabinet-mobilebar > a .font-serif { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+  .cabinet-mobilebar:has([aria-expanded=true]) ~ .lulia-launch { display: none; }
+}
+.mobile-classbar button { overflow-wrap: anywhere; }
+
+.fieldnotes[data-workspace="assignments"] .bg-indigo-600 { background-color: var(--action-terracotta); }
+.fieldnotes[data-workspace="assignments"] :is(.bg-indigo-50,.hover\:bg-indigo-50:hover) { background-color: var(--selection-bg); }
+.fieldnotes[data-workspace="assignments"] :is(.text-indigo-600,.text-indigo-700,.hover\:text-indigo-700:hover) { color: var(--action-terracotta); }
+.fieldnotes[data-workspace="assignments"] :is(.focus\:ring-indigo-200,.focus\:ring-indigo-500):focus { --tw-ring-color: var(--action-focus); }
+.fieldnotes[data-workspace="assignments"] :is(.border-gray-300,.border-gray-200) { border-color: var(--border); }
+.fieldnotes[data-workspace="assignments"] .accent-indigo-600 { accent-color: var(--action-terracotta); }

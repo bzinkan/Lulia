@@ -20,5 +20,10 @@ export default function MainContentShell({ children, mode }) {
   }
   // The Lulia panel, when docked, takes its width from the page (--lulia-dock).
   const style = mode === 'environment' && !isStandaloneRoute(pathname) ? { marginRight: 'var(--lulia-dock, 0px)' } : undefined;
-  return <main className={cls} style={style}>{children}</main>;
+  const workspace = isStandaloneRoute(pathname) ? null : pathname.split('/')[1];
+  return (
+    <main className={workspace ? `fieldnotes ${cls}` : cls} style={style} data-workspace={workspace}>
+      {children}
+    </main>
+  );
 }

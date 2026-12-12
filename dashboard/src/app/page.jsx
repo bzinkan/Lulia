@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
+import BrandMark from '@/components/BrandMark';
 import Link from 'next/link';
 import { Check } from 'lucide-react';
 
@@ -76,11 +77,11 @@ function SampleSheet() {
 
 export default function LandingPage() {
   return (
-    <div className="min-h-screen" style={{ background: 'var(--warm-bg, #F5EDE0)' }}>
+    <div className="cabinet-landing min-h-screen" style={{ background: 'var(--warm-bg, #F5EDE0)' }}>
       {/* Top bar */}
       <header className="flex items-center justify-between px-6 md:px-10 py-5 max-w-6xl mx-auto">
         <div className="flex items-center gap-2">
-          <Image src="/icon.svg" alt="" width={36} height={36} />
+          <BrandMark />
           <div>
             <div className="font-serif text-[22px] leading-none" style={{ color: 'var(--text-dark, #1C1917)' }}>
               Lulia
@@ -152,7 +153,7 @@ export default function LandingPage() {
             <div key={title} className="hover-lift icon-hover rounded-card p-6"
               style={{ background: 'var(--warm-card, white)', border: '1px solid var(--border, #E7E5E4)' }}>
               <div className="w-14 h-14 rounded-[14px] flex items-center justify-center mb-4"
-                style={{ background: `${accent}14`, border: '1px solid var(--border, #E7E5E4)' }}>
+                style={{ background: `color-mix(in srgb, ${accent} 12%, var(--warm-card))`, border: '1px solid var(--border, #E7E5E4)' }}>
                 <Image src={`/icons/${icon}`} alt="" width={38} height={38} className="nav-icon-img" style={{ opacity: 0.95 }} />
               </div>
               <h3 className="font-serif text-[20px] mb-1.5" style={{ color: 'var(--text-dark, #1C1917)' }}>

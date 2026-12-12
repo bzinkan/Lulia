@@ -3,12 +3,14 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { BookOpen, Loader2, Sparkles, X } from 'lucide-react';
+import { BookOpen, Loader2, X } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import WorksheetFilters from '@/components/worksheets/WorksheetFilters';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
 import WorksheetPreviewModal from '@/components/worksheets/WorksheetPreviewModal';
 import PrintDialog from '@/components/PrintDialog';
+import LibraryHeader from '@/components/library/LibraryHeader';
+import styles from '@/components/library/Library.module.css';
 import {
   downloadWorksheet,
   fetchWorksheetLibraryEnabled,
@@ -165,20 +167,15 @@ function WorksheetLibraryPageInner() {
   }
 
   return (
-    <div className="max-w-[1400px] mx-auto">
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-serif text-[30px] leading-tight" style={{ color: 'var(--text-dark)' }}>Worksheet Library</h1>
-          <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
-            Ready-made lessons, reviews, quizzes and unit tests. Preview, print, download, or add one to a class. No credits.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 text-[13px] font-bold" style={{ color: 'var(--text-light)' }}>
-          <Sparkles className="w-4 h-4" style={{ color: 'var(--mustard)' }} />
-          {loading ? 'Loading…' : `${total.toLocaleString()} worksheet${total === 1 ? '' : 's'}`}
-          {activeClass && <span>· opened on {gradeLabel(activeClass.grade_level)} {activeClass.subject}</span>}
-        </div>
-      </header>
+    <div className={styles.library}>
+      <LibraryHeader
+        title="Worksheet Library"
+        description="Ready-made lessons, reviews, quizzes and unit tests. Preview, print, download, or add one to a class. No credits."
+        records={[
+          ['On the shelf', loading ? 'Loading…' : `${total.toLocaleString()} worksheet${total === 1 ? '' : 's'}`],
+          ['Opened on', activeClass && [gradeLabel(activeClass.grade_level), activeClass.subject].filter(Boolean).join(' ')],
+        ]}
+      />
 
       {(message || error) && (
         <div
@@ -193,7 +190,7 @@ function WorksheetLibraryPageInner() {
         </div>
       )}
 
-      <div className="grid gap-5 md:grid-cols-[272px_1fr]">
+      <div className={styles.shelfLayout}>
         <WorksheetFilters
           facets={facets}
           filters={filters}
@@ -203,7 +200,7 @@ function WorksheetLibraryPageInner() {
           onSearchSubmit={() => setFilters(f => ({ ...f, q: searchDraft.trim() }))}
         />
 
-        <section>
+        <section className={styles.shelfGrid}>
           {filters.standard_code && (
             <div className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>
               <span>Aligned to</span>
@@ -247,7 +244,7 @@ function WorksheetLibraryPageInner() {
             </div>
           ) : (
             <>
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <div className={styles.shelfItems}>
                 {items.map(ws => (
                   <WorksheetCard
                     key={ws.activity_id}

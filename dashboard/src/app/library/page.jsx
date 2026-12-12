@@ -8,6 +8,8 @@ import { useClassContext } from '@/components/ClassContext';
 import { uploadText } from '@/lib/standardsShelf.mjs';
 import ImportedReports from '@/components/report-share/ImportedReports';
 import CreatedWork from '@/components/library/CreatedWork';
+import LibraryHeader from '@/components/library/LibraryHeader';
+import styles from '@/components/library/Library.module.css';
 import {enabledReportFolders} from '@/lib/growthReportLinks.mjs';
 import {useReportShareConfig} from '@/lib/useReportShareConfig';
 import { plainError } from '@/lib/plainError.mjs';
@@ -20,7 +22,6 @@ const UPLOAD_TYPES = [
     icon: 'star.png',
     endpoint: '/api/v1/upload/standards',
     accept: '.json,.pdf,.docx,.txt',
-    accent: 'var(--coral)',
   },
   {
     id: 'curriculum',
@@ -29,7 +30,6 @@ const UPLOAD_TYPES = [
     icon: 'calendar.png',
     endpoint: '/api/v1/upload/curriculum',
     accept: '.pdf,.docx,.txt',
-    accent: 'var(--sage)',
   },
   {
     id: 'materials',
@@ -38,7 +38,6 @@ const UPLOAD_TYPES = [
     icon: 'document.png',
     endpoint: '/api/v1/upload/materials',
     accept: '.pdf,.docx,.txt',
-    accent: 'var(--mustard)',
   },
 ];
 
@@ -215,16 +214,15 @@ export default function ContentLibrary() {
   }
 
   return (
-    <div className="max-w-[1200px] mx-auto">
-      {/* Header */}
-      <div className="mb-6">
-        <h1 className="font-serif text-[26px]" style={{ color: 'var(--text-dark)' }}>
-          Content Library
-        </h1>
-        <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
-          Find your created work, uploads, and teaching references
-        </p>
-      </div>
+    <div className={styles.library}>
+      <LibraryHeader
+        title="Content Library"
+        description="Find your created work, uploads, and teaching references."
+        records={[
+          ['Class', activeClass?.name || 'No class selected'],
+          ['Subject', activeClass?.subject],
+        ]}
+      />
 
       <CreatedWork key={activeClassId} classId={activeClassId} className={activeClass?.name} allowUnfiled={environment !== 'high_school'} />
 
@@ -234,7 +232,7 @@ export default function ContentLibrary() {
         <summary className="cursor-pointer font-serif text-xl">Imported reports</summary>
         {showReports && <div className="mt-3"><ImportedReports key={activeClassId} classId={activeClassId} className={activeClass?.name} folders={reportFolders}/></div>}
       </details>}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+      <div className={styles.uploads}>
         {UPLOAD_TYPES.map(type => {
           const isUploading = uploading === type.id;
           const isValidating = validating === type.id;
@@ -254,32 +252,16 @@ export default function ContentLibrary() {
               <button
                 onClick={() => fileRefs.current[type.id]?.click()}
                 disabled={isBusy}
-                className="hover-lift w-full flex flex-col items-center gap-3 p-6 rounded-card transition-all disabled:opacity-50"
-                style={{
-                  background: 'var(--warm-card)',
-                  border: '2px dashed var(--border)',
-                }}
+                className={styles.upload}
+                data-kind={type.id}
               >
-                {isBusy ? (
-                  <div className="w-12 h-12 flex items-center justify-center">
-                    <Loader2
-                      className="w-8 h-8 animate-spin"
-                      style={{ color: type.accent }}
-                    />
-                  </div>
-                ) : (
-                  <Image
-                    src={`/icons/${type.icon}`}
-                    alt=""
-                    width={48}
-                    height={48}
-                    style={{ opacity: 0.85 }}
-                  />
-                )}
-                <span className="font-bold text-[14px]" style={{ color: 'var(--text-dark)' }}>
-                  {type.label}
+                <span className={styles.uploadArt}>
+                  {isBusy ? <Loader2 className="h-8 w-8 animate-spin" /> : (
+                    <Image src={`/icons/${type.icon}`} alt="" width={44} height={44} />
+                  )}
                 </span>
-                <span className="text-[12px]" style={{ color: 'var(--text-light)' }}>
+                <span className={styles.uploadTitle}>{type.label}</span>
+                <span className={styles.uploadSummary}>
                   {isValidating ? 'Checking document...' : isUploading ? 'Processing...' : type.desc}
                 </span>
               </button>
@@ -290,7 +272,7 @@ export default function ContentLibrary() {
 
       <p className="text-[13px] -mt-5 mb-8" style={{ color: 'var(--text-mid)' }}>
         Want a worksheet of your own graded?{' '}
-        <Link href="/create?upload=1" className="font-bold" style={{ color: 'var(--coral)' }}>Upload my own worksheet</Link>
+        <Link href="/create?upload=1" className="font-bold" style={{ color: 'var(--action-terracotta)' }}>Upload my own worksheet</Link>
       </p>
 
       {activeClassId && (
@@ -326,13 +308,13 @@ export default function ContentLibrary() {
                 {validationResult.message}
               </p>
               {!validationResult.valid && validationResult.detected_type && (
-                <p className="text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
+                <p className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
                   This looks more like: <strong>{validationResult.detected_type}</strong>
                   {validationResult.confidence && ` (${Math.round(validationResult.confidence * 100)}% confidence)`}
                 </p>
               )}
               {validationResult.format_info && (
-                <p className="text-[11px] mt-1" style={{ color: 'var(--text-light)' }}>
+                <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
                   {validationResult.format_info}
                 </p>
               )}
@@ -355,7 +337,7 @@ export default function ContentLibrary() {
                 </button>
               </div>
             </div>
-            <button onClick={cancelUpload} style={{ color: 'var(--text-light)' }}>
+            <button onClick={cancelUpload} style={{ color: 'var(--text-muted)' }}>
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -434,13 +416,13 @@ export default function ContentLibrary() {
           <h3 className="font-serif text-[18px] mb-1" style={{ color: 'var(--text-dark)' }}>
             No sources uploaded yet
           </h3>
-          <p className="text-[13px]" style={{ color: 'var(--text-light)' }}>
+          <p className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
             Upload curriculum guides or teaching materials to build your Knowledge Base
           </p>
         </div>
       ) : (
         <div
-          className="rounded-card overflow-hidden"
+          className={`rounded-card ${styles.table}`}
           style={{
             background: 'var(--warm-card)',
             border: '1px solid var(--border)',
@@ -453,7 +435,7 @@ export default function ContentLibrary() {
                   <th
                     key={h}
                     className="text-left px-4 py-3 font-semibold text-[11px] uppercase tracking-wider"
-                    style={{ color: 'var(--text-light)' }}
+                    style={{ color: 'var(--text-muted)' }}
                   >
                     {h}
                   </th>
@@ -488,7 +470,7 @@ export default function ContentLibrary() {
                         {s.processing_status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-[11px]" style={{ color: 'var(--text-light)' }}>
+                    <td className="px-4 py-3 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                       {new Date(s.uploaded_at).toLocaleDateString()}
                     </td>
                   </tr>
@@ -545,7 +527,7 @@ function ClassroomDnaPanel({ dna, activeClass, analyzing, onAnalyze, onSave }) {
           )}
           <button onClick={onAnalyze} disabled={analyzing}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
-            style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)' }}>
+            style={{ background: 'var(--cream)', color: 'var(--action-terracotta)', border: '1px solid var(--border)' }}>
             {analyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
             Analyze
           </button>
@@ -565,13 +547,13 @@ function ClassroomDnaPanel({ dna, activeClass, analyzing, onAnalyze, onSave }) {
             Summary headline
             <input value={headline} onChange={e => setHeadline(e.target.value)}
               className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
-              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+              style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }} />
           </label>
           <label className="block text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
             Learned notes
             <textarea value={lines} onChange={e => setLines(e.target.value)} rows={6}
               className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
-              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+              style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }} />
           </label>
           <div className="flex gap-2">
             <button onClick={save}
@@ -600,8 +582,8 @@ function ClassroomDnaPanel({ dna, activeClass, analyzing, onAnalyze, onSave }) {
               ))}
             </div>
           </div>
-          <div className="rounded-xl p-4" style={{ background: 'rgba(216,108,82,0.08)', border: '1px solid rgba(216,108,82,0.25)' }}>
-            <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--coral)' }}>
+          <div className="rounded-xl p-4" style={{ background: 'var(--selection-bg)', border: '1px solid var(--selection-border)' }}>
+            <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--action-terracotta)' }}>
               Next best action
             </div>
             <p className="text-[14px] mt-2" style={{ color: 'var(--text-dark)' }}>

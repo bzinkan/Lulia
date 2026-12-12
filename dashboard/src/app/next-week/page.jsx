@@ -1,4 +1,5 @@
 'use client';
+import styles from './Week.module.css';
 import PlannedHumanities from '@/components/next-week/PlannedHumanities';
 import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
@@ -1065,7 +1066,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   if (!activeClassId) {
     return (
       <div className="max-w-[900px] mx-auto text-center py-16">
-        <CalendarDays className="w-12 h-12 mx-auto mb-4" style={{ color: 'var(--text-light)' }} />
+        <CalendarDays className="w-12 h-12 mx-auto mb-4" style={{ color: 'var(--text-muted)' }} />
         <h1 className="font-serif text-[24px]" style={{ color: 'var(--text-dark)' }}>Select a class</h1>
         <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
           Next Week packs are built from a class curriculum and materials.
@@ -1075,22 +1076,20 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   }
 
   return (
-    <div className="max-w-[1120px] mx-auto space-y-6 pb-24">
-      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-        <div>
-          <h1 className="font-serif text-[28px]" style={{ color: 'var(--text-dark)' }}>
-            Next Week
-          </h1>
-          <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
-            {activeClass?.name} · {weekLabel} · {usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}
+    <div className={`${styles.page} max-w-[1120px] mx-auto space-y-6 pb-24`}>
+      <header className={styles.header}>
+        <div className={styles.heading}>
+          {activeClass?.name && <p className={styles.className}>{activeClass.name}</p>}
+          <h1>Next Week</h1>
+          <p className={styles.dates}>
+            <span>{weekLabel}</span>
+            <span>{usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}</span>
           </p>
-          {/* The same week as the Calendar shows it: its lessons, what is made and what is printed (Phase 167). */}
-          <Link href={`/calendar?week=${weekDate}`} className="inline-block mt-1 text-[13px] font-bold underline underline-offset-2"
-            style={{ color: 'var(--coral)' }}>
-            See this week on the Calendar ›
+          <Link href={`/calendar?week=${weekDate}`} className={styles.calendar}>
+            <CalendarDays size={15} aria-hidden="true" /> See this week on the Calendar
           </Link>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className={styles.actions}>
           <Link href="/library"
             className="action-secondary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
             <Upload className="w-4 h-4" /> Add materials
@@ -1102,7 +1101,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             {busy ? 'Building your week...' : weekBuilt ? 'Start this week over' : 'Build preview'}
           </button>
         </div>
-      </div>
+      </header>
 
       {error && (
         <div role="alert" className="rounded-card p-4 text-[13px]" style={{ background: '#FEF2F2', color: '#B91C1C', border: '1px solid #EF4444' }}>
@@ -1150,7 +1149,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           </h2>
           {pacing && (
             <button type="button" disabled={planningBusy} onClick={changeFocusMode}
-              className="text-[13px] font-bold underline underline-offset-2 disabled:opacity-50" style={{ color: 'var(--coral)' }}>
+              className="text-[13px] font-bold underline underline-offset-2 disabled:opacity-50" style={{ color: 'var(--action-terracotta)' }}>
               {usePacing ? 'Plan by unit or standards' : 'Use the pacing map'}
             </button>
           )}
@@ -1171,7 +1170,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
         {focus?.failed && (
           <p role="alert" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-semibold" style={{ color: 'var(--red)' }}>
             Lulia couldn&apos;t load this class&apos;s units and lessons. Everything you saved is still there.
-            <button type="button" onClick={() => setFocusRefresh(n => n + 1)} className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+            <button type="button" onClick={() => setFocusRefresh(n => n + 1)} className="font-bold underline underline-offset-2" style={{ color: 'var(--action-terracotta)' }}>
               Try again
             </button>
           </p>
@@ -1190,7 +1189,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
         <YearDue classId={activeClassId} due={focus?.year_due} disabled={planningBusy} onWritten={() => setFocusRefresh(n => n + 1)} />
 
         {focus && (
-          <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_0.75fr] gap-5 mt-4">
+          <div className={styles.focusFields}>
             {usePacing ? (
               <div id="next-week-lessons" tabIndex={-1}>
                 <PacingSchedule pacing={pacing} slots={pacingSlots} from={startDate} onLessonChange={changePacedLesson} disabled={planningBusy}
@@ -1201,43 +1200,39 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                     HMH worksheets for this class
                     <select value={hmhUse} disabled={planningBusy} onChange={e => saveClassSettings({ hmh_use: e.target.value })}
                       className="mt-1 w-full rounded-lg px-2.5 py-1.5 text-[13px] font-normal"
-                      style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+                      style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }}>
                       <option value="print">I print HMH&apos;s</option>
                       <option value="online">Students use HMH online</option>
                       <option value="both">Both: printed and online</option>
                       <option value="lulia">Lulia makes its own</option>
                     </select>
                     <span className="block mt-1 font-normal text-[12px]" style={{ color: 'var(--text-mid)' }}>{HMH_USE_HINTS[hmhUse] || HMH_USE_HINTS.print} Saved for this class.</span>
-                    {hmhNote && <span role="status" className="block mt-1 text-[12px]" style={{ color: 'var(--coral)' }}>{hmhNote}</span>}
+                    {hmhNote && <span role="status" className="block mt-1 text-[12px]" style={{ color: 'var(--action-terracotta)' }}>{hmhNote}</span>}
                   </label>
                 )}
                 {pacing.hmh_open > 0 && (
                   <p className="mt-2 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
                     {pacing.hmh_open} of these lessons {pacing.hmh_open === 1 ? 'has' : 'have'} no HMH lesson yet.{' '}
-                    <Link href={`/curriculum/hmh?class=${activeClassId}`} className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
+                    <Link href={`/curriculum/hmh?class=${activeClassId}`} className="font-bold underline underline-offset-2" style={{ color: 'var(--action-terracotta)' }}>
                       Match {pacing.hmh_open === 1 ? 'it' : 'them'} for the student book pages
                     </Link>
                   </p>
                 )}
               </div>
-            ) : <div>
-              {focusUnits.length > 0 && (
-                <>
-                  <label htmlFor="week-unit" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
-                    Unit
-                  </label>
-                  <select id="week-unit" value={unitId} disabled={busy} onChange={e => chooseUnit(e.target.value)}
-                    className="w-full rounded-xl px-3 py-2 text-[14px]"
-                    style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
-                    {focus.source !== 'curriculum' && <option value="">Choose a unit...</option>}
-                    {focusUnits.map(unit => (
-                      <option key={unit.unit_id} value={unit.unit_id}>
-                        {unit.name}{unit.unit_id === focus.current_unit_id ? ' (current)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </>
-              )}
+            ) : focusUnits.length > 0 && <div>
+              <label htmlFor="week-unit" className="block text-[12px] font-bold mb-1" style={{ color: 'var(--text-mid)' }}>
+                Unit
+              </label>
+              <select id="week-unit" value={unitId} disabled={busy} onChange={e => chooseUnit(e.target.value)}
+                className="w-full rounded-xl px-3 py-2 text-[14px]"
+                style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }}>
+                {focus.source !== 'curriculum' && <option value="">Choose a unit...</option>}
+                {focusUnits.map(unit => (
+                  <option key={unit.unit_id} value={unit.unit_id}>
+                    {unit.name}{unit.unit_id === focus.current_unit_id ? ' (current)' : ''}
+                  </option>
+                ))}
+              </select>
 
               {chosenUnit && chosenUnit.standards.length > 0 && (
                 <fieldset className="mt-3" disabled={busy}>
@@ -1246,7 +1241,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                       Standards for this week
                     </legend>
                     <div className="flex gap-3 text-[12px] font-semibold">
-                      <button type="button" onClick={() => setPickedCodes(chosenUnit.standards.map(s => s.code))} style={{ color: 'var(--coral)' }}>
+                      <button type="button" onClick={() => setPickedCodes(chosenUnit.standards.map(s => s.code))} style={{ color: 'var(--action-terracotta)' }}>
                         All
                       </button>
                       <button type="button" onClick={() => setPickedCodes([])} style={{ color: 'var(--text-mid)' }}>
@@ -1259,8 +1254,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                       const picked = pickedCodes.includes(standard.code);
                       return (
                         <label key={standard.code} className="flex items-start gap-2 rounded-xl px-3 py-2 cursor-pointer focus-within:ring-2"
-                          style={{ background: picked ? 'var(--cream)' : 'white', border: picked ? '1px solid var(--coral)' : '1px solid var(--border)' }}>
-                          <input type="checkbox" checked={picked} onChange={() => toggleCode(standard.code)} className="mt-0.5" style={{ accentColor: 'var(--coral)' }} />
+                          style={{ background: picked ? 'var(--selection-bg)' : 'var(--warm-card)', border: picked ? '1px solid var(--selection-border)' : '1px solid var(--border)' }}>
+                          <input type="checkbox" checked={picked} onChange={() => toggleCode(standard.code)} className="mt-0.5" style={{ accentColor: 'var(--action-terracotta)' }} />
                           <span className="text-[11px] font-mono font-bold flex-shrink-0 mt-0.5" style={{ color: 'var(--text-mid)' }}>{standard.code}</span>
                           <span className="flex-1 min-w-0 text-[13px]" style={{ color: 'var(--text-dark)' }}>
                             {standard.description || 'Wording not on file'}
@@ -1297,7 +1292,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               <textarea id="week-note" value={note} disabled={planningBusy} maxLength={NOTE_LIMIT} rows={5} onChange={e => editPlanningNote(e.target.value)}
                 placeholder="For example: microscope lab on Wednesday, no homework on Friday."
                 className="w-full rounded-xl px-3 py-2 text-[13px] resize-none"
-                style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+                style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }} />
               {evidenceNotice && <p role="status" className="mt-2 text-xs text-stone-700">{evidenceNotice}</p>}
             </div>
           </div>
@@ -1317,7 +1312,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             </div>
             <button onClick={analyzeDna} disabled={busy}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
-              style={{ background: 'var(--cream)', color: 'var(--coral)' }}>
+              style={{ background: 'var(--cream)', color: 'var(--action-terracotta)' }}>
               <RefreshCw className="w-3.5 h-3.5" /> Refresh
             </button>
           </div>
@@ -1349,14 +1344,14 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               First day
               <input type="date" value={startDate} disabled={planningBusy} onChange={e => changeFirstDay(e.target.value)}
                 className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
-                style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }} />
+                style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }} />
             </label>
             <label className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
               Teaching days
               <select value={selectedDayCount} disabled={planningBusy || availableDayCount === 0}
                 onChange={e => { setDays(Number(e.target.value)); resetPreview(); }}
                 className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
-                style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+                style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }}>
                 {availableDayCount === 0 && <option value={0}>0 days</option>}
                 {[1, 2, 3, 4, 5].slice(0, availableDayCount).map(d => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}
               </select>
@@ -1370,7 +1365,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             <select value={periodLength || 50} disabled={planningBusy}
               onChange={e => saveClassSettings({ period_length_minutes: Number(e.target.value) })}
               className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
-              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+              style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }}>
               {[...new Set([...CLASS_LENGTHS, periodLength || 50])].sort((a, b) => a - b).map(minutes => (
                 <option key={minutes} value={minutes}>{minutes} minutes</option>
               ))}
@@ -1386,9 +1381,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 <button key={id} onClick={() => toggleMaterial(id)}
                   className="flex items-start gap-2 rounded-xl px-3 py-2 text-[12px] font-bold text-left"
                   style={{
-                    background: active ? 'rgba(216,108,82,0.1)' : 'var(--cream)',
-                    color: active ? 'var(--coral)' : 'var(--text-mid)',
-                    border: active ? '1px solid var(--coral)' : '1px solid var(--border)',
+                    background: active ? 'var(--selection-bg)' : 'var(--cream)',
+                    color: active ? 'var(--action-terracotta)' : 'var(--text-mid)',
+                    border: active ? '1px solid var(--selection-border)' : '1px solid var(--border)',
                   }}>
                   <Icon className="w-4 h-4 mt-0.5 flex-shrink-0" />
                   <span>{label}<span className="block font-normal text-[11px]" style={{ color: 'var(--text-mid)' }}>{hint}</span></span>
@@ -1410,7 +1405,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                     {COUNT_LABELS[id]}
                     <select value={counts[id] || ''} onChange={e => saveClassSettings({ question_counts: { [id]: Number(e.target.value) } })}
                       className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
-                      style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+                      style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }}>
                       {[...new Set([...(countChoices[id] || []), counts[id]])].filter(Boolean).sort((a, b) => a - b).map(n => (
                         <option key={n} value={n}>{n} questions</option>
                       ))}
@@ -1427,7 +1422,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             Level
             <select value={level} disabled={planningBusy} onChange={e => saveClassSettings({ level: e.target.value })}
               className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
-              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+              style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }}>
               {LEVELS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
             <span className="block mt-1 font-normal text-[11px]">
@@ -1438,7 +1433,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             Printing
             <select value={printLook} disabled={planningBusy} onChange={e => saveClassSettings({ print_look: e.target.value })}
               className="mt-1 w-full rounded-xl px-3 py-2 text-[13px]"
-              style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}>
+              style={{ border: '1px solid var(--control-border)', background: 'var(--warm-card)', color: 'var(--text-dark)' }}>
               {PRINT_LOOKS.map(look => <option key={look.id} value={look.id}>{look.label}</option>)}
             </select>
             <span className="block mt-1 font-normal text-[11px]">
@@ -1455,9 +1450,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                     onClick={() => saveClassSettings({ grouping: active ? grouping.filter(g => g !== id) : [...grouping, id] })}
                     className="rounded-full px-3 py-1.5 text-[12px] font-bold disabled:opacity-50"
                     style={{
-                      background: active ? 'rgba(216,108,82,0.1)' : 'white',
-                      color: active ? 'var(--coral)' : 'var(--text-mid)',
-                      border: active ? '1px solid var(--coral)' : '1px solid var(--border)',
+                      background: active ? 'var(--selection-bg)' : 'var(--warm-card)',
+                      color: active ? 'var(--action-terracotta)' : 'var(--text-mid)',
+                      border: active ? '1px solid var(--selection-border)' : '1px solid var(--border)',
                     }}>
                     {label}
                   </button>
@@ -1504,7 +1499,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               <WeekFiles planId={pack?.plan_id || plan?.plan_id} disabled={planningBusy}
                 fileBase={`${activeClass?.name || 'Class'} - week of ${weekDate}`}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50"
-                style={{ background: 'white', color: 'var(--text-dark)', border: '1px solid var(--border)' }} />
+                style={{ background: 'var(--warm-card)', color: 'var(--text-dark)', border: '1px solid var(--control-border)' }} />
               <button onClick={approve} disabled={planningBusy || pack?.status === 'complete'}
                 className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
                 {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
@@ -1534,11 +1529,11 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                   className="rounded-xl p-4 text-left transition-colors hover:bg-black/5"
                   style={{ background: 'var(--cream)', border: changed ? '2px solid var(--coral)' : '1px solid var(--border)' }}>
                   <div className="flex items-center justify-between gap-2">
-                    <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--coral)' }}>
+                    <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--action-terracotta)' }}>
                       {day.day} {day.date ? `· ${day.date}` : ''}
                     </div>
                     {changed && (
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{ background: 'var(--coral)' }}>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{ background: 'var(--action-terracotta)' }}>
                         CHANGED
                       </span>
                     )}
@@ -1573,7 +1568,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                   {(day.standards || []).length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-3">
                       {day.standards.map(code => (
-                        <span key={code} className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded" style={{ background: 'white', color: 'var(--text-mid)' }}>
+                        <span key={code} className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded" style={{ background: 'var(--warm-card)', color: 'var(--text-mid)' }}>
                           {code}
                         </span>
                       ))}
@@ -1582,7 +1577,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                   <div className="flex flex-wrap gap-1 mt-2">
                     {(day.work_orders || []).map((wo, idx) => (
                       <span key={idx} className="text-[10px] px-2 py-0.5 rounded-full"
-                        style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+                        style={{ background: 'var(--warm-card)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
                         {orderLabel(wo)}
                       </span>
                     ))}
@@ -1634,7 +1629,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             onClick={e => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--coral)' }}>
+                <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--action-terracotta)' }}>
                   {DAY_LABELS[shownDay.day] || shownDay.day} {shownDay.date ? `· ${shownDay.date}` : ''}
                 </div>
                 <h3 id="day-title" className="font-serif text-[22px] mt-1" style={{ color: 'var(--text-dark)' }}>
@@ -1649,7 +1644,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                       {storyHeading(dayStory(shownDay))}
                     </p>
                     <p className="text-[15px] font-semibold" style={{ color: 'var(--text-dark)' }}>{dayStory(shownDay).question}</p>
-                    <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>The title of this day’s sheets.</p>
+                    <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>The title of this day’s sheets.</p>
                   </div>
                 )}
               </div>
@@ -1661,7 +1656,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               <div className="mt-3 rounded-xl px-3 py-2" style={{ background: 'var(--cream)' }}>
                 <PacingLessonReference lesson={shownDay.pacing_lesson} />
                 {(shownDay.hmh_covers || []).length > 0 && (
-                  <p className="text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
+                  <p className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
                     Lulia makes no {shownDay.hmh_covers.map((part) => (part === 'exit_ticket' ? 'exit ticket' : 'worksheet')).join(' or ')} for
                     this day: your HMH book covers {shownDay.hmh_covers.length > 1 ? 'them' : 'it'}.
                   </p>
@@ -1669,7 +1664,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               </div>
             )}
             <div className="mt-3 flex flex-wrap items-start justify-between gap-3 rounded-xl px-3 py-2"
-              style={{ background: 'white', border: '1px solid var(--border)' }}>
+              style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--teal, #4E8C96)' }}>Learning objectives</p>
                 {(shownDay.learning_objectives || []).length ? (
@@ -1682,7 +1677,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               </div>
               <button type="button" onClick={() => setBoardDay(shownDay)}
                 className="action-primary rounded-xl px-3 py-2 text-[12px] font-bold">
-                Show on the board
+                Present
               </button>
             </div>
             {shownDay.pacing_lesson && (
@@ -1699,7 +1694,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 </span>
               ))}
               {(shownDay.work_orders || []).map((wo, idx) => (
-                <span key={idx} className="text-[11px] px-2 py-0.5 rounded-full" style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+                <span key={idx} className="text-[11px] px-2 py-0.5 rounded-full" style={{ background: 'var(--warm-card)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
                   {orderLabel(wo)}
                 </span>
               ))}
@@ -1711,13 +1706,13 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               <div className="mt-3 space-y-2" aria-label="Practice on your sites">
                 {practiceFor(planPractice, shownDay).map((line, idx) => (
                   <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2"
-                    style={{ background: 'white', border: '1px solid var(--border)' }}>
+                    style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
                     <p className="text-[13px]" style={{ color: 'var(--text-dark)' }}>
                       <span className="font-bold">Practice on {line.site_name}:</span> {line.what}{line.ref ? ` (${line.ref})` : ''}
                     </p>
                     <div className="flex gap-3 text-[12px] font-bold">
                       {browser && ['ixl', 'quill'].includes(line.site) && (
-                        <button type="button" style={{ color: 'var(--coral)' }} onClick={() => {
+                        <button type="button" style={{ color: 'var(--action-terracotta)' }} onClick={() => {
                           browser.open();
                           browser.task.command(`Assign this practice on ${line.site_name} for ${DAY_LABELS[line.day]}: ${line.what}${line.ref ? ` (${line.ref})` : ''}.`);
                         }}>
@@ -1725,7 +1720,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                         </button>
                       )}
                       {line.url && (
-                        <a href={line.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--coral)' }}>
+                        <a href={line.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--action-terracotta)' }}>
                           Open {line.site_name}
                         </a>
                       )}
@@ -1755,7 +1750,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 <li key={index} className="rounded-xl px-4 py-3" style={{ background: 'var(--cream)' }}>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>{step.phase}</span>
-                    <span className="text-[12px] flex-shrink-0" style={{ color: 'var(--text-light)' }}>{step.duration_minutes} min</span>
+                    <span className="text-[12px] flex-shrink-0" style={{ color: 'var(--text-muted)' }}>{step.duration_minutes} min</span>
                   </div>
                   <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>{step.description}</p>
                 </li>
@@ -1783,7 +1778,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                   <button type="button" onClick={() => makeAllSlides(sheets)}
                     disabled={sheets.some(item => slides[item.assignment_id]?.busy)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
-                    style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--border)' }}>
+                    style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--border)' }}>
                     <BookOpen className="w-3.5 h-3.5" /> Make slides for every worksheet
                   </button>
                 ) : null;
@@ -1806,7 +1801,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                   className="rounded-xl p-4" style={{ background: 'var(--cream)', border: changedSheets.includes(item.assignment_id) ? '2px solid var(--coral)' : '1px solid var(--border)' }}>
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>
+                      <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
                         {DAY_LABELS[String(item.day || '').toLowerCase().slice(0, 3)] || item.day} · {templateLabel(item.template)}
                       </div>
                       <h3 className="font-serif text-[18px] mt-1" style={{ color: 'var(--text-dark)' }}>
@@ -1836,33 +1831,33 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                     <div className="flex flex-wrap gap-2 mt-3">
                       <Link href={`/assignments/${item.assignment_id}${fromNextWeek(weekDate)}`}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
-                        style={{ background: 'white', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
+                        style={{ background: 'var(--warm-card)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
                         <FileText className="w-3.5 h-3.5" /> {item.template === 'teacher_guide' ? 'Open' : 'Open/Edit'}
                       </Link>
                       {item.template === 'teacher_guide' ? (
                         <button type="button" onClick={() => setBoardDay(dailyPlans.find(d => String(d.day || '').slice(0, 3).toLowerCase() === String(item.day || '').slice(0, 3).toLowerCase())
                           || { title: item.title, learning_objectives: [], procedures: [], guideId: item.assignment_id })}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
-                          style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
-                          <Presentation className="w-3.5 h-3.5" /> Show on the board
+                          style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--coral)' }}>
+                          <Presentation className="w-3.5 h-3.5" /> Present
                         </button>
                       ) : <ClassroomDraftButton preferredClassId={activeClassId} assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
                       {item.template === 'student_slides' && (
                         <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
-                          style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }} />
+                          style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--coral)' }} />
                       )}
                       {SLIDE_SOURCES.has(item.template) && (slides[item.assignment_id]?.deckId ? (
                         <Link href={`/assignments/${slides[item.assignment_id].deckId}${fromNextWeek(weekDate)}`}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
-                          style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
+                          style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--coral)' }}>
                           <BookOpen className="w-3.5 h-3.5" /> Open slides
                         </Link>
                       ) : (
                         <button type="button" onClick={() => makeSlides(item.assignment_id)}
                           disabled={slides[item.assignment_id]?.busy}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
-                          style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--border)' }}>
+                          style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--border)' }}>
                           {slides[item.assignment_id]?.busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookOpen className="w-3.5 h-3.5" />}
                           {slides[item.assignment_id]?.busy ? 'Making slides…' : 'Make slides'}
                         </button>
@@ -1874,7 +1869,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                             onClick={() => reviseArtifact(item.assignment_id, id)}
                             disabled={anyBusy}
                             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
-                            style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--border)' }}>
+                            style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--border)' }}>
                             {artifactBusy[key] ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Icon className="w-3.5 h-3.5" />}
                             {label}
                           </button>

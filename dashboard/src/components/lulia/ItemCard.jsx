@@ -117,7 +117,7 @@ export default function ItemCard({ item, compact = false }) {
   return (
     <section aria-label={item.title} className={`rounded-2xl ${compact ? 'p-3' : 'px-5 py-4'}`} style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
       <div className={`flex flex-wrap gap-3 ${compact ? '' : 'items-center'}`}>
-        <div className="flex-1 min-w-[220px]">
+        <div className="flex-1 min-w-[min(100%,220px)] break-words">
           <p className="text-[12.5px] font-extrabold" style={{ color: 'var(--text-mid)' }}>{item.title}</p>
           <p className={`${compact ? 'text-[13.5px]' : 'text-[15px]'} font-semibold leading-snug`} style={{ color: 'var(--text-dark)' }}>{item.body}</p>
         </div>
@@ -141,7 +141,7 @@ export default function ItemCard({ item, compact = false }) {
       )}
       {draftReady && (
         <div className="mt-3 pt-3 flex flex-wrap items-center gap-3" style={{ borderTop: '1px solid var(--border)' }}>
-          <div className="flex-1 min-w-[220px]">
+          <div className="flex-1 min-w-[min(100%,220px)] break-words">
             <p className="text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{draft.title || 'Your draft'}</p>
             <p className="text-[12.5px]" style={{ color: draft.status === 'prepared' ? '#92400E' : 'var(--text-mid)' }}>
               {draft.status === 'prepared' ? 'Lulia prepared this draft. It does not count until you keep it.' : 'Ready when you are.'}

@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import styles from '@/components/dashboard/Fieldnotes.module.css';
 import ItemCard, { Quiet } from './ItemCard';
 import { problemText, useLulia } from './LuliaContext';
 
@@ -42,18 +43,17 @@ export function MorningNote() {
   }
   const { note } = today;
   return (
-    <section aria-labelledby="lulia-note" className="px-6 py-5 rounded-[18px]" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', boxShadow: '0 4px 16px var(--shadow)' }}>
-      <p className="text-[13px] font-extrabold" style={{ color: 'var(--text-mid)' }}>{note.day}</p>
-      <h1 id="lulia-note" className="font-serif text-[28px] leading-tight mb-2" style={{ color: 'var(--text-dark)' }}>{note.headline}</h1>
-      <ul className="list-disc pl-5 space-y-0.5 text-[15px]" style={{ color: 'var(--text-dark)' }}>
-        {note.lines.map((line) => <li key={line}>{line}</li>)}
-      </ul>
+    <section aria-labelledby="lulia-note" className={styles.briefing}>
+      <div>
+        <h2 id="lulia-note">{note.headline}</h2>
+        <ul>{note.lines.map((line) => <li key={line}>{line}</li>)}</ul>
+      </div>
     </section>
   );
 }
 
 /** What is waiting in the open class, with what Lulia will bring up tomorrow. Null when nothing is. */
-export function WaitingList() {
+export function WaitingList({ compact = false }) {
   const lulia = useLulia();
   const [showAll, setShowAll] = useState(false);
   const today = lulia?.today;
@@ -64,10 +64,14 @@ export function WaitingList() {
   return (
     <section aria-labelledby="lulia-waiting" className="space-y-2.5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="lulia-waiting" className="font-serif text-[22px]" style={{ color: 'var(--text-dark)' }}>Waiting for you</h2>
-        <span className="text-[13.5px] font-bold" style={{ color: 'var(--text-mid)' }}>{waitingLine(items.length)}</span>
+        {compact ? <h3 id="lulia-waiting" className="text-sm font-semibold">Reminders</h3> : (
+          <>
+            <h2 id="lulia-waiting" className="font-serif text-[22px]" style={{ color: 'var(--text-dark)' }}>Waiting for you</h2>
+            <span className="text-[13.5px] font-bold" style={{ color: 'var(--text-mid)' }}>{waitingLine(items.length)}</span>
+          </>
+        )}
       </div>
-      {shown.map((item) => <ItemCard key={item.item_id} item={item} />)}
+      {shown.map((item) => <ItemCard key={item.item_id} item={item} compact={compact} />)}
       {items.length > FIRST_SHOWN && (
         <Quiet onClick={() => setShowAll(!showAll)}>{showAll ? 'Show fewer' : `Show ${items.length - FIRST_SHOWN} more`}</Quiet>
       )}

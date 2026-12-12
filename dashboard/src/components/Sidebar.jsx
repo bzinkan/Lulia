@@ -1,5 +1,6 @@
 'use client';
 import Image from 'next/image';
+import BrandMark from './BrandMark';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
@@ -69,11 +70,11 @@ export default function Sidebar() {
     <>
       {/* Mobile top bar */}
       <div
-        className="md:hidden fixed top-0 left-0 right-0 h-14 flex items-center justify-between px-4 z-30"
+        className="cabinet-mobilebar md:hidden fixed top-0 left-0 right-0 h-14 flex items-center justify-between px-4 z-30"
         style={{ background: 'var(--warm-card)', borderBottom: '1px solid var(--border)' }}
       >
         <Link href={studio ? '/studio' : '/dashboard'} className="flex items-center gap-2">
-          <Image src="/icon.svg" alt="" width={32} height={32} />
+          <BrandMark />
           <span className="font-serif text-lg" style={{ color: 'var(--text-dark)' }}>
             {studio ? 'High School Studio' : 'Lulia'}
           </span>
@@ -97,15 +98,15 @@ export default function Sidebar() {
           ${open ? 'visible translate-x-0' : 'invisible -translate-x-full'}
         `}
         style={{
-          background: 'var(--warm-card)',
+          background: 'var(--cabinet-peacock)',
           borderRight: '1px solid var(--border)',
           boxShadow: '2px 0 20px var(--shadow)',
         }}
       >
         {/* Logo */}
-        <div className="px-5 pt-6 pb-5">
+        <div className="cabinet-rail-brand px-5 pt-6 pb-5">
           <Link href={studio ? '/studio' : '/dashboard'} className="flex items-center gap-3">
-            <Image src="/icon.svg" alt="" width={42} height={42} />
+            <BrandMark />
             <div>
               <span className="font-serif text-[26px] leading-none" style={{ color: 'var(--text-dark)' }}>
                 {studio ? 'High School Studio' : 'Lulia'}
@@ -118,7 +119,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav className="px-3 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 130px - 80px)' }}>
+        <nav className="cabinet-rail-nav px-3 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 130px - 80px)' }}>
           <Link
             href={studio ? '/studio' : '/environments'}
             onClick={() => setOpen(false)}
@@ -144,15 +145,15 @@ export default function Sidebar() {
                   className={`icon-hover hover-slide relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[14px] ${isActive ? 'font-extrabold' : 'font-semibold'}`}
                   style={isActive
                     ? {
-                        background: '#F8E3D6',
+                        background: '#F4D080',
                         color: 'var(--text-dark)',
                       }
                     : {
-                        color: 'var(--text-mid)',
+                        color: '#E5EDDE',
                       }
                   }
                 >
-                  {isActive && <span aria-hidden="true" className="absolute left-0 h-[18px] w-[3px] rounded-full bg-[#AE533E]" />}
+                  {isActive && <span aria-hidden="true" className="absolute left-0 h-[18px] w-[3px] rounded-full bg-[#2B6158]" />}
                   {item.icon ? (
                     <span
                       className={item.animate === 'printer' ? 'printer-anim' : ''}
@@ -210,7 +211,7 @@ export default function Sidebar() {
 
         {/* Account menu footer (global items + logout) */}
         <div
-          className="absolute bottom-0 left-0 right-0 px-3 py-3"
+          className="cabinet-account absolute bottom-0 left-0 right-0 px-3 py-3"
           style={{ borderTop: '1px solid var(--border)' }}
         >
           <AccountMenu variant="sidebar" onNavigate={() => setOpen(false)} />

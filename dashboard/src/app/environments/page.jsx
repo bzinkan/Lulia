@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import { useAuth } from '@/components/AuthContext';
-import { getSubjectIcon } from '@/lib/subjectIcons';
+import { SubjectIcon } from '@/lib/subjectIcons';
 import ClassFormModal from '@/components/ClassFormModal';
 import ClassEmptyState from '@/components/ClassEmptyState';
 
@@ -29,7 +29,7 @@ export default function EnvironmentsPage() {
   const firstName = teacher?.name ? teacher.name.split(' ')[0] : null;
 
   return (
-    <div className="p-6 max-w-6xl mx-auto">
+    <div className="cabinet-picker p-6 max-w-6xl mx-auto">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold" style={{ color: 'var(--text-dark)' }}>
           {firstName ? `Welcome back, ${firstName}` : 'Your classes'}
@@ -43,31 +43,28 @@ export default function EnvironmentsPage() {
         <ClassEmptyState onCreate={() => setShowModal(true)} />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {classes.map(cls => {
-            const Icon = getSubjectIcon(cls.subject);
-            return (
-              <button
-                key={cls.class_id}
-                onClick={() => enter(cls)}
-                className="text-left rounded-2xl p-5 transition-shadow hover:shadow-md"
-                style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', cursor: 'pointer' }}
-              >
-                <div className="flex items-center justify-between mb-3">
-                  <span className="w-11 h-11 rounded-xl flex items-center justify-center" style={{ background: 'var(--cream)' }}>
-                    <Icon className="w-5 h-5" style={{ color: 'var(--coral)' }} />
-                  </span>
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full" style={{ background: 'var(--cream)', color: 'var(--coral)' }}>
-                    Grade {cls.grade_level}
-                  </span>
-                </div>
-                <div className="font-semibold" style={{ color: 'var(--text-dark)' }}>{cls.name}</div>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--text-light)' }}>
-                  {cls.subject}{cls.period ? ` · ${cls.period}` : ''}
-                </div>
-                <div className="text-xs mt-3 font-medium" style={{ color: 'var(--coral)' }}>Enter →</div>
-              </button>
-            );
-          })}
+          {classes.map(cls => (
+            <button
+              key={cls.class_id}
+              onClick={() => enter(cls)}
+              className="class-folder text-left rounded-2xl p-5 transition-shadow hover:shadow-md"
+              style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', cursor: 'pointer' }}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <span className="class-thumbnail">
+                  <SubjectIcon subject={cls.subject} className="w-9 h-9" />
+                </span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full" style={{ background: 'var(--cream)', color: 'var(--coral)' }}>
+                  Grade {cls.grade_level}
+                </span>
+              </div>
+              <div className="class-name">{cls.name}</div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--text-light)' }}>
+                {cls.subject}{cls.period ? ` · ${cls.period}` : ''}
+              </div>
+              <div className="text-xs mt-3 font-medium" style={{ color: 'var(--coral)' }}>Enter →</div>
+            </button>
+          ))}
 
           <button
             onClick={() => setShowModal(true)}
