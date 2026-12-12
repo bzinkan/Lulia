@@ -65,6 +65,12 @@ def test_reuse_a_paper_mark_keeps_the_anchor_and_later_teacher_marks():
     a, ga = _draft(assignment, cls, kids[1], "Twelve cats")
     b, gb = _draft(assignment, None, kids[2], "twelve   cats")
     c, gc = _draft(assignment, cls, kids[3], "Twelve cats")
+    _sql(
+        """INSERT INTO grades (submission_id, question_number, points_earned, points_possible,
+                              decided_by, teacher_override, needs_review)
+           VALUES (%s, 1, 1, 1, 'rules', true, true)""",
+        c,
+    )
     d, gd = _draft(assignment, cls, kids[4], "Twelve cats")
     e, _ = _draft(assignment, cls, kids[5], "Twelve cats", confidence=0.5)
     f, _ = _draft(assignment, cls, kids[6], "Twelve cats")
@@ -87,7 +93,8 @@ def test_reuse_a_paper_mark_keeps_the_anchor_and_later_teacher_marks():
     spread_id = str(uuid4())
     result = _mark(t, ga, same["preview"], mode="paper", spread_id=spread_id)
     assert result.status_code == 200, result.text
-    assert (result.json()["changed"], result.json()["ready_now"]) == (2, 2)
+    assert (result.json()["changed"], result.json()["ready_now"]) == (2, 1)
+    assert _review(t, c)["review_state"] == "needs_you"
     assert _mark(t, ga, same["preview"], mode="paper", spread_id=spread_id).json() == result.json()
     assert _undo(outsider, spread_id).status_code == 404
     assert _mastery(b) == _mastery(c) == []
@@ -102,7 +109,7 @@ def test_reuse_a_paper_mark_keeps_the_anchor_and_later_teacher_marks():
     assert _undo(t, spread_id).json() == {"restored": 1, "skipped": 1}
     assert _review(t, b)["review_state"] == "needs_you"
     assert _review(t, b)["grades"][0]["reason"] == "Check this answer."
-    assert _review(t, c)["grades"][0]["points_earned"] == 2
+    assert next(g for g in _review(t, c)["grades"] if g["question_number"] == 3)["points_earned"] == 2
     assert _review(t, a)["grades"][0]["points_earned"] == 2
 
 
@@ -133,8 +140,9 @@ def test_question_groups_compare_work_blanks_and_literal_notation():
     assert view["marks_given"] == 1 and view["marks_left"] == 5
     assert set(view["ready"]) == {drafts[0][0], drafts[1][0]}
 
-    # Ready in the browser, flagged again by the time the teacher approves.
-    _sql("UPDATE grades SET needs_review = true, teacher_override = false WHERE grade_id = %s", drafts[1][1])
+    # A corrected reading can still be flagged even though it carries a teacher override.
+    # The paper was ready in the browser, then flagged before the teacher approved.
+    _sql("UPDATE grades SET needs_review = true WHERE grade_id = %s", drafts[1][1])
     bulk = _post(t, "submissions/approve", json={"submission_ids": view["ready"]})
     assert bulk.json()["approved"] == [drafts[0][0]]
     assert bulk.json()["skipped"][0]["submission_id"] == drafts[1][0]

@@ -199,8 +199,8 @@ def settle_status(cur, submission_id: str) -> Optional[str]:
     """Set a waiting paper's status from its current marks and paper-level checks."""
     cur.execute(
         """SELECT approved_at, ARRAY(SELECT question_number FROM grades g
-                                       WHERE g.submission_id = s.submission_id AND NOT g.teacher_override
-                                         AND (g.needs_review OR g.decided_by = 'none')
+                                       WHERE g.submission_id = s.submission_id
+                                         AND (g.needs_review OR (g.decided_by = 'none' AND NOT g.teacher_override))
                                     ORDER BY question_number) AS flags
              FROM submissions s WHERE s.submission_id = %s::uuid""",
         (submission_id,),
@@ -230,7 +230,7 @@ def batch_ready_ids(cur, submission_ids):
              WHERE s.submission_id = ANY(%s::uuid[]) AND s.approved_at IS NULL AND s.status = 'graded'
                AND NOT ({_FORCE_CHECKS})
                AND NOT EXISTS (SELECT 1 FROM grades g WHERE g.submission_id = s.submission_id
-                                AND NOT g.teacher_override AND (g.needs_review OR g.decided_by = 'none'))
+                                AND (g.needs_review OR (g.decided_by = 'none' AND NOT g.teacher_override)))
                AND NOT (s.submission_method = ANY(%s) AND EXISTS (
                    SELECT 1 FROM submissions other
                     WHERE other.assignment_id = s.assignment_id AND other.student_id = s.student_id
