@@ -5,14 +5,17 @@ import {
 } from '../src/lib/googleChoices.mjs';
 
 test('a sheet offers a Form, a Doc and Slides; a deck and student slides offer Slides', () => {
-  assert.deepEqual(googleChoicesFor('quiz_test').map((c) => c.kind), ['form', 'doc', 'slides']);
-  assert.equal(googleChoicesFor('worksheet').find((c) => c.kind === 'slides').needsDeck, true);
+  assert.deepEqual(googleChoicesFor('quiz_test').map((c) => c.kind), ['form', 'doc', 'student_slides', 'slides']);
+  assert.deepEqual(googleChoicesFor('worksheet').find((c) => c.kind === 'student_slides'),
+    { kind: 'student_slides', label: 'Google Slides' });
+  assert.deepEqual(googleChoicesFor('worksheet').find((c) => c.kind === 'slides'),
+    { kind: 'slides', label: 'Make teaching slides and save', needsDeck: true });
   assert.deepEqual(googleChoicesFor('slide_deck'), [{ kind: 'slides', label: 'Google Slides' }]);
   assert.deepEqual(googleChoicesFor('teacher_guide'), [{ kind: 'slides', label: 'Google Slides' }]);
   assert.deepEqual(googleChoicesFor('student_slides').map((c) => c.kind), ['student_slides']);
   assert.deepEqual(googleChoicesFor('label_diagram'), []);
   assert.deepEqual(googleChoicesFor('key_terms'), [{ kind: 'doc', label: 'Google Doc' }]);
-  assert.deepEqual(googleChoicesFor(undefined).map((c) => c.kind), ['form', 'doc', 'slides']);
+  assert.deepEqual(googleChoicesFor(undefined).map((c) => c.kind), ['form', 'doc', 'student_slides', 'slides']);
 });
 
 test('a saved Form says how many questions mark themselves', () => {

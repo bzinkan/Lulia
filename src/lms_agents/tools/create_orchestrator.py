@@ -80,6 +80,7 @@ GOOGLE_BUTTONS = {"form": "Make the Google Form", "slides": "Save to Google Slid
 # The button that opens the upload window on the page (Phase 128).
 OWN_SHEET_ACTION = {"type": "own_sheet", "label": "Upload my own worksheet", "primary": True}
 _GOOGLE_RE = re.compile(r"\bgoogle\s*(forms?|slides?|docs?|documents?)\b", re.IGNORECASE)
+_GOOGLE_SAVE_RE = re.compile(r"\b(?:save|export|put|send)\b", re.IGNORECASE)
 _GOOGLE_STRIP_RE = re.compile(
     r"\b(?:(?:as|in|into|to|for|on)\s+)?(?:an?\s+)?google\s*(?:forms?|slides?|docs?|documents?)\b", re.IGNORECASE)
 _GOOGLE_ONLY_WORDS = re.compile(
@@ -1244,7 +1245,9 @@ async def run_turn(
         if action in ("make", "use_shelf", "save_class", "refine", "slides", "student_slides", "diagram_activity", "look",
                       *FROM_ACTIONS):
             decided = action
-        elif google_only and current and (wanted_google != "slides" or deck_on_screen or _student_slides(current)):
+        elif google_only and current and (
+            wanted_google != "slides" or deck_on_screen or _student_slides(current) or _GOOGLE_SAVE_RE.search(said)
+        ):
             decided = "google"
         elif answer:
             decided, slides_kind, slides_from_topic = "want_slides", answer, pending_kind == "topic"
@@ -2136,7 +2139,7 @@ async def run_turn(
             kind = ctx.get("google")
             target = current
             deck = target.get("output_template_id") == "slide_deck"
-            if kind == "slides" and _student_slides(target):
+            if kind == "slides" and not deck and target.get("output_template_id") != GUIDE:
                 kind = "student_slides"
             if not kind:
                 text = google_note or "Google is not switched on here yet."
@@ -2428,7 +2431,7 @@ def _google_line(ctx: dict, note: str | None = None, *, slides: bool = False) ->
     if kind == "form":
         return " When it is ready, tap Google Form above the sheet."
     if kind == "slides":
-        return " When the sheet is ready, tap Google Slides above it: Lulia makes the slides and saves them."
+        return " When the sheet is ready, tap Google Slides above it to save its student slides."
     if kind == "doc":
         return " When it is ready, tap Google Doc above the sheet."
     return ""

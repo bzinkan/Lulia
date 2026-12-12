@@ -9,9 +9,8 @@ export const GOOGLE_PLACES = {
 const NOT_SHEETS = new Set(['label_diagram', 'interactive']);
 
 /**
- * The Google buttons for one material. A sheet becomes a Google Form, a Google Doc or
- * (through its teaching slides) Google Slides; a deck becomes Google Slides; student
- * slides go to Google Slides as they are, and so do a teacher guide's board pictures. An online activity has no Google copy.
+ * A sheet can save its existing questions as student slides or start a new teaching deck.
+ * Finished decks, student slides and board pictures save directly to Google Slides.
  */
 export function googleChoicesFor(templateId) {
   const template = String(templateId || 'worksheet');
@@ -25,7 +24,8 @@ export function googleChoicesFor(templateId) {
   return [
     { kind: 'form', label: 'Google Form' },
     { kind: 'doc', label: 'Google Doc' },
-    { kind: 'slides', label: 'Google Slides', needsDeck: true },
+    { kind: 'student_slides', label: 'Google Slides' },
+    { kind: 'slides', label: 'Make teaching slides and save', needsDeck: true },
   ];
 }
 

@@ -113,6 +113,7 @@ def test_a_deck_wears_its_subject_on_screen_and_in_every_slide_picture():
     assert SPECIMEN.primary in html and "Fraunces" in html and not OLD.findall(html)
     docs = deck_documents(content, {"grade_level": "6", "subject": "Science", "standards_ids": ["6.LS.2"]}, "retro_earth")
     assert docs and all(SPECIMEN.primary in d["html"] and not OLD.findall(d["html"]) for d in docs)
+    assert "data:image/jpeg;base64," in docs[0]["html"]
     math = render_template("slide_deck", _deck({"grade": "4", "subject": "Mathematics", "codes": ["4.NF.A.2"]}), theme="retro_earth")
     assert STUDIO.primary in math and SPECIMEN.primary not in math
     k2 = render_template("slide_deck", _deck({"grade": "2", "subject": "Science", "codes": []}), theme="retro_earth")

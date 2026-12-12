@@ -430,16 +430,15 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Inches, Pt
-    from src.lms_agents.tools.slide_artwork import encoded_art
 
     content = row.get("content_json")
     if (row.get("output_template_id") or "") != DECK_TEMPLATE or not isinstance(content, dict) or not content.get("deck"):
         raise PptxUnavailable("Only a slide deck has a PowerPoint export. Say \"make slides for this\" on a sheet first.")
-    from src.lms_agents.tools.slide_artwork import artwork_caption, painted_caption
+    from src.lms_agents.tools.slide_artwork import artwork_caption, cover_for, painted_caption
     teacher = normalize_variant(variant) == "teacher"
     work_order = deck_work_order(row)
     outline = deck_outline(content, work_order, teacher=teacher)
-    cover_art = encoded_art(content)
+    cover_art, cover_caption = cover_for(content, work_order, outline[0]["title"])
     math_work = not teacher and practice.uses_math_work(content, work_order)
     drawn = _deck_pictures(outline, work_order, row) if pictures else {}
 
@@ -478,7 +477,7 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
             _textbox(slide, margin, 2.2, title_width, 2.4, [(s["title"], _size_for(s["title"], sizes), True, INK),
                                                     (s["sub"], 24, False, GREY)], align="center", anchor="middle")
             if cover_art:
-                _place_art(slide, cover_art, 7.8, 0.9, 4.8, 5.3, artwork_caption(work_order, s["title"]))
+                _place_art(slide, cover_art, 7.8, 0.9, 4.8, 5.3, cover_caption)
             _textbox(slide, margin, 6.5, width, 0.5, [("Lulia Lesson Lab", 16, True, TEAL)], align="center")
         elif kind == "objective":
             paras = [("Our goal", 26, True, TEAL), (s["text"], _size_for(s["text"], ((90, 40), (160, 34), (999, 28))), False, INK)]
@@ -593,6 +592,9 @@ def ensure_pptx(
     editable = style == "editable"
     version = row.get("version") or 1
     key = pptx_key(assignment_id, version, variant)
+    from src.lms_agents.tools.slide_artwork import encoded_art
+    if not encoded_art(row.get("content_json")):
+        key = key.removesuffix(".pptx") + ".house-cover.pptx"
     export_variant = slides_export_variant(row, variant)
     if practice.MATH_DRIVE_SUFFIX in export_variant:
         key = key.removesuffix(".pptx") + ".math2.pptx"

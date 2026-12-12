@@ -67,7 +67,6 @@ export default function AssignmentDetail() {
   }, [params.id]);
   // Student slides open on the slides themselves, drawn as students will see them (Phase 105).
   const [slidesPreview, setSlidesPreview] = useState(null);   // { html } | { error } while open
-  const [illustrating, setIllustrating] = useState(false);
   const slidesMaterial = isStudentSlides(assignment);
   const template = assignment?.output_template_id;
   const templateName = template?.replace(/_/g, ' ');
@@ -80,7 +79,7 @@ export default function AssignmentDetail() {
   // A sheet the teacher may edit opens its slides with every word that is theirs marked, to type over (Phase 186).
   const slidesEditable = !!assignment?.editor?.can_edit;
   const slidesQuery = slidesEditable ? '?editable=1' : '';
-  const asPreview = (r) => ({ html: r.html, count: r.slide_count, illustrated: r.illustrated, texts: r.texts || null });
+  const asPreview = (r) => ({ html: r.html, count: r.slide_count, texts: r.texts || null });
   useEffect(() => {
     if (tab !== 'slides' || slidesPreview || !assignment) return undefined;
     let live = true;
@@ -100,18 +99,6 @@ export default function AssignmentDetail() {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
-  async function illustrateSlides() {
-    setIllustrating(true);
-    setNotice(null);
-    try {
-      const r = await apiFetch(`/api/v1/assignments/${params.id}/student-slides/preview${slidesQuery}`, { method: 'POST' });
-      setSlidesPreview(asPreview(r));
-    } catch {
-      setNotice("Sunburst couldn't add artwork. Try again.");
-    } finally {
-      setIllustrating(false);
-    }
-  }
   // A sheet opens in its own class. One opened from a class folder stays in that class: it may be printed for two.
   const { activeClassId } = useClassContext();
   const printClassId = back.classId || (assignment?.used_class_ids?.includes(activeClassId) ? activeClassId : assignment?.class_id);
@@ -376,11 +363,6 @@ export default function AssignmentDetail() {
           {!showingSlides && assignment.can_refresh_fraction_layout && (
             <button type="button" disabled={refining} onClick={() => refine('Refresh fraction layout', true)} className={btn}>
               <Sparkles className="w-4 h-4" /> Refresh fraction layout
-            </button>
-          )}
-          {showingSlides && slidesPreview?.html && !slidesPreview.illustrated && (
-            <button type="button" disabled={illustrating} onClick={illustrateSlides} className={btn}>
-              <Sparkles className="w-4 h-4" /> {illustrating ? 'Adding artwork…' : 'Add Sunburst artwork'}
             </button>
           )}
           {!ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (

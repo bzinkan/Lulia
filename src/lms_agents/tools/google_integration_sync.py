@@ -2016,12 +2016,10 @@ def _slides_points(assignment) -> int | None:
 
 
 async def _classroom_slides(teacher_id, assignment_id, assignment, drive):
-    from src.lms_agents.tools import google_exports, slide_artwork, student_slides
+    from src.lms_agents.tools import google_exports, student_slides
     from src.lms_agents.tools.assignment_pptx import PptxUnavailable, pptx_bytes, slides_export_variant
 
     is_deck = assignment["output_template_id"] == "slide_deck"
-    if not is_deck:
-        assignment = await asyncio.to_thread(slide_artwork.ensure_saved_cover, teacher_id, assignment)
     variant = (slides_export_variant(assignment, "classroom-deck") if is_deck
                else student_slides.drive_variant(assignment).replace("chromebook", "classroom", 1))
     version = assignment["version"]

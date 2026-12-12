@@ -1067,17 +1067,14 @@ async def assignment_student_slides(
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     if row["status"] not in {"complete", "completed", "ready"}:
         return JSONResponse({"error": "Wait until the worksheet is ready."}, status_code=409)
-    from src.lms_agents.tools.slide_artwork import ensure_saved_cover
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, ensure_student_slides
     download_name = None
     if download:
         safe_title = re.sub(r"[^A-Za-z0-9 _.-]+", " ", row.get("title") or "slides").strip()[:80]
         download_name = f"{safe_title} - Student slides.pptx"
     try:
-        illustrated = await asyncio.to_thread(
-            ensure_saved_cover, teacher_id, {**dict(row), "assignment_id": str(assignment_id)},
-        )
-        info = await asyncio.to_thread(ensure_student_slides, str(assignment_id), illustrated, download_name=download_name)
+        material = {**dict(row), "assignment_id": str(assignment_id)}
+        info = await asyncio.to_thread(ensure_student_slides, str(assignment_id), material, download_name=download_name)
     except StudentSlidesUnavailable as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except Exception as exc:  # noqa: BLE001 - surface build/storage failures as 502
@@ -1119,12 +1116,8 @@ async def assignment_student_slides_preview(
         return JSONResponse({"error": "Wait until the slides are ready."}, status_code=409)
     from src.lms_agents.tools import slide_artwork
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, student_slides_html
-    if request.method == "POST":
-        if (row.get("work_order") or {}).get("delivery") != "student_slides":
-            return JSONResponse({"error": "Open a Student slides activity to illustrate it."}, status_code=409)
-        row = await asyncio.to_thread(slide_artwork.ensure_saved_cover, teacher_id, dict(row))
-        if not slide_artwork.encoded_art(row.get("content_json")):
-            return JSONResponse({"error": "Sunburst couldn't add artwork right now. Try again."}, status_code=503)
+    if request.method == "POST" and (row.get("work_order") or {}).get("delivery") != "student_slides":
+        return JSONResponse({"error": "Open a Student slides activity to preview it."}, status_code=409)
     texts: dict | None = {} if editable else None
     try:
         html, count = await asyncio.to_thread(lambda: student_slides_html(dict(row), texts=texts))
@@ -1133,8 +1126,9 @@ async def assignment_student_slides_preview(
     except Exception as exc:  # noqa: BLE001 - a preview that cannot be drawn says so
         log.error(f"[Assignments] student slides preview failed for {assignment_id}: {exc}")
         return JSONResponse({"error": "The slides could not be shown. Try again."}, status_code=502)
+    cover, _ = slide_artwork.cover_for(row.get("content_json"), row.get("work_order"), row.get("title"))
     return {"assignment_id": str(assignment_id), "html": html, "slide_count": count,
-            "illustrated": bool(slide_artwork.encoded_art(row.get("content_json"))),
+            "illustrated": bool(cover),
             **({"texts": texts} if texts is not None else {})}
 
 

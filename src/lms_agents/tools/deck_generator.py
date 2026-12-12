@@ -437,17 +437,9 @@ def make_deck(source: dict, teacher_id: str, *, client=None, student_support: st
                         **{k: work_order[k] for k in ("art_subject", "topic", "humanities_activity", "student_support") if work_order.get(k)}}
         deck["title"] = deck.get("title") or f"{content.get('title') or 'Lesson'}"
         new_content["deck"] = deck
-        # The cover picture and the check take about as long as each other, so they run side by side.
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            style = slide_artwork.image_style_for(work_order)
-            art = pool.submit(slide_artwork.make_cover_art, teacher_id, deck["title"], **({"image_style": style} if style else {}))
-            new_content, report = deck_check.checked(
-                work_order, new_content, deck_patch.rewriter(work_order, constraints, own_questions=False, client=client),
-                own_questions=False, client=client)
-            cover = art.result()
-        deck = new_content["deck"]
-        if cover:
-            new_content[slide_artwork.FIELD] = cover
+        new_content, report = deck_check.checked(
+            work_order, new_content, deck_patch.rewriter(work_order, constraints, own_questions=False, client=client),
+            own_questions=False, client=client)
         # Science pictures a slide asks for, painted while each teach slide's picture is made (Phases 173-174).
         with ThreadPoolExecutor(max_workers=1) as pool:
             drawing = pool.submit(science_drawings.draw_sheet, new_content, {**work_order, "teacher_id": str(teacher_id)})

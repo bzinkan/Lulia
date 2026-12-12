@@ -6,6 +6,7 @@ import io
 import logging
 import os
 import re
+from functools import lru_cache
 from typing import Optional
 
 MODEL = "gpt-image-2.6-sunburst"
@@ -57,6 +58,40 @@ def encoded_art(content: dict | None, field: str = FIELD) -> str:
     value = (content or {}).get(field)
     return value if (isinstance(value, str) and value.startswith("/9j/") and len(value) <= 300_000
                      and _JPEG_DATA.fullmatch(value)) else ""
+
+
+@lru_cache(maxsize=128)
+def _library_cover(name: str) -> str:
+    from PIL import Image
+    from src.lms_agents.tools import sheet_art
+
+    try:
+        uri = sheet_art.data_uri(name)
+        if not uri:
+            return ""
+        with Image.open(io.BytesIO(base64.b64decode(uri.partition(",")[2]))) as source:
+            picture = source.convert("RGBA")
+            picture.thumbnail((640, 640))
+            side = max(picture.size)
+            canvas = Image.new("RGB", (side, side), "#fbf2e5")
+            origin = ((side - picture.width) // 2, (side - picture.height) // 2)
+            canvas.paste(picture, origin, picture.getchannel("A"))
+            output = io.BytesIO()
+            canvas.save(output, "JPEG", quality=88, optimize=True)
+    except OSError:
+        return ""
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
+def cover_for(content: dict | None, work_order: dict | None, title: str) -> tuple[str, str]:
+    """Return the saved cover or a matching house illustration, with its caption if applicable."""
+    from src.lms_agents.tools import sheet_art
+
+    if art := encoded_art(content):
+        return art, artwork_caption(work_order, title)
+    order = work_order or {}
+    name = sheet_art.pick(title, order.get("topic"), art_subject(order))
+    return (_library_cover(name) if name else ""), ""
 
 
 def image_description(value) -> str:
@@ -257,31 +292,3 @@ def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, imag
     except Exception as exc:
         log.warning("Sunburst could not generate artwork (%s)", type(exc).__name__)
         return ""
-
-
-def ensure_saved_cover(teacher_id: str, row: dict) -> dict:
-    """Give an existing student deck an illustration without changing its questions."""
-    from src.lms_agents.tools.google_integration_sync import transaction
-
-    content = row.get("content_json") or {}
-    if encoded_art(content) or not content.get("questions"):
-        return row
-    artwork = make_cover_art(teacher_id, content.get("title") or row.get("title"),
-                             image_style=image_style_for(row.get("work_order") or {}))
-    if not artwork:
-        return row
-    with transaction() as cur:
-        cur.execute(
-            """UPDATE assignments
-               SET content_json=jsonb_set(content_json, '{slide_artwork}', to_jsonb(%s::text))
-               WHERE assignment_id=%s AND teacher_id=%s AND version=%s
-               AND NOT (content_json ? 'slide_artwork')
-               RETURNING content_json""",
-            (artwork, row["assignment_id"], teacher_id, row["version"]),
-        )
-        updated = cur.fetchone()
-        if not updated:
-            cur.execute("SELECT content_json FROM assignments WHERE assignment_id=%s AND teacher_id=%s AND version=%s",
-                        (row["assignment_id"], teacher_id, row["version"]))
-            updated = cur.fetchone()
-    return {**row, "content_json": updated["content_json"]} if updated else row

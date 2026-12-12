@@ -487,11 +487,11 @@ def _deck_slides(content: dict, work_order: dict, *, teacher: bool) -> list[dict
 
     # Title
     from src.lms_agents.tools.slide_artwork import (
-        artwork_caption, encoded_art, painted_caption, question_art, teaching_art, teaching_caption, teaching_notes)
-    art = encoded_art(content)
+        artwork_caption, cover_for, painted_caption, question_art, teaching_art, teaching_caption, teaching_notes)
+    art, caption = cover_for(content, work_order, title)
     cover = (f'<img alt="" src="data:image/jpeg;base64,{art}" '
              'style="position:absolute;right:5%;top:14%;width:39%;border-radius:4%;">') if art else ""
-    if art and (caption := artwork_caption(work_order, title)):
+    if caption:
         cover += f'<small style="position:absolute;right:4%;bottom:7%;width:42%;text-align:center;font-size:22px">{_esc(caption)}</small>'
     title_width = "width:55%;" if art else ""
     add("title",
