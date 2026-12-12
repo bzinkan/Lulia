@@ -25,6 +25,7 @@ import FileQuizUpload from '@/components/create/FileQuizUpload';
 import { opensUpload } from '@/lib/fileQuiz.mjs';
 import { keptIn } from '@/lib/ownSheets.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
+import { saveNowRun } from '@/lib/googleChoices.mjs';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
 import StudentSupportSelect from '@/components/StudentSupportSelect';
 import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, canChooseSupport, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems } from '@/lib/makeChoices.mjs';
@@ -298,6 +299,10 @@ export default function CreatePage() {
       setArtifactId(r.message.artifact_id);
       setSheetOpen(true);
     }
+    // A quiz asked for as a Google Form (Phase 200): its Google Form button is pressed for the teacher. The
+    // buttons show only once the quiz is ready, so the press waits for that by itself.
+    const now = saveNowRun(r.message);
+    if (now) setGoogleRun({ ...now, nonce: Date.now() });
   }
 
   // The upload window read a file (Phase 162): its turn is taken like a typed one.
@@ -698,6 +703,7 @@ export default function CreatePage() {
               onLook={(look) => sendTurn({ message: look.id === 'fraction_layout' ? look.label : `${look.label} look`, action: 'look', look: look.id })}
               googleTarget={context.google || null}
               googleRun={googleRun}
+              onGoogleRan={(nonce) => setGoogleRun((was) => (was?.nonce === nonce ? null : was))}
               classroom={classroom}
               classroomReturnPath={threadId ? `/create?${new URLSearchParams({ thread: threadId, artifact: artifactId })}` : undefined}
               fileTarget={context.file || null}

@@ -555,3 +555,112 @@ def test_a_quiz_like_his_goes_from_attached_pages_to_a_form_that_marks_itself(sa
     assert [i["title"][:3] for i in written] == ["1. ", "7. "]                     # the two to write are the teacher's to mark
     assert all("correctAnswers" not in i["questionItem"]["question"]["grading"] for i in written)
     assert all("Choose one" not in i["title"] and "\n" not in i["title"] for i in items)
+
+
+# ---------------------------------------------------------------------------
+# 5. Google Form quiz picked on the first screen, and a Form made with no second press (Phase 200)
+#
+# Brian, 2026-12-12: "it doesnt seem like this is being created as a "Google Forms" quiz. its just a pdf. I need
+# Lulia to turn the PDF i uploaded into a Google Forms quiz". He picked Google Form quiz, attached his PDF and
+# typed nothing: the page's choice was not read as asking for the file itself, so a new quiz was written, and no
+# Form was made because that waited for a second press he never knew to make.
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("text, chosen, wanted", [
+    ("", "form", True),                                     # Google Form quiz picked, the file attached, nothing typed
+    ("do not add the answer key", "form", True),
+    ("8 questions like this", "form", False),               # a new one shaped like it
+    ("on the water cycle", "form", False),                  # a topic of the teacher's own
+    ("", None, False), ("", "doc", False), ("", "slides", False),
+    ("make this a google form", "slides", False),           # the page's choice wins, as it does for the save
+    ("make this a google form", None, True),
+])
+def test_the_pages_own_choice_asks_for_the_attached_quiz_too(text, chosen, wanted):
+    assert orch.attached_quiz_wanted(text, chosen) is wanted
+
+
+def _copier(world, monkeypatch, new_id, title="Earth Science Quiz"):  # noqa: F811
+    """The reader that copies a teacher's quiz, stood in: it stores a finished quiz and says what it read."""
+    seen = {}
+
+    def create_quiz(conn, **kw):
+        seen.update(kw)
+        world["artifacts"][new_id] = {"assignment_id": new_id, "status": "complete", "output_template_id": "quiz_test"}
+        return {"assignment_id": new_id, "title": title, "questions": 8, "key_from": "file", "check_these": [],
+                "pictures": 0, "file_name": cp.ATTACHED}
+
+    monkeypatch.setattr(fq, "create", create_quiz)
+    monkeypatch.setattr(cp, "read", lambda *a, **k: pytest.fail("the quiz is copied, not described"))
+    monkeypatch.setattr(orch, "intent_llm", lambda *a, **k: pytest.fail("no model call decides this"))
+    return seen
+
+
+def test_google_form_quiz_picked_with_a_file_and_no_words_copies_the_file_and_makes_the_form(world, drive, monkeypatch):  # noqa: F811
+    new_id, pages = "11111111-2222-3333-4444-555555555555", [(cp.ATTACHED, b"page 1"), (cp.ATTACHED, b"page 2")]
+    monkeypatch.setattr(cp, "as_pages", lambda teacher_id, ids: pages)
+    monkeypatch.setattr(ge, "drive_subject", lambda teacher_id: "google-account-1")      # Drive is connected
+    seen = _copier(world, monkeypatch, new_id)
+    out = turn(message="", pictures=[PIC], class_id=CLASS_ID, google="form", template_id="quiz_test")   # as the page sends it
+    msg = out["message"]
+    assert msg["kind"] == "from_file" and msg["artifact_id"] == new_id and seen["files"] == pages and not world["enqueued"]
+    assert msg["save_now"] == "form"                         # the page presses Google Form itself
+    assert "I am making the Google Form now, and its link shows above the quiz." in msg["text"]
+    assert "press Google Form and it goes" not in msg["text"]
+    assert out["title"] == "Earth Science Quiz"              # a thread started with no words is named for its quiz
+    assert out["context"]["google"] == "form" and out["context"]["artifact_id"] == new_id
+
+
+def test_a_teacher_google_has_to_ask_first_keeps_the_button_and_nothing_is_started(world, drive, monkeypatch):  # noqa: F811
+    new_id = "11111111-2222-3333-4444-555555555556"
+    monkeypatch.setattr(cp, "as_pages", lambda teacher_id, ids: [(cp.ATTACHED, b"page 1")])
+    monkeypatch.setattr(ge, "drive_subject", lambda teacher_id: None)                     # Drive is not connected
+    _copier(world, monkeypatch, new_id)
+    msg = turn(message="", pictures=[PIC], class_id=CLASS_ID, google="form", template_id="quiz_test")["message"]
+    assert msg["kind"] == "from_file" and "save_now" not in msg
+    assert msg["text"].endswith("press Google Form and it goes into your Google Drive as a quiz that marks itself.")
+    assert msg["actions"][0]["type"] == "google" and msg["actions"][0]["kind"] == "form"
+
+
+def test_a_drive_connection_that_cannot_be_read_is_never_a_failed_turn(world, drive, monkeypatch):  # noqa: F811
+    def down(teacher_id):
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(cp, "as_pages", lambda teacher_id, ids: [(cp.ATTACHED, b"page 1")])
+    monkeypatch.setattr(ge, "drive_subject", down)
+    _copier(world, monkeypatch, "11111111-2222-3333-4444-555555555557")
+    msg = turn(message=WORDS, pictures=[PIC], class_id=CLASS_ID)["message"]
+    assert msg["kind"] == "from_file" and "save_now" not in msg
+
+
+def test_google_form_quiz_picked_with_a_topic_still_writes_a_new_quiz(create, drive, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cp, "as_pages", lambda *a, **k: pytest.fail("a new quiz was asked for"))
+    monkeypatch.setattr(fq, "create", lambda *a, **k: pytest.fail("a new quiz was asked for"))
+    out = turn(message="on the water cycle, like this", pictures=[PIC], class_id=CLASS_ID, google="form", template_id="quiz_test")
+    ((made, order),) = create["enqueued"]
+    assert order["output_template_id"] == "quiz_test" and order["picture_notes"] and out["context"]["google"] == "form"
+
+
+def test_a_quiz_asked_for_as_a_form_is_made_into_one_when_it_is_ready(world, drive, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(ge, "drive_subject", lambda teacher_id: "google-account-1")
+    out = turn(message="Google Form quiz on comparing fractions", class_id=CLASS_ID)
+    msg = out["message"]
+    assert msg["kind"] == "make" and world["enqueued"][0][1]["output_template_id"] == "quiz_test"
+    assert msg["save_now"] == "form" and orch.FORM_NOW.strip() in msg["text"] and "tap Google Form" not in msg["text"]
+    # a changed version waits for the teacher's own press: a second Form is never made behind their back
+    world["artifacts"][msg["artifact_id"]]["status"] = "complete"
+    changed = turn(thread_id=out["thread_id"], message="make question 2 easier", artifact_id=msg["artifact_id"])["message"]
+    assert changed["kind"] == "refine" and "save_now" not in changed
+    # and the page's own choice does the same for any sheet a Form can be made from
+    ticket = turn(message="exit ticket on comparing fractions", class_id=CLASS_ID, google="form")["message"]
+    assert ticket["kind"] == "make" and ticket["save_now"] == "form"
+
+
+def test_only_a_form_is_made_unasked_and_only_with_drive_connected(world, drive, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(ge, "drive_subject", lambda teacher_id: "google-account-1")
+    doc = turn(message="a Google Doc worksheet on comparing fractions", class_id=CLASS_ID)["message"]
+    assert doc["kind"] == "make" and "save_now" not in doc and "tap Google Doc above the sheet" in doc["text"]
+    slides = turn(message="comparing fractions", class_id=CLASS_ID, google="slides", template_id="slide_deck")["message"]
+    assert slides["kind"] == "make" and "save_now" not in slides
+    monkeypatch.setattr(ge, "drive_subject", lambda teacher_id: None)
+    form = turn(message="Google Form quiz on comparing fractions", class_id=CLASS_ID)["message"]
+    assert form["kind"] == "make" and "save_now" not in form
+    assert "tap Google Form above the sheet. The first time, Google asks you to allow Lulia" in form["text"]

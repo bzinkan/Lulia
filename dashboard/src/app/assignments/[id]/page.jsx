@@ -23,6 +23,7 @@ import SheetEditor from '@/components/sheets/SheetEditor';
 import { changeCount, slidePayload, stripMarks } from '@/lib/slideEdit.mjs';
 import GuideView from '@/components/sheets/GuideView';
 import ExportMenu from '@/components/exports/ExportMenu';
+import GoogleButtons from '@/components/exports/GoogleButtons';
 import VideoWorksheetSource, { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
 import { keyTermsChips } from '@/lib/keyTerms.mjs';
 
@@ -395,6 +396,14 @@ export default function AssignmentDetail() {
           </button>}
         </div>
       </div>
+
+      {/* Google in plain sight here too (Phase 200): a teacher who asked for a Google Form looks for it on the
+          sheet's own page, and the Export menu hides it. A Form already made answers with its link. */}
+      {!ownSheet && assignment.status === 'complete' && assignment.content_json && assignment.output_template_id !== 'label_diagram'
+        && assignment.teacher_id === teacher?.teacher_id && (
+        <GoogleButtons assignmentId={assignment.assignment_id}
+          templateId={slidesMaterial ? 'student_slides' : assignment.output_template_id} label="Save to" className="mb-4" />
+      )}
 
       {notice && (
         <div className="mb-4 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{notice}</div>

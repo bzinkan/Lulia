@@ -368,14 +368,18 @@ _KEY_WORDS_RE = re.compile(r"\b(?:answer\s*keys?|answers?|keys?)\b", re.IGNORECA
 _KEY_SAYING_RE = re.compile(r"\b(?:not|no|don'?t|without|include|including|leave|remove|skip|hide|show)\b", re.IGNORECASE)
 
 
-def attached_quiz_wanted(text: str) -> bool:
-    """A file attached in the box is wanted as it is, as a Google Form: the words ask for a Google Form and name
+def attached_quiz_wanted(text: str, chosen: str | None = None) -> bool:
+    """A file attached in the box is wanted as it is, as a Google Form: a Google Form is asked for, in the words
+    or by the page's own choice (`chosen`: Google Form quiz, picked on the first screen), and the words name
     nothing of their own to make it about ("create a google forms quiz. do not add the answer key.", "turn this
-    into a Google Form"). Brian attached his quiz with those words and got a new quiz written like it
-    (2026-12-09). "A Google Form quiz like this" and "a Google Form quiz on fractions" still ask for a new one,
-    which the picture only shapes (decisions 73 and 95)."""
+    into a Google Form", or no words at all). Brian attached his quiz with those words and got a new quiz written
+    like it (2026-12-09); three days later he picked Google Form quiz, attached it with no words, and got another
+    (2026-12-12). "A Google Form quiz like this" and "a Google Form quiz on fractions" still ask for a new one,
+    which the picture only shapes (decisions 73 and 95). The page's choice wins over the words, as it does for
+    where the finished material is saved."""
     t = text or ""
-    if google_target_from_text(t) != "form" or _FILE_LIKE_RE.search(t):
+    asked = chosen if chosen in GOOGLE_TARGETS else google_target_from_text(t)
+    if asked != "form" or _FILE_LIKE_RE.search(t):
         return False
     rest = strip_google_words(t)
     if _KEY_WORDS_RE.search(rest):      # a word about the file's answer key is about the file, never a topic
@@ -383,9 +387,10 @@ def attached_quiz_wanted(text: str) -> bool:
     return not chat_pictures.own_topic(rest, strip_request_words)
 
 
-def file_quiz_reply(made: dict, drive_on: bool) -> str:
+def file_quiz_reply(made: dict, drive_on: bool, now: bool = False) -> str:
     """What Lulia says about a quiz it read from the teacher's file: how many questions, whose answers
-    they are, what to look at first, and how it becomes a Form."""
+    they are, what to look at first, and how it becomes a Form. `now`: the page makes the Form at once
+    (`save_now` on the reply), so the teacher is told where its link shows, not to press anything."""
     count = int(made.get("questions") or 0)
     many = count != 1
     text = (f"I read {count} question{'s' if many else ''} from {made.get('file_name') or 'your file'} and kept "
@@ -401,6 +406,9 @@ def file_quiz_reply(made: dict, drive_on: bool) -> str:
         listed = numbers[0] if len(numbers) == 1 else ", ".join(numbers[:-1]) + " and " + numbers[-1]
         text += f" Look at question{'s' if len(numbers) != 1 else ''} {listed} first: the note above the quiz says why."
     text += " Click any question to change it."
+    if drive_on and now:
+        return (text + " I am making the Google Form now, and its link shows above the quiz. If you change a "
+                       "question here, press Google Form for a new Form.")
     if drive_on:
         return text + " When it looks right, press Google Form and it goes into your Google Drive as a quiz that marks itself."
     return text + " Google is not switched on here yet, so there is no Form, but it prints and has a Word file."
@@ -1086,11 +1094,12 @@ async def run_turn(
         elif google or action in FROM_ACTIONS:
             ctx.pop("file", None)
 
-        # A quiz attached in the box and asked for as a Google Form (Phase 196): the teacher's own quiz is
-        # wanted, so it is copied the way the upload window copies one (decision 79), never written fresh like
-        # a picture (decision 73). The pages kept from what was attached are what its reader is given; when
-        # they are not the whole file, the upload window is offered instead.
-        if picture_ids and not action and attached_quiz_wanted(message):
+        # A quiz attached in the box and asked for as a Google Form (Phase 196), in words or by picking Google
+        # Form quiz on the first screen (Phase 200): the teacher's own quiz is wanted, so it is copied the way
+        # the upload window copies one (decision 79), never written fresh like a picture (decision 73). The
+        # pages kept from what was attached are what its reader is given; when they are not the whole file,
+        # the upload window is offered instead.
+        if picture_ids and not action and attached_quiz_wanted(message, google):
             try:
                 pages = await asyncio.to_thread(chat_pictures.as_pages, teacher_id, picture_ids)
             except chat_pictures.PictureProblem as exc:
@@ -1906,6 +1915,9 @@ async def run_turn(
                 ctx["browser_assignment_id"] = new_id
             ctx["artifact_id"] = new_id
             ctx.pop("pending_picture", None)        # used
+            # A quiz asked for as a Google Form is made into one when it is ready, with no second press (Phase 200).
+            form_now = (ctx.get("google") == "form" and not google_note and not slides and not guide
+                        and tid != KEY_TERMS and await _drive_connected(teacher_id))
             codes_line = _codes_line(codes)
             if slides:
                 kind_name = "slides to show the class" if plain and slides == create_slides.TEACH else create_slides.KINDS[slides]
@@ -1930,8 +1942,8 @@ async def run_turn(
                 + what + (f" ({codes_line})" if codes_line else "") + size + (f" {code_note}" if code_note else "")
                 + (f" {_note_shown(note)}" if note else "") + _level_line(payload) + also.get("beside", "")
                 + (_terms_google_line(ctx, google_note) if tid == KEY_TERMS
-                   else _google_line(ctx, google_note, slides=bool(slides) or guide)) + _file_line(ctx, tid),
-                kind="make", artifact_id=new_id, cards=also.get("cards") or None,
+                   else _google_line(ctx, google_note, slides=bool(slides) or guide, now=form_now)) + _file_line(ctx, tid),
+                kind="make", artifact_id=new_id, cards=also.get("cards") or None, save_now="form" if form_now else None,
                 # The same topic in another format, for a teacher who meant something else.
                 actions=[a for a in make_actions(tid) if not a.get("primary") and a.get("template_id") != slides] + also["extra"]
                 if also else None,
@@ -2278,12 +2290,18 @@ async def _file_quiz_turn(conn, cur, teacher_id: str, thread: dict, ctx: dict, a
     ctx["artifact_id"] = new_id
     ctx["template_id"] = "quiz_test"
     ctx["topic"] = made.get("title") or ctx.get("topic")
+    if not thread.get("title") and made.get("title"):       # a file attached with no words names its own thread
+        thread["title"] = _title_for(str(made["title"]))
     ctx.pop("file", None)
     if drive_on:
         ctx["google"] = "form"
     actions = ([{"type": "google", "kind": "form", "assignment_id": new_id, "label": GOOGLE_BUTTONS["form"], "primary": True}]
                if drive_on else [])
-    reply = _message("lulia", file_quiz_reply(made, drive_on), kind="from_file", artifact_id=new_id, actions=actions)
+    # The quiz is wanted as a Google Form, so the page makes the Form at once when Drive is connected (Phase 200).
+    # The button stays for a teacher Google has to ask first, and for a new Form after a change.
+    form_now = drive_on and await _drive_connected(teacher_id)
+    reply = _message("lulia", file_quiz_reply(made, drive_on, form_now), kind="from_file", artifact_id=new_id,
+                     actions=actions, save_now="form" if form_now else None)
     thread["messages"].append(reply)
     artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
     return _finish(conn, thread, ctx, reply, artifacts)
@@ -2421,15 +2439,32 @@ async def _read_topic(client, message: str, ctx: dict, thread: dict, current: di
     return intent
 
 
-def _google_line(ctx: dict, note: str | None = None, *, slides: bool = False) -> str:
-    """What happens next for a Google request, said once on the find and make replies."""
+FORM_NOW = " I make the Google Form as soon as it is ready, and its link shows above the quiz."
+
+
+async def _drive_connected(teacher_id: str) -> bool:
+    """Whether Lulia can save to this teacher's Google Drive now, with no question from Google first."""
+    from src.lms_agents.tools import google_exports
+    try:
+        return bool(await asyncio.to_thread(google_exports.drive_subject, teacher_id))
+    except Exception as exc:  # noqa: BLE001 - not knowing is "ask with the button", never a failed turn
+        log.warning(f"[Create] Drive connection not read: {type(exc).__name__}")
+        return False
+
+
+def _google_line(ctx: dict, note: str | None = None, *, slides: bool = False, now: bool = False) -> str:
+    """What happens next for a Google request, said once on the find and make replies. `now`: the page makes
+    the Form itself when the quiz is ready (`save_now` on the reply), so there is nothing to tap."""
     if note:
         return f" {note}"
     kind = ctx.get("google")
     if slides:
         return " When they are ready, tap Google Slides above them to save them to your Drive." if kind == "slides" else ""
     if kind == "form":
-        return " When it is ready, tap Google Form above the sheet."
+        if now:
+            return FORM_NOW
+        return (" When it is ready, tap Google Form above the sheet. The first time, Google asks you to allow "
+                "Lulia, then brings you back here.")
     if kind == "slides":
         return " When the sheet is ready, tap Google Slides above it to save its student slides."
     if kind == "doc":

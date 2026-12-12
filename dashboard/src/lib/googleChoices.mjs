@@ -44,7 +44,8 @@ export function googleResult(kind, r = {}) {
       if (r.drawings_pending) parts.push('The Form is unpublished. Add the missing question visuals before sharing.');
       else if (missing) parts.push(`${missing} image${missing === 1 ? '' : 's'} could not go in. Check the Form.`);
     }
-    return { message: parts.join(' '), url: r.url || null, link: 'Open the Form' };
+    // `student` is the link students answer at; an unpublished Form has none yet.
+    return { message: parts.join(' '), url: r.url || null, link: 'Open the Form', student: r.responder_url || null };
   }
   const place = GOOGLE_PLACES[kind] || 'Google Drive';
   return {
@@ -52,6 +53,29 @@ export function googleResult(kind, r = {}) {
     url: r.url || null,
     link: `Open in ${place}`,
   };
+}
+
+/**
+ * The save a turn's reply asks the page to start by itself (Phase 200): a quiz asked for as a Google Form is made
+ * into one as soon as it is ready, with no second press. `{ kind, assignmentId, quiet }`, or null. Only a Form:
+ * a Google Doc and Google Slides still wait for the teacher's press. `quiet` means Google's permission page is
+ * never opened by it; the teacher is told to press the button instead.
+ */
+export function saveNowRun(message) {
+  if (message?.save_now !== 'form' || !message?.artifact_id) return null;
+  return { kind: 'form', assignmentId: message.artifact_id, quiet: true };
+}
+
+const BUTTON_NAMES = { form: 'Google Form', doc: 'Google Doc', slides: 'Google Slides', student_slides: 'Google Slides' };
+
+/** Said when a save Lulia started by itself finds that Google has to ask the teacher first. */
+export function needsOkLine(kind) {
+  return `Google needs your OK before Lulia can make this. Press ${BUTTON_NAMES[kind] || 'the Google button'} and allow it.`;
+}
+
+/** What a Google button says while its save is running. */
+export function savingLabel(kind) {
+  return kind === 'form' ? 'Making the Form…' : 'Saving…';
 }
 
 /** The code inside an apiFetch error ("API 409: {detail: {code}}"), or ''. */
