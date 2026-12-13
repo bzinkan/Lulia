@@ -30,6 +30,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
 from src.lms_agents.tools import humanities_sources as humanities
+from src.lms_agents.tools import create_video
 from src.lms_agents.tools import chat_pictures, create_catalog, create_slides, key_terms, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.student_support import StudentSupport
@@ -734,6 +735,7 @@ def thread_detail(conn, teacher_id: str, thread_id: str) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         thread = load_thread(cur, teacher_id, thread_id)
+        thread["context"] = create_video.public_context(thread["context"])
         thread["artifacts"] = load_artifacts(cur, teacher_id, thread["artifact_ids"])
     finally:
         cur.close()
@@ -953,6 +955,9 @@ async def run_turn(
     look: str | None = None,
     prepared: bool = False,
     browser_material: dict | None = None,
+    video_id: str | None = None,
+    video_choice: str | None = None,
+    video_request_id: str | None = None,
     standard_code: str | None = None,
     catalog_standard_id: str | None = None,
     catalog_grade: str | None = None,
@@ -982,8 +987,34 @@ async def run_turn(
     message = (message or "").strip()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
+        video_turn = False
+        linked = browser_material is None and create_video.LINK.search(message)
+        if action == "from_video" or linked or (action == "slides" and thread_id):
+            from src.lms_agents.config.feature_flags import create_video_enabled
+            video_turn = create_video_enabled(teacher_id, cur=cur)
+            if action == "from_video" and (not video_turn or not thread_id):
+                raise CreateError("Please start with a public YouTube link in a class.")
+            if video_turn and thread_id:
+                # Concurrent clicks must not use the same outstanding button twice.
+                cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0)) AS acquired",
+                            ("create-video:" + str(thread_id),))
+                if not cur.fetchone()["acquired"]:
+                    raise CreateError("I’m already working on this video, so please wait a moment.")
         thread = load_thread(cur, teacher_id, thread_id) if thread_id else new_thread(teacher_id, None)
         ctx = thread["context"]
+        # Both worksheet shortcuts (including Save to Google Slides) should use the same checked
+        # evidence as the reply button. Never convert an unrelated worksheet using this reading.
+        if video_turn and action == "slides" and not linked:
+            review = ctx.get("video_review") or {}
+            video_turn = bool(review.get("worksheet_id") and review["worksheet_id"] == (artifact_id or ctx.get("artifact_id"))
+                              and "slide_deck" in review.get("choices", []))
+            if video_turn:
+                action, message, video_choice = "from_video", "", "slide_deck"
+                video_id, video_request_id = review["id"], review["request_id"]
+        if video_turn and thread_id and class_id and thread.get("class_id") != str(class_id):
+            raise CreateError("Open the original class to use this video.")
+        if not video_turn:
+            ctx.pop("video_review", None)
         if student_support is not None and action in (None, "make", *FROM_ACTIONS):
             # A first turn may need a grade, subject or slide kind before we can enqueue it.
             ctx["student_support"] = student_support
@@ -1020,6 +1051,41 @@ async def run_turn(
         selected = artifact_id if artifact_id and str(artifact_id) in thread["artifact_ids"] else None
         current_id = selected or ctx.get("artifact_id")
         current = artifacts.get(str(current_id)) if current_id else None
+
+        # Before intent, picture reading or source selection. The full URL is never a writing prompt.
+        if video_turn:
+            from src.lms_agents.tools import create_video_turn
+            if message and action != "from_video":
+                thread["messages"].append(_message("teacher", message))
+            if pictures or humanities_map_id or humanities_activity or source_ids or source_set_id:
+                result = dict(text="Send the video link on its own, without other files or sources.")
+                ctx.pop("video_review", None)
+            else:
+                result = await create_video_turn.prepare(
+                    conn, cur, thread, cls, message=message, template_id=template_id,
+                    question_count=question_count, video_choice=video_choice, video_id=video_id,
+                    video_request_id=video_request_id, followup=action == "from_video")
+            state = ctx.get("video_review") or {}
+            if not thread.get("title"):
+                thread["title"] = _title_for(state.get("topic") or "YouTube video")
+            # A video is its own source, even when sent from a selected standard or day's lesson.
+            if "worksheet" in result or result.get("artifact_id"):
+                for key in ("pending", "pending_topic", "pending_template", "pending_picture", "pending_humanities",
+                            "pending_slides", "pending_slides_kind", "slides_sheet",
+                            "lesson", "day", "codes", "codes_note", "question_count", "slides_said", "google", "file"):
+                    ctx.pop(key, None)
+            if "worksheet" not in result:
+                if result.get("artifact_id"):
+                    artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
+                reply = _message("lulia", result.pop("text"), kind=result.pop("kind", "video"), **result)
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
+            # Rejoin the existing worksheet path without inheriting a previous lesson or reading.
+            ctx["topic"] = result["topic"]
+            browser_material, question_count = result["worksheet"], result["count"]
+            action, template_id, message = "make", "worksheet", ""
+            shaped_like = google = file = None
+            illustrate_worksheet = False
 
         # Keep only source IDs in an unfinished conversation. Source text is read by ownership
         # immediately before the material is made, independently of chat interpretation.
@@ -1755,6 +1821,8 @@ async def run_turn(
             if plain:
                 ctx["codes"] = []
                 ctx.pop("codes_note", None)
+            if video_turn and "codes" not in ctx:
+                ctx["codes"] = await asyncio.to_thread(match_codes, cur, topic, ctx, teacher_id)
             codes = ctx["codes"] if "codes" in ctx else match_codes(cur, topic, ctx, teacher_id)
             ctx["codes"] = codes
             note = ctx.get("codes_note")
@@ -1906,12 +1974,15 @@ async def run_turn(
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             except Exception as exc:  # noqa: BLE001
-                log.error(f"[Create] enqueue failed: {exc}")
-                reply = _message("lulia", f"I could not start that: {exc}", kind="error")
+                log.error("[Create] enqueue failed (%s)", type(exc).__name__)
+                reply = _message("lulia", "I couldn’t start the video worksheet, so please try again." if video_turn
+                                 else f"I could not start that: {exc}", kind="error")
+                if video_turn:
+                    reply.update(video=browser_material["video"], actions=create_video_turn.format_buttons(ctx))
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             thread["artifact_ids"].append(new_id)
-            if browser_material is not None:
+            if browser_material is not None and not video_turn:
                 ctx["browser_assignment_id"] = new_id
             ctx["artifact_id"] = new_id
             ctx.pop("pending_picture", None)        # used
@@ -1948,6 +2019,13 @@ async def run_turn(
                 actions=[a for a in make_actions(tid) if not a.get("primary") and a.get("template_id") != slides] + also["extra"]
                 if also else None,
             )
+            if video_turn:
+                ctx["video_review"]["worksheet_id"] = new_id
+                source = browser_material["video"]
+                reply.update(video=source, actions=create_video_turn.other_format(ctx, tid))
+                quantity = "1 question" if count == 1 else f"{count} questions"
+                by = f" by {source['creator']}" if source.get("creator") else ""
+                reply["text"] = f"Making a worksheet with {quantity} from {source['title']}{by}. {source['coverage']}."
             thread["messages"].append(reply)
             artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             return _finish(conn, thread, ctx, reply, artifacts)
@@ -2097,6 +2175,12 @@ async def run_turn(
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
             source = _load_assignment_row(cur, teacher_id, target["assignment_id"])
+            source_material = (source.get("work_order") or {}).get("browser_material") or {}
+            if (source_material.get("video") or {}).get("create_video"):
+                reply = _message("lulia", "Please paste the video link again to make a new set of slides with questions.",
+                                 kind="info")
+                thread["messages"].append(reply)
+                return _finish(conn, thread, ctx, reply, artifacts)
             from src.lms_agents.tools.deck_generator import DeckFailed, DeckUnavailable, make_deck
             try:
                 result = await asyncio.to_thread(make_deck, source, teacher_id, client=client, student_support=student_support)
@@ -2594,7 +2678,7 @@ def _finish(conn, thread: dict, ctx: dict, reply: dict, artifacts: dict) -> dict
         "title": thread.get("title"),
         "class_id": thread.get("class_id"),
         "message": reply,
-        "context": ctx,
+        "context": create_video.public_context(ctx),
         "artifact": current,
         "artifacts": artifacts,
     }

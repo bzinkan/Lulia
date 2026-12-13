@@ -36,6 +36,7 @@ import { dayTurn, todayCard } from '@/lib/todayCard.mjs';
 import useChatPictures from '@/components/chat/useChatPictures';
 import { AttachPicture, PictureTray } from '@/components/chat/PictureTray';
 import { canSend } from '@/lib/chatPictures.mjs';
+import { videoProgress, videoTurn } from '@/lib/createVideo.mjs';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
@@ -60,6 +61,7 @@ function GenerationCost({ template, label }) {
 export default function CreatePage() {
   const { classes, activeClassId, activeClass, setActiveClassId, refreshClasses, loading: classesLoading } = useClassContext();
   const { teacher, loading: authLoading } = useAuth();
+  const videoEnabled = teacher?.create_video_enabled === true;
   const studio = teacher?.workspace_environment === 'high_school';
   const materialLabel = (kind, label) => studio ? studioMaterialLabel(kind, label, kind) : label;
   const problemSet = materialLabel('worksheet', 'Worksheet');
@@ -82,6 +84,7 @@ export default function CreatePage() {
   const [statusError, setStatusError] = useState(null);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [videoStatus, setVideoStatus] = useState('');
   const [busyCard, setBusyCard] = useState(null);
   const [error, setError] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -123,6 +126,7 @@ export default function CreatePage() {
     selection.current += 1;
     operationBusy.current = false;
     setSending(false); setOpening(false); setSheetOpen(false); setInput('');
+    setVideoStatus('');
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
     setError(null); setGoogleRun(null); setBrought(null); setNoStandards(false);
@@ -321,6 +325,7 @@ export default function CreatePage() {
     operationBusy.current = true;
     const token = selection.current;
     setSending(true); setError(null);
+    setVideoStatus(videoEnabled ? videoProgress(body, activeClass?.grade_level) : '');
     const sent = !!body.message || body.pictures?.length > 0;
     if (sent) setMessages((prev) => [...prev, { id: `local-${Date.now()}`, role: 'teacher', text: body.message || '', pictures: body.pictures }]);
     try {
@@ -352,7 +357,7 @@ export default function CreatePage() {
         if (sent) setMessages(prev => prev[prev.length - 1]?.id?.startsWith('local-') ? prev.slice(0, -1) : prev);
       }
     } finally {
-      if (token === selection.current) { operationBusy.current = false; setSending(false); }
+      if (token === selection.current) { operationBusy.current = false; setSending(false); setVideoStatus(''); }
     }
   }
 
@@ -397,6 +402,10 @@ export default function CreatePage() {
   }
 
   async function onAction(action) {
+    if (action.type === 'from_video') {
+      const turn = videoEnabled && videoTurn(action);
+      return turn ? sendTurn(turn) : undefined;
+    }
     if (action.type === 'make') {
       return sendTurn({ action: 'make', template_id: action.template_id, shaped_like: action.shaped_like || undefined,
         illustrate_worksheet: action.illustrate_worksheet || undefined });
@@ -616,6 +625,8 @@ export default function CreatePage() {
               <TurnMessage
                 key={m.id}
                 message={m}
+                videoEnabled={videoEnabled}
+                latest={m === messages.at(-1)}
                 artifacts={artifacts}
                 selectedArtifactId={artifactId}
                 busy={busyCard || (busy ? 'turn' : null)}
@@ -629,6 +640,7 @@ export default function CreatePage() {
             ))}
             {sending && (
               <div className="flex items-center gap-1.5 px-1" style={{ color: 'var(--text-light)' }}>
+                {videoStatus && <span role="status" className="text-sm">{videoStatus}</span>}
                 <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)' }} />
                 <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)', animationDelay: '150ms' }} />
                 <span className="w-2 h-2 rounded-full animate-bounce" style={{ background: 'var(--coral)', animationDelay: '300ms' }} />
@@ -655,12 +667,16 @@ export default function CreatePage() {
             {fresh && <label htmlFor="cw-topic" className="cw-topic-label">Topic</label>}
             <PictureTray pics={pics} disabled={busy} />
             <textarea id="cw-topic" ref={composer} aria-label={fresh ? undefined : 'Follow-up message'} value={input}
+              aria-describedby={videoEnabled ? 'cw-video-help' : undefined}
               onChange={e => setInput(e.target.value)} disabled={busy} {...pics.paste}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
               placeholder={fresh ? 'A topic, a standard code, or attach a sheet like the one you want'
                 : 'Ask a follow-up, say what to change, or attach a sheet'} />
+            {videoEnabled && <p id="cw-video-help" className="text-xs" style={{ color: 'var(--text-mid)' }}>
+              Paste a YouTube link to make a worksheet or slides from a video.
+            </p>}
             {fresh && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
               label={selectedItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
             <div className="cw-composer-foot">
@@ -708,6 +724,7 @@ export default function CreatePage() {
             </p>}
             {viewing && <ArtifactPane
               artifact={currentArtifact}
+              videoEnabled={videoEnabled}
               assignment={assignment && assignment.assignment_id === artifactId ? assignment : null}
               classes={classes}
               threadClassId={threadClassId}
