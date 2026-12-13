@@ -260,7 +260,7 @@ async def modify_plan(
             exists = cur.fetchone()
             cur.close()
             if exists:
-                return JSONResponse({"error": "Edit this paced plan in Next Week."}, status_code=409)
+                return JSONResponse({"error": "Edit this paced plan in Week Plan."}, status_code=409)
             return JSONResponse({"error": "Plan not found"}, status_code=404)
     conn.commit()
     cur.close()

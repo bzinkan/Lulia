@@ -203,14 +203,14 @@ export function unitStatus(unit) {
   }
   if (unit.beyond) return 'Past the last day of school';
   if (unit.review_of) {
-    return `A review of ${unit.review_of}, taught earlier. ${unit.state === 'next' ? 'Its lessons are written when Next Week reaches it, or now.' : 'Lulia writes its lessons when its turn comes.'}`;
+    return `A review of ${unit.review_of}, taught earlier. ${unit.state === 'next' ? 'Its lessons are written when Week Plan reaches it, or now.' : 'Lulia writes its lessons when its turn comes.'}`;
   }
   const mine = (unit.lessons || []).length;
   if (unit.mine && mine) {
     const what = unit.from_hmh ? `${mine} HMH ${mine === 1 ? 'lesson' : 'lessons'}` : `Your ${mine} ${mine === 1 ? 'lesson' : 'lessons'}`;
     return `${what}. ${mine === 1 ? 'It joins' : 'They join'} your plan when this unit comes up.`;
   }
-  if (unit.state === 'next') return 'Its lessons are written when Next Week reaches it, or now.';
+  if (unit.state === 'next') return 'Its lessons are written when Week Plan reaches it, or now.';
   return 'Its lessons come later.';
 }
 

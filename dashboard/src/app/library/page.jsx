@@ -514,7 +514,7 @@ function ClassroomDnaPanel({ dna, activeClass, analyzing, onAnalyze, onSave }) {
             What Lulia learned
           </h2>
           <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
-            {activeClass?.name || 'This class'} DNA is used by Next Week packs and quality checks.
+            {activeClass?.name || 'This class'} DNA is used by Week Plan packs and quality checks.
           </p>
         </div>
         <div className="flex gap-2">

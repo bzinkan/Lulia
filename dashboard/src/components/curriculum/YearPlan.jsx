@@ -348,7 +348,7 @@ function LessonRows({ unit, busy, onStep, onTick }) {
       ))}
       <p className="text-[12px] py-1.5" style={{ color: 'var(--text-mid)', borderTop: '1px dashed #EADFD2' }}>
         Tick a lesson when it&apos;s taught, and the lessons after it move up. A taught lesson can&apos;t change. A lesson in a week
-        already built changes through How did this week go? on Next Week.
+        already built changes through How did this week go? on Week Plan.
       </p>
     </div>
   );
@@ -757,7 +757,7 @@ export default function YearPlan({ classId, courseName, onCourseStandards, onAdd
         <section className="rounded-card px-5 py-4" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <div className="flex flex-wrap items-baseline gap-x-4">
             <h2 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Why the year moved</h2>
-            <span className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>From How did this week go? on Next Week, and the days you gave lessons</span>
+            <span className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>From How did this week go? on Week Plan, and the days you gave lessons</span>
           </div>
           <ol className="mt-2">
             {year.moved.map((item, index) => (

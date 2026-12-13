@@ -37,7 +37,7 @@ export default function PrivacyPage() {
 
       <LegalSection title="When you link planning materials from Google Drive">
         <p>In Settings, you can link a file or folder to a class. Lulia checks the files you link and the supported files directly inside a linked folder that Google has authorized Lulia to read. You can choose additional files in that folder and turn daily checks on or off.</p>
-        <p>Lulia stores planning details such as lesson headings, dates, standards and pacing rows for your review. You decide which suggestions to add to Next Week and which pacing changes to apply. You can remove a source or disconnect Drive in Settings.</p>
+        <p>Lulia stores planning details such as lesson headings, dates, standards and pacing rows for your review. You decide which suggestions to add to Week Plan and which pacing changes to apply. You can remove a source or disconnect Drive in Settings.</p>
       </LegalSection>
 
       <LegalSection title="When you grade work from Google Classroom">

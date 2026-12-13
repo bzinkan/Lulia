@@ -21,7 +21,7 @@ const navItems = [
   // A folder for each class (Phase 56): its sheets, scans, grades and students.
   { label: 'Classes',     icon: 'classes.png',    href: '/classes' },
   { label: 'Curriculum',  icon: 'book.png',       href: '/curriculum' },
-  { label: 'Next Week',   icon: 'planner.png',    href: '/next-week', match: ['/next-week', '/planner'] },
+  { label: 'Week Plan',   icon: 'planner.png',    href: '/next-week', match: ['/next-week', '/planner'] },
   // The teacher's week (Phase 50): the plan's lessons, the materials, day types, own items.
   { label: 'Calendar',    icon: 'calendar.png',   href: '/calendar' },
   // Create (chat-first Phase 2) replaced Print & Go as the front door; /print-go redirects here.

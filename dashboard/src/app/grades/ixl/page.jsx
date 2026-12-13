@@ -662,7 +662,7 @@ function AddFromIxl() {
               {skills.length > 0 && (
                 <div className="text-[12.5px] space-y-1" style={{ color: 'var(--text-mid)' }}>
                   {canUnit && view === 'unit' && (
-                    <p>Skills IXL lines up with {unit.source === 'next_week' ? 'the standards your Next Week plan covered in these dates'
+                    <p>Skills IXL lines up with {unit.source === 'next_week' ? 'the standards your Week Plan covered in these dates'
                       : unit.source === 'pacing' ? 'the unit your pacing puts in these dates' : 'your current unit'}
                       {unit.names?.length ? <>: <b>{unit.names.join(', ')}</b></> : null}{' '}
                       ({unit.codes.slice(0, 6).join(', ')}{unit.codes.length > 6 ? '…' : ''}).</p>
@@ -687,7 +687,7 @@ function AddFromIxl() {
                         <span className="block text-[11.5px]" style={{ color: 'var(--text-light)' }}>
                           {k.suggestedTo > 0 && <b style={{ color: 'var(--teal)' }}>★ Starred in IXL for {k.suggestedTo} · </b>}
                           {k.inUnit && <b style={{ color: 'var(--sage)' }}>{k.unitStandards.join(', ')} · </b>}
-                          {k.planned && <b style={{ color: 'var(--teal)' }}>In Next Week, {day(k.planned.date)} · </b>}
+                          {k.planned && <b style={{ color: 'var(--teal)' }}>In Week Plan, {day(k.planned.date)} · </b>}
                           {k.count ? <>{k.count} {k.count === 1 ? 'student' : 'students'} · average SmartScore {k.average}</> : 'Nobody has practised it yet'}
                           {columnSkills.has(k.skill) ? ' · already in your gradebook' : ''}
                         </span>

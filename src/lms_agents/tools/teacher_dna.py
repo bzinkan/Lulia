@@ -331,7 +331,7 @@ def _standards_line(standards_json: dict) -> str:
 
 def _next_best_action(source_summary: dict, pacing_json: dict) -> str:
     if source_summary.get("google_pacing"):
-        return "Plan next week from your Drive lessons with Use my pacing guide on Next Week."
+        return "Plan next week from your Drive lessons with Use my pacing guide on Week Plan."
     if not pacing_json.get("has_curriculum"):
         return "Upload or generate a pacing guide."
     if source_summary.get("material_sources", 0) < 3:

@@ -174,7 +174,7 @@ def keep(class_id: str, teacher_id: str, dates: Iterable[Any], label: Any = "", 
         kept = stored(_class_prefs(cur, class_id, teacher_id))
         if built := sorted(_built_dates(cur, teacher_id, class_id, days)):
             raise OwnDaysProblem(f"{names(built)} {'is' if len(built) == 1 else 'are'} in a week you built. "
-                                 "Start that week over on Next Week first.", 409)
+                                 "Start that week over on Week Plan first.", 409)
         for day in days:
             kept[day.isoformat()] = clean_label(label)
         if len(kept) > MAX_KEPT:

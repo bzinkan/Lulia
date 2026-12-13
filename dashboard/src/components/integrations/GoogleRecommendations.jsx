@@ -55,8 +55,8 @@ export default function GoogleRecommendations({ classId, onAddToNextWeek, disabl
                 {url && <a className="underline" href={url} target="_blank" rel="noreferrer">Open source</a>}
                 {item.planner_note && <button type="button" disabled={disabled} className="font-semibold underline disabled:opacity-50" onClick={() => {
                   const ok = onAddToNextWeek(item.planner_note);
-                  setNotice(ok === false ? 'Make some room in your Next Week note, then try again.' : 'Added to your Next Week note for review.');
-                }}>Use in Next Week</button>}
+                  setNotice(ok === false ? 'Make some room in your Week Plan note, then try again.' : 'Added to your Week Plan note for review.');
+                }}>Use in Week Plan</button>}
                 <button type="button" disabled={Boolean(busyId)} className="underline disabled:opacity-50" onClick={() => dismiss(item.id)}>Dismiss</button>
               </div>
             </li>

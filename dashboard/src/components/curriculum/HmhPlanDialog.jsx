@@ -78,8 +78,8 @@ export default function HmhPlanDialog({ classId, className, shelf, onClose, onSa
         className="rounded-card p-6 w-full max-w-xl max-h-[90vh] flex flex-col" style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}>
         <h2 ref={title} tabIndex={-1} id="hmh-plan-title" className="font-serif text-[22px] outline-none" style={{ color: 'var(--text-dark)' }}>Plan from your HMH lessons</h2>
         <p className="text-[13px] mt-1 mb-3" style={{ color: 'var(--text-mid)' }}>
-          Choose the lessons {className || 'this class'} will be taught, starting with the next one. They become My Plan in the book’s order, and each
-          week Next Week offers the next ones you have not taught, with their pages, I Can and standards.
+          Choose the lessons {className || 'this class'} will be taught, starting with the next one. They become My Plan in the book’s order, and
+          Week Plan offers the next ones you have not taught each week, with their pages, I Can and standards.
         </p>
         {!unmatched(shelf.fit) && ownKeys.length > 0 && (
           <button type="button" disabled={busy} onClick={() => setChosen(new Set(ownKeys))} className="action-secondary self-start mb-3 px-3 py-1.5 rounded-xl text-[12.5px] font-bold">

@@ -20,7 +20,7 @@ test('student slides are known by how they are given', () => {
 
 test('the back link goes where the teacher came from', () => {
   const calendar = { from: null, classId: null, href: '/calendar', label: 'Back to Calendar', search: '' };
-  assert.deepEqual(backLink('?from=next-week'), { from: 'next-week', classId: null, href: '/next-week', label: 'Back to Next Week', search: '?from=next-week' });
+  assert.deepEqual(backLink('?from=next-week'), { from: 'next-week', classId: null, href: '/next-week', label: 'Back to Week Plan', search: '?from=next-week' });
   assert.deepEqual(backLink(''), calendar);
   assert.deepEqual(backLink('?export=student-slides'), calendar);
   assert.deepEqual(backLink('?week=2026-11-23'), calendar);
@@ -28,7 +28,7 @@ test('the back link goes where the teacher came from', () => {
 
 test('the back link remembers the week on Next Week, and so does the next version of the material', () => {
   const back = backLink(fromNextWeek('2026-11-23'));
-  assert.deepEqual(back, { from: 'next-week', classId: null, href: '/next-week?week=2026-11-23', label: 'Back to Next Week', search: '?from=next-week&week=2026-11-23' });
+  assert.deepEqual(back, { from: 'next-week', classId: null, href: '/next-week?week=2026-11-23', label: 'Back to Week Plan', search: '?from=next-week&week=2026-11-23' });
   assert.deepEqual(backLink(back.search), back);
   // A week that is not a date is left out, never passed on.
   assert.equal(backLink('?from=next-week&week=2026-13-45').href, '/next-week');

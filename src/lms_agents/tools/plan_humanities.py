@@ -3,7 +3,7 @@ import re
 
 from src.lms_agents.tools import humanities_sources as sources
 
-HELP = "Choose texts for that day in Next Week, or open Create and attach the readings."
+HELP = "Choose texts for that day in Week Plan, or open Create and attach the readings."
 _DAYS = {"mon", "tue", "wed", "thu", "fri"}
 
 
