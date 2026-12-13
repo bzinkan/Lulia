@@ -1,4 +1,5 @@
 'use client';
+import GoogleIcon from '@/components/GoogleIcon';
 import { FileText, Loader2, CheckCircle2, AlertCircle, Sparkles, Upload } from 'lucide-react';
 import { generationDelayed, generationMessage } from '@/lib/generationProgress.mjs';
 import { isSlides } from '@/lib/materialView.mjs';
@@ -26,7 +27,9 @@ function Actions({ actions, busy, onAction }) {
           onClick={() => onAction(primary)}
           className="action-primary flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-extrabold"
         >
-          {primary.type === 'own_sheet' || primary.type === 'file_quiz' ? <Upload className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />} {primary.label}
+          {primary.type === 'google' ? <GoogleIcon product={primary.kind} size={16} onColor /> :
+            primary.type === 'own_sheet' || primary.type === 'file_quiz' ? <Upload className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
+          {primary.label}
         </button>
       )}
       {others.map((a) => (
@@ -35,13 +38,14 @@ function Actions({ actions, busy, onAction }) {
           type="button"
           disabled={!!busy}
           onClick={() => onAction(a)}
-          className="px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-60"
           style={{
             background: a.type === 'save_class' || a.type === 'diagram_activity' ? 'var(--warm-card)' : 'var(--cream)',
             border: `1px solid ${a.type === 'save_class' ? 'var(--sage)' : a.type === 'diagram_activity' ? 'var(--teal)' : 'var(--border)'}`,
             color: a.type === 'save_class' ? 'var(--sage)' : a.type === 'diagram_activity' ? 'var(--teal)' : 'var(--text-mid)',
           }}
         >
+          {a.type === 'google' && <GoogleIcon product={a.kind} size={16} />}
           {a.label}
         </button>
       ))}

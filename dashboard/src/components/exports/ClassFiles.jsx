@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Download, ExternalLink, Loader2 } from 'lucide-react';
+import { Download, Loader2 } from 'lucide-react';
 import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
+import GoogleIcon from '@/components/GoogleIcon';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { errorText } from './ExportMenu';
 import { plainError } from '@/lib/plainError.mjs';
@@ -95,14 +96,16 @@ export default function ClassFiles({ classId, className, sheet = 'gradebook', pr
         )}
         {drive?.enabled && (
           <button type="button" disabled={!!busy} onClick={saveToSheets} className={`${main} action-secondary`}>
-            {busy === 'google' ? spin : <ExternalLink className="w-4 h-4" />} Save to Google Sheets
+            {busy === 'google' ? spin : <GoogleIcon product="sheets" size={18} />} Save to Google Sheets
           </button>
         )}
       </div>
       {message && (
         <p role="status" className="text-[12.5px]" style={{ color: message.error ? 'var(--red)' : 'var(--text-mid)' }}>
           {message.text}{' '}
-          {message.url && <a href={message.url} target="_blank" rel="noopener noreferrer" className="font-bold underline">Open it</a>}
+          {message.url && <a href={message.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 align-middle font-bold underline">
+            <GoogleIcon product="sheets" size={16} /> Open it
+          </a>}
         </p>
       )}
     </div>

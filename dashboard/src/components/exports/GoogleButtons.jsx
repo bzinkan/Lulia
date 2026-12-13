@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import GoogleIcon from '@/components/GoogleIcon';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { googleChoicesFor, googleResult, needsGooglePermission, needsOkLine, savingLabel } from '@/lib/googleChoices.mjs';
 import { errorText } from './ExportMenu';
@@ -57,7 +58,7 @@ export default function GoogleButtons({
         method: 'POST',
         body: JSON.stringify({ kind, assignment_id: target, variant: 'student' }),
       });
-      setResult(googleResult(kind, r));
+      setResult({ ...googleResult(kind, r), kind });
     } catch (e) {
       if (needsGooglePermission(e) && quiet) {
         // Nobody pressed anything, so Google's page is not opened: the teacher is told which button asks.
@@ -120,7 +121,7 @@ export default function GoogleButtons({
           <button key={choice.kind} type="button" disabled={disabled || !!busy} onClick={() => press(choice.kind)}
             className={`${marked ? 'action-primary ' : ''}inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50`}
             style={marked ? { border: 'none' } : { background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
-            {working && <Loader2 className="w-3 h-3 animate-spin" />}
+            {working ? <Loader2 className="w-4 h-4 animate-spin" /> : <GoogleIcon product={choice.kind} size={16} onColor={marked} />}
             {working && busy === 'making' ? 'Making slides…' : working ? savingLabel(busy) : buttonLabel}
           </button>
         );
@@ -134,7 +135,7 @@ export default function GoogleButtons({
           <span className="min-w-0 flex-1">{result.message}</span>
           <a href={result.url} target="_blank" rel="noopener noreferrer"
             className="action-primary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12.5px] font-bold" style={{ border: 'none' }}>
-            {result.link} <ExternalLink className="w-3.5 h-3.5" />
+            <GoogleIcon product={result.kind} size={16} onColor /> {result.link} <ExternalLink className="w-3.5 h-3.5" />
           </a>
           {result.student && (
             <button type="button" onClick={() => copyStudentLink(result.student)}

@@ -1,8 +1,9 @@
 'use client';
+import GoogleIcon from '@/components/GoogleIcon';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { CheckCircle, AlertTriangle, ArrowRight, Camera, ChevronDown, ChevronRight, Clock, Inbox, Loader2, Play } from 'lucide-react';
+import { CheckCircle, AlertTriangle, ArrowRight, Camera, ChevronDown, ChevronRight, Clock, Loader2, Play } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { questionReviewHref } from '@/lib/sameAnswer.mjs';
 import { plainError } from '@/lib/plainError.mjs';
@@ -152,7 +153,7 @@ function GradesInner() {
             <Link href="/grades/classroom"
               className="flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-semibold"
               style={{ background: 'white', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
-              <Inbox className="w-4 h-4" /> Grade from Classroom
+              <GoogleIcon product="classroom" /> Grade from Classroom
             </Link>
           )}
           {/* On Review, reviewing is what the page is for; Scan & Grade brings papers in, so it steps back. */}

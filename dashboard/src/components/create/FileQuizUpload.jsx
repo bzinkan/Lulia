@@ -1,6 +1,7 @@
 'use client';
 
 // A quiz the teacher already has in a file, read into this thread so it can be a Google Form (Phase 162).
+import GoogleIcon from '@/components/GoogleIcon';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileUp, Loader2, X } from 'lucide-react';
@@ -49,7 +50,8 @@ export default function FileQuizUpload({ threadId, classId, googleOn = true, onC
         onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Make a Google Form from a file">
         <div className="flex items-start justify-between gap-3 mb-3">
           <div>
-            <h3 className="font-serif text-[21px] leading-tight" style={{ color: 'var(--text-dark)' }}>
+            <h3 className="flex items-center gap-2 font-serif text-[21px] leading-tight" style={{ color: 'var(--text-dark)' }}>
+              {googleOn && <GoogleIcon product="forms" size={22} />}
               {googleOn ? 'Make a Google Form from a file' : 'Bring in a quiz from a file'}
             </h3>
             <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>

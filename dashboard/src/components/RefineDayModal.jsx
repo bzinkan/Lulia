@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import GoogleIcon from '@/components/GoogleIcon';
 import { X, CheckCircle, ChevronDown, ChevronRight, AlertCircle } from 'lucide-react';
 import { categoryForTemplate } from '@/lib/plannerVariants';
 import WorksheetRefiner from './refiners/WorksheetRefiner';
@@ -111,7 +112,7 @@ export default function RefineDayModal({
                 style={{ border: `1px solid ${confirmed ? 'var(--sage)' : 'var(--border)'}` }}>
                 <button
                   onClick={() => setExpandedIdx(isExpanded ? -1 : i)}
-                  className="w-full flex items-center justify-between p-3 text-left"
+                  className="w-full flex flex-wrap items-center justify-between gap-2 p-3 text-left"
                   style={{
                     background: confirmed ? 'rgba(107,160,138,0.08)' : 'var(--cream)',
                     border: 'none', cursor: 'pointer',
@@ -124,7 +125,8 @@ export default function RefineDayModal({
                     {isExpanded
                       ? <ChevronDown className="w-4 h-4" style={{ color: 'var(--text-light)' }} />
                       : <ChevronRight className="w-4 h-4" style={{ color: 'var(--text-light)' }} />}
-                    <span className="text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-bold" style={{ color: 'var(--text-dark)' }}>
+                      {(category === 'slides' || category === 'forms') && <GoogleIcon product={category} size={18} />}
                       {CATEGORY_LABELS[category]}
                     </span>
                     {wo.variant && (

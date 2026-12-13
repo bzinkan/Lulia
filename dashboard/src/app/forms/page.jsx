@@ -1,13 +1,16 @@
 'use client';
 import { useState } from 'react';
-import { ClipboardList, Sparkles, Loader2, ExternalLink, AlertCircle } from 'lucide-react';
+import GoogleIcon from '@/components/GoogleIcon';
+import { Loader2, AlertCircle } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 
 export default function FormsPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>Google Forms</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>
+          <GoogleIcon product="forms" size={28} /> Google Forms
+        </h1>
         <p className="text-sm mt-1" style={{ color: '#78716C' }}>AI-generated quizzes pushed to Google Forms with auto-grading</p>
       </div>
 
@@ -116,17 +119,17 @@ function QuickFormGenerator() {
           <div style={{ fontSize: 13, fontWeight: 600, color: '#166534', marginBottom: 4 }}>
             Quiz created! ({result.question_count || 0} questions)
           </div>
-          <div style={{ display: 'flex', gap: 12 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
             {result.form_url && (
               <a href={result.form_url} target="_blank" rel="noopener noreferrer"
                 style={{ fontSize: 12, color: '#F97316', display: 'flex', alignItems: 'center', gap: 4 }}>
-                <ExternalLink style={{ width: 14, height: 14 }} /> Edit Form
+                <GoogleIcon product="forms" size={16} /> Edit Form
               </a>
             )}
             {result.responder_url && (
               <a href={result.responder_url} target="_blank" rel="noopener noreferrer"
                 style={{ fontSize: 12, color: '#2563EB', display: 'flex', alignItems: 'center', gap: 4 }}>
-                <ExternalLink style={{ width: 14, height: 14 }} /> Student Link
+                <GoogleIcon product="forms" size={16} /> Student Link
               </a>
             )}
           </div>
@@ -140,7 +143,8 @@ function QuickFormGenerator() {
           cursor: 'pointer', fontSize: 14, fontWeight: 600, fontFamily: "'DM Sans'",
           display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
         }}>
-        {generating ? <Loader2 style={{ width: 16, height: 16 }} className="animate-spin" /> : <Sparkles style={{ width: 16, height: 16 }} />}
+        {generating ? <Loader2 style={{ width: 16, height: 16 }} className="animate-spin" />
+          : <GoogleIcon product="forms" size={18} onColor />}
         {generating ? 'Creating quiz...' : 'Generate Quiz Form'}
       </button>
     </div>

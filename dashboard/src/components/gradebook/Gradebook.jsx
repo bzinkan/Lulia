@@ -3,6 +3,7 @@
 // paper shows here as soon as Lulia marks it (dashed, a draft) and counts once the
 // teacher approves it in Review. The teacher's own scores, excuses and missing marks
 // are kept here. No model call: the page only reads and shows.
+import ExportPopover from '@/components/exports/ExportPopover';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, Download, Eye, FileSpreadsheet, FileUp, Loader2, Pencil, Plus } from 'lucide-react';
@@ -366,7 +367,7 @@ export default function Gradebook({ classId, className, onReview }) {
             <Download className="w-3.5 h-3.5" /> Export <ChevronDown className="w-3.5 h-3.5" />
           </button>
           {exportOpen && (
-            <div className="absolute right-0 top-full mt-2 z-30 rounded-2xl p-3 w-[340px]"
+            <ExportPopover className="mt-2 z-30 rounded-2xl p-3 w-[340px]"
               style={{ ...card, background: 'white', boxShadow: '0 12px 36px rgba(60,40,20,.18)' }}>
               <p className="text-[12px] mb-2" style={{ color: 'var(--text-mid)' }}>
                 The whole year&apos;s counted grades: approved papers and the scores you typed. It opens in Excel or Google Sheets.
@@ -380,7 +381,7 @@ export default function Gradebook({ classId, className, onReview }) {
                 <ClassFiles classId={classId} className={className || data.class.name} sheet="missing" primary={false}
                   termId={termValue} termName={data.term?.name || null} />
               </div>
-            </div>
+            </ExportPopover>
           )}
         </div>
       </div>

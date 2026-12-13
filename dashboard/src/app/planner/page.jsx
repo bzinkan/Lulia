@@ -1,4 +1,5 @@
 'use client';
+import GoogleIcon from '@/components/GoogleIcon';
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import {
@@ -30,9 +31,9 @@ const MATERIAL_TYPES = [
   { id: 'worksheet', label: 'Worksheet', icon: 'document.png' },
   { id: 'interactive', label: 'Interactive Activity', icon: 'interactive.png' },
   { id: 'quiz_test', label: 'Assessment / Quiz', icon: 'check.png' },
-  { id: 'slides', label: 'Google Slides', icon: 'clipboard.png' },
+  { id: 'slides', label: 'Google Slides', google: 'slides' },
   { id: 'video', label: 'Video', icon: 'video-camera.png' },
-  { id: 'forms', label: 'Google Forms Quiz', icon: 'report.png' },
+  { id: 'forms', label: 'Google Forms Quiz', google: 'forms' },
 ];
 
 const CONTENT_SOURCE_OPTIONS = [
@@ -427,8 +428,10 @@ export default function PlannerPage() {
                       border: isSelected ? '2px solid var(--coral)' : '1px solid var(--border)',
                     }}
                   >
-                    <Image src={`/icons/${mt.icon}`} alt="" width={28} height={28}
-                      style={{ opacity: isSelected ? 1 : 0.5 }} />
+                    {mt.google ? <GoogleIcon product={mt.google} size={28} /> : (
+                      <Image src={`/icons/${mt.icon}`} alt="" width={28} height={28}
+                        style={{ opacity: isSelected ? 1 : 0.5 }} />
+                    )}
                     <span className="text-[13px] font-semibold"
                       style={{ color: isSelected ? 'var(--coral)' : 'var(--text-mid)' }}>
                       {mt.label}
@@ -734,6 +737,7 @@ export default function PlannerPage() {
                 <input type="checkbox" checked={syncToClassroom}
                   onChange={e => setSyncToClassroom(e.target.checked)}
                   style={{ accentColor: 'var(--coral)' }} />
+                <GoogleIcon product="classroom" />
                 <span className="text-[13px] font-semibold" style={{ color: 'var(--text-dark)' }}>
                   Also post to Google Classroom
                 </span>

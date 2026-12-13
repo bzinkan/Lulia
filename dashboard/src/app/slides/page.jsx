@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
-import { Presentation, Sparkles, Loader2, ExternalLink, AlertCircle } from 'lucide-react';
+import GoogleIcon from '@/components/GoogleIcon';
+import { Loader2, AlertCircle } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import GenerationTabs from '@/components/GenerationTabs';
 
@@ -18,7 +19,9 @@ export default function SlidesPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>Google Slides</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold" style={{ fontFamily: "'DM Serif Display', serif", color: '#1C1917' }}>
+          <GoogleIcon product="slides" size={28} /> Google Slides
+        </h1>
         <p className="text-sm mt-1" style={{ color: '#78716C' }}>AI-generated presentations pushed to Google Slides</p>
       </div>
 
@@ -40,7 +43,7 @@ export default function SlidesPage() {
               {s.slides_url && (
                 <a href={s.slides_url} target="_blank" rel="noopener noreferrer"
                   style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#F97316', textDecoration: 'none' }}>
-                  <ExternalLink style={{ width: 14, height: 14 }} /> Open in Slides
+                  <GoogleIcon product="slides" size={16} /> Open in Slides
                 </a>
               )}
             </div>
@@ -128,7 +131,7 @@ function QuickSlideGenerator() {
           {result.slides_url && (
             <a href={result.slides_url} target="_blank" rel="noopener noreferrer"
               style={{ fontSize: 12, color: '#F97316', display: 'flex', alignItems: 'center', gap: 4 }}>
-              <ExternalLink style={{ width: 14, height: 14 }} /> Open in Google Slides
+              <GoogleIcon product="slides" size={16} /> Open in Google Slides
             </a>
           )}
         </div>
@@ -141,7 +144,8 @@ function QuickSlideGenerator() {
           cursor: 'pointer', fontSize: 14, fontWeight: 600, fontFamily: "'DM Sans'",
           display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
         }}>
-        {generating ? <Loader2 style={{ width: 16, height: 16 }} className="animate-spin" /> : <Sparkles style={{ width: 16, height: 16 }} />}
+        {generating ? <Loader2 style={{ width: 16, height: 16 }} className="animate-spin" />
+          : <GoogleIcon product="slides" size={18} onColor />}
         {generating ? 'Generating slides...' : 'Generate Slides'}
       </button>
     </div>

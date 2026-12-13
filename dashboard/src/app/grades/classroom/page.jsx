@@ -2,10 +2,12 @@
 // Grade from Classroom (Phase 126). Student slides the class did on Google Classroom: pick the assignment, let
 // Lulia open each student's copy, turned in or not (Google asks the teacher to choose them), and each copy becomes a
 // draft grade to review and approve. Approved scores can go back to Classroom as draft grades.
+import GoogleIcon from '@/components/GoogleIcon';
+import { googleProductForUrl } from '@/lib/googleProducts.mjs';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertTriangle, ArrowLeft, CheckCircle, ExternalLink, FolderOpen, KeyRound, ListChecks, Loader2, RefreshCw, Send } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle, ExternalLink, KeyRound, ListChecks, Loader2, RefreshCw } from 'lucide-react';
 import GradeSeveral from '@/components/grading/GradeSeveral';
 import OwnSlidesSetup from '@/components/grading/OwnSlidesSetup';
 import { apiFetch } from '@/lib/api';
@@ -41,7 +43,7 @@ function GoogleLink({ url, children }) {
   const safe = allowedGoogleUrl(url);
   return safe ? (
     <a href={safe} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline" style={{ color: 'var(--teal)' }}>
-      {children} <ExternalLink className="w-3 h-3" aria-hidden />
+      <GoogleIcon product={googleProductForUrl(safe)} size={16} /> {children} <ExternalLink className="w-3 h-3" aria-hidden />
     </a>
   ) : null;
 }
@@ -57,12 +59,12 @@ function Note({ children, tone = 'plain' }) {
 }
 
 /** Something Google still has to allow, with the button that asks. */
-function Connect({ text, label, onPress, busy }) {
+function Connect({ text, label, onPress, busy, product = 'classroom' }) {
   return (
     <div className="p-6 text-center" style={card}>
       <p className="text-[14px] mb-3 max-w-[520px] mx-auto" style={{ color: 'var(--text-mid)' }}>{text}</p>
       <button type="button" className={primary} disabled={busy} onClick={onPress}>
-        {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />} {label}
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product={product} size={18} onColor />} {label}
       </button>
     </div>
   );
@@ -281,7 +283,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
           <Connect label="Allow class lists" onPress={() => onAllow('classroom', { roster: true })}
             text="To put each copy with the right student, Lulia has to see who is in your Classroom course. Google asks you once. Names are matched to your class list in Lulia and never go to an AI service." />
         ) : error?.code === 'drive_required' ? (
-          <Connect label="Connect Google Drive" onPress={() => onAllow('drive')}
+          <Connect product="drive" label="Connect Google Drive" onPress={() => onAllow('drive')}
             text="Connect Google Drive with the same Google account you use for Classroom, so Lulia can open the copies you choose." />
         ) : error ? <Note tone="bad">{error.message}</Note> : (
           <p className="py-12 flex items-center justify-center gap-2 text-[14px]" style={{ color: 'var(--text-mid)' }}>
@@ -329,7 +331,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
               <b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s copy only after you choose it. The chooser opens on just these files: select them all, then press Select. {chooserTip(files.length)}
             </p>
             <button type="button" className={primary} disabled={!!busy} onClick={choose}>
-              {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <FolderOpen className="w-4 h-4" aria-hidden />}
+              {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="drive" size={18} onColor />}
               Choose the {files.length === 1 ? 'copy' : 'copies'}
             </button>
           </div>
@@ -350,7 +352,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
           )}
           {toSend.length > 0 && detail.from_lulia && detail.max_points && (
             <button type="button" className={second} style={secondStyle} disabled={!!busy} onClick={send}>
-              {busy === 'send' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <Send className="w-4 h-4" aria-hidden />}
+              {busy === 'send' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="classroom" size={18} />}
               Send {toSend.length} approved {toSend.length === 1 ? 'score' : 'scores'} to Classroom
             </button>
           )}
@@ -474,7 +476,7 @@ function ClassroomGradingInner() {
   if (!providers) body = <p className="py-12 text-center text-[14px]" style={{ color: 'var(--text-light)' }}>Loading…</p>;
   else if (!classroom?.enabled || !drive?.enabled) body = <Note>Grading from Google Classroom is not available here.</Note>;
   else if (!classroom.connected) body = <Connect label="Connect Google Classroom" busy={connecting} onPress={() => allow('classroom')} text="Connect Google Classroom to grade the student slides your class did there, turned in or not." />;
-  else if (!drive.connected) body = <Connect label="Connect Google Drive" busy={connecting} onPress={() => allow('drive')} text="Connect Google Drive with the same Google account, so Lulia can open the copies you choose." />;
+  else if (!drive.connected) body = <Connect product="drive" label="Connect Google Drive" busy={connecting} onPress={() => allow('drive')} text="Connect Google Drive with the same Google account, so Lulia can open the copies you choose." />;
   else if (courseId && workId && activeClassId) {
     body = <Work key={`${activeClassId}.${courseId}.${workId}`} classId={activeClassId} courseId={courseId} workId={workId}
       onBack={several.length ? () => toSeveral(several) : toList} onAllow={allow}
@@ -498,7 +500,7 @@ function ClassroomGradingInner() {
       <Link href="/grades" className="inline-flex items-center gap-1 text-[13px] mb-2" style={{ color: 'var(--text-mid)' }}>
         <ArrowLeft className="w-4 h-4" aria-hidden /> Grades
       </Link>
-      <h1 className="font-serif text-[26px]" style={heading}>Grade from Classroom</h1>
+      <h1 className="flex items-center gap-2 font-serif text-[26px]" style={heading}><GoogleIcon product="classroom" size={32} /> Grade from Classroom</h1>
       <p className="text-[14px] mb-4" style={{ color: 'var(--text-mid)' }}>
         Slides your class did on Google Classroom, Lulia&apos;s and your own. Lulia grades every student&apos;s copy, turned in or not, and nothing counts until you approve it.
       </p>

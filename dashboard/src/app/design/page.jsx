@@ -1,6 +1,7 @@
 'use client';
+import GoogleIcon from '@/components/GoogleIcon';
 import { useState, useEffect } from 'react';
-import { Sparkles, FileText, Download, ExternalLink, Loader2, ChevronDown, Wand2, BookOpen, X, Search, Palette } from 'lucide-react';
+import { Sparkles, FileText, Download, Loader2, ChevronDown, Wand2, BookOpen, X, Search, Palette } from 'lucide-react';
 import { apiFetch, API_BASE, getAuthToken } from '@/lib/api';
 
 const GRADES = ['K','1','2','3','4','5','6','7','8','9','10','11','12'];
@@ -384,7 +385,7 @@ export default function DesignStudio() {
                 fontSize: 13, fontWeight: 600, fontFamily: "'DM Sans'",
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
               }}>
-              {exporting === 'google' ? <Loader2 style={{ width: 14, height: 14 }} className="animate-spin" /> : <ExternalLink style={{ width: 14, height: 14 }} />}
+              {exporting === 'google' ? <Loader2 style={{ width: 14, height: 14 }} className="animate-spin" /> : <GoogleIcon product="docs" size={16} onColor />}
               {exporting === 'google' ? 'Creating doc...' : 'Google Docs'}
             </button>
           </div>

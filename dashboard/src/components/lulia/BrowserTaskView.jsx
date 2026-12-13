@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import GoogleIcon from '@/components/GoogleIcon';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
@@ -171,7 +172,9 @@ export default function BrowserTaskView() {
     {state.phase === 'prepare_classroom' && !awaitingWorksheet(state.worksheetState) && state.material?.assignment_id && <ClassroomStep key={state.material.assignment_id} material={state.material}
       dueDate={state.dueDate} dueTime={state.dueTime} requestedCourse={state.requestedCourse}
       requireCourseChoice={state.requireCourseChoice} onPublished={task.published} />}
-    {reviewUrl && <a className="block font-bold underline" href={reviewUrl} target="_blank" rel="noreferrer">Open published assignment</a>}
+    {reviewUrl && <a className="flex items-center gap-1.5 font-bold underline" href={reviewUrl} target="_blank" rel="noreferrer">
+      <GoogleIcon product="classroom" size={18} /> Open published assignment
+    </a>}
     {state.phase === 'error' && <Quiet onClick={task.retry}>Retry</Quiet>}
     {state.messages.length > 0 && <button type="button" disabled={busy} className="underline" onClick={() => { task.reset(); setPracticePanel(''); setImporting(false); setMessage(''); open(); }}>Start a new task</button>}
   </section>;
