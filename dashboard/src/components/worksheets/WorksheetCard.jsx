@@ -1,6 +1,7 @@
 'use client';
 
-import { Eye, FileDown, FileText, Plus, Loader2 } from 'lucide-react';
+import ExportIcon from '@/components/exports/ExportIcon';
+import { Eye, FileDown, Plus, Loader2 } from 'lucide-react';
 import { TYPE_COLORS } from '@/lib/worksheetLibrary';
 
 function hasFormat(worksheet, format) {
@@ -173,7 +174,7 @@ export default function WorksheetCard({ worksheet, onPreview, onDownload, onPrin
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
           title={docx ? 'Editable Word copy' : 'No Word copy for this sheet'}
         >
-          <FileText className="w-3.5 h-3.5" /> DOCX
+          <ExportIcon product="docx" size={16} /> DOCX
         </button>
         <button
           type="button"

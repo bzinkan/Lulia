@@ -1,5 +1,6 @@
 'use client';
 
+import ExportIcon from '@/components/exports/ExportIcon';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -113,7 +114,7 @@ export default function GuideView({ assignment, back, onReload }) {
               {busy === 'download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />} PDF
             </button>
             <button type="button" disabled={!!busy} onClick={() => open('pptx')} className={btn}>
-              {busy === 'pptx' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />} Board pictures (PowerPoint)
+              {busy === 'pptx' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ExportIcon product="pptx" />} Board pictures (PowerPoint)
             </button>
             <button type="button" disabled={!!busy} onClick={() => again()} className={btn}>
               {busy === 'again' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />} Make a different one

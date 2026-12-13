@@ -1,8 +1,9 @@
 'use client';
 
+import ExportIcon from '@/components/exports/ExportIcon';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ExternalLink, FileDown, FileText, Plus, Loader2, KeyRound, Printer } from 'lucide-react';
+import { X, ExternalLink, FileDown, Plus, Loader2, KeyRound, Printer } from 'lucide-react';
 import { TYPE_COLORS } from '@/lib/worksheetLibrary';
 import { whatsInsideLine } from './WorksheetCard';
 
@@ -99,7 +100,7 @@ export default function WorksheetPreviewModal({
             <FileDown className="w-4 h-4" /> Student PDF
           </button>
           <button type="button" disabled={!docx} onClick={() => onDownload(worksheet, 'docx')} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-bold disabled:opacity-40" style={btn()} title={docx ? 'Editable Word copy' : 'No Word copy for this sheet'}>
-            <FileText className="w-4 h-4" /> DOCX
+            <ExportIcon product="docx" size={16} /> DOCX
           </button>
           {url && (
             <a href={url} target="_blank" rel="noreferrer" className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12.5px] font-bold" style={btn()}>
