@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The public homepage shows how teachers can turn a topic or pacing guide into daily lessons. Before signing up, teachers can compare and enlarge the student copy, answer key and ink-saving version of a fifth-grade water cycle worksheet with a Sunburst illustration. The page also answers common questions about free access, individual worksheets, accommodations and student accounts.
+
 - Office downloads now show the Word, Excel or PowerPoint icon in export menus, material choices and direct download buttons. CSV and PDF keep their existing icons.
 
 - Google actions now show the same product icons across Create, Week Plan, grading, connected accounts and export menus. The icons distinguish Google files from local downloads, and export menus stay on screen on phones.
