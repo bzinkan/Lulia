@@ -67,7 +67,7 @@ def pack_cap() -> int:
 
 def friendly_message(cap: int) -> str:
     return (
-        f"You have made {cap} fresh sheets today, which is the free-launch limit. Next Week packs, shelf sheets, "
+        f"You have made {cap} fresh sheets today, which is the free-launch limit. Week Plan packs, shelf sheets, "
         "edits, packets, study guides and slides made from a sheet don't count, and the count resets at midnight."
     )
 

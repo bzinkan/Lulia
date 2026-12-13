@@ -217,9 +217,9 @@ export default function HmhShelf({ classId, className, shelf, error, onRetry, on
         <p className="text-[15px] font-bold" style={dark}>{plainList ? summaryLine(shelf.totals) : `${shelf.totals.lessons} lessons · ${fitLine(shelf.fit, shelf.class_grade, state)}`}</p>
         <p className="text-[13px] mt-0.5" style={mid}>
           {read && `Last read from HMH ${read}. `}
-          {shelf.plan.from === 'hmh' && planned > 0 ? `My Plan follows ${planned} of these lessons, and Next Week offers the next ones not taught.`
-            : calendarLessons > 0 ? 'Next Week uses these on the days your calendar is matched to them.'
-              : 'Open a lesson to make something for it, or choose the lessons you will teach and Next Week plans from them.'}
+          {shelf.plan.from === 'hmh' && planned > 0 ? `My Plan follows ${planned} of these lessons, and Week Plan offers the next ones not taught.`
+            : calendarLessons > 0 ? 'Week Plan uses these on the days your calendar is matched to them.'
+              : 'Open a lesson to make something for it, or choose the lessons you will teach and Week Plan works from them.'}
         </p>
         {matching && <p role="status" className="text-[13px] mt-2 inline-flex items-center gap-2" style={mid}><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Matching {open} {open === 1 ? 'lesson' : 'lessons'} to {state}’s standards. This takes about a minute, once.</p>}
         {!matching && open > 0 && shelf.can_match && (

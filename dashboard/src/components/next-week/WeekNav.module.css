@@ -1,0 +1,67 @@
+.nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 2px;
+}
+.title {
+  min-width: 0;
+  padding-inline: 2px;
+  color: var(--text-dark);
+  font-size: 1.06rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.step,
+.jump {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--warm-card);
+  cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.step { width: 34px; color: var(--text-dark); }
+.jump {
+  padding: 0 14px;
+  color: var(--action-terracotta);
+  font-size: .82rem;
+  font-weight: 700;
+}
+:is(.step, .jump):not(:disabled):hover { border-color: var(--action-terracotta); color: var(--action-terracotta); }
+:is(.step, .jump):focus-visible { outline: 2px solid var(--action-focus); outline-offset: 2px; }
+:is(.step, .jump):disabled { cursor: default; opacity: .5; }
+
+.lead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  /* Sage, the colour of a planned lesson on the Calendar: on the K-8 palette a coral tint read as an error. */
+  border: 1px solid var(--sage-light);
+  border-inline-start: 5px solid var(--sage);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sage-light) 22%, var(--warm-card));
+  padding: 14px 18px;
+  color: var(--text-dark);
+  font-size: .92rem;
+}
+.lead p { min-width: 0; flex: 1 1 260px; }
+.lead button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  border: 0;
+  border-radius: 99px;
+  padding: 0 18px;
+  font-size: .88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lead button:disabled { cursor: default; opacity: .5; }

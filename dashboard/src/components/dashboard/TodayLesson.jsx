@@ -160,7 +160,7 @@ export default function TodayLesson() {
         {day.planned.of > 1 && <p className="text-[13px] font-bold mt-0.5" style={{ color: 'var(--text-mid)' }}>{dayOf(day.planned)}</p>}
         <p className="text-[14px] mt-2" style={{ color: 'var(--text-mid)' }}>
           This lesson is on your plan, and its day plan and sheets are not made yet.{' '}
-          <Link href={`/next-week?week=${iso(monday)}`} className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>Make this week in Next Week ›</Link>
+          <Link href={`/next-week?week=${iso(monday)}`} className="font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>Make this week in Week Plan ›</Link>
         </p>
       </div>
     );
@@ -170,7 +170,7 @@ export default function TodayLesson() {
         <h2>No lesson is planned for {isToday ? 'today' : weekday}.</h2>
         <div className={styles.buttons}>
           <Link href="/create" className="action-primary">Make something</Link>
-          <Link href="/next-week" className="action-secondary">Plan this week</Link>
+          <Link href={`/next-week?week=${iso(monday)}`} className="action-secondary">Plan this week</Link>
         </div>
       </div>
     );

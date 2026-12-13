@@ -37,6 +37,9 @@
 @container weekly-plan (max-width: 600px) {
   .heading h1 { font-size: 47px; }
   .header { align-items:start; flex-direction:column; padding:4px 0 17px; }
+  /* "From Tue Dec 8" and the source no longer fit on one line: one under the other, with no rule left at a line's start. */
+  .dates { flex-direction:column; gap:2px; }
+  .dates > span + span { border-inline-start:0; padding-inline-start:0; }
   .actions :is(a,button) { padding-inline:12px; font-size:.8rem; }
 }
 

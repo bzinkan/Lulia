@@ -7,7 +7,7 @@ import { useWorksheetLibraryEnabled } from '@/lib/worksheetLibrary';
 import styles from './Fieldnotes.module.css';
 
 const actions = [
-  { label: 'Next Week',        icon: 'planner.png',   href: '/next-week' },
+  { label: 'Week Plan',        icon: 'planner.png',   href: '/next-week' },
   { label: 'Upload Materials', icon: 'document.png',  href: '/library',   accent: 'var(--sage)' },
   { label: 'Create',           icon: 'pen.png',       href: '/create',    accent: 'var(--teal)' },
   // Shown only when the worksheet_library feature flag is on for this teacher.

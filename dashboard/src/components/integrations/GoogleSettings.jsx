@@ -19,7 +19,7 @@ import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs
 // rules ask (Drive: the logo its branding page links; Classroom: its square icon,
 // at least 32px). Both pages also ask for the trademark line under the cards.
 const services = [
-  { id: 'drive', name: 'Google Drive', logo: 'https://www.gstatic.com/images/branding/productlogos/drive_2026/v2/web-64dp/logo_drive_2026_color_2x_web_64dp.png', description: 'Choose pacing guides and lesson plans for a class. Review suggestions in Next Week.' },
+  { id: 'drive', name: 'Google Drive', logo: 'https://www.gstatic.com/images/branding/productlogos/drive_2026/v2/web-64dp/logo_drive_2026_color_2x_web_64dp.png', description: 'Choose pacing guides and lesson plans for a class. Review suggestions in Week Plan.' },
   { id: 'classroom', name: 'Google Classroom', logo: 'https://www.gstatic.com/classroom/logo_square_48.svg', description: 'Link your Classroom courses to Lulia classes for planning and assignment drafts.' },
 ];
 

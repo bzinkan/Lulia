@@ -13,7 +13,7 @@ test('the card says which day it is, in the teacher’s own days', () => {
   assert.equal(todayCard(lesson('2026-12-03'), '6th Grade Science', WED).heading, 'Tomorrow in 6th Grade Science · Thursday, Dec 3');
   const monday = todayCard(lesson('2026-12-07', { source: 'plan' }), null, WED);
   assert.deepEqual([monday.heading, monday.button, monday.dayName, monday.source],
-    ['Coming up · Monday, Dec 7', 'Use Monday’s lesson', 'Monday', 'From your Next Week plan']);
+    ['Coming up · Monday, Dec 7', 'Use Monday’s lesson', 'Monday', 'From your Week Plan']);
   assert.equal(todayCard(lesson('2026-12-02', { source: 'hmh' }), 'x', WED).source, 'From your HMH lessons');
 });
 

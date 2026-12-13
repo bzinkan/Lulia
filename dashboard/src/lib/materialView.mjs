@@ -106,7 +106,7 @@ export function backLink(search) {
   if (from === 'next-week') {
     const week = weekNamed(params.get('week'));
     return {
-      from, classId: null, href: week ? `/next-week?week=${iso(week)}` : '/next-week', label: 'Back to Next Week',
+      from, classId: null, href: week ? `/next-week?week=${iso(week)}` : '/next-week', label: 'Back to Week Plan',
       search: week ? fromNextWeek(iso(week)) : '?from=next-week',
     };
   }

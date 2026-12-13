@@ -72,7 +72,7 @@ test('each unit has its own colour and a line under its name', () => {
   assert.equal(colours.sun, UNIT_COLOURS[0]);
   assert.equal(colours.k3, UNIT_COLOURS[3]);
   assert.equal(unitStatus(year.units[0]), 'You are here: lesson 1 of 2, The sun and its planets');
-  assert.equal(unitStatus(year.units[1]), 'Its lessons are written when Next Week reaches it, or now.');
+  assert.equal(unitStatus(year.units[1]), 'Its lessons are written when Week Plan reaches it, or now.');
   assert.equal(unitStatus(year.units[2]), 'Its lessons come later.');
   assert.equal(unitStatus({ ...year.units[1], beyond: true }), 'Past the last day of school');
   assert.equal(unitStatus({ written: true, state: 'ahead', days: 22, planned_days: 20, lessons: [{}, {}, {}] }),

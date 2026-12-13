@@ -794,7 +794,7 @@ def test_a_unit_put_now_goes_before_the_written_unit_nobody_started(own):
     options = client.get("/api/v1/year-plan/unit-options", params={"class_id": class_id}).json()
     assert options["places"][0] == {"id": "now", "label": "Now, before The Solar System", "disabled": True,
                                     "why": "The Solar System is in a week you built. To teach this unit first, start that "
-                                           "week over on Next Week."}
+                                           "week over on Week Plan."}
     assert options["default_place"] != "now"
     held = client.post("/api/v1/year-plan/own-units", json={"class_id": class_id, **PATTERNS, "place": "now"})
     assert held.status_code == 409 and "start that week over" in held.json()["detail"]

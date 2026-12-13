@@ -231,12 +231,13 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson, onPri
               {day.planned.of > 1 && (
                 <span className="block text-[12px] font-bold mt-0.5" style={{ color: lessonColour(day.planned.lesson_id) }}>{dayOf(day.planned)}</span>
               )}
-              <span className="block text-[11.5px] mt-1" style={{ color: 'var(--text-mid)' }}>Planned, not made yet. Open it in Next Week ›</span>
+              <span className="block text-[11.5px] mt-1" style={{ color: 'var(--text-mid)' }}>Planned, not made yet. Open it in Week Plan ›</span>
             </Link>
           ) : (
             <p className="text-[12px] italic" style={{ color: 'var(--text-light)' }}>
               No lesson planned.{' '}
-              <Link href="/next-week" className="not-italic font-bold" style={{ color: 'var(--coral)' }}>Plan it in Next Week ›</Link>
+              {/* It names the day's week: a bare link opens the week Next Week is planning, whatever week is on screen. */}
+              <Link href={`/next-week?week=${iso(mondayOf(d))}`} className="not-italic font-bold" style={{ color: 'var(--coral)' }}>Plan it in Week Plan ›</Link>
             </p>
           )}
         </div>
@@ -522,7 +523,7 @@ function TeacherCalendar() {
           <input type="file" ref={calUploadRef} accept=".pdf,.docx,.csv,.txt" className="hidden"
             onChange={e => { if (e.target.files[0]) handleCalendarUpload(e.target.files[0]); e.target.value = ''; }} />
           <button onClick={() => calUploadRef.current?.click()} disabled={uploading}
-            title="Upload your school's yearly calendar (PDF, DOCX, CSV or TXT). Lulia marks the holidays, breaks, PD days and half days, and Next Week skips the days off."
+            title="Upload your school's yearly calendar (PDF, DOCX, CSV or TXT). Lulia marks the holidays, breaks, PD days and half days, and Week Plan skips the days off."
             className="flex items-center gap-2 px-3 py-2 rounded-xl text-[12px] font-bold disabled:opacity-50"
             style={{ background: 'var(--cream)', color: 'var(--coral)', border: '1px solid var(--border)', cursor: 'pointer' }}>
             <Upload className="w-3.5 h-3.5" /> {uploading ? 'Reading…' : 'Upload school calendar'}
@@ -550,7 +551,7 @@ function TeacherCalendar() {
         {/* The week on screen, where it is planned and changed (Phase 167). */}
         {view === 'week' && activeClassId && (
           <Link href={`/next-week?week=${startIso}`} className="text-[12px] font-bold underline underline-offset-2" style={{ color: 'var(--coral)' }}>
-            Plan or change this week in Next Week ›
+            Plan or change this week in Week Plan ›
           </Link>
         )}
         <div className="ml-auto flex p-[3px] rounded-xl" role="group" aria-label="View"
@@ -627,7 +628,7 @@ function TeacherCalendar() {
 
       {/* Legend */}
       <div className="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-[11px]" style={{ color: 'var(--text-mid)' }}>
-        {[['var(--sage)', 'Lesson from your Next Week plan'], ['#D86C52', 'Reminder'], ['#4E8C96', 'Meeting'],
+        {[['var(--sage)', 'Lesson from your Week Plan'], ['#D86C52', 'Reminder'], ['#4E8C96', 'Meeting'],
           ['#8C5A82', 'Event'], ['#E9C93F', 'Note']].map(([c, l]) => (
           <span key={l} className="flex items-center gap-1.5">
             <i className="inline-block w-[9px] h-[9px] rounded-[3px]" style={{ background: c }} />{l}

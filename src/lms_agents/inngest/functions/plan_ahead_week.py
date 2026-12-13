@@ -31,7 +31,7 @@ async def plan_ahead_week(ctx: inngest.Context, step: inngest.Step) -> dict:
             return plan_ahead.build_week(class_id, teacher_id, monday)
         except Exception as exc:  # noqa: BLE001 - the page says so; the teacher can make the week by hand
             log.error("[plan-ahead] preview failed for %s %s: %s", class_id, monday, exc)
-            return {"error": "Lulia couldn't plan that week. Try again, or plan it on Next Week.", "detail": str(exc)}
+            return {"error": "Lulia couldn't plan that week. Try again, or plan it on Week Plan.", "detail": str(exc)}
 
     made = await step.run("preview", _preview)
     if made.get("error"):

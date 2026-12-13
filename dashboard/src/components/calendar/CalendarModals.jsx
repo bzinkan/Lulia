@@ -238,7 +238,7 @@ export function DayTypeModal({ date, school, onDone, onClose, pickDates = false,
 
   return (
     <Shell title={pickDates ? 'Mark days off' : longDate(date)}
-      subtitle={pickDates ? 'A break, a holiday, a PD day: Next Week plans no lessons on days off.' : 'What kind of day is it?'}
+      subtitle={pickDates ? 'A break, a holiday, a PD day: Week Plan puts no lessons on days off.' : 'What kind of day is it?'}
       onClose={requestClose}
       footer={<CancelSave onClose={requestClose} onSave={save} saving={saving} />}>
       {guard}

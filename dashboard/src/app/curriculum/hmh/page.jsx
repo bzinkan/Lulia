@@ -124,10 +124,10 @@ function knownPrograms() {
 }
 
 const USE_NOTE = {
-  print: 'Next Week suggests student book pages and HMH’s printable pieces, and makes no sheet for a part they cover.',
-  online: 'Next Week suggests HMH’s online lessons, and makes no sheet for a part they cover.',
-  both: 'Next Week suggests printed pages and HMH’s online lessons side by side, and makes no sheet for a part they cover.',
-  lulia: 'Next Week makes Lulia’s own sheet for HMH’s warm-up, worksheet, challenge, fluency, and exit-ticket pieces. Lulia works from the lesson’s title, I Can and standards, and writes every problem itself.',
+  print: 'Week Plan suggests student book pages and HMH’s printable pieces, and makes no sheet for a part they cover.',
+  online: 'Week Plan suggests HMH’s online lessons, and makes no sheet for a part they cover.',
+  both: 'Week Plan suggests printed pages and HMH’s online lessons side by side, and makes no sheet for a part they cover.',
+  lulia: 'Week Plan makes Lulia’s own sheet for HMH’s warm-up, worksheet, challenge, fluency, and exit-ticket pieces. Lulia works from the lesson’s title, I Can and standards, and writes every problem itself.',
 };
 
 /** How this class uses HMH (Phase 108): what Lulia suggests each day. Kept on the class, like its class length. */
@@ -178,8 +178,8 @@ function Saved({ data, onOpened }) {
       <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
         {data.pacing.lessons
           ? <><b style={{ color: 'var(--text-dark)' }}>{data.pacing.matched} of your {data.pacing.lessons} calendar lessons</b> {data.pacing.matched === 1 ? 'carries its' : 'carry their'} HMH lesson.
-            {' '}Next Week uses their standards and I Can wherever your calendar has none of its own.</>
-          : <>This class has no lesson calendar. <Link href="/curriculum?tab=hmh" className="font-bold underline underline-offset-2">Choose the lessons you will teach on Curriculum</Link>, and Next Week plans from them.</>}
+            {' '}Week Plan uses their standards and I Can wherever your calendar has none of its own.</>
+          : <>This class has no lesson calendar. <Link href="/curriculum?tab=hmh" className="font-bold underline underline-offset-2">Choose the lessons you will teach on Curriculum</Link>, and Week Plan works from them.</>}
         {data.pacing.lessons > 0 && !data.pacing.matched && (
           <> None matches by its number or HMH&apos;s own title. Match your calendar to HMH above.</>
         )}

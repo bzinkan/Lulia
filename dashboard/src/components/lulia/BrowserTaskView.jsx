@@ -145,7 +145,7 @@ export default function BrowserTaskView() {
       <div className="flex flex-wrap gap-2"><Quiet disabled={busy} onClick={() => task.command(state.fact.numerator
         ? 'Make a short warm-up using these reviewed class results.' : 'Make an extension problem using these reviewed class results.')}>
         {state.fact.numerator ? 'Make a warm-up' : 'Make an extension problem'}</Quiet>
-        <Quiet disabled={busy} onClick={() => task.command('Add this recommendation to Next Week for this class.')}>Add to Next Week</Quiet>
+        <Quiet disabled={busy} onClick={() => task.command('Add this recommendation to Week Plan for this class.')}>Add to Week Plan</Quiet>
         <Quiet disabled={state.saved} onClick={task.save}>{state.saved ? 'Saved in Today' : 'Save for later in Today'}</Quiet>
         <Quiet onClick={task.dismiss}>Dismiss suggestion</Quiet></div>
     </div>}
@@ -167,7 +167,7 @@ export default function BrowserTaskView() {
     {!videoResult.videoChoicePending && videoResult.canCreateVideoSlides && <Quiet type="button" onClick={task.createVideoSlides}>Create teaching slides with questions</Quiet>}
     {videoResult.videoSlidesId && <Link className="block font-bold underline" href={'/assignments/' + videoResult.videoSlidesId}>Open teaching slides in Lulia</Link>}
     {state.phase === 'worksheet_failed' && <Primary type="button" onClick={task.retryWorksheet}>Retry worksheet with this video</Primary>}
-    {state.staged && <Link className="block font-bold underline" href="/next-week">Review in Next Week</Link>}
+    {state.staged && <Link className="block font-bold underline" href="/next-week">Review in Week Plan</Link>}
     {state.phase === 'prepare_classroom' && !awaitingWorksheet(state.worksheetState) && state.material?.assignment_id && <ClassroomStep key={state.material.assignment_id} material={state.material}
       dueDate={state.dueDate} dueTime={state.dueTime} requestedCourse={state.requestedCourse}
       requireCourseChoice={state.requireCourseChoice} onPublished={task.published} />}

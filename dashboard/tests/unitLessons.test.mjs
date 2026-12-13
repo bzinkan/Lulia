@@ -51,7 +51,7 @@ test('a unit still to come says whose lessons it has', () => {
   const mine = { mine: true, from_hmh: false, lessons: [{ title: 'Seasons' }, { title: 'Tides' }] };
   assert.equal(comingNote(mine), 'Your 2 lessons join the plan when this unit comes up.');
   assert.equal(comingNote({ ...mine, from_hmh: true, lessons: [{ title: 'Seasons' }] }), 'Its 1 HMH lesson joins the plan when this unit comes up.');
-  assert.equal(comingNote({ mine: false, lessons: [] }), 'Lulia writes its lessons when Next Week reaches it, or now.');
+  assert.equal(comingNote({ mine: false, lessons: [] }), 'Lulia writes its lessons when Week Plan reaches it, or now.');
   assert.equal(unitStatus({ written: false, state: 'later', ...mine }), 'Your 2 lessons. They join your plan when this unit comes up.');
   assert.equal(unitStatus({ written: false, state: 'later', mine: true, from_hmh: true, lessons: [{ title: 'Seasons' }] }),
     '1 HMH lesson. It joins your plan when this unit comes up.');

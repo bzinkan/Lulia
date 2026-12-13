@@ -536,7 +536,7 @@ export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
       const reviewed = reviewGooglePacing(map, result.preview.units, nextDraftKey);
       const { added, updated, archived } = reviewed.counts;
       setDraft(reviewed.draft);
-      setNotice(`Drive preview has ${added} new, ${updated} changed, and ${archived} currently scheduled lessons to archive. Review the map before saving. Next Week uses the verified standards and your planning note for these lessons.`);
+      setNotice(`Drive preview has ${added} new, ${updated} changed, and ${archived} currently scheduled lessons to archive. Review the map before saving. Week Plan uses the verified standards and your planning note for these lessons.`);
     } catch (cause) {
       setError(integrationError(cause).message);
     } finally {
@@ -593,7 +593,7 @@ export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
           {map && !draft && (
             <p className="text-[13px]" style={labelStyle}>
               {map.revision ? [map.program, map.edition].filter(Boolean).join(' · ')
-                : 'Add the lessons your class teaches in order. Next Week uses them to suggest a plan.'}
+                : 'Add the lessons your class teaches in order. Week Plan uses them to suggest a plan.'}
             </p>
           )}
           {map?.lulia_source && !draft && (
@@ -621,7 +621,7 @@ export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
       </header>
       {map && !draft && map.editable === false && (
         <p className="mb-3 text-[13px]" style={labelStyle}>
-          These lessons come from your Google Drive file. Change them there, and Next Week offers the new version.
+          These lessons come from your Google Drive file. Change them there, and Week Plan offers the new version.
         </p>
       )}
       {map && !draft && map.editable !== false && googleSources.length > 0 && (

@@ -34,6 +34,7 @@ import { ownDaysRequest, remainingDates } from '@/lib/ownDays.mjs';
 import WeekRecap from '@/components/next-week/WeekRecap';
 import PlanAhead, { LessonSuggestions } from '@/components/next-week/PlanAhead';
 import YearDue from '@/components/next-week/YearDue';
+import WeekNav, { NextWeekLead } from '@/components/next-week/WeekNav';
 import { dayInWeek, dayNames, daysBefore, daysFrom, planStart, replacing, weekDates, weekdaysBefore } from '@/lib/startOver.mjs';
 import { askedDay, canChangeLesson, lessonDraft } from '@/lib/lessonChange.mjs';
 import LessonStandards, { StandardsDialog } from '@/components/next-week/LessonStandards';
@@ -589,6 +590,11 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     setAheadRefresh(value => value + 1);
   }
 
+  // The header's arrows, its This week and Next week, and the lead to next week: the same move as the board's.
+  function openWeek(monday) {
+    openAheadWeek(iso(monday));
+  }
+
   // A week chosen on the plan-ahead board opens here, on its first day still to plan.
   function openAheadWeek(value) {
     const next = mondayOf(fromInput(value));
@@ -1059,9 +1065,10 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     }
   }
 
-  const weekLabel = useMemo(() => fromInput(startDate).toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric',
-  }), [startDate]);
+  // The header names the week; a week planned from a later day than its Monday also says from when (Phase 138).
+  const fromDay = useMemo(() => (startDate === weekDate ? '' : fromInput(startDate).toLocaleDateString('en-US', {
+    weekday: 'short', month: 'short', day: 'numeric',
+  }).replace(',', '')), [startDate, weekDate]);
 
   if (!activeClassId) {
     return (
@@ -1069,7 +1076,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
         <CalendarDays className="w-12 h-12 mx-auto mb-4" style={{ color: 'var(--text-muted)' }} />
         <h1 className="font-serif text-[24px]" style={{ color: 'var(--text-dark)' }}>Select a class</h1>
         <p className="text-[14px] mt-1" style={{ color: 'var(--text-mid)' }}>
-          Next Week packs are built from a class curriculum and materials.
+          Week Plan packs are built from a class curriculum and materials.
         </p>
       </div>
     );
@@ -1080,13 +1087,15 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
       <header className={styles.header}>
         <div className={styles.heading}>
           {activeClass?.name && <p className={styles.className}>{activeClass.name}</p>}
-          <h1>Next Week</h1>
+          <h1>Week Plan</h1>
+          {/* Which week is on screen, in words: the page opens on the week under way until Friday afternoon. */}
+          <WeekNav weekStart={weekStart} disabled={planningBusy} onOpen={openWeek} />
           <p className={styles.dates}>
-            <span>{weekLabel}</span>
+            {fromDay && <span>From {fromDay}</span>}
             <span>{usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}</span>
           </p>
           <Link href={`/calendar?week=${weekDate}`} className={styles.calendar}>
-            <CalendarDays size={15} aria-hidden="true" /> See this week on the Calendar
+            <CalendarDays size={15} aria-hidden="true" /> See it on the Calendar
           </Link>
         </div>
         <div className={styles.actions}>
@@ -1108,6 +1117,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           {error}
         </div>
       )}
+
+      {/* From Thursday, or once this week is built, next week is the first thing offered. */}
+      <NextWeekLead classId={activeClassId} weekStart={weekStart} built={weekBuilt} disabled={planningBusy} onOpen={openWeek} />
 
       {startingOver && (
         <StartOverDialog built={built} weekDate={weekDate} start={startDate} onClose={() => setStartingOver(false)} onStart={preview} />

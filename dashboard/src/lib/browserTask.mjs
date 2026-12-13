@@ -422,9 +422,9 @@ export function createBrowserTask({classId, api, search, stage, preparePractice,
         const summary = [proposal.topic, context].filter(Boolean).join(' ');
         const note = summary.length + (proposal.directions || '').length < 600
           ? [summary, proposal.directions].filter(Boolean).join(' ') : summary;
-        if (!stage?.(note)) throw new Error('Next Week already has a pending suggestion. Review it and try again.');
+        if (!stage?.(note)) throw new Error('Week Plan already has a pending suggestion. Review it and try again.');
         update({staged:true});
-        say('assistant','The suggestion is ready to review in Next Week.');
+        say('assistant','The suggestion is ready to review in Week Plan.');
       } else if (step === 'prepare_classroom') {
         if (current.videoSlidesId && current.materialTaskId !== current.taskId) {
           remaining = [];

@@ -37,7 +37,7 @@ export default function TeachNow({ unit, busy = false, onConfirm, onCancel }) {
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-[12px]" style={{ color: 'var(--text-mid)' }}>Next Week starts at the first lesson not ticked.</p>
+          <p className="mt-1 text-[12px]" style={{ color: 'var(--text-mid)' }}>Week Plan starts at the first lesson not ticked.</p>
         </div>
       ) : (
         <div className="mt-2">

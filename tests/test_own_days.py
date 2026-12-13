@@ -142,7 +142,7 @@ def test_a_built_day_a_day_gone_by_and_another_teachers_class_are_refused(scienc
     _plan(teacher, class_id, MONDAY, [{"day": "thu", "title": "Tissues"}])           # a week built with Lulia
     refused = _keep(client, class_id, [THU, FRI])
     assert refused.status_code == 409
-    assert f"{own_days.day_name(str(THU))} is in a week you built. Start that week over on Next Week first." in refused.text
+    assert f"{own_days.day_name(str(THU))} is in a week you built. Start that week over on Week Plan first." in refused.text
     assert client.get("/api/v1/own-days", params={"class_id": class_id}).json() == {"days": []}   # nothing kept
     gone = _keep(client, class_id, [MONDAY - timedelta(days=14)])
     assert gone.status_code == 400 and "has passed" in gone.text

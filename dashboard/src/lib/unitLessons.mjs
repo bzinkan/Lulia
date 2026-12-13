@@ -99,5 +99,5 @@ export function comingNote(unit) {
     const what = unit.from_hmh ? `Its ${count} HMH ${count === 1 ? 'lesson' : 'lessons'}` : `Your ${count} ${count === 1 ? 'lesson' : 'lessons'}`;
     return `${what} ${count === 1 ? 'joins' : 'join'} the plan when this unit comes up.`;
   }
-  return 'Lulia writes its lessons when Next Week reaches it, or now.';
+  return 'Lulia writes its lessons when Week Plan reaches it, or now.';
 }

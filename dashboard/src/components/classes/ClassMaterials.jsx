@@ -144,7 +144,7 @@ export default function ClassMaterials({ classId, hrefFor, reload = 0 }) {
     return (
       <div className="rounded-card p-10 text-center" style={panel}>
         <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
-          Nothing made for this class yet. <Link href="/create" className="font-bold" style={{ color: 'var(--coral)' }}>Make something on Create</Link>, plan a week on Next Week, or upload a worksheet of your own.
+          Nothing made for this class yet. <Link href="/create" className="font-bold" style={{ color: 'var(--coral)' }}>Make something on Create</Link>, plan a week on Week Plan, or upload a worksheet of your own.
         </p>
       </div>
     );
@@ -200,7 +200,7 @@ export default function ClassMaterials({ classId, hrefFor, reload = 0 }) {
             {parts.nextWeek.open && !searching && (
               <p className="flex flex-wrap items-center gap-x-2 rounded-xl px-4 py-2.5 text-[13px]" style={{ border: '1px dashed var(--border)', color: 'var(--text-mid)' }}>
                 <span><b style={{ color: 'var(--text-dark)' }}>Week of {shortDay(parts.nextWeek.monday)}</b> · nothing made yet</span>
-                <Link href="/next-week" className="ml-auto font-bold" style={{ color: 'var(--coral)' }}>Plan next week &rsaquo;</Link>
+                <Link href={`/next-week?week=${parts.nextWeek.monday}`} className="ml-auto font-bold" style={{ color: 'var(--coral)' }}>Plan next week &rsaquo;</Link>
               </p>
             )}
           </div>

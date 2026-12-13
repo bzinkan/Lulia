@@ -340,7 +340,7 @@ def now_place(map_units: list[dict], made: set[str]) -> Optional[dict]:
         return None                       # the class is on it, or it is done: Next already follows it
     name = str(last.get("name") or "Unit")
     return {"id": NOW_PLACE, "label": f"Now, before {name}", "passes": [], "disabled": True,
-            "why": f"{name} is in a week you built. To teach this unit first, start that week over on Next Week."}
+            "why": f"{name} is in a week you built. To teach this unit first, start that week over on Week Plan."}
 
 
 def teach_options(unit: dict, waiting: list[dict], map_units: list[dict], made: set[str], taught: set[str]) -> dict:
@@ -1589,7 +1589,7 @@ def teach_later(class_id: str, teacher_id: str, key: str, today: date) -> dict:
         ticked = set(unit["taught_now"].get("ticked") or [])
         live = [lesson for lesson in planned.get("lessons") or [] if not lesson.get("archived")]
         if any(str(lesson.get("id")) in made for lesson in live):
-            raise YearPlanProblem(f"{unit['name']} is in a week you built. Start that week over on Next Week first.")
+            raise YearPlanProblem(f"{unit['name']} is in a week you built. Start that week over on Week Plan first.")
         if any((lesson.get("status") in ("completed", "skipped") or int(lesson.get("periods_taught") or 0))
                and str(lesson.get("id")) not in ticked for lesson in live):
             raise YearPlanProblem(f"You ticked lessons of {unit['name']} since. Untick them first.")

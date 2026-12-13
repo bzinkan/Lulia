@@ -3,7 +3,7 @@
 import { addDays, iso } from './schoolWeek.mjs';
 
 const SOURCES = {
-  plan: 'From your Next Week plan',
+  plan: 'From your Week Plan',
   calendar: 'From your calendar',
   hmh: 'From your HMH lessons',
   pacing: 'From your pacing guide',
