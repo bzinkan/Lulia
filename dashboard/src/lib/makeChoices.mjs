@@ -140,8 +140,8 @@ export function makeTurn(search) {
   };
 }
 
-// Create's first screen (Phase 140): Lesson for today, Worksheet, Slides and More. A worksheet is what a topic makes
-// unless the teacher's words name something else; Slides asks which kind; More holds every other item above.
+// Worksheet lets a typed topic choose a format. Slides asks which kind.
+// The quiz shortcut selects an ordinary catalog item, just like picking one under More.
 export const SLIDE_KINDS = [
   { id: 'slide_deck', label: 'Slides to teach from', hint: 'You show them to the class' },
   { id: 'student_slides', label: 'Slides students fill in', hint: 'An assignment they type into' },
@@ -150,11 +150,16 @@ export const SLIDE_IMAGE_STYLES = [
   { id: 'standard', label: 'Standard Lulia images' },
   { id: 'photorealistic', label: 'Photorealistic Sunburst images' },
 ];
-const ON_FIRST_SCREEN = new Set(['worksheet', 'slide_deck', 'student_slides']);
+const WORKSHEET_AND_SLIDES = new Set(['worksheet', 'slide_deck', 'student_slides']);
 
-/** What More lists: everything else to make, Google's own only when Google Drive is on. */
+export function primaryQuizId(driveOn) {
+  return driveOn ? 'google_form' : 'quiz_test';
+}
+
 export function moreItems(driveOn) {
-  return groupsFor(driveOn).flatMap((group) => group.items).filter((item) => !ON_FIRST_SCREEN.has(item.id));
+  const quizId = primaryQuizId(driveOn);
+  return groupsFor(driveOn).flatMap(group => group.items)
+    .filter(item => !WORKSHEET_AND_SLIDES.has(item.id) && item.id !== quizId);
 }
 
 /**
@@ -173,7 +178,7 @@ export function choiceTurn(choice, driveOn) {
       ...(style ? { slide_image_style: style } : {}), ...support };
   }
   const item = itemFor(choice.kind);
-  if (!item || ON_FIRST_SCREEN.has(item.id)) return {};
+  if (!item || WORKSHEET_AND_SLIDES.has(item.id)) return {};
   const google = item.google ? filesFor(item, true)[0]?.google : null;
   return { template_id: item.template, ...(google ? { google } : {}), ...support };
 }
@@ -195,7 +200,7 @@ export function dayTarget(weekDate, day, planId) {
 }
 
 /**
- * What a day's window makes with one press: Create's first-screen choices (a worksheet and the two kinds of slides),
+ * What a day's window makes with one press: a worksheet and the two kinds of slides,
  * aimed at that day's lesson. Slides are Google Slides when Drive is on, as `choiceTurn` has them; `file` is the `as`
  * of the address, null for the usual file. Everything else is behind More.
  */

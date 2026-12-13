@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { Loader2, Send, Sparkles, X } from 'lucide-react';
+import { Loader2, Send, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import ItemCard, { Primary, Quiet } from './ItemCard';
 import { problemText, useLulia } from './LuliaContext';
@@ -166,7 +166,15 @@ export default function LuliaPanel() {
         aria-label={`Open Lulia. ${waitingLine(items.length)}.`}
         className="lulia-launch action-primary fixed right-0 bottom-24 z-40 flex items-center gap-1.5 pl-3 pr-2.5 min-h-[44px] rounded-l-xl text-[13px] font-extrabold shadow-lg"
       >
-        <Sparkles className="w-4 h-4" /> Lulia
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" className="shrink-0">
+          <path fill="#fffaef" d="M7 2h10a6 6 0 0 1 6 6v5a6 6 0 0 1-6 6h-6l-5.5 3.3a.8.8 0 0 1-1.2-.7v-3.3A6 6 0 0 1 1 13V8a6 6 0 0 1 6-6Z" />
+          <g transform="skewY(-9)">
+            <rect x="6" y="11" width="3" height="6" rx=".6" fill="#dc9c2e" />
+            <rect x="10.5" y="9" width="3" height="8" rx=".6" fill="#c46445" />
+            <rect x="15" y="7" width="3" height="10" rx=".6" fill="#286157" />
+          </g>
+        </svg>
+        Lulia
         {items.length > 0 && <span className="min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center text-[11.5px]" style={{ background: 'white', color: '#8F3D2B' }}>{items.length}</span>}
       </button>
     );
