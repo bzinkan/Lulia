@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   LEVELS, MAKE_GROUPS, SLIDE_KINDS, choiceHint, choiceTurn, dayTarget, fileShownFirst, filesFor, groupsFor, itemFor, levelOf, makeHref,
-  makeTurn, moreItems, quickMakes,
+  makeTurn, moreItems, primaryQuizId, quickMakes,
 } from '../src/lib/makeChoices.mjs';
 
 const ids = (files) => files.map((f) => f.id);
@@ -91,10 +91,20 @@ test('Create’s first screen: a worksheet adds nothing, slides say which, More 
   assert.deepEqual(choiceTurn({ kind: 'google_form' }, true), { template_id: 'quiz_test', google: 'form' });
   assert.deepEqual(choiceTurn({ kind: 'nothing' }, true), {});
   assert.deepEqual(SLIDE_KINDS.map((k) => k.id), ['slide_deck', 'student_slides']);
-  assert.deepEqual(moreItems(false).map((i) => i.id),
-    ['warm_up', 'exit_ticket', 'quiz_test', 'task_cards', 'homework_packet', 'study_guide', 'key_terms', 'teacher_guide']);
   assert.deepEqual(choiceTurn({ kind: 'key_terms' }, true), { template_id: 'key_terms' });
-  assert.equal(moreItems(true).at(-1).id, 'google_form');
+});
+
+test('Create promotes one quiz and keeps every other material available exactly once', () => {
+  assert.equal(primaryQuizId(true), 'google_form');
+  assert.equal(primaryQuizId(false), 'quiz_test');
+  assert.deepEqual(choiceTurn({ kind: primaryQuizId(true) }, true), { template_id: 'quiz_test', google: 'form' });
+  assert.deepEqual(choiceTurn({ kind: primaryQuizId(false) }, false), { template_id: 'quiz_test' });
+  // The providers check can finish after a teacher selects a printable quiz.
+  assert.deepEqual(choiceTurn({ kind: 'quiz_test' }, true), { template_id: 'quiz_test' });
+  for (const driveOn of [false, true]) {
+    const choices = ['worksheet', ...ids(SLIDE_KINDS), primaryQuizId(driveOn), ...ids(moreItems(driveOn))];
+    assert.deepEqual(choices.sort(), ids(groupsFor(driveOn).flatMap(group => group.items)).sort());
+  }
 });
 
 test('the line under the topic says what the topic makes', () => {

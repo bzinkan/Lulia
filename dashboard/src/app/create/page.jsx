@@ -1,7 +1,8 @@
 'use client';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Send, Loader2, Plus, FileText, FileUp, Upload, CalendarCheck, Presentation, LayoutGrid, ChevronDown } from 'lucide-react';
+import { Send, Loader2, Plus, FileText, FileUp, Upload, ChevronDown } from 'lucide-react';
+import MaterialIcon from '@/components/create/MaterialIcon';
 import StudioStandardPicker from '@/components/create/StudioStandardPicker';
 import { studioMaterialLabel } from '@/lib/studio.mjs';
 import { useAuth } from '@/components/AuthContext';
@@ -28,7 +29,7 @@ import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { saveNowRun } from '@/lib/googleChoices.mjs';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
 import StudentSupportSelect from '@/components/StudentSupportSelect';
-import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, canChooseSupport, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems } from '@/lib/makeChoices.mjs';
+import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, canChooseSupport, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems, primaryQuizId } from '@/lib/makeChoices.mjs';
 import { iso, planningDay } from '@/lib/schoolWeek.mjs';
 import { dayTurn, todayCard } from '@/lib/todayCard.mjs';
 import useChatPictures from '@/components/chat/useChatPictures';
@@ -484,7 +485,9 @@ export default function CreatePage() {
   const level = levelOf(activeClass);
   const photoClass = usesPhotographicArt(activeClass?.subject);
   const firstTurn = choiceTurn(photoClass ? { ...choice, imageStyle: 'photorealistic' } : choice, driveOn);
-  const moreItem = choice.kind !== 'worksheet' && choice.kind !== 'slides' ? itemFor(choice.kind) : null;
+  const quizId = primaryQuizId(driveOn);
+  const selectedItem = choice.kind !== 'worksheet' && choice.kind !== 'slides' ? itemFor(choice.kind) : null;
+  const moreItem = choice.kind === quizId ? null : selectedItem;
   const card = fresh && activeClassId && today?.classId === activeClassId ? todayCard(today.lesson, activeClass?.name) : null;
   const onDayNow = fresh ? dayTurn(usingDay, input) : null;
 
@@ -542,29 +545,35 @@ export default function CreatePage() {
           <h1 tabIndex={-1} ref={heading}><img src="/icons/chalkboard.svg" alt="" width="32" height="32" />{threadTitle || (fresh ? 'What are you making?' : 'What are you teaching?')}</h1>
           {fresh && <p className="cw-intro">Pick one, or just type what you need. Lulia makes it right away.</p>}
           {fresh && <div className="cw-kinds" role="group" aria-label="What to make">
-            <Link href="/next-week" className="cw-kind">
-              <CalendarCheck size={22} aria-hidden="true" /><strong>Lesson for today</strong>
-              <span>Plan the day and its sheets on Next Week</span>
-            </Link>
             <button type="button" className="cw-kind" aria-pressed={choice.kind === 'worksheet'} disabled={busy} onClick={() => chooseKind('worksheet')}>
-              <FileText size={22} aria-hidden="true" /><strong>{problemSet}</strong><span>A sheet to print, with its answer key</span>
+              <MaterialIcon kind="worksheet" />
+              <strong>{problemSet}</strong>
+              <span>Print with an answer key</span>
             </button>
             <button type="button" className="cw-kind" aria-pressed={choice.kind === 'slides'} disabled={busy} onClick={() => chooseKind('slides')}>
-              <Presentation size={22} aria-hidden="true" /><strong>{driveOn ? 'Google Slides' : 'Slides'}</strong>
-              <span>To teach from, or for students to fill in</span>
+              <MaterialIcon kind={driveOn ? 'google_slides' : 'slides'} />
+              <strong>{driveOn ? 'Google Slides' : 'Slides'}</strong>
+              <span>Teach or assign slides</span>
+            </button>
+            <button type="button" className="cw-kind" aria-pressed={choice.kind === quizId} disabled={busy} onClick={() => chooseKind(quizId)}>
+              <MaterialIcon kind={quizId} />
+              <strong>{driveOn ? 'Google Forms quiz' : 'Quiz'}</strong>
+              <span>{driveOn ? 'Grade automatically' : 'Print with a score box'}</span>
             </button>
             <button type="button" className={`cw-kind${moreItem ? ' cw-on' : ''}`} aria-expanded={moreOpen} aria-controls="cw-more" disabled={busy}
               onClick={() => setMoreOpen(open => !open)}>
-              <LayoutGrid size={22} aria-hidden="true" />
+              <MaterialIcon kind={moreItem?.id || 'more'} />
               <strong>{moreItem ? materialLabel(moreItem.id, moreItem.label) : 'More'} <ChevronDown size={13} aria-hidden="true" /></strong>
-              <span>{moreItem ? `${moreItem.hint}. More to choose from` : studio ? 'Exit ticket, quiz, bell ringer, packet and more' : 'Exit ticket, quiz, warm-up, packet and more'}</span>
+              <span>{moreItem ? `${moreItem.hint}. More to choose from` : studio ? 'Bell ringers, exit tickets…' : 'Warm-ups, exit tickets…'}</span>
             </button>
           </div>}
           {fresh && moreOpen && <div id="cw-more" className="cw-more" role="group" aria-label="More to make">
             {moreItems(driveOn).map(item => (
               <button type="button" key={item.id} aria-pressed={choice.kind === item.id} disabled={busy}
                 onClick={() => { chooseKind(item.id); composer.current?.focus(); }}>
-                <strong>{materialLabel(item.id, item.label)}</strong><span>{item.hint}</span>
+                <MaterialIcon kind={item.id} size={24} />
+                <strong>{materialLabel(item.id, item.label)}</strong>
+                <span>{item.hint}</span>
               </button>
             ))}
           </div>}
@@ -652,7 +661,7 @@ export default function CreatePage() {
               placeholder={fresh ? 'A topic, a standard code, or attach a sheet like the one you want'
                 : 'Ask a follow-up, say what to change, or attach a sheet'} />
             {fresh && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
-              label={moreItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
+              label={selectedItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
             <div className="cw-composer-foot">
               {fresh && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null, studio, selectedCode: selectedStandard?.row.code })}</span>}
               <AttachPicture pics={pics} disabled={busy} className="cw-attach" />

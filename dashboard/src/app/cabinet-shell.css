@@ -34,6 +34,18 @@
 }
 .cabinet-rail-nav .nav-icon-img { width: 26px; height: 26px; object-fit: contain; }
 .cabinet-account { background: #194541; }
+.account-initials {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #f5d382;
+  color: #103c3c;
+  font: 800 14px/1 var(--font-sans);
+  letter-spacing: .02em;
+}
 .cabinet-account button[aria-expanded], .cabinet-homebar button[aria-expanded] {
   --text-dark: #fff5dc;
   --text-mid: #d4e1d4;

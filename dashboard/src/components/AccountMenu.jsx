@@ -50,7 +50,10 @@ export default function AccountMenu({ variant = 'topbar', onNavigate }) {
   const links = teacher?.workspace_environment === 'high_school'
     ? [{ label: 'Courses and periods', href: '/studio', icon: 'classes.png' }, ...LINKS.filter(l => !['/classes', '/environments'].includes(l.href))]
     : LINKS;
-  const name = teacher?.name || 'Teacher';
+  const name = teacher?.name?.trim() || 'Teacher';
+  const parts = name.split(/\s+/);
+  const initials = (parts.length === 1 ? parts : [parts[0], parts.at(-1)])
+    .map(part => Array.from(part)[0]).join('').toUpperCase();
   const sub = teacher?.tier
     ? `${teacher.tier.charAt(0).toUpperCase()}${teacher.tier.slice(1)} plan`
     : (teacher?.email || '');
@@ -79,7 +82,7 @@ export default function AccountMenu({ variant = 'topbar', onNavigate }) {
         className="max-w-full flex items-center gap-2 px-2 py-1.5 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--action-focus)]"
         style={{ width: fromSidebar ? '100%' : 'auto', background: open ? 'var(--cream)' : 'transparent', cursor: 'pointer', border: 'none' }}
       >
-        <Image src="/icons/avatar.png" alt="" width={36} height={36} className="rounded-full" style={{ border: '2px solid var(--border)' }} />
+        <span className="account-initials" aria-hidden="true">{initials}</span>
         <span className="min-w-0 truncate text-left leading-tight" style={{ flexGrow: fromSidebar ? 1 : 0 }}>
           <span className="block truncate text-sm font-bold" style={{ color: 'var(--text-dark)' }}>{name}</span>
           <span className="block truncate text-[11px]" style={{ color: 'var(--text-mid)' }}>{sub}</span>
