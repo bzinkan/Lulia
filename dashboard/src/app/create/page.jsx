@@ -1,4 +1,5 @@
 'use client';
+import GoogleIcon from '@/components/GoogleIcon';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Send, Loader2, Plus, FileText, FileUp, Upload, ChevronDown } from 'lucide-react';
@@ -683,7 +684,10 @@ export default function CreatePage() {
               <span>It keeps its look, and Lulia grades it when you scan the stack.</span>
             </div>
             <div>
-              <button type="button" disabled={busy} onClick={() => setFromFile(true)}><FileUp size={13} aria-hidden="true" /> {driveOn ? 'Make a Google Form from a file' : 'Bring in a quiz from a file'}</button>
+              <button type="button" disabled={busy} onClick={() => setFromFile(true)}>
+                {driveOn ? <GoogleIcon product="forms" size={16} /> : <FileUp size={13} aria-hidden="true" />}
+                {driveOn ? 'Make a Google Form from a file' : 'Bring in a quiz from a file'}
+              </button>
               <span>{driveOn ? 'A PDF or Word quiz becomes a Google Form that marks itself.' : 'Lulia copies the questions from a PDF or Word file.'}</span>
             </div>
           </div>}

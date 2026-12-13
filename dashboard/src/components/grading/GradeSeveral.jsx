@@ -3,8 +3,9 @@
 // order: the teacher's own slides are set up (one chooser holds every slides file, and Lulia finds the boxes in each), the
 // teacher checks each key in turn, one chooser holds every student's copy (turned in or not), and one button grades them all. Nothing is
 // graded before its key is saved, and every grade is a draft until the teacher approves it (decision 40).
+import GoogleIcon from '@/components/GoogleIcon';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle, FolderOpen, Loader2, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle, Loader2, Sparkles, X } from 'lucide-react';
 import OwnSlidesSetup from '@/components/grading/OwnSlidesSetup';
 import { apiFetch } from '@/lib/api';
 import { useLulia } from '@/components/lulia/LuliaContext';
@@ -62,11 +63,11 @@ function Note({ children, tone = 'plain' }) {
   );
 }
 
-function Connect({ text, label, onPress }) {
+function Connect({ text, label, onPress, product = 'classroom' }) {
   return (
     <div className="p-6 mb-3 text-center" style={card}>
       <p className="text-[14px] mb-3 max-w-[520px] mx-auto" style={{ color: 'var(--text-mid)' }}>{text}</p>
-      <button type="button" className={primary} onClick={onPress}>{label}</button>
+      <button type="button" className={primary} onClick={onPress}><GoogleIcon product={product} size={18} onColor /> {label}</button>
     </div>
   );
 }
@@ -306,7 +307,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
     <Connect label="Allow class lists" onPress={() => onAllow('classroom', { roster: true })}
       text="To put each copy with the right student, Lulia has to see who is in your Classroom course. Google asks you once. Names are matched to your class list in Lulia and never go to an AI service." />
   ) : error?.code === 'drive_required' ? (
-    <Connect label="Connect Google Drive" onPress={() => onAllow('drive')}
+    <Connect product="drive" label="Connect Google Drive" onPress={() => onAllow('drive')}
       text="Connect Google Drive with the same Google account you use for Classroom, so Lulia can open the files you choose." />
   ) : null;
 
@@ -356,7 +357,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
         </p>
         <button type="button" className={primary} disabled={!!busy || asking} onClick={setUp}>
           {busy === 'setup' || asking ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
-            : count ? <FolderOpen className="w-4 h-4" aria-hidden /> : <Sparkles className="w-4 h-4" aria-hidden />}
+            : count ? <GoogleIcon product="slides" size={18} onColor /> : <Sparkles className="w-4 h-4" aria-hidden />}
           {label}
         </button>
         <Progress progress={busy === 'setup' ? progress : null} />
@@ -391,7 +392,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
               select them all, then press Select. {chooserTip(Math.min(files.length, PART))}
             </p>
             <button type="button" className={primary} disabled={!!busy} onClick={chooseCopies}>
-              {busy === 'copies' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <FolderOpen className="w-4 h-4" aria-hidden />}
+              {busy === 'copies' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="drive" size={18} onColor />}
               Choose the {files.length === 1 ? 'copy' : 'copies'}
             </button>
           </div>

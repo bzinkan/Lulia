@@ -1,10 +1,25 @@
 'use client';
 
+import ExportPopover from '@/components/exports/ExportPopover';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, FileDown, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import GoogleIcon from '@/components/GoogleIcon';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
-import { googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
+import { GOOGLE_PLACES, googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
+
+// Google options use the save kind as their key. Downloads keep a neutral file icon.
+export function ExportItems({ items }) {
+  return items.filter(Boolean).map((item) => (
+    <button key={item.key} type="button" role="menuitem" onClick={item.run}
+      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[13px] text-[var(--text-dark)] hover:bg-[var(--cream)] focus-visible:bg-[var(--cream)]">
+      {GOOGLE_PLACES[item.key]
+        ? <GoogleIcon product={item.key} size={18} />
+        : <FileDown aria-hidden="true" size={18} className="shrink-0 text-[var(--text-mid)]" />}
+      <span>{item.label}</span>
+    </button>
+  ));
+}
 
 /** A readable sentence from an apiFetch error ("API 409: {...}"). */
 export function errorText(error, fallback = 'That did not work. Try again.') {
@@ -91,7 +106,7 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
         method: 'POST',
         body: JSON.stringify({ kind, assignment_id: assignmentId, variant: chosen }),
       });
-      setResult(googleResult(kind, r));
+      setResult({ ...googleResult(kind, r), kind });
     } catch (e) {
       if (needsGooglePermission(e)) {
         try {
@@ -111,8 +126,8 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
   const google = drive?.enabled;
   // Student slides (Phase 85): the sheet as a Chromebook activity students type into.
   const studentSlides = variant !== 'teacher' ? [
-    { key: 'student-slides', label: 'Student slides for Chromebooks (PowerPoint)', run: () => download('student_slides') },
-    google && { key: 'student-slides-google', label: 'Student slides to Google Slides', run: () => saveToGoogle('student_slides') },
+    { key: 'student-slides-pptx', label: 'Student slides for Chromebooks (PowerPoint)', run: () => download('student_slides') },
+    google && { key: 'student_slides', label: 'Student slides to Google Slides', run: () => saveToGoogle('student_slides') },
   ] : [];
   // Key terms (Phase 184) are words and what they mean: a Word file or a Google Doc, never a Form or student slides.
   const items = keyTerms ? [
@@ -151,21 +166,13 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
         <ChevronDown className="w-3.5 h-3.5" />
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-50 mt-1 min-w-[230px] overflow-hidden rounded-xl"
+        <ExportPopover role="menu" className="z-50 mt-1 w-[292px] overflow-hidden rounded-xl"
           style={{ background: 'var(--warm-card, #fff)', border: '1px solid var(--border, #E7E5E4)', boxShadow: '0 8px 24px rgba(60,40,20,0.15)' }}>
-          {items.filter(Boolean).map((item) => (
-            <button key={item.key} type="button" role="menuitem" onClick={item.run}
-              className="block w-full px-4 py-2.5 text-left text-[13px]"
-              style={{ color: 'var(--text-dark, #1C1917)', background: 'transparent', border: 'none' }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--cream, #FFF7ED)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}>
-              {item.label}
-            </button>
-          ))}
-        </div>
+          <ExportItems items={items} />
+        </ExportPopover>
       )}
       {result && (
-        <div role="status" className="absolute right-0 z-40 mt-1 w-[280px] rounded-xl p-3 text-[12px]"
+        <ExportPopover role="status" className="z-40 mt-1 w-[280px] rounded-xl p-3 text-[12px]"
           style={{ background: result.error ? 'var(--amber-bg, #FEF3C7)' : 'var(--warm-card, #fff)', color: result.error ? 'var(--amber, #B45309)' : 'var(--text-dark, #1C1917)', border: '1px solid var(--border, #E7E5E4)', boxShadow: '0 8px 24px rgba(60,40,20,0.12)' }}>
           <button type="button" aria-label="Close" onClick={() => setResult(null)} className="float-right ml-2" style={{ background: 'transparent', border: 'none' }}>
             <X className="w-3.5 h-3.5" />
@@ -173,10 +180,10 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
           <p>{result.message}</p>
           {result.url && (
             <a href={result.url} target="_blank" rel="noopener noreferrer" className="mt-1.5 inline-flex items-center gap-1 font-bold underline">
-              {result.link} <ExternalLink className="w-3 h-3" />
+              <GoogleIcon product={result.kind} size={16} /> {result.link} <ExternalLink className="w-3 h-3" />
             </a>
           )}
-        </div>
+        </ExportPopover>
       )}
     </div>
     </>

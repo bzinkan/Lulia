@@ -1,8 +1,9 @@
 'use client';
 // Setting up a teacher's own Google Slides for grading (Phase 143): let Lulia open the file the class was given, let it
 // find the boxes students type in and draft a key, then check the key. Nothing is graded until the key is saved.
+import GoogleIcon from '@/components/GoogleIcon';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ExternalLink, FolderOpen, KeyRound, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { ExternalLink, KeyRound, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { googleJson, googleRequest, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import { keyBoxes, keyProblem, keySummary } from '@/lib/classroomGrading.mjs';
@@ -124,7 +125,7 @@ export default function OwnSlidesSetup({ path, classId, onSaved, saveLabel = '',
         <h2 className="font-serif text-[20px] leading-tight" style={heading}>{state.title}</h2>
         <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
           These are your own slides, so Lulia needs to learn them once before it can grade them.
-          {slidesUrl && <> <a href={slidesUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline" style={{ color: 'var(--teal)' }}>Open the slides <ExternalLink className="w-3 h-3" aria-hidden /></a></>}
+          {slidesUrl && <> <a href={slidesUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline" style={{ color: 'var(--teal)' }}><GoogleIcon product="slides" size={16} /> Open the slides <ExternalLink className="w-3 h-3" aria-hidden /></a></>}
         </p>
       </div>
       {error && <p role="status" className="text-[13px] rounded-xl px-3.5 py-2.5 mb-3" style={{ background: 'var(--amber-bg)', color: 'var(--red)' }}>{error}</p>}
@@ -135,7 +136,7 @@ export default function OwnSlidesSetup({ path, classId, onSaved, saveLabel = '',
             Google lets Lulia open a file only after you choose it. The chooser opens on just this file: select it, then press Select.
           </p>
           <button type="button" className={primary} disabled={!!busy} onClick={choose}>
-            {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <FolderOpen className="w-4 h-4" aria-hidden />} Choose my slides
+            {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="slides" size={18} onColor />} Choose my slides
           </button>
         </Step>
       )}

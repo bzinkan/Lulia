@@ -1,5 +1,7 @@
 'use client';
 
+import GoogleIcon from '@/components/GoogleIcon';
+import { googleProductForUrl } from '@/lib/googleProducts.mjs';
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileText, Folder, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/components/AuthContext';
@@ -15,16 +17,14 @@ import {
 } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 
-// Google's own product icons, served by Google and shown unaltered as its brand
-// rules ask (Drive: the logo its branding page links; Classroom: its square icon,
-// at least 32px). Both pages also ask for the trademark line under the cards.
+// Keep the Google product marks and the trademark line under the service cards.
 const services = [
-  { id: 'drive', name: 'Google Drive', logo: 'https://www.gstatic.com/images/branding/productlogos/drive_2026/v2/web-64dp/logo_drive_2026_color_2x_web_64dp.png', description: 'Choose pacing guides and lesson plans for a class. Review suggestions in Week Plan.' },
-  { id: 'classroom', name: 'Google Classroom', logo: 'https://www.gstatic.com/classroom/logo_square_48.svg', description: 'Link your Classroom courses to Lulia classes for planning and assignment drafts.' },
+  { id: 'drive', name: 'Google Drive', description: 'Choose pacing guides and lesson plans for a class. Review suggestions in Week Plan.' },
+  { id: 'classroom', name: 'Google Classroom', description: 'Link your Classroom courses to Lulia classes for planning and assignment drafts.' },
 ];
 
 const button = 'inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50';
-const primary = 'action-primary rounded-xl px-3 py-2 text-sm font-medium disabled:opacity-50';
+const primary = 'action-primary inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium disabled:opacity-50';
 const field = 'rounded-lg border border-gray-200 p-1.5 text-sm';
 
 // An error whose message is already written for the teacher.
@@ -85,14 +85,16 @@ function DriveSources({ sources, classes, recent, onRemove, onChooseFiles, busy,
               const children = folder ? sources.filter(child => child.drive_folder_id === source.id) : [];
               const fresh = recent.has(source.id) || children.some(child => recent.has(child.id));
               const empty = folder && !children.length;
-              const Icon = folder ? Folder : FileText;
+              const product = !folder && googleProductForUrl(source.url);
               return (
                 <li key={source.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg p-2 text-sm ${empty ? 'bg-amber-50' : fresh ? 'bg-green-50' : 'bg-gray-50'}`}>
                   <div className="flex min-w-0 items-start gap-2">
                     {empty
                       ? <span className="mt-0.5 h-4 w-4 shrink-0 rounded-full border-2 border-amber-500" aria-label="Waiting for files" />
                       : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-700" aria-label="Chosen" />}
-                    <Icon className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-label={folder ? 'Folder' : 'File'} />
+                    {folder ? <Folder className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-label="Folder" />
+                      : product ? <GoogleIcon product={product} size={18} />
+                        : <FileText className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" aria-label="File" />}
                     <div className="min-w-0">
                       <SourceName source={source} />
                       <p className="text-xs text-gray-500">
@@ -110,6 +112,7 @@ function DriveSources({ sources, classes, recent, onRemove, onChooseFiles, busy,
                             {children.map(child => (
                               <li key={child.id} className="flex flex-wrap items-center gap-x-2">
                                 <CheckCircle2 className="h-3.5 w-3.5 text-green-700" aria-label="Linked" />
+                                <GoogleIcon product={googleProductForUrl(child.url)} size={16} />
                                 <SourceName source={child} />
                                 {child.error && <span className="text-xs">Last check incomplete</span>}
                                 {child.directly_selected && <button type="button" className="text-xs underline" disabled={busy} onClick={() => onRemove(child.id)}>Remove individual link</button>}
@@ -119,6 +122,7 @@ function DriveSources({ sources, classes, recent, onRemove, onChooseFiles, busy,
                         </details>
                       ) : <p className="text-amber-800">Lulia can&apos;t read this folder until you select the files in it.</p>}
                       <button className={empty ? primary : button} type="button" disabled={busy || !canChoose} onClick={() => onChooseFiles(source)}>
+                        <GoogleIcon product="drive" size={18} onColor={empty} />
                         {empty ? 'Select files in this folder' : 'Select more files in this folder'}
                       </button>
                     </div>
@@ -149,6 +153,7 @@ function LinkedCourses({ sources, classes, recent, onRemove, busy }) {
             <li key={source.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-lg p-2 text-sm ${recent.has(source.id) ? 'bg-green-50' : 'bg-gray-50'}`}>
               <div className="flex min-w-0 items-start gap-2">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-700" aria-label="Linked" />
+                <GoogleIcon product="classroom" size={18} />
                 <div className="min-w-0">
                   <SourceName source={source} />
                   <p className="text-xs text-gray-500">Lulia class: {className(classes, source.class_id)}{source.error ? ' · Last check incomplete' : ''}</p>
@@ -480,7 +485,7 @@ export default function GoogleSettings() {
       {!providers && !error && <p className="mt-3 text-sm text-gray-500">Checking Google connections…</p>}
       {providers && offered && (
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          {services.map(({ id, name, logo, description }) => {
+          {services.map(({ id, name, description }) => {
             const state = providers[id];
             if (!state || !state.enabled) return null;
             const reconnect = ['reconnect', 'reconnect_required', 'expired', 'revoked'].includes(state.status);
@@ -489,8 +494,7 @@ export default function GoogleSettings() {
             return (
               <article key={id} className="space-y-3 rounded-xl border border-gray-200 p-4">
                 <div className="flex items-center gap-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={logo} alt="" width={32} height={32} className="h-8 w-8 shrink-0" />
+                  <GoogleIcon product={id} size={32} />
                   <h3 className="font-semibold text-gray-900">{name}</h3>
                 </div>
                 <p className="text-sm text-gray-600">{description}</p>
@@ -499,6 +503,7 @@ export default function GoogleSettings() {
                 {!stored && <p className="text-sm text-gray-500">{id === 'classroom' ? 'Allow access to your courses and classwork, then link your courses.' : 'Not connected.'}</p>}
                 {(!state.connected || reconnect) && (
                   <button className={reconnect ? primary : button} type="button" disabled={Boolean(busy)} onClick={() => act(id, () => startGoogleConnection(id), { reload: false })}>
+                    <GoogleIcon product={id} size={18} onColor={reconnect} />
                     {reconnect ? `Reconnect ${name}` : id === 'classroom' ? 'Allow Classroom access' : `Connect ${name}`}
                   </button>
                 )}
@@ -528,7 +533,9 @@ export default function GoogleSettings() {
                           </select>
                         </label>
                         <div className="flex flex-wrap gap-2">
-                          <button className={button} type="button" disabled={!usable || !selectedClass} onClick={() => chooseDriveSource()}>Choose from Google Drive</button>
+                          <button className={button} type="button" disabled={!usable || !selectedClass} onClick={() => chooseDriveSource()}>
+                            <GoogleIcon product="drive" size={18} /> Choose from Google Drive
+                          </button>
                         </div>
                         <p className="text-xs text-gray-600">Open any folder, or a shared drive on its own tab, and select as many files as you like: click each one, or click the first and Shift+click the last.</p>
                         <p className="text-xs text-gray-600">Lulia reads only the files you select, so the rest of your Drive stays private.</p>
@@ -542,10 +549,13 @@ export default function GoogleSettings() {
                     {id === 'classroom' && !courses && (
                       <div className="flex flex-wrap gap-2">
                         <button className={courseSources.length ? button : primary} type="button" disabled={!usable} onClick={openCourses}>
+                          <GoogleIcon product="classroom" size={18} onColor={!courseSources.length} />
                           {courseSources.length ? 'Change linked courses' : 'Link your courses'}
                         </button>
                         {courseSources.length > 0 && (
-                          <button className={button} type="button" disabled={!usable} onClick={copyLists}>Copy class lists</button>
+                          <button className={button} type="button" disabled={!usable} onClick={copyLists}>
+                            <GoogleIcon product="classroom" size={18} /> Copy class lists
+                          </button>
                         )}
                       </div>
                     )}

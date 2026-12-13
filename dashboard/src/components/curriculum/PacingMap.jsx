@@ -1,5 +1,6 @@
 'use client';
 
+import GoogleIcon from '@/components/GoogleIcon';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, BookOpen, Check, Loader2, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -634,8 +635,10 @@ export default function PacingMap({ classId, onAddUnit, shown = 0 }) {
               {googleSources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
             </select>
           </label>
-          <button type="button" className={secondaryButton} style={secondaryStyle} disabled={!googleSource || busy}
-            onClick={previewGooglePacing}>Review Drive pacing</button>
+          <button type="button" className={`${secondaryButton} inline-flex items-center gap-1.5`} style={secondaryStyle} disabled={!googleSource || busy}
+            onClick={previewGooglePacing}>
+            <GoogleIcon product="drive" /> Review Drive pacing
+          </button>
         </div>
       )}
       {(error || loadingError) && (

@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import GoogleIcon from '@/components/GoogleIcon';
 import { Loader2, Upload, X } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
 import { useCloseGuard } from '@/components/CloseGuard';
@@ -16,6 +17,7 @@ import { hasEntries } from '@/lib/closeGuard.mjs';
 // ---------------------------------------------------------------------------
 export default function UploadModal({ activeClass, onClose, onUploaded, onShared }) {
   const [file, setFile] = useState(null);
+  const googleUrlId = useId();
   const [googleUrl, setGoogleUrl] = useState('');
   const [title, setTitle] = useState('');
   const [shareToCommunity, setShareToCommunity] = useState(true);
@@ -115,8 +117,13 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
           <div className="text-center text-xs text-gray-400">— or —</div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Google Docs / Slides link</label>
+            <label htmlFor={googleUrlId} className="flex items-center gap-1.5 text-sm font-medium text-gray-700 mb-1">
+              <GoogleIcon product="docs" size={18} />
+              <GoogleIcon product="slides" size={18} />
+              Google Docs / Slides link
+            </label>
             <input
+              id={googleUrlId}
               value={googleUrl} onChange={e => setGoogleUrl(e.target.value)}
               placeholder="https://docs.google.com/presentation/d/…"
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"

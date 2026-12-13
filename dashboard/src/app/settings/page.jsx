@@ -1,5 +1,6 @@
 'use client';
 
+import GoogleIcon from '@/components/GoogleIcon';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import GoogleSettings from '@/components/integrations/GoogleSettings';
@@ -80,7 +81,9 @@ export default function SettingsPage() {
       <GoogleSettings />
       {(legacyConnected || legacyNotice) && (
         <section className="mb-6 rounded-card border border-gray-200 bg-white p-6">
-          <h2 className="font-serif text-lg font-semibold text-gray-900">Previous Google connection</h2>
+          <h2 className="flex items-center gap-2 font-serif text-lg font-semibold text-gray-900">
+            <GoogleIcon product="google" /> Previous Google connection
+          </h2>
           {legacyConnected && (
             <>
               <p className="my-2 text-sm text-gray-600">Lulia no longer uses this connection. Disconnect it here.</p>

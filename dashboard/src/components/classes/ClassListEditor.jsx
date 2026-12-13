@@ -1,6 +1,7 @@
 'use client';
+import GoogleIcon from '@/components/GoogleIcon';
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle, ListOrdered, Loader2, Plus, RefreshCw, Trash2, UserMinus, Users } from 'lucide-react';
+import { CheckCircle, ListOrdered, Loader2, Plus, Trash2, UserMinus, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { apiError } from '@/components/calendar/calendarShared';
 import { connectAndReturn, googleRequest, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
@@ -277,7 +278,7 @@ export default function ClassListEditor({ classId, onSaved }) {
               <button style={ghost} disabled={updating || (dirty && !classroom.canRead)}
                 title={dirty && !classroom.canRead ? 'Save your changes first: Google asks for permission on its own page' : undefined}
                 onClick={() => updateFromClassroom()}>
-                {updating ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />} Update from Google Classroom
+                {updating ? <Loader2 className="w-4 h-4 animate-spin" /> : <GoogleIcon product="classroom" size={18} />} Update from Google Classroom
               </button>
             )}
             {rows.length > 0 && (

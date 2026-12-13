@@ -1,4 +1,5 @@
 'use client';
+import GoogleIcon from '@/components/GoogleIcon';
 import WritingScores from '@/components/grades/WritingScores';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -13,6 +14,7 @@ import WhoseSelect, { LeaveOut } from '@/components/scan/WhoseSelect';
 import {
   READ_NAME_LINE, SAY_WHOSE, addedLine, bareName, classroomName, nameToCheck, notOnListLine, rostersToLoad, whoseGroups,
 } from '@/lib/whosePaper.mjs';
+import { googleProductForUrl } from '@/lib/googleProducts.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { googleFileName } from '@/lib/gradebook.mjs';
 import { markToSave, nextWaiting, reviewTotal } from '@/lib/reviewMarks.mjs';
@@ -464,6 +466,7 @@ export default function ReviewPaper() {
           )}
           {allowedGoogleUrl(paper.classroom?.url) && (
             <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 mt-1 text-[13px] font-bold underline" style={{ color: 'var(--teal)' }}>
+              <GoogleIcon product={googleProductForUrl(paper.classroom.url)} size={16} />
               Open their {googleFileName(paper.classroom.url)} in Google <ExternalLink className="w-3.5 h-3.5" aria-hidden />
             </a>
           )}
@@ -580,7 +583,9 @@ export default function ReviewPaper() {
         <section aria-label={paper.classroom ? 'The turned-in slides' : 'The scanned paper'} className="space-y-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-40px)] lg:overflow-y-auto rounded-xl">
           {paper.classroom && (
             <div className="p-5 text-[13.5px]" style={{ ...card, color: 'var(--text-mid)' }}>
-              <p className="font-bold mb-1" style={{ color: 'var(--text-dark)' }}>Student slides from Google Classroom</p>
+              <p className="flex items-center gap-1.5 font-bold mb-1" style={{ color: 'var(--text-dark)' }}>
+                <GoogleIcon product="classroom" /> Student slides from Google Classroom
+              </p>
               <p>Lulia read what was typed in the answer boxes. The student&apos;s copy stays in Google and may have changed since.</p>
               {paper.classroom.note && (
                 <p className="mt-2 flex items-start gap-1.5">
@@ -589,6 +594,7 @@ export default function ReviewPaper() {
               )}
               {allowedGoogleUrl(paper.classroom.url) && (
                 <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 mt-3 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--coral)' }}>
+                  <GoogleIcon product={googleProductForUrl(paper.classroom.url)} />
                   Open their {googleFileName(paper.classroom.url)} <ExternalLink className="w-3.5 h-3.5" aria-hidden />
                 </a>
               )}

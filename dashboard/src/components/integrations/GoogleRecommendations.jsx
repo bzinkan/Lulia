@@ -1,6 +1,8 @@
 'use client';
 
+import GoogleIcon from '@/components/GoogleIcon';
 import { useEffect, useState } from 'react';
+import { googleProductForUrl } from '@/lib/googleProducts.mjs';
 import { googleRequest } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 
@@ -45,14 +47,19 @@ export default function GoogleRecommendations({ classId, onAddToNextWeek, disabl
           const url = allowedGoogleUrl(item.url);
           return (
             <li key={item.id} className="rounded-xl border border-stone-200 p-4 text-sm text-stone-700">
-              <p className="text-xs font-semibold text-stone-500">{item.provider === 'drive' ? 'Google Drive' : 'Google Classroom'}{item.stale ? ' · Last available check' : ''}</p>
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-stone-500">
+                <GoogleIcon product={item.provider} size={18} />
+                {item.provider === 'drive' ? 'Google Drive' : 'Google Classroom'}{item.stale ? ' · Last available check' : ''}
+              </p>
               <h3 className="mt-1 font-semibold text-stone-900">{item.title}</h3>
               <p className="mt-1">{item.detail}</p>
               <div className="mt-3 flex flex-wrap gap-4">
                 {item.kind === 'calendar' && item.source_id && (
                   <a className="font-semibold underline" href={'/calendar?drive_calendar=' + encodeURIComponent(item.source_id)}>Review days off</a>
                 )}
-                {url && <a className="underline" href={url} target="_blank" rel="noreferrer">Open source</a>}
+                {url && <a className="inline-flex items-center gap-1.5 underline" href={url} target="_blank" rel="noreferrer">
+                  <GoogleIcon product={googleProductForUrl(url)} size={16} /> Open source
+                </a>}
                 {item.planner_note && <button type="button" disabled={disabled} className="font-semibold underline disabled:opacity-50" onClick={() => {
                   const ok = onAddToNextWeek(item.planner_note);
                   setNotice(ok === false ? 'Make some room in your Week Plan note, then try again.' : 'Added to your Week Plan note for review.');

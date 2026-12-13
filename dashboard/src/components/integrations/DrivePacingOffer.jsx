@@ -1,5 +1,6 @@
 'use client';
 
+import GoogleIcon from '@/components/GoogleIcon';
 import { useState } from 'react';
 import Link from 'next/link';
 import { googleRequest } from '@/lib/googleIntegrations';
@@ -69,7 +70,8 @@ export default function DrivePacingOffer({ offer, disabled = false, onUsed }) {
                 : <>Plan from your pacing guide “{offer.name}” ({what}). {offer.dated ? 'Each week opens on the lessons it dates for that week, and you can change any day.' : 'Each week opens on the next lessons you have not taught.'}{offer.replaces === 'hmh' && ' It takes the place of the HMH lessons in My Plan.'}</>}
             </p>
           </div>
-          <button type="button" className="action-primary rounded-xl px-3 py-2 font-bold disabled:opacity-50" disabled={busy || disabled} onClick={use}>
+          <button type="button" className="action-primary inline-flex items-center gap-2 rounded-xl px-3 py-2 font-bold disabled:opacity-50" disabled={busy || disabled} onClick={use}>
+            <GoogleIcon product="drive" size={18} onColor />
             {busy ? 'Saving…' : offer.status === 'changed' ? 'Update from Drive' : week ? 'Use these lessons' : 'Use my pacing guide'}
           </button>
         </div>

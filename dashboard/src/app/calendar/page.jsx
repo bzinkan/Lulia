@@ -3,6 +3,7 @@
 // school day shows the lesson from the approved Next Week plan, the materials
 // made for it, the day type, and the teacher's own notes, reminders, meetings
 // and events. The Month toggle shows the same days small; a day opens its week.
+import GoogleIcon from '@/components/GoogleIcon';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -261,7 +262,9 @@ function DayColumn({ day, isToday, onAdd, onEditItem, onDayType, onLesson, onPri
 
       {(day.classroom || []).length > 0 && (
         <div>
-          <div className={LABEL} style={{ color: 'var(--text-light)' }}>Due in Classroom</div>
+          <div className={`${LABEL} flex items-center gap-1`} style={{ color: 'var(--text-light)' }}>
+            <GoogleIcon product="classroom" size={16} /> Due in Classroom
+          </div>
           {day.classroom.map((work, i) => (
             <a key={`${work.title}-${i}`} href={work.url || undefined} target="_blank" rel="noreferrer"
               className="cal-row block rounded-[10px] px-2 py-1.5 mb-1.5 text-[12px] leading-snug"
@@ -573,7 +576,7 @@ function TeacherCalendar() {
         <div key={rec.id} className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-[13px]"
           style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
           <div className="min-w-0">
-            <p className="font-bold">{rec.title}</p>
+            <p className="flex items-center gap-2 font-bold"><GoogleIcon product="drive" /> {rec.title}</p>
             <p style={{ color: 'var(--text-mid)' }}>{rec.detail}</p>
           </div>
           <div className="flex items-center gap-3">

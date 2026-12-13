@@ -1,7 +1,7 @@
 'use client';
 
+import GoogleIcon from '@/components/GoogleIcon';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Send } from 'lucide-react';
 import { connectAndReturn, googleJson, googleRequest, takeResume } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, classroomWorkId, defaultClassroomCourse, integrationError } from '@/lib/integrationHandoff.mjs';
 
@@ -42,7 +42,7 @@ export default function ClassroomDraftButton({
         connectAndReturn('classroom', { returnPath, resume: { type: 'classroom_draft', assignment_id: assignmentId } })
           .catch(() => setConnecting(false));
       }}>
-        <Send className="h-4 w-4" aria-hidden /> {connecting ? 'Opening Google…' : (label || 'Send to Classroom')}
+        <GoogleIcon product="classroom" size={18} /> {connecting ? 'Opening Google…' : (label || 'Send to Classroom')}
       </button>
     );
   }
@@ -50,7 +50,7 @@ export default function ClassroomDraftButton({
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} className={className} style={style} disabled={disabled}>
-        <Send className="h-4 w-4" aria-hidden /> {label || 'Send to Classroom as draft'}
+        <GoogleIcon product="classroom" size={18} /> {label || 'Send to Classroom as draft'}
       </button>
       {open && <DraftReview key={assignmentId} assignmentId={assignmentId} initialTitle={title}
         preferredClassId={preferredClassId} classroom={classroom} publication={publication} returnPath={returnPath} onClose={() => setOpen(false)} />}
@@ -259,7 +259,7 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
     <dialog ref={dialog} aria-label="Review Classroom draft" onClose={onClose}
       className="w-[min(92vw,34rem)] rounded-2xl border border-stone-200 bg-white p-6 text-stone-800 shadow-xl backdrop:bg-stone-950/50">
       <form onSubmit={send} className="space-y-4">
-        <h2 className="font-serif text-xl">Review Classroom draft</h2>
+        <h2 className="flex items-center gap-2 font-serif text-xl"><GoogleIcon product="classroom" size={28} /> Review Classroom draft</h2>
         {loading && <p role="status" className="text-sm">Loading Classroom courses and the student copy…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{error.message}</p>}
         {notice && <p role="status" className="text-sm">{notice}</p>}
@@ -272,14 +272,14 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
               {preview.max_points != null && <p>{preview.max_points} points</p>}
               <p className="whitespace-pre-wrap">{preview.description}</p>
               {preview.materials.map((item,index) => <p className="break-all" key={index}>{item.title} · {item.url}</p>)}
-              {preview.status !== 'published' && resultUrl && <a className="block underline" href={resultUrl} target="_blank" rel="noreferrer">Edit private draft in Classroom</a>}
+              {preview.status !== 'published' && resultUrl && <a className="flex items-center gap-1.5 underline" href={resultUrl} target="_blank" rel="noreferrer"><GoogleIcon product="classroom" size={16} /> Edit private draft in Classroom</a>}
               {preview.status !== 'published' && <button type="button" className={button} onClick={() => {setPreview(null);setLoadPreview(n => n + 1);}}>Refresh preview</button>}
               {preview.status === 'published' ? <button className={button} type="button" onClick={() => publication.onPublished(preview.url)}>Use verified published assignment</button>
-                : <button type="button" disabled={busy} className={button} onClick={publish}>{busy ? 'Checking publication…' : 'Confirm and publish to this course'}</button>}
-            </> : <button type="button" className={button} onClick={() => setLoadPreview(n => n + 1)}>Check current Classroom preview</button>}
+                : <button type="button" disabled={busy} className={button} onClick={publish}><GoogleIcon product="classroom" size={18} /> {busy ? 'Checking publication…' : 'Confirm and publish to this course'}</button>}
+            </> : <button type="button" className={button} onClick={() => setLoadPreview(n => n + 1)}><GoogleIcon product="classroom" size={18} /> Check current Classroom preview</button>}
           </section>
         ) : result ? (
-          <p role="status" className="text-sm">Classroom draft ready. {resultUrl && <a className="font-semibold underline" href={resultUrl} target="_blank" rel="noreferrer">Open in Classroom</a>}</p>
+          <p role="status" className="text-sm">Classroom draft ready. {resultUrl && <a className="inline-flex items-center gap-1.5 font-semibold underline" href={resultUrl} target="_blank" rel="noreferrer"><GoogleIcon product="classroom" size={16} /> Open in Classroom</a>}</p>
         ) : (
           <>
             {requestedCourse && <p className="text-sm">Requested Classroom course: <strong>{requestedCourse}</strong></p>}
@@ -317,7 +317,7 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
         )}
         {needsRecovery && !result && (
           <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
-            <p>Check the course’s Classwork for this draft before sending it again. {courseUrl && <a href={courseUrl} className="font-semibold underline" target="_blank" rel="noreferrer">Open Classroom</a>}</p>
+            <p>Check the course’s Classwork for this draft before sending it again. {courseUrl && <a href={courseUrl} className="inline-flex items-center gap-1.5 font-semibold underline" target="_blank" rel="noreferrer"><GoogleIcon product="classroom" size={16} /> Open Classroom</a>}</p>
             <label className="flex gap-2"><input type="checkbox" checked={checkedCourse} onChange={(event) => setCheckedCourse(event.target.checked)} /> I checked Classroom for this draft</label>
             <label className="block">
               Draft link or coursework ID if found
@@ -333,9 +333,9 @@ export function DraftReview({ assignmentId, initialTitle, classroom, publication
           <button type="button" className={button} onClick={onClose}>{result ? 'Done' : 'Close'}</button>
           {!result && !needsRecovery && (
             error?.code === 'classroom_write_required' || !classroom.can_write ? (
-              <button type="button" className={button} disabled={busy || loading || !course || !attachment || !title.trim()} onClick={consent}>Allow Classroom drafts</button>
+              <button type="button" className={button} disabled={busy || loading || !course || !attachment || !title.trim()} onClick={consent}><GoogleIcon product="classroom" size={18} /> Allow Classroom drafts</button>
             ) : (
-              <button type="submit" className={button} disabled={busy || loading || !course || !attachment || !title.trim() || error?.code === 'draft_uncertain'}>{busy ? 'Creating draft…' : 'Create draft'}</button>
+              <button type="submit" className={button} disabled={busy || loading || !course || !attachment || !title.trim() || error?.code === 'draft_uncertain'}><GoogleIcon product="classroom" size={18} /> {busy ? 'Creating draft…' : 'Create draft'}</button>
             )
           )}
         </div>

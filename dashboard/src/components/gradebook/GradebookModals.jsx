@@ -1,4 +1,6 @@
 'use client';
+import GoogleIcon from '@/components/GoogleIcon';
+import { googleProductForUrl } from '@/lib/googleProducts.mjs';
 import { useEffect, useRef, useState } from 'react';
 import { useChangedSince, useCloseGuard } from '@/components/CloseGuard';
 import { hasEntries } from '@/lib/closeGuard.mjs';
@@ -191,11 +193,11 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   const classroomUrl = !fileUrl && allowedGoogleUrl(copy?.classroom_url);
   const fileLink = fileUrl ? (
     <a href={fileUrl} target="_blank" rel="noreferrer" className={`${pill} inline-flex items-center gap-1`} style={quiet}>
-      Open their {googleFileName(fileUrl)} <ExternalLink className="w-3 h-3" aria-hidden />
+      <GoogleIcon product={googleProductForUrl(fileUrl)} size={16} /> Open their {googleFileName(fileUrl)} <ExternalLink className="w-3 h-3" aria-hidden />
     </a>
   ) : classroomUrl ? (
     <a href={classroomUrl} target="_blank" rel="noreferrer" className={`${pill} inline-flex items-center gap-1`} style={quiet}>
-      Open in Classroom <ExternalLink className="w-3 h-3" aria-hidden />
+      <GoogleIcon product="classroom" size={16} /> Open in Classroom <ExternalLink className="w-3 h-3" aria-hidden />
     </a>
   ) : null;
   const copyNote = !askClassroom || !copy ? null

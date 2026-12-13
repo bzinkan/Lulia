@@ -1,7 +1,8 @@
 'use client';
 
+import GoogleIcon from '@/components/GoogleIcon';
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle, ExternalLink, Loader2, Send } from 'lucide-react';
+import { CheckCircle, ExternalLink, Loader2 } from 'lucide-react';
 import { DraftReview, LinkCourse } from './ClassroomDraftButton';
 import { connectAndReturn, googleJson, googleRequest, takeResume } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
@@ -40,7 +41,7 @@ export default function ClassroomBatchButton({ items, classroom, labelFor, prefe
     <>
       <button type="button" onClick={press} disabled={connecting} className={small}
         style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
-        <Send className="w-3.5 h-3.5" aria-hidden /> {connecting ? 'Opening Google…' : 'Send several to Classroom'}
+        <GoogleIcon product="classroom" size={18} /> {connecting ? 'Opening Google…' : 'Send several to Classroom'}
       </button>
       {opened && <BatchWindow preferredClassId={preferredClassId} items={items} classroom={classroom} labelFor={labelFor} start={opened} onClose={() => setOpened(null)} />}
     </>
@@ -183,7 +184,7 @@ function BatchWindow({ items, classroom, labelFor, start, onClose, preferredClas
         style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
         <form onSubmit={send} className="flex max-h-[88vh] flex-col">
           <div className="min-h-0 flex-1 overflow-y-auto p-6 pb-4">
-            <h2 id="classroom-batch-title" className="font-serif text-[22px]">Send to Google Classroom</h2>
+            <h2 id="classroom-batch-title" className="flex items-center gap-2 font-serif text-[22px]"><GoogleIcon product="classroom" size={28} /> Send to Google Classroom</h2>
             <p className="mt-1 text-[13px]" style={{ color: 'var(--text-mid)' }}>
               Each one becomes its own private draft. Students see nothing until you assign it in Classroom.
             </p>
@@ -240,7 +241,7 @@ function BatchWindow({ items, classroom, labelFor, start, onClose, preferredClas
               {!sending && allowedGoogleUrl(chosen?.url) && rows.some((row) => row.state === 'sent') && (
                 <a href={allowedGoogleUrl(chosen.url)} target="_blank" rel="noreferrer"
                   className="mr-auto inline-flex items-center gap-1 text-[13px] font-bold underline">
-                  Open the course in Classroom <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+                  <GoogleIcon product="classroom" size={16} /> Open the course in Classroom <ExternalLink className="w-3.5 h-3.5" aria-hidden />
                 </a>
               )}
               {sending ? (
@@ -251,11 +252,11 @@ function BatchWindow({ items, classroom, labelFor, start, onClose, preferredClas
               )}
               {choices && (needsWrite ? (
                 <button type="button" onClick={allowDrafts} disabled={locked || !to || !picked.length}
-                  className="action-primary rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50">Allow Classroom drafts</button>
+                  className="action-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50"><GoogleIcon product="classroom" size={18} onColor /> Allow Classroom drafts</button>
               ) : (sending || picked.length > 0 || !summary) && (
                 <button type="submit" disabled={locked || !to || !picked.length || untitled}
                   className="action-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-50">
-                  {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" aria-hidden />}
+                  {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <GoogleIcon product="classroom" size={18} onColor />}
                   {sending ? 'Sending…' : `Create ${picked.length || ''} draft${picked.length === 1 ? '' : 's'}`.replace('  ', ' ')}
                 </button>
               ))}

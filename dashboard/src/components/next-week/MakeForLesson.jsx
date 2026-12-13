@@ -2,6 +2,7 @@
 // Make something for one day's lesson, from that day's window on Next Week or the Calendar (Phase 160). Brian opened a
 // day whose worksheet and exit ticket HMH covers and found a plan with nothing to make. Each button opens Create, which
 // makes it at once from the lesson on screen and puts it on the Calendar for that day; More is Curriculum's Make window.
+import GoogleIcon from '@/components/GoogleIcon';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
@@ -33,7 +34,8 @@ export default function MakeForLesson({ classId, target, dayName, className = ''
         {quickMakes(driveOn).map((make) => (
           <Link key={make.id} href={makeHref(classId, target, make.id, make.file, studentSupport)} className={button}
             style={{ background: 'white', color: 'var(--coral)', border: '1px solid var(--coral)' }}>
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> {make.label}
+            {make.file === 'slides' ? <GoogleIcon product="slides" /> : <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />}
+            {make.label}
           </Link>
         ))}
         <button type="button" aria-expanded={more} onClick={() => setMore((open) => !open)} className={button}
