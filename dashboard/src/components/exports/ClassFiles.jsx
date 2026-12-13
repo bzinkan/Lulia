@@ -1,5 +1,6 @@
 'use client';
 
+import ExportIcon from '@/components/exports/ExportIcon';
 import { useEffect, useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
@@ -81,17 +82,16 @@ export default function ClassFiles({ classId, className, sheet = 'gradebook', pr
 
   const main = 'flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold disabled:opacity-60';
   const spin = <Loader2 className="w-4 h-4 animate-spin" />;
-  const icon = <Download className="w-4 h-4" />;
 
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={!!busy} onClick={() => download('xlsx')} className={`${main} ${primary ? 'action-primary' : 'action-secondary'}`}>
-          {busy === 'xlsx' ? spin : icon} {LABELS[sheet]}
+          {busy === 'xlsx' ? spin : <ExportIcon product="xlsx" onColor={primary} />} {LABELS[sheet]}
         </button>
         {sheet === 'gradebook' && (
           <button type="button" disabled={!!busy} onClick={() => download('csv')} className={`${main} action-secondary`}>
-            {busy === 'csv' ? spin : icon} CSV
+            {busy === 'csv' ? spin : <Download className="w-4 h-4" />} CSV
           </button>
         )}
         {drive?.enabled && (

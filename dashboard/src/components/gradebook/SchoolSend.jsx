@@ -3,6 +3,7 @@
 // - a gradebook that imports scores gets a file, either made by Lulia or the gradebook's own exported file filled in;
 // - a gradebook that does not gets the scores in its own order, to type down the column.
 // The school's student list is pasted once and paired with Lulia's class list by code, never by a model.
+import ExportIcon from '@/components/exports/ExportIcon';
 import { useEffect, useRef, useState } from 'react';
 import { useCloseGuard } from '@/components/CloseGuard';
 import { hasEntries } from '@/lib/closeGuard.mjs';
@@ -431,7 +432,9 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
           </>}
           {stage === 'fill' && filled && <>
             <button type="button" disabled={busy || !filled.report.filled} onClick={downloadFilled} className={primary}>
-              <Download className="w-4 h-4" /> Download the filled file</button>
+              {/\.xlsx$/i.test(filled.file.name)
+                ? <ExportIcon product="xlsx" size={16} onColor />
+                : <Download className="w-4 h-4" />} Download the filled file</button>
             <button type="button" onClick={() => setStage('send')} className={pill} style={quiet}>Back</button>
           </>}
           {stage === 'choose' && <button type="button" disabled={busy || !system} onClick={() => changeSystem(system)} className={primary}>

@@ -1,4 +1,5 @@
 'use client';
+import ExportIcon from '@/components/exports/ExportIcon';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -473,7 +474,7 @@ export default function ArtifactPane({
                 {busy === 'teacher-dl' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
               </button>
               <button type="button" disabled={!!busy} onClick={guidePictures} className={`${wanted === 'pptx' ? 'action-primary ' : ''}${btn}`} style={wanted === 'pptx' ? { border: 'none' } : btnStyle}>
-                {busy === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} Board pictures (PowerPoint)
+                {busy === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExportIcon product="pptx" onColor={wanted === 'pptx'} />} Board pictures (PowerPoint)
               </button>
               <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
                 <ExternalLink className="w-3.5 h-3.5" /> Open and show on the board

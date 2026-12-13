@@ -1,21 +1,21 @@
 'use client';
 
+import ExportIcon from '@/components/exports/ExportIcon';
 import ExportPopover from '@/components/exports/ExportPopover';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, FileDown, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import GoogleIcon from '@/components/GoogleIcon';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
-import { GOOGLE_PLACES, googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
+import { googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
 
-// Google options use the save kind as their key. Downloads keep a neutral file icon.
+// Menu keys identify the destination, even when two options start from the same material.
 export function ExportItems({ items }) {
   return items.filter(Boolean).map((item) => (
     <button key={item.key} type="button" role="menuitem" onClick={item.run}
       className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[13px] text-[var(--text-dark)] hover:bg-[var(--cream)] focus-visible:bg-[var(--cream)]">
-      {GOOGLE_PLACES[item.key]
-        ? <GoogleIcon product={item.key} size={18} />
-        : <FileDown aria-hidden="true" size={18} className="shrink-0 text-[var(--text-mid)]" />}
+      <ExportIcon product={item.key}
+        fallback={<FileDown aria-hidden="true" size={18} className="shrink-0 text-[var(--text-mid)]" />} />
       <span>{item.label}</span>
     </button>
   ));
@@ -155,7 +155,7 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
     <>
     {first && (
       <button type="button" disabled={!!busy} onClick={first.run} className={`action-primary ${className}`} style={{ border: 'none' }}>
-        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} {first.label}
+        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExportIcon product={wanted} size={16} onColor />} {first.label}
       </button>
     )}
     <div ref={ref} className="relative">

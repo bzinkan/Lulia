@@ -1,7 +1,7 @@
 'use client';
 // What to make from a standard or an HMH lesson: the kind, the file and the class's level (Phase 132). The same for every
 // tab of Curriculum. Make opens Create, which starts at once.
-import GoogleIcon from '@/components/GoogleIcon';
+import ExportIcon from '@/components/exports/ExportIcon';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Loader2, Sparkles } from 'lucide-react';
@@ -19,7 +19,7 @@ function Chip({ on, disabled, title, onClick, product, children }) {
       className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12.5px] font-bold disabled:opacity-60"
       style={on ? { background: 'var(--action-terracotta)', color: 'white', border: '1px solid var(--action-terracotta)' }
         : { background: 'white', color: 'var(--text-dark)', border: '1px solid var(--border)' }}>
-      {product && <GoogleIcon product={product} size={16} onColor={on} />}
+      {product && <ExportIcon product={product} size={16} onColor={on} />}
       {children}
     </button>
   );
@@ -92,7 +92,7 @@ export default function MakeChoices({ classId, target, note, lessonSupport }) {
         <div className="mt-4" role="radiogroup" aria-label="As a">
           <p className={label} style={{ color: 'var(--text-mid)' }}>As a</p>
           <div className="flex flex-wrap gap-1.5">
-            {files.map((f) => <Chip key={f.id} product={f.google} on={f.id === as.id} onClick={() => setFile(f.id)}>{f.label}</Chip>)}
+            {files.map((f) => <Chip key={f.id} product={f.id} on={f.id === as.id} onClick={() => setFile(f.id)}>{f.label}</Chip>)}
           </div>
         </div>
       )}
@@ -111,7 +111,7 @@ export default function MakeChoices({ classId, target, note, lessonSupport }) {
 
       <Link href={makeHref(classId, target, item.id, as?.id, lessonSupport ?? studentSupport)} aria-disabled={saving} onClick={(e) => { if (saving) e.preventDefault(); }}
         className={`action-primary mt-4 w-full py-2.5 rounded-xl font-semibold text-[14px] flex items-center justify-center gap-2 ${saving ? 'opacity-60' : ''}`}>
-        {as?.google ? <GoogleIcon product={as.google} onColor /> : <Sparkles className="w-4 h-4" aria-hidden="true" />}
+        <ExportIcon product={as?.id} onColor fallback={<Sparkles className="w-4 h-4" aria-hidden="true" />} />
         Make {item.label.replace(/^(?!Google)./, (c) => c.toLowerCase())}
       </Link>
     </div>
