@@ -13,7 +13,7 @@ description: "Use this skill whenever working with educational standards. Trigge
 | 2 | State | Settings dropdown (50 + DC) | Ohio Learning Standards, Texas TEKS |
 | 3 (fallback) | National | Built-in, always available | Common Core, NGSS, C3 |
 
-All 50 states + DC pre-loaded by system operator before any teacher signs up.
+All 50 states + DC are loaded in the local development database. The live site holds Ohio and Common Core only (2026-12-13), and NGSS and C3 are not loaded as national lists. Never tell a teacher Lulia has their state's standards without asking (`standards_match.state_is_loaded`, `GET /standards/states`), and check a state's lists before loading it: see CLAUDE.md decision 104.
 Teachers never upload state or national standards — they just select their state from a dropdown.
 
 ## Priority Query

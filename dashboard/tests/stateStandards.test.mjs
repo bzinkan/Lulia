@@ -1,0 +1,53 @@
+// The note under "State you teach in", at sign-up and in onboarding (Phase 204).
+// It promised every teacher their state's standards. Lulia holds only some states' lists, so it now says which is true.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
+
+const said = (note) => note.before + note.strong + note.after;
+const LIVE = [{ state_code: 'OH', name: 'Ohio Learning Standards', framework_id: 'f1' }];   // what the live site answers
+
+test('a state is loaded only when the list says so, and unknown until there is a list', () => {
+  assert.equal(stateLoaded(LIVE, 'OH'), true);
+  assert.equal(stateLoaded(LIVE, 'oh'), true);
+  assert.equal(stateLoaded(LIVE, 'TX'), false);
+  assert.equal(stateLoaded([], 'OH'), false);                 // a site with no states loaded has none
+  assert.equal(stateLoaded(null, 'TX'), null);                // still asking, or the request failed
+  assert.equal(stateLoaded(undefined, 'TX'), null);
+  assert.equal(stateLoaded({ states: LIVE }, 'OH'), null);    // not the list itself
+  assert.equal(stateLoaded(LIVE, ''), null);
+});
+
+test('a teacher in a state Lulia has is promised its standards', () => {
+  const note = standardsNote('Ohio', true);
+  assert.equal(note.strong, 'Ohio state standards');
+  assert.equal(said(note), 'Your default standards will be Ohio state standards. You can also upload your own standards.');
+});
+
+test('a teacher in a state Lulia does not have is told so, and what is used meanwhile', () => {
+  const note = standardsNote('Texas', false);
+  assert.equal(note.strong, 'Texas standards');
+  assert.equal(said(note), "Lulia doesn't have Texas standards yet. For now, math and English use Common Core, and science "
+    + 'and social studies are made from your topic and grade. You can also upload your own standards.');
+  assert.doesNotMatch(said(note), /default standards will be/);
+});
+
+test('until Lulia knows, the note promises neither', () => {
+  for (const unknown of [null, undefined]) {
+    const text = said(standardsNote('Texas', unknown));
+    assert.equal(text, 'Lulia uses Texas standards where it has them, and Common Core for math and English where it does not. '
+      + 'You can also upload your own standards.');
+    assert.doesNotMatch(text, /default standards will be|doesn't have/);
+  }
+});
+
+test('no note offers what Lulia cannot do', () => {
+  // NGSS is not loaded as a national list, and no class has a switch to national standards.
+  for (const loaded of [true, false, null]) {
+    assert.doesNotMatch(said(standardsNote('Ohio', loaded)), /NGSS|switch a class/i);
+  }
+});
+
+test('Settings says the same thing after a state Lulia does not have is saved', () => {
+  assert.equal(savedWithoutStandards('Texas'), `Saved. Lulia doesn't have Texas standards yet. For now, ${MEANWHILE}.`);
+});

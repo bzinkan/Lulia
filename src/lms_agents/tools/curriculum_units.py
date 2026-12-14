@@ -18,13 +18,16 @@ from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_to_int
-from src.lms_agents.tools.standards_match import STANDARDS_SUBJECTS, standards_subject
+from src.lms_agents.tools.standards_match import STANDARDS_SUBJECTS, STATE_NAMES, standards_subject, state_is_loaded
 
 _PLACEHOLDER_CODE = re.compile(r"^\[\d+\]$")
 _SUPPORT_HEADING = re.compile(r"^(complexity\s+[a-z]\b|learning progressions?\b|engagement statements?\b)", re.I)
 _LEARNING_PROGRESSION_CODE = re.compile(r"\.lp\.", re.I)
 _PRACTICE_CODE = re.compile(r"^(CCSS\.Math\.Practice|MP\.)", re.I)
 _COMMON_CORE_CLUSTER = re.compile(r"^CCSS\.Math\.Content\..*\.[A-Z]$")
+# Common Core's reading and writing standards for science, history and technical subjects. They are filed
+# under Science and Social Studies, and they are not what those classes teach.
+_COMMON_CORE_LITERACY = re.compile(r"^CCSS\.ELA-Literacy\.(RST|RH|WHST)\.", re.I)
 _PRACTICE_DOMAIN = re.compile(r"mathematical practice|nature of science|engineering practices", re.I)
 _LITERACY_DOMAIN = re.compile(
     r"literacy|^reading standards|^writing standards|^history/social studies$|^science (and|&) technical subjects$",
@@ -72,7 +75,7 @@ def _off_subject(domain: str, code: str, subject: str) -> bool:
         return True
     if subject == "ELA":
         return bool(_ELA_NOT_A_UNIT.search(domain))
-    if _LITERACY_DOMAIN.search(domain):
+    if _LITERACY_DOMAIN.search(domain) or _COMMON_CORE_LITERACY.match(code):
         return True
     return subject == "Science" and bool(_COMPUTING_DOMAIN.search(domain))
 
@@ -134,8 +137,13 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
             continue  # a heading such as PS or 6.RP.A
         parent = chain[0] if chain else None
         parent_code = (parent.get("code") or "").strip() if parent else ""
+        common_core_spelling = False
         if not include_parts and is_real_code(parent_code) and _extends(code, parent_code):
-            continue  # a lettered part, taught with its standard
+            # Common Core codes a standard after its cluster (…4.NF.A.1 under …4.NF.A). The cluster is a
+            # heading and is dropped above, so what sits under it is a standard, never a part of one.
+            if not _COMMON_CORE_CLUSTER.match(parent_code):
+                continue  # a lettered part, taught with its standard
+            common_core_spelling = True
 
         topic = ""
         if subject in _SUBJECTS_WITH_NAMED_TOPICS:
@@ -160,9 +168,18 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
                 "subject": row.get("subject"),
                 "framework_name": row.get("framework_name"),
                 "tier": row.get("tier"),
+                "_common_core_spelling": common_core_spelling,
             })
 
     standards = [entry for _, entry in best.values()]
+    # Many states' sets, Ohio's among them, hold their math twice: spelled the state's way (4.NF.1) and Common
+    # Core's way (CCSS.Math.Content.4.NF.A.1). Where both are there the state's own spelling is the list, as it
+    # always was. Common Core's spelling is the list only where it is all there is: Common Core itself, and the
+    # states that adopted it under its own codes. Before, those lists came out empty.
+    second_copy = [s for s in standards if s.pop("_common_core_spelling")]
+    if len(second_copy) < len(standards):
+        dropped = {id(s) for s in second_copy}
+        standards = [s for s in standards if id(s) not in dropped]
     # A standard whose best copy has no topic joins the topic the rest of its strand uses,
     # when there is only one.
     topics_by_strand: dict[str, set[str]] = defaultdict(set)
@@ -326,12 +343,21 @@ def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
         note = None
         is_fallback = False
         if not standards:
+            # Two different things: Lulia has none of this state's standards, or it has the state and
+            # found nothing for this grade and subject. Only the first is said about the whole state.
+            missing = state_is_loaded(cur, state_code) is False
             standards = clean_standards(
                 _fetch_rows(cur, grade_level, subject, "f.tier = 'national'", ()), canonical
             )
+            name = STATE_NAMES.get(str(state_code or "").upper(), state_code)
             if standards:
                 is_fallback = True
-                note = f"Lulia doesn't have {state_code} standards for this class yet, so these come from Common Core."
+                scope = "standards" if missing else "standards for this class"
+                note = f"Lulia doesn't have {name} {scope} yet, so these come from Common Core."
+            elif missing:
+                note = (f"Lulia doesn't have {name} standards yet, and Common Core has none for {canonical}, "
+                        "so there are no standards to list for this class. "
+                        "Create still makes materials for it from your topic and the grade.")
     finally:
         cur.close()
         conn.close()

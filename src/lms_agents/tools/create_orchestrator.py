@@ -37,7 +37,7 @@ from src.lms_agents.tools.student_support import StudentSupport
 from src.lms_agents.tools.trust import trust_summary
 from src.lms_agents.tools.sheet_looks import TEACHER_LOOKS
 from src.lms_agents.tools.assignment_events import record as record_event
-from src.lms_agents.tools.standards_match import fallback_note, match_topic
+from src.lms_agents.tools.standards_match import fallback_note, match_topic, missing_state_note, state_is_loaded
 from src.lms_agents.tools.template_renderer import get_template_config
 
 log = logging.getLogger(__name__)
@@ -785,6 +785,7 @@ def match_codes(cur, topic: str, ctx: dict, teacher_id: str, limit: int = CODE_L
                                        state_code=ctx.get("state_code"), teacher_id=teacher_id)
     except Exception as exc:  # noqa: BLE001
         log.warning(f"[Create] the state's list could not be read: {exc}")
+    searched = result is None       # no clean list of the state's: every imported row is searched instead
     try:
         result = result if result is not None else match_topic(
             cur, topic, subject=ctx.get("subject"), grade=ctx.get("grade"), state_code=ctx.get("state_code"),
@@ -794,6 +795,10 @@ def match_codes(cur, topic: str, ctx: dict, teacher_id: str, limit: int = CODE_L
         log.warning(f"[Create] match_topic failed: {exc}")
         return []
     note = fallback_note(result.get("fallback"), topic)
+    if searched and state_is_loaded(cur, ctx.get("state_code")) is False:
+        # A state Lulia does not have: the codes are Common Core's, or there are none, and the teacher is
+        # told which. Without this the reply named Common Core codes as if they were the state's own.
+        note = missing_state_note(ctx.get("state_code"), result.get("matches"), result.get("fallback")) or note
     if note:
         ctx["codes_note"] = note
     from src.lms_agents.tools.worksheet_library import normalize_standard_code

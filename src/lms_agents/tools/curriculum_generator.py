@@ -29,6 +29,7 @@ from src.lms_agents.tools.course_standards import load_course_catalog
 from src.lms_agents.tools.curriculum_units import load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
+from src.lms_agents.tools.standards_match import STATE_NAMES
 
 log = logging.getLogger(__name__)
 
@@ -276,7 +277,8 @@ def generate_curriculum_from_standards(
     available = _available_units(class_id, state_code, grade_level, subject)
     if not available["standards"]:
         return {
-            "error": available.get("note") or f"Lulia doesn't have {state_code} {subject} standards for grade {grade_level} yet.",
+            "error": available.get("note") or (f"Lulia doesn't have {STATE_NAMES.get(str(state_code or '').upper(), state_code)} "
+                                               f"{subject} standards for grade {grade_level} yet."),
             "units": [],
         }
     framework_name = available["framework_name"]

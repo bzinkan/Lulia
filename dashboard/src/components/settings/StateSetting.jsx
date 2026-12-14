@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
+import { savedWithoutStandards } from '@/lib/stateStandards.mjs';
 import { US_STATES, stateName } from '@/lib/usStates';
 import { useAuth } from '@/components/AuthContext';
 
@@ -38,7 +39,7 @@ export default function StateSetting() {
       setEditing(false);
       setNotice(result?.standards_loaded
         ? `Saved. Lulia reaches for ${stateName(choice)} standards first from now on. What you already made keeps the standards it was made with.`
-        : `Saved. Lulia does not have ${stateName(choice)}'s standards yet, so it uses national standards for now.`);
+        : savedWithoutStandards(stateName(choice)));
     } catch (e) {
       setError(plainError(e, "Lulia couldn't save your state. It is as it was."));
     } finally {
