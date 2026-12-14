@@ -25,7 +25,27 @@ from tests.test_inngest_threads import _FakeStep
 
 
 def context(data):
-    return SimpleNamespace(event=SimpleNamespace(data=data))
+    return SimpleNamespace(event=SimpleNamespace(data=data), step=_FakeStep())
+
+
+def test_installed_sdk_can_dispatch_every_job_and_failure_handler():
+    from inspect import signature, unwrap
+    from importlib.metadata import version
+    from src.lms_agents.inngest.functions.assignment_generation import _on_assignment_failure
+    from src.lms_agents.inngest.functions.clip_generation import _on_clip_failure
+
+    assert version("inngest") == "0.5.20"
+    ctx = context({})
+    callbacks = [job._handler for job in jobs.all_functions]
+    callbacks.extend([_on_assignment_failure, _on_clip_failure, _on_plan_failure])
+    for handler in callbacks:
+        # The SDK invokes a single positional context. Test both sides of @owned_job.
+        signature(handler, follow_wrapped=False).bind(ctx)
+        signature(unwrap(handler)).bind(ctx)
+    assert asyncio.run(jobs.smoke_test._handler(ctx)) == {
+        "ok": True, "message": "Inngest is alive — Lulia LMS",
+    }
+    assert ctx.step.ran == ["echo"]
 
 
 @pytest.fixture
@@ -83,10 +103,10 @@ def test_all_tenant_handlers_reject_other_teachers_before_first_step(records):
             if kind == "material":
                 data = dict(event, work_order=data)
             for job in handlers[kind]:
-                step = _FakeStep()
-                result = asyncio.run(job._handler(ctx=context(data), step=step))
+                ctx = context(data)
+                result = asyncio.run(job._handler(ctx))
                 assert result == {"status": "skipped"}
-                assert step.ran == []
+                assert ctx.step.ran == []
 
 
 def test_stale_events_wrong_work_orders_and_mixed_claims(records):
@@ -122,17 +142,17 @@ def test_each_resume_rechecks_and_scopes_worker_threads(records):
     a, b, admin, events = records
 
     @owned_job("plan")
-    async def worker(ctx, step):
+    async def worker(ctx):
         assert _visible_teachers() == [a]
         assert await asyncio.to_thread(_visible_teachers) == [a]
         return "ok"
 
     with db.teacher_scope(b):
-        assert asyncio.run(worker(context(events["plan"]), _FakeStep())) == "ok"
+        assert asyncio.run(worker(context(events["plan"]))) == "ok"
         assert _visible_teachers() == [b]
         with admin, admin.cursor() as cur:
             cur.execute("UPDATE lesson_plans SET status='complete' WHERE teacher_id=%s", (a,))
-        assert asyncio.run(worker(context(events["plan"]), _FakeStep())) == {"status": "skipped"}
+        assert asyncio.run(worker(context(events["plan"]))) == {"status": "skipped"}
         assert _visible_teachers() == [b]
     assert _visible_teachers() == []
 
@@ -142,7 +162,7 @@ def test_plan_failure_is_bound_to_original_owner_and_unfinished_plan(records):
 
     def fail(**change):
         event = {"name": "plan/approval.requested", "data": dict(events["plan"], **change)}
-        asyncio.run(_on_plan_failure(context({"event": event}), _FakeStep()))
+        asyncio.run(_on_plan_failure(context({"event": event})))
         with admin, admin.cursor() as cur:
             cur.execute("SELECT status FROM lesson_plans WHERE teacher_id=%s", (a,))
             return cur.fetchone()[0]
@@ -221,12 +241,12 @@ def test_google_refresh_rechecks_opt_in_and_restores_context(isolated, accounts,
     monkeypatch.setattr(cron, "daily_candidates", candidates)
     monkeypatch.setattr(cron, "refresh_sources", refresh)
     job = jobs.google_integration_sync_cron
-    asyncio.run(job._handler(ctx=context({}), step=_FakeStep()))
+    asyncio.run(job._handler(context({})))
     assert checked == [(a, "drive"), (b, "drive")]
     with admin, admin.cursor() as cur:
         cur.execute("UPDATE google_integration_connections SET daily_enabled=false WHERE teacher_id=%s", (a,))
         cur.execute("UPDATE google_integration_connections SET status='reconnect' WHERE teacher_id=%s", (b,))
-    asyncio.run(job._handler(ctx=context({}), step=_FakeStep()))
+    asyncio.run(job._handler(context({})))
     assert len(checked) == 2
     assert discovered == [{a, b}, set()]
     assert _visible_teachers() == []

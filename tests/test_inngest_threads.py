@@ -118,11 +118,11 @@ def test_assignment_generation_steps_do_not_block_the_loop(monkeypatch):
         "assignment_id": "aid-1",
         "work_order": {"teacher_id": "t-1", "work_order_id": "wo-1"},
     }))
-    step = _FakeStep()
+    step = ctx.step = _FakeStep()
 
     async def main():
         loop_thread = threading.get_ident()
-        result, ticks = await _ticks_while(assignment_generation._handler(ctx=ctx, step=step))
+        result, ticks = await _ticks_while(assignment_generation._handler(ctx))
         return loop_thread, result, ticks
 
     loop_thread, result, ticks = asyncio.run(main())

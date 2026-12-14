@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
     concurrency=[inngest.Concurrency(limit=5)],
 )
 @owned_job("video")
-async def video_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def video_generation(ctx: inngest.Context) -> dict:
     data = ctx.event.data
     aid = data["assignment_id"]
     teacher_id = data["teacher_id"]
@@ -52,7 +52,7 @@ async def video_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
             topic_override=data.get("topic_override"),
         )
 
-    prep = await step.run("prepare-script", _prepare)
+    prep = await ctx.step.run("prepare-script", _prepare)
     if prep.get("error"):
         log.error(f"[Inngest] Video prepare failed for {aid}: {prep['error']}")
         return {"assignment_id": aid, "status": "failed", "error": prep["error"]}
@@ -71,5 +71,5 @@ async def video_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
             custom_voice=prep.get("custom_voice"),
         )
 
-    result = await step.run("render-and-store", _render)
+    result = await ctx.step.run("render-and-store", _render)
     return result

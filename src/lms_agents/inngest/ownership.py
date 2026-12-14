@@ -112,11 +112,11 @@ def owned_job(kind):
     """Constrain every downstream database lease, including asyncio.to_thread."""
     def decorate(handler):
         @wraps(handler)
-        async def checked(ctx, step):
+        async def checked(ctx):
             owner = await asyncio.to_thread(verified_owner, kind, ctx.event.data)
             if not owner:
                 return {"status": "skipped"}
             with teacher_scope(owner):
-                return await handler(ctx, step)
+                return await handler(ctx)
         return checked
     return decorate

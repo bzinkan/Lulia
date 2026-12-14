@@ -46,7 +46,7 @@ _BUCKET = "lulia-generated"
     concurrency=[inngest.Concurrency(limit=3)],
 )
 @owned_job("upload")
-async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def video_upload_processing(ctx: inngest.Context) -> dict:
     video_id: str = ctx.event.data["video_id"]
     teacher_id: str = ctx.event.data["teacher_id"]
     s3_key: str = ctx.event.data["s3_key"]
@@ -83,7 +83,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
             except Exception:
                 pass
 
-    probe = await step.run("ffprobe", _probe)
+    probe = await ctx.step.run("ffprobe", _probe)
 
     @in_thread
     def _save_probe():
@@ -102,7 +102,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
             conn.close()
         return probe
 
-    await step.run("save-probe", _save_probe)
+    await ctx.step.run("save-probe", _save_probe)
 
     # Step 2: thumbnail — use the same owner prefix as the video
     @in_thread
@@ -147,7 +147,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
                 except Exception:
                     pass
 
-    await step.run("thumbnail", _thumbnail)
+    await ctx.step.run("thumbnail", _thumbnail)
 
     # Step 3: transcription — AWS Transcribe async
     # Note: first submits the job, then we poll with step.sleep + step.run.
@@ -183,13 +183,13 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
         )
         return {"job_name": job_name, "skipped": False}
 
-    job = await step.run("transcribe-start", _start_transcribe)
+    job = await ctx.step.run("transcribe-start", _start_transcribe)
 
     # Poll Transcribe up to ~15 min (30 × 30s sleeps)
     transcript_text = ""
     if not job.get("skipped"):
         for attempt in range(30):
-            await step.sleep(f"transcribe-wait-{attempt}", timedelta(seconds=30))
+            await ctx.step.sleep(f"transcribe-wait-{attempt}", timedelta(seconds=30))
 
             @in_thread
             def _poll(job_name=job["job_name"]):
@@ -214,7 +214,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
                     return {"status": "FAILED", "transcript": ""}
                 return {"status": status, "transcript": ""}
 
-            poll = await step.run(f"transcribe-poll-{attempt}", _poll)
+            poll = await ctx.step.run(f"transcribe-poll-{attempt}", _poll)
             if poll["status"] == "COMPLETED":
                 transcript_text = poll["transcript"]
                 break
@@ -242,7 +242,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
                 conn.close()
         return index_video_transcript(video_id)
 
-    index_result = await step.run("index-transcript", _index)
+    index_result = await ctx.step.run("index-transcript", _index)
 
     # Step 5: classify
     @in_thread
@@ -250,7 +250,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
         from src.lms_agents.tools.video_library import classify_video
         return classify_video(video_id)
 
-    await step.run("classify", _classify)
+    await ctx.step.run("classify", _classify)
 
     # Step 6: align chunks to standards (reuses Phase 24 pipeline)
     @in_thread
@@ -263,7 +263,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
         count = align_chunks_batch(source_id=index_result.get("source_id"), limit=100)
         return {"aligned_count": count}
 
-    await step.run("align-standards", _align)
+    await ctx.step.run("align-standards", _align)
 
     # Step 7: sync top standards into video_standards
     @in_thread
@@ -271,7 +271,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
         from src.lms_agents.tools.video_library import sync_video_standards
         return sync_video_standards(video_id)
 
-    await step.run("sync-standards", _sync)
+    await ctx.step.run("sync-standards", _sync)
 
     # Step 8: finalize
     @in_thread
@@ -291,5 +291,5 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
             conn.close()
         return {"status": "ready"}
 
-    final = await step.run("finalize", _finalize)
+    final = await ctx.step.run("finalize", _finalize)
     return {"video_id": video_id, "final": final, "transcript_len": len(transcript_text)}

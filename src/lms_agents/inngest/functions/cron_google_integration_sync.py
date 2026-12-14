@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
     fn_id="cron-google-integration-sync",
     trigger=inngest.TriggerCron(cron="*/15 * * * *"),
 )
-async def google_integration_sync_cron(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def google_integration_sync_cron(ctx: inngest.Context) -> dict:
     from src.lms_agents.tools.google_connections import GoogleConnectionError
 
     @in_thread
@@ -27,7 +27,7 @@ async def google_integration_sync_cron(ctx: inngest.Context, step: inngest.Step)
         set_maintenance_context("google_refresh")
         return daily_candidates()
 
-    candidates = await step.run("list-opted-in-connections", list_candidates)
+    candidates = await ctx.step.run("list-opted-in-connections", list_candidates)
     for index, (teacher_id, provider, local_day) in enumerate(candidates):
         async def check(teacher=teacher_id, source=provider, day=local_day) -> dict:
             owner = await asyncio.to_thread(
@@ -41,5 +41,5 @@ async def google_integration_sync_cron(ctx: inngest.Context, step: inngest.Step)
                 log.info("Google scheduled refresh skipped: %s", exc.code)
                 return {"updated": 0, "failed": 1}
 
-        await step.run(f"refresh-{index}", check)
+        await ctx.step.run(f"refresh-{index}", check)
     return {"connections_checked": len(candidates)}
