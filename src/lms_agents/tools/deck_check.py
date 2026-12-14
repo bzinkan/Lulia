@@ -17,7 +17,7 @@ import re
 from copy import deepcopy
 from typing import Any, Callable, Optional
 
-from src.lms_agents.tools import equation_check
+from src.lms_agents.tools import equation_check, reader_text
 from src.lms_agents.tools.math_notation import unreadable_fields, unreadable_math
 
 log = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ def plain(content: dict, work_order: dict, *, own_questions: bool = True) -> lis
                 row["teacher_note"] = notes[str(q.get("question_number"))]
             if q.get("evidence_refs"):
                 row["evidence_refs"] = q["evidence_refs"]
-            if not own_questions and not content.get("sources"):
+            if not own_questions and not content.get("sources") and not work_order.get("reader_source"):
                 row["checked_before"] = True
         elif part[0] == "passage":
             row["reading"] = pages[part[1] - 1]
@@ -363,6 +363,43 @@ def _head(work_order: dict) -> str:
             f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.\n{teaching_direction(work_order)}").rstrip()
 
 
+def _reader_citations(content, work_order):
+    """The locations the teacher actually sees, indexed by on-screen slide number."""
+    refs = reader_text.evidence(work_order)
+    deck = content["deck"]
+    notes = deck.get("practice_notes") or {}
+    questions = _questions(content)
+    citations = {}
+    for n, part in enumerate(slide_parts(content, work_order), 1):
+        if part[0] == "teach":
+            note = deck["teach"][part[1] - 1].get("notes")
+        elif part[0] == "question":
+            number = questions[part[1] - 1]["question_number"]
+            note = notes.get(str(number))
+        else:
+            continue
+        matches = re.findall(r"\[((?:Page|Passage|Paragraph|Excerpt) \d+)\]", str(note or ""))
+        if len(matches) != 1 or matches[0] not in refs or not note.endswith(f"[{matches[0]}]"):
+            raise NotChecked("A teacher note is missing its selected passage.")
+        citations[str(n)] = matches[0]
+    return citations
+
+
+def require_reader_review(work_order, content, report):
+    """Check again at publication, including after a durable job resumes."""
+    if not (work_order.get("reader_source") or {}).get("blocks"):
+        return
+    from src.lms_agents.tools.deck_generator import DeckFailed
+    if report.get("checked") is True and not report.get("check_these"):
+        try:
+            refs = _reader_citations(content, work_order)
+            if refs and refs == report.get("reader_sources"):
+                return
+        except NotChecked:
+            pass
+    raise DeckFailed("I couldn’t verify the slides against the selected passages. Please try again.")
+
+
 def judge(work_order: dict, content: dict, *, own_questions: bool = True, client=None) -> list[dict]:
     """What the judge reports. Raises NotChecked when there is no verdict."""
     from src.lms_agents.crews.assignment_crew import _SELF_CANCELLING_RE
@@ -375,11 +412,19 @@ def judge(work_order: dict, content: dict, *, own_questions: bool = True, client
         user = hidden(work_order["teacher_id"], user)
         user += ("\nVerify quotations, attribution and location against the numbered readings. Check the "
                  "evidence in the key for each document in a comparison. Report unsupported claims.")
+    system = _JUDGE
+    citations = {}
     if work_order.get("reader_source"):
-        from src.lms_agents.tools import reader_text
         user += reader_text.prompt(work_order, "check")
+        if work_order["reader_source"].get("blocks"):
+            citations = _reader_citations(content, work_order)
+            system += ('\nAlso return "verified_reader_sources" keyed by the slide number on screen. '
+                       'For every teaching and practice slide, include the exact location from its teacher note '
+                       'without brackets, e.g. {"3": "Page 5"}, only after confirming the cited passage '
+                       'supports both the slide and its keyed answer. Report unsupported claims as problems.')
+            user += "\nCheck the sources for slides " + ", ".join(citations) + "."
     for _ in range(2):          # an empty or cut-off reply is asked for once more
-        raw = _ask(_JUDGE, user, 4096, client=client)
+        raw = _ask(system, user, 4096, client=client)
         if isinstance(raw, dict) and isinstance(raw.get("problems"), list):
             break
     else:
@@ -398,10 +443,17 @@ def judge(work_order: dict, content: dict, *, own_questions: bool = True, client
         except (TypeError, ValueError):
             number = 0
         path = parts[number - 1] if 1 <= number <= len(parts) else ("deck",)
-        if not own_questions and not content.get("sources") and path[0] == "question" and kind != "false_statement":
+        if (not own_questions and not content.get("sources") and not citations
+                and path[0] == "question" and kind != "false_statement"):
             continue            # the sheet's own questions and key were checked with the sheet
         out.append({"path": path, "kind": kind, "what": what, "right": right,
                     "fix": " ".join(p for p in (right, _text(item.get("fix"), 260)) if p), "sure": False})
+    if citations and raw.get("verified_reader_sources") != citations:
+        # A second opinion on a factual concern cannot supply a missing source check.
+        if not out:
+            raise NotChecked("The cited passages were not verified.")
+        out.insert(0, {"path": ("deck",), "kind": "unsupported_source", "what": "Check the cited passages",
+                       "fix": "Support each slide and key with its selected passage.", "sure": False})
     return out[:MOST]
 
 
@@ -420,6 +472,7 @@ def confirmed(work_order: dict, content: dict, found: list[dict], *, own_questio
         if content.get("sources") or content.get("passage") or (content.get("deck") or {}).get("reading"):
             from src.lms_agents.tools.deck_generator import hidden
             user = hidden(work_order["teacher_id"], user)
+        user += reader_text.prompt(work_order, "check")
         raw = _ask(_CONFIRM, user, 1500, client=client)
         verdicts = {v.get("n"): v.get("wrong") for v in raw["verdicts"] if isinstance(v, dict)}
     except Exception as exc:  # noqa: BLE001 - nobody read them again, so they stay
@@ -454,7 +507,7 @@ def checked(work_order: dict, content: dict, rewrite: Optional[Callable[[dict, l
     found = sure + doubts
     fixed = 0
     if found and rewrite is not None:
-        log.info("[deck_check] sent back: %s", "; ".join(f["what"] for f in found)[:400])
+        log.info("[deck_check] sent back %d issues", len(found))
         try:
             again = rewrite(content, found)
         except Exception as exc:  # noqa: BLE001
@@ -465,8 +518,14 @@ def checked(work_order: dict, content: dict, rewrite: Optional[Callable[[dict, l
             content = again
             sure, doubts = look(content, "the fix could not be read")
             fixed = max(0, before - len(sure) - len(doubts))
-    content, left = without(content, sure, own_questions=own_questions)
-    doubts = confirmed(work_order, content, [d for d in doubts if d["kind"] in SHOWN_KINDS], own_questions=own_questions,
+    reader = bool((work_order.get("reader_source") or {}).get("blocks"))
+    if reader:
+        # Do not drop a reviewed question or its note after the last source check.
+        left = sure + [d for d in doubts if d["kind"] == "unsupported_source"]
+    else:
+        content, left = without(content, sure, own_questions=own_questions)
+    reviewable = [d for d in doubts if d["kind"] in SHOWN_KINDS or (reader and d["kind"] == "off_topic")]
+    doubts = confirmed(work_order, content, reviewable, own_questions=own_questions,
                        client=client) if read else []
     parts = slide_parts(content, work_order)
     lines, seen = [], set()
@@ -475,4 +534,9 @@ def checked(work_order: dict, content: dict, rewrite: Optional[Callable[[dict, l
         if line["what"] not in seen:
             seen.add(line["what"])
             lines.append(line)
-    return content, {"checked": read, "check_these": lines[:MOST], "fixed": fixed}
+    report = {"checked": read, "check_these": lines[:MOST], "fixed": fixed}
+    if reader:
+        if read and not lines:
+            report["reader_sources"] = _reader_citations(content, work_order)
+        require_reader_review(work_order, content, report)
+    return content, report

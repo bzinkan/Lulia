@@ -29,7 +29,7 @@ from uuid import uuid4
 from src.lms_agents.crews import assignment_crew as crew
 from src.lms_agents.crews.assignment_crew import SONNET, _CONTENT_STATIC_RULES, _call_claude, _extract_json
 from src.lms_agents.tools.assignment_refiner import _constraints_block, _work_order_from_row, pack_constraints
-from src.lms_agents.tools import deck_check, deck_patch
+from src.lms_agents.tools import deck_check, deck_patch, reader_text
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.slide_artwork import TEACHING_IMAGE_RULE
 from src.lms_agents.tools.visual_renderer import VISUAL_HANDLERS
@@ -139,6 +139,11 @@ def build_prompt(content: dict, work_order: dict, *, constraints: dict, revision
             "YOUR PREVIOUS ATTEMPT FAILED THESE CHECKS. Fix exactly these and keep everything else:\n"
             + "\n".join(f"- {n}" for n in revision_notes)
         )
+    if work_order.get("reader_source"):
+        sections.append(reader_text.prompt(work_order, "refine"))
+        if work_order["reader_source"].get("blocks"):
+            sections.append("Each teach entry needs source_ref, the exact key of one supporting passage. "
+                            "Do not write citations in slide words or notes. The practice answers and citations are fixed.")
     sections.append("THE SHEET (content JSON):\n" + json.dumps(sheet, indent=2, default=str))
     sections.append("Return the deck JSON now.")
     return system_blocks, "\n\n".join(sections)
@@ -175,7 +180,8 @@ def only_soft(errors: list[str]) -> bool:
 
 
 def normalize_deck(raw, content: dict, *, teach_range: tuple[int, int] = (TEACH_MIN, TEACH_MAX),
-                   need_worked: bool = True, need_objective: bool = True) -> tuple[dict, list[str]]:
+                   need_worked: bool = True, need_objective: bool = True,
+                   keep_all_notes: bool = False) -> tuple[dict, list[str]]:
     """Deterministic checks (no LLM). Trims whitespace, lowercases visual types,
     drops empty bullets; reports what the prompt's rules do not allow."""
     low, high = teach_range
@@ -261,7 +267,8 @@ def normalize_deck(raw, content: dict, *, teach_range: tuple[int, int] = (TEACH_
     notes = deck.get("practice_notes")
     if isinstance(notes, dict):
         numbers = {str(q.get("question_number")) for q in (content.get("questions") or []) if isinstance(q, dict)}
-        deck["practice_notes"] = {str(k): str(v).strip() for k, v in list(notes.items())[:PRACTICE_NOTES_MAX]
+        limit = None if keep_all_notes else PRACTICE_NOTES_MAX
+        deck["practice_notes"] = {str(k): str(v).strip() for k, v in list(notes.items())[:limit]
                                   if str(k) in numbers and str(v or "").strip()}
     else:
         deck["practice_notes"] = {}
@@ -338,6 +345,17 @@ def checked_words(report: dict) -> str:
     return "Every slide was checked."
 
 
+def check_reader_access(work_order, content=None, message=""):
+    if not work_order.get("reader_source"):
+        return
+    from src.lms_agents.tools.assignment_refiner import RefineUnavailable, _check_reader_edit
+
+    try:
+        _check_reader_edit(work_order, work_order["teacher_id"], message, content)
+    except RefineUnavailable as exc:
+        raise DeckUnavailable(str(exc)) from None
+
+
 def make_deck(source: dict, teacher_id: str, *, client=None, student_support: str | None = None) -> dict:
     """Write the `deck` section for ``source`` and store the deck as a new
     assignment row. Returns ``applied`` True with the new ``assignment_id`` /
@@ -353,15 +371,17 @@ def make_deck(source: dict, teacher_id: str, *, client=None, student_support: st
             "This sheet was generated before slides existed and has no stored content. "
             "Regenerate it once, then make slides from the new copy."
         )
-    if content.get("sources"):
+    reader = (source.get("work_order") or {}).get("reader_source")
+    if content.get("sources") or reader:
         from src.lms_agents.tools.answer_rules import grading_key
         content = deepcopy(content)
-        key = {entry["question_number"]: entry["correct_answer"] for entry in grading_key(source)}
+        key = {str(entry["question_number"]): entry["correct_answer"] for entry in grading_key(source, source=bool(reader))}
         for q in content["questions"]:
-            q["answer"] = key.get(q["question_number"], q.get("answer"))
+            q["answer"] = key.get(str(q["question_number"]), q.get("answer"))
     source_id = str(source.get("assignment_id"))
     work_order = _work_order_from_row(source)
     work_order["teacher_id"] = str(teacher_id)
+    check_reader_access(work_order, content)
     if student_support is not None:
         work_order["student_support"] = student_support
     support = work_order.get("student_support")
@@ -400,6 +420,8 @@ def make_deck(source: dict, teacher_id: str, *, client=None, student_support: st
                         user = hidden(teacher_id, user)
                     text = _call_claude(client, DECK_MODEL, system_blocks, user, max_tokens=4096)
                 except Exception as exc:  # noqa: BLE001
+                    if reader:
+                        raise DeckFailed("I couldn’t make slides from this reading. Please try again.") from None
                     raise DeckFailed(f"the model call failed: {exc}") from exc
                 raw = _extract_json(text)
                 if support == "tutorial" and isinstance(raw, dict):
@@ -409,10 +431,12 @@ def make_deck(source: dict, teacher_id: str, *, client=None, student_support: st
                     deck, errors = normalize_deck(raw, content, teach_range=(1, 1), need_objective=False)
                 else:
                     deck, errors = normalize_deck(raw, content)
+                if not errors and reader:
+                    errors += reader_text.deck_notes(work_order, raw, {"deck": deck, "questions": []})
                 if not errors:
                     break
                 notes = errors
-                log.info(f"[Deck] attempt {attempt + 1} failed checks: {errors}")
+                log.info("[Deck] attempt %d failed %d checks", attempt + 1, len(errors))
             else:
                 return {
                     "applied": False,
@@ -436,6 +460,15 @@ def make_deck(source: dict, teacher_id: str, *, client=None, student_support: st
                         "source_assignment_id": source_id,
                         **{k: work_order[k] for k in ("art_subject", "topic", "humanities_activity", "student_support") if work_order.get(k)}}
         deck["title"] = deck.get("title") or f"{content.get('title') or 'Lesson'}"
+        if reader and reader.get("blocks"):
+            # The sheet's checked rubric owns both the practice answer and its location.
+            entries = {str(item.get("question_number")): item for item in (source.get("answer_key") or {}).get("answer_key") or []
+                       if isinstance(item, dict)}
+            practice = [entries.get(str(q["question_number"])) for q in new_content["questions"]]
+            if reader_text.deck_notes(work_order, {"questions": practice},
+                                      {"deck": {"practice_notes": deck.setdefault("practice_notes", {})},
+                                       "questions": new_content["questions"]}):
+                raise DeckFailed("The sheet needs a checked answer and citation for every practice question.")
         new_content["deck"] = deck
         new_content, report = deck_check.checked(
             work_order, new_content, deck_patch.rewriter(work_order, constraints, own_questions=False, client=client),
@@ -473,6 +506,7 @@ def make_deck(source: dict, teacher_id: str, *, client=None, student_support: st
         "deck_of": source_id,
     })
     counts = _summary(student)
+    check_reader_access(work_order, new_content)
     qa_report = report_of(report, student, attempts=2 if notes else 1)
     if drawings:
         qa_report["drawings"] = drawings
@@ -530,6 +564,7 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None, pic
     message = str(message or "").strip()[:800]
     if not message:
         raise DeckUnavailable("Say what to change on the slides.")
+    check_reader_access(work_order, [content, picture_notes], message)
     own_questions = work_order.get("deck_from") == "topic"
     source_id, version = str(source.get("assignment_id")), int(source.get("version") or 1)
     constraints = pack_constraints(str(work_order.get("grade_level") or ""), str(work_order.get("subject") or ""))
@@ -558,13 +593,16 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None, pic
             try:
                 text = _call_claude(client, DECK_MODEL, deck_patch.system_blocks(constraints, work_order), user, max_tokens=4096)
             except Exception as exc:  # noqa: BLE001
+                if work_order.get("reader_source"):
+                    raise DeckFailed("I couldn’t edit these slides. Please try again.") from None
                 raise DeckFailed(f"the model call failed: {exc}") from exc
             patch = _extract_json(text)
             if patch == {}:
                 if not own_questions and re.search(r"\bquestions?\b|\bpractice\b", message, re.I):
                     return unchanged("The practice slides are the sheet's own questions. Change the sheet, then make slides again.")
                 return unchanged("That isn't something I can change on these slides.")
-            new_content, errors = deck_patch.apply_patch(content, patch, own_questions=own_questions, may_drop=may_drop, only=only)
+            new_content, errors = deck_patch.apply_patch(content, patch, own_questions=own_questions,
+                                                         may_drop=may_drop, only=only, work_order=work_order)
             if not errors or only_soft(errors):
                 break
         else:
@@ -601,6 +639,7 @@ def change_deck(source: dict, teacher_id: str, message: str, *, client=None, pic
                       "question_count": len(new_content.get("questions") or []), "source_assignment_id": source_id}
     if source.get("assigned_date"):
         new_work_order["_assigned_date"] = str(source["assigned_date"])
+    check_reader_access(work_order, new_content, message)
     qa_report = report_of(report, student)
     if drawings:
         qa_report["drawings"] = drawings
