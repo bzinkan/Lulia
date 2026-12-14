@@ -1,13 +1,17 @@
 """Account isolation through the actual HTTP routes and signed Stripe test deliveries."""
 from contextlib import closing
+import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import time
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import psycopg2
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from src.lms_agents.main import app
@@ -55,6 +59,38 @@ def accounts(monkeypatch):
                     cur.execute("DELETE FROM invoices WHERE teacher_id=%s", (tid,))
                     cur.execute("DELETE FROM subscription_history WHERE teacher_id=%s", (tid,))
                     cur.execute("DELETE FROM teachers WHERE teacher_id=%s", (tid,))
+
+
+@pytest.mark.parametrize("handler", [
+    billing.billing_status, billing.credit_usage, billing.credit_transactions, billing.list_invoices,
+])
+def test_private_billing_response_rejects_inconsistent_rows(handler, caplog):
+    actor, foreign = str(uuid4()), str(uuid4())
+    conn = MagicMock()
+    cursor = conn.cursor.return_value
+    cursor.fetchone.return_value = {"teacher_id": foreign, "credit_balance": 5, "credits_purchased": 2}
+    cursor.fetchall.return_value = [{"teacher_id": actor, "credits_used": 2},
+                                    {"teacher_id": foreign, "credits_used": 7}]
+    with caplog.at_level(logging.INFO), pytest.raises(HTTPException) as denied:
+        asyncio.run(handler(actor, conn))
+    assert denied.value.status_code == 403
+    checks = [record for record in caplog.records if record.msg == "owner_check"]
+    assert len(checks) == 1 and checks[0].owner_match is False
+    assert all(value not in str(vars(checks[0])) for value in (actor, foreign))
+
+
+def test_account_reads_have_private_server_assigned_audit_ids(accounts, caplog):
+    (alice, _, a), (bob, _, b), _, _ = accounts
+    supplied = uuid4().hex
+    with caplog.at_level(logging.INFO):
+        responses = [client.get("/api/v1/billing/me", headers={"X-Request-ID": supplied})
+                     for client in (a, b)]
+    ids = {response.headers["x-request-id"] for response in responses}
+    assert len(ids) == 2 and supplied not in ids
+    assert all(r.status_code == 200 and "teacher_id" not in r.json() for r in responses)
+    checks = [record for record in caplog.records if record.msg == "owner_check"]
+    assert len(checks) == 2 and all(record.owner_match is True for record in checks)
+    assert all(value not in str(vars(record)) for value in (alice, bob, supplied) for record in checks)
 
 
 def _deliver(receipts, kind, obj, *, event_id=None, signature="whsec_fixture", live=False):

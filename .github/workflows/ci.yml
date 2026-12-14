@@ -43,7 +43,7 @@ jobs:
           only-fixed: true
           output-format: table
       - name: Run the tests
-        run: docker compose -p lulia-ci -f docker-compose.ci.yml exec -T api python -m pytest tests -q --no-header -p no:cacheprovider --tb=short
+        run: docker compose -p lulia-ci -f docker-compose.ci.yml exec -T api python -m pytest tests -q -rs --no-header -p no:cacheprovider --tb=short
       - name: Show API logs on failure
         if: failure()
         run: docker compose -p lulia-ci -f docker-compose.ci.yml logs api --tail 120

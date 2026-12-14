@@ -63,8 +63,7 @@ class InsufficientCredits(Exception):
     def __init__(self, cost: int, balance: int):
         self.cost = cost
         self.balance = balance
-        unit = "credit" if cost == 1 else "credits"
-        super().__init__(f"This work needs {cost} {unit}. You have {balance} available.")
+        super().__init__("There are not enough credits for this work.")
 
 
 def check_generation_funds(work_order: dict) -> None:
@@ -76,7 +75,7 @@ def check_generation_funds(work_order: dict) -> None:
             raise InsufficientCredits(cost, funds["balance"])
 
 
-def debit_credits(cur, teacher_id, cost, reference_type, reference_id, description):
+def debit_credits(cur, teacher_id, cost, reference_type, reference_id, description, *, raise_on_insufficient=False):
     """Spend the teacher's monthly credits first, preserving purchased rollover."""
     if type(cost) is not int or cost < 0:
         raise ValueError("Credit charges must be non-negative whole numbers")
@@ -95,10 +94,11 @@ def debit_credits(cur, teacher_id, cost, reference_type, reference_id, descripti
     total = monthly + purchased
 
     if total < cost:
-        return {
-            "success": False, "error": "Insufficient credits",
-            "balance": total, "monthly": monthly, "purchased": purchased, "cost": cost,
-        }
+        if raise_on_insufficient:
+            raise InsufficientCredits(cost, total)
+        # Several routes return this failure directly. Keep wallet details
+        # confined to the authenticated balance and quote endpoints.
+        return {"success": False, "error": "Insufficient credits", "cost": cost}
 
     # Spend monthly first, then purchased
     monthly_used = min(cost, monthly)
@@ -122,10 +122,6 @@ def debit_credits(cur, teacher_id, cost, reference_type, reference_id, descripti
          reference_type, reference_id, description,
          Json({"monthly_used": monthly_used, "purchased_used": purchased_used})),
     )
-    log.info(
-        f"[Credits] Charged {cost} from {teacher_id[:8]} "
-        f"({monthly_used} monthly + {purchased_used} purchased), total: {new_total}"
-    )
     return {
         "success": True,
         "balance_after": new_total,
@@ -148,8 +144,8 @@ def charge_credits(
     try:
         with closing(get_connection()) as conn, conn, conn.cursor() as cur:
             return debit_credits(cur, teacher_id, cost, reference_type, reference_id, description)
-    except Exception as exc:
-        log.exception("Credit charge failed")
+    except Exception:
+        log.error("Credit charge failed")
         return {"success": False, "error": "Credit charge unavailable"}
 
 
@@ -169,10 +165,9 @@ def debit_generated_material(cur, work_order: dict, assignment_id: str) -> None:
     cost = estimate_cost(template, len(work_order.get("accommodation_versions") or []))
     if cost == 0:
         return
-    result = debit_credits(cur, teacher, cost, "assignment", assignment_id, f"Assignment generation ({template})")
+    result = debit_credits(cur, teacher, cost, "assignment", assignment_id,
+                           f"Assignment generation ({template})", raise_on_insufficient=True)
     if not result["success"]:
-        if "balance" in result:
-            raise InsufficientCredits(cost, result["balance"])
         raise RuntimeError(result["error"])
 
 
@@ -243,7 +238,6 @@ def grant_credits(
             (str(uuid4()), teacher_id, amount, total_after, reason,
              Json({"granted_by": granted_by, "bucket": bucket})),
         )
-    log.info(f"[Credits] Granted {amount} to {bucket} bucket for {teacher_id[:8]}, total: {total_after}")
     return {
         "success": True,
         "balance_after": total_after,
@@ -324,20 +318,16 @@ def reward_share_use(
                    "using_teacher_id": str(using_teacher_id), "bucket": "purchased"})),
         )
         conn.commit()
-        log.info(
-            f"[Credits] Share reward +{amount} to creator {str(creator_id)[:8]} "
-            f"for {str(source_assignment_id)[:8]} adopted by {str(using_teacher_id)[:8]}"
-        )
         return {"rewarded": True, "amount": amount, "balance_after": new_total}
     except psycopg2.errors.UniqueViolation:
         # A concurrent reward for this exact (content, adopter) won the race and the
         # partial unique index (uq_share_reward_ref) caught the duplicate. Safe no-op.
         conn.rollback()
         return {"rewarded": False, "skipped": "already rewarded (race)"}
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        log.error(f"[Credits] Share reward failed: {e}")
-        return {"rewarded": False, "error": str(e)}
+        log.error("Share reward failed")
+        return {"rewarded": False, "error": "Share reward unavailable"}
     finally:
         cur.close()
         conn.close()

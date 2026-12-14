@@ -6,7 +6,7 @@ also be explicitly enabled and is forbidden at production startup.
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Iterable, Optional
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -264,7 +264,15 @@ def assert_owner_or_403(authenticated_teacher_id: str, resource_teacher_id: str)
     """Raise 403 if the authenticated teacher doesn't own the resource.
     Use after `require_teacher` for every CRUD on a tenant-scoped resource.
     """
-    if str(authenticated_teacher_id) != str(resource_teacher_id):
+    assert_owners_or_403(authenticated_teacher_id, [resource_teacher_id])
+
+
+def assert_owners_or_403(authenticated_teacher_id: str, owners: Iterable[str | None]) -> None:
+    """Record only the outcome. Never put a teacher or resource identifier in the log."""
+    actor = str(authenticated_teacher_id or "")
+    matched = bool(actor.strip()) and all(owner is not None and str(owner) == actor for owner in owners)
+    log.info("owner_check", extra={"owner_match": matched})
+    if not matched:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this resource",

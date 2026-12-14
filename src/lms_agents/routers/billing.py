@@ -18,7 +18,7 @@ from src.lms_agents.tools import browser_pilot_costs
 from src.lms_agents.tools.credit_manager import credits_enforced, estimate_cost
 from src.lms_agents.config.feature_flags import billing_enabled, credit_packs_enabled, launch_mode
 from src.lms_agents.config.pricing import TIERS, LAUNCH_TIERS, CREDIT_PACKS, get_stripe_price_id
-from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.auth import assert_owners_or_403, require_teacher
 
 router = APIRouter(prefix="/billing", tags=["Billing"])
 
@@ -66,6 +66,14 @@ def get_db():
         conn.close()
 
 
+def _private_rows(teacher_id, rows):
+    """Check every returned owner before projecting the public response fields."""
+    result = [dict(row) for row in rows]
+    if result:
+        assert_owners_or_403(teacher_id, [row.pop("teacher_id", None) for row in result])
+    return result
+
+
 @router.get("/me")
 async def billing_status(
     teacher_id: str = Depends(require_teacher),
@@ -74,7 +82,7 @@ async def billing_status(
     """Current billing status: tier, credits, subscription info."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT tier, COALESCE(credit_balance, 0) AS credit_balance,
+        """SELECT teacher_id, tier, COALESCE(credit_balance, 0) AS credit_balance,
                   COALESCE(credits_purchased, 0) AS credits_purchased, subscription_status,
                   (stripe_subscription_id IS NOT NULL AND COALESCE(subscription_status, '')
                    NOT IN ('canceled', 'incomplete_expired')) AS has_subscription,
@@ -88,6 +96,7 @@ async def billing_status(
     if not row:
         return JSONResponse({"error": "Teacher not found"}, status_code=404)
 
+    row, = _private_rows(teacher_id, [row])
     tier = row.get("tier", "free")
     tier_config = TIERS.get(tier, TIERS["free"])
     next_tier = next((name for name in _subscription_options()
@@ -113,18 +122,19 @@ async def credit_usage(
     """This month's credit usage breakdown."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT reference_type, COUNT(*) as count, SUM(ABS(amount)) as credits_used
+        """SELECT charge.teacher_id, reference_type, COUNT(*) as count, SUM(ABS(amount)) as credits_used
            FROM credit_transactions_v2 AS charge
            WHERE teacher_id = %s::uuid AND type = 'generation_charge'
              AND NOT EXISTS (SELECT 1 FROM credit_transactions_v2 AS refund
                              WHERE refund.teacher_id = charge.teacher_id AND refund.type = 'refund'
                                AND refund.reference_id = charge.transaction_id::text)
              AND created_at > date_trunc('month', NOW())
-           GROUP BY reference_type ORDER BY credits_used DESC""",
+           GROUP BY charge.teacher_id, reference_type ORDER BY credits_used DESC""",
         (teacher_id,),
     )
-    usage = [dict(r) for r in cur.fetchall()]
+    rows = cur.fetchall()
     cur.close()
+    usage = _private_rows(teacher_id, rows)
     total_used = sum(u["credits_used"] for u in usage)
     return {"usage": usage, "total_used": total_used}
 
@@ -153,13 +163,13 @@ async def credit_transactions(
     """Credit transaction history."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT type, amount, balance_after, created_at FROM credit_transactions_v2
+        """SELECT teacher_id, type, amount, balance_after, created_at FROM credit_transactions_v2
            WHERE teacher_id = %s::uuid ORDER BY created_at DESC LIMIT 50""",
         (teacher_id,),
     )
-    rows = [dict(r) for r in cur.fetchall()]
+    rows = cur.fetchall()
     cur.close()
-    return {"transactions": rows}
+    return {"transactions": _private_rows(teacher_id, rows)}
 
 
 @router.get("/invoices")
@@ -170,13 +180,13 @@ async def list_invoices(
     """Invoice history."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT amount_cents, status, pdf_url, hosted_invoice_url, paid_at, created_at FROM invoices
+        """SELECT teacher_id, amount_cents, status, pdf_url, hosted_invoice_url, paid_at, created_at FROM invoices
            WHERE teacher_id = %s::uuid ORDER BY created_at DESC LIMIT 20""",
         (teacher_id,),
     )
-    rows = [dict(r) for r in cur.fetchall()]
+    rows = cur.fetchall()
     cur.close()
-    return {"invoices": rows}
+    return {"invoices": _private_rows(teacher_id, rows)}
 
 
 @router.get("/credit-packs")

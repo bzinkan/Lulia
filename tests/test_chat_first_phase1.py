@@ -1,8 +1,7 @@
 """Chat-first Phase 1 (docs/CHAT_FIRST_PLAN.md, Phase 1): refine = patch + re-render.
 
-Unit tests script the model (no LLM, no DB, no network). The integration test at
-the bottom needs the running api container with an ANTHROPIC_API_KEY and skips
-itself elsewhere.
+The API test uses a local PostgreSQL and Redis stack with scripted model responses.
+Set LULIA_LIVE_CHAT_TESTS=1 locally with an Anthropic key to use the real model.
 
 Run: docker compose exec api pytest tests/test_chat_first_phase1.py -v
 """
@@ -10,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import uuid
 
 import pytest
@@ -508,70 +506,77 @@ def test_store_assignment_insert_carries_version_and_source(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 6. Integration: a real refine through the API (api container with a key only)
+# 6. Integration: two authenticated teachers, one private worksheet
 # ---------------------------------------------------------------------------
-API = os.environ.get("API_BASE_FOR_TESTS", "http://api:8000")
+def test_refine_round_trips_through_the_api(monkeypatch):
+    from contextlib import closing
 
-
-def _api_up() -> bool:
-    try:
-        import httpx
-        return httpx.get(f"{API}/health", timeout=3).status_code < 500
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(not (_api_up() and os.environ.get("ANTHROPIC_API_KEY")), reason="needs the api container and an Anthropic key")
-def test_refine_round_trips_through_the_api():
-    import httpx
+    from src.lms_agents.tools.db import get_connection, teacher_scope
     from src.lms_agents.tools.template_renderer import render_template
-
-    def register(tag):
-        r = httpx.post(f"{API}/api/v1/auth/register",
-                       json={"email": f"phase1_{tag}_{uuid.uuid4().hex[:8]}@lulia.example",
-                             "password": "TestPass123", "name": f"Phase1 {tag}"}, timeout=15)
-        r.raise_for_status()
-        return r.json()
-
-    owner, other = register("owner"), register("other")
-    auth = lambda t: {"Authorization": f"Bearer {t['access_token']}"}  # noqa: E731
+    from tests.chat_ci_support import chat_teachers, live_chat_enabled
 
     content = _content(6)
-    rubric = _rubric(content)
-    aid = crew._store_assignment(
-        {"teacher_id": owner["teacher_id"], "work_order_id": f"T-{uuid.uuid4().hex[:6]}", "topic": "comparing fractions",
-         "output_template_id": "worksheet", "standards_ids": ["4.NF.A.2"], "grade_level": "4", "subject": "Mathematics"},
-        content, rubric, {"score": 90, "approved": True},
-        {"student_html": render_template("worksheet", content), "answer_key_html": render_template("worksheet", content, answer_key=True),
-         "renderer": "python"},
-        pedagogy_brief={"_pack_id": "g35_math"},
-    )
-    new_id = None
-    try:
-        assert httpx.post(f"{API}/api/v1/assignments/{aid}/refine", json={"message": "make question 2 easier"},
-                          headers=auth(other), timeout=30).status_code == 403
-        r = httpx.post(f"{API}/api/v1/assignments/{aid}/refine", json={"message": "make question 2 easier"},
-                       headers=auth(owner), timeout=180)
-        assert r.status_code == 200, r.text
-        body = r.json()
+    live = live_chat_enabled()
+    if not live:
+        monkeypatch.setenv("CREDITS_ENFORCED", "1")
+        edited = copy.deepcopy(content)
+        question = edited["questions"][1]
+        question.update(question_text="Which is closer to 1: 1/2 or 3/4?", answer="3/4",
+                        explanation="3/4 is only 1/4 from 1.", difficulty="easy")
+        fake = ScriptedClaude([edited], [_all_ok([question])])
+        monkeypatch.setattr(crew, "_get_client", lambda: object())
+        monkeypatch.setattr(refiner, "_call_claude", fake)
+
+    with chat_teachers(monkeypatch) as (owner, other):
+        owner_id = owner.get("/api/v1/auth/me").json()["teacher_id"]
+        if not live:
+            other_id = other.get("/api/v1/auth/me").json()["teacher_id"]
+            assert owner_id != other_id
+            for teacher_id, balance in ((owner_id, 9), (other_id, 3)):
+                with teacher_scope(teacher_id), closing(get_connection()) as conn, conn, conn.cursor() as cur:
+                    cur.execute("UPDATE teachers SET credit_balance=%s WHERE teacher_id=%s", (balance, teacher_id))
+                    assert cur.rowcount == 1
+        with teacher_scope(owner_id):
+            aid = crew._store_assignment(
+                {"teacher_id": owner_id, "work_order_id": f"T-{uuid.uuid4().hex[:6]}", "topic": "comparing fractions",
+                 "output_template_id": "worksheet", "standards_ids": ["4.NF.A.2"], "grade_level": "4", "subject": "Mathematics"},
+                content, _rubric(content), {"score": 90, "approved": True},
+                {"student_html": render_template("worksheet", content),
+                 "answer_key_html": render_template("worksheet", content, answer_key=True), "renderer": "python"},
+                pedagogy_brief={"_pack_id": "g35_math"},
+            )
+        source = f"/api/v1/assignments/{aid}"
+        request = {"message": "make question 2 easier"}
+        assert other.get(source).status_code == 404
+        assert other.post(source + "/refine", json=request).status_code == 404
+        if not live:
+            assert not fake.calls
+            for client in (owner, other):
+                assert client.get("/api/v1/billing/transactions").json()["transactions"] == []
+
+        response = owner.post(source + "/refine", json=request)
+        assert response.status_code == 200, response.text
+        body = response.json()
         assert body["applied"] is True, body
-        new_id = body["assignment_id"]
         assert body["version"] == 2 and body["source_assignment_id"] == aid and 2 in body["changed_questions"]
-        got = httpx.get(f"{API}/api/v1/assignments/{new_id}", headers=auth(owner), timeout=15).json()
-        assert got["version"] == 2 and got["source_assignment_id"] == aid and got["status"] == "complete"
+        revised = f"/api/v1/assignments/{body['assignment_id']}"
+        assert revised != source and other.get(revised).status_code == 404
+        got = owner.get(revised).json()
+        assert got["teacher_id"] == owner_id and got["version"] == 2
+        assert got["source_assignment_id"] == aid and got["status"] == "complete"
         assert got["content_json"]["questions"][0] == content["questions"][0]
-        # byte for byte, given the sheet's work order: its grade picks the look (tools/sheet_looks.py)
-        from src.lms_agents.tools.sheet_looks import meta_from
-        meta = meta_from({"grade_level": "4", "subject": "Mathematics", "topic": "comparing fractions"})
-        assert render_template("worksheet", got["content_json"], meta=meta) == got["student_html"]
+        if not live:
+            assert len(fake.edit_calls()) == len(fake.check_calls()) == 1
+            assert got["content_json"]["questions"][1]["question_text"] == question["question_text"]
+            assert got["answer_key"]["answer_key"][1]["correct_answer"] == question["answer"]
+            charge, = owner.get("/api/v1/billing/transactions").json()["transactions"]
+            assert charge["type"] == "generation_charge" and charge["amount"] == -1
+            assert owner.get("/api/v1/billing/me").json()["credits_remaining"] == 8
+            assert other.get("/api/v1/billing/me").json()["credits_remaining"] == 3
+            assert other.get("/api/v1/billing/transactions").json()["transactions"] == []
         assert "look-workbook" in got["student_html"]
-        assert httpx.get(f"{API}/api/v1/assignments/{aid}", headers=auth(owner), timeout=15).json()["version"] == 1
-    finally:
-        from src.lms_agents.tools.db import get_connection
-        conn = get_connection()
-        cur = conn.cursor()
-        for rid in (new_id, aid):
-            if rid:
-                cur.execute("DELETE FROM assignments WHERE assignment_id = %s::uuid", (rid,))
-        conn.commit()
-        cur.close(); conn.close()
+        assert got["student_html"] == crew.render_python_view(
+            "worksheet", got["content_json"], got["answer_key"], got["design_theme"], False, got["work_order"],
+        )
+        original = owner.get(source).json()
+        assert original["version"] == 1 and original["content_json"] == content

@@ -545,6 +545,7 @@ async def get_assignment(
         safe, _ = _public_edition(conn, assignment_id)
         return {"assignment_id": str(assignment_id), "title": safe["title"],
                 "student_html": safe["file_paths"]["student_html"]}
+    assert_owner_or_403(teacher_id, row["teacher_id"])
     if (row["work_order"] or {}).get("quarantined"):
         raise HTTPException(409, "This copy is waiting for a privacy review.")
     d = dict(row)
@@ -555,8 +556,9 @@ async def get_assignment(
     from src.lms_agents.tools.fraction_worksheet import can_refresh
     d["can_refresh_fraction_layout"] = can_refresh(d)
     with conn.cursor() as uses:
-        uses.execute("SELECT class_id::text FROM assignment_class_uses "
-                     "WHERE assignment_id = %s AND class_id IS NOT NULL", (str(assignment_id),))
+        uses.execute("SELECT u.class_id::text FROM assignment_class_uses u "
+                     "JOIN classes c ON c.class_id = u.class_id "
+                     "WHERE u.assignment_id = %s AND c.teacher_id = %s", (str(assignment_id), teacher_id))
         d["used_class_ids"] = [r[0] for r in uses.fetchall()]
     from src.lms_agents.tools.sheet_editor import editor_view
     d["editor"] = editor_view(d)
@@ -1571,8 +1573,8 @@ async def use_community_assignment(
             using_teacher_id=str(teacher_id),
             amount=1,
         )
-    except Exception as e:
-        log.warning(f"[Assignments] share reward failed for {assignment_id}: {e}")
+    except Exception:
+        log.warning("Share reward unavailable after assignment adoption")
 
     return {
         "assignment_id": new_id,

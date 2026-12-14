@@ -1,7 +1,7 @@
 """GET /api/v1/standards/match — deterministic, deduped, teacher-useful ranking.
 
-Runs inside the api container against the real standards table (1.2M rows:
-50 states + DC + Common Core), like tests/test_worksheet_library.py:
+Uses the local catalog when available. Clean CI uses a small, synthetic
+catalog in the same PostgreSQL tables and exercises the same HTTP route.
 
     docker compose exec api pytest tests/test_standards_match.py -q
 
@@ -12,6 +12,7 @@ every keystroke and the same code once per state framework. Print & Go's
 """
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 import re
@@ -37,7 +38,31 @@ def _register() -> dict:
 
 
 @pytest.fixture(scope="module")
-def headers() -> dict:
+def matcher_catalog():
+    """Only change the synthetic frameworks mounted by the clean CI stack."""
+    if os.environ.get("LULIA_CLEAN_DB") != "1":
+        yield
+        return
+
+    from src.lms_agents.tools.db import get_connection
+
+    with closing(get_connection()) as conn:
+        with conn, conn.cursor() as cur:
+            cur.execute("""UPDATE standards_frameworks SET is_active=true
+                           WHERE authority='ci-standards-match'
+                           RETURNING framework_id""")
+            ids = [row[0] for row in cur.fetchall()]
+            assert len(ids) == 4, "Mount scripts/ci_standards.sql after scripts/ci_seed.sql"
+        try:
+            yield
+        finally:
+            with conn, conn.cursor() as cur:
+                cur.execute("""UPDATE standards_frameworks SET is_active=false
+                               WHERE authority='ci-standards-match' AND framework_id=ANY(%s::uuid[])""", (ids,))
+
+
+@pytest.fixture(scope="module")
+def headers(matcher_catalog) -> dict:
     token = _register()["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
@@ -127,6 +152,8 @@ def test_state_rows_come_first_when_state_code_given(headers):
     assert matches
     # The class's own framework is the default: its codes lead, national fills after.
     first_national = next((i for i, m in enumerate(matches) if m["tier"] == "national"), len(matches))
+    if os.environ.get("LULIA_CLEAN_DB") == "1":
+        assert first_national == 2 and len(matches) == 5, matches
     assert all(m["state_code"] == "TX" for m in matches[:first_national]), matches
     assert all(m["tier"] == "national" for m in matches[first_national:]), matches
     assert _codes(body)[:2] == ["3.3.F", "3.3.G"], _codes(body)   # both words hit, code order breaks the tie
@@ -149,6 +176,7 @@ def test_list_item_nodes_are_not_offered_as_codes(headers):
     # State imports include bullet nodes coded "[2]", "a.", "1." — never useful chips.
     for params in (WEATHER, {**WEATHER, "limit": 10}, {"topic": "weather", "subject": "Science", "grade": "3", "limit": 10}):
         for code in _codes(_match(headers, **params)):
+            assert code not in {"a.", "[2]", "1."}, code
             assert re.search(r"[A-Za-z]", code) or re.search(r"\d[.:/-]\d", code), code
 
 
