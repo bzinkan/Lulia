@@ -42,6 +42,9 @@ function PdfInput({ classId, onChange, busy }) {
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState('');
   const revision = useRef(0);
+  // Switching to a pasted excerpt discards this upload, even if the teacher
+  // opens the file picker again before the old response arrives.
+  useEffect(() => () => { revision.current++; }, []);
   function reset() {
     revision.current++;
     setProblem(''); setTotal(null); onChange([]);
@@ -60,8 +63,9 @@ function PdfInput({ classId, onChange, busy }) {
       setTotal(data.page_count);
       onChange(data.blocks.map(block => ({ ...block, skip: !!(block.unreadable || block.truncated) })));
     } catch (e) {
+      if (current !== revision.current) return;
       setProblem(plainError(e, 'Lulia couldn’t read this file. Choose a different PDF or paste a permitted excerpt.'));
-    } finally { setLoading(false); }
+    } finally { if (current === revision.current) setLoading(false); }
   }
   return <fieldset disabled={loading || busy} className="grid min-w-0 gap-3">
     <label className="font-bold">PDF file · up to 20 MiB

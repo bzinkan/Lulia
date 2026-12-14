@@ -172,3 +172,5 @@ def test_report_without_roster_matches_is_still_private(lab, paragraphs):
 def test_fraction_and_sports_readings_are_not_reports():
     assert not reader.looks_like_report("Name three animals. A goal gives a team one point. The score was 2/3.")
     assert not reader.looks_like_report("Rainfall, 50%\nHumidity, 70%")
+    assert not reader.looks_like_report("Excerpt from page 2\nExcerpt from page 5")
+    assert reader.looks_like_report("Alex Page 90\nMaya Page 76")

@@ -35,7 +35,8 @@ _REPORT_HEADER = re.compile(
     r"(?:[ \t,|;:\-]+|\n)(?:[^\n.!?]{0,80}[\t,|;]+)?"
     r"(?:assignment|quiz|test|score|grade|points?|earned|percent(?:age)?|smartscore|marks?)\b")
 _SCORE_ROW = re.compile(
-    r"(?im)^[ \t]*[^\W\d_][\w'.-]{0,48}(?:[ ,\t]+[^\W\d_][\w'.-]{0,48}){1,4}"
+    # Repeated page labels in a PDF are not student score rows.
+    r"(?im)^[ \t]*(?!(?:(?:excerpt|text|reading) from )?page[ \t]+\d+[ \t]*$)[^\W\d_][\w'.-]{0,48}(?:[ ,\t]+[^\W\d_][\w'.-]{0,48}){1,4}"
     r"[ \t,|;:]+(?:\d{1,4}(?:\.\d+)?(?:[ \t]*%|[ \t]*/[ \t]*\d+(?:\.\d+)?)?|missing|excused)"
     r"[ \t]*$")
 
