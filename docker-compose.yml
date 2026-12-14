@@ -27,8 +27,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      minio:
-        condition: service_started
+      createbuckets:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     volumes:
@@ -85,7 +85,7 @@ services:
     # minio/minio and minio/mc are no longer pullable anonymously from Docker Hub
     # (2026-11). The Bitnami legacy build is the same server, configured by env:
     # MINIO_DEFAULT_BUCKETS creates the five lulia-* buckets on first start
-    # (":download" = anonymous read, matching the old createbuckets policies).
+    # createbuckets also narrows existing anonymous grants on reused volumes.
     image: bitnamilegacy/minio:latest
     # The minio_data volume predates this image and is root-owned; Bitnami runs as
     # uid 1001 by default, so run as root locally to keep the existing data.
@@ -97,7 +97,7 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
       MINIO_DATA_DIR: /data
-      MINIO_DEFAULT_BUCKETS: "lulia-uploads:download,lulia-generated:download,lulia-scans,lulia-templates,lulia-activities:download"
+      MINIO_DEFAULT_BUCKETS: "lulia-uploads,lulia-generated,lulia-scans,lulia-templates,lulia-activities"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -108,26 +108,13 @@ services:
       start_period: 5s
 
   createbuckets:
-    # Idempotent safety net for volumes created before MINIO_DEFAULT_BUCKETS existed;
-    # uses the mc client bundled in the Bitnami image.
     image: bitnamilegacy/minio:latest
     depends_on:
       minio:
         condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      MC=/opt/bitnami/minio-client/bin/mc;
-      $$MC alias set local http://minio:9000 minioadmin minioadmin;
-      $$MC mb --ignore-existing local/lulia-uploads;
-      $$MC mb --ignore-existing local/lulia-generated;
-      $$MC mb --ignore-existing local/lulia-scans;
-      $$MC mb --ignore-existing local/lulia-templates;
-      $$MC mb --ignore-existing local/lulia-activities;
-      $$MC anonymous set download local/lulia-uploads;
-      $$MC anonymous set download local/lulia-generated;
-      $$MC anonymous set download local/lulia-activities;
-      echo 'All buckets created + public read set';
-      "
+    volumes:
+      - ./scripts/local-file-policy.sh:/file-policy.sh:ro
+    entrypoint: ["/bin/sh", "/file-policy.sh"]
 
   redis:
     image: redis:7-alpine

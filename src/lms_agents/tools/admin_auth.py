@@ -1,29 +1,7 @@
-"""
-Super Admin Authentication — gates admin-only endpoints.
+"""Super-admin elevation bound to the current authenticated browser session.
 
-Checks the requesting user's email against SUPER_ADMIN_EMAILS env var.
-Logs every admin action to admin_audit_log.
-
-Session storage
----------------
-Sessions live in Redis keyed by token, with a TTL that matches the logical
-expiry (8h). This was previously an
-in-process dict, which broke the moment you ran more than one API task
-behind a load balancer — a token minted on task A would fail validation
-on task B.
-
-Redis + TTL gives us three wins over the dict:
-  1. Tokens are shared across Fargate tasks.
-  2. Expiry is handled by Redis (one less code path to own).
-  3. Graceful shutdown / crash = sessions survive a restart, so an admin
-     mid-investigation doesn't get bounced on a deploy.
-
-Fallback
---------
-If Redis is unreachable (e.g. local dev with the redis container stopped),
-we fall back to an in-process dict with the same API. The fallback is
-intentionally silent in dev but logs a WARNING every time it's hit — so
-if prod ever falls through, it shows up in CloudWatch.
+Production rechecks Google identity, permissions and account state on each
+request. The older token helpers below serve local nonbrowser clients only.
 """
 from __future__ import annotations
 
@@ -31,13 +9,17 @@ import json
 import logging
 import os
 import threading
+import time
+from contextlib import closing
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from fastapi import Header, HTTPException
+from fastapi import HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 from psycopg2.extras import Json
 
+from src.lms_agents.tools import browser_sessions, db
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
@@ -196,7 +178,7 @@ def revoke_admin_session(token: str) -> None:
     _delete_session(_ADMIN_PREFIX, token, _fallback_admin)
 
 
-def require_admin(x_admin_token: str = Header(None, alias="X-Admin-Token")) -> dict:
+def _local_admin(x_admin_token: str | None) -> dict:
     """FastAPI dependency — require super admin authentication."""
     if not x_admin_token:
         raise HTTPException(status_code=401, detail="Admin token required")
@@ -207,6 +189,42 @@ def require_admin(x_admin_token: str = Header(None, alias="X-Admin-Token")) -> d
     if not is_super_admin(session.get("email", "")):
         revoke_admin_session(x_admin_token)
         raise HTTPException(status_code=403, detail="Invalid or expired admin token")
+    return session
+
+
+def _admin_identity(claims: dict) -> str:
+    from src.lms_agents.tools.signup_access import can_administer
+
+    db.set_teacher_context(claims["sub"])
+    with closing(get_connection()) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT email, google_sub, google_hd FROM teachers
+                    WHERE teacher_id = %s::uuid AND account_status = 'active'
+                      AND (sessions_valid_after IS NULL OR sessions_valid_after <= to_timestamp(%s))""",
+                (claims["sub"], claims["iat"]),
+            )
+            row = cur.fetchone()
+    if not row or not row[1] or not can_administer(*row):
+        raise HTTPException(status_code=403, detail="not_an_admin")
+    return row[0]
+
+
+async def google_admin(request: Request, *, opening: bool = False) -> str:
+    claims = await browser_sessions.read(request)
+    if claims.get("idp") != "google" or time.time() - claims.get("iat", 0) > 12 * 3600:
+        raise HTTPException(status_code=401, detail="sign_in_required")
+    if not opening and claims.get("admin_until", 0) <= time.time():
+        raise HTTPException(status_code=403, detail="admin_session_expired")
+    return await run_in_threadpool(_admin_identity, claims)
+
+
+async def require_admin(request: Request) -> dict:
+    if browser_sessions.legacy_local_request(request):
+        session = await run_in_threadpool(_local_admin, request.headers.get("x-admin-token"))
+    else:
+        session = {"email": await google_admin(request)}
+    db.set_admin_context()
     return session
 
 

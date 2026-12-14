@@ -303,7 +303,7 @@ export default function InpaintEditor({ imageUrl, teacherId, onComplete, onClose
               </div>
             )}
             {resultUrl && (
-              <img src={resultUrl} alt="Inpaint result"
+              <img crossOrigin={resultUrl.includes('/assignments/files/') ? 'use-credentials' : undefined} src={resultUrl} alt="Inpaint result"
                 className="max-w-full max-h-[520px] rounded-lg"
                 style={{ border: '1px solid var(--border)' }} />
             )}

@@ -1300,7 +1300,8 @@ def submit_interactive_response(
     conn = get_connection()
     from psycopg2.extras import RealDictCursor
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT * FROM interactive_activities WHERE activity_id = %s", (activity_id,))
+    cur.execute("""SELECT * FROM interactive_activities WHERE activity_id = %s
+                   AND status='live' AND (expires_at IS NULL OR expires_at>now())""", (activity_id,))
     activity = cur.fetchone()
     cur.close()
 

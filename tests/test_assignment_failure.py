@@ -37,7 +37,8 @@ def failed_run(monkeypatch):
         cur.execute("""CREATE TEMP TABLE teachers (teacher_id UUID PRIMARY KEY, credit_balance INT,
                        credits_purchased INT)""")
         cur.execute("""CREATE TEMP TABLE assignments (assignment_id UUID PRIMARY KEY, teacher_id UUID,
-                       status TEXT, stage TEXT, file_paths JSONB)""")
+                       status TEXT, stage TEXT, file_paths JSONB, class_id UUID)""")
+        cur.execute("""CREATE TEMP TABLE classes (class_id UUID PRIMARY KEY, teacher_id UUID)""")
         cur.execute("""CREATE TEMP TABLE credit_transactions_v2 (transaction_id UUID PRIMARY KEY,
                        teacher_id UUID, type TEXT, amount INT, balance_after INT, reference_type TEXT,
                        reference_id TEXT, description TEXT, metadata JSONB, created_at TIMESTAMP DEFAULT NOW())

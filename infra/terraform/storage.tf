@@ -9,8 +9,7 @@ locals {
 
   # What the files address may serve, by bucket. Mirrors files_gate.js.
   public_prefixes = {
-    uploads    = ["images"]
-    generated  = ["decks", "hotspots", "images", "library", "plans", "uploads", "videos", "worksheets"]
+    generated  = ["decks", "hotspots", "library/pd", "worksheets"]
     activities = ["activities"]
   }
 
@@ -142,7 +141,9 @@ resource "aws_cloudfront_distribution" "files" {
   price_class     = "PriceClass_100"
 
   dynamic "origin" {
-    for_each = local.public_prefixes
+    # Leave the original routing in place while revoking the bucket grant.
+    # Every viewer request, including a cache hit, passes through files_gate.
+    for_each = toset(["uploads", "generated", "activities"])
 
     content {
       origin_id                = origin.key

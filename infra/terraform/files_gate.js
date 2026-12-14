@@ -3,9 +3,9 @@
 // never answer keys and class sets (assignments/, coded/) or anything in the scans bucket.
 function handler(event) {
     var request = event.request;
-    var allowed = /^\/(lulia-activities\/activities\/|lulia-uploads\/images\/|lulia-generated\/(decks|hotspots|images|library|plans|uploads|videos|worksheets)\/)[^?#]+$/;
+    var allowed = /^\/(lulia-activities\/activities\/|lulia-generated\/(decks|hotspots|library\/pd|worksheets)\/)[^?#]+$/;
 
-    if (!allowed.test(request.uri) || request.uri.indexOf('..') !== -1) {
+    if (!allowed.test(request.uri) || /(?:\.\.|\\|%|\/\/)/.test(request.uri)) {
         return { statusCode: 403, statusDescription: 'Forbidden' };
     }
 

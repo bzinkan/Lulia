@@ -100,6 +100,7 @@ def test_private_source_preflight_replacement_and_reuse(room, monkeypatch):
 
 
 def test_curated_snapshot_survives_community_copy(room, monkeypatch):
+    monkeypatch.setenv("LULIA_PRODUCT_MODE", "full")
     client, owner, other, section, actor, sent = room
     fixture = humanities.catalog_sets(include_drafts=True)[0]
     for s in fixture["sources"]:
@@ -125,7 +126,7 @@ def test_curated_snapshot_survives_community_copy(room, monkeypatch):
     reused = post(client, f"assignments/{aid}/use", {})
     copied, new_owner, corrected = _sql("SELECT content_json, teacher_id::text, key_corrections FROM assignments WHERE assignment_id=%s",
                              (reused["assignment_id"],))
-    assert copied["sources"] == doc["sources"] and new_owner == other and corrected == fixes
+    assert copied["sources"] == doc["sources"] and new_owner == other and corrected == {}
 
 
 def test_named_work_waits_for_real_text_and_enqueue_rejects_before_credit(room, monkeypatch):

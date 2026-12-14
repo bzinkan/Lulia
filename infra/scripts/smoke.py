@@ -36,6 +36,28 @@ def check_public(client: httpx.Client, site: str, api: str, files: str) -> None:
         expect(client.get(f"{api}{path}").status_code == 404, f"{path} is public.")
 
 
+def check_purchases_closed(client: httpx.Client, api: str) -> None:
+    """Read both live switches and the catalog, without opening a checkout."""
+    def read(path):
+        response = client.get(f"{api}/api/v1/{path}", headers={"Cache-Control": "no-cache"},
+                              follow_redirects=False)
+        expect(response.status_code == 200, f"Purchase check unavailable at {path}.")
+        try:
+            data = response.json()
+        except ValueError:
+            raise SmokeFailed(f"Invalid purchase check response at {path}.") from None
+        expect(isinstance(data, dict), f"Invalid purchase check response at {path}.")
+        return data
+
+    flags = read("config")
+    expect(flags.get("billing_enabled") is False and flags.get("credit_packs_enabled") is False,
+           "Expected both purchase flags to be explicitly disabled.")
+    packs = read("billing/credit-packs").get("packs")
+    expect(isinstance(packs, list) and bool(packs)
+           and all(isinstance(p, dict) and p.get("checkout_available") is False for p in packs),
+           "Cannot confirm that every credit pack is unavailable for purchase.")
+
+
 def check_closed_doors(client: httpx.Client, api: str, files: str) -> None:
     # Sign-up is open, so this must never try to register: that would create a real account.
     ways_in = client.get(f"{api}/api/v1/auth/providers")
@@ -50,18 +72,31 @@ def check_closed_doors(client: httpx.Client, api: str, files: str) -> None:
         expect(private.status_code == 403, f"{path} answered {private.status_code} on the public file address.")
 
 
-def check_signed_in(client: httpx.Client, api: str, email: str, password: str, assignment_id: str) -> None:
-    login = client.post(f"{api}/api/v1/auth/login", json={"email": email, "password": password})
+def check_signed_in(client: httpx.Client, site: str, api: str, email: str, password: str, assignment_id: str) -> None:
+    headers = {"Origin": site, "X-Lulia-Client": "dashboard"}
+    login = client.post(f"{api}/api/v1/auth/login", headers=headers, json={"email": email, "password": password})
     expect(login.status_code == 200, f"The smoke account could not sign in ({login.status_code}).")
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-    expect(client.get(f"{api}/api/v1/auth/me", headers=headers).status_code == 200, "/auth/me failed when signed in.")
-    expect(client.get(f"{api}/api/v1/class-folders", headers=headers).status_code == 200, "Class folders failed.")
-    pdf = client.get(f"{api}/api/v1/assignments/{assignment_id}/pdf", headers=headers, timeout=120)
-    expect(pdf.status_code == 200, f"The PDF could not be made ({pdf.status_code}).")
-    url = pdf.json().get("url")
-    expect(bool(url), "The PDF answer had no link.")
-    stored = client.get(url, timeout=60)
-    expect(stored.status_code == 200 and stored.content[:4] == b"%PDF", "The PDF link did not return a PDF.")
+    expect("__Host-lulia" in login.cookies and "access_token" not in login.json(), "Browser session unavailable.")
+    csrf = login.headers.get("X-Lulia-CSRF")
+    expect(bool(csrf), "Login returned no session binding.")
+    headers["X-Lulia-CSRF"] = csrf
+    try:
+        me = client.get(f"{api}/api/v1/auth/me", headers=headers)
+        expect(me.status_code == 200 and me.json()["teacher_id"] == login.json()["teacher_id"], "Identity changed.")
+        billing = client.get(f"{api}/api/v1/billing/me", headers=headers, follow_redirects=False)
+        expect(billing.status_code == 200 and billing.json().get("upgrade_checkout_available") is False,
+               "Cannot confirm that subscription checkout is closed.")
+        expect(client.get(f"{api}/api/v1/class-folders", headers=headers).status_code == 200, "Class folders failed.")
+        pdf = client.get(f"{api}/api/v1/assignments/{assignment_id}/pdf", headers=headers, timeout=120)
+        expect(pdf.status_code == 200, f"The PDF could not be made ({pdf.status_code}).")
+        url = pdf.json().get("url") or pdf.json().get("pdf_url")
+        expect(bool(url), "The PDF answer had no link.")
+        stored = client.get(url, headers={"Origin": site}, timeout=60)
+        expect(stored.status_code == 200 and stored.content[:4] == b"%PDF", "The PDF link did not return a PDF.")
+    finally:
+        logout = client.post(f"{api}/api/v1/auth/logout", headers=headers)
+        expect(logout.status_code == 204, "Logout failed.")
+    expect(client.get(f"{api}/api/v1/auth/me", headers=headers).status_code == 401, "Session remained active.")
 
 
 def with_retries(step: Callable[[], None], attempts: int = 6, wait: float = 10, sleep=time.sleep) -> None:
@@ -90,10 +125,12 @@ def main() -> int:
         try:
             with_retries(lambda: check_public(client, site, api, files))
             print("ok: website, API and database are up, and the API map is private")
+            check_purchases_closed(client, api)
+            print("ok: subscriptions and credit packs are closed for purchase")
             with_retries(lambda: check_closed_doors(client, api, files))
             print("ok: sign-in is available, login is required, private files are blocked")
             if email and password and assignment:
-                with_retries(lambda: check_signed_in(client, api, email, password, assignment), attempts=3)
+                with_retries(lambda: check_signed_in(client, site, api, email, password, assignment), attempts=3)
                 print("ok: signed in and rendered a real PDF")
             else:
                 print("skipped: signed-in check (no smoke account set up yet)")

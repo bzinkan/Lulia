@@ -239,6 +239,22 @@ def _api(teacher, path, **params):
     return r.json() if "json" in r.headers.get("content-type", "") else r.text
 
 
+def _student_boxes(teacher, aid):
+    import fitz
+    import httpx
+    from tests.test_scan_batches import _auth
+
+    # Inspect the delivered pages. Private grants must conceal storage names.
+    url = _api(teacher, f"{aid}/pdf")["pdf_url"]
+    assert "/api/v1/assignments/files/" in url and aid not in url
+    response = httpx.get(url, headers=_auth(teacher), timeout=60)
+    response.raise_for_status()
+    with fitz.open(stream=response.content, filetype="pdf") as doc:
+        boxes = _boxes(doc)
+        assert len(boxes) == 4
+        return boxes
+
+
 def test_a_sheet_stored_before_shows_and_prints_its_grids_full_size(teacher):
     import fitz
     from tests.test_scan_batches import _stored_pdf
@@ -246,14 +262,14 @@ def test_a_sheet_stored_before_shows_and_prints_its_grids_full_size(teacher):
     shown = _api(teacher, aid)
     assert tr._OLD_TICKET_ZOOM not in shown["student_html"] and tr._OLD_TICKET_ZOOM not in shown["answer_key_html"]
     assert tr._OLD_TICKET_ZOOM not in _api(teacher, f"{aid}/preview")
-    assert "student.grids2.pdf" in _api(teacher, f"{aid}/pdf")["pdf_url"]     # not the file cached small
+    assert min(_student_boxes(teacher, aid)) >= vr.GRID_MIN_BOX
     master = _api(teacher, f"{aid}/coded-pdf")
     boxes = _boxes(fitz.open(stream=_stored_pdf(master["storage_key"]), filetype="pdf"))
     assert len(boxes) == 4 and min(boxes) >= vr.GRID_MIN_BOX
     assert [m.get("page") for m in _codes(aid)] == ["drawn"]
     # copies printed from the page drawn again: the screen and the next print stay that page
     assert _api(teacher, aid)["student_html"] == shown["student_html"]
-    assert "student.grids2.pdf" in _api(teacher, f"{aid}/pdf")["pdf_url"]
+    assert min(_student_boxes(teacher, aid)) >= vr.GRID_MIN_BOX
 
 
 def test_a_sheet_whose_copies_were_printed_small_keeps_that_page_for_reprints(teacher):
@@ -270,4 +286,4 @@ def test_a_sheet_whose_copies_were_printed_small_keeps_that_page_for_reprints(te
     boxes = _boxes(fitz.open(stream=_stored_pdf(master["storage_key"]), filetype="pdf"))
     assert len(boxes) == 4 and max(boxes) < 13                       # the copies the class has: 12 px boxes
     assert [m.get("page") for m in _codes(aid)] == ["stored"]        # the same master code, now said
-    assert "grids2" not in _api(teacher, f"{aid}/pdf")["pdf_url"]
+    assert max(_student_boxes(teacher, aid)) < 13

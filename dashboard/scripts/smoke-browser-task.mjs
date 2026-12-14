@@ -828,7 +828,8 @@ try {
     if (!local(url.hostname)) return route.abort();
     const path = url.pathname.slice('/api/v1'.length);
     const headers = {'access-control-allow-origin':app.origin,'access-control-allow-methods':'GET,POST,PUT,OPTIONS',
-      'access-control-allow-headers':'content-type,authorization,x-lulia-browser-task'};
+      'access-control-allow-credentials':'true', 'access-control-expose-headers':'x-lulia-csrf',
+      'x-lulia-csrf':'fixture-binding','access-control-allow-headers':'content-type,x-lulia-client,x-lulia-csrf,x-lulia-browser-task'};
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     const method = req.method(), body = req.postData() ? JSON.parse(req.postData()) : null;
     calls.push({method,path,body});
@@ -846,9 +847,6 @@ try {
     const result = mock(path,method,body);
     await route.fulfill({status:result ? 200 : 404,headers,contentType:'application/json',body:JSON.stringify(result || {})});
   });
-  await context.addInitScript(origin => {
-    if (location.origin === origin) localStorage.setItem('lulia.auth.token','fictional-pilot-token');
-  }, app.origin);
   const cdp = await context.browser().newBrowserCDPSession();
   const loaded = await cdp.send('Extensions.loadUnpacked',{path:fileURLToPath(new URL('../../extension/',import.meta.url))});
   assert.equal(loaded.id,extension);

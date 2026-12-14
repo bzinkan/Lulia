@@ -45,8 +45,11 @@ def test_concurrent_publish_replay_and_billing_views(teacher):
     assert wallet.get_balance(teacher) == 0
     with closing(get_connection()) as conn:
         ledger = asyncio.run(billing.credit_transactions(teacher, conn))["transactions"]
-        assert [(row["amount"], row["reference_id"], row["metadata"]) for row in ledger] == [
-            (-2, aid, {"monthly_used": 1, "purchased_used": 1})]
+        assert [row["amount"] for row in ledger] == [-2]
+        assert set(ledger[0]) == {"amount", "type", "balance_after", "created_at"}
+        with conn.cursor() as cur:
+            cur.execute("SELECT reference_id, metadata FROM credit_transactions_v2 WHERE teacher_id=%s", (teacher,))
+            assert cur.fetchall() == [(aid, {"monthly_used": 1, "purchased_used": 1})]
         assert asyncio.run(billing.billing_status(teacher, conn))["credits_remaining"] == 0
     quote = credits.credit_check(credits.CreditQuote(template_id="worksheet", accommodation_count=1), teacher)
     assert (quote["balance"], quote["cost"], quote["sufficient"], quote["enforced"]) == (0, 2, False, True)

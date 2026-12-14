@@ -20,7 +20,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
-from src.lms_agents.tools.db import get_connection, get_dict_cursor
+from src.lms_agents.tools import account_access, browser_sessions
+from src.lms_agents.tools.db import bind_teacher, get_connection, get_dict_cursor, teacher_scope
 from src.lms_agents.tools.runtime_config import TRUTHY, is_production
 
 log = logging.getLogger(__name__)
@@ -280,8 +281,11 @@ def set_sync_preference(teacher_id: str, provider: str, enabled: bool, zone: str
     return public_status(True, row)
 
 
-def prepare_authorization(teacher_id: str, provider: str, origin: str, write: bool, roster: bool = False) -> str:
+def prepare_authorization(teacher_id: str, provider: str, origin: str, write: bool, roster: bool = False,
+                          session_digest: str | None = None) -> str:
     config = require_provider(provider)
+    if is_production() and not session_digest:
+        raise GoogleConnectionError("stale", "Start the connection from your dashboard.")
     if write and provider != "classroom":
         raise GoogleConnectionError("denied", "Only Classroom supports draft permission.")
     if roster and provider != "classroom":
@@ -299,33 +303,33 @@ def prepare_authorization(teacher_id: str, provider: str, origin: str, write: bo
             roster = roster or CLASSROOM_ROSTERS_READ in granted
         cur.execute(
             """INSERT INTO google_integration_oauth_attempts
-                   (teacher_id, provider, origin, write_requested, roster_requested, handoff_digest, expires_at)
-               VALUES (%s, %s, %s, %s, %s, %s, now() + %s * interval '1 second')
+                   (teacher_id, provider, origin, write_requested, roster_requested, handoff_digest,
+                    session_digest, expires_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, now() + %s * interval '1 second')
                ON CONFLICT (teacher_id, provider) DO UPDATE
                SET origin = EXCLUDED.origin, write_requested = EXCLUDED.write_requested,
                    roster_requested = EXCLUDED.roster_requested,
+                   session_digest = EXCLUDED.session_digest,
                    handoff_digest = EXCLUDED.handoff_digest, expires_at = EXCLUDED.expires_at,
                    state_digest = NULL, browser_digest = NULL, encrypted_verifier = NULL,
                    nonce = NULL, consumed_at = NULL""",
-            (teacher_id, provider, origin, write, roster, _digest(handoff), STATE_SECONDS),
+            (teacher_id, provider, origin, write, roster, _digest(handoff), session_digest, STATE_SECONDS),
         )
     return f"{config.redirect_uri.rsplit('/', 1)[0]}/authorize?{urlencode({'handoff': handoff})}"
 
 
-def begin_authorization(provider: str, handoff: str) -> tuple[str, str]:
+def begin_authorization(provider: str, handoff: str, session_digest: str | None = None) -> tuple[str, str]:
     config = require_provider(provider)
+    if not handoff or (is_production() and not session_digest):
+        raise GoogleConnectionError("stale", "This connection link expired. Try connecting again.")
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     verifier, browser = secrets.token_urlsafe(64), secrets.token_urlsafe(32)
     encrypted_verifier = _fernet().encrypt(verifier.encode()).decode()
     with _transaction() as cur:
         cur.execute(
-            """UPDATE google_integration_oauth_attempts
-               SET handoff_digest = NULL, state_digest = %s, browser_digest = %s,
-                   encrypted_verifier = %s, nonce = %s, expires_at = now() + %s * interval '1 second'
-               WHERE provider = %s AND handoff_digest = %s AND expires_at > now()
-               RETURNING write_requested, roster_requested""",
-            (_digest(state), _digest(browser), encrypted_verifier, nonce, STATE_SECONDS,
-             provider, _digest(handoff)),
+            "SELECT * FROM security.google_begin(%s,%s,%s,%s,%s,%s,%s,%s)",
+            (provider, _digest(handoff), session_digest, _digest(state), _digest(browser),
+             encrypted_verifier, nonce, STATE_SECONDS),
         )
         attempt = cur.fetchone()
     if not attempt:
@@ -334,31 +338,41 @@ def begin_authorization(provider: str, handoff: str) -> tuple[str, str]:
     return url, browser
 
 
-def consume_authorization(provider: str, state: str, cookie: str) -> Mapping:
+def _session_current(attempt: Mapping) -> bool:
+    digest = attempt.get("session_digest")
+    if not digest:
+        return not is_production()  # local bearer tests have no dashboard session
+    teacher = str(attempt["teacher_id"])
+    with teacher_scope(teacher):
+        state = account_access.live_account_state(teacher)
+    return bool(state and state.status == "active" and browser_sessions.handoff_is_current(
+        digest, teacher, attempt["origin"], state.sessions_valid_after))
+
+
+def consume_authorization(provider: str, state: str, cookie: str, session_digest: str | None = None) -> Mapping:
     require_provider(provider)
     if not state or not cookie:
         raise GoogleConnectionError("stale", "This connection link expired. Try connecting again.")
     with _transaction() as cur:
         cur.execute(
-            """UPDATE google_integration_oauth_attempts
-               SET consumed_at = now()
-               WHERE provider = %s AND state_digest = %s AND browser_digest = %s
-                 AND consumed_at IS NULL AND expires_at > now()
-               RETURNING teacher_id, provider, state_digest, origin, write_requested, roster_requested,
-                         encrypted_verifier, nonce""",
+            "SELECT * FROM security.google_consume(%s,%s,%s)",
             (provider, _digest(state), _digest(cookie)),
         )
         row = cur.fetchone()
     if not row:
+        raise GoogleConnectionError("stale", "This connection link expired. Try connecting again.")
+    if (session_digest and session_digest != row["session_digest"]) or not _session_current(row):
+        clear_authorization(row)
         raise GoogleConnectionError("stale", "This connection link expired. Try connecting again.")
     return row
 
 
 def clear_authorization(attempt: Mapping) -> None:
     with _transaction() as cur:
+        bind_teacher(cur, attempt["teacher_id"])
         cur.execute(
             """DELETE FROM google_integration_oauth_attempts
-               WHERE teacher_id = %s AND provider = %s AND state_digest = %s""",
+               WHERE teacher_id = %s AND provider = %s AND state_digest = %s AND consumed_at IS NOT NULL""",
             (attempt["teacher_id"], attempt["provider"], attempt["state_digest"]),
         )
 
@@ -403,7 +417,10 @@ async def _token_request(data: dict) -> dict:
 
 def _store_connection(attempt: Mapping, subject: str, email: str, config: ProviderConfig, payload: dict) -> None:
     teacher_id, provider = str(attempt["teacher_id"]), attempt["provider"]
+    if not _session_current(attempt):
+        raise GoogleConnectionError("stale", "This connection link expired. Try connecting again.")
     with _transaction() as cur:
+        bind_teacher(cur, teacher_id)
         _lock_teacher(cur, teacher_id)
         cur.execute(
             """DELETE FROM google_integration_oauth_attempts

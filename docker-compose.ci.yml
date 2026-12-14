@@ -35,7 +35,7 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
       MINIO_DATA_DIR: /data
-      MINIO_DEFAULT_BUCKETS: "lulia-uploads:download,lulia-generated:download,lulia-scans,lulia-templates,lulia-activities:download"
+      # The createbuckets service owns bucket setup and the read policies.
     tmpfs:
       - /data
     healthcheck:
@@ -44,6 +44,15 @@ services:
       timeout: 3s
       retries: 30
       start_period: 5s
+
+  createbuckets:
+    image: bitnamilegacy/minio:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    volumes:
+      - ./scripts/local-file-policy.sh:/file-policy.sh:ro
+    entrypoint: ["/bin/sh", "/file-policy.sh"]
 
   api:
     build:
@@ -59,6 +68,7 @@ services:
       DB_PASSWORD: ci-only-database-password
       JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else
       DEV_AUTH_BYPASS: "1"
+      FAIL_ON_MIGRATION_ERROR: "true"
       LULIA_READER_SCORE_TABLE_MODE: pilot
       REDIS_HOST: redis
       S3_ENDPOINT: http://minio:9000
@@ -81,8 +91,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
-        condition: service_healthy
+      createbuckets:
+        condition: service_completed_successfully
     command: uvicorn src.lms_agents.main:app --host 0.0.0.0 --port 8000
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/ready"]

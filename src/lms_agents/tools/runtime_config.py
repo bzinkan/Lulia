@@ -37,10 +37,19 @@ def _is_public_https(url: str) -> bool:
     return parsed.scheme == "https" and bool(host) and host not in ("localhost", "127.0.0.1", "::1")
 
 
+def _dashboard_origin(value: str) -> bool:
+    parsed = urlparse(value)
+    return (_is_public_https(value) and not parsed.username and not parsed.password
+            and value.rstrip("/") == f"https://{parsed.netloc}" and "*" not in value)
+
+
 def production_problems(environ: Mapping[str, str] | None = None) -> list[str]:
     """Every setting that would make this process unsafe on a public address."""
     env = _env(environ)
     problems: list[str] = []
+
+    if _value(env, "DB_USER") != "lulia_runtime" or _value(env, "DB_TENANT_POLICIES") != "1":
+        problems.append("Production requires DB_USER=lulia_runtime and DB_TENANT_POLICIES=1")
 
     if _value(env, "AUTO_MIGRATE").lower() != "false":
         problems.append("AUTO_MIGRATE must be false: migrations run as their own release step")
@@ -52,8 +61,18 @@ def production_problems(environ: Mapping[str, str] | None = None) -> list[str]:
         problems.append("TOKEN_ENCRYPTION_KEY is unset")
 
     origins = [o.strip() for o in _value(env, "CORS_ORIGINS").split(",") if o.strip()]
-    if not origins or not all(_is_public_https(o) for o in origins):
-        problems.append("CORS_ORIGINS must list only public https origins")
+    if not origins or not all(_dashboard_origin(o) for o in origins):
+        problems.append("CORS_ORIGINS must list only public https dashboard origins")
+    sign_in = [o.strip().rstrip("/") for o in _value(env, "SIGNIN_ORIGINS").split(",") if o.strip()]
+    if not sign_in or not all(_dashboard_origin(o) for o in sign_in):
+        problems.append("SIGNIN_ORIGINS must list the public https sites people sign in from")
+    if origins and set(sign_in) != {o.rstrip("/") for o in origins}:
+        problems.append("CORS_ORIGINS must match the trusted dashboard origins in SIGNIN_ORIGINS")
+    files_host = urlparse(_value(env, "S3_PUBLIC_ENDPOINT")).hostname
+    if files_host and any(urlparse(o).hostname == files_host for o in origins + sign_in):
+        problems.append("The public files host cannot be in CORS_ORIGINS or SIGNIN_ORIGINS")
+    if not _value(env, "REDIS_HOST") or _value(env, "REDIS_TLS").lower() not in TRUTHY:
+        problems.append("Browser sessions require REDIS_HOST and REDIS_TLS")
 
     if not _is_public_https(_value(env, "S3_PUBLIC_ENDPOINT")):
         problems.append("S3_PUBLIC_ENDPOINT must be the public https address for shared files")
@@ -76,9 +95,6 @@ def production_problems(environ: Mapping[str, str] | None = None) -> list[str]:
     if _value(env, "DB_SSLMODE").lower() not in SAFE_DB_SSL:
         problems.append("DB_SSLMODE must be require, verify-ca or verify-full")
     if google_signin_configured(env):
-        sign_in = [o.strip() for o in _value(env, "SIGNIN_ORIGINS").split(",") if o.strip()]
-        if not sign_in or not all(_is_public_https(o) for o in sign_in):
-            problems.append("SIGNIN_ORIGINS must list the public https sites people sign in from")
         if not _is_public_https(_value(env, "API_URL")):
             problems.append("API_URL must be the public https API address for Google's callback")
     if _value(env, "PASSWORD_SIGNIN_ENABLED").lower() in TRUTHY and not email_sending_configured(env):
@@ -118,11 +134,8 @@ def google_signin_configured(environ: Mapping[str, str] | None = None) -> bool:
 
 
 def admin_password_login_enabled(environ: Mapping[str, str] | None = None) -> bool:
-    """The shared ADMIN_PASSWORD console login, and super admin rights for an account that
-    never came through Google. Both end in production the moment Google is set up, whatever
-    teachers may use: an email and password prove nothing about who owns an address."""
-    env = _env(environ)
-    return not (is_production(env) and google_signin_configured(env))
+    """Only local nonbrowser clients can use the shared development login."""
+    return not is_production(environ)
 
 
 def password_signin_enabled(environ: Mapping[str, str] | None = None) -> bool:
@@ -130,7 +143,7 @@ def password_signin_enabled(environ: Mapping[str, str] | None = None) -> bool:
     before Google is set up (otherwise nobody could get in), and with Google only when
     PASSWORD_SIGNIN_ENABLED says so, because it needs reset emails to be safe."""
     env = _env(environ)
-    if admin_password_login_enabled(env):
+    if not is_production(env) or not google_signin_configured(env):
         return True
     return _value(env, "PASSWORD_SIGNIN_ENABLED").lower() in TRUTHY
 
@@ -147,9 +160,8 @@ def email_sending_configured(environ: Mapping[str, str] | None = None) -> bool:
 
 
 def classroom_connect_enabled(environ: Mapping[str, str] | None = None) -> bool:
-    """Connecting Google Classroom stays off in production until that feature is finished."""
-    env = _env(environ)
-    return not is_production(env) or _value(env, "GOOGLE_CLASSROOM_ENABLED").lower() in TRUTHY
+    """The legacy flow lacks browser-bound PKCE. Public deployments use Google integrations."""
+    return not is_production(environ)
 
 
 def signin_origins(environ: Mapping[str, str] | None = None) -> list[str]:

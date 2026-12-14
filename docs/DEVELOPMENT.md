@@ -1,5 +1,20 @@
 # Development Guide
 
+## Test teacher isolation
+
+Use a dedicated, disposable Compose project. The commands below create an empty database, run both positive and negative checks, and leave developer data alone. The ordinary CI project still contains the local fallback needed by older tests.
+
+```sh
+docker compose -p lulia-strict -f docker-compose.ci.yml -f docker-compose.security.yml up -d --build --wait
+docker compose -p lulia-strict -f docker-compose.ci.yml -f docker-compose.security.yml exec -T api python -m scripts.check_security_coverage
+docker compose -p lulia-strict -f docker-compose.ci.yml -f docker-compose.security.yml exec -T api python -m scripts.verify_security_suite
+docker compose -p lulia-strict -f docker-compose.ci.yml -f docker-compose.security.yml down -v
+```
+
+The required suite fails on skipped cases. It includes browser cookies and Redis, independent teacher fixtures, billing, gradebook, paired devices, hosted activities, private file delivery, knowledge search, Google consent and background jobs. Selected cases replace the test application's pool with the restricted database role. Test fixture preparation uses the schema owner. New tables require an explicit access policy and a review of the runtime grants. Add a regression for each new trust boundary in the route inventory.
+
+Run the role rehearsal in its own empty CI project as shown in the isolation job of [CI](../.github/workflows/ci.yml). It changes database roles and must never point at a developer or production database.
+
 ## Quick Start
 
 ```bash

@@ -83,6 +83,7 @@ def test_in_thread_runs_off_the_loop_and_keeps_context():
 
 
 def test_assignment_generation_steps_do_not_block_the_loop(monkeypatch):
+    from src.lms_agents.inngest import ownership
     from src.lms_agents.crews import assignment_crew as crew
     from src.lms_agents.inngest.functions.assignment_generation import assignment_generation
     from src.lms_agents.tools import credit_manager
@@ -98,6 +99,7 @@ def test_assignment_generation_steps_do_not_block_the_loop(monkeypatch):
         return fake
 
     monkeypatch.setattr(credit_manager, "credits_enforced", lambda: False)
+    monkeypatch.setattr(ownership, "verified_owner", lambda *_: "00000000-0000-0000-0000-000000000001")
     monkeypatch.setattr(crew, "set_stage", lambda _aid, stage: stages.append(stage))
     monkeypatch.setattr(crew, "prepare_generation", blocking("prepare", {
         "curriculum_output": {"standards_source": "selected"},

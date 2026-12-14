@@ -12,6 +12,7 @@ from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 from src.lms_agents.tools import humanities_sources, plan_humanities
+from src.lms_agents.tools import private_files
 
 from src.lms_agents.crews.planning_crew import run_planner, approve_plan
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
@@ -32,11 +33,12 @@ def get_db():
         conn.close()
 
 
-async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *, illustrated_worksheet_days=None) -> None:
+async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *, teacher_id: str,
+                                illustrated_worksheet_days=None) -> None:
     """Flip a plan to 'generating' and hand it to the durable plan_approval
     workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
-    so the two product surfaces cannot drift. Ownership is the caller's job;
-    this only performs the state change and the enqueue. Raises
+    so the two product surfaces cannot drift. Recheck plan and class ownership
+    before enqueueing the worker with the verified owner. Raises
     launch_limits.DailyCapReached when today's packs are used up."""
     import inngest as _inngest
     from src.lms_agents.inngest.client import inngest_client
@@ -45,21 +47,25 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
     conn = _pool_get_connection()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT p.teacher_id::text, p.status, p.approved_at, p.plan_data, c.grade_level, c.subject "
-                    "FROM lesson_plans p LEFT JOIN classes c ON p.class_id = c.class_id WHERE p.plan_id = %s", (plan_id,))
+        cur.execute("""SELECT p.teacher_id::text, p.status, p.approved_at, p.plan_data, c.grade_level,
+                              c.subject, p.class_id::text
+                       FROM lesson_plans p LEFT JOIN classes c ON c.class_id=p.class_id AND c.teacher_id=p.teacher_id
+                       WHERE p.plan_id=%s AND p.teacher_id=%s AND p.status <> 'discarded'
+                         AND (p.class_id IS NULL OR c.class_id IS NOT NULL) FOR UPDATE OF p""", (plan_id, teacher_id))
         before = cur.fetchone()
-        if before:
-            data = before[3] or {}
-            grade = data.get("grade_level") or before[4]
-            subject = data.get("subject") or before[5]
-            plan_humanities.validate_plan({**data, "grade_level": grade, "subject": subject},
-                                          enabled=plan_humanities.permitted(before[0], grade, subject))
-            check_pack_cap(before[0], plan_id, conn)
+        if not before:
+            raise ValueError("No available plan for this account")
+        data = before[3] or {}
+        grade = data.get("grade_level") or before[4]
+        subject = data.get("subject") or before[5]
+        plan_humanities.validate_plan({**data, "grade_level": grade, "subject": subject},
+                                      enabled=plan_humanities.permitted(before[0], grade, subject))
+        check_pack_cap(before[0], plan_id, conn)
         cur.execute(
             """UPDATE lesson_plans SET status = 'generating', approved_at = NOW(),
-               plan_data = plan_data || %s::jsonb WHERE plan_id = %s""",
+               plan_data = plan_data || %s::jsonb WHERE plan_id = %s AND teacher_id=%s""",
             (Json({"illustrated_worksheet_days": illustrated_worksheet_days} if illustrated_worksheet_days is not None else {}),
-             plan_id),
+             plan_id, teacher_id),
         )
         conn.commit()
         cur.close()
@@ -72,7 +78,8 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
         await inngest_client.send(
             _inngest.Event(
                 name="plan/approval.requested",
-                data={"plan_id": plan_id, "sync_to_classroom": sync_to_classroom},
+                data={"plan_id": plan_id, "teacher_id": teacher_id, "class_id": before[6],
+                      "sync_to_classroom": sync_to_classroom},
             )
         )
     except Exception:
@@ -82,7 +89,8 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
             try:
                 cur = conn.cursor()
                 cur.execute("UPDATE lesson_plans SET status = %s, approved_at = %s "
-                            "WHERE plan_id = %s AND status = 'generating'", (before[1], before[2], plan_id))
+                            "WHERE plan_id = %s AND teacher_id=%s AND status = 'generating'",
+                            (before[1], before[2], plan_id, teacher_id))
                 conn.commit()
                 cur.close()
             finally:
@@ -211,7 +219,7 @@ async def approve(
 
     from src.lms_agents.tools.launch_limits import DailyCapReached
     try:
-        await start_plan_generation(plan_id_str, req.sync_to_classroom)
+        await start_plan_generation(plan_id_str, req.sync_to_classroom, teacher_id=teacher_id)
     except humanities_sources.SourceError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
     except DailyCapReached as exc:
@@ -319,7 +327,7 @@ async def list_plans(
 ):
     """List plans for a class."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cols = ("plan_id, class_id, duration_type, week_start_date, status, created_at, pdf_path, "
+    cols = ("plan_id, class_id, duration_type, week_start_date, status, created_at, "
             "plan_data->>'title' AS title, "
             "plan_data->>'subject' AS subject, plan_data->>'grade_level' AS grade_level")
     # Hide soft-discarded plans from the My Plans list.
@@ -342,14 +350,13 @@ async def list_plans(
     return {"plans": rows}
 
 
-@router.post("/{plan_id}/export-pdf")
+@router.post("/{plan_id}/export-pdf", dependencies=[Depends(private_files.file_session)])
 async def export_plan_pdf(
     plan_id: UUID,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Render the lesson plan as a clean printable PDF, store it in blob, and return
-    a shareable URL. The plan is a launch-mode deliverable."""
+    """Render a private copy and return a temporary link to the plan owner."""
     import asyncio
 
     from src.lms_agents.tools import storage
@@ -359,9 +366,9 @@ async def export_plan_pdf(
     cur.execute(
         """SELECT lp.plan_id, lp.teacher_id, lp.duration_type, lp.week_start_date,
                   lp.plan_data, c.name AS class_name
-           FROM lesson_plans lp LEFT JOIN classes c ON c.class_id = lp.class_id
-           WHERE lp.plan_id = %s""",
-        (str(plan_id),),
+           FROM lesson_plans lp LEFT JOIN classes c ON c.class_id = lp.class_id AND c.teacher_id = lp.teacher_id
+           WHERE lp.plan_id = %s AND lp.teacher_id = %s AND lp.status <> 'discarded'""",
+        (str(plan_id), teacher_id),
     )
     row = cur.fetchone()
     if not row:
@@ -383,10 +390,14 @@ async def export_plan_pdf(
         log.warning(f"[Plans] PDF render failed: {e}")
         return JSONResponse({"error": f"PDF render failed: {e}"}, status_code=500)
 
-    key = f"plans/{plan_id}.pdf"
+    key = f"private/{teacher_id}/plans/{plan_id}.pdf"
     storage.put_bytes("lulia-generated", key, pdf, content_type="application/pdf")
-    url = storage.public_url("lulia-generated", key)
-    cur.execute("UPDATE lesson_plans SET pdf_path = %s WHERE plan_id = %s", (url, str(plan_id)))
+    url = storage.presigned_get("lulia-generated", key, expires=300)
+    cur.execute("""UPDATE lesson_plans SET pdf_path = %s WHERE plan_id = %s AND teacher_id = %s
+                   AND status <> 'discarded'""", (key, str(plan_id), teacher_id))
+    if not cur.rowcount:
+        cur.close()
+        return JSONResponse({"error": "Plan not found"}, status_code=404)
     conn.commit()
     cur.close()
     return {"plan_id": str(plan_id), "pdf_url": url}

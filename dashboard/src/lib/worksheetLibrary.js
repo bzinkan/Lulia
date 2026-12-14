@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { apiFetch, getAuthToken } from '@/lib/api';
+import { apiFetch, hasSession, sessionEpoch } from '@/lib/api';
 import { TRY_AGAIN, plainError } from '@/lib/plainError.mjs';
 
 // ---------------------------------------------------------------------------
@@ -71,22 +71,29 @@ export function friendlyError(err, fallback = TRY_AGAIN) {
 
 let enabledCache = null;
 let enabledInflight = null;
+let cachedEpoch = null;
 
 export async function fetchWorksheetLibraryEnabled() {
+  if (!hasSession()) return false;
+  const started = sessionEpoch();
+  if (started !== cachedEpoch) {
+    cachedEpoch = started;
+    enabledCache = null;
+    enabledInflight = null;
+  }
   if (enabledCache !== null) return enabledCache;
-  if (!getAuthToken()) return false;
   if (!enabledInflight) {
     enabledInflight = apiFetch(`${BASE}/enabled`)
-      .then(res => (enabledCache = Boolean(res?.enabled)))
-      .catch(() => (enabledCache = false))
-      .finally(() => { enabledInflight = null; });
+      .then(res => started === sessionEpoch() && (enabledCache = Boolean(res?.enabled)))
+      .catch(() => false)
+      .finally(() => { if (cachedEpoch === started) enabledInflight = null; });
   }
   return enabledInflight;
 }
 
 /** Boolean hook; false until the probe answers. */
 export function useWorksheetLibraryEnabled() {
-  const [enabled, setEnabled] = useState(enabledCache === true);
+  const [enabled, setEnabled] = useState(sessionEpoch() === cachedEpoch && enabledCache === true);
   useEffect(() => {
     let on = true;
     fetchWorksheetLibraryEnabled().then(v => { if (on) setEnabled(v); });

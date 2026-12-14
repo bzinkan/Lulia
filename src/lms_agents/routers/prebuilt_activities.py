@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
+from src.lms_agents.tools.admin_auth import require_admin
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.prebuilt_activity_renderer import build_prebuilt_activity_html
@@ -51,7 +52,7 @@ class ImportMaterialRequest(BaseModel):
 
 
 @router.post("/import")
-async def import_material(req: ImportMaterialRequest, _teacher_id: str = Depends(require_teacher),
+async def import_material(req: ImportMaterialRequest, _admin: dict = Depends(require_admin),
                          conn=Depends(get_db)):
     """Import a manually-built material into the prebuilt library. The Drive link is
     stored in content so the planner can attach it to a lesson by standard/grade/subject/type."""

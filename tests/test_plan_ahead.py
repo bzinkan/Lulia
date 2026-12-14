@@ -279,7 +279,7 @@ def test_a_week_whose_sheets_could_not_start_says_so_in_plain_words(monkeypatch)
 
     from src.lms_agents.routers import plans
 
-    async def broken(plan_id):
+    async def broken(plan_id, *, teacher_id):
         raise RuntimeError("connection pool exhausted")
 
     teacher, class_id, ids, headers = _class_with_a_calendar("plan-ahead-approve")

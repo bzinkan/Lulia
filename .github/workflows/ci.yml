@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  schedule:
+    - cron: "17 8 * * 1"
   pull_request:
   push:
     branches: [main]
@@ -33,6 +35,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Start the stack
         run: docker compose -p lulia-ci -f docker-compose.ci.yml up -d --build --wait
+      - name: Check Python packages and the runtime image for fixable high and critical advisories
+        uses: anchore/scan-action@v7
+        with:
+          image: lulia-ci-api
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
       - name: Run the tests
         run: docker compose -p lulia-ci -f docker-compose.ci.yml exec -T api python -m pytest tests -q --no-header -p no:cacheprovider --tb=short
       - name: Show API logs on failure
@@ -41,6 +50,28 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose -p lulia-ci -f docker-compose.ci.yml down -v
+
+  isolation:
+    name: Required teacher isolation and database roles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot an empty stack with authentication required
+        run: docker compose -p lulia-strict -f docker-compose.ci.yml -f docker-compose.security.yml up -d --build --wait
+      - name: Validate every route registration and require all isolation checks
+        run: |
+          docker compose -p lulia-strict -f docker-compose.ci.yml -f docker-compose.security.yml exec -T api python -m scripts.check_security_coverage
+          docker compose -p lulia-strict -f docker-compose.ci.yml -f docker-compose.security.yml exec -T api python -m scripts.verify_security_suite
+      - name: Rehearse database role cutover on a second empty database
+        run: |
+          docker compose -p lulia-roles -f docker-compose.ci.yml up -d --wait db
+          docker compose -p lulia-roles -f docker-compose.ci.yml run --build -T --no-deps --rm -e LULIA_ROLE_REHEARSAL=empty-disposable-compose api python -m scripts.ci_role_rehearsal
+      - name: Stop disposable stacks
+        if: always()
+        run: |
+          docker compose -p lulia-strict -f docker-compose.ci.yml -f docker-compose.security.yml down -v
+          docker compose -p lulia-roles -f docker-compose.ci.yml down -v
 
   dashboard:
     name: Dashboard build
@@ -53,10 +84,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - run: npm ci
+      - name: Block high and critical production advisories
+        run: npm audit --omit=dev --audit-level=high
       - name: Test dashboard behavior
         run: node --test tests/*.test.mjs
       - name: Test Lulia for Chrome
@@ -67,6 +100,26 @@ jobs:
             --build-arg NEXT_PUBLIC_API_URL=https://api.lulialessonlab.com \
             --build-arg NEXT_PUBLIC_S3_PUBLIC_URL=https://files.lulialessonlab.com/lulia-generated \
             .
+
+      - name: Verify account switching, logout and browser Back in Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/session-smoke" --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.66.0
+          export NODE_PATH="$RUNNER_TEMP/session-smoke/node_modules"
+          export CHROME_BINARY="$(command -v google-chrome)"
+          export SMOKE_DASHBOARD_URL=http://127.0.0.1:19886
+          export SMOKE_API_ORIGIN=https://api.lulialessonlab.com
+          docker run -d --rm --name dashboard-smoke -e HOSTNAME=0.0.0.0 -p 127.0.0.1:19886:3000 lulia-dashboard-ci
+          trap 'docker stop dashboard-smoke' EXIT
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 "$SMOKE_DASHBOARD_URL/login" -o /dev/null
+          node scripts/smoke-session-switch.mjs
+
+      - name: Check the runtime dashboard image for fixable high and critical advisories
+        uses: anchore/scan-action@v7
+        with:
+          image: lulia-dashboard-ci
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
 
   infrastructure:
     name: Terraform and file gate
@@ -86,7 +139,7 @@ jobs:
       - run: terraform validate
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Test which files are public
         run: node files_gate.test.js
 

@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from src.lms_agents.tools import (class_list, grade_review, lulia_watchers, name_reader, plain_pages, scan_check,
                                  scan_ingest, sheet_codes, stack_blank, storage)
 from src.lms_agents.tools.auth import _bearer, assert_owner_or_403, require_teacher
+from src.lms_agents.tools import private_files
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,8 @@ async def scan_actor(
 ) -> dict:
     """``{"teacher_id", "device_id"}``: a paired device by its token, else a teacher."""
     if x_lulia_device:
+        from src.lms_agents.tools.db import set_device_context, set_teacher_context
+        set_device_context(_hash(x_lulia_device.strip()))
         cur = conn.cursor()
         cur.execute(
             "UPDATE scan_devices SET last_seen_at = NOW() WHERE token_hash = %s AND NOT revoked "
@@ -72,6 +75,13 @@ async def scan_actor(
         cur.close()
         if not row:
             raise HTTPException(status_code=401, detail="Unknown or revoked device")
+        set_teacher_context(row[1])
+        # Device grants are valid only while the paired teacher is active.
+        with conn.cursor() as status:
+            status.execute("SELECT 1 FROM teachers WHERE teacher_id=%s AND account_status='active'",
+                           (row[1],))
+            if not status.fetchone():
+                raise HTTPException(status_code=401, detail="Unknown or revoked device")
         return {"teacher_id": row[1], "device_id": row[0]}
     return {"teacher_id": await require_teacher(request, creds), "device_id": None}
 
@@ -174,7 +184,7 @@ def save_students(class_id: UUID, body: RosterIn, teacher_id: str = Depends(requ
 # ---------------------------------------------------------------------------
 # Coded PDFs
 # ---------------------------------------------------------------------------
-@router.get("/assignments/{assignment_id}/coded-pdf")
+@router.get("/assignments/{assignment_id}/coded-pdf", dependencies=[Depends(private_files.file_session)])
 async def coded_pdf(
     assignment_id: UUID,
     class_id: Optional[UUID] = None,
@@ -338,7 +348,7 @@ def _record_class_print(aid: str, class_id: str, teacher_id: str, body: PrintIn,
         log.warning("[scan] print receipt metrics unavailable for %s: %s", aid, exc)
 
 
-@router.post("/assignments/{assignment_id}/print")
+@router.post("/assignments/{assignment_id}/print", dependencies=[Depends(private_files.file_session)])
 async def print_for_class(assignment_id: UUID, body: PrintIn, teacher_id: str = Depends(require_teacher)):
     """Print a sheet for one class. The code on the page carries that class, so the
     stack files itself when it is scanned. An unfiled sheet is filed in the class. A
@@ -882,9 +892,12 @@ def _batch_view(conn, batch: dict, *, for_device: bool) -> dict:
 
 
 @router.get("/scan-batches/{batch_id}")
-async def get_batch(batch_id: UUID, actor: dict = Depends(scan_actor), conn=Depends(get_db)):
+async def get_batch(batch_id: UUID, request: Request, actor: dict = Depends(scan_actor), conn=Depends(get_db)):
     batch = _batch_for(conn, str(batch_id), actor)
-    return _batch_view(conn, batch, for_device=bool(actor["device_id"]))
+    if actor["device_id"]:
+        return _batch_view(conn, batch, for_device=True)
+    with private_files.on_behalf_of(request, actor["teacher_id"]):
+        return _batch_view(conn, batch, for_device=False)
 
 
 @router.get("/scan-batches")
@@ -1091,16 +1104,11 @@ async def pair_device(body: PairIn, conn=Depends(get_db)):
     is shown once and only its hash is kept."""
     cur = conn.cursor()
     token = secrets.token_urlsafe(32)
-    cur.execute(
-        "UPDATE scan_devices SET token_hash = %s, pairing_code = NULL, pairing_expires = NULL, paired_at = NOW() "
-        "WHERE pairing_code = %s AND pairing_expires > NOW() AND NOT revoked AND token_hash IS NULL "
-        "RETURNING device_id::text",
-        (_hash(token), body.code.strip()),
-    )
+    cur.execute("SELECT security.pair_device(%s,%s)::text", (body.code.strip(), _hash(token)))
     row = cur.fetchone()
     conn.commit()
     cur.close()
-    if not row:
+    if not row or not row[0]:
         raise HTTPException(status_code=404, detail="That pairing code is wrong or has run out.")
     return {"device_id": row[0], "token": token}
 

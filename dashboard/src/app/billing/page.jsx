@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, sessionEpoch } from '@/lib/api';
 import { useReportShareConfig } from '@/lib/useReportShareConfig';
 import { useAuth } from '@/components/AuthContext';
 import BrowserTaskUsage from '@/components/BrowserTaskUsage';
@@ -13,6 +13,11 @@ const quantity = new Intl.NumberFormat('en-US');
 
 export default function BillingPage() {
   const { teacher } = useAuth();
+  if (!teacher?.teacher_id) return null;
+  return <TeacherBilling key={teacher.teacher_id} teacher={teacher} />;
+}
+
+function TeacherBilling({ teacher }) {
   const { browserAssistantEnabled } = useReportShareConfig();
   const [data, setData] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -22,6 +27,7 @@ export default function BillingPage() {
 
   useEffect(() => {
     let active = true;
+    setData(null);
     setLoadError(false);
     Promise.all([
       apiFetch('/api/v1/billing/me'), apiFetch('/api/v1/billing/credit-packs'), apiFetch('/api/v1/billing/usage'),
@@ -33,13 +39,14 @@ export default function BillingPage() {
 
   async function openCheckout(path, body) {
     if (checkout) return;
+    const started = sessionEpoch();
     setCheckout(body?.pack_id || path);
     setActionError('');
     try {
       const response = await apiFetch('/api/v1/billing/' + path, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
       const url = response.checkout_url || response.portal_url;
       if (!url) throw new Error('Missing billing URL');
-      window.location.assign(url);
+      if (started === sessionEpoch()) window.location.assign(url);
     } catch {
       setActionError(body?.pack_id ? 'This pack could not be opened at the displayed price. Please try again later.' : 'Could not open billing. Please try again.');
       setCheckout('');
@@ -48,7 +55,7 @@ export default function BillingPage() {
 
   const billing = data?.billing;
   const remaining = billing?.credits_remaining;
-  const manageSubscription = billing?.tier !== 'free' && billing?.has_billing_account;
+  const manageSubscription = billing?.has_subscription && billing?.has_billing_account;
   const packPurchasesAvailable = data?.packs.some(pack => pack.checkout_available);
   return (
     <div className={styles.workspace}>

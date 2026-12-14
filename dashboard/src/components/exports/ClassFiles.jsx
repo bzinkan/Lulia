@@ -3,7 +3,7 @@
 import ExportIcon from '@/components/exports/ExportIcon';
 import { useEffect, useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
-import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
+import { apiFetch, apiRequest } from '@/lib/api';
 import GoogleIcon from '@/components/GoogleIcon';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { errorText } from './ExportMenu';
@@ -43,7 +43,7 @@ export default function ClassFiles({ classId, className, sheet = 'gradebook', pr
       const path = sheet === 'missing'
         ? `gradebook/classes/${classId}/missing.xlsx${termId ? `?term_id=${encodeURIComponent(termId)}` : ''}`
         : `class-folders/${classId}/${sheet === 'gradebook' ? `gradebook.${format}` : 'class-list.xlsx'}`;
-      const res = await fetch(`${API_BASE}/api/v1/${path}`, { headers: { Authorization: `Bearer ${getAuthToken()}` } });
+      const res = await apiRequest(`/api/v1/${path}`);
       if (!res.ok) throw new Error(`The ${NAMES[sheet]} could not be made.`);
       const url = URL.createObjectURL(await res.blob());
       const link = document.createElement('a');

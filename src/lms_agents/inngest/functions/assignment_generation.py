@@ -18,8 +18,10 @@ from uuid import UUID
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.ownership import owned_job
 from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools.credit_manager import refund_generation_charge
+from src.lms_agents.tools.db import bind_teacher
 from src.lms_agents.tools.google_integration_sync import transaction
 from src.lms_agents.tools.llm_usage import usage_context
 
@@ -100,6 +102,11 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
     try:
         aid = str(UUID(str(data.get("assignment_id"))))
         teacher_id = str(UUID(str(data["work_order"].get("teacher_id"))))
+        if data.get("teacher_id", teacher_id) != teacher_id:
+            return
+        class_id = data["work_order"].get("class_id")
+        if class_id is not None:
+            class_id = str(UUID(str(class_id)))
     except ValueError:
         return
 
@@ -108,8 +115,13 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
         # The transition and its refund must both commit or both retry. Row
         # locking also serializes duplicate notifications for the same work.
         with transaction() as cur:
+            bind_teacher(cur, teacher_id)
             cur.execute("""SELECT status FROM assignments WHERE assignment_id=%s AND teacher_id=%s
-                           AND status IN ('generating', 'failed') FOR UPDATE""", (aid, teacher_id))
+                           AND class_id IS NOT DISTINCT FROM %s::uuid
+                           AND (class_id IS NULL OR EXISTS (
+                               SELECT 1 FROM classes c WHERE c.class_id=assignments.class_id
+                               AND c.teacher_id=assignments.teacher_id))
+                           AND status IN ('generating', 'failed') FOR UPDATE""", (aid, teacher_id, class_id))
             assignment = cur.fetchone()
             if not assignment:
                 return False
@@ -134,6 +146,7 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
     concurrency=[inngest.Concurrency(limit=5)],
     on_failure=_on_assignment_failure,
 )
+@owned_job("material")
 async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
     wo = ctx.event.data["work_order"]
     aid = ctx.event.data["assignment_id"]

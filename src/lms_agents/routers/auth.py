@@ -1,17 +1,7 @@
-"""
-Teacher auth — register, login, current-user.
-
-Phase 28: real auth replaces the stub. Email + password creates a teacher
-row with a bcrypt password_hash; login returns a JWT the dashboard stores
-as the Authorization Bearer token. `/me` round-trips the token to the
-teacher record so the dashboard can hydrate the current user on app boot.
-
-Google sign-in lives in `routers/google_signin.py` and issues the same JWT. In
-production, email and password sit beside Google when PASSWORD_SIGNIN_ENABLED is on
-(`password_signin_enabled`), with reset links by email (Phase 65, `tools/password_reset.py`).
-"""
+"""Teacher registration, login, profile and password management."""
 import asyncio
 import re
+import time
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
@@ -20,9 +10,9 @@ from pydantic import BaseModel, EmailStr, Field
 
 from src.lms_agents.config.feature_flags import browser_assistant_enabled, create_video_enabled, report_share_extension_ids
 
-from src.lms_agents.tools import password_reset
+from src.lms_agents.tools import browser_sessions, password_reset
 from src.lms_agents.tools.auth import hash_password, make_token, require_teacher, verify_password
-from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.db import get_connection, set_identity_context
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.runtime_config import (
     google_signin_configured, password_signin_enabled, signin_origins,
@@ -54,8 +44,8 @@ class LoginRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
+    access_token: str | None = None
+    token_type: str = "cookie"
     teacher_id: str
     email: str
     name: str
@@ -122,9 +112,18 @@ def _choose_origin(requested: str) -> str:
     return wanted if wanted in allowed else allowed[0]
 
 
-def _session(teacher_id: str, email: str, name: str, *, issued_at: int | None = None) -> "TokenResponse":
-    token = make_token(teacher_id, email, idp="password", issued_at=issued_at)
-    return TokenResponse(access_token=token, teacher_id=teacher_id, email=email, name=name)
+async def _session(request: Request, response: Response, teacher_id: str, email: str, name: str,
+                   *, issued_at: float | None = None, idp: str = "password") -> TokenResponse:
+    if browser_sessions.legacy_local_request(request):
+        token = make_token(teacher_id, email, idp=idp, issued_at=issued_at)
+        return TokenResponse(access_token=token, token_type="bearer", teacher_id=teacher_id, email=email, name=name)
+    await browser_sessions.issue(request, response, teacher_id, idp, issued_at or time.time())
+    return TokenResponse(teacher_id=teacher_id, email=email, name=name)
+
+
+@router.post("/logout", status_code=204)
+async def logout(request: Request, response: Response):
+    await browser_sessions.end(request, response)
 
 
 @router.get("/providers")
@@ -133,14 +132,13 @@ async def providers():
     return {"google": google_signin_configured(), "password": password_signin_enabled()}
 
 
-@router.post("/register", response_model=TokenResponse)
+@router.post("/register", response_model=TokenResponse, response_model_exclude_none=True)
 @limiter.limit("10/minute")
-async def register(request: Request, req: RegisterRequest):
-    """
-    Email/password registration. Returns a JWT the client stores as
-    Authorization Bearer for subsequent API calls.
-    """
+async def register(request: Request, req: RegisterRequest, response: Response):
+    """Create a new teacher and start a fresh session."""
+    set_identity_context()
     _require_passwords()
+    await browser_sessions.login_guard(request)
     email = req.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise HTTPException(status_code=400, detail="Invalid email")
@@ -175,21 +173,26 @@ async def register(request: Request, req: RegisterRequest):
         cur.close()
         conn.close()
 
-    return _session(teacher_id, email, req.name.strip())
+    return await _session(request, response, teacher_id, email, req.name.strip())
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, response_model_exclude_none=True)
 @limiter.limit("20/minute")
-async def login(request: Request, req: LoginRequest):
-    """Verify email/password, return a JWT."""
+async def login(request: Request, req: LoginRequest, response: Response):
+    """Verify email/password and rotate the browser session."""
+    set_identity_context()
+    started = time.time()
     _require_passwords()
+    await browser_sessions.login_guard(request)
     email = req.email.strip().lower()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
+        # Wait for a concurrent password reset that holds the row lock. A
+        # login started before a later change is also denied by the cutoff.
         cur.execute(
             """SELECT teacher_id, email, name, password_hash, account_status
-               FROM teachers WHERE email = %s""",
+               FROM teachers WHERE email = %s FOR SHARE""",
             (email,),
         )
         row = cur.fetchone()
@@ -207,7 +210,9 @@ async def login(request: Request, req: LoginRequest):
     if row.get("account_status") == "suspended":
         raise HTTPException(status_code=403, detail="account_suspended")
 
-    return _session(str(row["teacher_id"]), row["email"], row["name"])
+    if row.get("account_status") != "active":
+        raise HTTPException(status_code=403, detail="account_unavailable")
+    return await _session(request, response, str(row["teacher_id"]), row["email"], row["name"], issued_at=started)
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +225,8 @@ async def forgot_password(request: Request, req: ForgotRequest, background: Back
     """Email a reset link. The answer is the same, and immediate, whether or not the
     address has an account; the work happens after the response."""
     _require_passwords()
+    await browser_sessions.login_guard(request)
+    set_identity_context()
     background.add_task(password_reset.request_reset, req.email, _choose_origin(req.origin))
     return {"ok": True}
 
@@ -228,32 +235,37 @@ async def forgot_password(request: Request, req: ForgotRequest, background: Back
 @limiter.limit("20/minute")
 async def check_reset_link(request: Request, req: LinkRequest):
     """Is this link still good? Lets the page say so before the teacher types anything."""
+    set_identity_context()
     _require_passwords()
+    await browser_sessions.login_guard(request)
     email = await asyncio.to_thread(password_reset.link_email, req.token)
     return {"valid": bool(email), "email": email}
 
 
-@router.post("/password/reset", response_model=TokenResponse)
+@router.post("/password/reset", response_model=TokenResponse, response_model_exclude_none=True)
 @limiter.limit("10/minute")
-async def reset_password(request: Request, req: ResetRequest):
+async def reset_password(request: Request, req: ResetRequest, response: Response):
     """Set a new password from an emailed link, end every older session, sign in."""
+    set_identity_context()
     _require_passwords()
+    await browser_sessions.login_guard(request)
     try:
         done = await asyncio.to_thread(password_reset.complete_reset, req.token, req.password)
     except password_reset.PasswordProblem as problem:
         raise HTTPException(status_code=400, detail=str(problem))
     if not done:
         raise HTTPException(status_code=410, detail=LINK_EXPIRED)
-    return _session(done.teacher_id, done.email, done.name, issued_at=done.issued_at)
+    return await _session(request, response, done.teacher_id, done.email, done.name, issued_at=done.issued_at)
 
 
-@router.post("/password/change", response_model=TokenResponse)
+@router.post("/password/change", response_model=TokenResponse, response_model_exclude_none=True)
 @limiter.limit("10/minute")
 async def change_password(
-    request: Request, req: ChangePasswordRequest, teacher_id: str = Depends(require_teacher),
+    request: Request, req: ChangePasswordRequest, response: Response, teacher_id: str = Depends(require_teacher),
 ):
     """Change a known password. Other devices are signed out; this one gets a new token."""
     _require_passwords()
+    await browser_sessions.login_guard(request)
     try:
         done = await asyncio.to_thread(
             password_reset.change_password, teacher_id, req.current_password, req.new_password,
@@ -264,11 +276,11 @@ async def change_password(
         raise HTTPException(status_code=400, detail="Your current password is not right.")
     except password_reset.PasswordProblem as problem:
         raise HTTPException(status_code=400, detail=str(problem))
-    return _session(done.teacher_id, done.email, done.name, issued_at=done.issued_at)
+    return await _session(request, response, done.teacher_id, done.email, done.name, issued_at=done.issued_at)
 
 
 @router.get("/me", response_model=MeResponse)
-async def me(response: Response, teacher_id: str = Depends(require_teacher)):
+async def me(request: Request, response: Response, teacher_id: str = Depends(require_teacher)):
     """Return the current authenticated teacher's profile."""
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -291,6 +303,9 @@ async def me(response: Response, teacher_id: str = Depends(require_teacher)):
         raise HTTPException(status_code=404, detail="Teacher not found")
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Vary"] = "Authorization"
+    if session := getattr(request.state, "web_session", None):
+        response.headers[browser_sessions.CSRF] = session["csrf"]
+        response.headers["Vary"] = "Origin, Cookie"
     return MeResponse(
         teacher_id=str(row["teacher_id"]),
         email=row["email"],

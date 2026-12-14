@@ -3,7 +3,7 @@
 import ExportPopover from '@/components/exports/ExportPopover';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, FileDown, Loader2, X } from 'lucide-react';
-import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
+import { apiFetch, apiRequest } from '@/lib/api';
 import GoogleIcon from '@/components/GoogleIcon';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
@@ -68,9 +68,7 @@ export default function WeekFiles({ planId, fileBase = 'week', disabled = false,
   async function download(format) {
     setOpen(false); setBusy(format); setResult(null);
     try {
-      const res = await fetch(`${API_BASE}/api/v1/next-week/${planId}/week.${format}`, {
-        headers: { Authorization: `Bearer ${getAuthToken()}` },
-      });
+      const res = await apiRequest(`/api/v1/next-week/${planId}/week.${format}`);
       if (!res.ok) throw new Error('The file could not be made. Try again.');
       const url = URL.createObjectURL(await res.blob());
       const link = document.createElement('a');

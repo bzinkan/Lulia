@@ -166,10 +166,8 @@ export default function VideoPickerModal({
 
 
 function PickCard({ video, selected, onClick }) {
-  const thumbSrc = video.thumbnail_url
-    ? (video.thumbnail_url.startsWith('http')
-        ? video.thumbnail_url
-        : `${process.env.NEXT_PUBLIC_S3_PUBLIC_URL || 'http://localhost:9000/lulia-generated'}/${video.thumbnail_url}`)
+  const thumbSrc = video.thumbnail_url?.startsWith('http')
+    ? video.thumbnail_url
     : video.hosting_type === 'youtube_embed' && video.youtube_video_id
       ? `https://img.youtube.com/vi/${video.youtube_video_id}/mqdefault.jpg`
       : null;
@@ -192,7 +190,7 @@ function PickCard({ video, selected, onClick }) {
       )}
       <div className="relative w-full aspect-video" style={{ background: '#000' }}>
         {thumbSrc ? (
-          <img src={thumbSrc} alt="" className="w-full h-full object-cover" />
+          <img crossOrigin={thumbSrc.includes('/assignments/files/') ? 'use-credentials' : undefined} src={thumbSrc} alt="" className="w-full h-full object-cover" />
         ) : (
           <div className="w-full h-full flex items-center justify-center">
             <Play className="w-8 h-8" style={{ color: 'white' }} />

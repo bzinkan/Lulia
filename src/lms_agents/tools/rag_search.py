@@ -5,7 +5,10 @@ Used by Content Agent, QA Agent, and Video Script Agent to find relevant
 curriculum materials before generating content.
 """
 import logging
-from psycopg2.extras import RealDictCursor, Json
+from contextlib import closing
+from uuid import UUID
+
+from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.bedrock_embedding import embed_text
 from src.lms_agents.tools.db import get_connection
@@ -14,6 +17,27 @@ log = logging.getLogger(__name__)
 
 # Open, shared sources any teacher's search may use.
 SHARED_LANES = ("oer_textbook", "openstax", "libretexts", "loc")
+SYSTEM_TEACHER = "00000000-0000-0000-0000-000000000000"
+
+
+class ClassUnavailable(ValueError):
+    """The requested class does not belong to the signed-in teacher."""
+
+
+def require_class_owner(teacher_id, class_id, *, connection=None):
+    """Check before incurring embedding costs, including in background tasks."""
+    if class_id is None:
+        return
+    try:
+        owner, course = str(UUID(str(teacher_id))), str(UUID(str(class_id)))
+    except ValueError as exc:
+        raise ClassUnavailable from exc
+    from contextlib import nullcontext
+    lease = nullcontext(connection) if connection is not None else closing(get_connection())
+    with lease as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM classes WHERE teacher_id=%s AND class_id=%s", (owner, course))
+        if not cur.fetchone():
+            raise ClassUnavailable
 
 
 def search_kb(
@@ -35,6 +59,7 @@ def search_kb(
 
     Returns empty list if embedding fails (Bedrock unavailable).
     """
+    require_class_owner(teacher_id, class_id)
     query_embedding = embed_text(query)
     if query_embedding is None:
         log.warning("Query embedding failed — returning empty results")
@@ -45,23 +70,18 @@ def search_kb(
     conditions = ["ks.processing_status = 'complete'"]
     params: list = []
 
-    if class_id and teacher_id:
-        # Class-scoped: class content + teacher-wide content + system OER
-        conditions.append(
-            "(ks.class_id = %s::uuid"
-            " OR (ks.teacher_id = %s::uuid AND ks.scope = 'teacher')"
-            " OR ks.upload_lane IN ('oer_textbook', 'openstax'))"
-        )
-        params.extend([class_id, teacher_id])
-    elif teacher_id:
-        # Search both teacher's own content AND system-level OER content
-        conditions.append("(ks.teacher_id = %s::uuid OR ks.upload_lane = 'oer_textbook')")
+    # A lane name alone never makes an upload public. prod_seed.py assigns
+    # shared books to the zero UUID and never attaches them to a class.
+    allowed = ["(ks.teacher_id = %s::uuid AND ks.class_id IS NULL AND ks.upload_lane IN %s)"]
+    params.extend([SYSTEM_TEACHER, SHARED_LANES])
+    if teacher_id and str(teacher_id) != SYSTEM_TEACHER:
+        private = "ks.teacher_id = %s::uuid"
         params.append(teacher_id)
-    else:
-        # No teacher given: shared open material only. A teacher's own uploads and
-        # linked Drive files never reach another teacher's prompt (Phase 77).
-        conditions.append("ks.upload_lane IN %s")
-        params.append(SHARED_LANES)
+        if class_id:
+            private += " AND (ks.class_id = %s::uuid OR (ks.class_id IS NULL AND ks.scope = 'teacher'))"
+            params.append(class_id)
+        allowed.append(f"({private})")
+    conditions.append("(" + " OR ".join(allowed) + ")")
     if subject:
         conditions.append("ks.subject ILIKE %s")
         params.append(f"%{subject}%")
@@ -119,6 +139,10 @@ def search_teacher_plans(query: str, teacher_id: str | None, class_id: str | Non
     hidden before the passages were stored. Empty when anything is missing.
     """
     if not query or not teacher_id or not class_id:
+        return []
+    try:
+        require_class_owner(teacher_id, class_id)
+    except ClassUnavailable:
         return []
     query_embedding = embed_text(query)
     if query_embedding is None:

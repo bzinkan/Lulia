@@ -122,11 +122,14 @@ async def create_diagram_activity(
 @router.get("/{activity_id}/info")
 async def activity_info(activity_id: UUID, conn=Depends(get_db)):
     """Public endpoint — students load activity content from here."""
+    from src.lms_agents.tools.db import set_student_activity
+    set_student_activity(activity_id)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT activity_id, interactive_template_id, content_json,
                   max_attempts, time_limit_seconds, show_answers_after, status
-           FROM interactive_activities WHERE activity_id = %s AND status = 'live'""",
+           FROM interactive_activities WHERE activity_id = %s AND status = 'live'
+             AND (expires_at IS NULL OR expires_at>now())""",
         (str(activity_id),),
     )
     row = cur.fetchone()
@@ -139,12 +142,16 @@ async def activity_info(activity_id: UUID, conn=Depends(get_db)):
 @router.post("/{activity_id}/submit")
 async def submit_response(activity_id: UUID, req: SubmitInteractiveRequest):
     """Student submits responses — no auth required."""
+    from src.lms_agents.tools.db import set_student_activity
+    set_student_activity(activity_id)
     result = submit_interactive_response(
         activity_id=str(activity_id),
         student_name=req.student_name,
         responses=req.responses,
         time_spent=req.time_spent,
     )
+    if result.get("error"):
+        return JSONResponse({"error": "Activity not found or expired"}, status_code=404)
     return result
 
 

@@ -263,7 +263,13 @@ def test_the_word_file_downloads_for_its_owner_only(owner):
     aid = _stored(a["teacher_id"], {**_row(), "answer_key": {"answer_key": []}}, owner["class_id"])
     r = httpx.get(f"{API}/api/v1/assignments/{aid}/docx", params={"variant": "teacher", "download": 1}, headers=_auth(a), timeout=60)
     assert r.status_code == 200, r.text
-    assert r.json()["docx_url"] and ".docx" in r.json()["docx_url"].split("?")[0]
+    url = r.json()["docx_url"]
+    assert "/api/v1/assignments/files/" in url and aid not in url
+    downloaded = httpx.get(url, headers=_auth(a), timeout=30)
+    assert downloaded.status_code == 200 and downloaded.content.startswith(b"PK")
+    assert ".docx" in downloaded.headers["content-disposition"]
+    assert httpx.get(url, headers=_auth(b), timeout=15).status_code in (403, 404)
+    assert httpx.get(url, timeout=15).status_code in (401, 403, 404)
     assert httpx.get(f"{API}/api/v1/assignments/{aid}/docx", headers=_auth(b), timeout=30).status_code == 403
     deck = _stored(a["teacher_id"], _deck_row())
     assert httpx.get(f"{API}/api/v1/assignments/{deck}/docx", headers=_auth(a), timeout=30).status_code == 409

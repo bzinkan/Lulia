@@ -9,6 +9,7 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.ownership import owned_job
 from src.lms_agents.inngest.functions.assignment_generation import _on_assignment_failure, _usage, check_funds_for, publish_material
 from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools import key_terms
@@ -24,6 +25,7 @@ log = logging.getLogger(__name__)
     concurrency=[inngest.Concurrency(limit=5)],
     on_failure=_on_assignment_failure,
 )
+@owned_job("material")
 async def key_terms_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
     wo, aid = ctx.event.data["work_order"], ctx.event.data["assignment_id"]
 

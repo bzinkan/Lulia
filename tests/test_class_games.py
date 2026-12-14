@@ -365,7 +365,7 @@ def test_bingo_prints_a_calling_sheet_and_a_different_card_for_every_student(sch
     printed = httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(a), json={"cards": 5}, timeout=120)
     assert printed.status_code == 200, printed.text
     assert printed.json()["cards"] == 5
-    pdf = httpx.get(printed.json()["pdf_url"], timeout=30)
+    pdf = httpx.get(printed.json()["pdf_url"], headers=_auth(a), timeout=30)
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
     doc = fitz.open(stream=pdf.content, filetype="pdf")
     text = [page.get_text() for page in doc]
@@ -376,7 +376,8 @@ def test_bingo_prints_a_calling_sheet_and_a_different_card_for_every_student(sch
     assert not re.search("Zebediah|Ottoline", "\n".join(text)), "no student is named on a card"
     # The same game and number of cards is the same file; with no number, a card a student.
     again = httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(a), json={"cards": 5}, timeout=120)
-    assert again.json()["pdf_url"].split("?")[0] == printed.json()["pdf_url"].split("?")[0]
+    assert again.json()["pdf_url"] != printed.json()["pdf_url"]  # fresh grant, same cached bytes
+    assert httpx.get(again.json()["pdf_url"], headers=_auth(a), timeout=30).content == pdf.content
     assert httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(a), json={}, timeout=120).json()["cards"] == 3
     # A laptop game has no cards, and a paper game keeps no score.
     assert httpx.post(f"{API}/api/v1/class-games/{school['laptop']}/print", headers=_auth(a), json={}, timeout=30).status_code == 409
@@ -689,7 +690,7 @@ def test_loop_cards_from_the_classes_words_print_a_page_for_the_teacher_and_the_
     printed = httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(t), json={}, timeout=120)
     assert printed.status_code == 200, printed.text
     assert printed.json()["cards"] == 11
-    pdf = httpx.get(printed.json()["pdf_url"], timeout=30)
+    pdf = httpx.get(printed.json()["pdf_url"], headers=_auth(t), timeout=30)
     doc = fitz.open(stream=pdf.content, filetype="pdf")
     text = [page.get_text() for page in doc]
     assert len(doc) == 1 + 2, "the teacher's page, then eight cards a page"
@@ -699,7 +700,7 @@ def test_loop_cards_from_the_classes_words_print_a_page_for_the_teacher_and_the_
     assert all(w["word"] in cards for w in words[:11])
     assert not re.search("Zebediah|Ottoline", "\n".join(text)), "no student is named on a card"
     again = httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(t), json={}, timeout=120)
-    assert again.json()["pdf_url"].split("?")[0] == printed.json()["pdf_url"].split("?")[0], "made once"
+    assert httpx.get(again.json()["pdf_url"], headers=_auth(t), timeout=30).content == pdf.content, "made once"
     # A word can be taken out until the loop would be too short, and a paper game keeps no score.
     for q in game["questions"][:3]:
         assert httpx.delete(f"{API}/api/v1/class-games/{game['game_id']}/questions/{q['id']}", headers=_auth(t), timeout=15).status_code == 200
@@ -735,7 +736,7 @@ def test_around_the_room_prints_a_key_the_wall_cards_and_a_strip_a_student(lab):
     assert (game["game"], game["way"], game["count"], game["from"]) == ("room", "paper", 12, "sheets"), "twelve of the thirteen"
     printed = httpx.post(f"{API}/api/v1/class-games/{game['game_id']}/print", headers=_auth(t), json={"cards": 5}, timeout=120)
     assert printed.status_code == 200, printed.text
-    doc = fitz.open(stream=httpx.get(printed.json()["pdf_url"], timeout=30).content, filetype="pdf")
+    doc = fitz.open(stream=httpx.get(printed.json()["pdf_url"], headers=_auth(t), timeout=30).content, filetype="pdf")
     text = [page.get_text() for page in doc]
     assert len(doc) == 1 + 6 + 2, "a key, two wall cards a page, four strips a page"
     assert "around the room" in text[0].lower() and "The loop:" in text[0] and "your key" in text[0].lower()

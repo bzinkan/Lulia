@@ -18,6 +18,7 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.ownership import owned_job
 from src.lms_agents.inngest.threads import in_thread
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ log = logging.getLogger(__name__)
     retries=1,
     concurrency=[inngest.Concurrency(limit=5)],
 )
+@owned_job("video")
 async def video_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
     data = ctx.event.data
     aid = data["assignment_id"]

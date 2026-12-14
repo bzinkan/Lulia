@@ -3,14 +3,14 @@ Extended Admin API — moderation, support, features, announcements, billing.
 All routes require X-Admin-Token header.
 """
 import os
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 import psycopg2
 from psycopg2.extras import Json, RealDictCursor
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.lms_agents.tools.admin_auth import require_admin, log_admin_action
 from src.lms_agents.tools.db import get_connection
@@ -44,9 +44,9 @@ async def billing_credits(session=Depends(require_admin)):
 
 
 class GrantCreditsRequest(BaseModel):
-    teacher_id: str
-    amount: int
-    bucket: str = "purchased"   # "monthly" (resets on billing cycle) | "purchased" (never expires)
+    teacher_id: UUID
+    amount: int = Field(strict=True, gt=0)
+    bucket: Literal["monthly", "purchased"] = "purchased"
     reason: str = "admin grant"
 
 
@@ -59,17 +59,21 @@ async def admin_grant_credits(req: GrantCreditsRequest, session=Depends(require_
     bucket='purchased' never expires, which is what you want to keep a dev/test
     teacher topped up while CREDITS_ENFORCED is on.
     """
-    from src.lms_agents.tools.credit_manager import grant_credits, get_balance_breakdown
+    from src.lms_agents.tools.credit_manager import grant_credits
+    teacher = str(req.teacher_id)
     res = grant_credits(
-        req.teacher_id, req.amount, reason=req.reason,
+        teacher, req.amount, reason=req.reason,
         granted_by=session.get("email", "admin"), bucket=req.bucket,
     )
+    if not res["success"]:
+        return JSONResponse({"error": "Teacher not found"}, status_code=404)
     log_admin_action(
-        session["email"], "grant_credits", "teacher", req.teacher_id,
+        session["email"], "grant_credits", "teacher", teacher,
         {"amount": req.amount, "bucket": req.bucket},
     )
     return {"granted": req.amount, "bucket": req.bucket, "result": res,
-            "balance": get_balance_breakdown(req.teacher_id)}
+            "balance": {"monthly": res["monthly_after"], "purchased": res["purchased_after"],
+                        "total": res["balance_after"]}}
 
 
 # ========== MODERATION ==========

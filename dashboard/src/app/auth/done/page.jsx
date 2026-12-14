@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { apiFetch, setAuthToken } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { workspaceHome } from '@/lib/studio.mjs';
 import { dashboardReturn } from '@/lib/browserReturn.mjs';
@@ -24,11 +24,11 @@ export default function GoogleSignInDone() {
     (async () => {
       if (!code) { router.replace('/login?google=error'); return; }
       try {
-        const res = await apiFetch('/api/v1/auth/google/exchange', {
+        await apiFetch('/api/v1/auth/google/exchange', {
           method: 'POST',
           body: JSON.stringify({ code }),
         });
-        setAuthToken(res.access_token);
+
         const me = await refresh();
         if (me?.is_super_admin) router.replace(dashboardReturn('/admin'));
         else router.replace(me?.onboarding_complete ? dashboardReturn(workspaceHome(me)) : '/onboarding');

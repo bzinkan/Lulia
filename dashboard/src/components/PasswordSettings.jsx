@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
-import { apiFetch, setAuthToken } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { apiDetail } from '@/components/AuthCard';
 
@@ -41,12 +41,12 @@ export default function PasswordSettings() {
     if (next !== confirm) { setError("The two new passwords don't match."); return; }
     setBusy(true);
     try {
-      const res = await apiFetch('/api/v1/auth/password/change', {
+      await apiFetch('/api/v1/auth/password/change', {
         method: 'POST',
         body: JSON.stringify({ current_password: current, new_password: next }),
       });
-      setAuthToken(res.access_token);
-      await refresh();
+
+      await refresh({ passwordChanged: true });
       setCurrent(''); setNext(''); setConfirm('');
       setNotice('Password changed. Any other device signed in to your account has been signed out.');
     } catch (err) {

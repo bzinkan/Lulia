@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Shield } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { adminFetch, adminPasswordLogin, getAdminToken, openAdminSession } from '@/lib/admin';
+import { useAuth } from '@/components/AuthContext';
+import { adminFetch, openAdminSession } from '@/lib/admin';
 import GoogleButton from '@/components/GoogleButton';
-import { Button, Card, ErrorNote, Loading } from '@/components/admin/AdminUI';
+import { Card, Loading } from '@/components/admin/AdminUI';
 
 const adminNav = [
   { label: 'Today', href: '/admin' },
@@ -18,18 +19,7 @@ const adminNav = [
   { label: 'Audit', href: '/admin/audit' },
 ];
 
-function AdminDoor({ state, onPasswordSuccess }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-
-  async function submit(e) {
-    e.preventDefault();
-    setError('');
-    if (await adminPasswordLogin(email, password)) onPasswordSuccess();
-    else setError('Invalid credentials');
-  }
-
+function AdminDoor({ state }) {
   return (
     <div className="flex items-center justify-center min-h-[60vh]">
       <Card className="w-full max-w-sm">
@@ -44,16 +34,6 @@ function AdminDoor({ state, onPasswordSuccess }) {
           </p>
         )}
         {!state.denied && state.google && <GoogleButton />}
-        {!state.denied && state.password && (
-          <form onSubmit={submit} className="space-y-3 mt-3">
-            <ErrorNote>{error}</ErrorNote>
-            <input aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} type="email" required placeholder="Email"
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={{ border: '1px solid var(--border)' }} />
-            <input aria-label="Password" value={password} onChange={(e) => setPassword(e.target.value)} type="password" required placeholder="Password"
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none" style={{ border: '1px solid var(--border)' }} />
-            <Button tone="primary" className="w-full py-2.5" type="submit">Sign in</Button>
-          </form>
-        )}
       </Card>
     </div>
   );
@@ -61,14 +41,14 @@ function AdminDoor({ state, onPasswordSuccess }) {
 
 export default function AdminLayout({ children }) {
   const pathname = usePathname();
+  const { logout } = useAuth();
   const [door, setDoor] = useState({ checking: true });
   const [waiting, setWaiting] = useState(0);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      if (getAdminToken()) { if (active) setDoor({ open: true }); return; }
-      let providers = { google: false, password: true };
+      let providers = { google: false };
       try { providers = await apiFetch('/api/v1/auth/providers'); } catch { /* use the default */ }
       if (providers.google) {
         const result = await openAdminSession();
@@ -97,9 +77,10 @@ export default function AdminLayout({ children }) {
             <Shield className="w-5 h-5" style={{ color: 'var(--mustard)' }} aria-hidden="true" />
             <span className="font-serif text-lg text-white">Lulia Super Admin</span>
           </div>
-          <Link href="/dashboard" className="text-xs font-bold text-white/70 hover:text-white">
-            Back to Lulia ›
-          </Link>
+          <div className="flex items-center gap-4 text-xs font-bold text-white/80">
+            <Link href="/dashboard" className="hover:text-white">Back to Lulia ›</Link>
+            <button type="button" onClick={() => void logout()} className="hover:text-white">Log out</button>
+          </div>
         </div>
         {door.open && (
           <nav aria-label="Admin" className="flex gap-1 px-4 pb-2 overflow-x-auto">
@@ -123,7 +104,7 @@ export default function AdminLayout({ children }) {
       <main className="p-6 max-w-6xl mx-auto">
         {door.checking && <Loading />}
         {!door.checking && !door.open && (
-          <AdminDoor state={door} onPasswordSuccess={() => setDoor({ open: true })} />
+          <AdminDoor state={door} />
         )}
         {door.open && children}
       </main>

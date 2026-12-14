@@ -179,7 +179,7 @@ def sign_in_google(conn, identity: GoogleIdentity) -> SignInResult:
                           SET google_sub = %s, google_hd = %s, auth_provider = 'google', password_hash = NULL,
                               email_verified_at = NOW(), sessions_valid_after = to_timestamp(%s)
                         WHERE teacher_id = %s""",
-                    (identity.sub, identity.hosted_domain, int(time.time()), row["teacher_id"]),
+                    (identity.sub, identity.hosted_domain, time.time(), row["teacher_id"]),
                 )
                 cur.execute(
                     "UPDATE password_resets SET used_at = NOW() WHERE teacher_id = %s AND used_at IS NULL",

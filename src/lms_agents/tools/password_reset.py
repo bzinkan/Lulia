@@ -63,7 +63,7 @@ class PasswordSet:
     teacher_id: str
     email: str
     name: str
-    issued_at: int       # the new session token's iat; every older token is void
+    issued_at: float       # the new session token's iat; every older token is void
 
 
 def _digest(token: str) -> str:
@@ -204,9 +204,9 @@ def link_email(token: str) -> str | None:
         conn.close()
 
 
-def _store_password(cur, teacher_id: str, password: str, *, proves_email: bool) -> int:
+def _store_password(cur, teacher_id: str, password: str, *, proves_email: bool) -> float:
     """Write the new hash, end older sessions and void open links. Returns the cutoff."""
-    cutoff = int(time.time())
+    cutoff = round(time.time(), 6)
     cur.execute(
         f"""UPDATE teachers
                SET password_hash = %s, password_changed_at = NOW(),
