@@ -376,14 +376,15 @@ def video_comprehension_brief(work_order: dict) -> dict:
     grade, subject = str(work_order.get("grade_level") or ""), work_order.get("subject") or ""
     pack = load_pack(grade, subject) or {}
     rails = judge_rails(grade, subject)
+    quiz = work_order.get("output_template_id") == "quiz_test"
     return {
         "_pack_id": pack.get("_pack_id"),
-        "template_recommendation": {"primary": "worksheet"},
+        "template_recommendation": {"primary": "quiz_test" if quiz else "worksheet"},
         "developmental_constraints": {"reading_level": f"Grade {grade}",
                                       "max_sentence_length_words": rails.get("max_sentence_length_words")},
         "content_rules": {"banned_terms": rails.get("banned_terms", [])},
         "hard_bans_inherited": pack.get("hard_bans") or [],
-        "pedagogy_notes": "Write a viewing-comprehension worksheet for the selected grade. "
+        "pedagogy_notes": f"Write a viewing-comprehension {'quiz' if quiz else 'worksheet'} for the selected grade. "
                           "Use the concrete examples shown or explained in the supplied video evidence. "
                           "Introduce unfamiliar terms in everyday language. Treat this as enrichment when the "
                           "topic falls outside the grade's curriculum sequence; leave inapplicable standards empty.",

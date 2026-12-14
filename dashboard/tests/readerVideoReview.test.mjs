@@ -78,3 +78,21 @@ test('a restricted page or topic fallback sends only original teacher text, neve
       { template_id: 'slide_deck', message: 'Compare rocks and minerals.' });
   }
 });
+
+
+test('a quiz retains the confirmed source, length, question style and focus', async () => {
+  const quiz = { ...youtube, format: 'quiz_test' };
+  const runtime = { sendMessage(_store, _message, reply) { reply(quiz); } };
+  assert.deepEqual(await claimReaderVideo(runtime, hash), quiz);
+  const review = { video: quiz, format: quiz.format, count: '6', questionType: 'short_answer', notes: '  Orbits ' };
+  assert.deepEqual(readerTurn(review), {
+    template_id: 'quiz_test', message: watch + ' about Orbits', question_count: 6, video_question_type: 'short_answer',
+  });
+  assert.equal(readerTurn({ ...review, count: '51' }), null);
+  assert.equal(readerTurn({ ...review, questionType: 'arbitrary' }), null);
+  assert.equal(readerTurn({ ...review, count: '13', format: 'slide_deck' }), null);
+  assert.deepEqual(readerTurn({ ...review, video: nasa, format: 'worksheet' }),
+    { template_id: 'worksheet', message: 'https://svs.gsfc.nasa.gov/14947/ about Orbits', question_count: 6 });
+  assert.deepEqual(readerTurn({ ...review, ownTopic: true }), { template_id: 'quiz_test', message: 'Orbits' });
+  assert.equal(readerTurn({ ...review, video: lookup }), null);
+});

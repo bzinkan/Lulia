@@ -1,6 +1,7 @@
 import { gradeTitle } from './classNames.mjs';
+import { READER_VIDEO_FORMATS } from './readerVideoTransfer.mjs';
 
-const choices = new Set(['worksheet', 'slide_deck', 'approve', 'partial', 'retry', 'cancel']);
+const choices = new Set([...READER_VIDEO_FORMATS, 'approve', 'partial', 'retry', 'cancel']);
 const requestId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Only canonical watch pages are safe to open from history, a draft or a Reader preview. */

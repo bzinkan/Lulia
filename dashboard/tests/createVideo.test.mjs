@@ -8,7 +8,7 @@ const url = `https://www.youtube.com/watch?v=${video_id}`;
 const choice = video_choice => ({ type: 'from_video', video_id, video_request_id, video_choice, label: 'A button' });
 
 test('only the chosen action and its identifiers go back to Create', () => {
-  for (const key of ['worksheet', 'slide_deck', 'approve', 'partial', 'retry', 'cancel']) {
+  for (const key of ['worksheet', 'slide_deck', 'quiz_test', 'approve', 'partial', 'retry', 'cancel']) {
     assert.deepEqual(videoTurn({ ...choice(key), primary: true, token: 'unused', evidence: 'unused' }),
       { action: 'from_video', video_id, video_request_id, video_choice: key });
   }

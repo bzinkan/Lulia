@@ -1,6 +1,6 @@
 import { READER_STORE_ID } from './scoreTableImport.mjs';
 import { videoHost } from './createVideo.mjs';
-import { READER_VIDEO_CLAIM, cleanReaderVideo, readerVideoToken } from './readerVideoTransfer.mjs';
+import { READER_VIDEO_CLAIM, READER_VIDEO_FORMATS, cleanReaderVideo, readerVideoToken } from './readerVideoTransfer.mjs';
 
 /** A one-use handoff stays in memory. The extension may be missing or the selection expired. */
 export function claimReaderVideo(runtime, hash) {
@@ -54,15 +54,30 @@ export function readerMatches(matches) {
 // A second link would make the source ambiguous or turn original work into a video request.
 export const containsLink = text => /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|youtube\.com\/|youtu\.be\/|svs\.gsfc\.nasa\.gov\/)/i.test(text);
 
+export const quizTypes = [
+  { id: 'multiple_choice', label: 'Multiple choice' },
+  { id: 'short_answer', label: 'Short answer' },
+  { id: 'true_false', label: 'True or false' },
+];
+
 /** Only the chosen source, format and teacher's own words belong in a Create turn. */
-export function readerTurn({ video, format, notes, ownTopic, matches = [], selected }) {
+export function readerTurn({ video, format, notes, ownTopic, matches = [], selected, count = '', questionType = '' }) {
   const text = notes.trim();
-  if (!['worksheet', 'slide_deck'].includes(format) || containsLink(text)) return null;
-  if (video.kind === 'topic' || (video.kind === 'lookup' && ownTopic)) {
+  if (!READER_VIDEO_FORMATS.includes(format) || containsLink(text)) return null;
+  if (video.kind === 'topic' || ownTopic) {
     return text ? { template_id: format, message: text } : null;
   }
   const url = video.kind === 'lookup'
     ? matches.find(candidate => candidate.url === selected)?.url : readerVideoUrl(video);
   if (!videoHost(url)) return null;
-  return { template_id: format, message: text ? url + ' about ' + text : url };
+  const turn = { template_id: format, message: text ? url + ' about ' + text : url };
+  if (count !== '') {
+    if (!/^[1-9]\d?$/.test(count) || Number(count) > (format === 'slide_deck' ? 12 : 50)) return null;
+    turn.question_count = Number(count);
+  }
+  if (format === 'quiz_test' && questionType) {
+    if (!quizTypes.some(item => item.id === questionType)) return null;
+    turn.video_question_type = questionType;
+  }
+  return turn;
 }

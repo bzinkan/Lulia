@@ -5,7 +5,7 @@ import { ExternalLink, Loader2, Search } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { friendlyError, gradeLabel } from '@/lib/worksheetLibrary';
 import { videoHost } from '@/lib/createVideo.mjs';
-import { containsLink, readerMatches, readerMatchRequest, readerTurn, readerVideoUrl } from '@/lib/readerVideoReview.mjs';
+import { containsLink, quizTypes, readerMatches, readerMatchRequest, readerTurn, readerVideoUrl } from '@/lib/readerVideoReview.mjs';
 import MaterialIcon from './MaterialIcon';
 
 const messages = {
@@ -16,6 +16,7 @@ const messages = {
 const formats = [
   { id: 'worksheet', label: 'Worksheet', icon: 'worksheet' },
   { id: 'slide_deck', label: 'Teaching slides', icon: 'slides' },
+  { id: 'quiz_test', label: 'Quiz', icon: 'quiz_test' },
 ];
 const field = 'mt-1 block w-full rounded-xl border border-[var(--control-border)] bg-[var(--warm-card)] px-3 py-2 text-sm font-normal';
 
@@ -37,6 +38,9 @@ export default function ReaderVideoReview({ status, onDismiss, ...props }) {
 
 function ReviewForm({ video, activeClass, busy, progress, error, Cost, onDismiss, onCreate }) {
   const [format, setFormat] = useState(video.format);
+  const [count, setCount] = useState('');
+  const [questionType, setQuestionType] = useState('');
+  const maxCount = format === 'slide_deck' ? 12 : 50;
   const [notes, setNotes] = useState('');
   const [ownTopic, setOwnTopic] = useState(video.kind === 'topic');
   const [title, setTitle] = useState(video.title || '');
@@ -49,7 +53,7 @@ function ReviewForm({ video, activeClass, busy, progress, error, Cost, onDismiss
   const classId = activeClass?.class_id;
   const query = lookup && readerMatchRequest(video, title, classId);
   const matches = result?.matches || [];
-  const turn = readerTurn({ video, format, notes, ownTopic, matches, selected });
+  const turn = readerTurn({ video, format, notes, ownTopic, matches, selected, count, questionType });
   const label = formats.find(item => item.id === format).label;
 
   // Create mounts a new review on a class change. Never present results from a previous class.
@@ -85,7 +89,7 @@ function ReviewForm({ video, activeClass, busy, progress, error, Cost, onDismiss
     <p className="cw-intro">{classId
       ? ['Lulia Reader', activeClass.name, gradeLabel(activeClass.grade_level)].filter(Boolean).join(' · ')
       : ownTopic ? 'You can add a class above or start with your topic.' : 'Choose or add a class above so Lulia can use its grade.'}</p>
-    {source && <div className="rounded-xl border border-[var(--border)] bg-[var(--cream)] p-3 break-words">
+    {source && !ownTopic && <div className="rounded-xl border border-[var(--border)] bg-[var(--cream)] p-3 break-words">
       <h2 className="font-bold">{video.title || 'Selected video'}</h2>
       {video.publisher && <p className="mb-1 text-[var(--text-mid)]">{video.publisher}</p>}
       <Preview url={source} title={video.title} />
@@ -118,13 +122,13 @@ function ReviewForm({ video, activeClass, busy, progress, error, Cost, onDismiss
         </div>)}
       </fieldset>}
     </form>}
-    {video.kind === 'lookup' && <button type="button" className="cw-link" disabled={busy || searching}
+    {video.kind !== 'topic' && <button type="button" className="cw-link" disabled={busy || searching}
       onClick={() => { setOwnTopic(!ownTopic); setNotes(''); setSelected(null); }}>
-      {ownTopic ? 'Back to video search' : 'Use my own topic'}
+      {ownTopic ? (source ? 'Back to the video' : 'Back to video search') : 'Use my own notes instead'}
     </button>}
     {ownTopic && <p className="rounded-xl bg-[var(--cream)] p-3">
       {video.kind === 'topic' && 'Lulia can’t analyze this publisher’s video. '}
-      Describe the lesson in your own words. The material will be based on your notes only. Lulia won’t use the video.
+      Describe the lesson in your own words. Lulia will use your topic to find or make material. It won’t analyze the video.
     </p>}
     {(!lookup || selected) && <form className="space-y-4" onSubmit={event => {
       event.preventDefault();
@@ -132,11 +136,25 @@ function ReviewForm({ video, activeClass, busy, progress, error, Cost, onDismiss
     }}>
       <fieldset className="cw-slide-kinds" disabled={busy}>
         <legend>What to make</legend>
-        <div>{formats.map(item => <label key={item.id}>
+        <div>{formats.map(item => <label key={item.id} className={item.id === 'quiz_test' ? 'col-span-full' : undefined}>
           <input type="radio" name="reader-format" checked={format === item.id} onChange={() => setFormat(item.id)} />
           <MaterialIcon kind={item.icon} size={20} /><strong>{item.label}</strong>
         </label>)}</div>
       </fieldset>
+      {!ownTopic && <div className="flex flex-wrap gap-3">
+        <label className="block font-bold">Questions (1 to {maxCount})
+          <input type="number" min={1} max={maxCount} step={1} disabled={busy} className={field}
+            placeholder="Let Lulia choose" value={count} onChange={event => setCount(event.target.value)} />
+        </label>
+        {format === 'quiz_test' && <label className="block font-bold">Question type
+          <select disabled={busy} className={field} value={questionType} onChange={event => setQuestionType(event.target.value)}>
+            <option value="">Mixed</option>
+            {quizTypes.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </label>}
+        {count && (!/^[1-9]\d?$/.test(count) || Number(count) > maxCount) &&
+          <p role="alert">Enter a whole number between 1 and {maxCount}.</p>}
+      </div>}
       <label className="block font-bold">{ownTopic ? 'Your topic or notes' : 'Topic to focus on (optional)'}
         <textarea className={field} value={notes} onChange={event => setNotes(event.target.value)} disabled={busy}
           required={ownTopic} rows={ownTopic ? 4 : 2} autoComplete="off" placeholder={ownTopic

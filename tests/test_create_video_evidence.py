@@ -206,3 +206,15 @@ def test_late_watch_link_requires_trusted_create_marker_and_saved_duration():
     for invalid in [6062, None, "6300", True]:
         video_info["duration_seconds"] = invalid
         assert "url" not in sources.video_answer_sources(assignment)[0]
+
+
+def test_thirty_minute_video_keeps_the_decisive_last_observation(reader):
+    data = _reading("00:15", "15:00", "29:25", duration="30:00")
+    data["points"][-1]["observation"] = "Only at the end does the glacier uncover a hidden valley."
+    reader.return_value = Obj(text=json.dumps(data))
+    _, lesson = _resolve()
+    assert lesson.duration_seconds == 1800 and not lesson.partial
+    result = sources.worksheet_sources(lesson.evidence, KIND, create=True, duration_seconds=lesson.duration_seconds)
+    assert [(s["section"], s["seconds"]) for s in result] == [
+        ("beginning", 15), ("middle", 900), ("end", 1765)]
+    assert "hidden valley" in result[-1]["text"]

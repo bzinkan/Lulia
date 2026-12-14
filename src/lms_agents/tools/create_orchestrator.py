@@ -963,6 +963,7 @@ async def run_turn(
     video_id: str | None = None,
     video_choice: str | None = None,
     video_request_id: str | None = None,
+    video_question_type: str | None = None,
     standard_code: str | None = None,
     catalog_standard_id: str | None = None,
     catalog_grade: str | None = None,
@@ -1007,12 +1008,15 @@ async def run_turn(
                     raise CreateError("I’m already working on this video, so please wait a moment.")
         thread = load_thread(cur, teacher_id, thread_id) if thread_id else new_thread(teacher_id, None)
         ctx = thread["context"]
-        # Both worksheet shortcuts (including Save to Google Slides) should use the same checked
-        # evidence as the reply button. Never convert an unrelated worksheet using this reading.
+        # A slide shortcut must resolve to a sheet from this exact review, including
+        # a worksheet made by the previous client before quiz support.
         if video_turn and action == "slides" and not linked:
             review = ctx.get("video_review") or {}
-            video_turn = bool(review.get("worksheet_id") and review["worksheet_id"] == (artifact_id or ctx.get("artifact_id"))
-                              and "slide_deck" in review.get("choices", []))
+            sheet_ids = set(review.get("sheet_ids", []))
+            if review.get("worksheet_id"):
+                sheet_ids.add(review["worksheet_id"])
+            video_turn = ((artifact_id or ctx.get("artifact_id")) in sheet_ids
+                          and "slide_deck" in review.get("choices", []))
             if video_turn:
                 action, message, video_choice = "from_video", "", "slide_deck"
                 video_id, video_request_id = review["id"], review["request_id"]
@@ -1069,26 +1073,27 @@ async def run_turn(
                 result = await create_video_turn.prepare(
                     conn, cur, thread, cls, message=message, template_id=template_id,
                     question_count=question_count, video_choice=video_choice, video_id=video_id,
-                    video_request_id=video_request_id, followup=action == "from_video")
+                    video_request_id=video_request_id, followup=action == "from_video",
+                    video_question_type=video_question_type)
             state = ctx.get("video_review") or {}
             if not thread.get("title"):
                 thread["title"] = _title_for(state.get("topic") or "Video")
             # A video is its own source, even when sent from a selected standard or day's lesson.
-            if "worksheet" in result or result.get("artifact_id"):
+            if "material" in result or result.get("artifact_id"):
                 for key in ("pending", "pending_topic", "pending_template", "pending_picture", "pending_humanities",
                             "pending_slides", "pending_slides_kind", "slides_sheet",
                             "lesson", "day", "codes", "codes_note", "question_count", "slides_said", "google", "file"):
                     ctx.pop(key, None)
-            if "worksheet" not in result:
+            if "material" not in result:
                 if result.get("artifact_id"):
                     artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
                 reply = _message("lulia", result.pop("text"), kind=result.pop("kind", "video"), **result)
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
-            # Rejoin the existing worksheet path without inheriting a previous lesson or reading.
+            # Rejoin the existing assignment path without inheriting a previous lesson or reading.
             ctx["topic"] = result["topic"]
-            browser_material, question_count = result["worksheet"], result["count"]
-            action, template_id, message = "make", "worksheet", ""
+            browser_material, question_count = result["material"], result["count"]
+            action, template_id, message = "make", result["template_id"], ""
             shaped_like = google = file = None
             illustrate_worksheet = False
 
@@ -1980,7 +1985,7 @@ async def run_turn(
                 return _finish(conn, thread, ctx, reply, artifacts)
             except Exception as exc:  # noqa: BLE001
                 log.error("[Create] enqueue failed (%s)", type(exc).__name__)
-                reply = _message("lulia", "I couldn’t start the video worksheet, so please try again." if video_turn
+                reply = _message("lulia", "I couldn’t start the video questions, so please try again." if video_turn
                                  else f"I could not start that: {exc}", kind="error")
                 if video_turn:
                     reply.update(video=browser_material["video"], actions=create_video_turn.format_buttons(ctx))
@@ -2025,12 +2030,12 @@ async def run_turn(
                 if also else None,
             )
             if video_turn:
-                ctx["video_review"]["worksheet_id"] = new_id
+                ctx["video_review"].setdefault("sheet_ids", []).append(new_id)
                 source = browser_material["video"]
                 reply.update(video=source, actions=create_video_turn.other_format(ctx, tid))
                 quantity = "1 question" if count == 1 else f"{count} questions"
                 by = f" by {source['creator']}" if source.get("creator") else ""
-                reply["text"] = f"Making a worksheet with {quantity} from {source['title']}{by}. {source['coverage']}."
+                reply["text"] = f"Making a {_label(tid)} with {quantity} from {source['title']}{by}. {source['coverage']}."
             thread["messages"].append(reply)
             artifacts = load_artifacts(cur, teacher_id, thread["artifact_ids"])
             return _finish(conn, thread, ctx, reply, artifacts)

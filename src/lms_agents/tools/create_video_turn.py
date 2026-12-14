@@ -7,17 +7,21 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from src.lms_agents.tools import browser_video, checked_video, launch_limits, video_review, youtube_worksheet
-from src.lms_agents.tools.create_video import COUNT, VideoProblem, parse, take_check
+from src.lms_agents.tools.create_video import COUNT, FORMATS, SHEET_FORMATS, VideoProblem, parse, take_check
 from src.lms_agents.tools.roster_privacy import load_roster
 
 log = logging.getLogger(__name__)
 
 LABELS = {
-    "worksheet": "Worksheet", "slide_deck": "Slides with questions",
-    "approve": "Use it anyway", "partial": "Use these parts",
-    "retry": "Try the whole video again", "cancel": "Choose another video",
+    "worksheet": "Worksheet", "slide_deck": "Slides with questions", "quiz_test": "Quiz",
+    "approve": "Use it anyway", "partial": "Use available portion",
+    "retry": "Try the whole video again", "cancel": "Cancel",
 }
-FORMATS = ("worksheet", "slide_deck")
+QUIZ_STYLES = {
+    "multiple_choice": "Use multiple-choice questions only. Include answer choices in each question.",
+    "short_answer": "Use short-answer questions only.",
+    "true_false": "Use true-or-false questions only.",
+}
 STALE = "That choice is no longer available, so please send the video link again."
 
 
@@ -34,9 +38,14 @@ def other_format(ctx, made):
     return format_buttons(ctx)
 
 
+def _over_slide_limit(state):
+    return (state["count"] or 0) > 12 and not state.get("made")
+
+
 def format_buttons(ctx):
     state = ctx["video_review"]
-    return _buttons(state, *(kind for kind in FORMATS if kind not in state.get("made", [])))
+    formats = SHEET_FORMATS if _over_slide_limit(state) else FORMATS
+    return _buttons(state, *(kind for kind in formats if kind not in state.get("made", [])))
 
 
 def _scope(thread, state):
@@ -86,8 +95,8 @@ async def _check(conn, thread, roster, state):
 
 
 async def prepare(conn, cur, thread, cls, *, message, template_id, question_count, video_choice,
-                  video_id, video_request_id, followup):
-    """Return reply arguments or the checked brief for the ordinary worksheet path."""
+                  video_id, video_request_id, followup, video_question_type=None):
+    """Return reply arguments or the checked brief for a worksheet or quiz."""
     ctx = thread["context"]
     teacher = thread["teacher_id"]
     try:
@@ -111,11 +120,12 @@ async def prepare(conn, cur, thread, cls, *, message, template_id, question_coun
             request = parse(message, template_id, question_count)
             state = dict(id=request.video_id, class_id=thread["class_id"], grade=grade,
                          focus=roster.hide(request.topic), directions=roster.hide(request.directions),
-                         kind=request.kind, count=request.count)
+                         kind=request.kind, count=request.count,
+                         question_type=video_question_type if request.kind == "quiz_test" else None)
         kind = state["kind"]
-        if kind == "worksheet":
+        if kind in SHEET_FORMATS:
             launch_limits.check_fresh_cap(teacher, conn)
-        if kind == "slide_deck" and (state["count"] or 0) > 12 and "worksheet" not in state.get("made", []):
+        if kind == "slide_deck" and _over_slide_limit(state):
             raise VideoProblem("Choose up to 12 questions for a video presentation.")
         lesson = None
         if followup and video_choice != "retry":
@@ -151,19 +161,24 @@ async def prepare(conn, cur, thread, cls, *, message, template_id, question_coun
             return dict(text=f"{name} — I could only check part of the video. {video['coverage']}.{limit_note}",
                         video=video, actions=_buttons(state, "partial", "retry", "cancel"))
         if kind is None:
-            return dict(text=f"{name} — {video['coverage']}. What would you like to make?",
+            note = " Presentations can have up to 12 questions." if _over_slide_limit(state) else ""
+            return dict(text=f"{name} — {video['coverage']}.{note} What would you like to make?",
                         video=video, actions=format_buttons(ctx))
 
+        # A format change keeps the checked topic and sources, never the previous
+        # output's directions (e.g. a sheet's length must not exceed the slide cap).
+        if state.get("made"):
+            directions = f"Create {LABELS[kind].lower()} on {state['topic']}."
+            if kind == "slide_deck" and not limit_note:
+                count = None
+        if kind == "quiz_test" and state.get("question_type"):
+            directions = f"{directions} {QUIZ_STYLES[state['question_type']]}".strip()
         material = dict(video=video, directions=directions,
                         reference=dict(title=lesson.title, evidence_kind=lesson.evidence_kind, sources=sources))
-        if kind == "worksheet":
-            return dict(worksheet=material, topic=state["topic"], count=count)
+        if kind in SHEET_FORMATS:
+            return dict(material=material, template_id=kind, topic=state["topic"], count=count)
         aid = str(uuid4())
         directions = f"Topic: {state['topic']}. {directions}"
-        if "worksheet" in state.get("made", []):
-            directions = f"Topic: {state['topic']}. Make a presentation with questions."
-            if not limit_note:
-                count = None
         if count:
             video["question_count"] = count
         try:

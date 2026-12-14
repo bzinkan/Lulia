@@ -7,12 +7,15 @@ from src.lms_agents.tools import create_slides
 from src.lms_agents.tools.browser_video import youtube_watch_id
 
 LINK = re.compile(r"""(?<![\w@])(?:[a-z][a-z0-9+.-]*://|www\.|(?:m\.)?youtube\.com/|youtu\.be/)[^\s<>"']+""", re.I)
+SHEET_FORMATS = ("worksheet", "quiz_test")
+FORMATS = ("worksheet", "slide_deck", "quiz_test")
+QUIZ = re.compile(r"\b(?:quiz(?:zes)?|tests?)\b", re.I)
 SHEET = re.compile(r"\b(?:work\s?sheets?|sheets?)\b", re.I)
 COUNT = re.compile(r"\b(\d+)[\s-]*(?:discussion\s+|comprehension\s+)?(?:questions?|problems?|items?)\b", re.I)
 REQUEST = re.compile(
     r"\b(?:make|give|prepare|build|create|write|generate|turn|use|using|based|from|for|of|in|into|out|with|and|or|"
     r"on|about|covering|focus(?:ing)?|the|this|that|it|me|my|a|an|some|video|youtube|watch|link|clip|"
-    r"please|i|need|want|could|can|would|you|students?|class|kids|work\s?sheets?|sheets?|"
+    r"please|i|need|want|could|can|would|you|students?|class|kids|quiz(?:zes)?|tests?|work\s?sheets?|sheets?|"
     r"slides?(?:how)?s?|deck|power\s?point|presentations?|google|pptx?|questions?|answers?|key|discussion|"
     r"comprehension|printable|pdf|word|docx?|easy|easier|short|simple|quick|grade|\d+(?:st|nd|rd|th)\s+graders?)\b", re.I)
 FOCUS = re.compile(r"\b(?:focus(?:ing)? on|about|covering|on)\s+(?!(?:this|the) video\b)(.+)", re.I)
@@ -44,19 +47,21 @@ def parse(message, template_id=None, question_count=None):
     if not video_id:
         raise VideoProblem("Use Lulia Reader on the video page, or paste a public YouTube or NASA SVS video link.")
     words = " ".join(LINK.sub(" ", message).split()).strip(" ,.-")
-    sheet = bool(SHEET.search(words))
-    slides = create_slides.kind(words, sheet_named=sheet)
-    kind = template_id if template_id in ("worksheet", "slide_deck") else None
-    if slides in (create_slides.TEACH, create_slides.ASK) or (slides and not sheet and
-            not re.search(r"\b(?:fill in|students? (?:type|fill)|student slides|fillable)\b", words, re.I)):
-        kind = "slide_deck"
-    elif sheet:
-        kind = "worksheet"
-    elif slides == create_slides.STUDENT:
-        kind = None
+    # A selected card is authoritative, even for a focus such as "microscope slides".
+    kind = template_id if template_id in FORMATS else None
+    if not kind:
+        sheet = bool(SHEET.search(words))
+        slides = create_slides.kind(words, sheet_named=sheet)
+        if slides in (create_slides.TEACH, create_slides.ASK) or (slides and not sheet and
+                not re.search(r"\b(?:fill in|students? (?:type|fill)|student slides|fillable)\b", words, re.I)):
+            kind = "slide_deck"
+        elif sheet:
+            kind = "worksheet"
+        elif QUIZ.search(words):
+            kind = "quiz_test"
     count_match = COUNT.search(words)
     count = question_count
-    if count_match:
+    if count_match and count is None:
         digits = count_match[1].lstrip("0") or "0"
         if len(digits) > 2:
             raise VideoProblem("Choose between 1 and 50 questions.")
