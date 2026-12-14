@@ -12,21 +12,25 @@ const call = (uri) => context.handler({ request: { uri } });
 
 const served = {
   '/lulia-activities/activities/abc/index.html': '/activities/abc/index.html',
-  '/lulia-uploads/images/t/i/photo.png': '/images/t/i/photo.png',
   '/lulia-generated/worksheets/a/sheet.pdf': '/worksheets/a/sheet.pdf',
-  '/lulia-generated/plans/p.pdf': '/plans/p.pdf',
   '/lulia-generated/decks/r/s001.png': '/decks/r/s001.png',
   '/lulia-generated/hotspots/i.png': '/hotspots/i.png',
-  '/lulia-generated/uploads/u.pdf': '/uploads/u.pdf',
-  '/lulia-generated/videos/v.mp4': '/videos/v.mp4',
-  '/lulia-generated/library/uploads/v.mp4': '/library/uploads/v.mp4',
-  '/lulia-generated/images/t/i/a.png': '/images/t/i/a.png',
+  '/lulia-generated/library/pd/v.mp4': '/library/pd/v.mp4',
 };
 for (const [uri, origin] of Object.entries(served)) {
   assert.strictEqual(call(uri).uri, origin, uri);
 }
 
 const blocked = [
+  '/lulia-uploads/images/t/i/photo.png',
+  '/lulia-generated/plans/p.pdf',
+  '/lulia-generated/uploads/u.pdf',
+  '/lulia-generated/videos/v.mp4',
+  '/lulia-generated/library/uploads/v.mp4',
+  '/lulia-generated/images/t/i/a.png',
+  '/lulia-generated/private/t/uploads/u.pdf',
+  '/lulia-generated/library/pd/%2e%2e/uploads/v.mp4',
+  '/lulia-generated/library/pd/..%2fuploads/v.mp4',
   '/',
   '/lulia-generated/assignments/a/v1/teacher.pdf',
   '/lulia-generated/assignments/a/v1/student.pdf',

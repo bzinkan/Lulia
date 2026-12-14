@@ -266,7 +266,7 @@ function Results({ batch, classes, onAssigned, onResolve, busy }) {
               </div>
               {(!c.student_id || check) && c.name_picture && (
                 <a href={c.name_picture} target="_blank" rel="noreferrer" title="Open the picture full size">
-                  <img src={c.name_picture} alt="Where the name is written on this paper" className="h-16 max-w-[300px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+                  <img crossOrigin="use-credentials" src={c.name_picture} alt="Where the name is written on this paper" className="h-16 max-w-[300px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
                 </a>
               )}
               {!c.student_id && c.plain && c.class_id && rosters[c.class_id] && !list.length && !groups.length && (

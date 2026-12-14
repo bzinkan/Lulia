@@ -25,11 +25,13 @@ def _gemini_client():
     return genai.Client(api_key=api_key)
 
 
-def _fetch_image_bytes(storage_url: str) -> Optional[bytes]:
-    """Download image bytes. Handles MinIO internal (`http://minio:9000/...`)
-    and public (`http://localhost:9000/...`) URLs — the caption step runs
-    server-side so we rewrite localhost → minio when needed."""
-    return storage.read_public_bytes(storage_url)
+def _fetch_image_bytes(row: dict) -> Optional[bytes]:
+    from io import BytesIO
+    from src.lms_agents.tools.private_files import image_object
+    bucket, key = image_object(row["storage_url"], row["teacher_id"], row["image_id"])
+    data = BytesIO()
+    storage.get_to_fileobj(bucket, key, data)
+    return data.getvalue()
 
 
 def _detect_media_type(b: bytes) -> str:
@@ -112,7 +114,7 @@ def caption_teacher_image(image_id: str) -> bool:
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT image_id, storage_url FROM teacher_images WHERE image_id = %s",
+        "SELECT image_id, teacher_id, storage_url FROM teacher_images WHERE image_id = %s",
         (image_id,),
     )
     row = cur.fetchone()
@@ -121,7 +123,12 @@ def caption_teacher_image(image_id: str) -> bool:
         log.warning(f"[ImageCaptioner] No row for image_id={image_id}")
         return False
 
-    image_bytes = _fetch_image_bytes(row["storage_url"])
+    try:
+        image_bytes = _fetch_image_bytes(row)
+    except Exception:
+        cur.close()
+        conn.close()
+        return False
     if not image_bytes:
         cur.close(); conn.close()
         return False

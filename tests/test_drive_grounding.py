@@ -97,3 +97,38 @@ def test_a_search_with_no_teacher_never_returns_a_teachers_own_files(monkeypatch
         assert result["source_name"] not in ("My upload",) and "Private plans" not in result["source_name"]
     owned = rag_search.search_kb("comparing fractions", teacher_id=teacher["teacher_id"], class_id=source["class_id"], top_k=50)
     assert any("Private plans" in result["source_name"] for result in owned)
+
+
+def test_knowledge_boundary_before_embeddings_and_in_background(monkeypatch):
+    import pytest
+    from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth
+
+    monkeypatch.setenv("DEV_AUTH_BYPASS", "0")
+    _fixed_embeddings(monkeypatch)
+    pairs = [_teacher_with_drive("search-a"), _teacher_with_drive("search-b")]
+    for teacher, cid, source in pairs:
+        sync.ground_drive_text(teacher["teacher_id"], source, {"name": "Identical title"}, PLAN)
+    client = TestClient(app)
+    for (actor, own, _), (other, foreign, _) in (pairs, pairs[::-1]):
+        auth = _auth(actor)
+        params = {"query": "pizza", "class_id": own}
+        result = client.get("/api/v1/knowledge/search", params=params, headers=auth)
+        assert result.status_code == 200 and result.json()["results"]
+        with monkeypatch.context() as guard:
+            guard.setattr(rag_search, "embed_text", lambda *_: pytest.fail("foreign class reached embedder"))
+            for method in ("search", "sources"):
+                res = client.get(f"/api/v1/knowledge/{method}", params={**params, "class_id": foreign}, headers=auth)
+                assert res.status_code == 404 and "pizza" not in res.text
+            with pytest.raises(rag_search.ClassUnavailable):
+                rag_search.search_kb("pizza", actor["teacher_id"], foreign)
+            assert rag_search.search_teacher_plans("pizza", actor["teacher_id"], foreign) == []
+    # A mislabeled private row must never be admitted by its lane alone.
+    _sql("UPDATE knowledge_sources SET upload_lane='openstax' WHERE teacher_id=%s", other["teacher_id"])
+    foreign_sources = {str(r[0]) for r in _sql(
+        "SELECT source_id FROM knowledge_sources WHERE teacher_id=%s", other["teacher_id"])}
+    assert foreign_sources
+    for tid in (None, actor["teacher_id"]):
+        rows = rag_search.search_kb("pizza", teacher_id=tid)
+        assert foreign_sources.isdisjoint(str(row["source_id"]) for row in rows)

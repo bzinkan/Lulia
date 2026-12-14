@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { Loader2, X } from 'lucide-react';
-import { API_BASE, getAuthToken } from '@/lib/api';
+import { apiRequest } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import PrintDialog from '@/components/PrintDialog';
 import { problemText, useLulia } from './LuliaContext';
@@ -32,7 +32,7 @@ function DraftPreview({ assignmentId, title, onClose }) {
 
   useEffect(() => {
     let live = true;
-    fetch(`${API_BASE}/api/v1/assignments/${assignmentId}/preview`, { headers: { Authorization: `Bearer ${getAuthToken()}` } })
+    apiRequest(`/api/v1/assignments/${assignmentId}/preview`)
       .then((r) => { if (!r.ok) throw new Error('The preview could not be opened.'); return r.text(); })
       .then((text) => { if (live) setHtml(text); })
       .catch((e) => { if (live) setError(plainError(e, 'The preview could not be opened.')); });

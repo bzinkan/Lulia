@@ -9,8 +9,7 @@ locals {
 
   # What the files address may serve, by bucket. Mirrors files_gate.js.
   public_prefixes = {
-    uploads    = ["images"]
-    generated  = ["decks", "hotspots", "images", "library", "plans", "uploads", "videos", "worksheets"]
+    generated  = ["decks", "hotspots", "library/pd", "worksheets"]
     activities = ["activities"]
   }
 
@@ -166,7 +165,7 @@ resource "aws_cloudfront_distribution" "files" {
   }
 
   dynamic "ordered_cache_behavior" {
-    for_each = { uploads = "/lulia-uploads/*", activities = "/lulia-activities/*" }
+    for_each = { activities = "/lulia-activities/*" }
 
     content {
       path_pattern           = ordered_cache_behavior.value

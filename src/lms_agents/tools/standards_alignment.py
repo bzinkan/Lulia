@@ -24,34 +24,7 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 def ensure_standards_schema():
-    """Add alignment columns if they don't exist. Idempotent."""
-    conn = get_connection()
-    cur = conn.cursor()
-    try:
-        cur.execute("""
-            ALTER TABLE standards
-                ADD COLUMN IF NOT EXISTS embedding VECTOR(1024);
-        """)
-        cur.execute("""
-            ALTER TABLE knowledge_chunks
-                ADD COLUMN IF NOT EXISTS reading_level REAL;
-        """)
-        cur.execute("""
-            ALTER TABLE knowledge_chunks
-                ADD COLUMN IF NOT EXISTS grade_bands TEXT[] DEFAULT '{}';
-        """)
-        cur.execute("""
-            ALTER TABLE knowledge_chunks
-                ADD COLUMN IF NOT EXISTS alignment_scores JSONB DEFAULT '[]';
-        """)
-        conn.commit()
-        log.info("Standards alignment schema verified")
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        cur.close()
-        conn.close()
+    """Compatibility for offline importers. Alembic owns the schema."""
 
 
 # ---------------------------------------------------------------------------
@@ -495,7 +468,9 @@ def retrieve_for_standard(standard_code, grade_band=None, subject=None, top_k=10
                 AND a->>'strength' = 'strong'
             )
         """
-        params = [standard_code]
+        from src.lms_agents.tools.rag_search import SYSTEM_TEACHER, SHARED_LANES
+        query += " AND ks.teacher_id=%s AND ks.class_id IS NULL AND ks.upload_lane IN %s"
+        params = [standard_code, SYSTEM_TEACHER, SHARED_LANES]
 
         if grade_band:
             query += " AND %s = ANY(kc.grade_bands)"
@@ -561,7 +536,9 @@ def retrieve_for_teaching_assignment(standard_codes, grade, subject, top_k=10):
             CROSS JOIN LATERAL jsonb_array_elements(kc.alignment_scores) AS a(val)
             WHERE a.val->>'code' = ANY(%s)
         """
-        params = [standard_codes]
+        from src.lms_agents.tools.rag_search import SYSTEM_TEACHER, SHARED_LANES
+        query += " AND ks.teacher_id=%s AND ks.class_id IS NULL AND ks.upload_lane IN %s"
+        params = [standard_codes, SYSTEM_TEACHER, SHARED_LANES]
 
         if grade_band:
             query += " AND %s = ANY(kc.grade_bands)"

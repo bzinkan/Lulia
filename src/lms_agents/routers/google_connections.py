@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from src.lms_agents.tools import google_connections as connections
+from src.lms_agents.tools import browser_sessions, google_connections as connections
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.runtime_config import signin_origins
@@ -47,10 +47,11 @@ def _cookie_path(provider: Provider) -> str:
     return urlsplit(connections.provider_config(provider).redirect_uri).path
 
 
-def _settings_redirect(origin: str, provider: Provider, result: str) -> RedirectResponse:
+def _settings_redirect(origin: str, provider: Provider, result: str, *, clear_cookie: bool = True) -> RedirectResponse:
     query = urlencode({"google_integration": provider, "google_result": result})
     response = RedirectResponse(f"{origin}/settings?{query}", status_code=303, headers=_PRIVATE_HEADERS)
-    response.delete_cookie(_cookie_name(provider), path=_cookie_path(provider))
+    if clear_cookie:
+        response.delete_cookie(_cookie_name(provider), path=_cookie_path(provider))
     return response
 
 
@@ -71,7 +72,7 @@ async def start(
     try:
         url = await run_in_threadpool(
             connections.prepare_authorization, teacher_id, provider, origin,
-            bool(req and req.write), bool(req and req.roster),
+            bool(req and req.write), bool(req and req.roster), browser_sessions.handoff_digest(request),
         )
     except connections.GoogleConnectionError as exc:
         raise _teacher_error(exc) from exc
@@ -82,9 +83,10 @@ async def start(
 @limiter.limit("30/minute")
 async def authorize(request: Request, provider: Provider, handoff: str = Query(default="", max_length=100)):
     try:
-        url, browser_secret = await run_in_threadpool(connections.begin_authorization, provider, handoff)
+        url, browser_secret = await run_in_threadpool(
+            connections.begin_authorization, provider, handoff, browser_sessions.handoff_digest(request))
     except connections.GoogleConnectionError:
-        return _settings_redirect(signin_origins()[0], provider, "failed")
+        return _settings_redirect(signin_origins()[0], provider, "failed", clear_cookie=False)
     response = RedirectResponse(url, status_code=303, headers=_PRIVATE_HEADERS)
     response.set_cookie(
         _cookie_name(provider), browser_secret, max_age=connections.STATE_SECONDS, httponly=True,
@@ -105,9 +107,10 @@ async def callback(
     try:
         attempt = await run_in_threadpool(
             connections.consume_authorization, provider, state, request.cookies.get(_cookie_name(provider), ""),
+            browser_sessions.handoff_digest(request),
         )
     except connections.GoogleConnectionError:
-        return _settings_redirect(signin_origins()[0], provider, "failed")
+        return _settings_redirect(signin_origins()[0], provider, "failed", clear_cookie=False)
     origin = attempt["origin"] if attempt["origin"] in signin_origins() else signin_origins()[0]
     result = "failed"
     try:

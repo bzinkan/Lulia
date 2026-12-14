@@ -50,18 +50,28 @@ def check_closed_doors(client: httpx.Client, api: str, files: str) -> None:
         expect(private.status_code == 403, f"{path} answered {private.status_code} on the public file address.")
 
 
-def check_signed_in(client: httpx.Client, api: str, email: str, password: str, assignment_id: str) -> None:
-    login = client.post(f"{api}/api/v1/auth/login", json={"email": email, "password": password})
+def check_signed_in(client: httpx.Client, site: str, api: str, email: str, password: str, assignment_id: str) -> None:
+    headers = {"Origin": site, "X-Lulia-Client": "dashboard"}
+    login = client.post(f"{api}/api/v1/auth/login", headers=headers, json={"email": email, "password": password})
     expect(login.status_code == 200, f"The smoke account could not sign in ({login.status_code}).")
-    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-    expect(client.get(f"{api}/api/v1/auth/me", headers=headers).status_code == 200, "/auth/me failed when signed in.")
-    expect(client.get(f"{api}/api/v1/class-folders", headers=headers).status_code == 200, "Class folders failed.")
-    pdf = client.get(f"{api}/api/v1/assignments/{assignment_id}/pdf", headers=headers, timeout=120)
-    expect(pdf.status_code == 200, f"The PDF could not be made ({pdf.status_code}).")
-    url = pdf.json().get("url")
-    expect(bool(url), "The PDF answer had no link.")
-    stored = client.get(url, timeout=60)
-    expect(stored.status_code == 200 and stored.content[:4] == b"%PDF", "The PDF link did not return a PDF.")
+    expect("__Host-lulia" in login.cookies and "access_token" not in login.json(), "Browser session unavailable.")
+    csrf = login.headers.get("X-Lulia-CSRF")
+    expect(bool(csrf), "Login returned no session binding.")
+    headers["X-Lulia-CSRF"] = csrf
+    try:
+        me = client.get(f"{api}/api/v1/auth/me", headers=headers)
+        expect(me.status_code == 200 and me.json()["teacher_id"] == login.json()["teacher_id"], "Identity changed.")
+        expect(client.get(f"{api}/api/v1/class-folders", headers=headers).status_code == 200, "Class folders failed.")
+        pdf = client.get(f"{api}/api/v1/assignments/{assignment_id}/pdf", headers=headers, timeout=120)
+        expect(pdf.status_code == 200, f"The PDF could not be made ({pdf.status_code}).")
+        url = pdf.json().get("url") or pdf.json().get("pdf_url")
+        expect(bool(url), "The PDF answer had no link.")
+        stored = client.get(url, headers={"Origin": site}, timeout=60)
+        expect(stored.status_code == 200 and stored.content[:4] == b"%PDF", "The PDF link did not return a PDF.")
+    finally:
+        logout = client.post(f"{api}/api/v1/auth/logout", headers=headers)
+        expect(logout.status_code == 204, "Logout failed.")
+    expect(client.get(f"{api}/api/v1/auth/me", headers=headers).status_code == 401, "Session remained active.")
 
 
 def with_retries(step: Callable[[], None], attempts: int = 6, wait: float = 10, sleep=time.sleep) -> None:
@@ -93,7 +103,7 @@ def main() -> int:
             with_retries(lambda: check_closed_doors(client, api, files))
             print("ok: sign-in is available, login is required, private files are blocked")
             if email and password and assignment:
-                with_retries(lambda: check_signed_in(client, api, email, password, assignment), attempts=3)
+                with_retries(lambda: check_signed_in(client, site, api, email, password, assignment), attempts=3)
                 print("ok: signed in and rendered a real PDF")
             else:
                 print("skipped: signed-in check (no smoke account set up yet)")

@@ -1,0 +1,4 @@
+services:
+  api:
+    environment:
+      DEV_AUTH_BYPASS: "0"

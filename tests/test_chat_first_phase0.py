@@ -48,6 +48,8 @@ def _content():
 # A fake psycopg2 connection that records every execute() call
 # ---------------------------------------------------------------------------
 class _FakeCursor:
+    rowcount = 1
+
     def __init__(self, sink):
         self.sink = sink
 
@@ -132,6 +134,8 @@ def test_store_assignment_persists_full_content_and_provenance(monkeypatch):
         assignment_id=ASSIGNMENT_ID, pedagogy_brief={"_pack_id": "g35_math"},
     )
     sql, params = sink[-1]
+    assert "WHERE assignment_id=%s AND teacher_id=%s" in sql
+    assert params[-2:] == (ASSIGNMENT_ID, TEACHER_ID)
     assert "content_json=%s" in sql and "work_order=%s" in sql and "pack_id=%s" in sql and "renderer=%s" in sql
     adapted = [_adapted(p) for p in params]
     stored_content = next(p for p in adapted if isinstance(p, dict) and "scaffolds" in p)
@@ -349,7 +353,11 @@ def test_stored_assignment_round_trips_through_the_api():
     pdf = httpx.get(f"{API}/api/v1/assignments/{aid}/pdf?variant=teacher&download=1", headers=auth(owner), timeout=120)
     assert pdf.status_code == 200, pdf.text
     body = pdf.json()
-    assert body["variant"] == "teacher" and body["version"] == 1 and f"assignments/{aid}/v1/teacher.pdf" in body["pdf_url"]
+    assert body["variant"] == "teacher" and body["version"] == 1
+    assert "/api/v1/assignments/files/" in body["pdf_url"] and aid not in body["pdf_url"]
+    assert httpx.get(body["pdf_url"], headers=auth(owner), timeout=30).content.startswith(b"%PDF")
+    assert httpx.get(body["pdf_url"], headers=auth(other), timeout=15).status_code in (403, 404)
+    assert httpx.get(body["pdf_url"], timeout=15).status_code in (401, 403, 404)
     again = httpx.get(f"{API}/api/v1/assignments/{aid}/pdf?variant=teacher", headers=auth(owner), timeout=60).json()
     assert again["cached"] is True
     assert httpx.get(f"{API}/api/v1/assignments/{aid}/pdf?variant=teacher",

@@ -16,6 +16,7 @@ from src.lms_agents.tools.tts_generator import list_voices
 from src.lms_agents.tools.voice_cloning import clone_voice_from_sample, delete_cloned_voice, get_teacher_voice
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 from src.lms_agents.tools import storage
+from src.lms_agents.tools import private_files
 
 router = APIRouter(prefix="/videos", tags=["Videos"])
 
@@ -50,10 +51,10 @@ async def create_video(
     from src.lms_agents.tools.voice_cloning import get_teacher_voice
 
     req.teacher_id = teacher_id
-    _assert_assignment_owner(req.assignment_id, teacher_id, conn)
+    class_id = _assert_assignment_owner(req.assignment_id, teacher_id, conn, for_generation=True)
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT COALESCE((SELECT tier FROM credit_accounts WHERE teacher_id = %s::uuid), 'basic') as tier", (teacher_id,))
+    cur.execute("SELECT tier FROM teachers WHERE teacher_id = %s::uuid", (teacher_id,))
     tier = cur.fetchone()["tier"]
     cur.close()
 
@@ -80,6 +81,7 @@ async def create_video(
             data={
                 "assignment_id": req.assignment_id,
                 "teacher_id": teacher_id,
+                "class_id": class_id,
                 "voice_id": req.voice_id,
                 "use_my_voice": req.use_my_voice,
                 "target_duration": req.target_duration,
@@ -121,14 +123,19 @@ def _assert_class_owner(class_id: str | UUID | None, teacher_id: str, conn) -> N
     assert_owner_or_403(teacher_id, row[0])
 
 
-def _assert_assignment_owner(assignment_id: str, teacher_id: str, conn) -> None:
+def _assert_assignment_owner(assignment_id: str, teacher_id: str, conn, *, for_generation=False) -> str | None:
     cur = conn.cursor()
-    cur.execute("SELECT teacher_id FROM assignments WHERE assignment_id = %s::uuid", (assignment_id,))
+    cur.execute("""SELECT teacher_id, class_id::text, status FROM assignments
+                   WHERE assignment_id=%s AND teacher_id=%s""", (assignment_id, teacher_id))
     row = cur.fetchone()
     cur.close()
     if not row:
         raise HTTPException(status_code=404, detail="assignment not found")
     assert_owner_or_403(teacher_id, row[0])
+    _assert_class_owner(row[1], teacher_id, conn)
+    if for_generation and row[2] not in {"complete", "completed", "ready"}:
+        raise HTTPException(409, "The assignment is not ready for video generation.")
+    return row[1]
 
 
 def _assert_video_access(row: dict, teacher_id: str, conn, *, write: bool = False) -> None:
@@ -137,17 +144,14 @@ def _assert_video_access(row: dict, teacher_id: str, conn, *, write: bool = Fals
         assert_owner_or_403(teacher_id, row["teacher_id"])
         return
     scope = row.get("scope") or "teacher"
-    if scope == "public":
+    if scope == "public" and row.get("status") in ("ready", "complete"):
         return
     if str(row.get("teacher_id")) == str(teacher_id):
-        return
-    if scope == "class" and row.get("class_id"):
-        _assert_class_owner(row["class_id"], teacher_id, conn)
         return
     assert_owner_or_403(teacher_id, row.get("teacher_id"))
 
 
-@router.get("/library")
+@router.get("/library", dependencies=[Depends(private_files.file_session)])
 async def browse_library(
     class_id: Optional[str] = Query(None),
     grade_band: Optional[str] = Query(None),
@@ -182,9 +186,9 @@ async def browse_library(
     """
     wheres = [
         "(v.scope = 'public' OR (v.scope = 'teacher' AND v.teacher_id = %s::uuid)"
-        " OR (v.scope = 'class' AND v.class_id = %s::uuid))"
+        " OR (v.scope = 'class' AND v.class_id = %s::uuid AND v.teacher_id = %s::uuid))"
     ]
-    params: list = [teacher_id, class_id or teacher_id]
+    params: list = [teacher_id, class_id, teacher_id]
     wheres.append("COALESCE(v.status, 'ready') IN ('ready', 'complete')")
 
     if grade_band:
@@ -222,7 +226,7 @@ async def browse_library(
     rows = cur.fetchall()
     cur.close()
 
-    return {"videos": [dict(r) for r in rows], "limit": limit, "offset": offset}
+    return {"videos": [private_files.video_links(r) for r in rows], "limit": limit, "offset": offset}
 
 
 class PresignUploadRequest(BaseModel):
@@ -266,7 +270,7 @@ async def upload_presign(
         raise HTTPException(status_code=403, detail="lulia_signature videos require admin access")
 
     video_id = str(uuid4())
-    s3_key = f"library/uploads/{video_id}.mp4"
+    s3_key = f"private/{teacher_id}/videos/{video_id}.mp4"
     try:
         presigned = storage.presigned_put(_LIBRARY_BUCKET, s3_key, content_type=req.content_type, expires=3600)
     except Exception as e:
@@ -310,8 +314,9 @@ async def upload_complete(
     """Mark an upload complete and fire the Inngest post-processing pipeline."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT video_id, teacher_id, file_url, status FROM videos WHERE video_id = %s::uuid",
-        (req.video_id,),
+        """SELECT video_id, teacher_id, file_url, status, class_id::text FROM videos
+           WHERE video_id = %s::uuid AND teacher_id=%s""",
+        (req.video_id, teacher_id),
     )
     row = cur.fetchone()
     if not row:
@@ -319,14 +324,20 @@ async def upload_complete(
         raise HTTPException(status_code=404, detail="video not found")
     assert_owner_or_403(teacher_id, row["teacher_id"])
 
+    _assert_class_owner(row["class_id"], teacher_id, conn)
+    if row["file_url"] != f"private/{teacher_id}/videos/{row['video_id']}.mp4" or row["status"] != "uploading":
+        raise HTTPException(409, "No matching pending upload.")
     if not storage.exists(_LIBRARY_BUCKET, row["file_url"]):
         cur.close()
         raise HTTPException(status_code=400, detail="Uploaded object not found — upload incomplete")
 
     cur.execute(
-        "UPDATE videos SET status = 'processing' WHERE video_id = %s::uuid",
-        (req.video_id,),
+        """UPDATE videos SET status = 'processing' WHERE video_id = %s::uuid
+           AND teacher_id=%s AND status='uploading' AND file_url=%s""",
+        (req.video_id, teacher_id, row["file_url"]),
     )
+    if cur.rowcount != 1:
+        raise HTTPException(409, "Upload already submitted.")
     conn.commit()
     cur.close()
 
@@ -336,17 +347,20 @@ async def upload_complete(
         await inngest_client.send(
             inngest.Event(
                 name="video/upload.completed",
-                data={"video_id": req.video_id, "s3_key": row["file_url"]},
+                data={"video_id": str(row["video_id"]), "teacher_id": teacher_id, "class_id": row["class_id"],
+                      "s3_key": row["file_url"]},
             )
         )
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(f"Failed to fire Inngest event: {e}")
+    except Exception:
+        with conn, conn.cursor() as retry:
+            retry.execute("""UPDATE videos SET status='uploading' WHERE video_id=%s AND teacher_id=%s
+                             AND status='processing'""", (req.video_id, teacher_id))
+        raise HTTPException(503, "Could not queue the upload.") from None
 
     return {"video_id": req.video_id, "status": "processing"}
 
 
-@router.get("/{video_id}")
+@router.get("/{video_id}", dependencies=[Depends(private_files.file_session)])
 async def get_video(
     video_id: UUID,
     teacher_id: str = Depends(require_teacher),
@@ -360,10 +374,14 @@ async def get_video(
     if not row:
         return JSONResponse({"error": "Video not found"}, status_code=404)
     _assert_video_access(dict(row), teacher_id, conn)
-    return dict(row)
+    if str(row["teacher_id"]) != str(teacher_id):
+        row = {k: row.get(k) for k in ("video_id", "title", "duration_seconds", "thumbnail_url",
+               "file_url", "hosting_type", "youtube_video_id", "external_url", "subject", "grade_level",
+               "source_lane", "scope", "attribution", "license", "video_kind")}
+    return private_files.video_links(row)
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(private_files.file_session)])
 async def list_videos(
     assignment_id: Optional[str] = Query(None),
     teacher_id: str = Depends(require_teacher),
@@ -382,7 +400,7 @@ async def list_videos(
     cur.execute(f"SELECT * FROM videos {where} ORDER BY created_at DESC LIMIT %s", params)
     rows = [dict(r) for r in cur.fetchall()]
     cur.close()
-    return {"videos": rows}
+    return {"videos": [private_files.video_links(r) for r in rows]}
 
 
 @router.delete("/{video_id}")

@@ -22,14 +22,15 @@ log = logging.getLogger(__name__)
 SYSTEM_TEACHER_ID = "00000000-0000-0000-0000-000000000000"
 
 
-def source_exists(name: str) -> bool:
+def source_exists(name: str, teacher_id=SYSTEM_TEACHER_ID, class_id=None) -> bool:
     """Check if a source with this name has already been ingested."""
     conn = get_connection()
     cur = conn.cursor()
     try:
         cur.execute(
-            "SELECT 1 FROM knowledge_sources WHERE name = %s LIMIT 1",
-            (name,),
+            "SELECT 1 FROM knowledge_sources WHERE name = %s AND teacher_id = %s::uuid "
+            "AND class_id IS NOT DISTINCT FROM %s::uuid LIMIT 1",
+            (name, teacher_id, class_id),
         )
         return cur.fetchone() is not None
     finally:
@@ -74,7 +75,7 @@ def ingest_sections(
     dict with source_id, chunk_count, embedded_count, status.
     """
     # Idempotency check
-    if source_exists(name):
+    if source_exists(name, teacher_id, class_id):
         log.info(f"  Skipping (exists): {name}")
         return {"source_id": None, "chunk_count": 0, "embedded_count": 0, "status": "skipped"}
 

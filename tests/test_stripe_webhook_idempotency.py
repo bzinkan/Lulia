@@ -33,8 +33,9 @@ def test_webhook_replay_applies_credits_once(wallet, monkeypatch, metadata):
     from src.lms_agents.tools.db import get_connection
 
     teacher_id, customer, event_id = wallet
-    intent = {"id": f"pi_{uuid4().hex}", "customer": customer, "metadata": metadata}
-    event = {"id": event_id, "type": "payment_intent.succeeded", "data": {"object": intent}}
+    intent = {"id": f"pi_{uuid4().hex}", "customer": customer, "metadata": metadata, "livemode": False,
+              "currency": "usd", "amount": 2999, "amount_received": 2999, "status": "succeeded"}
+    event = {"id": event_id, "type": "payment_intent.succeeded", "livemode": False, "data": {"object": intent}}
     monkeypatch.setattr(wh, "construct_webhook_event", lambda payload, sig: event)
     client = TestClient(app, raise_server_exceptions=False)
 
@@ -43,7 +44,7 @@ def test_webhook_replay_applies_credits_once(wallet, monkeypatch, metadata):
 
     # A write that fails before fulfillment must be retryable.
     intent["customer"] = "cus_missing"
-    assert deliver().status_code == 500
+    assert deliver().status_code == 503
     intent["customer"] = customer
     first = deliver()
     assert first.status_code == 200, first.text
@@ -66,7 +67,7 @@ def test_webhook_replay_applies_credits_once(wallet, monkeypatch, metadata):
 
 
 def test_preexisting_legacy_receipt_is_honored(wallet):
-    from src.lms_agents.routers.stripe_webhooks import _handle_credit_purchase
+    from src.lms_agents.routers.stripe_webhooks import _process
     from src.lms_agents.tools.db import get_connection
 
     teacher_id, customer, event_id = wallet
@@ -76,7 +77,7 @@ def test_preexisting_legacy_receipt_is_honored(wallet):
             cur.execute("INSERT INTO processed_webhooks (event_id, event_type) VALUES (%s, 'payment_intent.succeeded')",
                         (event_id,))
         intent = {"id": f"pi_{uuid4().hex}", "customer": customer, "metadata": {"credits": "200"}}
-        assert _handle_credit_purchase(intent, event_id) is False
+        assert _process(event_id, "payment_intent.succeeded", intent) is False
         with conn, conn.cursor() as cur:
             cur.execute("SELECT credit_balance, credits_purchased FROM teachers WHERE teacher_id = %s", (teacher_id,))
             assert cur.fetchone() == (25, 0)

@@ -71,16 +71,14 @@ try {
     if (!url.pathname.startsWith('/api/v1/')) return route.continue();
     const path = url.pathname.slice('/api/v1'.length);
     const headers = {'access-control-allow-origin':app.origin,'access-control-allow-methods':'GET,POST,PUT,OPTIONS',
-      'access-control-allow-headers':'content-type,authorization,x-lulia-browser-task'};
+      'access-control-allow-credentials':'true', 'access-control-expose-headers':'x-lulia-csrf',
+      'x-lulia-csrf':'fixture-binding','access-control-allow-headers':'content-type,x-lulia-client,x-lulia-csrf,x-lulia-browser-task'};
     if (req.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     const method = req.method(), body = req.postDataJSON();
     calls.push({path, method, body});
     const result = response(path, method, body);
     return route.fulfill({headers, status:result ? 200 : 404, contentType:'application/json',body:JSON.stringify(result || {})});
   });
-  await context.addInitScript(origin => {
-    if (location.origin === origin) localStorage.setItem('lulia.auth.token','fictional-test-token');
-  },app.origin);
   page = await context.newPage();
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(new URL('/dashboard',app).href, {timeout:180000});

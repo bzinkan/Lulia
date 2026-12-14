@@ -333,6 +333,37 @@ def test_placeholders_are_never_sent_as_secrets(tmp_path):
     assert set(missing) == {"ANTHROPIC_API_KEY", "GOOGLE_GEMINI_API_KEY"}
 
 
+def test_release_requires_database_role_separation_before_migration():
+    def task(name, role, password):
+        return {"containerDefinitions": [{
+            "name": name,
+            "environment": [{"name": "DB_USER", "value": role}, {"name": "DB_TENANT_POLICIES", "value": "1"}],
+            "secrets": [{"name": "INNGEST_POSTGRES_URI" if name == "inngest" else "DB_PASSWORD",
+                         "valueFrom": "/lulia/prod/" + password}],
+        }]}
+
+    class Definitions:
+        def describe_services(self, **kwargs):
+            return {"services": [{"taskDefinition": "running-jobs"}]}
+
+        def describe_task_definition(self, taskDefinition):
+            return {"taskDefinition": templates[taskDefinition]}
+
+    templates = {
+        "lulia-prod-api": task("api", "lulia_runtime", "RUNTIME_DB_PASSWORD"),
+        "lulia-prod-migrate": task("migrate", "lulia_migrate", "MIGRATION_DB_PASSWORD"),
+        "running-jobs": task("inngest", "", "JOB_POSTGRES_URI"),
+    }
+    deploy.check_database_bindings(Definitions())
+    for template in templates.values():
+        secret = template["containerDefinitions"][0]["secrets"][0]
+        current = secret["valueFrom"]
+        secret["valueFrom"] = "/lulia/prod/DB_PASSWORD"
+        with pytest.raises(deploy.ReleaseFailed):
+            deploy.check_database_bindings(Definitions())
+        secret["valueFrom"] = current
+
+
 def test_ci_never_reads_a_real_secret():
     text = (ROOT / "docker-compose.ci.yml").read_text(encoding="utf-8")
     assert "env_file" not in text and "${" not in text and "ports:" not in text

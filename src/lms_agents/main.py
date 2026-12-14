@@ -6,9 +6,9 @@ import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from src.lms_agents.tools.browser_sessions import SessionCors, dashboard_origins
 from src.lms_agents.tools.credit_manager import InsufficientCredits
 from src.lms_agents.tools.db import check_database
 from src.lms_agents.tools.observability import (
@@ -48,6 +48,8 @@ async def check_auth_config():
     """
     validate_auth_config()
     validate_runtime_config()
+    if os.getenv("DB_TENANT_POLICIES") == "1":
+        check_database()
 
 
 @app.on_event("startup")
@@ -120,25 +122,17 @@ async def run_pending_migrations():
 
 # Request-ID middleware (added before CORS so every request — even rejected
 # CORS preflights — gets a correlation ID in the response headers).
+from src.lms_agents.tools.db import PrincipalMiddleware
+app.add_middleware(PrincipalMiddleware)
 app.add_middleware(RequestIdMiddleware)
 
-# CORS for dashboard. Origins are read from CORS_ORIGINS (comma-separated) so
-# each environment (local, staging, prod) can configure its own allowlist
-# without a code change.
-_cors_default = "http://localhost:3000,http://localhost:3001"
-_cors_origins = [
-    o.strip()
-    for o in os.environ.get("CORS_ORIGINS", _cors_default).split(",")
-    if o.strip()
-]
+# Only trusted sign-in origins can read a credentialed API response.
+_cors_origins = dashboard_origins()
 log.info("cors_origins_configured", extra={"origins": _cors_origins})
 app.add_middleware(
-    CORSMiddleware,
+    SessionCors,
     allow_origins=_cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["x-request-id", "content-disposition"],
+    files_endpoint=os.getenv("S3_PUBLIC_ENDPOINT", "http://localhost:9000"),
 )
 
 # Install the global exception handler so uncaught errors return a safe JSON

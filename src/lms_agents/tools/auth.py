@@ -1,24 +1,7 @@
-"""
-Teacher auth — bcrypt password hashing + JWT session tokens.
+"""Teacher authentication. Production requires a revocable dashboard session.
 
-Public:
-  hash_password(plaintext) -> str           # for /auth/register
-  verify_password(plaintext, hashed) -> bool# for /auth/login
-  make_token(teacher_id, email) -> str      # JWT for the client
-  decode_token(token) -> dict | None        # for require_teacher
-  require_teacher                           # FastAPI dependency
-                                              -> teacher_id (str)
-
-Dev bypass:
-  Set DEV_AUTH_BYPASS=1 to allow the legacy `?teacher_id=<uuid>`
-  query/form/json fallback when no Authorization header is present.
-  OFF when unset — a deploy that forgets the variable fails closed.
-  docker-compose.yml turns it on for the local api service.
-
-Boot guard:
-  validate_auth_config() (called from main.py startup) refuses to start a
-  production/staging process when JWT_SECRET is unset or the bypass is on,
-  and logs a warning for the same conditions everywhere else.
+Bearer tokens support local nonbrowser test clients only. Dev bypass must
+also be explicitly enabled and is forbidden at production startup.
 """
 import logging
 import os
@@ -27,10 +10,12 @@ from typing import Optional
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError
 from passlib.context import CryptContext
 from starlette.concurrency import run_in_threadpool
 
+from src.lms_agents.tools import browser_sessions, account_access, db
 from src.lms_agents.tools.account_access import account_state, cached_account_state, session_is_current
 from src.lms_agents.tools.db import PoolExhausted
 
@@ -149,8 +134,9 @@ def make_token(teacher_id: str, email: str, *, idp: str | None = None, issued_at
 def decode_token(token: str) -> Optional[dict]:
     """Verify + decode. Returns claims dict or None on any error."""
     try:
-        return jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALG])
-    except JWTError as e:
+        return jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALG],
+                          options={"require": ["sub", "exp", "iat"]})
+    except InvalidTokenError as e:
         log.debug(f"[Auth] JWT decode failed: {e}")
         return None
 
@@ -163,46 +149,67 @@ def decode_token(token: str) -> Optional[dict]:
 _bearer = HTTPBearer(auto_error=False)
 
 
+def _activate(teacher_id: str) -> str:
+    db.set_teacher_context(teacher_id)
+    return teacher_id
+
+
+def _lookup(teacher_id: str, *, live: bool):
+    # The worker context ends with this lookup. Only a verified account
+    # receives the request's persistent database context in _activate().
+    db.set_teacher_context(teacher_id)
+    return account_access.live_account_state(teacher_id) if live else account_state(teacher_id)
+
+
 async def require_teacher(
     request: Request,
     creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
 ) -> str:
-    """
-    Resolve the authenticated teacher_id for this request.
+    """Check the session before authorizing a teacher-scoped route."""
+    if not browser_sessions.legacy_local_request(request):
+        session = await browser_sessions.read(request)
+        teacher_id = session["sub"]
+        # The signed-in account is the only row the status check needs.
+        _activate(teacher_id)
+        # Check the database on every browser request, across replicas.
+        try:
+            state = await run_in_threadpool(_lookup, teacher_id, live=True)
+        except PoolExhausted as exc:
+            raise HTTPException(status_code=503, detail="database_busy") from exc
+        if state is None:
+            raise HTTPException(status_code=503, detail="account_status_unavailable")
+        if state.status == "suspended":
+            raise HTTPException(status_code=403, detail="account_suspended")
+        if state.status != "active" or session.get("iat", 0) < (state.sessions_valid_after or 0):
+            raise HTTPException(status_code=401, detail="session_ended")
+        return _activate(teacher_id)
 
-    Order of resolution:
-      1. `Authorization: Bearer <jwt>` header (production path).
-      2. DEV_AUTH_BYPASS=1: legacy `teacher_id` from query string / form /
-         json body. Keeps existing dashboard + scripts working while we
-         migrate every route to real auth.
-      3. Otherwise → 401.
-
-    Returns the teacher_id (str). Routers that need extra claims should
-    call `decode_token(creds.credentials)` themselves.
-    """
-    # Path 1: Bearer token
+    # Nonbrowser local test clients only.
     if creds and creds.credentials:
         claims = decode_token(creds.credentials)
         if claims and claims.get("sub"):
             teacher_id = str(claims["sub"])
+            _activate(teacher_id)
             # A session token outlives a suspension or a password change unless it is checked here.
             state = cached_account_state(teacher_id)
             if state is None:
                 try:
-                    state = await run_in_threadpool(account_state, teacher_id)
+                    state = await run_in_threadpool(_lookup, teacher_id, live=False)
                 except PoolExhausted as exc:
                     raise HTTPException(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="database_busy"
                     ) from exc
             if state.status == "suspended":
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account_suspended")
+            if state.status != "active":
+                raise HTTPException(status_code=503, detail="account_status_unavailable")
             if not session_is_current(state, claims.get("iat")):
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="session_ended",
                     headers={"WWW-Authenticate": "Bearer"},
                 )
-            return teacher_id
+            return _activate(teacher_id)
         # Header was present but invalid — fail loudly even in dev.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -215,7 +222,7 @@ async def require_teacher(
         # Query string
         qs_tid = request.query_params.get("teacher_id")
         if qs_tid:
-            return qs_tid
+            return _activate(qs_tid)
         # Form body — only if already buffered (avoid re-reading streams)
         try:
             ct = (request.headers.get("content-type") or "").lower()
@@ -223,7 +230,7 @@ async def require_teacher(
                 form = await request.form()
                 form_tid = form.get("teacher_id")
                 if form_tid:
-                    return str(form_tid)
+                    return _activate(str(form_tid))
         except Exception:
             pass
         # JSON body — peek without consuming the request stream
@@ -239,11 +246,11 @@ async def require_teacher(
                         if body_tid:
                             # Stash so downstream `await request.json()` works
                             # by re-parsing from the cached body.
-                            return str(body_tid)
+                            return _activate(str(body_tid))
         except Exception:
             pass
         # Last-ditch dev fallback: the seed teacher.
-        return "00000000-0000-0000-0000-000000000001"
+        return _activate("00000000-0000-0000-0000-000000000001")
 
     # Path 3: hard fail
     raise HTTPException(

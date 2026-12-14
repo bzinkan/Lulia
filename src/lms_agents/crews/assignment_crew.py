@@ -3819,7 +3819,8 @@ def _store_assignment(
     from src.lms_agents.tools.credit_manager import credits_enforced, debit_generated_material
 
     try:
-        if generated and credits_enforced() and not work_order.get("prepared"):
+        charge_on_publish = generated and credits_enforced() and not work_order.get("prepared")
+        if charge_on_publish:
             if is_update:
                 cur.execute("""SELECT status FROM assignments WHERE assignment_id=%s
                                AND teacher_id=%s FOR UPDATE""", (assignment_id, _require_teacher_id(work_order)))
@@ -3828,7 +3829,6 @@ def _store_assignment(
                     return assignment_id
                 if not row or row[0] != "generating":
                     raise ValueError("This material is no longer pending.")
-            debit_generated_material(cur, work_order, assignment_id)
         if is_update:
             cur.execute(
                 """UPDATE assignments
@@ -3837,7 +3837,7 @@ def _store_assignment(
                        file_paths=%s, content_json=%s, work_order=%s,
                        pack_id=%s, renderer=%s, status=%s, stage=NULL,
                        plan_id=COALESCE(plan_id, %s::uuid)
-                   WHERE assignment_id=%s""",
+                   WHERE assignment_id=%s AND teacher_id=%s""",
                 (
                     content_output.get("title", "Untitled"),
                     work_order.get("output_template_id", "worksheet"),
@@ -3853,8 +3853,11 @@ def _store_assignment(
                     "prepared" if work_order.get("prepared") else "complete",
                     work_order.get("plan_id"),
                     assignment_id,
+                    _require_teacher_id(work_order),
                 ),
             )
+            if cur.rowcount != 1:
+                raise ValueError("This material does not belong to this account.")
         else:
             cur.execute(
                 """INSERT INTO assignments
@@ -3893,6 +3896,8 @@ def _store_assignment(
                     source_assignment_id,
                 ),
             )
+        if charge_on_publish:
+            debit_generated_material(cur, work_order, assignment_id)
         if connection is None:
             conn.commit()
         log.info(f"[Database] {'Updated' if is_update else 'Stored'} assignment {assignment_id}")

@@ -30,8 +30,10 @@ resource "aws_iam_role_policy_attachment" "execution" {
 
 data "aws_iam_policy_document" "execution_secrets" {
   statement {
-    actions   = ["ssm:GetParameters"]
-    resources = ["${local.secret_arn_prefix}/*"]
+    actions = ["ssm:GetParameters"]
+    resources = [for name in distinct(concat(local.api_secret_names, local.drive_picker_parameters,
+      ["RUNTIME_DB_PASSWORD", "MIGRATION_DB_PASSWORD", "JOB_POSTGRES_URI"]
+    )) : "${local.secret_arn_prefix}/${name}"]
   }
 
   statement {

@@ -11,18 +11,14 @@ try {
   const context = await browser.newContext();
   const completed = {task_id:'task',teacher_id:'teacher',kind:'make_video_worksheet',outcome:'completed',
     started_at:'2026-11-25T10:00:00Z',calls:5,credits_used:0,projected_credits:2,metered_usd:0.125,actual_usd:null};
-  await context.addInitScript(() => {
-    if (location.pathname.startsWith('/admin')) localStorage.setItem('admin_token','fictional-admin-session');
-    else localStorage.removeItem('admin_token');
-    localStorage.setItem('lulia.auth.token','fictional-teacher-session');
-  });
   const matched = {usage_id:'00000000-0000-4000-a000-000000000001',billed_usd:'0.10',billing_reference:'fixture'};
   await context.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (!local(url.hostname)) return route.abort();
     if (!url.pathname.startsWith('/api/v1/')) return route.continue();
-    const headers = {'access-control-allow-origin':origin.origin,'access-control-allow-headers':'*',
+    const headers = {'access-control-allow-origin':origin.origin,'access-control-allow-credentials':'true', 'access-control-expose-headers':'x-lulia-csrf',
+      'x-lulia-csrf':'fixture-binding','access-control-allow-headers':'content-type,x-lulia-client,x-lulia-csrf,x-lulia-browser-task',
       'access-control-allow-methods':'GET,POST,OPTIONS'};
     if (request.method() === 'OPTIONS') return route.fulfill({status:204,headers});
     let result = {};
@@ -31,11 +27,13 @@ try {
     if (url.pathname.endsWith('/admin/costs')) result = {ai_cost_month:1,ai_calls_month:5,ai_cost_per_sheet:0.1,
       sheets_month:1,aws_monthly_estimate:0,top_teachers:[],by_model:[]};
     if (url.pathname.endsWith('/browser-pilot')) result = {rows:url.searchParams.has('calls') ? [matched] : [completed]};
-    if (url.pathname.endsWith('/billing/me')) result = {tier:'free',credit_balance:25,credits_purchased:0,credits_per_month:25};
+    if (url.pathname.endsWith('/auth/providers')) result = {google:true};
+    if (url.pathname.endsWith('/billing/me')) result = {tier:'free',credits_remaining:25};
     if (url.pathname.endsWith('/billing/usage')) result = {usage:[]};
     if (url.pathname.endsWith('/billing/credit-packs')) result = {packs:[]};
     if (url.pathname.endsWith('/billing/browser-tasks')) {
-      assert.equal(request.headers().authorization,'Bearer fictional-teacher-session');
+      assert.equal(request.headers().authorization,undefined);
+      assert.equal(request.headers()['x-lulia-csrf'],'fixture-binding');
       assert.equal(request.headers()['x-admin-token'],undefined);
       const month = url.searchParams.get('month');
       result = {month,credits_enforced:false,tasks:month === '2001-01' ? [] : [completed]};

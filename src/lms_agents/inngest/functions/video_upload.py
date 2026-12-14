@@ -6,7 +6,7 @@ the client uploads the MP4 directly to S3 via presigned PUT).
 
 Pipeline (each step checkpointed — retries only re-run the failed step):
   1. ffprobe    → extract duration_seconds, resolution
-  2. thumbnail  → extract a frame at t=1s, upload as thumbnails/{video_id}.jpg
+  2. thumbnail  → extract a frame at t=1s, upload beside the private video
   3. transcribe → AWS Transcribe async job (poll via step.sleep until complete)
   4. index      → chunk + embed transcript into knowledge_sources (upload_lane='video_library')
   5. classify   → Haiku infers grade_level, subject, domain, grade_bands
@@ -30,6 +30,7 @@ from datetime import timedelta
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.ownership import owned_job
 from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools import storage
 
@@ -44,8 +45,10 @@ _BUCKET = "lulia-generated"
     retries=3,
     concurrency=[inngest.Concurrency(limit=3)],
 )
+@owned_job("upload")
 async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> dict:
     video_id: str = ctx.event.data["video_id"]
+    teacher_id: str = ctx.event.data["teacher_id"]
     s3_key: str = ctx.event.data["s3_key"]
 
     # Step 1: ffprobe — duration + resolution
@@ -57,8 +60,8 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
 
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
             tmp_path = tmp.name
-        storage.get_to_path(_BUCKET, s3_key, tmp_path)
         try:
+            storage.get_to_path(_BUCKET, s3_key, tmp_path)
             out = subprocess.check_output([
                 "ffprobe", "-v", "error", "-show_entries",
                 "stream=width,height,duration:format=duration",
@@ -89,8 +92,9 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
         cur = conn.cursor()
         try:
             cur.execute(
-                "UPDATE videos SET duration_seconds = %s WHERE video_id = %s::uuid",
-                (probe["duration_seconds"], video_id),
+                """UPDATE videos SET duration_seconds=%s WHERE video_id=%s AND teacher_id=%s
+                   AND file_url=%s AND status='processing'""",
+                (probe["duration_seconds"], video_id, teacher_id, s3_key),
             )
             conn.commit()
         finally:
@@ -100,7 +104,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
 
     await step.run("save-probe", _save_probe)
 
-    # Step 2: thumbnail — extract a frame, upload to thumbnails/{video_id}.jpg
+    # Step 2: thumbnail — use the same owner prefix as the video
     @in_thread
     def _thumbnail():
         import subprocess
@@ -119,7 +123,7 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
                 "-frames:v", "1", "-q:v", "3", thumb_path,
             ], check=True, capture_output=True, timeout=60)
 
-            thumb_key = f"thumbnails/{video_id}.jpg"
+            thumb_key = f"private/{teacher_id}/videos/{video_id}.jpg"
             storage.put_file(_BUCKET, thumb_key, thumb_path, content_type="image/jpeg")
 
             from src.lms_agents.tools.db import get_connection
@@ -127,8 +131,9 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
             cur = conn.cursor()
             try:
                 cur.execute(
-                    "UPDATE videos SET thumbnail_url = %s WHERE video_id = %s::uuid",
-                    (thumb_key, video_id),
+                    """UPDATE videos SET thumbnail_url=%s WHERE video_id=%s AND teacher_id=%s
+                       AND file_url=%s AND status='processing'""",
+                    (thumb_key, video_id, teacher_id, s3_key),
                 )
                 conn.commit()
             finally:
@@ -227,8 +232,9 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
             cur = conn.cursor()
             try:
                 cur.execute(
-                    "UPDATE videos SET transcript_text = %s WHERE video_id = %s::uuid",
-                    (transcript_text, video_id),
+                    """UPDATE videos SET transcript_text=%s WHERE video_id=%s AND teacher_id=%s
+                       AND file_url=%s AND status='processing'""",
+                    (transcript_text, video_id, teacher_id, s3_key),
                 )
                 conn.commit()
             finally:
@@ -275,8 +281,9 @@ async def video_upload_processing(ctx: inngest.Context, step: inngest.Step) -> d
         cur = conn.cursor()
         try:
             cur.execute(
-                "UPDATE videos SET status = 'ready' WHERE video_id = %s::uuid",
-                (video_id,),
+                """UPDATE videos SET status='ready' WHERE video_id=%s AND teacher_id=%s
+                   AND file_url=%s AND status='processing'""",
+                (video_id, teacher_id, s3_key),
             )
             conn.commit()
         finally:

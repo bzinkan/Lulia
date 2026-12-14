@@ -6,7 +6,8 @@ consent in `tools/google_auth.py`, so signing in never asks a teacher for their 
 Each attempt keeps its state, nonce and PKCE verifier in Redis for ten minutes, and uses
 them once. The state is tied to the browser that started it by an HttpOnly cookie. After
 Google answers, the browser gets a one-time code good for a minute, in the URL fragment,
-which the page trades for a session token. So a session token never appears in a URL.
+which the same browser trades for an HttpOnly session cookie. The one-time
+code alone cannot create a session on a different browser.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import hmac
 import json
 import os
 import secrets
+import time
 from urllib.parse import urlencode
 
 import httpx
@@ -147,15 +149,19 @@ def finish_sign_in(code: str, record: dict) -> GoogleIdentity:
     return identity_from_claims(_verify_with_google(token), record["nonce"])
 
 
-def issue_login_code(teacher_id: str, email: str, name: str) -> str:
+def _login_key(code: str, browser_secret: str) -> str:
+    return _CODE_PREFIX + _digest(browser_secret + ":" + code)
+
+
+def issue_login_code(teacher_id: str, email: str, name: str, origin: str, browser_secret: str) -> str:
     code = secrets.token_urlsafe(32)
-    payload = json.dumps({"teacher_id": teacher_id, "email": email, "name": name})
-    get_redis().setex(_CODE_PREFIX + _digest(code), CODE_SECONDS, payload)
+    payload = json.dumps({"teacher_id": teacher_id, "email": email, "name": name, "origin": origin, "iat": time.time()})
+    get_redis().setex(_login_key(code, browser_secret), CODE_SECONDS, payload)
     return code
 
 
-def redeem_login_code(code: str) -> dict | None:
-    if not code:
+def redeem_login_code(code: str, browser_secret: str | None) -> dict | None:
+    if not code or not browser_secret:
         return None
-    raw = get_redis().getdel(_CODE_PREFIX + _digest(code))
+    raw = get_redis().getdel(_login_key(code, browser_secret))
     return json.loads(raw) if raw else None

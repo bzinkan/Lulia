@@ -101,6 +101,7 @@ def delete_saved_plan(plan_id: UUID, teacher_id: str = Depends(require_teacher),
     conn.commit()
     if row[1]:
         try:
+            storage.delete("lulia-generated", f"private/{teacher_id}/plans/{plan_id}.pdf")
             storage.delete("lulia-generated", f"plans/{plan_id}.pdf")
         except Exception as exc:
             log.warning("[Library] PDF cleanup failed after deleting plan %s: %s", plan_id, exc)

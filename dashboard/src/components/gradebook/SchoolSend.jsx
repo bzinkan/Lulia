@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useCloseGuard } from '@/components/CloseGuard';
 import { hasEntries } from '@/lib/closeGuard.mjs';
 import { Check, ClipboardCopy, Download, FileUp, Loader2, X } from 'lucide-react';
-import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
+import { apiFetch, apiRequest } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { BOOKMARK_NAME, scoresForBookmark } from '@/lib/schoolFill.mjs';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
@@ -45,11 +45,7 @@ function saveBlob(blob, name) {
   URL.revokeObjectURL(url);
 }
 
-async function authed(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers: { Authorization: `Bearer ${getAuthToken()}`, ...(options.headers || {}) } });
-  if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
-  return res;
-}
+const authed = apiRequest;
 
 function Lines({ rows }) {
   const numbers = rows.some((r) => r.school_id || r.number);

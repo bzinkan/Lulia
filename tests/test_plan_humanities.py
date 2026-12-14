@@ -83,7 +83,7 @@ def test_missing_source_is_rejected_before_cap_status_fanout_or_model(monkeypatc
     with patch("src.lms_agents.tools.launch_limits.check_pack_cap") as cap, \
          patch("src.lms_agents.inngest.client.inngest_client.send", new_callable=AsyncMock) as enqueue:
         with pytest.raises(SourceError, match="Create"):
-            asyncio.run(plans.start_plan_generation("plan"))
+            asyncio.run(plans.start_plan_generation("plan", teacher_id="owner"))
         cap.assert_not_called()
         enqueue.assert_not_awaited()
     assert cur.execute.call_count == 1

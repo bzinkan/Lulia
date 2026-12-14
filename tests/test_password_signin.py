@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 
 from src.lms_agents.main import app
 from src.lms_agents.tools import account_access, email_sender, password_reset

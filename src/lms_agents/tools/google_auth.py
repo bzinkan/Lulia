@@ -13,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 from cryptography.fernet import Fernet
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError
 
 from src.lms_agents.tools.db import get_connection
 
@@ -99,8 +100,9 @@ def read_connect_state(state: str) -> str | None:
     from src.lms_agents.tools.redis_client import get_redis
 
     try:
-        claims = jwt.decode(state or "", _jwt_secret(), algorithms=[JWT_ALG])
-    except JWTError:
+        claims = jwt.decode(state or "", _jwt_secret(), algorithms=[JWT_ALG],
+                            options={"require": ["exp", "jti"]})
+    except InvalidTokenError:
         return None
     if claims.get("purpose") != CONNECT_PURPOSE or not claims.get("teacher_id") or not claims.get("jti"):
         return None

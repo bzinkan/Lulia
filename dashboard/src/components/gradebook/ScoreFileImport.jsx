@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCloseGuard } from '@/components/CloseGuard';
 import Link from 'next/link';
 import { FileSpreadsheet, FileUp, Loader2, X } from 'lucide-react';
-import { API_BASE, apiFetch, getAuthToken } from '@/lib/api';
+import { apiFetch, apiRequest } from '@/lib/api';
 import { CATEGORY_LABELS, CATEGORY_ORDER } from '@/lib/gradebook.mjs';
 import {
   SITES, columnPreview, importBody, importProblems, percent, pointsFor, startingColumns, startingPairs, takenBy,
@@ -39,8 +39,8 @@ async function readFile(classId, file, scoreColumn, signal, scoreTableTitle) {
     form.append('assignment_title', scoreTableTitle);
   }
   if (scoreColumn !== null && scoreColumn !== undefined) form.append('score_column', String(scoreColumn));
-  const res = await fetch(`${API_BASE}/api/v1/gradebook/classes/${classId}/score-file/read`, {
-    method: 'POST', body: form, signal, headers: { Authorization: `Bearer ${getAuthToken()}` },
+  const res = await apiRequest(`/api/v1/gradebook/classes/${classId}/score-file/read`, {
+    method: 'POST', body: form, signal,
   });
   if (!res.ok) throw new Error(`API ${res.status}: ${await res.text()}`);
   return res.json();

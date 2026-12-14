@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.lms_agents.routers.class_folder import _class_or_404, get_db
 from src.lms_agents.tools import class_game_pages, class_games
+from src.lms_agents.tools import private_files
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection
 
@@ -259,7 +260,7 @@ def take_out(game_id: UUID, question_id: str, teacher_id: str = Depends(require_
     return class_games.view(row, full=True)
 
 
-@router.post("/{game_id}/print")
+@router.post("/{game_id}/print", dependencies=[Depends(private_files.file_session)])
 def print_cards(game_id: UUID, body: PrintIn, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """A paper game as one PDF, the teacher's page first: bingo's calling sheet and a card a student; the loop
     cards; or around the room's wall cards and a recording strip a student. Made once for the same game and number

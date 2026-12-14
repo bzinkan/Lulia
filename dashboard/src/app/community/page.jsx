@@ -1,10 +1,9 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Users, Copy, Eye, Loader2, Upload } from 'lucide-react';
+import { Users, Copy, Eye, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
-import UploadModal from '@/components/UploadModal';
 
 export default function CommunityPage() {
   const router = useRouter();
@@ -15,7 +14,6 @@ export default function CommunityPage() {
   const [usingId, setUsingId] = useState(null);
   const [preview, setPreview] = useState(null); // { title, html }
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [showUpload, setShowUpload] = useState(false);
 
   // Seed the browse from the active class (tab) so each environment shows its
   // own slice of the community library.
@@ -77,12 +75,6 @@ export default function CommunityPage() {
               : 'Worksheets shared by other teachers — use any one free.'}
           </p>
         </div>
-        <button
-          onClick={() => setShowUpload(true)}
-          className="shrink-0 inline-flex items-center gap-2 bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-medium"
-        >
-          <Upload className="w-4 h-4" /> Upload &amp; share your own
-        </button>
       </div>
 
       {error && <div className="mb-4 text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</div>}
@@ -93,7 +85,7 @@ export default function CommunityPage() {
         <div className="text-center py-16 text-gray-400">
           <Users className="w-10 h-10 mx-auto mb-3 opacity-40" />
           <p>No community worksheets yet for this grade + subject.</p>
-          <p className="text-xs mt-1">Generate something great — or upload your own — and hit “Share to community” to be the first.</p>
+          <p className="text-xs mt-1">Use “Share to community” on a student worksheet to make it available here.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -141,13 +133,6 @@ export default function CommunityPage() {
         </div>
       )}
 
-      {showUpload && (
-        <UploadModal
-          activeClass={activeClass}
-          onClose={() => setShowUpload(false)}
-          onShared={() => { setShowUpload(false); load(); }}
-        />
-      )}
     </div>
   );
 }

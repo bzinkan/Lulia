@@ -3,6 +3,12 @@ resource "random_password" "db" {
   special = false
 }
 
+resource "random_password" "database_roles" {
+  for_each = toset(["runtime", "migration", "jobs"])
+  length   = 48
+  special  = false
+}
+
 resource "random_password" "jwt" {
   length  = 64
   special = false
@@ -41,7 +47,10 @@ locals {
     "TOKEN_ENCRYPTION_KEY",
     "INNGEST_SIGNING_KEY",
     "INNGEST_EVENT_KEY",
-    "INNGEST_POSTGRES_URI",
+    "RUNTIME_DB_PASSWORD",
+    "MIGRATION_DB_PASSWORD",
+    "JOB_DB_PASSWORD",
+    "JOB_POSTGRES_URI",
     "GOOGLE_INTEGRATION_ENCRYPTION_KEY",
   ]
 
@@ -53,7 +62,10 @@ locals {
     GOOGLE_INTEGRATION_ENCRYPTION_KEY = "${random_id.google_integration.b64_url}="
     INNGEST_SIGNING_KEY               = random_id.inngest_signing.hex
     INNGEST_EVENT_KEY                 = random_id.inngest_event.hex
-    INNGEST_POSTGRES_URI              = "postgres://${aws_db_instance.main.username}:${random_password.db.result}@${aws_db_instance.main.address}:5432/inngest?sslmode=require"
+    RUNTIME_DB_PASSWORD               = random_password.database_roles["runtime"].result
+    MIGRATION_DB_PASSWORD             = random_password.database_roles["migration"].result
+    JOB_DB_PASSWORD                   = random_password.database_roles["jobs"].result
+    JOB_POSTGRES_URI                  = "postgres://lulia_jobs:${random_password.database_roles["jobs"].result}@${aws_db_instance.main.address}:5432/inngest?sslmode=require"
   }
 
   secret_arn_prefix = "arn:aws:ssm:${var.region}:${var.aws_account_id}:parameter${local.ssm_prefix}"

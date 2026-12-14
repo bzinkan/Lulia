@@ -1,247 +1,200 @@
-"""Stripe Webhook Handler — processes subscription and payment events."""
+"""Verify Stripe deliveries, then reconcile exactly one account per transaction."""
 import logging
-from uuid import uuid4
+from contextlib import closing
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from psycopg2.extras import Json
+from psycopg2.extras import RealDictCursor
+from starlette.concurrency import run_in_threadpool
 
-from src.lms_agents.tools.stripe_client import construct_webhook_event
-from src.lms_agents.tools.db import get_connection
-from src.lms_agents.config.pricing import TIERS, CREDIT_PACKS
+from src.lms_agents.config.pricing import CREDIT_PACKS, TIERS, get_stripe_price_id
+from src.lms_agents.tools.db import bind_verified_customer, get_connection
+from src.lms_agents.tools.stripe_client import (
+    construct_webhook_event, current_subscription, live_mode, price_matches,
+)
 
 log = logging.getLogger(__name__)
-
 router = APIRouter(tags=["Stripe Webhooks"])
 
-
-def _tier_from_price(price_id: str) -> str:
-    """Map a Stripe price ID to a tier name."""
-    import os
-    for tier_name, config in TIERS.items():
-        env_key = config.get("stripe_price_env", "")
-        if env_key and os.environ.get(env_key) == price_id:
-            return tier_name
-    return "basic"
-
-
-def _credits_from_price(price_id: str) -> int:
-    """Map a Stripe credit pack price ID to credit amount."""
-    import os
-    for pack in CREDIT_PACKS:
-        if os.environ.get(pack.get("stripe_price_env", "")) == price_id:
-            return pack["credits"]
-    return 0
+_EVENTS = {
+    "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
+    "invoice.payment_succeeded", "invoice.payment_failed", "payment_intent.succeeded",
+}
+_TERMINAL = {"canceled", "incomplete_expired"}
+_ENTITLED = {"active", "trialing"}
 
 
 @router.post("/api/v1/webhooks/stripe")
 async def stripe_webhook(request: Request):
-    """Process Stripe webhook events."""
-    payload = await request.body()
-    sig_header = request.headers.get("stripe-signature", "")
-
-    event = construct_webhook_event(payload, sig_header)
-    if not event:
-        return JSONResponse({"error": "Invalid signature"}, status_code=400)
-
-    event_type = event.get("type", "")
-    event_id = event.get("id")
-    data = event.get("data", {}).get("object", {})
-
-    log.info(f"[Stripe Webhook] {event_type} ({event_id})")
-
-    # The credit ledger itself is the receipt for a paid pack. Commit its grant
-    # and receipt together so Stripe can safely retry a failed or repeated delivery.
-    if event_type == "payment_intent.succeeded":
-        applied = _handle_credit_purchase(data, event_id)
-        return {"received": True, "duplicate": applied is False}
-
-    # Idempotency guard: skip if this event was already processed.
-    # Stripe retries webhooks on timeout or 5xx — this prevents double-grants.
-    if event_id:
-        try:
-            conn_dedup = get_connection()
-            cur_dedup = conn_dedup.cursor()
-            cur_dedup.execute(
-                "INSERT INTO processed_webhooks (event_id, event_type) "
-                "VALUES (%s, %s) ON CONFLICT (event_id) DO NOTHING RETURNING event_id",
-                (event_id, event_type),
-            )
-            inserted = cur_dedup.fetchone()
-            conn_dedup.commit()
-            cur_dedup.close()
-            conn_dedup.close()
-            if not inserted:
-                log.info(f"[Stripe Webhook] Duplicate event {event_id}, skipping")
-                return {"received": True, "duplicate": True}
-        except Exception as e:
-            log.warning(f"[Stripe Webhook] Dedup check failed (proceeding anyway): {e}")
-
+    event = construct_webhook_event(await request.body(), request.headers.get("stripe-signature", ""))
+    if not event or event.get("livemode") is not live_mode() or not event.get("id"):
+        return JSONResponse({"error": "Invalid Stripe delivery"}, status_code=400)
+    kind = event.get("type")
+    if kind not in _EVENTS:
+        return {"received": True}
+    obj = (event.get("data") or {}).get("object") or {}
+    if not obj.get("id") or obj.get("livemode") is not live_mode():
+        return JSONResponse({"error": "Invalid Stripe resource"}, status_code=400)
+    if kind == "payment_intent.succeeded":
+        # Subscription invoices also produce payment intents. They are not pack purchases.
+        meta = obj.get("metadata") or {}
+        if "lulia_pack" not in meta and "credits" not in meta:
+            return {"received": True}
     try:
-        if event_type == "customer.subscription.created":
-            _handle_subscription_created(data)
-        elif event_type == "customer.subscription.updated":
-            _handle_subscription_updated(data)
-        elif event_type == "customer.subscription.deleted":
-            _handle_subscription_deleted(data)
-        elif event_type == "invoice.payment_succeeded":
-            _handle_payment_succeeded(data)
-        elif event_type == "invoice.payment_failed":
-            _handle_payment_failed(data)
-    except Exception as e:
-        log.error(f"[Stripe Webhook] Error handling {event_type}: {e}")
-
-    return {"received": True}
+        applied = await run_in_threadpool(_process, event["id"], kind, obj)
+    except Exception as exc:
+        # No payload, customer identity, database exception details or hosted URLs in logs.
+        log.error("Stripe reconciliation failed for %s (%s)", kind, type(exc).__name__)
+        return JSONResponse({"error": "Billing reconciliation pending"}, status_code=503)
+    return {"received": True, "duplicate": not applied}
 
 
-def _handle_subscription_created(sub):
-    customer_id = sub.get("customer")
-    price_id = sub.get("items", {}).get("data", [{}])[0].get("price", {}).get("id", "")
-    tier = _tier_from_price(price_id)
+def _process(event_id, kind, obj):
+    # A failed operation rolls back the receipt too. Concurrent copies of this
+    # event wait on its unique key. Distinct events serialize on the owner's row.
+    with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""INSERT INTO processed_webhooks (event_id, event_type)
+                       VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING event_id""", (event_id, kind))
+        if not cur.fetchone():
+            return False
+        customer = obj.get("customer")
+        teacher = bind_verified_customer(cur, customer)
+        if not teacher:
+            raise ValueError("Missing or ambiguous Stripe owner")
+        cur.execute("""SELECT tier, stripe_subscription_id, subscription_status, stripe_subscription_created,
+                              stripe_credited_period_start, credit_balance FROM teachers
+                       WHERE teacher_id=%s AND stripe_customer_id=%s FOR UPDATE""", (teacher, customer))
+        owner = cur.fetchone()
+        if not owner:
+            raise ValueError("Stripe owner changed")
+        if kind == "payment_intent.succeeded":
+            return _purchase(cur, teacher, obj)
 
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        """UPDATE teachers SET tier = %s, stripe_subscription_id = %s,
-           subscription_status = 'active', tier_started_at = NOW(),
-           credit_balance = %s
-           WHERE stripe_customer_id = %s""",
-        (tier, sub.get("id"), TIERS.get(tier, {}).get("credits_per_month", 25), customer_id),
-    )
-    cur.execute(
-        """INSERT INTO subscription_history (history_id, teacher_id, stripe_subscription_id, tier, action, amount_cents)
-           SELECT %s, teacher_id, %s, %s, 'created', %s FROM teachers WHERE stripe_customer_id = %s""",
-        (str(uuid4()), sub.get("id"), tier, TIERS.get(tier, {}).get("price_cents", 0), customer_id),
-    )
-    conn.commit(); cur.close(); conn.close()
-    log.info(f"[Stripe] Subscription created: {customer_id} → {tier}")
-
-
-def _handle_subscription_updated(sub):
-    customer_id = sub.get("customer")
-    price_id = sub.get("items", {}).get("data", [{}])[0].get("price", {}).get("id", "")
-    new_tier = _tier_from_price(price_id)
-    status = sub.get("status", "active")
-
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT tier FROM teachers WHERE stripe_customer_id = %s", (customer_id,))
-    row = cur.fetchone()
-    old_tier = row[0] if row else "free"
-
-    cur.execute(
-        "UPDATE teachers SET tier = %s, subscription_status = %s WHERE stripe_customer_id = %s",
-        (new_tier, status, customer_id),
-    )
-
-    if old_tier != new_tier:
-        action = "upgraded" if TIERS.get(new_tier, {}).get("price_cents", 0) > TIERS.get(old_tier, {}).get("price_cents", 0) else "downgraded"
-        cur.execute(
-            """INSERT INTO subscription_history (history_id, teacher_id, stripe_subscription_id, tier, action, previous_tier, amount_cents)
-               SELECT %s, teacher_id, %s, %s, %s, %s, %s FROM teachers WHERE stripe_customer_id = %s""",
-            (str(uuid4()), sub.get("id"), new_tier, action, old_tier, TIERS.get(new_tier, {}).get("price_cents", 0), customer_id),
-        )
-    conn.commit(); cur.close(); conn.close()
-
-
-def _handle_subscription_deleted(sub):
-    customer_id = sub.get("customer")
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        "UPDATE teachers SET tier = 'free', subscription_status = 'canceled', credit_balance = 25 WHERE stripe_customer_id = %s",
-        (customer_id,),
-    )
-    cur.execute(
-        """INSERT INTO subscription_history (history_id, teacher_id, stripe_subscription_id, tier, action)
-           SELECT %s, teacher_id, %s, 'free', 'canceled' FROM teachers WHERE stripe_customer_id = %s""",
-        (str(uuid4()), sub.get("id"), customer_id),
-    )
-    conn.commit(); cur.close(); conn.close()
-    log.info(f"[Stripe] Subscription canceled: {customer_id} → free")
-
-
-def _handle_payment_succeeded(invoice):
-    customer_id = invoice.get("customer")
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO invoices (invoice_id, teacher_id, amount_cents, status, pdf_url, hosted_invoice_url, paid_at)
-           SELECT %s, teacher_id, %s, 'paid', %s, %s, NOW() FROM teachers WHERE stripe_customer_id = %s
-           ON CONFLICT (invoice_id) DO UPDATE SET status = 'paid', paid_at = NOW()""",
-        (invoice.get("id"), invoice.get("amount_paid", 0), invoice.get("invoice_pdf"), invoice.get("hosted_invoice_url"), customer_id),
-    )
-
-    # Reset monthly credits on subscription renewal
-    if invoice.get("billing_reason") in ("subscription_cycle", "subscription_create"):
-        cur.execute("SELECT tier FROM teachers WHERE stripe_customer_id = %s", (customer_id,))
-        row = cur.fetchone()
-        if row:
-            tier = row[0]
-            monthly = TIERS.get(tier, {}).get("credits_per_month", 25)
-            if monthly > 0:
-                cur.execute("UPDATE teachers SET credit_balance = %s WHERE stripe_customer_id = %s", (monthly, customer_id))
-
-    conn.commit(); cur.close(); conn.close()
-
-
-def _handle_payment_failed(invoice):
-    customer_id = invoice.get("customer")
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        "UPDATE teachers SET subscription_status = 'past_due' WHERE stripe_customer_id = %s",
-        (customer_id,),
-    )
-    conn.commit(); cur.close(); conn.close()
-    log.warning(f"[Stripe] Payment failed: {customer_id}")
-
-
-def _handle_credit_purchase(payment_intent, event_id):
-    """Fulfill one pack per payment intent in the non-expiring wallet."""
-    customer_id = payment_intent.get("customer")
-    intent_id = payment_intent.get("id") or event_id
-    metadata = payment_intent.get("metadata") or {}
-    if "lulia_pack" in metadata:
-        pack = next((item for item in CREDIT_PACKS if item["id"] == metadata["lulia_pack"]), None)
-        if not pack:
-            return
-        credits = pack["credits"]
-    else:
-        # Older integrations supplied a credit quantity on the signed intent.
-        credits = int(metadata.get("credits", 0))
-    if credits <= 0 or not customer_id or not intent_id:
-        return
-    conn = get_connection()
-    try:
-        with conn, conn.cursor() as cur:
-            # Legacy deliveries previously recorded their event in this table.
-            # Keep that protection across releases, now in the wallet transaction.
-            if "lulia_pack" not in metadata and event_id:
-                cur.execute("""INSERT INTO processed_webhooks (event_id, event_type)
-                               VALUES (%s, 'payment_intent.succeeded') ON CONFLICT DO NOTHING RETURNING event_id""",
-                            (event_id,))
-                if not cur.fetchone():
-                    return False
-            cur.execute("SELECT teacher_id FROM teachers WHERE stripe_customer_id = %s FOR UPDATE", (customer_id,))
-            row = cur.fetchone()
-            if not row:
-                raise RuntimeError("Credit pack customer not found")
-            teacher_id = row[0]
-            cur.execute("""SELECT 1 FROM credit_transactions_v2
-                           WHERE teacher_id = %s AND type = 'pack_purchase' AND reference_id = %s""",
-                        (teacher_id, intent_id))
-            if cur.fetchone():
-                return False
-            cur.execute("""UPDATE teachers SET credits_purchased = COALESCE(credits_purchased, 0) + %s,
-                               lifetime_credits_purchased = COALESCE(lifetime_credits_purchased, 0) + %s
-                           WHERE teacher_id = %s RETURNING COALESCE(credit_balance, 0) + credits_purchased""",
-                        (credits, credits, teacher_id))
-            balance_after = cur.fetchone()[0]
-            cur.execute("""INSERT INTO credit_transactions_v2
-                               (teacher_id, type, amount, balance_after, reference_type, reference_id, description)
-                           VALUES (%s, 'pack_purchase', %s, %s, 'stripe_payment_intent', %s, %s)""",
-                        (teacher_id, credits, balance_after, intent_id, f"{credits} credit pack"))
+        is_invoice = kind.startswith("invoice.")
+        subscription_id = _invoice_subscription(obj) if is_invoice else obj["id"]
+        if not subscription_id:
+            raise ValueError("Missing invoice subscription")
+        # The current provider state is authoritative, even on delayed failures,
+        # same-second updates, and out-of-order creation and renewal events.
+        sub = current_subscription(subscription_id, customer)
+        _reconcile(cur, teacher, owner, sub)
+        if kind == "invoice.payment_succeeded":
+            _record_invoice(cur, teacher, obj)
         return True
-    finally:
-        conn.close()
+
+
+def _invoice_subscription(invoice):
+    details = (invoice.get("parent") or {}).get("subscription_details") or {}
+    return invoice.get("subscription") or details.get("subscription")
+
+
+def _record_invoice(cur, teacher, invoice):
+    if invoice.get("status") != "paid" or invoice.get("currency") != "usd":
+        raise ValueError("Expected a paid USD invoice")
+    cur.execute("""INSERT INTO invoices (invoice_id, teacher_id, amount_cents, status,
+                                        pdf_url, hosted_invoice_url, paid_at)
+                   VALUES (%s, %s, %s, 'paid', %s, %s, NOW())
+                   ON CONFLICT (invoice_id) DO UPDATE SET status='paid'
+                   WHERE invoices.teacher_id=EXCLUDED.teacher_id RETURNING invoice_id""",
+                (invoice["id"], teacher, invoice["amount_paid"], invoice.get("invoice_pdf"),
+                 invoice.get("hosted_invoice_url")))
+    if not cur.fetchone():
+        raise ValueError("Invoice owner mismatch")
+
+
+def _plan(sub):
+    items = sub.get("items") or {}
+    rows = items.get("data") or []
+    if items.get("has_more") or len(rows) != 1 or rows[0].get("quantity") != 1:
+        raise ValueError("Expected one subscription item")
+    price = rows[0].get("price") or {}
+    matches = [name for name, cfg in TIERS.items() if cfg.get("stripe_price_env")
+               and get_stripe_price_id(cfg["stripe_price_env"]) == price.get("id")]
+    if len(matches) != 1 or not price_matches(price, price["id"], TIERS[matches[0]]["price_cents"], recurring=True):
+        raise ValueError("Unrecognized plan price")
+    return matches[0], rows[0].get("current_period_start") or sub.get("current_period_start")
+
+
+def _reconcile(cur, teacher, owner, sub):
+    sub_id, created, status = sub["id"], sub["created"], sub["status"]
+    previous = owner["stripe_subscription_id"]
+    changed = previous != sub_id
+    if previous and changed:
+        # A late cancellation of a retired subscription must not cancel its replacement.
+        if created < (owner["stripe_subscription_created"] or 0):
+            return
+        if owner["subscription_status"] not in _TERMINAL or created == owner["stripe_subscription_created"]:
+            raise ValueError("Subscription conflict requires reconciliation")
+    if status not in _ENTITLED | _TERMINAL | {"incomplete", "unpaid", "past_due", "paused"}:
+        raise ValueError("Unrecognized subscription status")
+    if not changed and owner["subscription_status"] in _TERMINAL and status not in _TERMINAL:
+        raise ValueError("Cannot reactivate a terminated subscription")
+
+    # Retain the last subscription as a tombstone. A status notification cannot
+    # replenish spent credits, including after a week of delivery retries.
+    credited = None if changed else owner["stripe_credited_period_start"]
+    balance = owner["credit_balance"]
+    tier = "free"
+    if status in _ENTITLED:
+        tier, period = _plan(sub)
+        invoice = sub.get("latest_invoice") or {}
+        if status == "active" and (
+            invoice.get("status") != "paid" or invoice.get("customer") != sub["customer"]
+            or _invoice_subscription(invoice) != sub_id or invoice.get("livemode") is not live_mode()
+            or invoice.get("currency") != "usd"
+        ):
+            raise ValueError("Subscription payment has not been verified")
+        if not period or (credited and period < credited):
+            raise ValueError("Invalid subscription period")
+        if period != credited:
+            # Existing subscribers predate the period marker. Do not replenish a
+            # partially used wallet merely because an unrelated update arrived.
+            if changed or credited is not None or owner["subscription_status"] not in _ENTITLED:
+                balance = TIERS[tier]["credits_per_month"]
+            credited = period
+    elif not changed and owner["subscription_status"] in _ENTITLED:
+        balance = 0
+
+    cur.execute("""UPDATE teachers SET tier=%s, stripe_subscription_id=%s, subscription_status=%s,
+                       stripe_subscription_created=%s, stripe_credited_period_start=%s, credit_balance=%s,
+                       tier_started_at=CASE WHEN tier IS DISTINCT FROM %s THEN NOW() ELSE tier_started_at END
+                   WHERE teacher_id=%s AND stripe_customer_id=%s""",
+                (tier, sub_id, status, created, credited, balance, tier, teacher, sub["customer"]))
+    if cur.rowcount != 1:
+        raise ValueError("Expected exactly one subscription owner")
+    if changed or owner["tier"] != tier or owner["subscription_status"] != status:
+        cur.execute("""INSERT INTO subscription_history
+                           (teacher_id, stripe_subscription_id, tier, action, previous_tier, amount_cents)
+                       VALUES (%s, %s, %s, %s, %s, %s)""",
+                    (teacher, sub_id, tier, status, owner["tier"], TIERS[tier]["price_cents"]))
+
+
+def _purchase(cur, teacher, intent):
+    metadata = intent["metadata"]
+    # Legacy quantities must match a complete catalog entry and its actual
+    # settled amount. A metadata value alone can never authorize an arbitrary grant.
+    pack = next((item for item in CREDIT_PACKS if (
+        item["id"] == metadata["lulia_pack"] if "lulia_pack" in metadata
+        else str(item["credits"]) == str(metadata.get("credits"))
+    )), None)
+    if (not pack or intent.get("status") != "succeeded" or intent.get("currency") != "usd"
+            or intent.get("amount_received") != pack["price_cents"]
+            or intent.get("amount") != pack["price_cents"]
+            or ("lulia_price" in metadata and metadata["lulia_price"] != get_stripe_price_id(pack["stripe_price_env"]))):
+        raise ValueError("Payment does not match a catalog pack")
+    cur.execute("""SELECT 1 FROM credit_transactions_v2
+                   WHERE teacher_id=%s AND type='pack_purchase' AND reference_id=%s""", (teacher, intent["id"]))
+    if cur.fetchone():
+        return False
+    credits = pack["credits"]
+    cur.execute("""UPDATE teachers SET credits_purchased = COALESCE(credits_purchased, 0) + %s,
+                       lifetime_credits_purchased = COALESCE(lifetime_credits_purchased, 0) + %s
+                   WHERE teacher_id=%s AND stripe_customer_id=%s
+                   RETURNING COALESCE(credit_balance, 0) + credits_purchased AS balance""",
+                (credits, credits, teacher, intent["customer"]))
+    balance = cur.fetchone()["balance"]
+    cur.execute("""INSERT INTO credit_transactions_v2
+                       (teacher_id, type, amount, balance_after, reference_type, reference_id, description)
+                   VALUES (%s, 'pack_purchase', %s, %s, 'stripe_payment_intent', %s, %s)""",
+                (teacher, credits, balance, intent["id"], f"{credits} credit pack"))
+    return True

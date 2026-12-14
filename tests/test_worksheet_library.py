@@ -156,7 +156,22 @@ def test_use_creates_student_safe_assignment(teacher):
     assert "<h1>Designs That Beat the Weather</h1>" in html.text
 
 
-def test_tenant_isolation_on_use():
+def test_tenant_isolation_on_use(monkeypatch):
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from src.lms_agents.routers import prebuilt_worksheets as worksheets
+
+    # Supply a deterministic catalog item and stub the off-machine file transfer.
+    # The registered route, authentication, class and ownership checks remain real.
+    client = TestClient(app)
+    monkeypatch.setattr(worksheets, "library_enabled", lambda teacher: True)
+    monkeypatch.setattr(worksheets, "_fetch_or_404", lambda *args: {"content": {"s3": {"student_html": "fixture"}}})
+    copied = []
+
+    def copy(conn, row, teacher, course, title):
+        copied.append((teacher, course))
+        return {"class_id": course, "title": title}
+    monkeypatch.setattr(worksheets.lib, "attach_worksheet_as_assignment", copy)
     a = _register("wsa")
     b = _register("wsb")
     # the classes router is mounted at "/" so the URL needs the trailing slash; the body's
@@ -172,21 +187,23 @@ def test_tenant_isolation_on_use():
     assert class_id
 
     # teacher A cannot "use" a worksheet into teacher B's class
-    res = httpx.post(
-        f"{API}/api/v1/prebuilt-worksheets/{SAMPLE_ID}/use",
-        json={"class_id": class_id}, headers=_auth(a["access_token"]), timeout=60,
+    res = client.post(
+        f"/api/v1/prebuilt-worksheets/{SAMPLE_ID}/use",
+        json={"class_id": class_id}, headers=_auth(a["access_token"]),
     )
     assert res.status_code == 404
     assert "class" in res.json().get("detail", "").lower()
+    assert copied == []
 
     # ...while B can, and the assignment lands on B's class with B's title
-    res = httpx.post(
-        f"{API}/api/v1/prebuilt-worksheets/{SAMPLE_ID}/use",
+    res = client.post(
+        f"/api/v1/prebuilt-worksheets/{SAMPLE_ID}/use",
         json={"class_id": class_id, "title": "Weather designs, period 2"}, headers=_auth(b["access_token"]), timeout=60,
     )
     assert res.status_code == 200, res.text
     assert res.json()["class_id"] == class_id
     assert res.json()["title"] == "Weather designs, period 2"
+    assert copied == [(b["teacher_id"], class_id)]
 
 
 def test_flag_off_returns_403():

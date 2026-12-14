@@ -16,7 +16,6 @@ const report = { title: 'Fractions quiz', partial: true, skipped: 0, rows: [
 try {
   const page = await browser.newPage();
   await page.addInitScript(({ report, id, store, claim }) => {
-    localStorage.setItem('lulia.auth.token', 'fictional-test-token');
     window.chrome ||= {};
     window.chrome.runtime = {
       sendMessage(extensionId, message, callback) {
@@ -44,8 +43,9 @@ try {
     if (!url.pathname.startsWith('/api/v1/')) {
       return url.origin === new URL(dashboard).origin ? route.continue() : route.abort();
     }
-    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
-      'access-control-allow-headers': 'authorization,content-type' };
+    const cors = { 'access-control-allow-origin': new URL(dashboard).origin, 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
+      'access-control-allow-credentials':'true', 'access-control-expose-headers':'x-lulia-csrf',
+      'x-lulia-csrf':'fixture-binding','access-control-allow-headers':'content-type,x-lulia-client,x-lulia-csrf,x-lulia-browser-task' };
     const method = route.request().method();
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     let json = {};

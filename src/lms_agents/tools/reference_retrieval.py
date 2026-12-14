@@ -151,12 +151,13 @@ def find_reference_exemplars(
         conditions.append("(ks.subject ILIKE %s OR ks.subject IS NULL)")
         params.append(f"%{subject}%")
 
-    # Teacher scope: if requesting teacher_archive lane, scope to this teacher
-    if teacher_id and "teacher_archive" in (lanes or []):
-        conditions.append(
-            "(ks.upload_lane != 'teacher_archive' OR ks.teacher_id = %s::uuid)"
-        )
-        params.append(teacher_id)
+    # The request's lane selection can only narrow this allowlist.
+    from src.lms_agents.tools.rag_search import SYSTEM_TEACHER, SHARED_LANES
+    conditions.append(
+        "((ks.teacher_id = %s::uuid AND ks.class_id IS NULL AND ks.upload_lane IN %s)"
+        " OR (ks.teacher_id = %s::uuid AND ks.upload_lane = 'teacher_archive'))"
+    )
+    params.extend([SYSTEM_TEACHER, (*SHARED_LANES, "teacher_reference"), teacher_id])
 
     # Artifact type filter (JSONB extract)
     if artifact_type:

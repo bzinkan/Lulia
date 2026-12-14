@@ -1,4 +1,4 @@
-# Lulia dashboard (Next.js 14, App Router, output: 'standalone').
+# Lulia dashboard (Next.js 16, App Router, output: 'standalone').
 #
 # NEXT_PUBLIC_API_URL is a build-time variable — Next.js inlines NEXT_PUBLIC_*
 # vars into the client bundle during `next build`. It therefore MUST be passed
@@ -10,7 +10,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: builder
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS builder
+FROM node:24-slim AS builder
 
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
@@ -37,7 +37,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2: runtime — standalone server only
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS runtime
+FROM node:24-slim AS runtime
 
 WORKDIR /app
 ENV NODE_ENV=production

@@ -24,7 +24,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: builder — install Python deps into an isolated virtualenv
 # ---------------------------------------------------------------------------
-FROM python:3.12.7-slim-bookworm AS builder
+FROM python:3.12-slim-bookworm AS builder
 
 # Headers needed for building any pure-Python-fallback wheels. Most of our
 # deps ship wheels, but cryptography / psycopg2-binary still benefit from
@@ -51,7 +51,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 # ---------------------------------------------------------------------------
 # Stage 2: runtime — slim image, non-root user, copy the venv in
 # ---------------------------------------------------------------------------
-FROM python:3.12.7-slim-bookworm AS runtime
+FROM python:3.12-slim-bookworm AS runtime
 
 # Runtime apt deps only:
 #   - libpq5    : the psycopg2 shared lib at runtime
@@ -129,4 +129,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl --fail --silent --show-error http://localhost:8000/health || exit 1
 
-CMD ["uvicorn", "src.lms_agents.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "src.lms_agents.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

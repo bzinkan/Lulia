@@ -55,17 +55,16 @@ class UnavailablePool:
         raise self.error
 
 
-@pytest.mark.parametrize(("error", "status"), [
-    (PoolError("connection pool exhausted"), 503),
-    (PoolError("connection pool is closed"), 200),
-    (OperationalError("database unreachable"), 200),
+@pytest.mark.parametrize(("error", "detail"), [
+    (PoolError("connection pool exhausted"), "database_busy"),
+    (PoolError("connection pool is closed"), "account_status_unavailable"),
+    (OperationalError("database unreachable"), "account_status_unavailable"),
 ])
-def test_account_lookup_reports_only_pool_saturation(client, bearer, monkeypatch, error, status):
+def test_account_lookup_fails_closed(client, bearer, monkeypatch, error, detail):
     monkeypatch.setattr(db, "_pool", UnavailablePool(error))
     response = client.get("/teacher", headers=bearer)
-    assert response.status_code == status
-    if status == 200:
-        assert response.json()["teacher_id"] == TEACHER
+    assert response.status_code == 503
+    assert response.json()["detail"] == detail
 
 
 @pytest.mark.parametrize(("status", "expected", "detail"), [

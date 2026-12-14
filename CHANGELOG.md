@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Teacher sessions now use revocable browser cookies. Switching accounts clears cached work and billing details, and signing out ends administrator access. Existing users sign in again at rollout. A pending Google Drive or Classroom connection must be restarted.
+- Private materials require the same signed-in session to download. Community previews and copies use separate student editions. Private search, document generation, Google connections and billing check the teacher and relevant class or provider record. Both purchase switches remain off.
+- Deployment requires the [database and file cutover](docs/AWS_DEPLOYMENT_PLAN.md#teacher-isolation-cutover) and a synthetic signed-in smoke account. CI checks every registered access policy and runs the isolation tests with no development login fallback.
+
 - The public homepage shows how teachers can turn a topic or pacing guide into daily lessons. Before signing up, teachers can compare and enlarge the student copy, answer key and ink-saving version of a fifth-grade water cycle worksheet with a Sunburst illustration. The page also answers common questions about free access, individual worksheets, accommodations and student accounts.
 
 - Office downloads now show the Word, Excel or PowerPoint icon in export menus, material choices and direct download buttons. CSV and PDF keep their existing icons.

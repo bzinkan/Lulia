@@ -19,7 +19,7 @@ import httpx
 from psycopg2.extras import execute_values, Json, RealDictCursor
 
 from src.lms_agents.tools import calendar_grid, office_reader, unit_guide
-from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.db import bind_google_scheduler, get_connection
 
 log = logging.getLogger(__name__)
 DRIVE = "https://www.googleapis.com/drive/v3"
@@ -1669,12 +1669,8 @@ def daily_candidates() -> list[list[str]]:
     from src.lms_agents.tools.google_connections import provider_enabled
     now = datetime.now(timezone.utc)
     with transaction() as cur:
-        cur.execute(
-            """SELECT c.teacher_id,c.provider,c.timezone,r.daily_date
-               FROM google_integration_connections c LEFT JOIN google_integration_refresh r USING (teacher_id,provider)
-               WHERE c.daily_enabled AND c.status='connected'
-               ORDER BY c.teacher_id,c.provider"""
-        )
+        bind_google_scheduler(cur)
+        cur.execute("SELECT * FROM security.google_schedules() ORDER BY teacher_id, provider")
         result = []
         for row in cur.fetchall():
             if provider_enabled(row["provider"]):

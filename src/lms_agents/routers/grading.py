@@ -15,6 +15,7 @@ from src.lms_agents.crews.grading_crew import TYPED_METHOD, grade_digital_submis
 from src.lms_agents.tools import (classroom_work, grade_review, lulia_watchers, name_reader, paper_comments, plain_pages,
                                  storage)
 from src.lms_agents.tools import same_answer, trouble_notes
+from src.lms_agents.tools import private_files
 from src.lms_agents.tools.gradebook import marks_on_papers, sheet_paper_possible, short_words
 from src.lms_agents.tools.standards_match import lookup_standard_descriptions
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
@@ -328,7 +329,7 @@ def _next_sheet(cur, sub: dict, teacher_id: str) -> Optional[dict]:
     return {"assignment_id": row["assignment_id"], "title": row["title"], "waiting": len(queue), "first_id": queue[0]}
 
 
-@router.get("/submissions/{submission_id}/review")
+@router.get("/submissions/{submission_id}/review", dependencies=[Depends(private_files.file_session)])
 async def review_submission(
     submission_id: UUID,
     teacher_id: str = Depends(require_teacher),

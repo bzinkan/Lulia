@@ -80,18 +80,7 @@ def sync_openstax_catalog() -> dict:
     cur = conn.cursor()
 
     try:
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS openstax_catalog (
-                id SERIAL PRIMARY KEY,
-                repository_name TEXT NOT NULL,
-                book_uuid TEXT NOT NULL,
-                book_slug TEXT NOT NULL UNIQUE,
-                style TEXT,
-                license TEXT,
-                last_synced_at TIMESTAMP DEFAULT NOW()
-            )
-        """)
-        conn.commit()
+        # The catalog is provisioned by migrations, never by the API role.
 
         upserted = 0
         for entry in approved_books:

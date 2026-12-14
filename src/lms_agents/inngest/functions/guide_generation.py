@@ -8,6 +8,7 @@ import logging
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.ownership import owned_job
 from src.lms_agents.inngest.functions.assignment_generation import _on_assignment_failure, _usage, check_funds_for, publish_material
 from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools import teacher_guide
@@ -32,6 +33,7 @@ def _give_up(wo: dict, aid: str, message: str) -> None:
     concurrency=[inngest.Concurrency(limit=3)],     # each one draws up to four pictures at once
     on_failure=_on_assignment_failure,
 )
+@owned_job("material")
 async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
     wo, aid = ctx.event.data["work_order"], ctx.event.data["assignment_id"]
 

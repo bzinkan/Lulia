@@ -61,6 +61,30 @@ def environment_of(task_definition: dict, container: str) -> dict[str, str]:
     return {}
 
 
+def check_database_bindings(ecs) -> None:
+    """Before snapshot or migration, reject pre-isolation task templates."""
+    for name, role, password in (
+        ("api", "lulia_runtime", "RUNTIME_DB_PASSWORD"),
+        ("migrate", "lulia_migrate", "MIGRATION_DB_PASSWORD"),
+        ("inngest", None, "JOB_POSTGRES_URI"),
+    ):
+        family = f"{NAME}-{name}"
+        if name == "inngest":
+            # The job runner is managed by Terraform and is not replaced by
+            # this release. Check the definition actually used by its service.
+            family = ecs.describe_services(cluster=NAME, services=[name])["services"][0]["taskDefinition"]
+        task = ecs.describe_task_definition(taskDefinition=family)["taskDefinition"]
+        container = next(c for c in task["containerDefinitions"] if c["name"] == name)
+        env = environment_of(task, name)
+        refs = {s["name"]: s["valueFrom"].rsplit("/", 1)[-1] for s in container.get("secrets", [])}
+        field = "INNGEST_POSTGRES_URI" if name == "inngest" else "DB_PASSWORD"
+        if (refs.get(field) != password or (role and env.get("DB_USER") != role)
+                or (name == "api" and env.get("DB_TENANT_POLICIES") != "1")
+                or (name == "migrate" and set(refs) != {"DB_PASSWORD"})
+                or {"DB_PASSWORD", "INNGEST_POSTGRES_URI", "JOB_DB_PASSWORD"}.intersection(refs.values())):
+            raise ReleaseFailed(f"Review database credential separation for {name} before release")
+
+
 def valid_sha(sha: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-f]{40}", sha or ""))
 
@@ -322,14 +346,16 @@ def tell_job_runner(api_url: str, *, put: Optional[Callable] = None, attempts: i
 
 
 def run_smoke(ssm, site_url: str, api_url: str, files_url: str) -> None:
-    """The smoke test, with the test account's details if one has been set up."""
+    """A production deployment must exercise a dedicated synthetic account."""
     env = os.environ.copy()
     for name in ("SMOKE_EMAIL", "SMOKE_PASSWORD", "SMOKE_ASSIGNMENT_ID"):
         try:
             value = ssm.get_parameter(Name=f"/lulia/prod/{name}", WithDecryption=True)["Parameter"]["Value"]
             env[name] = value
-        except Exception:  # noqa: BLE001 - the signed-in part is then reported as skipped
-            env.pop(name, None)
+        except Exception as exc:
+            raise ReleaseFailed(f"Missing synthetic smoke account setting {name}") from exc
+        if not value or value.strip().lower() == "unset":
+            raise ReleaseFailed(f"Empty synthetic smoke account setting {name}")
     script = Path(__file__).with_name("smoke.py")
     subprocess.run([sys.executable, str(script), "--site", site_url, "--api", api_url, "--files", files_url],
                    check=True, env=env)
@@ -360,6 +386,8 @@ def main() -> int:
         picker_configured=os.environ.get("DRIVE_PICKER_CONFIGURED") == "true",
     )
     try:
+        if not args.prepare_only:
+            check_database_bindings(release.ecs)
         release.prepare() if args.prepare_only else release.run()
     except ReleaseFailed as exc:
         print(f"RELEASE FAILED: {exc}", file=sys.stderr)

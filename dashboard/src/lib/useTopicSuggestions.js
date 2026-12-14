@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch, getAuthToken } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 
 /**
  * Debounced Haiku-backed topic suggestions.
@@ -52,15 +52,10 @@ export function useTopicSuggestions({ activityType, topic, classId, teacherId })
       const controller = new AbortController();
       abortRef.current = controller;
       try {
-        const token = getAuthToken();
-        const res = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/assistant/topic-suggestions`,
+        const data = await apiFetch(
+          '/api/v1/assistant/topic-suggestions',
           {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
             body: JSON.stringify({
               activity_type: activityType,
               partial_topic: t,
@@ -70,8 +65,6 @@ export function useTopicSuggestions({ activityType, topic, classId, teacherId })
             signal: controller.signal,
           }
         );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
         if (!controller.signal.aborted) {
           setSuggestions(Array.isArray(data.suggestions) ? data.suggestions : []);
         }

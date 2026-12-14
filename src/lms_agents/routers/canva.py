@@ -18,6 +18,7 @@ from src.lms_agents.tools.canva_auth import (
     canva_api_call,
 )
 from src.lms_agents.tools.auth import require_teacher
+from src.lms_agents.tools.runtime_config import is_production
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +51,10 @@ async def start_auth(
     teacher_id: str = Depends(require_teacher),
 ):
     """Redirect the teacher to Canva's OAuth consent screen (PKCE)."""
+    # This retained local flow stores one verifier per teacher and lacks
+    # single-use, browser-bound state. Keep both legs off public deployments.
+    if is_production():
+        return JSONResponse({"error": "Canva connection unavailable"}, status_code=404)
     verifier, challenge = generate_pkce()
     store_code_verifier(teacher_id, verifier)
 
@@ -68,6 +73,8 @@ async def start_auth(
 @router.get("/auth/callback")
 async def auth_callback(code: str = "", state: str = ""):
     """Handle the OAuth redirect from Canva."""
+    if is_production():
+        return JSONResponse({"error": "Canva connection unavailable"}, status_code=404)
     if not code:
         return JSONResponse({"error": "No authorization code"}, status_code=400)
 
@@ -95,11 +102,11 @@ async def auth_callback(code: str = "", state: str = ""):
         resp.raise_for_status()
         data = resp.json()
     except httpx.HTTPStatusError as e:
-        log.error(f"[Canva OAuth] Token exchange failed: {e.response.text}")
+        log.error("Canva token exchange failed (%s)", e.response.status_code)
         return JSONResponse({"error": "Token exchange failed"}, status_code=502)
     except Exception as e:
-        log.error(f"[Canva OAuth] Token exchange error: {e}")
-        return JSONResponse({"error": str(e)}, status_code=502)
+        log.error("Canva token exchange failed (%s)", type(e).__name__)
+        return JSONResponse({"error": "Token exchange failed"}, status_code=502)
 
     store_canva_credentials(
         teacher_id,

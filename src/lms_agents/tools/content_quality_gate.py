@@ -152,7 +152,7 @@ def _is_library_artifact(assignment: dict) -> bool:
 
 def _render_score(assignment: dict, file_paths: Any, issues: list[dict]) -> int:
     if assignment.get("output_format") == "file":
-        if isinstance(file_paths, dict) and file_paths.get("original_url"):
+        if isinstance(file_paths, dict) and (file_paths.get("original_file") or file_paths.get("original_url")):
             return 95
         issues.append(_issue("file_missing", "blocker", "Uploaded file artifact has no stored file URL."))
         return 30

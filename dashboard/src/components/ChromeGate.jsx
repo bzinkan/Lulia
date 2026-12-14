@@ -131,6 +131,8 @@ export default function ChromeGate({ children }) {
     return <Unreachable onRetry={refresh} />;
   }
 
+  if (isOnboarding && (!authed || teacher?.onboarding_complete)) return null;
+
   // Bare routes (public, onboarding, standalone) render children with no chrome.
   if (isPublic || isOnboarding || standalone) {
     return <>
@@ -141,13 +143,13 @@ export default function ChromeGate({ children }) {
     </>;
   }
 
-  // A receiver must wait until it can keep the handoff through teacher review.
-  if (readerSite(pathname) && (!authed || !teacher?.onboarding_complete)) return null;
+  // Do not mount protected pages or start requests while redirecting.
+  if (!authed || (!teacher?.onboarding_complete && !isAdminRoute(pathname))) return null;
 
   // Authenticated app routes: hoist the single ClassProvider above the chrome so
   // both the Sidebar and AppChrome's decider can read the active environment.
   return (
-    <ClassProvider>
+    <ClassProvider key={teacher.teacher_id}>
       <AppChrome>{children}</AppChrome>
     </ClassProvider>
   );

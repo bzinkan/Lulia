@@ -11,7 +11,7 @@ from uuid import uuid4
 import psycopg2
 from psycopg2.extras import Json, RealDictCursor
 
-from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.db import bind_teacher, get_connection
 from src.lms_agents.config.feature_flags import billing_enabled
 from src.lms_agents.config.pricing import get_credit_cost, TIERS
 
@@ -76,8 +76,10 @@ def check_generation_funds(work_order: dict) -> None:
             raise InsufficientCredits(cost, funds["balance"])
 
 
-def _debit(cur, teacher_id, cost, reference_type, reference_id, description):
+def debit_credits(cur, teacher_id, cost, reference_type, reference_id, description):
     """Spend the teacher's monthly credits first, preserving purchased rollover."""
+    if type(cost) is not int or cost < 0:
+        raise ValueError("Credit charges must be non-negative whole numbers")
     cur.execute(
         """SELECT credit_balance, COALESCE(credits_purchased, 0)
            FROM teachers WHERE teacher_id = %s FOR UPDATE""",
@@ -145,15 +147,19 @@ def charge_credits(
     """Atomically spend credits for products that manage their own lifecycle."""
     try:
         with closing(get_connection()) as conn, conn, conn.cursor() as cur:
-            return _debit(cur, teacher_id, cost, reference_type, reference_id, description)
+            return debit_credits(cur, teacher_id, cost, reference_type, reference_id, description)
     except Exception as exc:
         log.exception("Credit charge failed")
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": "Credit charge unavailable"}
 
 
 def debit_generated_material(cur, work_order: dict, assignment_id: str) -> None:
     """Charge in the transaction publishing this material, including legacy reserved jobs."""
     teacher = work_order["teacher_id"]
+    cur.execute("SELECT 1 FROM assignments WHERE teacher_id=%s AND assignment_id=%s FOR UPDATE",
+                (teacher, assignment_id))
+    if not cur.fetchone():
+        raise ValueError("Material does not belong to the charged account")
     cur.execute("""SELECT 1 FROM credit_transactions_v2 WHERE teacher_id=%s
                    AND type='generation_charge' AND reference_type='assignment' AND reference_id=%s""",
                 (teacher, assignment_id))
@@ -163,7 +169,7 @@ def debit_generated_material(cur, work_order: dict, assignment_id: str) -> None:
     cost = estimate_cost(template, len(work_order.get("accommodation_versions") or []))
     if cost == 0:
         return
-    result = _debit(cur, teacher, cost, "assignment", assignment_id, f"Assignment generation ({template})")
+    result = debit_credits(cur, teacher, cost, "assignment", assignment_id, f"Assignment generation ({template})")
     if not result["success"]:
         if "balance" in result:
             raise InsufficientCredits(cost, result["balance"])
@@ -192,35 +198,12 @@ def charge_for_clip(
 
 
 def refund_credits(teacher_id: str, original_transaction_id: str, reason: str = "") -> dict:
-    """Reverse a credit charge."""
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-
-    # Get original transaction
-    cur.execute(
-        "SELECT amount FROM credit_transactions_v2 WHERE transaction_id = %s",
-        (original_transaction_id,),
-    )
-    orig = cur.fetchone()
-    if not orig:
-        cur.close(); conn.close()
-        return {"success": False, "error": "Transaction not found"}
-
-    refund_amount = abs(orig["amount"])  # Original was negative
-
-    cur2 = conn.cursor()
-    cur2.execute("UPDATE teachers SET credit_balance = credit_balance + %s WHERE teacher_id = %s RETURNING credit_balance", (refund_amount, teacher_id))
-    new_balance = cur2.fetchone()[0]
-
-    cur2.execute(
-        """INSERT INTO credit_transactions_v2
-           (transaction_id, teacher_id, type, amount, balance_after, reference_id, description)
-           VALUES (%s, %s, 'refund', %s, %s, %s, %s)""",
-        (str(uuid4()), teacher_id, refund_amount, new_balance, original_transaction_id, reason),
-    )
-    conn.commit()
-    cur.close(); cur2.close(); conn.close()
-    return {"success": True, "refunded": refund_amount, "balance_after": new_balance}
+    """Reverse exactly one debit belonging to this account."""
+    with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""SELECT transaction_id, amount, metadata FROM credit_transactions_v2
+                       WHERE teacher_id=%s AND transaction_id=%s AND type='generation_charge'
+                         AND amount < 0 FOR UPDATE""", (teacher_id, original_transaction_id))
+        return _refund_locked_charge(cur, teacher_id, cur.fetchone(), reason)
 
 
 def grant_credits(
@@ -238,29 +221,28 @@ def grant_credits(
     bucket="purchased" — adds to purchased balance (never expires).
                          Used for: Stripe credit-pack purchases.
     """
+    if type(amount) is not int or amount <= 0 or bucket not in ("monthly", "purchased"):
+        raise ValueError("Invalid credit grant")
     column = "credit_balance" if bucket == "monthly" else "credits_purchased"
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        f"""UPDATE teachers SET {column} = COALESCE({column}, 0) + %s
-            WHERE teacher_id = %s RETURNING credit_balance, COALESCE(credits_purchased, 0)""",
-        (amount, teacher_id),
-    )
-    row = cur.fetchone()
-    monthly_after = row[0] or 0
-    purchased_after = row[1] or 0
-    total_after = monthly_after + purchased_after
-
-    txn_type = "pack_purchase" if bucket == "purchased" else "manual_grant"
-    cur.execute(
-        """INSERT INTO credit_transactions_v2
-           (transaction_id, teacher_id, type, amount, balance_after, description, metadata)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (str(uuid4()), teacher_id, txn_type, amount, total_after, reason,
-         Json({"granted_by": granted_by, "bucket": bucket})),
-    )
-    conn.commit()
-    cur.close(); conn.close()
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        bind_teacher(cur, teacher_id)
+        cur.execute(
+            f"""UPDATE teachers SET {column} = COALESCE({column}, 0) + %s
+                WHERE teacher_id = %s RETURNING credit_balance, COALESCE(credits_purchased, 0)""",
+            (amount, teacher_id),
+        )
+        row = cur.fetchone()
+        if not row:
+            return {"success": False, "error": "Teacher not found"}
+        monthly_after, purchased_after = row[0] or 0, row[1] or 0
+        total_after = monthly_after + purchased_after
+        cur.execute(
+            """INSERT INTO credit_transactions_v2
+               (transaction_id, teacher_id, type, amount, balance_after, description, metadata)
+               VALUES (%s, %s, 'manual_grant', %s, %s, %s, %s)""",
+            (str(uuid4()), teacher_id, amount, total_after, reason,
+             Json({"granted_by": granted_by, "bucket": bucket})),
+        )
     log.info(f"[Credits] Granted {amount} to {bucket} bucket for {teacher_id[:8]}, total: {total_after}")
     return {
         "success": True,
@@ -304,6 +286,7 @@ def reward_share_use(
     cur = conn.cursor()
     try:
         # Lock the creator row so concurrent rewards for the same creator serialize.
+        bind_teacher(cur, creator_id)
         cur.execute(
             "SELECT COALESCE(credit_balance, 0), COALESCE(credits_purchased, 0) "
             "FROM teachers WHERE teacher_id = %s FOR UPDATE",
@@ -374,6 +357,10 @@ def refund_generation_charge(cur, teacher_id: str, reference_id: str, reason: st
                    ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
                 (teacher_id, reference_id, reference_type, reference_type))
     charge = cur.fetchone()
+    return _refund_locked_charge(cur, teacher_id, charge, reason)
+
+
+def _refund_locked_charge(cur, teacher_id, charge, reason):
     if not charge:
         return {"success": False, "skipped": "no charge found"}
     charge_id = str(charge["transaction_id"])
@@ -385,6 +372,8 @@ def refund_generation_charge(cur, teacher_id: str, reference_id: str, reason: st
     amount = -charge["amount"]
     # Before purchased credits existed, all charges came from the monthly balance.
     purchased = (charge["metadata"] or {}).get("purchased_used", 0)
+    if type(purchased) is not int or not 0 <= purchased <= amount:
+        raise ValueError("Invalid credit allocation on original charge")
     monthly = amount - purchased
     cur.execute("""UPDATE teachers SET credit_balance=COALESCE(credit_balance,0)+%s,
                    credits_purchased=COALESCE(credits_purchased,0)+%s WHERE teacher_id=%s

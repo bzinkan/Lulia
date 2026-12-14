@@ -1,0 +1,232 @@
+"""Tenant isolation at the durable handler boundary, with real restricted DB leases.
+
+These exercise the worker side of Inngest delivery, after SDK authentication.
+Provider, storage and model calls are never made.
+"""
+import asyncio
+from contextlib import closing
+from importlib import import_module
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+
+from src.lms_agents.inngest import functions as jobs
+from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.functions.plan_approval import _on_plan_failure
+from src.lms_agents.inngest.ownership import owned_job, verified_owner
+from src.lms_agents.routers import plans, videos
+from src.lms_agents.tools import db, launch_limits
+from tests.test_billing_isolation import accounts
+from tests.test_database_isolation import isolated
+from tests.test_inngest_threads import _FakeStep
+
+
+def context(data):
+    return SimpleNamespace(event=SimpleNamespace(data=data))
+
+
+@pytest.fixture
+def records(isolated, accounts):
+    (a, _, _), (b, _, _) = isolated
+    admin = accounts[2]
+    # The shared fixture creates one class per teacher using the teacher UUID.
+    aid, plan, clip, video, complete = (str(uuid4()) for _ in range(5))
+    key = f"private/{a}/videos/{video}.mp4"
+    with admin, admin.cursor() as cur:
+        cur.execute("""INSERT INTO lesson_plans(plan_id,teacher_id,class_id,duration_type,status,plan_data)
+                       VALUES (%s,%s,%s,'week','generating','{}')""", (plan, a, a))
+        cur.execute("""INSERT INTO assignments(assignment_id,teacher_id,class_id,output_template_id,
+                       output_format,title,status,work_order_id,plan_id) VALUES
+                       (%s,%s,%s,'worksheet','html','Example','generating','wo-example',%s),
+                       (%s,%s,%s,'worksheet','html','Source','complete',NULL,NULL)""",
+                    (aid, a, a, plan, complete, a, a))
+        cur.execute("""INSERT INTO videos(video_id,teacher_id,class_id,status,file_url,source_lane)
+                       VALUES (%s,%s,%s,'processing',%s,'teacher_upload')""", (video, a, a, key))
+        cur.execute("""INSERT INTO short_clips(clip_id,teacher_id,class_id,prompt,duration_sec,credits_charged,status)
+                       VALUES (%s,%s,%s,'Example',8,1,'generating')""", (clip, a, a))
+    base = {"class_id": a, "teacher_id": a}
+    events = {
+        "material": {"assignment_id": aid, "work_order": dict(base, work_order_id="wo-example", plan_id=plan)},
+        "video": dict(base, assignment_id=complete),
+        "plan": dict(base, plan_id=plan),
+        "week": dict(base, week_start="2026-12-14"),
+        "upload": dict(base, video_id=video, s3_key=key),
+        "clip": dict(base, clip_id=clip, prompt="Example", duration_sec=8),
+    }
+    try:
+        yield a, b, admin, events
+    finally:
+        with admin, admin.cursor() as cur:
+            cur.execute("DELETE FROM videos WHERE teacher_id=%s", (a,))
+            cur.execute("DELETE FROM short_clips WHERE teacher_id=%s", (a,))
+            cur.execute("DELETE FROM assignments WHERE teacher_id=%s", (a,))
+            cur.execute("DELETE FROM lesson_plans WHERE teacher_id=%s", (a,))
+
+
+def test_all_tenant_handlers_reject_other_teachers_before_first_step(records):
+    a, b, _, events = records
+    handlers = {
+        "material": [jobs.assignment_generation, jobs.guide_generation,
+                     jobs.key_terms_generation, jobs.slides_generation],
+        "video": [jobs.video_generation], "clip": [jobs.clip_generation],
+        "upload": [jobs.video_upload_processing], "week": [jobs.plan_ahead_week],
+        "plan": [jobs.plan_approval],
+    }
+    for kind, event in events.items():
+        assert verified_owner(kind, event) == a
+        owner = event.get("work_order", event)
+        for change in ({"teacher_id": b}, {"teacher_id": None}, {"class_id": b}, {"class_id": "invalid"}):
+            data = dict(owner, **change)
+            if kind == "material":
+                data = dict(event, work_order=data)
+            for job in handlers[kind]:
+                step = _FakeStep()
+                result = asyncio.run(job._handler(ctx=context(data), step=step))
+                assert result == {"status": "skipped"}
+                assert step.ran == []
+
+
+def test_stale_events_wrong_work_orders_and_mixed_claims(records):
+    a, b, admin, events = records
+    material = events["material"]
+    assert verified_owner("material", dict(material, teacher_id=b)) is None
+    assert verified_owner("material", dict(material, class_id=b)) is None
+    for change in (dict(prepared=True), dict(work_order_id="another"), dict(output_template_id="other"),
+                   dict(plan_id=b), dict(source_assignment_id=b)):
+        assert verified_owner("material", dict(material, work_order=dict(material["work_order"], **change))) is None
+    assert verified_owner("clip", dict(events["clip"], duration_sec=30)) is None
+    assert verified_owner("upload", dict(events["upload"], s3_key="other.mp4")) is None
+    assert verified_owner("upload", {"video_id": events["upload"]["video_id"]}) is None
+    assert verified_owner("plan", {"plan_id": events["plan"]["plan_id"]}) is None
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE lesson_plans SET status='discarded' WHERE teacher_id=%s", (a,))
+        cur.execute("UPDATE videos SET status='ready' WHERE teacher_id=%s", (a,))
+        cur.execute("UPDATE short_clips SET status='complete' WHERE teacher_id=%s", (a,))
+    for kind in ("plan", "material", "upload", "clip"):
+        assert verified_owner(kind, events[kind]) is None
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE teachers SET account_status='suspended' WHERE teacher_id=%s", (a,))
+    assert verified_owner("week", events["week"]) is None
+
+
+def _visible_teachers():
+    with closing(db.get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute("SELECT teacher_id::text FROM teachers")
+        return [row[0] for row in cur.fetchall()]
+
+
+def test_each_resume_rechecks_and_scopes_worker_threads(records):
+    a, b, admin, events = records
+
+    @owned_job("plan")
+    async def worker(ctx, step):
+        assert _visible_teachers() == [a]
+        assert await asyncio.to_thread(_visible_teachers) == [a]
+        return "ok"
+
+    with db.teacher_scope(b):
+        assert asyncio.run(worker(context(events["plan"]), _FakeStep())) == "ok"
+        assert _visible_teachers() == [b]
+        with admin, admin.cursor() as cur:
+            cur.execute("UPDATE lesson_plans SET status='complete' WHERE teacher_id=%s", (a,))
+        assert asyncio.run(worker(context(events["plan"]), _FakeStep())) == {"status": "skipped"}
+        assert _visible_teachers() == [b]
+    assert _visible_teachers() == []
+
+
+def test_plan_failure_is_bound_to_original_owner_and_unfinished_plan(records):
+    a, b, admin, events = records
+
+    def fail(**change):
+        event = {"name": "plan/approval.requested", "data": dict(events["plan"], **change)}
+        asyncio.run(_on_plan_failure(context({"event": event}), _FakeStep()))
+        with admin, admin.cursor() as cur:
+            cur.execute("SELECT status FROM lesson_plans WHERE teacher_id=%s", (a,))
+            return cur.fetchone()[0]
+
+    assert fail(teacher_id=b) == fail(class_id=b) == fail(teacher_id=None) == "generating"
+    assert fail() == "failed"
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE lesson_plans SET status='complete' WHERE teacher_id=%s", (a,))
+    assert fail() == "complete"
+
+
+def test_plan_and_video_dispatch_bind_persisted_class_and_owner(records, monkeypatch):
+    a, b, admin, events = records
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE videos SET status='uploading' WHERE teacher_id=%s", (a,))
+        cur.execute("UPDATE lesson_plans SET status='suggested' WHERE teacher_id=%s", (a,))
+    send = AsyncMock()
+    monkeypatch.setattr(inngest_client, "send", send)
+    monkeypatch.setattr(launch_limits, "check_pack_cap", lambda *_: None)
+    monkeypatch.setattr(videos.storage, "exists", lambda *_: True)
+    upload = videos.CompleteUploadRequest(video_id=events["upload"]["video_id"])
+    plan = events["plan"]["plan_id"]
+    with db.teacher_scope(b), closing(db.get_connection()) as conn:
+        with pytest.raises(ValueError):
+            asyncio.run(plans.start_plan_generation(plan, teacher_id=b))
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(videos.upload_complete(upload, b, conn))
+        assert error.value.status_code == 404
+        send.assert_not_awaited()
+    with db.teacher_scope(a), closing(db.get_connection()) as conn:
+        asyncio.run(plans.start_plan_generation(plan, teacher_id=a))
+        assert verified_owner("plan", send.await_args.args[0].data) == a
+        asyncio.run(videos.upload_complete(upload, a, conn))
+        assert send.await_args.args[0].data == events["upload"]
+        assert verified_owner("upload", send.await_args.args[0].data) == a
+
+
+def test_google_refresh_rechecks_opt_in_and_restores_context(isolated, accounts, monkeypatch):
+    from datetime import date
+    from src.lms_agents.tools import google_connections, google_integration_sync
+
+    cron = import_module("src.lms_agents.inngest.functions.cron_google_integration_sync")
+    (a, _, _), (b, _, _) = isolated
+    admin = accounts[2]
+    with admin, admin.cursor() as cur:
+        for teacher in (a, b):
+            cur.execute("""INSERT INTO google_integration_connections
+                           (teacher_id, provider, google_subject, email, encrypted_tokens, granted_scopes,
+                            revision, daily_enabled)
+                           VALUES (%s,'drive',%s,'fixture@example.test','fixture','{}',%s,true)""",
+                        (teacher, teacher, str(uuid4())))
+    checked = []
+    discovered = []
+    monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: True)
+    monkeypatch.setattr(google_integration_sync, "daily_local_date", lambda *_: date(2026, 12, 13))
+    with db.teacher_scope(a), closing(db.get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM security.google_schedules()")
+        assert cur.fetchone() == (0,)
+
+    def candidates():
+        assert db._principal.get() == ("google_refresh", "")
+        assert _visible_teachers() == []
+        with closing(db.get_connection()) as conn, conn, conn.cursor() as cur:
+            cur.execute("SELECT encrypted_tokens FROM google_integration_connections")
+            assert cur.fetchall() == []
+        matches = google_integration_sync.daily_candidates()
+        discovered.append({row[0] for row in matches if row[0] in (a, b)})
+        # Simulate candidates checkpointed before a teacher changed their settings.
+        return [[a, "drive", "2026-12-13"], [b, "drive", "2026-12-13"], [a, "classroom", "2026-12-13"]]
+
+    async def refresh(teacher, provider, daily_day):
+        assert await asyncio.to_thread(_visible_teachers) == [teacher]
+        checked.append((teacher, provider))
+        return {"updated": 1}
+
+    monkeypatch.setattr(cron, "daily_candidates", candidates)
+    monkeypatch.setattr(cron, "refresh_sources", refresh)
+    job = jobs.google_integration_sync_cron
+    asyncio.run(job._handler(ctx=context({}), step=_FakeStep()))
+    assert checked == [(a, "drive"), (b, "drive")]
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE google_integration_connections SET daily_enabled=false WHERE teacher_id=%s", (a,))
+        cur.execute("UPDATE google_integration_connections SET status='reconnect' WHERE teacher_id=%s", (b,))
+    asyncio.run(job._handler(ctx=context({}), step=_FakeStep()))
+    assert len(checked) == 2
+    assert discovered == [{a, b}, set()]
+    assert _visible_teachers() == []

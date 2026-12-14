@@ -2,20 +2,19 @@
 
 import { useEffect, useState } from 'react';
 import { ImageOff } from 'lucide-react';
-import { API_BASE, getAuthToken } from '@/lib/api';
+import { apiRequest } from '@/lib/api';
 
 // A picture belongs to its teacher, so it is fetched with the teacher's sign-in and shown from memory; an <img> tag
 // alone could not ask for it. Thumbnails are kept for the visit, so a thread that redraws does not fetch them again.
 const kept = new Map();
 
+export function forgetPictures() {
+  for (const pending of kept.values()) pending.then(url => URL.revokeObjectURL(url), () => {});
+  kept.clear();
+}
+
 async function fetchPicture(id, size) {
-  const token = getAuthToken();
-  const res = await fetch(`${API_BASE}/api/v1/chat-pictures/${id}?size=${size}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  if (!res.ok) {
-    const error = new Error(`picture ${res.status}`);
-    error.gone = res.status === 404;               // not kept any more; anything else is a load that failed
-    throw error;
-  }
+  const res = await apiRequest(`/api/v1/chat-pictures/${id}?size=${size}`);
   return URL.createObjectURL(await res.blob());
 }
 
@@ -39,7 +38,7 @@ export default function ChatPicture({ id, number = 1 }) {
     let live = true;
     setUrl(null); setGone(false); setFailed(false);
     thumbnail(id).then((made) => { if (live) setUrl(made); })
-      .catch((error) => { if (live) (error?.gone ? setGone : setFailed)(true); });
+      .catch((error) => { if (live) (error?.status === 404 ? setGone : setFailed)(true); });
     return () => { live = false; };
   }, [id, tries]);
 
@@ -51,7 +50,7 @@ export default function ChatPicture({ id, number = 1 }) {
       setTimeout(() => URL.revokeObjectURL(full), 60000);
     } catch (error) {
       tab?.close();
-      if (error?.gone) setGone(true);              // else the small picture stays, and another click tries again
+      if (error?.status === 404) setGone(true);              // else the small picture stays, and another click tries again
     }
   }
 

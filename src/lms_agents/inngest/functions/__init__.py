@@ -9,7 +9,6 @@ from src.lms_agents.inngest.functions.clip_generation import clip_generation
 from src.lms_agents.inngest.functions.video_generation import video_generation
 from src.lms_agents.inngest.functions.video_upload import video_upload_processing
 from src.lms_agents.inngest.functions.cron_stale_games import cleanup_stale_games
-from src.lms_agents.inngest.functions.cron_webhooks_purge import purge_old_webhooks
 from src.lms_agents.inngest.functions.cron_analytics_rollup import analytics_rollup
 
 from src.lms_agents.inngest.functions.cron_google_integration_sync import google_integration_sync_cron
@@ -27,7 +26,6 @@ all_functions = [
     video_generation,
     video_upload_processing,
     cleanup_stale_games,
-    purge_old_webhooks,
     analytics_rollup,
     google_integration_sync_cron,
     scan_cleanup,

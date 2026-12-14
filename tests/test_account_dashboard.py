@@ -60,8 +60,10 @@ def test_monthly_wallet_and_offered_tiers(teachers, monkeypatch):
 
 def test_pack_checkout_sends_catalog_identity_and_reuses_customer(teachers, monkeypatch):
     conn, owner, _ = teachers
-    for name in ("STRIPE_API_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_CREDITS_75"):
-        monkeypatch.setenv(name, "fixture-configured")
+    monkeypatch.setenv("LULIA_CREDIT_PACKS_ENABLED", "1")
+    monkeypatch.setenv("STRIPE_API_KEY", "sk_test_fixture")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_fixture")
+    monkeypatch.setenv("STRIPE_PRICE_CREDITS_75", "price_fixture")
     monkeypatch.setattr(billing, "pack_price_matches", lambda price_id, cents: cents == 1499)
     customer_calls = []
     def make_customer(email, name, idempotency_key):
@@ -79,7 +81,7 @@ def test_pack_checkout_sends_catalog_identity_and_reuses_customer(teachers, monk
     assert customer_calls == ["lulia-customer-" + owner]
     assert all(customer == "cus_" + owner for customer, _ in calls)
     for _, args in calls:
-        assert args["payment_metadata"] == {"lulia_pack": "credits_75"}
+        assert args["payment_metadata"] == {"lulia_pack": "credits_75", "lulia_price": "price_fixture"}
         assert args["mode"] == "payment" and args["success_url"].endswith("/billing")
     monkeypatch.delenv("STRIPE_PRICE_CREDITS_75")
     assert asyncio.run(billing.checkout_credits(req, owner, conn)).status_code == 503
@@ -91,12 +93,15 @@ def test_pack_price_must_match_the_display_before_checkout(teachers, monkeypatch
     class Price(dict):
         __getattr__ = dict.__getitem__
 
-    price = Price(active=True, type="one_time", currency="usd", unit_amount=9999, billing_scheme="per_unit")
+    monkeypatch.setenv("LULIA_CREDIT_PACKS_ENABLED", "1")
+    monkeypatch.setenv("STRIPE_API_KEY", "sk_test_fixture")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_fixture")
+    monkeypatch.setenv("STRIPE_PRICE_CREDITS_1500", "price_fixture")
+    price = Price(id="price_fixture", livemode=False, active=True, type="one_time", currency="usd",
+                  unit_amount=9999, billing_scheme="per_unit")
     monkeypatch.setattr(stripe_client.stripe.Price, "retrieve", lambda price_id: price)
-    assert stripe_client.pack_price_matches("test_price", 9999)
+    assert stripe_client.pack_price_matches("price_fixture", 9999)
     conn, owner, _ = teachers
-    for name in ("STRIPE_API_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_CREDITS_1500"):
-        monkeypatch.setenv(name, "fixture-configured")
     for field, mismatch in (("unit_amount", 17999), ("currency", "eur"), ("active", False), ("type", "recurring")):
         with monkeypatch.context() as each:
             each.setitem(price, field, mismatch)

@@ -2,26 +2,16 @@
 import { useId, useState } from 'react';
 import GoogleIcon from '@/components/GoogleIcon';
 import { Loader2, Upload, X } from 'lucide-react';
-import { apiFetch, apiUpload } from '@/lib/api';
+import { apiUpload } from '@/lib/api';
 import { useCloseGuard } from '@/components/CloseGuard';
 import { hasEntries } from '@/lib/closeGuard.mjs';
 
-// ---------------------------------------------------------------------------
-// UploadModal — a teacher uploads their OWN worksheet (PDF/DOCX/TXT) or pastes a
-// Google Docs/Slides link, optionally sharing it to the community. Sharing runs
-// the safety gate, so the result can be:
-//   approved → public · held for review (202) · blocked (400, reason shown).
-// Shared between the Community page and the My Uploads page.
-// onUploaded(assignment) fires after a successful upload (for list refresh).
-// onShared() fires after a successful publish-to-community.
-// ---------------------------------------------------------------------------
-export default function UploadModal({ activeClass, onClose, onUploaded, onShared }) {
+// Uploaded files are private. Only verified student materials can be published.
+export default function UploadModal({ activeClass, onClose, onUploaded }) {
   const [file, setFile] = useState(null);
   const googleUrlId = useId();
   const [googleUrl, setGoogleUrl] = useState('');
   const [title, setTitle] = useState('');
-  const [shareToCommunity, setShareToCommunity] = useState(true);
-  const [ownsRights, setOwnsRights] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null); // { kind: 'error'|'ok'|'review', text }
   const [uploaded, setUploaded] = useState(false);
@@ -31,10 +21,6 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
     setMsg(null);
     if (!file && !googleUrl.trim()) {
       setMsg({ kind: 'error', text: 'Choose a file or paste a Google Docs/Slides link.' });
-      return;
-    }
-    if (shareToCommunity && !ownsRights) {
-      setMsg({ kind: 'error', text: 'Confirm you created this (or have the right to share it) before sharing.' });
       return;
     }
     setBusy(true);
@@ -51,28 +37,7 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
       setUploaded(true);
       onUploaded?.(up);
 
-      if (!shareToCommunity) {
-        setMsg({ kind: 'ok', text: 'Saved to your library.' });
-        setBusy(false);
-        return;
-      }
-
-      // 2) Share → safety gate runs on the extracted text.
-      try {
-        const sh = await apiFetch(`/api/v1/assignments/${up.assignment_id}/share`, {
-          method: 'POST',
-          body: JSON.stringify({ make_public: true, owns_rights: true }),
-        });
-        if (sh.status === 'pending_review') {
-          setMsg({ kind: 'review', text: 'Uploaded. ⏳ Submitted for review — it appears in the community once approved.' });
-        } else {
-          setMsg({ kind: 'ok', text: 'Uploaded and shared to the community! 🎉' });
-          setTimeout(() => onShared?.(), 1200);
-        }
-      } catch (e) {
-        const reason = parseApiError(e.message);
-        setMsg({ kind: 'error', text: `Uploaded to your library, but it can't be shared: ${reason}` });
-      }
+      setMsg({ kind: 'ok', text: 'Saved privately to your library.' });
     } catch (e) {
       setMsg({ kind: 'error', text: parseApiError(e.message) || 'Upload failed.' });
     } finally {
@@ -131,17 +96,7 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
             <p className="text-[11px] text-gray-400 mt-1">Must be viewable by “anyone with the link.” Otherwise export to PDF and upload it.</p>
           </div>
 
-          <label className="flex items-start gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={shareToCommunity} onChange={e => setShareToCommunity(e.target.checked)} className="mt-0.5" />
-            <span>Share to the community so other teachers can use it</span>
-          </label>
-
-          {shareToCommunity && (
-            <label className="flex items-start gap-2 text-sm text-gray-700 bg-orange-50 border border-orange-100 rounded-lg p-3">
-              <input type="checkbox" checked={ownsRights} onChange={e => setOwnsRights(e.target.checked)} className="mt-0.5" />
-              <span>I created this or have the right to share it, and it contains <strong>no student names or private information</strong>. Shared content is automatically safety-checked.</span>
-            </label>
-          )}
+          <p className="text-sm text-gray-600">Only you can open the original file.</p>
 
           {msg && (
             <div className={`text-sm rounded-lg px-3 py-2 border ${
@@ -161,7 +116,7 @@ export default function UploadModal({ activeClass, onClose, onUploaded, onShared
             className="action-primary inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium"
           >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-            {shareToCommunity ? 'Upload & share' : 'Upload'}
+            Upload
           </button>
         </div>
         {guard}

@@ -3,9 +3,8 @@ Provider-agnostic object storage for Lulia.
 
 Two backends, selected at runtime by environment:
 
-  * **Azure Blob Storage** — used when ``AZURE_STORAGE_CONNECTION_STRING`` is set.
-    This is the production backend on Azure Container Apps.
-  * **S3 / MinIO** — used otherwise (local docker-compose dev + any legacy AWS).
+  * **Azure Blob Storage** — retained for legacy imports only.
+  * **S3 / MinIO** — used for production and local Docker Compose.
     Built with the same ``S3_ENDPOINT`` / ``S3_ACCESS_KEY`` / ``S3_SECRET_KEY``
     env vars the codebase already used.
 
@@ -18,11 +17,10 @@ embeddings, Polly TTS, Transcribe.)
 Buckets a.k.a. Azure containers (all four must exist):
     lulia-generated  lulia-uploads  lulia-scans  lulia-activities
 
-Public-read objects (library images, activity HTML, thumbnails, hotspot
-diagrams) are served by anonymous GET via :func:`public_url`. The S3 bucket
-policy / Azure container ``public-access=blob`` must allow it. Private objects
-(grading scans, ingestion uploads, the TTS cache, raw video sources) are never
-exposed through a public URL.
+Only vetted student/catalog folders are delivered by the public distribution.
+Teacher-file endpoints bind downloads to the active authenticated session.
+Server integrations such as Google Forms explicitly request short-lived
+service links outside a teacher-file read context.
 
 Interface
 ---------
@@ -109,9 +107,20 @@ def presigned_put(bucket: str, key: str, content_type: str | None = None, expire
 
 
 def presigned_get(bucket: str, key: str, expires: int = 900, download_name: str | None = None) -> str:
-    """Short-lived GET URL for one object (falls back to the public URL on backends
-    without signing). ``download_name`` forces a Content-Disposition attachment."""
+    """Issue a temporary GET URL. Signing failure must never produce a public link."""
+    from src.lms_agents.tools import private_files
+    if private_files.active():
+        return private_files.link(bucket, key, download_name=download_name)
     return _get().presigned_get(bucket, key, expires=expires, download_name=download_name)
+
+
+def open_stream(bucket: str, key: str, span: tuple[int, int] | None):
+    """Open an authenticated server-side object stream. Caller closes the body."""
+    backend = _get()
+    if backend.name != "s3":
+        raise RuntimeError("Private streaming requires S3 or MinIO")
+    options = {"Range": f"bytes={span[0]}-{span[1]}"} if span else {}
+    return backend._client().get_object(Bucket=bucket, Key=key, **options)["Body"]
 
 
 def read_public_bytes(url: str) -> bytes | None:
@@ -159,7 +168,7 @@ class _Backend:
     def size(self, bucket, key): raise NotImplementedError
     def public_url(self, bucket, key): raise NotImplementedError
     def presigned_put(self, bucket, key, content_type=None, expires=3600): raise NotImplementedError
-    def presigned_get(self, bucket, key, expires=900, download_name=None): return self.public_url(bucket, key)
+    def presigned_get(self, bucket, key, expires=900, download_name=None): raise NotImplementedError
     def read_public_bytes(self, url): raise NotImplementedError
     def list_containers(self): raise NotImplementedError
     def delete(self, bucket, key): raise NotImplementedError
@@ -315,8 +324,10 @@ class _S3Backend(_Backend):
         SigV4 includes the host, so a URL signed for the in-network MinIO name is
         rejected once it is sent to the public one. On AWS both are unset."""
         import boto3  # lazy import
+        from botocore.config import Config
         return boto3.client(
             "s3",
+            config=Config(signature_version="s3v4"),
             endpoint_url=self._public_endpoint() if os.environ.get("S3_ENDPOINT") else None,
             aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
             aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
@@ -339,39 +350,24 @@ class _S3Backend(_Backend):
         return {"url": url, "headers": headers}
 
     def presigned_get(self, bucket, key, expires=900, download_name=None):
-        # Sign against the PUBLIC endpoint: the browser sends the request to that
-        # host and SigV4 includes it, so a URL signed for the in-network MinIO
-        # hostname would be rejected once rewritten. On AWS both are unset.
-        import boto3  # lazy import
-        try:
-            client = boto3.client(
-                "s3",
-                endpoint_url=self._public_endpoint() if os.environ.get("S3_ENDPOINT") else None,
-                aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
-                aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
-            )
-            params = {"Bucket": bucket, "Key": key}
-            if download_name:
-                safe = str(download_name).replace('"', "")
-                params["ResponseContentDisposition"] = f'attachment; filename="{safe}"'
-            return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
-        except Exception:  # noqa: BLE001 - a public URL beats no URL
-            return self.public_url(bucket, key)
+        params = {"Bucket": bucket, "Key": key, "ResponseCacheControl": "private, no-store"}
+        if download_name:
+            safe = "".join(c for c in str(download_name) if c.isprintable() and c not in '"\\')
+            params["ResponseContentDisposition"] = f'attachment; filename="{safe}"'
+        return self._public_client().generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
 
     def read_public_bytes(self, url):
         try:
-            pub = os.environ.get("S3_PUBLIC_ENDPOINT")
-            internal = os.environ.get("S3_ENDPOINT")
-            if pub and not internal and url.startswith(pub.rstrip("/") + "/"):
-                # On AWS the public address is a CDN over private buckets: read the
-                # object itself with the task's role instead of going out and back.
-                bucket, _, key = url[len(pub.rstrip("/")) + 1:].partition("/")
-                return self._client().get_object(Bucket=bucket, Key=key.split("?")[0])["Body"].read()
-            if pub and internal and url.startswith(pub):
-                url = internal + url[len(pub):]
-            import httpx
-            r = httpx.get(url, timeout=30)
-            return r.content if r.status_code == 200 else None
+            # The role can see private data. A stored student URL never grants
+            # access to a different host, bucket or private original.
+            prefix = self._public_endpoint().rstrip("/") + "/lulia-generated/worksheets/"
+            if not url.startswith(prefix):
+                return None
+            path = url[len(prefix):]
+            if not path or any(part in path for part in ("..", "%", "?", "#", "\\", "//")):
+                return None
+            obj = self._client().get_object(Bucket="lulia-generated", Key="worksheets/" + path)
+            return obj["Body"].read()
         except Exception:
             return None
 
