@@ -20,38 +20,46 @@ never double-creates rows or double-dispatches.
 """
 import asyncio
 import logging
+from contextlib import closing
 from datetime import timedelta
 
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.ownership import owned_job, verified_owner
 from src.lms_agents.inngest.threads import in_thread
 
 log = logging.getLogger(__name__)
 
 
 async def _on_plan_failure(ctx: inngest.Context, step: inngest.Step) -> None:
-    plan_id = ctx.event.data.get("plan_id")
-    if not plan_id:
+    data = ctx.event.data
+    if isinstance(data, dict) and "event" in data:
+        trigger = data["event"]
+        if not isinstance(trigger, dict) or trigger.get("name") != "plan/approval.requested":
+            return
+        data = trigger.get("data")
+    if not isinstance(data, dict):
         return
 
     @in_thread
     def mark_failed():
-        from src.lms_agents.tools.db import get_connection
-        conn = get_connection()
-        cur = conn.cursor()
-        try:
+        from src.lms_agents.tools.db import bind_teacher, get_connection
+        owner = verified_owner("plan", data)
+        if not owner:
+            return False
+        with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+            bind_teacher(cur, owner)
             cur.execute(
-                "UPDATE lesson_plans SET status = 'failed' WHERE plan_id = %s",
-                (plan_id,),
+                """UPDATE lesson_plans SET status='failed'
+                   WHERE plan_id=%s AND teacher_id=%s AND status='generating'
+                   AND class_id IS NOT DISTINCT FROM %s::uuid""",
+                (data["plan_id"], owner, data.get("class_id")),
             )
-            conn.commit()
-        finally:
-            cur.close()
-            conn.close()
+            return bool(cur.rowcount)
 
-    await step.run("mark-failed", mark_failed)
-    log.error(f"[Inngest] Plan approval permanently failed: plan_id={plan_id}")
+    if await step.run("mark-failed", mark_failed):
+        log.error("[Inngest] Plan approval permanently failed")
 
 
 @inngest_client.create_function(
@@ -60,6 +68,7 @@ async def _on_plan_failure(ctx: inngest.Context, step: inngest.Step) -> None:
     retries=2,
     on_failure=_on_plan_failure,
 )
+@owned_job("plan")
 async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
     plan_id = ctx.event.data["plan_id"]
     sync_to_classroom = ctx.event.data.get("sync_to_classroom", False)
@@ -84,6 +93,9 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
         for m in materials:
             if m.get("dispatch") is False:
                 continue
+            if any(m["work_order"].get(key) != ctx.event.data.get(key)
+                   for key in ("plan_id", "teacher_id", "class_id")):
+                raise inngest.NonRetriableError("Material owner or class differs from the plan")
             # Deterministic id → Inngest dedupes if this step ever re-runs.
             await inngest_client.send(
                 inngest.Event(

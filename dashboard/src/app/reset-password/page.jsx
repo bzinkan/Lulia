@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { apiFetch, setAuthToken } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { dashboardReturn } from '@/lib/browserReturn.mjs';
 import { workspaceHome } from '@/lib/studio.mjs';
@@ -50,11 +50,11 @@ export default function ResetPasswordPage() {
     if (password !== confirm) { setError("The two passwords don't match."); return; }
     setBusy(true);
     try {
-      const res = await apiFetch('/api/v1/auth/password/reset', {
+      await apiFetch('/api/v1/auth/password/reset', {
         method: 'POST',
         body: JSON.stringify({ token: token.current, password }),
       });
-      setAuthToken(res.access_token);
+
       const me = await refresh();
       router.replace(me?.onboarding_complete ? dashboardReturn(workspaceHome(me)) : '/onboarding');
     } catch (err) {

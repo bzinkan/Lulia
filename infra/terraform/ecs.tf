@@ -8,18 +8,18 @@ locals {
     AWS_REGION             = var.region
     AWS_DEFAULT_REGION     = var.region
     AUTO_MIGRATE           = "false"
-    CORS_ORIGINS           = "${local.app_url},${local.preview_url},${local.files_url}"
+    CORS_ORIGINS           = "${local.app_url},${local.preview_url}"
     DASHBOARD_URL          = local.app_url
     SIGNIN_ORIGINS         = "${local.app_url},${local.preview_url}"
     API_URL                = local.api_url
     DB_HOST                = aws_db_instance.main.address
     DB_PORT                = "5432"
     DB_NAME                = "lulia"
-    DB_USER                = aws_db_instance.main.username
+    DB_USER                = "lulia_runtime"
+    DB_TENANT_POLICIES     = "1"
     DB_SSLMODE             = "require"
     DB_POOL_MIN            = "2"
     DB_POOL_MAX            = "15"
-    INNGEST_DB_NAME        = "inngest"
     REDIS_HOST             = aws_elasticache_replication_group.main.primary_endpoint_address
     REDIS_PORT             = "6379"
     REDIS_TLS              = "true"
@@ -32,22 +32,24 @@ locals {
     S3_BUCKET_TEMPLATES    = local.buckets.templates
     S3_BUCKET_ACTIVITIES   = local.buckets.activities
 
-    WORKSHEET_LIBRARY_BUCKET = "lulia-worksheets"
-    INNGEST_BASE_URL         = "http://inngest.${aws_service_discovery_private_dns_namespace.main.name}:8288"
-    INNGEST_SERVE_ORIGIN     = "http://api.${aws_service_discovery_private_dns_namespace.main.name}:8000" # where the job runner calls the API (Phase 120)
-    LULIA_PRODUCT_MODE       = "launch"
-    LULIA_MATERIAL_SOURCE    = "library"
-    LULIA_BILLING_ENABLED    = "0"
-    SIGNUPS_OPEN             = "true"
-    PASSWORD_SIGNIN_ENABLED  = var.password_signin ? "true" : "false"
-    EMAIL_BACKEND            = "sendgrid"
-    EMAIL_FROM               = local.email_from
-    WORKSHEET_RENDERER       = "python"
-    LLM_PROVIDER             = "openai"
-    OPENAI_MAIN_MODEL        = "gpt-6.1-terra"
-    OPENAI_FAST_MODEL        = "gpt-6-luna"
-    ANTHROPIC_SONNET_MODEL   = "claude-sonnet-5-5"
-    ANTHROPIC_QA_MODEL       = "anthropic:claude-sonnet-5-5"
+    WORKSHEET_LIBRARY_BUCKET   = "lulia-worksheets"
+    INNGEST_BASE_URL           = "http://inngest.${aws_service_discovery_private_dns_namespace.main.name}:8288"
+    INNGEST_SERVE_ORIGIN       = "http://api.${aws_service_discovery_private_dns_namespace.main.name}:8000" # where the job runner calls the API (Phase 120)
+    LULIA_PRODUCT_MODE         = "launch"
+    LULIA_MATERIAL_SOURCE      = "library"
+    LULIA_BILLING_ENABLED      = "0"
+    LULIA_CREDIT_PACKS_ENABLED = "0"
+    STRIPE_MODE                = "live"
+    SIGNUPS_OPEN               = "true"
+    PASSWORD_SIGNIN_ENABLED    = var.password_signin ? "true" : "false"
+    EMAIL_BACKEND              = "sendgrid"
+    EMAIL_FROM                 = local.email_from
+    WORKSHEET_RENDERER         = "python"
+    LLM_PROVIDER               = "openai"
+    OPENAI_MAIN_MODEL          = "gpt-6.1-terra"
+    OPENAI_FAST_MODEL          = "gpt-6-luna"
+    ANTHROPIC_SONNET_MODEL     = "claude-sonnet-5-5"
+    ANTHROPIC_QA_MODEL         = "anthropic:claude-sonnet-5-5"
     # The name on a paper with no code, read by Amazon Textract (Phase 189, docs/NAME_READER.md). Off until
     # both variables are true; the API refuses to start with the reader on and the opt-out not confirmed.
     NAME_READER            = var.name_reader ? "textract" : "off"
@@ -59,7 +61,7 @@ locals {
   }
 
   api_secret_names = concat(
-    ["DB_PASSWORD", "JWT_SECRET", "ADMIN_PASSWORD", "TOKEN_ENCRYPTION_KEY", "INNGEST_SIGNING_KEY", "INNGEST_EVENT_KEY",
+    ["JWT_SECRET", "ADMIN_PASSWORD", "TOKEN_ENCRYPTION_KEY", "INNGEST_SIGNING_KEY", "INNGEST_EVENT_KEY",
     "GOOGLE_INTEGRATION_ENCRYPTION_KEY"],
     [for name in var.external_secret_names : name if !contains(local.drive_picker_parameters, name)],
   )
@@ -183,6 +185,8 @@ resource "aws_ecs_task_definition" "api" {
   container_definitions = jsonencode([merge(local.api_container_base, {
     name = "api"
     secrets = concat(local.api_container_base.secrets, [
+      { name = "DB_PASSWORD", valueFrom = aws_ssm_parameter.generated["RUNTIME_DB_PASSWORD"].arn }
+      ], [
       for name in local.drive_picker_parameters : { name = name, valueFrom = aws_ssm_parameter.external[name].arn }
     ])
     portMappings = [{ containerPort = 8000, protocol = "tcp" }]
@@ -204,7 +208,7 @@ resource "aws_ecs_task_definition" "api" {
   })])
 }
 
-# The same image and settings, run once per release before anything else changes.
+# Schema migration has no API keys, S3 permissions or access to the job database.
 resource "aws_ecs_task_definition" "migrate" {
   family                   = "${local.name}-migrate"
   requires_compatibilities = ["FARGATE"]
@@ -212,11 +216,20 @@ resource "aws_ecs_task_definition" "migrate" {
   cpu                      = 1024
   memory                   = 3072
   execution_role_arn       = aws_iam_role.execution.arn
-  task_role_arn            = aws_iam_role.api.arn
+  task_role_arn            = aws_iam_role.no_aws_access.arn
   skip_destroy             = true
 
   container_definitions = jsonencode([merge(local.api_container_base, {
-    name    = "migrate"
+    name = "migrate"
+    environment = [for k, v in {
+      ENVIRONMENT = "production"
+      DB_HOST     = aws_db_instance.main.address
+      DB_PORT     = "5432"
+      DB_NAME     = "lulia"
+      DB_USER     = "lulia_migrate"
+      DB_SSLMODE  = "require"
+    } : { name = k, value = v }]
+    secrets = [{ name = "DB_PASSWORD", valueFrom = aws_ssm_parameter.generated["MIGRATION_DB_PASSWORD"].arn }]
     command = ["python", "scripts/run_release_migrations.py"]
     logConfiguration = {
       logDriver = "awslogs"
@@ -286,7 +299,7 @@ resource "aws_ecs_task_definition" "inngest" {
     secrets = [
       { name = "INNGEST_SIGNING_KEY", valueFrom = "${local.secret_arn_prefix}/INNGEST_SIGNING_KEY" },
       { name = "INNGEST_EVENT_KEY", valueFrom = "${local.secret_arn_prefix}/INNGEST_EVENT_KEY" },
-      { name = "INNGEST_POSTGRES_URI", valueFrom = "${local.secret_arn_prefix}/INNGEST_POSTGRES_URI" },
+      { name = "INNGEST_POSTGRES_URI", valueFrom = aws_ssm_parameter.generated["JOB_POSTGRES_URI"].arn },
     ]
     logConfiguration = {
       logDriver = "awslogs"

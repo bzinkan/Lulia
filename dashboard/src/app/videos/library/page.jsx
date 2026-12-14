@@ -220,10 +220,8 @@ export default function VideoLibraryPage() {
 
 function VideoCard({ video, onPreview }) {
   const lane = LANE_BADGE[video.source_lane] || { label: video.source_lane, color: 'var(--text-mid)' };
-  const thumbSrc = video.thumbnail_url
-    ? (video.thumbnail_url.startsWith('http')
-        ? video.thumbnail_url
-        : `${process.env.NEXT_PUBLIC_S3_PUBLIC_URL || 'http://localhost:9000/lulia-generated'}/${video.thumbnail_url}`)
+  const thumbSrc = video.thumbnail_url?.startsWith('http')
+    ? video.thumbnail_url
     : video.hosting_type === 'youtube_embed' && video.youtube_video_id
       ? `https://img.youtube.com/vi/${video.youtube_video_id}/mqdefault.jpg`
       : null;
@@ -239,7 +237,7 @@ function VideoCard({ video, onPreview }) {
       }}>
       <div className="relative w-full aspect-video" style={{ background: 'var(--cream)' }}>
         {thumbSrc ? (
-          <img src={thumbSrc} alt={video.title || ''} className="w-full h-full object-cover" />
+          <img crossOrigin={thumbSrc.includes('/assignments/files/') ? 'use-credentials' : undefined} src={thumbSrc} alt={video.title || ''} className="w-full h-full object-cover" />
         ) : (
           <div className="w-full h-full flex items-center justify-center">
             <Video className="w-10 h-10" style={{ color: 'var(--text-mid)' }} />
@@ -286,11 +284,7 @@ function VideoCard({ video, onPreview }) {
 function PreviewModal({ video, onClose }) {
   const isYouTube = video.hosting_type === 'youtube_embed' && video.youtube_video_id;
   const isExternal = video.hosting_type === 'external_url';
-  const selfHostedSrc = !isYouTube && !isExternal && video.file_url
-    ? (video.file_url.startsWith('http')
-        ? video.file_url
-        : `${process.env.NEXT_PUBLIC_S3_PUBLIC_URL || 'http://localhost:9000/lulia-generated'}/${video.file_url}`)
-    : null;
+  const selfHostedSrc = !isYouTube && !isExternal && video.file_url?.startsWith('http') ? video.file_url : null;
 
   const [shareState, setShareState] = useState('idle'); // idle | confirming | sharing | shared
   const [owns, setOwns] = useState(false);
@@ -330,7 +324,7 @@ function PreviewModal({ video, onClose }) {
               </a>
             </div>
           ) : selfHostedSrc ? (
-            <video className="w-full h-full" src={selfHostedSrc} controls autoPlay />
+            <video crossOrigin={selfHostedSrc.includes('/assignments/files/') ? 'use-credentials' : undefined} className="w-full h-full" src={selfHostedSrc} controls autoPlay />
           ) : (
             <div className="w-full h-full flex items-center justify-center text-white">
               Video not available

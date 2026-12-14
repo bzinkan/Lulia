@@ -70,7 +70,8 @@ const browser = await chromium.launch({executablePath:process.env.CHROME_BINARY 
   args:['--disable-background-networking']});
 try {
   const context = await browser.newContext({viewport:{width:1360,height:900}});
-  const cors = {'access-control-allow-origin':app.origin,'access-control-allow-headers':'authorization,content-type,x-lulia-browser-task',
+  const cors = {'access-control-allow-origin':app.origin,'access-control-allow-credentials':'true', 'access-control-expose-headers':'x-lulia-csrf',
+      'x-lulia-csrf':'fixture-binding','access-control-allow-headers':'content-type,x-lulia-client,x-lulia-csrf,x-lulia-browser-task',
     'access-control-allow-methods':'GET,PUT,POST,OPTIONS'};
   await context.route('**/*',async route => {
     const req = route.request(), url = new URL(req.url());
@@ -121,9 +122,6 @@ try {
     }
     return route.fulfill({status:404,headers:cors,json:{}});
   });
-  await context.addInitScript(({origin,token}) => {
-    if (location.origin === origin) localStorage.setItem('lulia.auth.token',token);
-  },{origin:app.origin,token});
   const page = await context.newPage();
   page.on('pageerror',err => errorMessages.push(err.message));
   await page.goto(new URL('/dashboard',app).href);

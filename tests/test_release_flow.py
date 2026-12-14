@@ -7,6 +7,7 @@ import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,6 +25,7 @@ def _load(name):
 
 
 deploy = _load("deploy")
+smoke = _load("smoke")
 push_secrets = _load("push_secrets")
 SHA = "a" * 40
 
@@ -38,7 +40,8 @@ class FakeEcs:
         self.services = {
             name: {"serviceName": name, "taskDefinition": f"arn:td/lulia-prod-{name}:7", "desiredCount": desired,
                    "networkConfiguration": {"awsvpcConfiguration": {"subnets": ["s"], "securityGroups": ["g"]}},
-                   "deployments": [{"status": "PRIMARY", "rolloutState": "COMPLETED", "runningCount": desired,
+                   "deployments": [{"status": "PRIMARY", "taskDefinition": f"arn:td/lulia-prod-{name}:7",
+                                    "rolloutState": "COMPLETED", "runningCount": desired,
                                     "desiredCount": desired}]}
             for name in ("api", "dashboard", "inngest")
         }
@@ -52,6 +55,9 @@ class FakeEcs:
             return {"taskDefinition": new}
         container = taskDefinition.rsplit("-", 1)[-1].split(":")[0]
         environment = [{"name": "INNGEST_BASE_URL", "value": self.runner}] if container == "api" and self.runner else []
+        if container == "api":
+            environment.extend([{"name": "LULIA_BILLING_ENABLED", "value": "0"},
+                                {"name": "LULIA_CREDIT_PACKS_ENABLED", "value": "0"}])
         if container == "api" and self.old_has_address:
             environment.append({"name": deploy.JOB_ADDRESS, "value": "http://api.lulia.internal:8000"})
         return {"taskDefinition": {
@@ -80,6 +86,7 @@ class FakeEcs:
             target["taskDefinition"] = taskDefinition
         target["desiredCount"] = desiredCount if desiredCount is not None else target["desiredCount"]
         target["deployments"] = [{"status": "PRIMARY", "rolloutState": state, "runningCount": target["desiredCount"],
+                                  "taskDefinition": target["taskDefinition"],
                                   "desiredCount": target["desiredCount"]}]
 
 
@@ -333,6 +340,155 @@ def test_placeholders_are_never_sent_as_secrets(tmp_path):
     wanted, missing = push_secrets.plan(push_secrets.read_env_files(env), "Teacher@Example.com")
     assert wanted["OPENAI_API_KEY"] == "sk-real" and wanted["SIGNUP_ALLOWED_EMAILS"] == "teacher@example.com"
     assert set(missing) == {"ANTHROPIC_API_KEY", "GOOGLE_GEMINI_API_KEY"}
+
+
+def test_release_requires_database_role_separation_before_migration():
+    def task(name, role, password):
+        return {"containerDefinitions": [{
+            "name": name,
+            "environment": [{"name": "DB_USER", "value": role}, {"name": "DB_TENANT_POLICIES", "value": "1"}],
+            "secrets": [{"name": "INNGEST_POSTGRES_URI" if name == "inngest" else "DB_PASSWORD",
+                         "valueFrom": "/lulia/prod/" + password}],
+        }]}
+
+    class Definitions:
+        def describe_services(self, **kwargs):
+            return {"services": [{"taskDefinition": "running-jobs"}]}
+
+        def describe_task_definition(self, taskDefinition):
+            return {"taskDefinition": templates[taskDefinition]}
+
+    templates = {
+        "lulia-prod-api": task("api", "lulia_runtime", "RUNTIME_DB_PASSWORD"),
+        "lulia-prod-migrate": task("migrate", "lulia_migrate", "MIGRATION_DB_PASSWORD"),
+        "running-jobs": task("inngest", "", "JOB_POSTGRES_URI"),
+    }
+    deploy.check_database_bindings(Definitions())
+    for template in templates.values():
+        secret = template["containerDefinitions"][0]["secrets"][0]
+        current = secret["valueFrom"]
+        secret["valueFrom"] = "/lulia/prod/DB_PASSWORD"
+        with pytest.raises(deploy.ReleaseFailed):
+            deploy.check_database_bindings(Definitions())
+        secret["valueFrom"] = current
+
+
+@pytest.mark.parametrize("name", ["LULIA_BILLING_ENABLED", "LULIA_CREDIT_PACKS_ENABLED"])
+@pytest.mark.parametrize("defect", ["missing", "enabled", "duplicate", "secret", "file"])
+def test_incoming_purchase_switches_must_be_explicit_and_unambiguous(monkeypatch, name, defect):
+    ecs = FakeEcs()
+    describe = ecs.describe_task_definition
+
+    def change(taskDefinition):
+        response = describe(taskDefinition)
+        if taskDefinition == "lulia-prod-api":
+            api = response["taskDefinition"]["containerDefinitions"][0]
+            switch = next(item for item in api["environment"] if item["name"] == name)
+            if defect == "missing":
+                api["environment"].remove(switch)
+            elif defect == "enabled":
+                switch["value"] = "1"
+            elif defect == "duplicate":
+                api["environment"].append(switch)
+            elif defect == "secret":
+                api["secrets"] = [{"name": name, "valueFrom": "unexpected"}]
+            else:
+                api["environmentFiles"] = [{"type": "s3", "value": "unexpected"}]
+        return response
+
+    monkeypatch.setattr(ecs, "describe_task_definition", change)
+    run = release(ecs)
+    with pytest.raises(deploy.ReleaseFailed, match="purchases"):
+        run.run()
+    assert not (ecs.registered or ecs.ran or ecs.updates or run.rds.created)
+
+
+def test_legacy_launch_exception_is_outgoing_only_and_cannot_use_stripe():
+    mode = {"name": "LULIA_PRODUCT_MODE", "value": "launch"}
+    billing = {"name": "LULIA_BILLING_ENABLED", "value": "0"}
+    api = {"name": "api", "environment": [mode, billing]}
+    previous = {"containerDefinitions": [api]}
+    deploy.check_purchase_flags(previous, outgoing=True)
+    with pytest.raises(deploy.ReleaseFailed):
+        deploy.check_purchase_flags(previous)
+    for change in (
+        {"environment": [billing]},
+        {"environment": [billing, dict(mode, value="full")]},
+        {"environment": [mode, dict(billing, value="1")]},
+        {"environment": [mode, billing, {"name": "STRIPE_API_KEY", "value": "fixture"}]},
+        {"secrets": [{"name": "STRIPE_API_KEY", "valueFrom": "fixture"}]},
+        {"secrets": [{"name": "LULIA_CREDIT_PACKS_ENABLED", "valueFrom": "fixture"}]},
+    ):
+        with pytest.raises(deploy.ReleaseFailed):
+            deploy.check_purchase_flags({"containerDefinitions": [{**api, **change}]}, outgoing=True)
+
+
+def test_mixed_api_revisions_cannot_pass_before_or_after_rollout():
+    def split(ecs):
+        ecs.services["api"]["deployments"].append(
+            {"status": "ACTIVE", "taskDefinition": "other", "runningCount": 1})
+
+    ecs = FakeEcs()
+    split(ecs)
+    with pytest.raises(deploy.ReleaseFailed, match="one stable API revision"):
+        release(ecs).run()
+    assert not ecs.registered
+    ecs = FakeEcs()
+    with pytest.raises(deploy.ReleaseFailed, match="one stable API revision"):
+        release(ecs, smoke=lambda: split(ecs)).run()
+    assert ecs.services["api"]["taskDefinition"].endswith(":7")
+
+
+@pytest.mark.parametrize("bad", ["SMOKE_EMAIL", "SMOKE_ASSIGNMENT_ID", "SMOKE_PASSWORD",
+                                 "SMOKE2_EMAIL", "SMOKE2_ASSIGNMENT_ID", "SMOKE2_PASSWORD"])
+@pytest.mark.parametrize("reason", ["missing", "  ", " unset "])
+def test_smoke_account_is_checked_before_any_mutation(monkeypatch, capsys, bad, reason):
+    ecs = FakeEcs()
+    rds = FakeRds()
+
+    def parameter(Name, WithDecryption):
+        assert WithDecryption and Name.startswith("/lulia/prod/")
+        if Name.endswith(bad) and reason == "missing":
+            raise KeyError("confidential detail")
+        return {"Parameter": {"Value": reason if Name.endswith(bad) else "confidential detail"}}
+
+    clients = {"ssm": SimpleNamespace(get_parameter=parameter), "rds": rds, "ecs": ecs, "logs": FakeLogs()}
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(
+        Session=lambda **_kw: SimpleNamespace(client=clients.__getitem__)))
+    monkeypatch.setattr(sys, "argv", ["deploy.py", "--sha", SHA, "--registry", "example"])
+    assert deploy.main() == 1
+    captured = capsys.readouterr()
+    assert bad in captured.err and "confidential detail" not in captured.err + captured.out
+    assert not (ecs.registered or ecs.ran or ecs.updates or rds.created)
+    # A seed image can be prepared before the synthetic account exists.
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--prepare-only"])
+    assert deploy.main() == 0
+    assert [entry["family"] for entry in ecs.registered] == ["lulia-prod-migrate"]
+
+
+def test_smoke_purchase_check_is_read_only_and_fails_closed():
+    flags = {"billing_enabled": False, "credit_packs_enabled": False}
+    packs = {"packs": [{"checkout_available": False}]}
+
+    def check(config, catalog):
+        calls = []
+
+        def get(url, **kwargs):
+            assert kwargs["follow_redirects"] is False
+            calls.append(url)
+            return Answer(200, config if url.endswith("/config") else catalog)
+
+        smoke.check_purchases_closed(SimpleNamespace(get=get), "https://example.test")
+        assert calls == ["https://example.test/api/v1/config", "https://example.test/api/v1/billing/credit-packs"]
+
+    check(flags, packs)
+    for key in flags:
+        for value in (True, 0, "false", None):
+            with pytest.raises(smoke.SmokeFailed):
+                check(dict(flags, **{key: value}), packs)
+    for invalid in ({}, {"packs": []}, {"packs": [{}]}, {"packs": [{"checkout_available": True}]}):
+        with pytest.raises(smoke.SmokeFailed):
+            check(flags, invalid)
 
 
 def test_ci_never_reads_a_real_secret():

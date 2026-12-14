@@ -5,7 +5,7 @@ import { dashboardReturn } from '@/lib/browserReturn.mjs';
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { apiFetch, setAuthToken } from '@/lib/api';
+import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { US_STATES } from '@/lib/usStates';
 import StateStandardsNote from '@/components/StateStandardsNote';
@@ -73,9 +73,8 @@ function LoginInner() {
       const body = mode === 'login'
         ? { email: email.trim(), password }
         : { email: email.trim(), password, name: name.trim(), state_code: stateCode || null };
-      const res = await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
-      if (!res?.access_token) throw new Error('No token in response');
-      setAuthToken(res.access_token);
+      await apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
+
       // Hydrate the auth context and route by onboarding status:
       // new/unfinished accounts go to onboarding, completed ones to the dashboard.
       const me = await refresh();

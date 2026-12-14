@@ -2,71 +2,126 @@ import { rememberBrowserReturn } from './browserReturn.mjs';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
-const TOKEN_KEY = 'lulia.auth.token';
+// The host-only session cookie never enters JavaScript. Every tab keeps its
+// own in-memory binding. An old tab cannot use another account's new cookie.
+const BINDING = 'X-Lulia-CSRF';
+const ME = '/api/v1/auth/me';
+const ROTATE = new Set(['/api/v1/auth/login', '/api/v1/auth/register',
+  '/api/v1/auth/password/reset', '/api/v1/auth/password/change', '/api/v1/auth/google/exchange']);
+export const SESSION_SIGNAL = 'lulia.session.changed';
+// BroadcastChannel delivers messages to other channel objects in the
+// sending document too. A per-document id avoids invalidating our own login.
+export const SESSION_TAB = typeof window === 'undefined' ? '' : crypto.randomUUID();
+let binding = null;
+let epoch = 0;
+let activeRequests = new AbortController();
 
-// ---------------------------------------------------------------------------
-// Token helpers — localStorage with a guarded read/write so SSR doesn't crash
-// ---------------------------------------------------------------------------
+export const hasSession = () => !!binding;
+export const sessionEpoch = () => epoch;
 
-export function getAuthToken() {
-  if (typeof window === 'undefined') return null;
-  try { return window.localStorage.getItem(TOKEN_KEY) || null; } catch { return null; }
-}
-
-export function setAuthToken(token) {
+export function clearAccountStorage({ preserveReturn = false } = {}) {
   if (typeof window === 'undefined') return;
   try {
-    if (token) window.localStorage.setItem(TOKEN_KEY, token);
-    else window.localStorage.removeItem(TOKEN_KEY);
-  } catch { /* private mode etc. */ }
+    // Clear credentials written by pre-migration clients. Never read them.
+    for (const key of ['lulia.auth.token', 'admin_token', 'lulia_active_class_id']) {
+      window.localStorage.removeItem(key);
+    }
+    // Keep device preferences, such as whether the reader is installed.
+    for (const key of Object.keys(window.localStorage)) {
+      if (/^lulia\.(?:create|ixl|hmh|curriculum)\./.test(key)) window.localStorage.removeItem(key);
+    }
+    for (const key of Object.keys(window.sessionStorage)) {
+      if (preserveReturn && key === 'lulia.browser.signin') continue;
+      if (key.startsWith('lulia.')) window.sessionStorage.removeItem(key);
+    }
+  } catch { /* private mode */ }
 }
 
-export function clearAuthToken() { setAuthToken(null); }
+export function discardSession({ notify = false } = {}) {
+  epoch++;
+  binding = null;
+  activeRequests.abort();
+  activeRequests = new AbortController();
+  clearAccountStorage();
+  if (notify) announceChange();
+}
 
-// ---------------------------------------------------------------------------
-// apiFetch — JSON requests with Authorization header attached automatically
-// ---------------------------------------------------------------------------
-
-export async function apiFetch(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-  const token = getAuthToken();
-  if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
-
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-
-  // 401 means our token is stale or unset — clear it so the next page load
-  // routes through /login. Skip on /auth/* (login itself can 401).
-  if (res.status === 401 && !path.startsWith('/api/v1/auth/')) {
-    clearAuthToken();
-    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-      if (path.startsWith('/api/v1/lulia/browser-')) rememberBrowserReturn('?browser=1');
-      if (window.location.pathname === '/dashboard') rememberBrowserReturn(window.location.search);
-      window.location.href = '/login';
-    }
+function announceChange() {
+  try { window.localStorage.setItem(SESSION_SIGNAL, crypto.randomUUID()); } catch {}
+  if (typeof window !== 'undefined' && window.BroadcastChannel) {
+    const channel = new BroadcastChannel(SESSION_SIGNAL);
+    channel.postMessage(SESSION_TAB);
+    channel.close();
   }
+}
 
+function changed() {
+  return new DOMException('The signed-in account changed.', 'AbortError');
+}
+
+function requireSignIn(path, suspended) {
+  discardSession();
+  if (typeof window === 'undefined') return;
+  if (path.startsWith('/api/v1/lulia/browser-')) rememberBrowserReturn('?browser=1');
+  if (window.location.pathname === '/dashboard') rememberBrowserReturn(window.location.search);
+  document.body.hidden = true;
+  window.location.replace('/login' + (suspended ? '?google=suspended' : ''));
+}
+
+/** Authenticated raw responses for file, HTML, multipart and JSON callers. */
+export async function apiRequest(path, options = {}) {
+  if (!path.startsWith('/api/v1/')) throw new Error('Expected a Lulia API path.');
+  const started = epoch;
+  const headers = new Headers(options.headers);
+  headers.set('X-Lulia-Client', 'dashboard');
+  if (binding) headers.set(BINDING, binding);
+  const signal = options.signal
+    ? AbortSignal.any([activeRequests.signal, options.signal]) : activeRequests.signal;
+  const res = await fetch(API_BASE + path, {
+    ...options, headers, signal, cache: 'no-store', credentials: 'include', redirect: 'error',
+  });
+  if (started !== epoch) throw changed();
   if (!res.ok) {
     const text = await res.text();
-    // A suspended account: end this session and say why on the sign-in page.
-    if (res.status === 403 && text.includes('account_suspended')) {
-      clearAuthToken();
-      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-        window.location.href = '/login?google=suspended';
-      }
+    if (started !== epoch) throw changed();
+    const suspended = res.status === 403 && text.includes('account_suspended');
+    if (binding && (suspended || (res.status === 403 && text.includes('session_mismatch')) ||
+      (res.status === 401 && !path.startsWith('/api/v1/auth/') && !path.startsWith('/api/v1/admin/')))) {
+      requireSignIn(path, suspended);
     }
     const error = new Error(`API ${res.status}: ${text}`);
     error.status = res.status;
     throw error;
   }
-  return res.status === 204 ? null : res.json();
+  return res;
 }
 
-// ---------------------------------------------------------------------------
-// apiUpload — multipart form (FormData), Authorization header attached but
-// NO Content-Type (browser sets it with the boundary).
-// ---------------------------------------------------------------------------
+export async function apiFetch(path, options = {}) {
+  const started = epoch;
+  const res = await apiRequest(path, {
+    ...options, headers: { 'Content-Type': 'application/json', ...options.headers },
+  });
+  const result = res.status === 204 ? null : await res.json();
+  if (started !== epoch) throw changed();
+  if (path === ME || ROTATE.has(path)) {
+    const next = res.headers.get(BINDING);
+    if (!next) throw new Error('Could not verify the dashboard session.');
+    if (ROTATE.has(path)) {
+      // Preserve the current tab's return path through a successful login.
+      epoch++;
+      activeRequests.abort();
+      activeRequests = new AbortController();
+      if (path !== '/api/v1/auth/password/change') clearAccountStorage({ preserveReturn: true });
+      announceChange();
+    } else if (binding && binding !== next) {
+      requireSignIn(path, false);
+      throw changed();
+    }
+    binding = next;
+  }
+  return result;
+}
 
-// ---------------------------------------------------------------------------
 // pollAssignmentUntilDone — assignment generation is async: POST /assignments/
 // generate returns { assignment_id, status:'generating' } immediately and the
 // crew runs in the background. Poll GET /assignments/{id} until it finishes.
@@ -91,15 +146,9 @@ export async function pollAssignmentUntilDone(assignmentId, { intervalMs = 3000,
 }
 
 export async function apiUpload(path, formData) {
-  const headers = {};
-  const token = getAuthToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'POST', body: formData, headers,
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Upload ${res.status}: ${text}`);
-  }
-  return res.json();
+  const started = epoch;
+  const res = await apiRequest(path, { method: 'POST', body: formData });
+  const data = await res.json();
+  if (started !== epoch) throw changed();
+  return data;
 }

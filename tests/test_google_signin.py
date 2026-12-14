@@ -10,12 +10,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from jose import jwt
+import jwt
 
 from src.lms_agents.main import app
 from src.lms_agents.tools import account_access, admin_auth, google_auth, google_signin
 from src.lms_agents.tools import runtime_config as rc
-from src.lms_agents.tools.auth import JWT_ALG, _jwt_secret, make_token
+from src.lms_agents.tools.auth import make_token
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.signup_access import (
     GoogleIdentity, can_administer, set_signups_open, sign_in_google, verified_super_admin,
@@ -160,10 +160,15 @@ def test_full_sign_in_issues_a_session_without_a_token_in_the_url(client, google
     assert target.startswith(f"{SITE}/auth/done#code=") and "access_token" not in target
     code = target.split("#code=")[1]
 
+    # The short-lived code is usable only by the browser that started the flow.
+    other = TestClient(app, headers={"Origin": SITE, "X-Lulia-Client": "dashboard"})
+    assert other.post("/api/v1/auth/google/exchange", json={"code": code}).status_code == 401
+    other.close()
     exchanged = client.post("/api/v1/auth/google/exchange", json={"code": code})
     assert exchanged.status_code == 200
     token = exchanged.json()["access_token"]
-    assert jwt.get_unverified_claims(token)["idp"] == "google"
+    from src.lms_agents.tools.auth import _jwt_secret, JWT_ALG
+    assert jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALG])["idp"] == "google"
     me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200 and me.json()["email"] == email
     assert client.post("/api/v1/auth/google/exchange", json={"code": code}).status_code == 401, "codes work once"
@@ -322,10 +327,11 @@ def test_a_changed_email_keeps_the_same_account(google_on, people):
 
 # ------------------------------------------------------------------ suspension
 
-def test_suspension_stops_an_open_session_and_restore_brings_it_back(client, google_on, people):
+def test_suspension_revokes_the_existing_session_after_restore(client, google_on, people):
     email = people()
     teacher_id = make_password_teacher(email)
-    headers = {"Authorization": f"Bearer {make_token(teacher_id, email)}"}
+    old = make_token(teacher_id, email, issued_at=int(time.time()) - 5)
+    headers = {"Authorization": f"Bearer {old}"}
     assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
 
     admin_headers = {"X-Admin-Token": admin_auth.create_admin_session(ADMIN)}
@@ -335,7 +341,9 @@ def test_suspension_stops_an_open_session_and_restore_brings_it_back(client, goo
     assert blocked.status_code == 403 and "account_suspended" in blocked.text
 
     assert client.post(f"/api/v1/admin/teachers/{teacher_id}/unsuspend", headers=admin_headers).status_code == 200
-    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+    fresh = {"Authorization": f"Bearer {make_token(teacher_id, email)}"}
+    assert client.get("/api/v1/auth/me", headers=fresh).status_code == 200
 
 
 def test_a_suspended_teacher_cannot_sign_in_with_google(google_on, people):
@@ -414,18 +422,28 @@ def _admin_setup(monkeypatch, email):
 def test_admin_session_needs_a_fresh_google_sign_in(client, people, monkeypatch):
     teacher_id = _admin_setup(monkeypatch, ADMIN)
 
+    # A valid pre-migration token no longer elevates a production request.
     fresh = make_token(teacher_id, ADMIN, idp="google")
-    assert client.post("/api/v1/admin/session", headers={"Authorization": f"Bearer {fresh}"}).status_code == 200
-
-    password_session = make_token(teacher_id, ADMIN)
-    assert client.post("/api/v1/admin/session", headers={"Authorization": f"Bearer {password_session}"}).status_code == 401
-
-    old = jwt.encode(
-        {"sub": teacher_id, "email": ADMIN, "idp": "google", "iat": int(time.time()) - 13 * 3600, "exp": int(time.time()) + 3600},
-        _jwt_secret(), algorithm=JWT_ALG,
-    )
-    assert client.post("/api/v1/admin/session", headers={"Authorization": f"Bearer {old}"}).status_code == 401
+    assert client.post("/api/v1/admin/session", headers={"Authorization": f"Bearer {fresh}"}).status_code == 401
     assert client.post("/api/v1/admin/session").status_code == 401
+    monkeypatch.setenv("SIGNIN_ORIGINS", "https://app.example.com")
+    browser = TestClient(app, base_url="https://api.example.com")
+    browser.headers.update({"Origin": "https://app.example.com", "X-Lulia-Client": "dashboard"})
+    proof = uuid4().hex
+    browser.cookies.set("__Host-lulia_google_signin", proof, domain="api.example.com")
+    code = google_signin.issue_login_code(teacher_id, ADMIN, "Owner", "https://app.example.com", proof)
+    login = browser.post("/api/v1/auth/google/exchange", json={"code": code})
+    assert login.status_code == 200 and "access_token" not in login.json()
+    browser.headers["X-Lulia-CSRF"] = login.headers["X-Lulia-CSRF"]
+    assert browser.get("/api/v1/admin/today").status_code == 403
+    elevated = browser.post("/api/v1/admin/session")
+    assert elevated.status_code == 200 and "token" not in elevated.json()
+    assert browser.get("/api/v1/admin/today").status_code == 200
+    monkeypatch.setenv("SUPER_ADMIN_EMAILS", "other@example.com")
+    assert browser.get("/api/v1/admin/today").status_code == 403
+    monkeypatch.setenv("SUPER_ADMIN_EMAILS", ADMIN)
+    assert browser.post("/api/v1/auth/logout").status_code == 204
+    assert browser.get("/api/v1/admin/today").status_code == 401
 
 
 def test_an_ordinary_teacher_gets_no_admin_session(client, people, monkeypatch):
@@ -436,8 +454,17 @@ def test_an_ordinary_teacher_gets_no_admin_session(client, people, monkeypatch):
     email = people()
     teacher_id = make_password_teacher(email)
     query_one("UPDATE teachers SET google_sub = %s WHERE teacher_id = %s RETURNING 1", (uuid4().hex, teacher_id))
-    token = make_token(teacher_id, email, idp="google")
-    assert client.post("/api/v1/admin/session", headers={"Authorization": f"Bearer {token}"}).status_code == 403
+    monkeypatch.setenv("SIGNIN_ORIGINS", "https://app.example.com")
+    browser = TestClient(app, base_url="https://api.example.com")
+    browser.headers.update({"Origin": "https://app.example.com", "X-Lulia-Client": "dashboard"})
+    proof = uuid4().hex
+    browser.cookies.set("__Host-lulia_google_signin", proof, domain="api.example.com")
+    code = google_signin.issue_login_code(teacher_id, email, "Teacher", "https://app.example.com", proof)
+    login = browser.post("/api/v1/auth/google/exchange", json={"code": code})
+    assert login.status_code == 200
+    browser.headers["X-Lulia-CSRF"] = login.headers["X-Lulia-CSRF"]
+    assert browser.post("/api/v1/admin/session").status_code == 403
+    assert browser.post("/api/v1/auth/logout").status_code == 204
     assert can_administer(email, "sub", None) is False
 
 

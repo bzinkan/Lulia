@@ -27,11 +27,9 @@ from src.lms_agents.config.pricing import (
     TIERS,
 )
 from src.lms_agents.tools.credit_manager import (
-    charge_credits,
-    charge_for_clip,
-    check_credits,
+    debit_credits,
     get_balance_breakdown,
-    grant_credits,
+    refund_credits,
 )
 from src.lms_agents.tools.veo_generator import generate_clip, estimate_cost_usd
 from src.lms_agents.tools.imagen_generator import generate_previews
@@ -210,13 +208,10 @@ async def preview(
         )
         conn.commit()
     else:
-        # Charge credits atomically
-        charge = charge_credits(
-            teacher_id,
-            CLIP_PREVIEW_CREDITS,
-            reference_type="clip_preview",
-            description=f"Clip preview set ({CLIP_PREVIEW_IMAGES} images)",
-        )
+        # Use this transaction, which already holds the teacher row lock.
+        with conn.cursor() as ledger:
+            charge = debit_credits(ledger, teacher_id, CLIP_PREVIEW_CREDITS, "clip_preview", "",
+                                   f"Clip preview set ({CLIP_PREVIEW_IMAGES} images)")
         if not charge["success"]:
             cur.close()
             return JSONResponse({
@@ -224,6 +219,7 @@ async def preview(
                 **charge,
             }, status_code=402)
         charged_credits = CLIP_PREVIEW_CREDITS
+        conn.commit()
 
     cur.close()
 
@@ -242,12 +238,7 @@ async def preview(
             cur2.close()
             conn2.close()
         else:
-            grant_credits(
-                teacher_id,
-                CLIP_PREVIEW_CREDITS,
-                reason="Refund: clip preview generation failed",
-                bucket="purchased",
-            )
+            refund_credits(teacher_id, charge["transaction_id"], reason="Clip preview generation failed")
         return JSONResponse({
             "error": "Preview generation failed. No credits charged.",
             "details": result.get("error"),
@@ -307,15 +298,15 @@ async def generate(
 
     # Charge credits atomically
     clip_id = str(uuid4())
-    charge = charge_for_clip(req.teacher_id, req.duration_sec, clip_id=clip_id)
+    credits_charged = req.duration_sec * CLIP_CREDITS_PER_SECOND
+    with conn.cursor() as ledger:
+        charge = debit_credits(ledger, teacher_id, credits_charged, "short_clip", clip_id,
+                               f"Short clip generation ({req.duration_sec} sec)")
     if not charge["success"]:
         cur.close()
         return JSONResponse({"error": charge.get("error", "Credit charge failed"), **charge}, status_code=402)
 
-    credits_charged = req.duration_sec * CLIP_CREDITS_PER_SECOND
-    log.info(f"[Clips] Charged {credits_charged} credits for clip {clip_id}")
-
-    # Insert placeholder row so the frontend can poll GET /clips/{id}
+    # Commit the charge and the owned placeholder together.
     cur.execute(
         """INSERT INTO short_clips
            (clip_id, teacher_id, class_id, prompt, topic_label, duration_sec,
@@ -334,20 +325,17 @@ async def generate(
     import inngest as _inngest
     from src.lms_agents.inngest.client import inngest_client
 
-    await inngest_client.send(
-        _inngest.Event(
+    try:
+        await inngest_client.send(_inngest.Event(
             name="clip/generation.requested",
-            data={
-                "clip_id": clip_id,
-                "teacher_id": req.teacher_id,
-                "prompt": req.prompt,
-                "duration_sec": req.duration_sec,
-                "aspect_ratio": req.aspect_ratio,
-                "reference_image_uri": req.reference_image_uri,
-                "credits_charged": credits_charged,
-            },
-        )
-    )
+            data={"clip_id": clip_id, "teacher_id": teacher_id, "class_id": req.class_id, "prompt": req.prompt,
+                  "duration_sec": req.duration_sec, "aspect_ratio": req.aspect_ratio,
+                  "reference_image_uri": req.reference_image_uri},
+        ))
+    except Exception:
+        from src.lms_agents.inngest.functions.clip_generation import fail_clip
+        fail_clip(teacher_id, clip_id)
+        raise HTTPException(503, "Could not queue the clip.") from None
 
     return {
         "clip_id": clip_id,

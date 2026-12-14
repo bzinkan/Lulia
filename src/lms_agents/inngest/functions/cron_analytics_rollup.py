@@ -14,7 +14,8 @@ log = logging.getLogger(__name__)
 async def analytics_rollup(ctx: inngest.Context, step: inngest.Step) -> dict:
     @in_thread
     def aggregate():
-        from src.lms_agents.tools.db import get_connection
+        from src.lms_agents.tools.db import get_connection, set_maintenance_context
+        set_maintenance_context("analytics")
         conn = get_connection()
         cur = conn.cursor()
 

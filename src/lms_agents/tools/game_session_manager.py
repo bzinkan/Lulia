@@ -91,7 +91,7 @@ def create_game_session(
                 assignment_id_for_row = matched_assignment_ids[0]
         else:
             # Fall through to Haiku generation keyed to the selected standards.
-            from src.lms_agents.tools.credit_manager import charge_credits, grant_credits
+            from src.lms_agents.tools.credit_manager import charge_credits, refund_credits
             from src.lms_agents.config.pricing import CREDIT_COSTS
             cost = CREDIT_COSTS.get("live_game_custom_questions", 2)
             charge = charge_credits(
@@ -133,7 +133,7 @@ def create_game_session(
                 count=count, standard_codes=standards,
             )
             if not gen_result.get("success"):
-                grant_credits(teacher_id, cost, reason="Refund: Haiku gen failed", bucket="purchased")
+                refund_credits(teacher_id, charge["transaction_id"], reason="Game question generation failed")
                 return {"error": gen_result.get("error", "Question generation failed")}
             raw_questions = [
                 {
@@ -178,7 +178,7 @@ def create_game_session(
 
         if not raw_questions:
             # Charge credits and Haiku-generate from unit topic + standards
-            from src.lms_agents.tools.credit_manager import charge_credits, grant_credits
+            from src.lms_agents.tools.credit_manager import charge_credits, refund_credits
             from src.lms_agents.config.pricing import CREDIT_COSTS
             cost = CREDIT_COSTS.get("live_game_custom_questions", 2)
             charge = charge_credits(
@@ -214,7 +214,7 @@ def create_game_session(
                 count=count, standard_codes=unit_standards,
             )
             if not gen_result.get("success"):
-                grant_credits(teacher_id, cost, reason="Refund: Haiku gen failed", bucket="purchased")
+                refund_credits(teacher_id, charge["transaction_id"], reason="Game question generation failed")
                 return {"error": gen_result.get("error", "Question generation failed")}
             raw_questions = [
                 {
@@ -257,8 +257,8 @@ def create_game_session(
         )
         if not gen_result.get("success"):
             # Refund on failure
-            from src.lms_agents.tools.credit_manager import grant_credits
-            grant_credits(teacher_id, cost, reason="Refund: Haiku question gen failed", bucket="purchased")
+            from src.lms_agents.tools.credit_manager import refund_credits
+            refund_credits(teacher_id, charge["transaction_id"], reason="Game question generation failed")
             return {"error": gen_result.get("error", "Question generation failed")}
         raw_questions = [
             {

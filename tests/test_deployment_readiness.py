@@ -18,12 +18,17 @@ def good_env(**changes):
         "ADMIN_PASSWORD": "a-long-private-admin-value",
         "TOKEN_ENCRYPTION_KEY": "fernet-key",
         "CORS_ORIGINS": "https://lulialessonlab.com",
+        "SIGNIN_ORIGINS": "https://lulialessonlab.com",
+        "REDIS_HOST": "cache.example",
+        "REDIS_TLS": "true",
         "S3_PUBLIC_ENDPOINT": "https://files.lulialessonlab.com",
         "INNGEST_BASE_URL": "http://inngest.lulia.internal:8288",
         "INNGEST_EVENT_KEY": "event",
         "INNGEST_SIGNING_KEY": "abcd",
         "RATE_LIMIT_STORAGE_URI": "rediss://cache.example:6379/1",
         "TRUSTED_PROXY_HOPS": "1",
+        "DB_USER": "lulia_runtime",
+        "DB_TENANT_POLICIES": "1",
         "DB_SSLMODE": "require",
     }
     env.update(changes)
@@ -44,6 +49,11 @@ def test_a_good_production_environment_starts():
     ({"TOKEN_ENCRYPTION_KEY": ""}, "TOKEN_ENCRYPTION_KEY"),
     ({"CORS_ORIGINS": "https://lulialessonlab.com,http://localhost:3001"}, "CORS_ORIGINS"),
     ({"CORS_ORIGINS": "http://lulialessonlab.com"}, "CORS_ORIGINS"),
+    ({"SIGNIN_ORIGINS": None}, "SIGNIN_ORIGINS"),
+    ({"SIGNIN_ORIGINS": "https://*.lulialessonlab.com"}, "SIGNIN_ORIGINS"),
+    ({"CORS_ORIGINS": "https://files.lulialessonlab.com", "SIGNIN_ORIGINS": "https://files.lulialessonlab.com"}, "public files"),
+    ({"REDIS_TLS": "false"}, "REDIS_TLS"),
+    ({"REDIS_HOST": ""}, "REDIS_HOST"),
     ({"S3_PUBLIC_ENDPOINT": "http://localhost:9000"}, "S3_PUBLIC_ENDPOINT"),
     ({"S3_ENDPOINT": "http://minio:9000"}, "S3_ENDPOINT"),
     ({"S3_ACCESS_KEY": "minioadmin"}, "S3_ACCESS_KEY"),
@@ -52,6 +62,8 @@ def test_a_good_production_environment_starts():
     ({"RATE_LIMIT_STORAGE_URI": "memory://"}, "RATE_LIMIT_STORAGE_URI"),
     ({"RATE_LIMIT_ENABLED": "false"}, "RATE_LIMIT_ENABLED"),
     ({"TRUSTED_PROXY_HOPS": "0"}, "TRUSTED_PROXY_HOPS"),
+    ({"DB_USER": "lulia_migrate"}, "DB_USER"),
+    ({"DB_TENANT_POLICIES": "0"}, "DB_TENANT_POLICIES"),
     ({"DB_SSLMODE": "prefer"}, "DB_SSLMODE"),
 ])
 def test_each_unsafe_setting_stops_a_production_process(change, word):
@@ -134,9 +146,11 @@ def test_public_file_reads_use_the_role_on_aws(monkeypatch):
         get_object=lambda **kw: seen.update(kw) or {"Body": Body()}))
     monkeypatch.setenv("S3_PUBLIC_ENDPOINT", "https://files.lulialessonlab.com")
     monkeypatch.delenv("S3_ENDPOINT", raising=False)
-    url = "https://files.lulialessonlab.com/lulia-uploads/images/t/i/a.png"
+    url = "https://files.lulialessonlab.com/lulia-generated/worksheets/a/student.pdf"
     assert backend.read_public_bytes(url) == b"file"
-    assert seen == {"Bucket": "lulia-uploads", "Key": "images/t/i/a.png"}
+    assert seen == {"Bucket": "lulia-generated", "Key": "worksheets/a/student.pdf"}
+    for path in ("lulia-uploads/images/t/i/a.png", "lulia-generated/assignments/a/key.pdf", "lulia-scans/a"):
+        assert backend.read_public_bytes("https://files.lulialessonlab.com/" + path) is None
 
 
 class _Cursor:

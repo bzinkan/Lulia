@@ -1,12 +1,8 @@
 """Is this account allowed in right now, and which of its sessions still count?
 
-A session token lasts a week, so a suspension has to be checked on the request, not at
-sign-in. So does a password change or reset (Phase 65): it ends every session token
-issued before it (`teachers.sessions_valid_after`), so whoever had the old password, or
-a device left signed in, is out. The answer is held for a few seconds per teacher, which
-keeps this to about one small query per active teacher every half minute. The same query
-records when the teacher was last here, at most once every ten minutes, so "active" can
-mean real use.
+Browser sessions check suspension and password-change cutoffs on each
+request, across all replicas. Local nonbrowser clients can cache this
+lookup briefly. Both paths record activity at most every ten minutes.
 """
 from __future__ import annotations
 
@@ -26,7 +22,7 @@ MAX_CACHED = 5000
 @dataclass(frozen=True)
 class AccountState:
     status: str | None                     # 'active', 'suspended', or None when unknown
-    sessions_valid_after: int | None = None  # epoch seconds; older session tokens are void
+    sessions_valid_after: float | None = None  # epoch seconds; older session tokens are void
 
 
 @dataclass
@@ -86,6 +82,11 @@ def account_state(teacher_id: str, *, clock=time.monotonic) -> AccountState:
                     del _pending_reads[teacher_id]
 
 
+def live_account_state(teacher_id: str) -> AccountState | None:
+    """Browser requests must see revocations from any replica immediately."""
+    return _read_account_state(teacher_id)
+
+
 def _read_account_state(teacher_id: str) -> AccountState | None:
     """An ordinary database outage leaves the state unknown and uncached."""
     conn = None
@@ -98,7 +99,7 @@ def _read_account_state(teacher_id: str) -> AccountState | None:
                     WHERE teacher_id = %s::uuid AND account_status = 'active'
                       AND (last_active_at IS NULL OR last_active_at < NOW() - INTERVAL '10 minutes')
                )
-               SELECT account_status, FLOOR(EXTRACT(EPOCH FROM sessions_valid_after))::bigint
+               SELECT account_status, EXTRACT(EPOCH FROM sessions_valid_after)
                  FROM teachers WHERE teacher_id = %s::uuid""",
             (teacher_id, teacher_id),
         )
@@ -119,7 +120,7 @@ def _read_account_state(teacher_id: str) -> AccountState | None:
         if conn is not None:
             conn.close()
 
-    return AccountState(row[0], int(row[1]) if row[1] is not None else None) if row else _UNKNOWN
+    return AccountState(row[0], float(row[1]) if row[1] is not None else None) if row else _UNKNOWN
 
 
 def account_status(teacher_id: str, *, clock=time.monotonic) -> str | None:
@@ -135,7 +136,7 @@ def session_is_current(state: AccountState, issued_at) -> bool:
     if state.sessions_valid_after is None:
         return True
     try:
-        return int(issued_at or 0) >= state.sessions_valid_after
+        return int(issued_at or 0) >= int(state.sessions_valid_after)
     except (TypeError, ValueError):
         return False
 

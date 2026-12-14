@@ -14,7 +14,9 @@ log = logging.getLogger(__name__)
 async def scan_cleanup(ctx: inngest.Context, step: inngest.Step) -> dict:
     @in_thread
     def forget():
+        from src.lms_agents.tools.db import set_maintenance_context
         from src.lms_agents.tools.scan_check import forget_unread
+        set_maintenance_context("scan_cleanup")
         deleted = forget_unread()
         log.info(f"[Cron] Scan cleanup: deleted {deleted} pictures of unread pages")
         return {"deleted": deleted}

@@ -112,6 +112,12 @@ def configure_logging(level: str | None = None) -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
+def _log_path(request: Request) -> str:
+    if request.url.path.startswith("/api/v1/assignments/files/"):
+        return "/api/v1/assignments/files/[redacted]"
+    return getattr(request.scope.get("route"), "path", "[unmatched]")
+
+
 class RequestIdMiddleware(BaseHTTPMiddleware):
     """Assign each request a unique request_id + log duration/status.
 
@@ -127,14 +133,13 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
         except Exception:
-            # Let the global exception handler format the JSON body; we still
-            # log duration + stack for prod triage.
+            # Avoid exception text, which can include query parameters and private data.
             dur_ms = (time.perf_counter() - start) * 1000
-            log.exception(
+            log.error(
                 "request_failed",
                 extra={
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": _log_path(request),
                     "duration_ms": round(dur_ms, 1),
                 },
             )
@@ -142,13 +147,15 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
             raise
         dur_ms = (time.perf_counter() - start) * 1000
         response.headers["x-request-id"] = rid
+        if getattr(request.state, "web_session", None):
+            response.headers["Cache-Control"] = "private, no-store"
         # Skip noise on health checks — don't bury real logs.
         if request.url.path not in ("/health", "/ready"):
             log.info(
                 "request",
                 extra={
                     "method": request.method,
-                    "path": request.url.path,
+                    "path": _log_path(request),
                     "status": response.status_code,
                     "duration_ms": round(dur_ms, 1),
                 },
@@ -186,11 +193,10 @@ def register_exception_handlers(app: FastAPI) -> None:
         logging.getLogger("error").error(
             "unhandled_exception",
             extra={
-                "path": request.url.path,
+                "path": _log_path(request),
                 "method": request.method,
                 "exc_type": exc.__class__.__name__,
-                "exc_msg": str(exc),
-                "stack": traceback.format_exc(),
+                **({"exc_msg": str(exc), "stack": traceback.format_exc()} if _show_error_detail() else {}),
             },
         )
         # Only include the message in dev-like environments so devs can see

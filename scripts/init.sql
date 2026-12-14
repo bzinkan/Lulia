@@ -50,11 +50,16 @@ CREATE TABLE teachers (
     subscription_status VARCHAR,                     -- 'active' | 'canceled' | 'past_due' | NULL
     stripe_customer_id VARCHAR,
     stripe_subscription_id VARCHAR,
+    stripe_subscription_created BIGINT,
+    stripe_credited_period_start BIGINT,
     tier_started_at TIMESTAMP,                       -- when the current tier began
     lifetime_credits_purchased INT NOT NULL DEFAULT 0,  -- cumulative purchased credits
     lifetime_revenue_cents INT NOT NULL DEFAULT 0,   -- cumulative revenue from this teacher
     created_at TIMESTAMP DEFAULT NOW()
 );
+
+CREATE UNIQUE INDEX uq_teacher_stripe_customer ON teachers (stripe_customer_id) WHERE stripe_customer_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_teacher_stripe_subscription ON teachers (stripe_subscription_id) WHERE stripe_subscription_id IS NOT NULL;
 
 CREATE TABLE classes (
     class_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -387,6 +392,11 @@ CREATE INDEX idx_credit_txns_v2_teacher ON credit_transactions_v2 (teacher_id, c
 CREATE INDEX idx_credit_txns_v2_reference ON credit_transactions_v2 (reference_id);
 -- One share-use reward per (content, adopter): reference_id = '{source}:{adopter}'.
 CREATE UNIQUE INDEX uq_share_reward_ref ON credit_transactions_v2 (reference_id) WHERE type = 'share_reward';
+CREATE UNIQUE INDEX uq_stripe_pack_intent ON credit_transactions_v2 (reference_id)
+    WHERE type = 'pack_purchase' AND reference_type = 'stripe_payment_intent';
+CREATE UNIQUE INDEX uq_credit_charge_refund ON credit_transactions_v2 (reference_id) WHERE type = 'refund';
+CREATE UNIQUE INDEX uq_credit_assignment_charge ON credit_transactions_v2 (reference_id)
+    WHERE type = 'generation_charge' AND reference_type = 'assignment' AND reference_id <> '';
 
 -- ============================================
 -- ACCOMMODATIONS

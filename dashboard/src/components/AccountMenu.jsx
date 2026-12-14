@@ -2,7 +2,6 @@
 import { useState, useRef, useEffect, useId } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
 import { LogOut, ChevronDown } from 'lucide-react';
 import { useAuth } from './AuthContext';
 
@@ -21,7 +20,6 @@ const rowClasses = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-s
 
 export default function AccountMenu({ variant = 'topbar', onNavigate }) {
   const { teacher, logout } = useAuth();
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const trigger = useRef(null);
@@ -43,8 +41,7 @@ export default function AccountMenu({ variant = 'topbar', onNavigate }) {
 
   function handleLogout() {
     closeForNavigation();
-    logout?.();
-    router.replace('/login');
+    void logout();
   }
 
   const links = teacher?.workspace_environment === 'high_school'

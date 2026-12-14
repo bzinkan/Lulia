@@ -1122,7 +1122,7 @@ async def approve_next_week(
         # leaves only once the new one is on its way: an error here puts it back untouched.
         options = ({"illustrated_worksheet_days": list(dict.fromkeys(req.illustrated_worksheet_days))}
                    if req.illustrated_worksheet_days is not None else {})
-        await start_plan_generation(str(plan_id), req.sync_to_classroom, **options)
+        await start_plan_generation(str(plan_id), req.sync_to_classroom, teacher_id=teacher_id, **options)
         conn.commit()
     except humanities_sources.SourceError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)

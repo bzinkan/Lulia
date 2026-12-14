@@ -42,26 +42,17 @@ def two_teachers():
 
 @pytest.fixture(scope="module")
 def alice_activity(two_teachers):
-    """An interactive activity owned by Teacher A."""
+    """A structured activity with no live provider or shared catalog dependency."""
+    from contextlib import closing
+    from src.lms_agents.tools.db import get_connection
+
     a, _ = two_teachers
-    r = httpx.post(
-        f"{API}/api/v1/assistant/generate-from-prompt",
-        headers=_auth(a["access_token"]),
-        json={
-            "prompt": "Crossword for 4th grade about rocks and minerals",
-            "output_type": "interactive",
-            "template_id": "crossword",
-            "topic": "Rocks and minerals",
-            "subject": "Science",
-            "grade": "4",
-            "standards": [],
-        },
-        timeout=120,
-    )
-    r.raise_for_status()
-    body = r.json()
-    aid = (body.get("interactive") or {}).get("activity_id")
-    assert aid, f"no activity_id in {body}"
+    aid = str(uuid.uuid4())
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO interactive_activities
+                       (activity_id, teacher_id, interactive_template_id, content_json)
+                       VALUES (%s, %s, 'crossword', '{"mode":"structured","data":{"title":"A private lesson"}}')""",
+                    (aid, a["teacher_id"]))
     return aid
 
 

@@ -1,30 +1,28 @@
 """
 Super Admin API — overview, teachers, activity, errors, costs, health, audit.
-All routes require X-Admin-Token header from an authenticated super admin.
+Production elevation is bound to the authenticated Google session.
 """
 import hmac
 import os
-import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from src.lms_agents.tools.admin_auth import (
-    require_admin, is_super_admin, create_admin_session, log_admin_action,
+    require_admin, is_super_admin, create_admin_session, log_admin_action, google_admin,
 )
 from src.lms_agents.tools.account_access import forget as forget_account
 from src.lms_agents.tools.admin_metrics import cost_summary, error_groups, teachers_only, today_snapshot
-from src.lms_agents.tools.auth import decode_token
+from src.lms_agents.tools import browser_sessions
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.runtime_config import admin_password_login_enabled, google_signin_configured
-from src.lms_agents.tools.signup_access import can_administer
 from src.lms_agents.tools import storage
 from src.lms_agents.tools import browser_pilot_costs
 from src.lms_agents.tools.google_integration_sync import transaction
@@ -39,15 +37,11 @@ class AdminLoginRequest(BaseModel):
     password: str
 
 
-# A week-old session should not open the admin console: sign in with Google again.
-ADMIN_SIGNIN_MAX_AGE_SECONDS = 12 * 60 * 60
-
-
 @router.post("/login")
 @limiter.limit("5/minute")
 async def admin_login(request: Request, req: AdminLoginRequest):
-    """Password sign-in, for local runs and for production before Google is set up."""
-    if not admin_password_login_enabled():
+    """Compatibility for local nonbrowser test clients only."""
+    if not browser_sessions.legacy_local_request(request) or not admin_password_login_enabled():
         return JSONResponse({"error": "Please use Continue with Google"}, status_code=403)
     email = req.email.strip().lower()
     admin_pw = os.environ.get("ADMIN_PASSWORD", "admin")
@@ -62,31 +56,12 @@ async def admin_login(request: Request, req: AdminLoginRequest):
 
 @router.post("/session")
 @limiter.limit("20/minute")
-async def admin_session(request: Request, authorization: Optional[str] = Header(None)):
-    """Open the admin console for a super admin who just signed in with Google."""
-    bearer = (authorization or "")
-    claims = decode_token(bearer[7:]) if bearer.lower().startswith("bearer ") else None
-    if not claims or not claims.get("sub"):
-        return JSONResponse({"error": "sign_in_required"}, status_code=401)
-    if claims.get("idp") != "google" or time.time() - int(claims.get("iat") or 0) > ADMIN_SIGNIN_MAX_AGE_SECONDS:
-        return JSONResponse({"error": "sign_in_required"}, status_code=401)
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cur.execute(
-            "SELECT email, google_sub, google_hd, account_status FROM teachers WHERE teacher_id = %s::uuid",
-            (str(claims["sub"]),),
-        )
-        row = cur.fetchone()
-    finally:
-        cur.close()
-        conn.close()
-    if not row or row["account_status"] != "active" or not row["google_sub"] \
-            or not can_administer(row["email"], row["google_sub"], row["google_hd"]):
-        return JSONResponse({"error": "not_an_admin"}, status_code=403)
-    token = create_admin_session(row["email"])
-    log_admin_action(row["email"], "admin_login", metadata={"method": "google"})
-    return {"token": token, "email": row["email"]}
+async def admin_session(request: Request):
+    """Elevate the current Google session without issuing another credential."""
+    email = await google_admin(request, opening=True)
+    await browser_sessions.elevate(request)
+    log_admin_action(email, "admin_login", metadata={"method": "google"})
+    return {"email": email}
 
 
 # --- Today ---
@@ -274,7 +249,8 @@ async def suspend_teacher(teacher_id: UUID, req: SuspendRequest | None = None, s
             return JSONResponse({"error": "A super admin can't be suspended"}, status_code=400)
         cur.execute(
             """UPDATE teachers
-                  SET account_status = 'suspended', suspended_at = NOW(), suspended_reason = %s
+                  SET account_status = 'suspended', suspended_at = NOW(), suspended_reason = %s,
+                      sessions_valid_after = clock_timestamp()
                 WHERE teacher_id = %s""",
             ((req.reason or "").strip() or None if req else None, str(teacher_id)),
         )

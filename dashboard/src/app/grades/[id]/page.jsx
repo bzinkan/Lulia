@@ -448,7 +448,7 @@ export default function ReviewPaper() {
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12.5px]" style={{ color: 'var(--text-mid)' }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <a href={paper.name_picture} target="_blank" rel="noreferrer" title="Open the picture full size">
-                <img src={paper.name_picture} alt="Where the name is written on this paper" className="h-12 max-w-[260px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+                <img crossOrigin="use-credentials" src={paper.name_picture} alt="Where the name is written on this paper" className="h-12 max-w-[260px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
               </a>
               <span>{READ_NAME_LINE}</span>
             </div>
@@ -570,7 +570,7 @@ export default function ReviewPaper() {
             </span>
           )}
           {needsStudent && paper.name_picture && (
-            <img src={paper.name_picture} alt="Where the name is written on this paper" className="ml-2 inline-block align-middle h-14 max-w-[280px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
+            <img crossOrigin="use-credentials" src={paper.name_picture} alt="Where the name is written on this paper" className="ml-2 inline-block align-middle h-14 max-w-[280px] rounded-lg object-contain object-left bg-white" style={{ border: '1px solid var(--border)' }} />
           )}
           {needsStudent && !fromClassroom && (
             <WhoseSelect groups={whoseLists} onPick={whose} className="ml-2 rounded-lg px-2 py-1 text-[12.5px] outline-none" style={field} />
@@ -605,7 +605,7 @@ export default function ReviewPaper() {
           )}
           {(paper.pages || []).map((p) => (
             // eslint-disable-next-line @next/next/no-img-element
-            <img key={p.page} src={p.url} alt={`Scanned page ${p.page}, with the name removed`} className="w-full rounded-xl bg-white" style={{ border: '1px solid var(--border)' }} />
+            <img crossOrigin="use-credentials" key={p.page} src={p.url} alt={`Scanned page ${p.page}, with the name removed`} className="w-full rounded-xl bg-white" style={{ border: '1px solid var(--border)' }} />
           ))}
         </section>
         <section aria-label="Questions and marks" className="space-y-2.5">

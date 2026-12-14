@@ -29,7 +29,7 @@ def finish(monkeypatch, classroom, *, row, scopes, write=False, **updates):
     payload = {"access_token": "new-access", "expires_in": 3600, "scope": " ".join(scopes),
                "id_token": "fixture-id", **updates}
     monkeypatch.setattr(google, "_token_request", AsyncMock(return_value=payload))
-    attempt = {"teacher_id": "teacher", "provider": classroom.provider, "nonce": "nonce",
+    attempt = {"teacher_id": "00000000-0000-0000-0000-000000000001", "provider": classroom.provider, "nonce": "nonce",
                "state_digest": "state", "encrypted_verifier": google._fernet().encrypt(b"verifier").decode(),
                "write_requested": write}
     asyncio.run(google.finish_authorization(attempt, "fixture"))

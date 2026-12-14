@@ -72,8 +72,13 @@ def planning_only() -> bool:
 
 
 def billing_enabled() -> bool:
-    """Whether the launch product offers paid billing. Defaults to off."""
+    """Whether to sell subscriptions. Existing billing obligations remain active."""
     return (os.environ.get("LULIA_BILLING_ENABLED") or "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def credit_packs_enabled() -> bool:
+    """One-time sales require an independent, explicit opt-in."""
+    return (os.environ.get("LULIA_CREDIT_PACKS_ENABLED") or "0").strip().lower() in ("1", "true", "yes", "on")
 
 
 def material_source() -> str:

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools import storage
+from src.lms_agents.tools import private_files
 
 # Upload guards (Phase 28)
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB hard cap
@@ -54,7 +55,7 @@ def get_db():
         conn.close()
 
 
-@router.post("/upload")
+@router.post("/upload", dependencies=[Depends(private_files.file_session)])
 async def upload_image(
     file: UploadFile = File(...),
     teacher_id: str = Depends(require_teacher),
@@ -96,8 +97,8 @@ async def upload_image(
         )
 
     image_id = str(uuid4())
-    key = f"images/{teacher_id}/{image_id}/{safe_name}"
-    thumb_key = f"images/{teacher_id}/{image_id}/thumb_{safe_name}"
+    key = f"private/{teacher_id}/images/{image_id}/{safe_name}"
+    thumb_key = f"private/{teacher_id}/images/{image_id}/thumb_{safe_name}.png"
 
     try:
         storage.put_bytes("lulia-uploads", key, content, content_type=sniffed)
@@ -121,8 +122,8 @@ async def upload_image(
     except Exception as e:
         return JSONResponse({"error": f"Upload failed: {e}"}, status_code=500)
 
-    storage_url = storage.public_url("lulia-uploads", key)
-    thumbnail_url = storage.public_url("lulia-uploads", thumb_key)
+    storage_url = "lulia-uploads/" + key
+    thumbnail_url = "lulia-uploads/" + thumb_key
 
     cur = conn.cursor()
     cur.execute(
@@ -145,10 +146,11 @@ async def upload_image(
             log.warning(f"[Images] Caption thread failed for {image_id}: {e}")
     threading.Thread(target=_caption, daemon=True).start()
 
-    return {"image_id": image_id, "storage_url": storage_url, "thumbnail_url": thumbnail_url}
+    return private_files.image_links({"image_id": image_id, "storage_url": storage_url,
+                                      "thumbnail_url": thumbnail_url}, teacher_id)
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(private_files.file_session)])
 async def list_images(
     search: str = Query(None),
     teacher_id: str = Depends(require_teacher),
@@ -168,7 +170,7 @@ async def list_images(
         )
     rows = [dict(r) for r in cur.fetchall()]
     cur.close()
-    return {"images": rows}
+    return {"images": [private_files.image_links(row, teacher_id) for row in rows]}
 
 
 @router.delete("/{image_id}")
@@ -385,7 +387,7 @@ class GenerateImageRequest(BaseModel):
     teacher_id: str = "00000000-0000-0000-0000-000000000001"
 
 
-@router.post("/generate")
+@router.post("/generate", dependencies=[Depends(private_files.file_session)])
 async def generate_image_endpoint(
     req: GenerateImageRequest,
     teacher_id: str = Depends(require_teacher),
@@ -448,14 +450,14 @@ async def generate_image_endpoint(
     # Upload to MinIO
     image_id = str(uuid4())
     filename = f"generated_{image_id}.png"
-    key = f"images/{req.teacher_id}/{image_id}/{filename}"
+    key = f"private/{teacher_id}/images/{image_id}/{filename}"
 
     try:
         storage.put_bytes("lulia-uploads", key, image_data, content_type="image/png")
     except Exception as e:
         return JSONResponse({"error": f"Storage failed: {e}"}, status_code=500)
 
-    storage_url = storage.public_url("lulia-uploads", key)
+    storage_url = "lulia-uploads/" + key
 
     # Save to teacher's library automatically
     cur = conn.cursor()
@@ -466,10 +468,10 @@ async def generate_image_endpoint(
     )
     conn.commit(); cur.close()
 
-    return {"image_id": image_id, "storage_url": storage_url, "prompt": req.prompt}
+    return {"image_id": image_id, "storage_url": private_files.link("lulia-uploads", key), "prompt": req.prompt}
 
 
-@router.post("/inpaint")
+@router.post("/inpaint", dependencies=[Depends(private_files.file_session)])
 async def inpaint_image(
     image: UploadFile = File(..., description="Original image to edit (PNG/JPG)"),
     mask: UploadFile = File(..., description="Mask PNG (white = change this region, black = keep)"),
@@ -530,10 +532,10 @@ async def inpaint_image(
                 if r.status_code == 200:
                     image_id = str(uuid4())
                     filename = f"inpaint_{image_id}.png"
-                    key = f"images/{teacher_id}/{image_id}/{filename}"
+                    key = f"private/{teacher_id}/images/{image_id}/{filename}"
                     bucket = os.environ.get("S3_BUCKET_GENERATED", "lulia-generated")
                     storage.put_bytes(bucket, key, r.content, content_type="image/png")
-                    storage_url = storage.public_url(bucket, key)
+                    storage_url = f"{bucket}/{key}"
                     cur = conn.cursor()
                     cur.execute(
                         """INSERT INTO teacher_images (image_id, teacher_id, filename, storage_url, thumbnail_url, source, generation_prompt)
@@ -547,8 +549,8 @@ async def inpaint_image(
 
     return {
         "image_id": image_id,
-        "storage_url": storage_url,
-        "leonardo_url": result_url,
+        "storage_url": private_files.link(bucket, key) if image_id and storage_url != result_url else result_url,
+        "leonardo_url": None if image_id else result_url,
         "generation_id": result.get("generation_id"),
         "prompt": prompt,
     }

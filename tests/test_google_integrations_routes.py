@@ -92,10 +92,19 @@ def test_browser_bound_consent_uses_distinct_connections_and_disconnection(monke
     with_http = TestClient(app, base_url=api_host, follow_redirects=False)
     different_browser = TestClient(app, base_url=api_host, follow_redirects=False)
 
+    # The browser consent flow uses the same cookie and CSRF pair as the dashboard.
+    browser = TestClient(app, base_url=api_host, follow_redirects=False)
+    web_headers = {"Origin": dashboard, "X-Lulia-Client": "dashboard"}
+    signed_in = browser.post("/api/v1/auth/login", headers=web_headers,
+                             json={"email": teacher["email"], "password": "TestPass123"})
+    assert signed_in.status_code == 200
+    web_headers["X-Lulia-CSRF"] = signed_in.headers["X-Lulia-CSRF"]
     for provider in ("drive", "classroom"):
-        initiated = with_http.post(f"{base}/{provider}/connect", headers={**headers, "Origin": dashboard}, json={})
+        initiated = browser.post(f"{base}/{provider}/connect", headers=web_headers, json={})
         assert initiated.status_code == 200, initiated.text
-        approval = with_http.get(initiated.json()["authorization_url"])
+        assert different_browser.get(initiated.json()["authorization_url"]).headers["location"].endswith(
+            "google_result=failed")
+        approval = browser.get(initiated.json()["authorization_url"])
         assert approval.status_code == 303, approval.text
         query = parse_qs(urlsplit(approval.headers["location"]).query)
         assert query["code_challenge_method"] == ["S256"]
@@ -104,11 +113,12 @@ def test_browser_bound_consent_uses_distinct_connections_and_disconnection(monke
         params = {"state": query["state"][0], "code": "fixture-code"}
         rejected = different_browser.get(callback, params=params)
         assert rejected.headers["location"].endswith("google_result=failed")
-        consented = with_http.get(callback, params=params)
+        consented = browser.get(callback, params=params)
         assert consented.headers["location"].endswith("google_result=connected")
-        repeated = with_http.get(callback, params=params)
+        repeated = browser.get(callback, params=params)
         assert repeated.headers["location"].endswith("google_result=failed")
 
+    assert browser.post("/api/v1/auth/logout", headers=web_headers).status_code == 204
     mine = with_http.get(base, headers=headers).json()["providers"]
     theirs = with_http.get(base, headers=_auth(other)).json()["providers"]
     assert all(item["connected"] and not item["daily_enabled"] for item in mine.values())

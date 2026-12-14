@@ -171,9 +171,9 @@ def prepare_video(
     cur.execute(
         """SELECT a.*, c.grade_level, c.subject
            FROM assignments a
-           LEFT JOIN classes c ON a.class_id = c.class_id
-           WHERE a.assignment_id = %s""",
-        (assignment_id,),
+           LEFT JOIN classes c ON a.class_id = c.class_id AND c.teacher_id=a.teacher_id
+           WHERE a.assignment_id = %s AND a.teacher_id=%s AND (a.class_id IS NULL OR c.class_id IS NOT NULL)""",
+        (assignment_id, teacher_id),
     )
     assignment = cur.fetchone()
     cur.close()
@@ -208,12 +208,14 @@ def prepare_video(
     # Get teacher tier for provider routing
     conn2 = get_connection()
     cur2 = conn2.cursor()
-    cur2.execute("SELECT COALESCE((SELECT tier FROM credit_accounts WHERE teacher_id = %s), 'basic')", (teacher_id,))
+    cur2.execute("SELECT tier FROM teachers WHERE teacher_id=%s", (teacher_id,))
     tier = cur2.fetchone()[0]
     cur2.close()
     conn2.close()
 
     tts_provider = get_provider_for_voice(voice_id, custom_voice, tier)
+    if tts_provider == "elevenlabs" and tier not in ("premium", "max"):
+        return {"error": "Premium voice requires a premium subscription."}
 
     # 1. Generate Pedagogy Brief for grade-band-appropriate video
     pedagogy_brief = None
@@ -311,12 +313,12 @@ def render_and_store_video(
     video_url = None
     thumb_url = None
     try:
-        vid_key = f"videos/{uuid4()}.mp4"
+        vid_key = f"private/{teacher_id}/videos/{uuid4()}.mp4"
         storage.put_file("lulia-generated", vid_key, video_path, content_type="video/mp4")
         video_url = vid_key
 
         if thumb_path:
-            thumb_key = f"thumbnails/{uuid4()}.jpg"
+            thumb_key = f"private/{teacher_id}/videos/{uuid4()}.jpg"
             storage.put_file("lulia-generated", thumb_key, thumb_path, content_type="image/jpeg")
             thumb_url = thumb_key
     except Exception as e:

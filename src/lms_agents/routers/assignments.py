@@ -22,11 +22,18 @@ from src.lms_agents.crews.assignment_crew import (
     create_pending_assignment,
     mark_assignment_failed,
 )
-from src.lms_agents.tools import sheet_level
+from src.lms_agents.config.feature_flags import full_product_enabled
+from src.lms_agents.tools import community, sheet_level
+from src.lms_agents.tools import private_files
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/assignments", tags=["Assignments"])
+
+
+@router.get("/files/{token}")
+def read_private_file(request: Request, token: str, teacher_id: str = Depends(require_teacher)):
+    return private_files.download(request, token, teacher_id)
 
 
 def get_db():
@@ -265,7 +272,7 @@ def _google_export_url(url: str) -> Optional[str]:
     return None
 
 
-@router.post("/upload")
+@router.post("/upload", dependencies=[Depends(private_files.file_session)])
 async def upload_resource(
     file: Optional[UploadFile] = File(None),
     google_url: Optional[str] = Form(None),
@@ -276,11 +283,7 @@ async def upload_resource(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Upload a teacher's OWN material — a worksheet (PDF/DOCX/TXT) or a Google
-    Docs/Slides link — and store it as a completed, shareable resource in their
-    library. The teacher then POSTs /{id}/share to publish it, which runs the same
-    safety gate (on the extracted text) that AI-generated content goes through —
-    so an inappropriate uploaded worksheet or slide deck can't reach the community."""
+    """Keep the original private. An uploaded file is not a verified student copy."""
     from src.lms_agents.routers.upload import _extract_text_from_file
     from src.lms_agents.tools import storage
 
@@ -290,7 +293,7 @@ async def upload_resource(
     ctype = "application/octet-stream"
     if file is not None:
         filename = file.filename or "upload"
-        content = await file.read()
+        content = await file.read(25 * 1024 * 1024 + 1)
         ctype = file.content_type or ctype
     elif google_url:
         export = _google_export_url(google_url)
@@ -323,10 +326,14 @@ async def upload_resource(
         return JSONResponse({"error": "File too large (max 25 MB)."}, status_code=400)
 
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
-    key = f"uploads/{uuid4()}.{ext}"
+    if not re.fullmatch("[a-z0-9]{1,12}", ext):
+        ext = "bin"
+    if ext == "pdf" and not content.startswith(b"%PDF-"):
+        return JSONResponse({"error": "This file is not a PDF."}, status_code=400)
+    key = f"private/{teacher_id}/uploads/{uuid4()}.{ext}"
     try:
         storage.put_bytes("lulia-generated", key, content, ctype)
-        file_url = storage.public_url("lulia-generated", key)
+        file_url = private_files.link("lulia-generated", key, download_name=None if ext == "pdf" else filename)
     except Exception as e:
         log.error(f"[Upload] storage failed: {e}")
         return JSONResponse({"error": "Could not store the file. Try again."}, status_code=500)
@@ -338,22 +345,6 @@ async def upload_resource(
         log.warning(f"[Upload] text extraction failed: {e}")
 
     disp_title = (title or filename.rsplit(".", 1)[0]).strip() or "Uploaded resource"
-
-    if ext == "pdf":
-        preview_html = (
-            f'<div style="height:100%;margin:0">'
-            f'<iframe src="{file_url}" style="width:100%;height:78vh;border:0"></iframe>'
-            f'<p style="padding:8px;font-family:system-ui">'
-            f'<a href="{file_url}" target="_blank" rel="noopener">Open / download original</a></p></div>'
-        )
-    else:
-        safe = (extracted or "(No preview text could be extracted from this file.)") \
-            .replace("&", "&amp;").replace("<", "&lt;")
-        preview_html = (
-            f'<div style="padding:1rem;font-family:system-ui;line-height:1.5">'
-            f'<p><a href="{file_url}" target="_blank" rel="noopener">Open / download {ext.upper()}</a></p>'
-            f'<pre style="white-space:pre-wrap;font-family:inherit">{safe[:6000]}</pre></div>'
-        )
 
     aid = str(uuid4())
     cur = conn.cursor()
@@ -373,11 +364,9 @@ async def upload_resource(
             Json([]),
             Json({
                 "original_file": key,
-                "original_url": file_url,
                 "filename": filename,
                 "content_type": ctype,
                 "extracted_text": extracted[:15000],
-                "student_html": preview_html,
             }),
         ),
     )
@@ -406,29 +395,31 @@ async def community_library(
 ):
     """Browse the COMMUNITY library — AI-generated assignments other teachers
     shared public (visibility='public', status complete). Grade/subject come from
-    the originating class; returns owner attribution + use_count so good content
-    floats up. Full content is fetched via GET /{id} (public-readable)."""
+    the originating class. Another teacher can preview only the student view."""
+    if not full_product_enabled():
+        raise HTTPException(404, "Community is unavailable.")
     cur = conn.cursor(cursor_factory=RealDictCursor)
-    wheres = ["a.visibility = 'public'", "a.status = 'complete'"]
+    wheres = ["true"]
     params: list = []
     if grade_level:
-        wheres.append("c.grade_level = %s"); params.append(grade_level)
+        wheres.append("grade_level = %s")
+        params.append(grade_level)
     if subject:
-        wheres.append("LOWER(c.subject) = LOWER(%s)"); params.append(subject)
+        wheres.append("LOWER(subject) = LOWER(%s)")
+        params.append(subject)
     if output_template_id:
-        wheres.append("a.output_template_id = %s"); params.append(output_template_id)
+        wheres.append("'worksheet' = %s")
+        params.append(output_template_id)
     if standard_code:
-        wheres.append("a.standards_ids::text ILIKE %s"); params.append(f"%{standard_code}%")
+        wheres.append("%s = ANY(standard_codes)")
+        params.append(standard_code)
     where_sql = " AND ".join(wheres)
     cur.execute(
-        f"""SELECT a.assignment_id, a.title, a.output_template_id, a.standards_ids,
-                   a.use_count, a.shared_at, a.created_at,
-                   c.grade_level, c.subject, t.name AS author_name
-            FROM assignments a
-            LEFT JOIN classes c ON a.class_id = c.class_id
-            LEFT JOIN teachers t ON a.teacher_id = t.teacher_id
+        f"""SELECT assignment_id, title, 'worksheet' AS output_template_id,
+                   use_count, shared_at, grade_level, subject
+            FROM community_worksheets
             WHERE {where_sql}
-            ORDER BY a.use_count DESC, a.shared_at DESC NULLS LAST
+            ORDER BY use_count DESC, shared_at DESC
             LIMIT %s OFFSET %s""",
         [*params, limit, offset],
     )
@@ -516,14 +507,26 @@ def use_assignment_in_class(assignment_id: UUID, req: UseInClassRequest,
     return use_in_class(conn, teacher_id, assignment_id, req.class_id, req.assigned_date)
 
 
-@router.get("/{assignment_id}")
+def _public_edition(conn, assignment_id):
+    """Never SELECT another author's assignment when resolving a community item."""
+    if full_product_enabled():
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            try:
+                return community.read_published(cur, assignment_id)
+            except community.NeedsReview:
+                pass
+    if os.getenv("DB_TENANT_POLICIES") == "1":
+        raise HTTPException(404, "Assignment not found")
+    raise HTTPException(403, "No shared student copy is available.")
+
+
+@router.get("/{assignment_id}", dependencies=[Depends(private_files.file_session)])
 async def get_assignment(
     assignment_id: UUID,
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Get assignment detail with all content. Readable by the owner OR by anyone
-    when the assignment is shared public (community)."""
+    """Only the owner can read private assignment fields and original files."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT assignment_id, class_id, teacher_id, work_order_id, title,
@@ -533,35 +536,34 @@ async def get_assignment(
                   approved_at, created_at, plan_id, source_assignment_id,
                   content_json, work_order, pack_id, renderer, version, stage, key_corrections
            FROM assignments
-           WHERE assignment_id = %s""",
-        (str(assignment_id),),
+           WHERE assignment_id = %s AND teacher_id = %s""",
+        (str(assignment_id), teacher_id),
     )
     row = cur.fetchone()
     cur.close()
     if not row:
-        return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    if str(teacher_id) != str(row["teacher_id"]) and row.get("visibility") != "public":
-        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
+        safe, _ = _public_edition(conn, assignment_id)
+        return {"assignment_id": str(assignment_id), "title": safe["title"],
+                "student_html": safe["file_paths"]["student_html"]}
+    if (row["work_order"] or {}).get("quarantined"):
+        raise HTTPException(409, "This copy is waiting for a privacy review.")
     d = dict(row)
+    try:
+        community.owner_upload(d, teacher_id)
+    except community.NeedsReview:
+        raise HTTPException(409, "The original file is awaiting verification.")
     from src.lms_agents.tools.fraction_worksheet import can_refresh
-    d["can_refresh_fraction_layout"] = str(teacher_id) == str(row["teacher_id"]) and can_refresh(d)
-    if str(teacher_id) == str(row["teacher_id"]):
-        with conn.cursor() as uses:
-            uses.execute("SELECT class_id::text FROM assignment_class_uses "
-                         "WHERE assignment_id = %s AND class_id IS NOT NULL", (str(assignment_id),))
-            d["used_class_ids"] = [r[0] for r in uses.fetchall()]
-        from src.lms_agents.tools.sheet_editor import editor_view
-        d["editor"] = editor_view(d)        # what clicking the sheet opens (Phase 112)
-    # Community reader (viewing someone else's PUBLIC assignment): don't expose
-    # the owner's internal identifiers.
-    if str(teacher_id) != str(row["teacher_id"]):
-        for _k in ("teacher_id", "class_id", "work_order_id", "work_order"):
-            d.pop(_k, None)
-    elif ((d.get("work_order") or {}).get("browser_material") or {}).get("video"):
+    d["can_refresh_fraction_layout"] = can_refresh(d)
+    with conn.cursor() as uses:
+        uses.execute("SELECT class_id::text FROM assignment_class_uses "
+                     "WHERE assignment_id = %s AND class_id IS NOT NULL", (str(assignment_id),))
+        d["used_class_ids"] = [r[0] for r in uses.fetchall()]
+    from src.lms_agents.tools.sheet_editor import editor_view
+    d["editor"] = editor_view(d)
+    if ((d.get("work_order") or {}).get("browser_material") or {}).get("video"):
         from src.lms_agents.tools.browser_video import video_answer_sources
         d["video_answer_sources"] = video_answer_sources(d)
         d["generation_started_at"] = d["work_order"]["browser_material"].get("selected_at")
-    d.pop("key_corrections", None)
     # Surface the fields the (polling) client expects at the top level, mirroring
     # the old synchronous response shape: rendered HTML lives in file_paths, and
     # qa_score/qa_approved/question_count are derived from the stored columns.
@@ -570,10 +572,11 @@ async def get_assignment(
         from src.lms_agents.tools.assignment_pdf import html_for
         from src.lms_agents.tools.sheet_codes import redraws_grids
         redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page it prints (Phase 183)
-        d["student_html"] = await asyncio.to_thread(html_for, dict(row), "student", redraw_grids=redraw)
-        d["answer_key_html"] = await asyncio.to_thread(html_for, dict(row), "teacher", redraw_grids=redraw)
+        d["student_html"] = await asyncio.to_thread(html_for, d, "student", redraw_grids=redraw)
+        d["answer_key_html"] = await asyncio.to_thread(html_for, d, "teacher", redraw_grids=redraw)
         if fp.get("error"):
             d["error"] = fp["error"]
+    d.pop("key_corrections", None)
     qr = d.get("qa_report") or {}
     from src.lms_agents.tools.trust import trust_summary
     d["trust"] = trust_summary(qr, has_content=bool(d.get("content_json")), source=fp.get("source") if isinstance(fp, dict) else None)
@@ -913,7 +916,7 @@ async def _refine_key_terms(source: dict, teacher_id: str, message: str):
             "summary": "Changing the key terms. Every word you did not name stays as it is."}
 
 
-@router.get("/{assignment_id}/preview")
+@router.get("/{assignment_id}/preview", dependencies=[Depends(private_files.file_session)])
 async def preview_assignment(
     assignment_id: UUID,
     version: str = "student",
@@ -924,24 +927,26 @@ async def preview_assignment(
     public) or `version=teacher` / `answer_key` (owner only)."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT teacher_id, visibility, status, file_paths, output_template_id, design_theme, content_json, work_order,
+        """SELECT teacher_id, visibility, status, title, questions, file_paths, output_template_id, design_theme, content_json, work_order,
                   answer_key, key_corrections, version
-           FROM assignments WHERE assignment_id = %s""",
-        (str(assignment_id),),
+           FROM assignments WHERE assignment_id = %s AND teacher_id = %s""",
+        (str(assignment_id), teacher_id),
     )
     row = cur.fetchone()
     cur.close()
-    if not row:
-        return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    is_owner = str(teacher_id) == str(row["teacher_id"])
-    if not is_owner and row.get("visibility") != "public":
-        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.assignment_pdf import html_for, normalize_variant
     from src.lms_agents.tools.sheet_codes import redraws_grids
     variant = normalize_variant(version)
-    if variant == "teacher" and not is_owner:
-        return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
-    redraw = redraws_grids(conn, str(assignment_id), dict(row))     # the page it prints (Phase 183)
+    if not row:
+        safe, _ = _public_edition(conn, assignment_id)
+        if variant == "teacher":
+            raise HTTPException(403, "You do not have access to this resource.")
+        return HTMLResponse(safe["file_paths"]["student_html"])
+    try:
+        community.owner_upload(row, teacher_id)
+    except community.NeedsReview:
+        raise HTTPException(403, "No verified copy is available.")
+    redraw = redraws_grids(conn, str(assignment_id), dict(row))
     html = await asyncio.to_thread(html_for, dict(row), variant, redraw_grids=redraw)
     if not html.strip():
         return JSONResponse(
@@ -1049,7 +1054,7 @@ async def check_key(
     }
 
 
-@router.get("/{assignment_id}/student-slides")
+@router.get("/{assignment_id}/student-slides", dependencies=[Depends(private_files.file_session)])
 async def assignment_student_slides(
     assignment_id: UUID,
     download: bool = False,
@@ -1167,7 +1172,7 @@ def assignment_board(
             "notes": [s["notes"] for s in slides], "html": page}
 
 
-@router.get("/{assignment_id}/pptx")
+@router.get("/{assignment_id}/pptx", dependencies=[Depends(private_files.file_session)])
 async def assignment_pptx(
     assignment_id: UUID,
     variant: str = "student",
@@ -1181,7 +1186,7 @@ async def assignment_pptx(
     picture per slide, rasterized with Playwright, with the exact look. Cached per
     (assignment, version, variant, style) in the generated bucket and served through
     a short-lived URL. The teacher variant carries the answers and speaker notes
-    and is owner-only; the student variant follows the assignment's visibility."""
+    and is owner-only. A community reader must first adopt the student copy."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT teacher_id, visibility, status, title, version, output_template_id, design_theme, "
@@ -1193,7 +1198,7 @@ async def assignment_pptx(
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     is_owner = str(teacher_id) == str(row["teacher_id"])
-    if not is_owner and row.get("visibility") != "public":
+    if not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.assignment_pdf import normalize_variant
     from src.lms_agents.tools.assignment_pptx import PptxUnavailable, ensure_pptx
@@ -1229,7 +1234,7 @@ async def assignment_pptx(
     }
 
 
-@router.get("/{assignment_id}/docx")
+@router.get("/{assignment_id}/docx", dependencies=[Depends(private_files.file_session)])
 async def assignment_docx(
     assignment_id: UUID,
     variant: str = "student",
@@ -1250,7 +1255,7 @@ async def assignment_docx(
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     is_owner = str(teacher_id) == str(row["teacher_id"])
-    if not is_owner and row.get("visibility") != "public":
+    if not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.assignment_docx import DocxUnavailable, ensure_docx
     from src.lms_agents.tools.assignment_pdf import normalize_variant
@@ -1303,7 +1308,7 @@ def _pdf_source(assignment_id: str) -> tuple[dict | None, bool]:
         return row, redraws_grids(conn, assignment_id, row)     # the page its coded copies print (Phase 183)
 
 
-@router.get("/{assignment_id}/pdf")
+@router.get("/{assignment_id}/pdf", dependencies=[Depends(private_files.file_session)])
 async def assignment_pdf(
     assignment_id: UUID,
     variant: str = "student",
@@ -1313,13 +1318,13 @@ async def assignment_pdf(
     """A real PDF of the stored copy (chat-first Phase 0). Rendered server-side
     with Playwright on first request, cached per (assignment, version, variant)
     in the generated bucket and served through a short-lived URL. The teacher
-    variant (with the answer key) is owner-only; the student variant follows
-    the assignment's visibility."""
+    variant and the original student export are owner-only. A community reader
+    may print their own student copy after adoption."""
     row, redraw = await asyncio.to_thread(_pdf_source, str(assignment_id))
     if not row:
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     is_owner = str(teacher_id) == str(row["teacher_id"])
-    if not is_owner and row.get("visibility") != "public":
+    if not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable, ensure_pdf, normalize_variant
     variant = normalize_variant(variant)
@@ -1371,8 +1376,8 @@ async def share_assignment(
     cur.execute(
         "SELECT teacher_id, status, title, questions, file_paths, output_template_id, work_order, content_json, "
         "source_assignment_id, key_corrections FROM assignments "
-        "WHERE assignment_id = %s",
-        (str(assignment_id),),
+        "WHERE assignment_id = %s AND teacher_id = %s FOR UPDATE",
+        (str(assignment_id), teacher_id),
     )
     row = cur.fetchone()
     if not row:
@@ -1403,6 +1408,14 @@ async def share_assignment(
         cur.close()                                 # read from a file the teacher uploaded: it may be a publisher's
         return JSONResponse({"error": "A quiz read from your own file stays private to you."}, status_code=409)
     if req.make_public:
+        try:
+            safe = community.student_material(row)
+        except community.NeedsReview:
+            cur.close()
+            return JSONResponse({"error": "A verified student copy is required for sharing."}, status_code=409)
+        if not full_product_enabled():
+            cur.close()
+            raise HTTPException(404, "Community is unavailable.")
         if not req.owns_rights:
             cur.close()
             return JSONResponse(
@@ -1470,6 +1483,7 @@ async def share_assignment(
             "UPDATE assignments SET visibility='public', shared_at=NOW() WHERE assignment_id=%s",
             (str(assignment_id),),
         )
+        community.publish(cur, assignment_id, safe)
         new_vis = "public"
     else:
         cur.execute(
@@ -1499,25 +1513,20 @@ async def use_community_assignment(
     _assert_class_owner(req.class_id, teacher_id)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT teacher_id, visibility, title, output_template_id, output_format,
+        """SELECT teacher_id, visibility, status, title, output_template_id, output_format,
                   design_theme, standards_ids, standards_tier, questions, answer_key,
                   rubric, qa_report, file_paths, content_json, work_order, key_corrections
-           FROM assignments WHERE assignment_id = %s FOR UPDATE""",
-        (str(assignment_id),),
+           FROM assignments WHERE assignment_id = %s AND teacher_id = %s""",
+        (str(assignment_id), teacher_id),
     )
     src = cur.fetchone()
-    if not src:
-        cur.close()
-        return JSONResponse({"error": "Assignment not found"}, status_code=404)
-    # Only a public community item (or the caller's own) may be copied.
-    if src["visibility"] != "public" and str(src["teacher_id"]) != str(teacher_id):
-        cur.close()
-        return JSONResponse({"error": "Not a community assignment."}, status_code=403)
-    from src.lms_agents.tools import humanities_sources as humanities
-    if str(src["teacher_id"]) != str(teacher_id) and not humanities.shareable_source_material(src):
-        cur.close()
-        return JSONResponse({"error": "This reading is private."}, status_code=403)
     new_id = str(uuid4())
+    cross_teacher = src is None
+    if cross_teacher:
+        safe, edition = _public_edition(conn, assignment_id)
+        src = {**safe, "output_template_id": "worksheet", "output_format": "pdf",
+               "design_theme": "retro_earth", "standards_ids": [], "standards_tier": None,
+               "answer_key": [], "rubric": {}, "qa_report": {}}
     cur.execute(
         """INSERT INTO assignments
            (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
@@ -1527,11 +1536,27 @@ async def use_community_assignment(
         (new_id, req.class_id, teacher_id, src["title"], src["output_template_id"],
          src["output_format"], src["design_theme"], Json(src["standards_ids"]), src["standards_tier"],
          Json(src["questions"]), Json(src["answer_key"]), Json(src["rubric"]),
-         Json(src["qa_report"]), Json(src["file_paths"]), str(assignment_id),
-         Json(src["content_json"]) if src.get("content_json") is not None else None, Json(humanities.copy_work_order(src)),
+         Json(src["qa_report"]), Json(src["file_paths"]), None if cross_teacher else str(assignment_id),
+         Json(src["content_json"]) if src.get("content_json") is not None else None, Json(src["work_order"]),
          Json(src.get("key_corrections") or {})),
     )
-    cur.execute("UPDATE assignments SET use_count = use_count + 1 WHERE assignment_id = %s", (str(assignment_id),))
+    # Recheck visibility in the same transaction as the insert. A concurrent
+    # withdrawal must prevent both the adoption and the share reward.
+    if cross_teacher:
+        if os.getenv("DB_TENANT_POLICIES") != "1":
+            # The development DB user does not bind principals automatically.
+            from src.lms_agents.tools.db import bind_teacher
+            bind_teacher(cur, teacher_id)
+        cur.execute("SELECT security.adopt_worksheet(%s, %s) AS author", (str(assignment_id), edition))
+        original_teacher = cur.fetchone()["author"]
+    else:
+        cur.execute("""UPDATE assignments SET use_count=use_count+1
+                       WHERE assignment_id=%s AND teacher_id=%s""", (str(assignment_id), teacher_id))
+        original_teacher = teacher_id if cur.rowcount == 1 else None
+    if not original_teacher:
+        conn.rollback()
+        cur.close()
+        raise HTTPException(403, "No shared student copy is available.")
     conn.commit()
     cur.close()
 
@@ -1541,7 +1566,7 @@ async def use_community_assignment(
     try:
         from src.lms_agents.tools.credit_manager import reward_share_use
         reward = reward_share_use(
-            creator_id=str(src["teacher_id"]),
+            creator_id=str(original_teacher),
             source_assignment_id=str(assignment_id),
             using_teacher_id=str(teacher_id),
             amount=1,
@@ -1551,7 +1576,7 @@ async def use_community_assignment(
 
     return {
         "assignment_id": new_id,
-        "source_assignment_id": str(assignment_id),
+        **({} if cross_teacher else {"source_assignment_id": str(assignment_id)}),
         "status": "complete",
         "creator_rewarded": bool(reward and reward.get("rewarded")),
     }

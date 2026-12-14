@@ -82,7 +82,10 @@ def test_library_reads_existing_work_and_removes_the_same_records(monkeypatch):
     assert client.delete(f"/api/v1/assignments/{aid}").status_code == 409
     _sql("UPDATE lesson_plans SET status = 'complete' WHERE plan_id = %s", plan)
     assert client.delete(f"/api/v1/assignments/{aid}").status_code == 200
-    assert client.get(f"/api/v1/assignments/{aid}").status_code == 404
+    # A missing row and a private row have the same response. Verify deletion
+    # independently so a denied read alone can never satisfy this check.
+    assert _sql("SELECT assignment_id FROM assignments WHERE assignment_id=%s", aid) == []
+    assert client.get(f"/api/v1/assignments/{aid}").status_code in (403, 404)
     pack = client.get(f"/api/v1/next-week/{plan}").json()
     assert pack["assignments"] == []
     assert pack["plan_data"]["generation_progress"]["total"] == 0

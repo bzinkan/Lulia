@@ -600,7 +600,7 @@ async def approve_week(class_id: str, teacher_id: str, monday: date, plan_id: st
     if not still_ours(teacher_id, class_id, monday, plan_id):
         return {"error": NOT_OURS}
     try:
-        await start_plan_generation(plan_id)
+        await start_plan_generation(plan_id, teacher_id=teacher_id)
     except DailyCapReached as exc:
         return {"error": str(exc)}
     except Exception as exc:  # noqa: BLE001 - the week stays a preview the teacher can approve on the page

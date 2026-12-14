@@ -9,6 +9,7 @@ from datetime import date
 import inngest
 
 from src.lms_agents.inngest.client import inngest_client
+from src.lms_agents.inngest.ownership import owned_job
 from src.lms_agents.inngest.threads import in_thread
 from src.lms_agents.tools import plan_ahead
 
@@ -21,6 +22,7 @@ log = logging.getLogger(__name__)
     retries=1,
     concurrency=[inngest.Concurrency(limit=2)],
 )
+@owned_job("week")
 async def plan_ahead_week(ctx: inngest.Context, step: inngest.Step) -> dict:
     data = ctx.event.data
     class_id, teacher_id, monday = str(data["class_id"]), str(data["teacher_id"]), date.fromisoformat(data["week_start"])

@@ -125,7 +125,9 @@ def test_a_copy_for_chosen_students_is_each_ones_own_copy(school, reader):
     assert one.status_code == 200, one.text
     made = one.json()
     assert (made["coded"], made["kind"], made["copies"], made["spares"]) == (True, "students", 1, 0)
-    doc = fitz.open(stream=httpx.get(made["pdf_url"], timeout=60).content, filetype="pdf")
+    assert httpx.get(made["pdf_url"], headers=_auth(b), timeout=20).status_code in (403, 404)
+    assert httpx.get(made["pdf_url"], timeout=20).status_code in (401, 403, 404)
+    doc = fitz.open(stream=httpx.get(made["pdf_url"], headers=_auth(a), timeout=60).content, filetype="pdf")
     text = "".join(page.get_text() for page in doc)
     assert "Ben" in text and "Ava" not in text and "Cy" not in text
     # The same code Ben's class-set copy carries, so a scan of it is his paper.

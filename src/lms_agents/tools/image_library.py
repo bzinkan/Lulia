@@ -64,7 +64,7 @@ def find_relevant_images(
     from src.lms_agents.tools.db import get_connection
 
     tokens = _tokenize(topic or "")
-    if not tokens:
+    if not tokens or not teacher_id:
         return []
 
     conn = get_connection()
@@ -201,14 +201,5 @@ def find_best_images(
     teacher_id: str | None = None,
     limit: int = 3,
 ) -> List[dict]:
-    """
-    Preferred lookup used by the artifact generator.
-
-    Cascade:
-      1. Teacher-uploaded library (excluding AI-generated junk)
-      2. Wikimedia Commons fallback (real textbook diagrams)
-    """
-    uploads = find_relevant_images(topic, teacher_id=teacher_id, limit=limit, include_generated=False)
-    if uploads:
-        return uploads
+    """Student activities are public. Never embed private originals or session links."""
     return find_wikimedia_image(topic, limit=limit)

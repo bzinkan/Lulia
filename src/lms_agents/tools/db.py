@@ -32,7 +32,10 @@ import logging
 import os
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
+from uuid import UUID
 from typing import Any
 
 import psycopg2
@@ -41,6 +44,132 @@ from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 from psycopg2.extras import RealDictCursor
 
 log = logging.getLogger(__name__)
+
+_principal = ContextVar("lulia_principal", default=("", ""))
+
+
+def set_teacher_context(teacher_id: str) -> None:
+    """Bind a verified identity to this request or trusted worker task."""
+    _principal.set(("teacher", str(UUID(str(teacher_id)))))
+
+
+@contextmanager
+def teacher_scope(teacher_id: str):
+    """Keep a verified job owner local to a single callback or cron iteration."""
+    token = _principal.set(("teacher", str(UUID(str(teacher_id)))))
+    try:
+        yield
+    finally:
+        _principal.reset(token)
+
+
+def set_admin_context() -> None:
+    _principal.set(("admin", ""))
+
+
+def set_identity_context() -> None:
+    """Only the sign-in and recovery flows may access the account directory."""
+    _principal.set(("identity", ""))
+
+
+def set_student_activity(activity_id) -> None:
+    _principal.set(("activity", str(UUID(str(activity_id)))))
+
+
+def set_device_context(token_hash: str) -> None:
+    _principal.set(("device", token_hash))
+
+
+def set_maintenance_context(task: str) -> None:
+    if task not in {"scan_cleanup", "google_refresh", "analytics", "games", "planning"}:
+        raise ValueError("Unknown scheduled task")
+    _principal.set((task, ""))
+
+
+def bind_google_scheduler(cur) -> None:
+    """Require the cron context even on local connections without scoped cursors."""
+    if _principal.get() != ("google_refresh", ""):
+        raise RuntimeError("Google schedules require the refresh worker")
+    cur.execute("SELECT set_config('lulia.actor', 'google_refresh', true)")
+
+
+@lru_cache(maxsize=16)
+def _scoped_factory(base):
+    # A lease can commit, rollback, and re-use the same cursor. A binding made
+    # only at pool checkout would silently disappear after the first commit.
+    class ScopedCursor(base):
+        def _begin_scope(self):
+            conn = self.connection
+            if conn.info.transaction_status != TRANSACTION_STATUS_IDLE:
+                return
+            actor, identity = _principal.get()
+            if not actor:
+                return
+            if conn.autocommit:
+                raise RuntimeError("Private queries require a transaction")
+            # Use a separate plain cursor, including for named and dict cursors.
+            with psycopg2.extensions.connection.cursor(conn) as setup:
+                setup.execute(
+                    "SELECT set_config('lulia.actor', %s, true), "
+                    "set_config('lulia.teacher_id', %s, true), "
+                    "set_config('lulia.resource', %s, true)",
+                    (actor, identity if actor == 'teacher' else '', identity))
+
+        def execute(self, *args, **kwargs):
+            self._begin_scope()
+            return super().execute(*args, **kwargs)
+
+        def executemany(self, *args, **kwargs):
+            self._begin_scope()
+            return super().executemany(*args, **kwargs)
+
+        def callproc(self, *args, **kwargs):
+            self._begin_scope()
+            return super().callproc(*args, **kwargs)
+
+    return ScopedCursor
+
+
+class _ScopedConnection(psycopg2.extensions.connection):
+    def cursor(self, name=None, cursor_factory=None, *args, **kwargs):
+        factory = cursor_factory or self.cursor_factory or psycopg2.extensions.cursor
+        return super().cursor(name, _scoped_factory(factory), *args, **kwargs)
+
+
+class PrincipalMiddleware:
+    """Clear authentication across ASGI requests, including exceptional exits."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        token = _principal.set(("", ""))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _principal.reset(token)
+
+
+def bind_teacher(cur, teacher_id: str) -> None:
+    """Internal transactions only. SET LOCAL cannot outlive commit/rollback."""
+    cur.execute("SELECT set_config('lulia.teacher_id', %s, true), "
+                "set_config('lulia.actor', 'teacher', true)", (str(UUID(str(teacher_id))),))
+
+
+def bind_verified_customer(cur, customer_id: str) -> str | None:
+    """Resolve exactly one owner after Stripe signature and mode validation."""
+    if not customer_id:
+        return None
+    if os.getenv("DB_TENANT_POLICIES") == "1":
+        cur.execute("SELECT teacher_id::text FROM security.customer_owner(%s)", (customer_id,))
+    else:
+        cur.execute("SELECT teacher_id::text FROM teachers WHERE stripe_customer_id = %s LIMIT 2",
+                    (customer_id,))
+    rows = cur.fetchall()
+    if len(rows) != 1:
+        return None
+    owner = rows[0]["teacher_id"] if isinstance(rows[0], dict) else rows[0][0]
+    bind_teacher(cur, owner)
+    return owner
 
 
 class PoolExhausted(_psycopg_pool.PoolError):
@@ -61,7 +190,32 @@ def _db_kwargs() -> dict[str, Any]:
     )
     if os.environ.get("DB_SSLMODE"):
         kwargs["sslmode"] = os.environ["DB_SSLMODE"]
+    if os.getenv("DB_TENANT_POLICIES") == "1":
+        kwargs["connection_factory"] = _ScopedConnection
     return kwargs
+
+
+def verify_runtime_role(cur) -> None:
+    """Reject a privileged login or a partial rollout before accepting traffic."""
+    cur.execute("""
+        SELECT current_user = 'lulia_runtime' AND NOT rolsuper AND NOT rolbypassrls
+               AND NOT rolcreaterole AND NOT rolcreatedb
+               AND NOT has_schema_privilege('public','create')
+               AND NOT has_database_privilege(current_database(), 'create')
+               AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid)
+               AND NOT EXISTS (
+                   SELECT 1 FROM pg_class c WHERE c.relnamespace='public'::regnamespace
+                   AND c.relkind IN ('r','p','v','m') AND c.relowner=r.oid)
+               AND row_security_active('public.teachers')
+               AND row_security_active('public.knowledge_sources')
+               AND row_security_active('public.assignments')
+               AND row_security_active('public.invoices')
+               AND has_table_privilege('public.teachers','select')
+               AND security.teacher() IS NULL
+        FROM pg_roles r WHERE rolname=current_user
+    """)
+    if cur.fetchone() != (True,):
+        raise RuntimeError("Unsafe API database role or missing tenant policies")
 
 
 def check_database() -> None:
@@ -69,8 +223,11 @@ def check_database() -> None:
     params = _db_kwargs()
     params.update(connect_timeout=2, options="-c statement_timeout=1000")
     with closing(psycopg2.connect(**params)) as conn, conn.cursor() as cursor:
-        cursor.execute("SELECT 1")
-        cursor.fetchone()
+        if os.getenv("DB_TENANT_POLICIES") == "1":
+            verify_runtime_role(cursor)
+        else:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
 
 
 _pool: _psycopg_pool.ThreadedConnectionPool | None = None
