@@ -102,16 +102,18 @@ export const IXL_READER_SOURCE = String.raw`function luliaIxl(openLulia) {
     return;
   }
   note('Sending ' + what + ' to Lulia...');
+  var lifetime = '__LULIA_VIA__' === 'extension' ? 60000 : 180000;
+  var expires = Date.now() + lifetime;
   var sent = false;
   var hear = function (e) {
-    if (sent || e.origin !== LULIA || e.source !== w || !e.data || e.data.type !== 'lulia-ixl-ready') { return; }
+    if (sent || Date.now() >= expires || e.origin !== LULIA || e.source !== w || !e.data || e.data.type !== 'lulia-ixl-ready') { return; }
     sent = true;
     window.removeEventListener('message', hear);
     w.postMessage({ type: 'lulia-ixl-grid', bookmark: VERSION, via: '__LULIA_VIA__', grid: report }, LULIA);
     note('Sent ' + what + ' to Lulia. For another subject, choose it in the Subject menu here, then click Lulia IXL again.');
   };
   window.addEventListener('message', hear);
-  setTimeout(function () { window.removeEventListener('message', hear); }, 180000);
+  setTimeout(function () { window.removeEventListener('message', hear); }, lifetime);
 }`;
 
 /** The bookmark's address for this Lulia (its origin is where the reading goes, and the only place it can go). */

@@ -144,14 +144,16 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC(openLulia,
     if (!openLulia) { window.alert('Allow pop-ups for OptionC, then click Lulia again.'); }
     return;
   }
+  const lifetime = '__LULIA_VIA__' === 'extension' ? 60000 : 120000;
+  const expires = Date.now() + lifetime;
   const receive = (event) => {
-    if (event.source !== target || event.origin !== LULIA || event.data?.type !== '__OPTIONC_READY__' || event.data.nonce !== nonce) return;
+    if (Date.now() >= expires || event.source !== target || event.origin !== LULIA || event.data?.type !== '__OPTIONC_READY__' || event.data.nonce !== nonce) return;
     clearTimeout(timer);
     window.removeEventListener('message', receive);
     target.postMessage({ type: '__OPTIONC_GRADES__', nonce, bookmark: VERSION, via: '__LULIA_VIA__', report: { className, ...grids[0] } }, LULIA);
   };
   window.addEventListener('message', receive);
-  const timer = setTimeout(() => window.removeEventListener('message', receive), 120000);
+  const timer = setTimeout(() => window.removeEventListener('message', receive), lifetime);
 }`
   .replace('__OPTIONC_SCORE__', () => String(SCORE))
   .replace('__OPTIONC_READY__', OPTIONC_READY)

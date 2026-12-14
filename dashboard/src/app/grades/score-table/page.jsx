@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/components/AuthContext';
 import { useClassContext } from '@/components/ClassContext';
+import SupportFromReport from '@/components/gradebook/ScoreSupportReview';
 import ScoreFileImport from '@/components/gradebook/ScoreFileImport';
 import { fetchReaderMode } from '@/lib/readerMode';
 import { READER_STORE_ID, SCORE_TABLE_CLAIM, SCORE_TABLE_PATH, TRANSFER_ID, reviewCsv,
@@ -11,12 +12,17 @@ import { READER_STORE_ID, SCORE_TABLE_CLAIM, SCORE_TABLE_PATH, TRANSFER_ID, revi
 
 export default function ScoreTablePage() {
   const { teacher } = useAuth();
+  return teacher?.teacher_id ? <ScoreTableReview key={teacher.teacher_id} teacher={teacher} /> : null;
+}
+
+function ScoreTableReview({ teacher }) {
   const { classes, setActiveClassId } = useClassContext();
   const handoff = useRef(null);
   const [report, setReport] = useState(null);
   const [status, setStatus] = useState('waiting');
   const [classId, setClassId] = useState('');
   const [preview, setPreview] = useState(false);
+  const support = ['support', 'reteach'].includes(report?.action);
   const destination = classes?.find((cls) => cls.class_id === classId);
   const file = useMemo(() => report
     ? new File([reviewCsv(report)], 'Score table.csv', { type: 'text/csv' }) : null, [report]);
@@ -50,7 +56,7 @@ export default function ScoreTablePage() {
 
   return (
     <section className="mx-auto max-w-xl rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-5 sm:p-6">
-      <h1 className="font-serif text-[26px]">Read a score table</h1>
+      <h1 className="font-serif text-[26px]">{report?.action === 'support' ? 'Who needs support?' : report?.action === 'reteach' ? 'Reteach a skill' : 'Read a score table'}</h1>
       {status === 'waiting' && <p role="status" className="mt-3">Getting your selected scores…</p>}
       {status === 'off' && <p role="status" className="mt-3">Score table imports are paused. You can still import a file.</p>}
       {status === 'retry' && <p role="status" className="mt-3">
@@ -71,9 +77,9 @@ export default function ScoreTablePage() {
               if (destination) setPreview(true);
             }}>
               <label className="block text-sm font-bold">
-                Import into this Lulia class
+                {support ? 'Review scores for this class' : 'Import into this Lulia class'}
                 <select className="mt-1 block w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2"
-                  value={classId} onChange={(event) => setClassId(event.target.value)} required>
+                  value={classId} onChange={(event) => { setClassId(event.target.value); setPreview(false); }} required>
                   <option value="">Choose a class</option>
                   {classes.map((cls) => <option key={cls.class_id} value={cls.class_id}>{cls.name}</option>)}
                 </select>
@@ -87,7 +93,11 @@ export default function ScoreTablePage() {
       <Link href="/grades?view=gradebook" className="mt-4 inline-block font-bold text-[var(--coral)] underline">
         {status === 'saved' ? 'Open gradebook' : 'Open gradebook to import a file'}
       </Link>
-      {preview && destination && file && (
+      {preview && destination && file && support && (
+        <SupportFromReport key={classId} intent={report.action} classroom={destination} file={file} title={report.title}
+          onImport={() => { setPreview(false); setReport({ ...report, action: 'import_scores' }); }} />
+      )}
+      {preview && destination && file && !support && (
         <ScoreFileImport key={classId} classId={classId} initialFile={file} scoreTableTitle={report.title}
           scoreTableClass={destination.name} onClose={() => setPreview(false)} onSaved={() => {
             setPreview(false);

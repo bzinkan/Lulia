@@ -128,6 +128,7 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
   const [text, setText] = useState('');
   const [rows, setRows] = useState([]);
   const [preview, setPreview] = useState(null);
+  const readerEnabled = preview?.reader_grade_fill === true;
   const [filled, setFilled] = useState(null);       // { file, report }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -246,14 +247,28 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
   async function copyForBookmark() {
     setBusy(true); setError(null);
     try {
-      await navigator.clipboard.writeText(scoresForBookmark(preview, (classes || []).find((c) => c.class_id === classId), LULIA_BOOKMARK_VERSION));
+      const cls = (classes || []).find((c) => c.class_id === classId);
+      if (!cls) { setError('Open an active class before copying grades.'); return; }
+      const latest = await apiFetch(columnPath);
+      if (latest.class?.class_id !== classId || latest.class.name !== cls.name) {
+        setError('This class changed. Reload Grades and review the class before copying.');
+        return;
+      }
+      const copy = scoresForBookmark(latest, cls, LULIA_BOOKMARK_VERSION, latest.reader_grade_fill === true);
+      if (!latest.bookmark || copy !== scoresForBookmark(preview, cls, LULIA_BOOKMARK_VERSION, readerEnabled)) {
+        setPreview(latest);
+        setError('The destination or grades changed. Check the latest preview before copying.');
+        return;
+      }
+      await navigator.clipboard.writeText(copy);
       // The first copy means the setup is done: from the next time on, the setup folds to a one-line reminder.
       if (!bookmarkHere(window.localStorage).onBar) keepBookmark(window.localStorage, true);
       await apiFetch(`${columnPath}/sent`, { method: 'POST', body: JSON.stringify({ route: 'copy' }) });
-      onToast(`Copied ${preview.sending} scores. In ${preview.short}, open the assignment's grades page and click ${BOOKMARK_NAME}.`);
+      onToast(readerEnabled ? 'Scores copied. Open the assignment in OptionC, select Fill grades in Reader and paste to review.'
+        : `Copied ${preview.sending} scores. In ${preview.short}, open the assignment's grades page and click ${BOOKMARK_NAME}.`);
       await loadPreview();
     } catch (e) { setError(e?.name === 'NotAllowedError' ? 'Your browser would not copy. Try again.' : problem(e)); }
-    setBusy(false);
+    finally { setBusy(false); }
   }
 
   const ownFile = (main) => (
@@ -402,6 +417,7 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
                   {preview.last_sent.changed ? ` ${preview.last_sent.changed} ${preview.last_sent.changed === 1 ? 'score has' : 'scores have'} changed since.` : ' Nothing has changed since.'}
                 </p>
               )}
+              {preview.bookmark && readerEnabled && <p className="text-sm">In OptionC, open the assignment, click Lulia Reader and choose Fill grades. Paste the scores, check the matches and fill empty boxes. Review them before you press Save Grades.</p>}
               {preview.bookmark && <BookmarkSteps short={preview.short} />}
               {!preview.file && <p className="text-[12.5px] mb-2 font-bold" style={{ color: 'var(--text-dark)' }}>
                 {preview.bookmark ? 'Or type' : 'Type'} these down the column in {preview.short}, in this order.</p>}
@@ -442,7 +458,7 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
               className={preview.own_file ? pill : primary} style={preview.own_file ? quiet : undefined}>
               <Download className="w-4 h-4" /> {preview.own_file ? 'Or download a file Lulia makes' : `Download the file for ${preview.short}`}</button>}
             {preview.bookmark && <button type="button" disabled={busy || !preview.sending} onClick={copyForBookmark} className={primary}>
-              <ClipboardCopy className="w-4 h-4" /> Copy for the bookmark</button>}
+              <ClipboardCopy className="w-4 h-4" /> {readerEnabled ? 'Copy for Reader or bookmark' : 'Copy for the bookmark'}</button>}
             <button type="button" disabled={busy || !preview.sending} onClick={copy} className={pill} style={quiet}
               title="For a spreadsheet. Most gradebook pages put a pasted column into one box.">
               <ClipboardCopy className="w-4 h-4" /> Copy as a column</button>

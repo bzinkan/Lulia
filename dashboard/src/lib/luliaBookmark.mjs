@@ -7,6 +7,7 @@
 import { HMH_READER_SOURCE } from './hmhContents.mjs';
 import { IXL_READER_SOURCE } from './ixlGrid.mjs';
 import { OPTIONC_READER_SOURCE } from './optioncImport.mjs';
+import { READER_FILL_SOURCE } from './readerGradeFill.mjs';
 import { FILL_SOURCE } from './schoolFill.mjs';
 
 export const LULIA_BOOKMARK_NAME = '🟧 Lulia';
@@ -125,6 +126,7 @@ const WRAPPER = String.raw`function lulia() {
     document.body.appendChild(button);
   }
   function run() {
+    __READER_GUARD__
     if (location.protocol !== 'https:' || location.port) { return unsupported(); }
     if (/(^|\.)ixl\.com$/.test(location.hostname)) {
       if (!/^\/analytics\/score-grid(?:\/|$)/.test(location.pathname)) { return unsupported('Open your IXL Score Grid, then click Lulia again.'); }
@@ -147,14 +149,22 @@ const WRAPPER = String.raw`function lulia() {
 }`;
 
 /** Executable page code shared by the bookmark and the packaged Chrome reader. */
-export function luliaBookmarkCode(origin, via = 'bookmark') {
+export function luliaBookmarkCode(origin, via = 'bookmark', action = '') {
   if (via !== 'bookmark' && via !== 'extension') throw new Error('Lulia reader source');
   if (!/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(String(origin || ''))) throw new Error('Lulia origin');
+  const ixl = ['import_scores', 'support', 'reteach'].includes(action);
+  const optionc = ['import_grades', 'fill_grades'].includes(action);
+  if (action !== '' && (via !== 'extension' || (!ixl && !optionc))) throw new Error('Lulia reader action');
+  const guard = ixl ? String.raw`if (!/(^|\.)ixl\.com$/.test(location.hostname) || document.querySelector('input[type=password]')) return unsupported();`
+    : optionc ? String.raw`if (!/(^|\.)optionc\.com$/.test(location.hostname) ||
+      !!document.querySelector('table#tblAssignmentGrades input.points') !== ${action === 'fill_grades'}) return unsupported();` : '';
+  const scores = ixl ? IXL_READER_SOURCE.replace('grid: report', "action: '" + action + "', grid: report") : IXL_READER_SOURCE;
   const code = WRAPPER
-    .replace('__IXL__', () => IXL_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
+    .replace('__READER_GUARD__', () => guard)
+    .replace('__IXL__', () => scores.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__HMH__', () => HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__OPTIONC__', () => OPTIONC_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
-    .replace('__FILL__', () => FILL_SOURCE.replace('__LULIA_ORIGIN__', () => origin));
+    .replace('__FILL__', () => via === 'extension' ? READER_FILL_SOURCE : FILL_SOURCE.replace('__LULIA_ORIGIN__', () => origin));
   return ('(' + code.replace(/__LULIA_VERSION__/g, String(LULIA_BOOKMARK_VERSION)).replace(/__LULIA_VIA__/g, via) + ')()')
     .replace(/\s+/g, ' ');
 }

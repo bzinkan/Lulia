@@ -416,6 +416,7 @@ def test_reader_review_and_save_keep_existing_marks_and_do_not_mark_missing(book
     assert all(student["cells"][key]["state"] == "empty" for student in grid["students"] if student["student_id"] != ids[2])
     body = _import_body(reading, source="reader-table", mark_missing=True)
     body["columns"][0]["column_key"] = key
+    body["columns"][0]["review_token"] = next(c["review_token"] for c in reading["fillable"] if c["key"] == key)
     saved = httpx.put(url + "/score-file", headers=_headers(a), json=body, timeout=20)
     assert saved.status_code == 200, saved.text
     summary = saved.json()["columns"][0]
@@ -463,3 +464,42 @@ def test_only_the_teacher_their_students_and_their_own_columns(book):
     assert httpx.put(f"{_base()}/classes/{cid}/score-file", headers=_headers(a), json=body, timeout=15).status_code == 422
     r = _read(a, cid, b"%PDF-1.7", "report.pdf")
     assert r.status_code == 422 and "PDF" in r.text
+
+def test_reader_snapshot_rejects_change_after_preview(book):
+    from src.lms_agents.routers import score_files as api
+    from src.lms_agents.tools.db import get_connection
+    from fastapi import HTTPException
+    from fastapi import UploadFile
+    import asyncio
+    from uuid import UUID
+
+    a, _, cid, ids = book
+    url = f"{_base()}/classes/{cid}"
+    key = httpx.post(url + "/columns", headers=_headers(a), timeout=15,
+                     json={"title": "Readiness", "category": "quiz", "points_possible": 10}).json()["key"]
+    conn = get_connection()
+    try:
+        f = UploadFile(io.BytesIO(b"Student Name,Score\nJordan Reed,2/10"), filename="score.csv")
+        read = asyncio.run(api.read_score_file(UUID(cid), f, None, a["teacher_id"], conn,
+                                               "reader-table", "Readiness", support_review=False))
+        choice = next(c for c in read["fillable"] if c["key"] == key)
+        assert choice["marks"] == {}
+        conn.rollback()
+        httpx.put(url + "/marks", headers=_headers(a), timeout=15,
+                  json={"column": key, "student_id": ids[1], "status": "score", "points": 7}).raise_for_status()
+        body = _import_body(read, source="reader-table")
+        target = body["columns"][0]
+        target["column_key"] = key
+        with pytest.raises(HTTPException) as missing:
+            api.import_scores(UUID(cid), api.ImportIn(**body), a["teacher_id"], conn)
+        assert missing.value.status_code == 409
+        target.update(column_key="c:bad-id", review_token=choice["review_token"])
+        with pytest.raises(HTTPException) as bad_key:
+            api.import_scores(UUID(cid), api.ImportIn(**body), a["teacher_id"], conn)
+        assert bad_key.value.status_code == 404
+        target.update(column_key=key, review_token=choice["review_token"])
+        with pytest.raises(HTTPException) as changed:
+            api.import_scores(UUID(cid), api.ImportIn(**body), a["teacher_id"], conn)
+        assert changed.value.status_code == 409
+    finally:
+        conn.close()

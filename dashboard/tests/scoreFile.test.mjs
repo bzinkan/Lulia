@@ -88,3 +88,15 @@ test('an imported cell says what the file said', () => {
   assert.equal(fileNote({ site: 'Quizlet', raw: '8/10', read: '2026-11-28' }), 'From Quizlet: 8/10 (imported 2026-11-28)');
   assert.equal(fileNote({ site: null, raw: '' }), 'From a file: no score');
 });
+
+test('Reader updates carry exactly the chosen grade column revision and leave its denominator intact', () => {
+  const reviewed = { ...reading, reader_table:true,
+    fillable: [{ ...reading.fillable[0], review_token:'r1', marks:{s1:{points:8}} }] };
+  const choices = startingColumns(reviewed);
+  const pairs = startingPairs(reviewed);
+  const body = importBody({reading:reviewed, choices, pairs, category:'quiz', markMissing:false});
+  assert.equal(body.columns[0].review_token,'r1');
+  assert.equal(body.columns[0].marks, undefined);
+  choices[0].worth='11';
+  assert.ok(importProblems(reviewed,choices,pairs).some(message => /possible/.test(message)));
+});

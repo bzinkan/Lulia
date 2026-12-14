@@ -6,6 +6,7 @@ export const SCORE_TABLE_CLAIM = 'claim-score-table';
 export const SCORE_TABLE_LIMIT = 300;
 export const TRANSFER_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 
+const validAction = (value) => value === undefined || ['import_scores', 'support', 'reteach'].includes(value);
 const NUMBER = '\\d{1,6}(?:\\.\\d{1,6})?';
 const SCORE = new RegExp('^(' + NUMBER + ')\\s*(?:(%)|(?:/|\\b(?:out of|of)\\s+)\\s*(' + NUMBER + '))?$', 'i');
 const POINTS = /\s*(?:pts?|points?)\.?$/i;
@@ -15,7 +16,8 @@ const STATUS = /^(?:excused|exempt|excluded)$/i;
 const normalized = (text) => text.trim().replace(/\s+/g, ' ');
 
 export function mapScoreTable(selection) {
-  const { title, mode, maximum, rows, partial } = selection ?? {};
+  const { title, mode, maximum, rows, partial, action } = selection ?? {};
+  if (!validAction(action)) return { error: 'Choose a score report action.' };
   if (typeof title !== 'string' || !normalized(title) || normalized(title).length > 120) {
     return { error: 'Enter the assignment name (up to 120 characters).' };
   }
@@ -56,11 +58,11 @@ export function mapScoreTable(selection) {
   if (!mapped.some(([, score]) => FIXED_SCORE.test(score))) {
     return { error: 'Choose a column with at least one numeric score.' };
   }
-  return { report: { title: normalized(title), rows: mapped, partial: partial === true, skipped } };
+  return { report: { ...(action ? { action } : {}), title: normalized(title), rows: mapped, partial: partial === true, skipped } };
 }
 
 export function validScoreTable(report) {
-  return typeof report?.title === 'string' && report.title.trim().length > 0 && report.title.length <= 120
+  return validAction(report?.action) && typeof report?.title === 'string' && report.title.trim().length > 0 && report.title.length <= 120
     && typeof report.partial === 'boolean' && Number.isSafeInteger(report.skipped) && report.skipped >= 0
     && Array.isArray(report.rows) && report.rows.length > 0 && report.rows.length + report.skipped <= SCORE_TABLE_LIMIT
     && report.rows.every((row) => Array.isArray(row) && row.length === 2
@@ -77,7 +79,8 @@ export function takeScoreTable(transfers, id, sender, now) {
   if (typeof id !== 'string' || !TRANSFER_ID.test(id) || sender?.origin !== LULIA_ORIGIN || sender.frameId !== 0) return null;
   let url;
   try { url = new URL(sender.url); } catch { return null; }
-  if (url.origin !== LULIA_ORIGIN || url.pathname !== SCORE_TABLE_PATH) return null;
+  if (url.origin !== LULIA_ORIGIN || url.pathname !== SCORE_TABLE_PATH
+    || url.search || (url.hash && url.hash !== '#' + id)) return null;
   const pending = transfers.get(id);
   if (!pending || pending.tabId !== sender.tab?.id) return null;
   transfers.delete(id);
