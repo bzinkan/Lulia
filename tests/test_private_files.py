@@ -1,6 +1,7 @@
 """Authenticated delivery and explicit teacher-to-teacher student copies."""
 import io
 import json
+import logging
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -57,7 +58,8 @@ def room(monkeypatch):
             _sql("DELETE FROM teachers WHERE teacher_id=%s", (teacher_id,))
 
 
-def test_private_upload_uses_live_session_for_every_read_and_range(room):
+def test_private_upload_uses_live_session_for_every_read_and_range(room, caplog):
+    caplog.set_level(logging.INFO, logger=private_files.__name__)
     user, owner, other, objects, sessions = room
     response = user("one").post("/api/v1/assignments/upload", files={"file": ("page.txt", b"abcdef", "text/plain")})
     assert response.status_code == 200, response.text
@@ -73,6 +75,9 @@ def test_private_upload_uses_live_session_for_every_read_and_range(room):
     assert user("one").get(url, headers={"Range": "bytes=60-"}).status_code == 416
     assert user(None).get(url).status_code == 401
     assert user("two").get(url).status_code == user("fresh").get(url).status_code == 404
+    checks = [record for record in caplog.records if record.msg == "file_session_check"]
+    assert [record.session_match for record in checks] == [True, True, True, False, False]
+    assert all(value not in str(vars(record)) for value in (url, aid, owner, other) for record in checks)
     assert user("two").get(f"/api/v1/assignments/{aid}").status_code in (403, 404)
     stored, = _sql("SELECT file_paths FROM assignments WHERE assignment_id=%s", (aid,))
     assert set(stored) == {"original_file", "filename", "content_type", "extracted_text"}

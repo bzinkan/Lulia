@@ -157,13 +157,9 @@ class TestLessonsByDate:
 # ---------------------------------------------------------------------------
 
 class TestItems:
-    def test_requires_auth(self):
-        r = httpx.post(f"{BASE}/items", json={"date": MON, "kind": "note", "title": "x"}, timeout=15)
-        # 401 with real auth. Under the dev bypass the call lands on the dev
-        # teacher instead: take the row back out so nothing is left behind.
-        if r.status_code == 201:
-            httpx.delete(f"{BASE}/items/{r.json()['item_id']}", timeout=15)
-            pytest.skip("dev auth bypass is on")
+    def test_requires_auth(self, strict_client):
+        r = strict_client.post("/api/v1/teacher-calendar/items",
+                               json={"date": MON, "kind": "note", "title": "x"})
         assert r.status_code == 401, r.text
 
     def test_add_edit_delete(self, teachers):

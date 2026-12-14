@@ -12,10 +12,11 @@ services:
     volumes:
       - ./scripts/init.sql:/docker-entrypoint-initdb.d/10_init.sql:ro
       - ./scripts/ci_seed.sql:/docker-entrypoint-initdb.d/20_ci_seed.sql:ro
+      - ./scripts/ci_standards.sql:/docker-entrypoint-initdb.d/30_ci_standards.sql:ro
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U lulia -d lulia"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lulia -d lulia"]
       interval: 3s
       timeout: 3s
       retries: 40
@@ -83,6 +84,8 @@ services:
       LULIA_CLEAN_DB: "1"
     volumes:
       - ./tests:/app/tests:ro
+      - ./Worksheets/_tools/split_student.py:/app/Worksheets/_tools/split_student.py:ro
+      - ./Worksheets/build_catalog.py:/app/Worksheets/build_catalog.py:ro
       - ./infra:/app/infra:ro
       - ./.github:/app/.github:ro
       - ./docker-compose.ci.yml:/app/docker-compose.ci.yml:ro
