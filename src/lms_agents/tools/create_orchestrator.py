@@ -998,7 +998,7 @@ async def run_turn(
             from src.lms_agents.config.feature_flags import create_video_enabled
             video_turn = create_video_enabled(teacher_id, cur=cur)
             if action == "from_video" and (not video_turn or not thread_id):
-                raise CreateError("Please start with a public YouTube link in a class.")
+                raise CreateError("Please start with a public YouTube or NASA SVS video in a class.")
             if video_turn and thread_id:
                 # Concurrent clicks must not use the same outstanding button twice.
                 cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0)) AS acquired",
@@ -1072,7 +1072,7 @@ async def run_turn(
                     video_request_id=video_request_id, followup=action == "from_video")
             state = ctx.get("video_review") or {}
             if not thread.get("title"):
-                thread["title"] = _title_for(state.get("topic") or "YouTube video")
+                thread["title"] = _title_for(state.get("topic") or "Video")
             # A video is its own source, even when sent from a selected standard or day's lesson.
             if "worksheet" in result or result.get("artifact_id"):
                 for key in ("pending", "pending_topic", "pending_template", "pending_picture", "pending_humanities",

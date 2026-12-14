@@ -1,4 +1,5 @@
 import { sawBookmark } from './luliaBookmark.mjs';
+import { readerVideoToken } from './readerVideoTransfer.mjs';
 
 const JOBS = new Set(['ixl', 'hmh', 'optionc-import', 'optionc-fill']);
 const methodKey = (job) => 'lulia.reader.lastMethod.' + job;
@@ -27,6 +28,13 @@ export function recordReaderLaunch(storage, job, message) {
   return { via, version };
 }
 
-const SITES = new Map([['/grades/ixl', 'IXL'], ['/curriculum/hmh', 'HMH'], ['/grades/optionc', 'OptionC'], ['/grades/score-table', 'score report']]);
+const SITES = new Map([['/grades/ixl', 'IXL'], ['/curriculum/hmh', 'HMH'], ['/grades/optionc', 'OptionC'],
+  ['/grades/score-table', 'score report'], ['/create', 'video']]);
 
 export const readerSite = (path) => SITES.get(path) ?? null;
+
+// A marker for the sign-in reminder only. Never carry a ticket, a source URL or a redirect destination.
+export function readerAccessQuery(path, hash) {
+  if (!readerSite(path) || (path === '/create' && !readerVideoToken(hash))) return '';
+  return '?reader=' + encodeURIComponent(path);
+}

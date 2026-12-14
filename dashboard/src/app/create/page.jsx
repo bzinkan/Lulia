@@ -37,6 +37,8 @@ import useChatPictures from '@/components/chat/useChatPictures';
 import { AttachPicture, PictureTray } from '@/components/chat/PictureTray';
 import { canSend } from '@/lib/chatPictures.mjs';
 import { videoProgress, videoTurn } from '@/lib/createVideo.mjs';
+import { claimReaderVideo } from '@/lib/readerVideoReview.mjs';
+import ReaderVideoReview from '@/components/create/ReaderVideoReview';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
 
@@ -85,6 +87,7 @@ export default function CreatePage() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [videoStatus, setVideoStatus] = useState('');
+  const [reader, setReader] = useState(null);
   const [busyCard, setBusyCard] = useState(null);
   const [error, setError] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -136,6 +139,7 @@ export default function CreatePage() {
   }, [clearPictures]);
 
   async function openThread(id, { restoring = false, previewId = null } = {}) {
+    setReader(null);
     const token = ++selection.current;
     setOpening(true); setError(null);
     try {
@@ -178,6 +182,22 @@ export default function CreatePage() {
 
   useEffect(() => {
     if (authLoading || (studio && classesLoading) || initialized.current) return;
+    // A Reader selection always opens on its own, even if the one-use handoff expired.
+    const hash = window.location.hash;
+    if (/^#reader-video(?:=|$)/i.test(hash)) {
+      if (!teacher?.onboarding_complete) return;
+      initialized.current = true;
+      window.history.replaceState(window.history.state, '', '/create');
+      const pending = { teacherId: teacher.teacher_id, status: videoEnabled ? 'waiting' : 'off' };
+      setReader(pending);
+      if (videoEnabled) {
+        claimReaderVideo(window.chrome?.runtime, hash).then(video => {
+          // Dismissing this review or choosing a thread wins over a late extension reply.
+          setReader(current => current === pending ? { ...pending, status: video ? 'ready' : 'expired', video } : current);
+        });
+      }
+      return;
+    }
     initialized.current = true;
     const query = new URLSearchParams(window.location.search);
     if (query.get('upload')) {
@@ -209,7 +229,7 @@ export default function CreatePage() {
     let last = null;
     try { last = window.localStorage.getItem(LAST_THREAD_KEY); } catch { /* ignore */ }
     if (last && !studio) openThread(last, { restoring: true });
-  }, [authLoading, classesLoading, studio]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [authLoading, classesLoading, studio, teacher?.onboarding_complete, videoEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let live = true;
@@ -353,7 +373,7 @@ export default function CreatePage() {
     } catch (e) {
       if (token === selection.current) {
         setError(friendlyError(e, 'That turn did not go through.'));
-        if (body.message) setInput(body.message);
+        if (body.message && !reader) setInput(body.message);
         if (sent) setMessages(prev => prev[prev.length - 1]?.id?.startsWith('local-') ? prev.slice(0, -1) : prev);
       }
     } finally {
@@ -521,6 +541,12 @@ export default function CreatePage() {
     syncClass(value === 'none' ? null : value);
   }
 
+  function newThread() {
+    setReader(null);
+    resetThread();
+    requestAnimationFrame(() => composer.current?.focus());
+  }
+
   if (studio && !activeClass?.course_id) return (
     <section className="cw-workspace cw-chat">
       <h1>Create</h1>
@@ -546,11 +572,18 @@ export default function CreatePage() {
             {LEVELS.map(l => <option key={l.id} value={l.id}>Level: {l.label.toLowerCase()}</option>)}
           </select>
         )}
-        <button type="button" className="cw-button cw-new" disabled={busy}
-          onClick={() => { resetThread(); requestAnimationFrame(() => composer.current?.focus()); }}><Plus size={15} /> New thread</button>
+        <button type="button" className="cw-button cw-new" disabled={busy} onClick={newThread}><Plus size={15} /> New thread</button>
       </header>
 
       <div className={`cw-layout${viewing ? ' cw-viewing' : ''}`}>
+        {reader ? (
+          <ReaderVideoReview key={scope} status={videoEnabled && reader.teacherId === teacher?.teacher_id ? reader.status : 'off'}
+            video={reader.video} activeClass={activeClass} busy={busy} progress={videoStatus} error={error}
+            onDismiss={newThread} Cost={GenerationCost} onCreate={async body => {
+              if (!videoEnabled || reader.teacherId !== teacher?.teacher_id) return;
+              if (await sendTurn(body)) setReader(null);
+            }} />
+        ) : (
         <section className="cw-panel cw-chat">
           <h1 tabIndex={-1} ref={heading}><img src="/icons/chalkboard.svg" alt="" width="32" height="32" />{threadTitle || (fresh ? 'What are you making?' : 'What are you teaching?')}</h1>
           {fresh && <p className="cw-intro">Pick one, or just type what you need. Lulia makes it right away.</p>}
@@ -675,7 +708,7 @@ export default function CreatePage() {
               placeholder={fresh ? 'A topic, a standard code, or attach a sheet like the one you want'
                 : 'Ask a follow-up, say what to change, or attach a sheet'} />
             {videoEnabled && <p id="cw-video-help" className="text-xs" style={{ color: 'var(--text-mid)' }}>
-              Paste a YouTube link to make a worksheet or slides from a video.
+              Paste a YouTube or NASA SVS link to make a worksheet or slides from a video.
             </p>}
             {fresh && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
               label={selectedItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
@@ -708,6 +741,7 @@ export default function CreatePage() {
             </div>
           </div>}
         </section>
+        )}
         <aside className="cw-side" aria-label="Threads and worksheet">
           <ThreadRail studio={studio} scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">

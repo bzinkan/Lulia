@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bookmarkHere, keepBookmark } from '../src/lib/luliaBookmark.mjs';
-import { EXTENSION_VERSION_KEY, lastReaderMethod, recordReaderLaunch, readerSite } from '../src/lib/readerLaunch.mjs';
+import { EXTENSION_VERSION_KEY, lastReaderMethod, recordReaderLaunch, readerAccessQuery, readerSite } from '../src/lib/readerLaunch.mjs';
 
 function memory() {
   const values = new Map();
@@ -46,12 +46,26 @@ test('unknown launch metadata does not register an installed method; blocked sto
   assert.deepEqual(recordReaderLaunch(null, 'ixl', { via: 'extension', bookmark: 9 }), { via: 'extension', version: 9 });
 });
 
-test('sign-in guidance recognizes only the three receiver routes', () => {
+test('sign-in guidance recognizes only known receiver routes', () => {
   assert.equal(readerSite('/grades/ixl'), 'IXL');
   assert.equal(readerSite('/curriculum/hmh'), 'HMH');
   assert.equal(readerSite('/grades/optionc'), 'OptionC');
+  assert.equal(readerSite('/grades/score-table'), 'score report');
+  assert.equal(readerSite('/create'), 'video');
   assert.equal(readerSite('/grades'), null);
   assert.equal(readerSite('/grades/ixl/other'), null);
+});
+
+test('only a Reader video opens the Create reminder and no ticket or user path reaches sign-in', () => {
+  const hash = '#reader-video=806ab733-2964-4406-a07b-504f4532752f';
+  assert.equal(readerAccessQuery('/create', hash), '?reader=%2Fcreate');
+  assert.equal(readerAccessQuery('/grades/optionc', '#private'), '?reader=%2Fgrades%2Foptionc');
+  for (const value of ['', '#anything', hash + '&next=other', '#reader-video=bad']) {
+    assert.equal(readerAccessQuery('/create', value), '');
+  }
+  for (const path of ['/create/other', '/create?link=abc', '//other.example', 'https://other.example/create']) {
+    assert.equal(readerAccessQuery(path, hash), '');
+  }
 });
 
 test('each job remembers its own method, including the two OptionC jobs', () => {

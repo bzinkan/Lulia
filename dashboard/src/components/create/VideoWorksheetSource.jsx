@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { gradeLabel } from '@/lib/worksheetLibrary';
+import { videoHost } from '@/lib/createVideo.mjs';
 
 export function VideoAnswerKey({ rows, children }) {
   if (!rows?.length) return children;
@@ -28,7 +29,7 @@ export function VideoAnswerKey({ rows, children }) {
 }
 
 export default function VideoWorksheetSource({video,printable = true}) {
-  if (!video?.title || !/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(video.url)) return null;
+  if (!video?.title || !videoHost(video.url)) return null;
   return <div className="space-y-1 text-sm">
     <p>{[gradeLabel(video.grade_level),'Source video'].filter(Boolean).join(' · ')} · <a className="font-semibold underline"
       href={video.url} target="_blank" rel="noopener noreferrer">{video.title}</a>

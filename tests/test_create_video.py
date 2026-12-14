@@ -113,6 +113,37 @@ def test_link_only_reuses_checked_source_for_both_materials_and_reload(lab, monk
     assert lab.metadata.call_count == lab.search.call_count == lab.observe.call_count == 1
 
 
+def test_nasa_captioned_video_retains_its_own_source_for_both_formats(lab, monkeypatch):
+    from src.lms_agents.tools import reader_nasa
+
+    link = "https://svs.gsfc.nasa.gov/14527/"
+    lesson = reader_nasa.NasaLesson("14527", "An eclipse", "The Moon orbits Earth. " * 90, "transcript", False)
+    read = Mock(return_value=lesson)
+    monkeypatch.setattr(reader_nasa, "read", read)
+    sheet = lab.post(link, template_id="worksheet")
+    assert sheet["message"]["kind"] == "make"
+    assert sheet["message"]["actions"][0]["video_id"] == "nasa:14527"
+    material = lab.send.call_args.args[0].data["work_order"]["browser_material"]
+    assert material["video"]["url"] == link and "NASA" in material["video"]["coverage"]
+    sources = material["reference"]["sources"]
+    assert {s["section"] for s in sources} == {"beginning", "middle", "end"}
+    assert all("seconds" not in s for s in sources)
+    slides = lab.click(sheet, "slide_deck")
+    assert slides["message"]["kind"] == "slides" and slides["message"]["video"]["url"] == link
+    assert lab.deck.call_args.args[1] == sources
+    assert read.call_count == 1
+    assert not lab.metadata.called and not lab.search.called and not lab.observe.called
+
+
+def test_nasa_unavailable_never_substitutes_another_video(lab, monkeypatch):
+    from src.lms_agents.tools import reader_nasa
+
+    monkeypatch.setattr(reader_nasa, "_get", Mock(return_value="{}"))
+    reply = lab.post("https://svs.gsfc.nasa.gov/14527/", template_id="slide_deck")
+    assert "caption" in reply["message"]["text"] and not choices(reply)
+    assert not lab.deck.called and not lab.send.called and not lab.search.called
+
+
 def test_teacher_can_proceed_after_warning_without_rechecking(lab):
     lab.observe.return_value = yt.Assessment("warn", True, EVIDENCE, False, 2700, "This video contains graphic scenes.")
     warning = lab.post(f"Make a worksheet {URL}")

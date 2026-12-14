@@ -1,4 +1,4 @@
-"""Handle one selected YouTube video without handing its URL to Create's intent reader."""
+"""Handle one selected video without handing its URL to Create's intent reader."""
 import asyncio
 import logging
 from types import SimpleNamespace
@@ -44,23 +44,43 @@ def _scope(thread, state):
             state["grade"], state["id"], state["request_id"], state["topic"]]
 
 
-async def _check(conn, thread, roster, state):
+async def _youtube(conn, thread, roster, state):
     teacher = thread["teacher_id"]
-    take_check(teacher)
     try:
         title, creator = await asyncio.to_thread(youtube_worksheet._metadata, state["id"], create=True)
     except Exception as exc:
         raise VideoProblem("I couldn’t reach YouTube just now, so please try again.") from exc
     if not title:
         raise VideoProblem("I couldn’t open that video, so please check the public YouTube link.")
+    from src.lms_agents.tools.reader_video_lookup import check_publisher
+    check_publisher(creator)
     state["topic"] = state["focus"] or roster.hide(title)
-    state["request_id"] = str(uuid4())
     req = SimpleNamespace(video_id=state["id"], operation_id=state["request_id"], topic=state["topic"],
                           video_source_token=None, video_review_token=None, video_language=None, excluded_video_ids=())
     info, lesson = await checked_video.check(
         conn, thread["class_id"], teacher, roster, req, "", create=True, metadata=(title, creator))
     if info["video"]["grade_level"] != state["grade"]:
         raise VideoProblem("The class grade changed, so please send the link again.")
+    return lesson
+
+
+async def _check(conn, thread, roster, state):
+    take_check(thread["teacher_id"])
+    state["request_id"] = str(uuid4())
+    if state["id"].startswith("nasa:"):
+        from src.lms_agents.tools.reader_nasa import read
+
+        lesson = await asyncio.to_thread(read, state["id"].removeprefix("nasa:"), roster, state["focus"])
+        # Recheck ownership and grade after waiting for the remote caption file.
+        with conn.cursor() as cur:
+            cur.execute("SELECT grade_level FROM classes WHERE teacher_id=%s AND class_id=%s "
+                        "AND archived_at IS NULL FOR SHARE", (thread["teacher_id"], thread["class_id"]))
+            row = cur.fetchone()
+            if not row or browser_video.class_grade(row[0]) != state["grade"]:
+                raise VideoProblem("The class changed. Please choose a class and try again.")
+        state["topic"] = state["focus"] or lesson.title
+    else:
+        lesson = await _youtube(conn, thread, roster, state)
     state.update(token=video_review.issue(_scope(thread, state), lesson), approved=False, use_partial=False)
     return lesson
 
@@ -83,7 +103,7 @@ async def prepare(conn, cur, thread, cls, *, message, template_id, question_coun
                 raise VideoProblem(STALE)
             if video_choice == "cancel":
                 ctx.pop("video_review")
-                return dict(text="Paste another public YouTube link when you’re ready.")
+                return dict(text="Choose another video with Lulia Reader or paste a public YouTube or NASA SVS link.")
             if video_choice in FORMATS:
                 state["kind"] = video_choice
         else:

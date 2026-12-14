@@ -5,7 +5,7 @@ import { generationDelayed, generationMessage } from '@/lib/generationProgress.m
 import { isSlides } from '@/lib/materialView.mjs';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
 import { ChatPictures } from '@/components/chat/ChatPicture';
-import { videoReply } from '@/lib/createVideo.mjs';
+import { videoHost, videoReply } from '@/lib/createVideo.mjs';
 
 const STATUS_ICON = {
   generating: <Loader2 className="w-3.5 h-3.5 animate-spin" />,
@@ -120,7 +120,7 @@ export default function TurnMessage({
           {message.kind === 'error' && <AlertCircle className="inline w-3.5 h-3.5 mr-1 -mt-0.5" style={{ color: 'var(--coral)' }} />}
           {generationMessage(message)}
           {preview && <a className="cw-link block mt-1" target="_blank" rel="noopener noreferrer" href={preview}>
-            Watch on YouTube
+            Watch on {videoHost(preview)}
           </a>}
         </div>
 

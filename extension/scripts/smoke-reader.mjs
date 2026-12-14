@@ -101,6 +101,14 @@ try {
       html = url.pathname.endsWith('.xhtml') ? (url.pathname.endsWith('pagefm1.xhtml') ? 'Lesson 1 Clouds 12' : 'Front matter') : book;
     }
     if (url.hostname === 'unrelated.example') html = '<h1>Unrelated site</h1>';
+    if (url.hostname === 'science.example') {
+      html = '<iframe title="Moon phases" src="https://www.youtube-nocookie.com/embed/forest00001?si=omit"></iframe>';
+    }
+    if (url.hostname === 'www.pbs.org') html = '<title>Moon phases</title><video controls></video>';
+    if (url.hostname === 'svs.gsfc.nasa.gov') {
+      html = '<title>Eclipse</title><video controls><track kind="captions" src="/vis/eclipse.en_US.vtt"></video>';
+    }
+    if (url.hostname === 'ed.ted.com') html = '<title>Do not transfer</title><video controls></video>';
     if (html === undefined) return route.abort();
     await route.fulfill({ contentType:'text/html; charset=utf-8', body:html });
   });
@@ -142,6 +150,35 @@ try {
     throw new Error('Missing unsupported-page feedback on tab '+tab.id+' ('+await chrome.action.getTitle({tabId:tab.id})+')');
   });
   assert.deepEqual(await outside.evaluate(() => [window.mutations,window.clipReads]),[0,0]);
+
+  for (const [url, expected] of [
+    ['https://science.example/lesson', { kind: 'youtube', videoId: 'forest00001', title: 'Moon phases', publisher: 'YouTube' }],
+    ['https://www.pbs.org/video/moon/', { kind: 'lookup', title: 'Moon phases', publisher: 'PBS' }],
+    ['https://svs.gsfc.nasa.gov/14527/', { kind: 'nasa', nasaId: '14527', title: 'Eclipse', publisher: 'NASA' }],
+    ['https://ed.ted.com/lessons/moon', { kind: 'topic', title: 'Your own topic', publisher: 'TED-Ed' }],
+  ]) {
+    const video = await open(url);
+    await click(video);
+    await video.waitForSelector('lulia-video-picker', { state: 'attached' });
+    const destination = context.waitForEvent('page');
+    if (expected.kind === 'lookup') await video.keyboard.press('Tab');
+    await video.keyboard.press('Enter');
+    const create = await destination;
+    await create.waitForURL(lulia + '/create#reader-video=*');
+    assert.match(create.url(), /\/create#reader-video=[\da-f-]{36}$/);
+    const getVideo = page => page.evaluate(extension => new Promise(resolve => {
+      const ticket = location.hash.split('=')[1];
+      chrome.runtime.sendMessage(extension, { type: 'claim-reader-video', id: ticket }, value => {
+        resolve(chrome.runtime.lastError ? null : value ?? null);
+      });
+    }), id);
+    const copy = await open(create.url());
+    assert.equal(await getVideo(copy), null);
+    assert.deepEqual(await getVideo(create), { ...expected, format: expected.kind === 'lookup' ? 'slide_deck' : 'worksheet' });
+    assert.equal(await getVideo(create), null);
+    await Promise.all([copy.close(), create.close(), video.close()]);
+  }
+  console.log('Passed toolbar and single-use Create handoffs for an embed, title lookup, NASA and teacher notes.');
 
   async function picker(page) {
     await click(page);

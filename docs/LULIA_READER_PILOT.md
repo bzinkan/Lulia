@@ -4,6 +4,8 @@ Lulia Reader imports one teacher-selected score table and keeps the existing IXL
 
 ## Build and submit the unlisted item
 
+For Reader 1.2, deploy the compatible Create review page and API before updating the existing Store item. Video access follows `LULIA_CREATE_VIDEO`, independently of the score-table pilot. Test a signed-in and signed-out click, an embedded public player, two clips on one page, a NASA SVS captioned source, a teacher-confirmed search and the notes-only path. Verify both formats, one-use transfer, scores, and school-site workflows. An unpacked extension gets a different ID. The production dashboard only accepts the existing Store ID.
+
 Build from the reader source revision you intend to test. Use a fresh directory on the verified Toshiba D: drive for each build. Run the following in PowerShell from the repository root. The final ZIP sits outside the package directory and contains `manifest.json` at its root.
 
 ```powershell
@@ -34,9 +36,11 @@ node extension/scripts/smoke-reader.mjs $package (Join-Path $releaseRoot 'Lulia-
 
 ## Store listing
 
+**Video activities.** On a supported video page, click Reader and choose a worksheet or teaching slides. Review the source and class in Lulia before creating. Some players need a public video search or your own notes. Reader hands off the title, publisher, format and public video ID when available. Lulia can use search and AI services for video materials.
+
 **Lulia Reader** brings scores from a visible report into your Lulia Lesson Lab class. Click the icon, choose the student and score columns for one assignment, and review matches and grades before importing. Open IXL, HMH Ed, or OptionC to use a dedicated workflow. You can add IXL Score Grid results, bring HMH lesson details and student book page numbers into your calendar, or review grades from an OptionC class gradebook. On an OptionC assignment, paste the list of scores you copied from Lulia and press Fill to put matched scores in empty Points boxes. Check the results and press Save Grades yourself. A Lulia teacher account and access to the school page are required.
 
-**Single purpose.** Bring supported classroom records between the teaching page the teacher selects and the teacher's Lulia class.
+**Single purpose.** Bring teacher-selected teaching sources and school records into the teacher’s Lulia class for review and use.
 
 **Permissions.** `activeTab` grants temporary access to the tab where the teacher clicks. `scripting` runs the bundled reader there. `storage` keeps optional column choices and temporary picker metadata. Only the designated Lulia review tab can collect a score-table transfer.
 
@@ -48,6 +52,7 @@ Use the unlisted **Store-installed** version on supported pages with a signed-in
 
 | Job | Show it finishes |
 | --- | --- |
+| Worksheet and slides | Choose a video in Reader, verify the source and class in Create and make a worksheet. Inspect the key, request the teaching slides and confirm both cite the selected source. Repeat with an embedded clip, a NASA SVS English caption track, a teacher-confirmed public match and a notes-only page. Materials from notes should have no video citation. |
 | Read a score table | Select the student and score columns. Confirm the scale, class, and matches, then verify the saved scores. Cover at least three reporting sites beyond IXL, HMH, and OptionC. |
 | Add from IXL | Click the icon on a class's Score Grid. Check the chosen skill, class and matched rows in the preview, confirm the import and verify the column in Lulia. |
 | Add from HMH | Start on HMH Ed, complete a multi-lesson read and verify lesson details and standards on the expected Lulia class. Open the Student eBook in its own tab, click there and verify a page reference. |

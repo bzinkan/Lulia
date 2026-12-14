@@ -17,7 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.lms_agents.tools import create_orchestrator as orch, humanities_sources as humanities
 from src.lms_agents.tools.auth import require_teacher
@@ -43,7 +43,7 @@ TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_
 
 
 class TurnRequest(BaseModel):
-    video_id: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{11}$")
+    video_id: Optional[str] = Field(default=None, pattern=r"^(?:[A-Za-z0-9_-]{11}|nasa:[1-9][0-9]{3,5})$")
     video_choice: Optional[Literal["worksheet", "slide_deck", "approve", "partial", "retry", "cancel"]] = None
     video_request_id: Optional[UUID] = None
     thread_id: Optional[str] = None
@@ -79,6 +79,46 @@ class TurnRequest(BaseModel):
     source_set_id: Optional[str] = Field(default=None, max_length=100)
     humanities_map_id: Optional[str] = Field(default=None, max_length=100)
     pictures: Optional[List[UUID]] = Field(default=None, max_length=4)  # pictures pasted with the message (Phase 144)
+
+
+class VideoMatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    class_id: UUID
+    title: str = Field(min_length=1, max_length=180)
+    publisher: str = Field(min_length=1, max_length=80)
+
+
+@router.post("/video-matches")
+@limiter.limit("60/minute")
+def video_matches(request: Request, req: VideoMatchRequest, teacher_id: str = Depends(require_teacher)):
+    """FastAPI runs this synchronous search off the event loop. Release the connection before searching."""
+    from src.lms_agents.config.feature_flags import create_video_enabled
+    from src.lms_agents.tools import browser_video, reader_video_lookup
+    from src.lms_agents.tools.create_video import VideoProblem
+    from src.lms_agents.tools.google_integration_sync import transaction
+    from src.lms_agents.tools.roster_privacy import load_roster
+
+    with transaction() as cur:
+        if not create_video_enabled(teacher_id, cur=cur):
+            return JSONResponse({"error": "Video creation is unavailable."}, status_code=403)
+        classroom = orch.load_class(cur, teacher_id, str(req.class_id))
+        if not classroom:
+            return JSONResponse({"error": "Open an active class before searching."}, status_code=404)
+        try:
+            browser_video.class_grade(classroom["grade_level"])
+        except browser_video.VideoGradeUnavailable:
+            return JSONResponse({"error": "Set a grade for this class before searching."}, status_code=422)
+        roster = load_roster(cur, teacher_id)
+    try:
+        return reader_video_lookup.find(teacher_id, roster, req.title, req.publisher)
+    except reader_video_lookup.LookupProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+    except VideoProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=429)
+    except Exception as exc:
+        log.warning("Reader video search failed (%s)", type(exc).__name__)
+        return JSONResponse({"error": "I couldn’t check YouTube just now. Try again or describe the topic in your own words."},
+                            status_code=503)
 
 
 class SourcePaste(BaseModel):

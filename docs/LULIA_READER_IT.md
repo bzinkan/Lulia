@@ -10,6 +10,7 @@ Lulia Reader from SchoolPilot is a Chrome toolbar extension for Lulia Lesson Lab
 
 ## Permissions and records
 
+- Reader 1.2 also detects video players on the clicked HTTPS page. A teacher can send one clip to Create for review. The selected title, publisher, format and available public video ID travel in a separate one-use handoff. Only the designated Lulia Create tab can collect it within five minutes. No additional Chrome permissions are required.
 - **activeTab** gives temporary access to the tab where the teacher clicks. **scripting** runs the code packaged in the extension in that tab.
 - **storage** keeps optional column choices and temporary picker state. Saved preferences include the site origin, layout fingerprint, column positions, and score format.
 - The selected names and scores go to the designated Lulia review tab after the teacher clicks **Review in Lulia**. Lulia receives the rows for preview after the teacher chooses a class. Lulia keeps scores the teacher imports. The score-table workflow uses deterministic matching. [Reader privacy policy](LULIA_READER_PRIVACY.md) · [Lulia service policy](https://lulialessonlab.com/privacy)

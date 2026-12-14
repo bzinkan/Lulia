@@ -1,6 +1,7 @@
 import { LULIA_ORIGIN, SCORE_TABLE_PATH, SCORE_TABLE_CLAIM, mapScoreTable, takeScoreTable } from './score-table-data.mjs';
+import { READER_VIDEO_CLAIM, readerVideoToken, cleanReaderVideo } from './reader-video-data.mjs';
 
-const instructions = 'Open a score table, IXL Score Grid, HMH Ed or OptionC grades page. You can also import a file in Lulia.';
+const instructions = 'Open a video, score table, IXL Score Grid, HMH Ed or OptionC grades page.';
 const transfers = new Map();
 const pickerKey = (tabId) => 'score-table-picker:' + tabId;
 const trustedStorage = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
@@ -28,6 +29,24 @@ async function feedback(tabId, text, title) {
   ]);
 }
 
+async function showScorePicker(tabId, origin, documentId) {
+  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
+  const [picker] = await chrome.scripting.executeScript({ target, files: ['score-table.js'], world: 'ISOLATED' });
+  if (picker?.result !== 'score-table-ready' || !picker.documentId) {
+    await feedback(tabId, '?', instructions);
+    return { error: 'No score table found on this page.' };
+  }
+  await chrome.storage.session.set({
+    [pickerKey(tabId)]: { documentId: picker.documentId, origin, expires: Date.now() + 30 * 60_000 },
+  });
+  await feedback(tabId, '', 'Read a score table');
+  return {};
+}
+
+const videoPicker = (tabId) => 'video-picker:' + tabId;
+const videoKey = (tabId) => 'video-transfer:' + tabId;
+const busy = new Set();
+
 chrome.action.onClicked.addListener(async (tab) => {
   if (!Number.isInteger(tab.id)) return;
   const url = sourcePage(tab.url);
@@ -43,20 +62,80 @@ chrome.action.onClicked.addListener(async (tab) => {
         await feedback(tab.id, '', 'Run Lulia Reader on this page');
         return;
       }
+    } else {
+      const [picker] = await chrome.scripting.executeScript({ target, files: ['video-picker.js'], world: 'ISOLATED' });
+      if (picker?.result === 'video-ready' && picker.documentId) {
+        await chrome.storage.session.set({
+          [videoPicker(tab.id)]: { documentId: picker.documentId, origin: url.origin, expires: Date.now() + 10 * 60_000 },
+        });
+        await feedback(tab.id, '', 'Make a worksheet or teaching slides');
+        return;
+      }
     }
-    const [picker] = await chrome.scripting.executeScript({ target, files: ['score-table.js'], world: 'ISOLATED' });
-    if (picker?.result !== 'score-table-ready' || !picker.documentId) {
-      await feedback(tab.id, '?', instructions);
-      return;
-    }
-    await chrome.storage.session.set({
-      [pickerKey(tab.id)]: { documentId: picker.documentId, origin: url.origin, expires: Date.now() + 30 * 60_000 },
-    });
-    await feedback(tab.id, '', 'Read a score table');
+    await showScorePicker(tab.id, url.origin);
   } catch {
     await feedback(tab.id, '!', 'Chrome could not run Lulia Reader here. You can import a file in Lulia.');
   }
 });
+
+// The student report picker and video picker have distinct document grants and destinations.
+async function videoMessage(message, sender) {
+  const key = videoPicker(sender.tab.id);
+  const error = { error: 'Click Lulia Reader again on the video page.' };
+  if (busy.has(key)) return error;
+  busy.add(key);
+  try {
+    const session = chrome.storage.session;
+    const source = (await session.get(key))[key];
+    if (!source || source.documentId !== sender.documentId || source.origin !== sender.origin
+        || source.expires <= Date.now()) return error;
+    if (message.type === 'reader-video-scores') {
+      const result = await showScorePicker(sender.tab.id, source.origin, source.documentId);
+      if (!result.error) await session.remove(key);
+      return result;
+    }
+    const selection = cleanReaderVideo(message.selection);
+    if (!selection) return { error: 'Choose a different video or use your own topic in Create.' };
+    const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
+    const destination = videoKey(tab.id);
+    const id = crypto.randomUUID();
+    const lifetime = 5 * 60_000;
+    try {
+      // Keep only in memory across MV3 worker restarts while the teacher signs in.
+      await session.set({ [destination]: { id, selection, expires: Date.now() + lifetime } });
+      await chrome.tabs.update(tab.id, { url: LULIA_ORIGIN + '/create#reader-video=' + id, active: true });
+    } catch {
+      await session.remove(destination);
+      await chrome.tabs.remove(tab.id).catch(() => {});
+      return { error: 'Could not open Lulia. Try again.' };
+    }
+    await session.remove(key);
+    setTimeout(() => session.remove(destination).catch(() => {}), lifetime);
+    return {};
+  } finally {
+    busy.delete(key);
+  }
+}
+
+async function claimVideo(id, sender) {
+  if (sender.origin !== LULIA_ORIGIN || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id)
+      || typeof id !== 'string' || readerVideoToken('#reader-video=' + id) !== id) return null;
+  const url = new URL(sender.url);
+  if (url.origin !== LULIA_ORIGIN || url.pathname !== '/create' || url.search
+      || (url.hash && readerVideoToken(url.hash) !== id)) return null;
+  const key = videoKey(sender.tab.id);
+  if (busy.has(key)) return null;
+  busy.add(key);
+  try {
+    const session = chrome.storage.session;
+    const entry = (await session.get(key))[key];
+    if (!entry || entry.id !== id) return null;
+    await session.remove(key);
+    return entry.expires > Date.now() ? cleanReaderVideo(entry.selection) : null;
+  } finally {
+    busy.delete(key);
+  }
+}
 
 function validLayout(layout) {
   return Number.isInteger(layout?.student) && layout.student >= 0 && layout.student < 80
@@ -100,19 +179,27 @@ async function pickerMessage(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id)
-    || !['score-table-layout', 'score-table-forget', 'score-table-review'].includes(message?.type)
+  if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id)) return false;
+  if (['reader-video-select', 'reader-video-scores'].includes(message?.type)) {
+    videoMessage(message, sender).then(reply, () => reply({ error: 'Click Lulia Reader again on the video page.' }));
+    return true;
+  }
+  if (!['score-table-layout', 'score-table-forget', 'score-table-review'].includes(message?.type)
     || typeof message.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(message.fingerprint)) return false;
   pickerMessage(message, sender).then(reply, () => reply({ error: 'Click Lulia Reader again or import a file in Lulia.' }));
   return true;
 });
 
 chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
+  if (message?.type === READER_VIDEO_CLAIM) {
+    claimVideo(message.id, sender).then(reply, () => reply(null));
+    return true;
+  }
   if (message?.type === SCORE_TABLE_CLAIM) reply(takeScoreTable(transfers, message.id, sender, Date.now()));
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  chrome.storage.session.remove(pickerKey(tabId)).catch(() => {});
+  chrome.storage.session.remove([pickerKey(tabId), videoPicker(tabId), videoKey(tabId)]).catch(() => {});
   for (const [id, transfer] of transfers) {
     if (transfer.tabId === tabId) transfers.delete(id);
   }

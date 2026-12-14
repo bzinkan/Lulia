@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { videoProgress, videoReply, videoTurn } from '../src/lib/createVideo.mjs';
+import { videoHost, videoProgress, videoReply, videoTurn } from '../src/lib/createVideo.mjs';
 
 const video_id = 'a1b2C3d4-_5';
 const video_request_id = '806ab733-2964-4406-a07b-504f4532752f';
@@ -45,4 +45,24 @@ test('the status for a submitted link or retry uses the class grade', () => {
   assert.equal(videoProgress({ message: 'A video on moon phases' }, '5'), '');
   assert.equal(videoProgress({ message: url }, null), '');
   assert.equal(videoProgress(videoTurn(choice('cancel')), '6'), '');
+});
+
+test('NASA uses its own canonical page and source ID without a YouTube time link', () => {
+  const nasa = 'https://svs.gsfc.nasa.gov/14947/';
+  const button = { ...choice('slide_deck'), video_id: 'nasa:14947' };
+  const message = { video: { url: nasa }, actions: [button] };
+  assert.equal(videoHost(url), 'YouTube');
+  assert.equal(videoHost(nasa), 'NASA');
+  assert.deepEqual(videoReply(message, true, true), { preview: nasa, actions: [button] });
+  assert.deepEqual(videoReply(message, false, true), { preview: null, actions: [] });
+  assert.deepEqual(videoReply(message, true, false), { preview: nasa, actions: [] });
+  assert.equal(videoTurn(button).video_id, 'nasa:14947');
+  assert.equal(videoProgress({ message: nasa + ' about tides' }, '6'), 'Checking that video for 6th grade…');
+  for (const bad of ['nasa:1', 'nasa:0000', 'nasa:1234567', 'nasa:12345/', 'NASA:12345']) {
+    assert.equal(videoTurn({ ...button, video_id: bad }), null);
+  }
+  for (const bad of [nasa + '?t=10', nasa + '#t=20', nasa + 'extra', nasa.replace('https:', 'http:'),
+    nasa.replace('.gov', '.gov.example'), nasa.replace('svs.', ''), nasa.replace('14947', '00000'), [nasa]]) {
+    assert.equal(videoReply({ video: { url: bad } }, true, true).preview, null);
+  }
 });

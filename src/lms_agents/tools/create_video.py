@@ -35,12 +35,14 @@ def parse(message, template_id=None, question_count=None):
     links = LINK.findall(message)
     if len(links) != 1:
         raise VideoProblem("Which video should I use? Send one link at a time.")
+    link = links[0].rstrip(".,;:!?)]}")
+    nasa = re.fullmatch(r"https://svs\.gsfc\.nasa\.gov/([1-9][0-9]{3,5})/?", link)
     try:
-        video_id = youtube_watch_id(links[0].rstrip(".,;:!?)]}"))
+        video_id = "nasa:" + nasa[1] if nasa else youtube_watch_id(link)
     except ValueError:
         video_id = None
     if not video_id:
-        raise VideoProblem("I can only read public YouTube videos here, so please paste a YouTube watch link.")
+        raise VideoProblem("Use Lulia Reader on the video page, or paste a public YouTube or NASA SVS video link.")
     words = " ".join(LINK.sub(" ", message).split()).strip(" ,.-")
     sheet = bool(SHEET.search(words))
     slides = create_slides.kind(words, sheet_named=sheet)

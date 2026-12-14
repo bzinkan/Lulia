@@ -15,7 +15,8 @@ test('Store build packages only the action, icons and canonical production reade
   const output = mkdtempSync(join(tmpdir(), 'lulia-reader-test-'));
   t.after(() => rmSync(output, { recursive: true, force: true }));
   execFileSync(process.execPath, [build, output]);
-  assert.deepEqual(readdirSync(output).sort(), ['background.js', 'icons', 'manifest.json', 'reader.js', 'score-table-data.mjs', 'score-table.js']);
+  assert.deepEqual(readdirSync(output).sort(), ['background.js', 'icons', 'manifest.json', 'reader-video-data.mjs',
+    'reader.js', 'score-table-data.mjs', 'score-table.js', 'video-picker.js']);
   const manifest = JSON.parse(readFileSync(join(output, 'manifest.json')));
   assert.deepEqual(manifest.permissions.sort(), ['activeTab', 'scripting', 'storage']);
   assert.equal(manifest.name, 'Lulia Reader');
@@ -51,7 +52,7 @@ function toolbar(result) {
     runtime: { onMessage: { addListener() {} }, onMessageExternal: { addListener() {} } },
     tabs: { onRemoved: { addListener() {} } },
   };
-  vm.runInNewContext(readFileSync(worker, 'utf8').replace(/^import [\s\S]*? from '[^']+';\s*/, ''),
+  vm.runInNewContext(readFileSync(worker, 'utf8').replace(/^import .*;$/gm, ''),
     { ...scoreData, chrome, URL });
   return { click, calls };
 }
@@ -65,11 +66,12 @@ test('insecure, Lulia and browser-internal tabs get toolbar guidance without inj
   }
 });
 
-test('an unfamiliar HTTPS site only gets the isolated picker', async () => {
+test('an unfamiliar HTTPS site with no video falls through to scores in the isolated world', async () => {
   const { click, calls } = toolbar();
   await click({ id: 7, url: 'https://school.example/report' });
   const scripts = calls.filter(([name]) => name === 'inject').map(([, options]) => options);
   assert.deepEqual(JSON.parse(JSON.stringify(scripts)), [
+    { target: { tabId: 7 }, files: ['video-picker.js'], world: 'ISOLATED' },
     { target: { tabId: 7 }, files: ['score-table.js'], world: 'ISOLATED' },
   ]);
 });
