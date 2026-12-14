@@ -925,6 +925,19 @@ def _detect_result_drawn(content_output: dict) -> list[str]:
     return found
 
 
+def _source_sheet_count(work_order: dict) -> int:
+    """The accepted length of a reviewed Reader sheet or checked Create video, across all pages."""
+    if work_order.get("output_template_id") in ("slide_deck", "key_terms"):
+        return 0
+    count = work_order.get("question_count")
+    if type(count) is not int or count < 1:
+        return 0
+    if work_order.get("reader_source") and count <= 12:
+        return count
+    video = (work_order.get("browser_material") or {}).get("video") or {}
+    return count if video.get("create_video") and count <= 50 else 0
+
+
 def cap_question_count(work_order: dict) -> dict:
     """Settle how many questions the sheet has BEFORE the brief is written: the
     pack's ceiling for the grade (8 in K-2, 16 in 3-5) and the difficulty split
@@ -934,7 +947,7 @@ def cap_question_count(work_order: dict) -> dict:
         asked = int(work_order.get("question_count") or 0)
     except (TypeError, ValueError):
         asked = 0
-    if cap and asked > cap:
+    if cap and asked > cap and not _source_sheet_count(work_order):
         log.info(f"[AssignmentCrew] {asked} questions asked for; the pack's ceiling for this grade is {cap}")
         work_order["question_count"] = cap
     work_order["difficulty_distribution"] = _normalize_difficulty(
@@ -2083,7 +2096,9 @@ Respond with ONLY the JSON object."""
         {"type": "text", "text": system},
     ]
     with usage_context(agent="content"):
-        response = _call_claude(client, SONNET, system_blocks, user, max_tokens=8192)
+        # Long checked quizzes also carry a citation, answer and scoring notes for each question.
+        budget = max(8192, 320 * _source_sheet_count(work_order))
+        response = _call_claude(client, SONNET, system_blocks, user, max_tokens=budget)
     result = _extract_json(response)
 
     _fallback_title = f"Grade {grade} {subject} {template_id.replace('_', ' ').title()}"
@@ -2249,7 +2264,8 @@ Respond with ONLY the JSON object."""
     # scoring notes were truncating mid-key, which the QA agent then rejected
     # ("answer key cuts off in question 7"), forcing wasteful retries.
     with usage_context(agent="rubric"):
-        response = _call_claude(client, HAIKU, system, user, max_tokens=4096)
+        budget = max(4096, 160 * _source_sheet_count(work_order))
+        response = _call_claude(client, HAIKU, system, user, max_tokens=budget)
     result = _extract_json(response)
 
     if result is None:
@@ -3812,6 +3828,10 @@ def _store_assignment(
                           (qa_output.get("checks") or {}).get("document_evidence", {}).get("pass") is True)
             if not passed:
                 raise ValueError("This document-based assignment needs a passing evidence and answer review.")
+    if generated and work_order.get("reader_source"):
+        requested = _source_sheet_count(work_order)
+        if requested and len(content_output.get("questions") or []) != requested:
+            raise ValueError("I couldn't make the requested number of questions from this source. Please try again.")
     if (generated and (work_order.get("reader_source") or {}).get("blocks")
             and work_order.get("output_template_id") not in ("slide_deck", "key_terms")):
         if ((qa_output.get("checks") or {}).get("reader_evidence") or {}).get("pass") is not True:
