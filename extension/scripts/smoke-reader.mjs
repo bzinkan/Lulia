@@ -88,6 +88,7 @@ try {
     if (url.origin === lulia) html = url.pathname === '/grades/score-table' ? scoreReceiver : receiver;
     if (url.origin === practice) {
       html = url.pathname === '/grid' ? scoreGrid : scoreTable;
+      if (url.pathname === '/mixed') html += '<video title="Moon phases" controls></video>';
       if (url.pathname === '/showcase') html = html.replace('PRIVATE NAME', '').replace('Private notes', 'Reviewed')
         .replaceAll('Private notes', '—').replace('Other table', 'Report filters').replace('Ignore', 'Week 4');
     }
@@ -103,6 +104,7 @@ try {
     if (url.hostname === 'unrelated.example') html = '<h1>Unrelated site</h1>';
     if (url.hostname === 'science.example') {
       html = '<iframe title="Moon phases" src="https://www.youtube-nocookie.com/embed/forest00001?si=omit"></iframe>';
+      if (url.pathname === '/pair') html += '<iframe title="Solar eclipse" src="https://www.youtube.com/embed/shadow00002"></iframe>';
     }
     if (url.hostname === 'www.pbs.org') html = '<title>Moon phases</title><video controls></video>';
     if (url.hostname === 'svs.gsfc.nasa.gov') {
@@ -151,17 +153,42 @@ try {
   });
   assert.deepEqual(await outside.evaluate(() => [window.mutations,window.clipReads]),[0,0]);
 
-  for (const [url, expected] of [
+  const mixed = await open(practice + '/mixed');
+  const videoHost = 'lulia-video-picker';
+  const pagesBefore = context.pages().length;
+  await picker(mixed, videoHost);
+  await mixed.keyboard.press('Escape');
+  await mixed.waitForSelector(videoHost, { state: 'detached' });
+  const dismissed = await picker(mixed, videoHost);
+  assert.ok(await dismissed.query('header svg.sky'), 'Packaged header illustration');
+  assert.ok(await dismissed.query('button[data-action="worksheet"] svg'), 'Worksheet artwork');
+  assert.ok(await dismissed.query('button[data-action="slide_deck"] svg'), 'Teaching slides artwork');
+  await dismissed.press('button[aria-label="Close"]');
+  await mixed.waitForSelector(videoHost, { state: 'detached' });
+  const tools = await picker(mixed, videoHost);
+  await tools.press('button[aria-label="More tools"]');
+  await tools.press('button[data-action="scores"]');
+  await mixed.waitForSelector('lulia-score-table');
+  await mixed.waitForSelector(videoHost, { state: 'detached' });
+  assert.equal(context.pages().length, pagesBefore, 'Dismissing Reader or switching to scores must not open Create');
+  await mixed.close();
+
+  for (const [url, expected, format = 'worksheet'] of [
     ['https://science.example/lesson', { kind: 'youtube', videoId: 'forest00001', title: 'Moon phases', publisher: 'YouTube' }],
-    ['https://www.pbs.org/video/moon/', { kind: 'lookup', title: 'Moon phases', publisher: 'PBS' }],
+    ['https://science.example/pair', { kind: 'youtube', videoId: 'shadow00002', title: 'Solar eclipse', publisher: 'YouTube' }, 'slide_deck'],
+    ['https://www.pbs.org/video/moon/', { kind: 'lookup', title: 'Moon phases', publisher: 'PBS' }, 'slide_deck'],
     ['https://svs.gsfc.nasa.gov/14527/', { kind: 'nasa', nasaId: '14527', title: 'Eclipse', publisher: 'NASA' }],
     ['https://ed.ted.com/lessons/moon', { kind: 'topic', title: 'Your own topic', publisher: 'TED-Ed' }],
   ]) {
     const video = await open(url);
-    await click(video);
-    await video.waitForSelector('lulia-video-picker', { state: 'attached' });
+    const cards = await picker(video, videoHost);
+    if (url.endsWith('/pair')) {
+      assert.ok(await cards.query('select'), 'Multiple videos require an explicit choice');
+      await video.keyboard.press('End');
+      await video.keyboard.press('Tab');
+    }
     const destination = context.waitForEvent('page');
-    if (expected.kind === 'lookup') await video.keyboard.press('Tab');
+    if (format === 'slide_deck') await video.keyboard.press('Tab');
     await video.keyboard.press('Enter');
     const create = await destination;
     await create.waitForURL(lulia + '/create#reader-video=*');
@@ -174,19 +201,19 @@ try {
     }), id);
     const copy = await open(create.url());
     assert.equal(await getVideo(copy), null);
-    assert.deepEqual(await getVideo(create), { ...expected, format: expected.kind === 'lookup' ? 'slide_deck' : 'worksheet' });
+    assert.deepEqual(await getVideo(create), { ...expected, format });
     assert.equal(await getVideo(create), null);
     await Promise.all([copy.close(), create.close(), video.close()]);
   }
-  console.log('Passed toolbar and single-use Create handoffs for an embed, title lookup, NASA and teacher notes.');
+  console.log('Passed dismissal, score switching, keyboard clip choice, and single-use Create handoffs for embeds, title lookup, NASA and teacher notes.');
 
-  async function picker(page) {
+  async function picker(page, host = 'lulia-score-table') {
     await click(page);
-    await page.waitForSelector('lulia-score-table');
+    await page.waitForSelector(host, { state: 'attached' });
     const dom = await context.newCDPSession(page);
     async function query(selector) {
       const { root } = await dom.send('DOM.getDocument', { depth: 3, pierce: true });
-      const { nodeId } = await dom.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'lulia-score-table' });
+      const { nodeId } = await dom.send('DOM.querySelector', { nodeId: root.nodeId, selector: host });
       const { node } = await dom.send('DOM.describeNode', { nodeId, depth: 1, pierce: true });
       return (await dom.send('DOM.querySelector', { nodeId: node.shadowRoots[0].nodeId, selector })).nodeId;
     }
@@ -306,10 +333,16 @@ try {
   await secondGrid.waitForLoadState();
   await installGrid(secondGrid, {userId:2,firstName:'Robin',lastName:'Moss'});
   await click(secondGrid);
+  // Named windows can reload between the URL check and reading the fixture.
+  // Retry that navigation in the existing polling loop, preserving all other failures.
+  function duringNavigation(error) {
+    if (!error.message.includes('Execution context was destroyed')) throw error;
+  }
   let secondReceived = false;
   for (let i = 0; i < 60 && !secondReceived; i++) {
     for (const p of context.pages().filter(page=>page.url().startsWith(lulia+'/grades/ixl'))) {
-      secondReceived = await p.evaluate(() => window.receipts?.some(r=>r.grid?.students?.[0]?.firstName === 'Robin'));
+      secondReceived = await p.evaluate(() => window.receipts?.some(r=>r.grid?.students?.[0]?.firstName === 'Robin'))
+        .catch(duringNavigation);
       if (secondReceived) break;
     }
     if (!secondReceived) await new Promise(resolve=>setTimeout(resolve,100));
@@ -335,7 +368,8 @@ try {
   let bookResult;
   for (let i = 0; i < 100 && !bookResult; i++) {
     for (const receiverPage of context.pages().filter(p => p.url().startsWith(lulia + '/curriculum/hmh'))) {
-      bookResult = await receiverPage.evaluate(() => window.receipts?.find(r => r.type === 'lulia-hmh-book'));
+      bookResult = await receiverPage.evaluate(() => window.receipts?.find(r => r.type === 'lulia-hmh-book'))
+        .catch(duringNavigation);
       if (bookResult) break;
     }
     if (!bookResult) await new Promise(resolve => setTimeout(resolve, 100));

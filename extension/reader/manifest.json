@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Lulia Reader",
   "description": "Make worksheets or slides from videos, import score tables and supported school reports, and fill OptionC grades for review.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",

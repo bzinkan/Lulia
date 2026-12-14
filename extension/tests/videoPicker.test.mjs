@@ -61,10 +61,15 @@ function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}]
     messages.push(structuredClone(message));
     return replies.shift();
   } } };
-  const result = picker.runInNewContext({ document, chrome, location, URL });
+  // Packaged SVG rendering and fonts are checked in the Chromium smoke test.
+  class DOMParser {
+    parseFromString() { return { documentElement: create('svg') }; }
+  }
+  document.importNode = el => el;
+  const result = picker.runInNewContext({ document, chrome, location, URL, DOMParser });
   assert.equal(messages.length, 0);
   const get = tag => controls.find(c => c.tag === tag);
-  const button = label => controls.find(c => c.tag === 'button' && c.textContent === label);
+  const button = label => controls.find(c => c.tag === 'button' && c['aria-label'] === label);
   const click = (label = 'Worksheet', isTrusted = true) => button(label).click({ isTrusted });
   const choose = index => {
     const select = get('select');
@@ -82,7 +87,7 @@ test('direct YouTube URLs ignore other players and send only the selected ID aft
     assert.equal(page.result, 'video-ready');
     await page.click('Worksheet', false);
     assert.equal(page.messages.length, 0);
-    await page.click('Slides with questions');
+    await page.click('Teaching slides');
     assert.deepEqual(page.messages, [{ type: 'reader-video-select', selection: {
       kind: 'youtube', videoId: first, publisher: 'YouTube', title: 'Clouds', format: 'slide_deck',
     } }]);
@@ -268,12 +273,43 @@ test('a changed source, changed page, detached picker or stale selection sends n
   assert.equal(page.messages.length, 0);
 });
 
-test('cancel and score-table actions never include video data, errors permit a retry', async () => {
+test('the classroom cards use the short NASA title and describe both outputs', async () => {
+  const page = fixture('https://svs.gsfc.nasa.gov/14527/',
+    '<video><track kind="captions" src="/vis/eclipse.vtt"></video>',
+    '<title>NASA Scientific Visualization Studio | The Moon and the 2024 Total Solar Eclipse</title>');
+  assert.equal(page.get('h2').textContent, 'The Moon and the 2024 Total Solar Eclipse');
+  assert.equal(page.get('small').children.at(-1).textContent, 'NASA captions');
+  assert.equal(page.button('Worksheet').children.at(-1).textContent, 'With answer key');
+  assert.equal(page.button('Teaching slides').children.at(-1).textContent, 'With questions');
+  assert.equal(page.button('More tools')['aria-expanded'], 'false');
+  await page.click('Teaching slides');
+  assert.equal(page.messages[0].selection.format, 'slide_deck');
+  assert.equal(page.messages[0].selection.nasaId, '14527');
+});
+
+test('Escape closes More tools before closing Reader and never forwards anything', async () => {
+  const page = fixture(watch);
+  const escape = () => page.get('section').keydown({ key: 'Escape', isTrusted: true, stopPropagation() {} });
+  await page.click('More tools', false);
+  await page.click('Read a score table');
+  assert.equal(page.messages.length, 0);
+  await page.click('More tools');
+  assert.equal(page.button('More tools')['aria-expanded'], 'true');
+  escape();
+  assert.equal(page.button('More tools')['aria-expanded'], 'false');
+  assert.equal(page.get('lulia-video-picker').isConnected, true);
+  escape();
+  assert.equal(page.get('lulia-video-picker').isConnected, false);
+  assert.equal(page.messages.length, 0);
+});
+
+test('close and score-table actions never include video data, errors permit a retry', async () => {
   const canceled = fixture(watch);
-  await canceled.click('Cancel');
+  await canceled.click('Close');
   assert.equal(canceled.messages.length, 0);
   assert.equal(canceled.get('lulia-video-picker').isConnected, false);
   const page = fixture(watch, '', '', [{ error: 'No table found.' }, {}]);
+  await page.click('More tools');
   await page.click('Read a score table');
   assert.deepEqual(page.messages, [{ type: 'reader-video-scores' }]);
   assert.equal(page.controls.find(el => el.role === 'alert').textContent, 'No table found.');

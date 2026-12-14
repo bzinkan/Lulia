@@ -15,7 +15,7 @@ test('Store build packages only the action, icons and canonical production reade
   const output = mkdtempSync(join(tmpdir(), 'lulia-reader-test-'));
   t.after(() => rmSync(output, { recursive: true, force: true }));
   execFileSync(process.execPath, [build, output]);
-  assert.deepEqual(readdirSync(output).sort(), ['background.js', 'icons', 'manifest.json', 'reader-video-data.mjs',
+  assert.deepEqual(readdirSync(output).sort(), ['background.js', 'font-licenses.txt', 'icons', 'manifest.json', 'reader-video-data.mjs',
     'reader.js', 'score-table-data.mjs', 'score-table.js', 'video-picker.js']);
   const manifest = JSON.parse(readFileSync(join(output, 'manifest.json')));
   assert.deepEqual(manifest.permissions.sort(), ['activeTab', 'scripting', 'storage']);
@@ -24,7 +24,7 @@ test('Store build packages only the action, icons and canonical production reade
   assert.equal(manifest.background.service_worker, 'background.js');
   assert.equal(manifest.background.type, 'module');
   assert.deepEqual(manifest.externally_connectable.matches, ['https://lulialessonlab.com/*']);
-  for (const key of ['host_permissions', 'optional_permissions', 'content_scripts', 'key', 'side_panel']) {
+  for (const key of ['host_permissions', 'optional_permissions', 'content_scripts', 'web_accessible_resources', 'key', 'side_panel']) {
     assert.equal(key in manifest, false, key);
   }
   for (const icon of Object.values(manifest.icons)) assert.ok(readFileSync(join(output, icon)).length);
@@ -33,6 +33,19 @@ test('Store build packages only the action, icons and canonical production reade
   assert.equal(script.trimEnd(), luliaBookmarkCode('https://lulialessonlab.com', 'extension'));
   assert.doesNotMatch(script, /__LULIA_|localhost/);
   new vm.Script(script);
+  const picker = readFileSync(join(output, 'video-picker.js'), 'utf8');
+  new vm.Script(picker);
+  assert.doesNotMatch(picker, /READER_ASSETS/);
+  const licenses = readFileSync(join(output, 'font-licenses.txt'), 'utf8');
+  for (const font of ['dm-sans', 'instrument-serif']) {
+    const base = new URL('../../dashboard/public/fonts/' + font, import.meta.url);
+    assert.ok(picker.includes(readFileSync(new URL(base.href + '.woff2'), 'base64')));
+    assert.ok(licenses.includes(readFileSync(new URL(base.href + '-license.txt'), 'utf8')));
+  }
+  for (const icon of ['worksheet', 'chalkboard']) {
+    const file = new URL('../../dashboard/public/icons/' + icon + '.svg', import.meta.url);
+    assert.ok(picker.includes(JSON.stringify(readFileSync(file, 'utf8'))));
+  }
   assert.throws(() => execFileSync(process.execPath, [build, output], {stdio: 'pipe'}), /empty/i);
 });
 

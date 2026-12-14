@@ -243,56 +243,138 @@
 
   const previous = document.activeElement;
   const host = document.createElement('lulia-video-picker');
-  host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;right:14px;top:14px;max-width:calc(100vw - 28px)';
   const shadow = host.attachShadow({ mode: 'closed' });
-  const style = document.createElement('style');
-  style.textContent = `
-    section{box-sizing:border-box;width:min(370px,calc(100vw - 28px));max-height:calc(100vh - 28px);
-      overflow:auto;border:1px solid #986f57;border-radius:14px;background:#fff8ef;color:#37251d;
-      padding:18px;box-shadow:0 6px 28px #28170e44;font:15px/1.45 system-ui;overflow-wrap:anywhere}
-    h2{font-size:20px;line-height:1.2;margin:0 0 12px}
-    p{margin:9px 0}strong{display:block;font-size:16px}small{font-size:13px;color:#70513f}
-    button,select{font:inherit;color:inherit;cursor:pointer;border:1px solid #986f57;
-      background:#fffdf9;border-radius:8px;padding:8px}
-    button:hover:not(:disabled){background:#fae8d3}
-    button:disabled,select:disabled{opacity:.6;cursor:default}
-    select{display:block;margin:4px 0 10px;width:100%}
-    :focus-visible{outline:3px solid #126d68;outline-offset:2px}
-    div,footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-top:14px}
-    div button{flex:auto;font-weight:600;background:#863f30;color:white;border-color:#863f30}
-    div button:hover:not(:disabled){background:#6b3226}
-    footer{border-top:1px solid #d7bca5;padding-top:9px}
-    footer button{border:0;padding:6px 3px;background:transparent;text-decoration:underline;color:#753929}
-    [role=alert]{color:#86261d}[role=alert]:empty{display:none}
-  `;
-  shadow.append(style);
-  function node(tag, text, parent) {
+  const assets = /* READER_ASSETS */ {};
+  const fonts = [];
+
+  // Shadow styles cannot reliably register @font-face in Chrome. Register these
+  // bundled bytes only for the life of this picker, under Reader-specific names.
+  function font(family, encoded, weight) {
+    if (!encoded) return;
+    const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+    const face = new FontFace(family, bytes, { weight });
+    document.fonts.add(face);
+    fonts.push(face);
+  }
+  font('LuliaReaderSans', assets.sans, '100 1000');
+  font('LuliaReaderSerif', assets.serif, '400');
+
+  function node(tag, text, parent, className = '') {
     const element = document.createElement(tag);
+    element.className = className;
     element.textContent = text;
     parent.append(element);
     return element;
   }
+  node('style', assets.css, shadow);
+
+  // Only use SVG packaged with the extension. Page titles always use textContent.
+  function graphic(parent, markup, className = '') {
+    if (!markup) return;
+    const parsed = new DOMParser().parseFromString(markup, 'image/svg+xml');
+    const svg = document.importNode(parsed.documentElement, true);
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', className);
+    parent.append(svg);
+  }
+  function icon(parent, path) {
+    graphic(parent, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" ' +
+      'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="' + path + '"/></svg>');
+  }
   function close(restoreFocus = true) {
-    if (!host.isConnected) return;
+    if (globalThis.luliaCloseVideoPicker !== close) return;
+    for (const face of fonts) document.fonts.delete(face);
     host.remove();
     delete globalThis.luliaCloseVideoPicker;
     if (restoreFocus && previous?.isConnected) previous.focus({ preventScroll: true });
   }
   globalThis.luliaCloseVideoPicker = close;
-  const panel = node('section', '', shadow);
-  panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', 'Lulia Reader');
-  node('h2', 'Create from a video', panel);
+
   const multiple = clips.length > 1;
   let index = multiple ? -1 : 0;
   let pending = false;
   let select;
+  const panel = node('section', '', shadow, 'resting');
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Lulia Reader');
+  const header = node('header', '', panel);
+  const bar = node('div', '', header, 'bar');
+  const brand = node('div', '', bar, 'brand');
+  const books = node('span', '', brand, 'books');
+  books.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 3; i++) node('i', '', books);
+  node('span', 'Lulia Reader', brand);
+
+  function button(parent, label, action, className = '') {
+    const el = node('button', '', parent, className);
+    el.type = 'button';
+    el.setAttribute('aria-label', label);
+    if (className === 'tool') el.title = label;
+    el.addEventListener('click', event => {
+      if (event.isTrusted && !pending && !el.disabled && host.isConnected) return action();
+    });
+    return el;
+  }
+  const more = button(bar, 'More tools', () => showTools(options.hidden), 'tool');
+  graphic(more, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">' +
+    '<circle cx="4" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="20" cy="12" r="1.7"/></svg>');
+  const cancel = button(bar, 'Close', close, 'tool');
+  icon(cancel, 'M6 6l12 12M18 6 6 18');
+  const options = node('div', '', bar, 'options');
+  options.id = 'reader-tools';
+  options.hidden = true;
+  more.setAttribute('aria-controls', options.id);
+  more.setAttribute('aria-expanded', 'false');
+  const scores = button(options, 'Read a score table', () => {
+    if (options.hidden) return;
+    showTools(false);
+    return submit();
+  });
+  scores.setAttribute('data-action', 'scores');
+  icon(scores, 'M3 3h18v18H3zM3 9h18M3 15h18M10 9v12');
+  node('span', 'Read a score table', scores);
+
+  function showTools(open) {
+    options.hidden = !open;
+    more.setAttribute('aria-expanded', String(open));
+    if (open) scores.focus();
+  }
+  scores.addEventListener('focusout', event => {
+    if (event.relatedTarget !== more) showTools(false);
+  });
+  more.addEventListener('focusout', event => {
+    if (event.relatedTarget !== scores) showTools(false);
+  });
+  panel.addEventListener('focusout', () => { panel.className = ''; }, { once: true });
+  panel.addEventListener('keydown', event => {
+    panel.className = '';
+    if (!event.isTrusted || event.key !== 'Escape' || pending) return;
+    event.stopPropagation();
+    if (options.hidden) close();
+    else {
+      showTools(false);
+      more.focus();
+    }
+  });
+
+  function displayTitle(data, i) {
+    if (data.kind === 'topic') return 'Create from your notes';
+    if (data.kind === 'nasa') {
+      return data.title.replace(/^NASA (?:Scientific Visualization Studio|SVS)\s*\|\s*/i, '') || data.title;
+    }
+    return data.title || 'Video ' + (i + 1);
+  }
   if (multiple) {
-    select = node('select', '', node('label', 'Video', panel));
+    select = node('select', '', header);
+    select.setAttribute('aria-label', 'Video');
     node('option', 'Choose a video', select).value = '';
+    const titleCounts = new Map();
+    for (const { data } of clips) titleCounts.set(data.title, (titleCounts.get(data.title) || 0) + 1);
     clips.forEach(({ data }, i) => {
-      const id = data.videoId ? ' (' + data.videoId + ')' : '';
-      node('option', (i + 1) + '. ' + data.title + id, select).value = String(i);
+      const id = data.videoId && titleCounts.get(data.title) > 1
+        ? ' (' + data.videoId + ')' : '';
+      node('option', (i + 1) + '. ' + displayTitle(data, i) + id, select).value = String(i);
     });
     select.addEventListener('change', event => {
       if (!event.isTrusted || pending) return;
@@ -301,48 +383,52 @@
       render();
     });
   }
-  const details = node('article', '', panel);
+  const details = node('article', '', header);
   details.setAttribute('aria-live', 'polite');
+  graphic(details, assets.sky, 'sky');
+  const name = node('h2', '', details);
   const source = node('small', '', details);
-  const name = node('strong', '', details);
-  const help = node('p', '', details);
-  const actions = node('div', '', panel);
-  const worksheet = button('Worksheet', () => submit('worksheet'), actions);
-  const slides = button('Slides with questions', () => submit('slide_deck'), actions);
-  const error = node('p', '', panel);
-  error.setAttribute('role', 'alert');
-  const footer = node('footer', '', panel);
-  const scores = button('Read a score table', () => submit(), footer);
-  const cancel = button('Cancel', close, footer);
-  panel.addEventListener('keydown', event => {
-    if (event.isTrusted && event.key === 'Escape' && !pending) close();
-  });
-  function button(label, action, parent) {
-    const el = node('button', label, parent);
-    el.type = 'button';
-    el.addEventListener('click', event => {
-      if (event.isTrusted && !pending && !el.disabled && host.isConnected) return action();
-    });
+  const actions = node('div', '', panel, 'actions');
+  function card(format, label, description) {
+    const el = button(actions, label, () => submit(format));
+    el.setAttribute('data-action', format);
+    graphic(el, assets[format]);
+    node('strong', label, el);
+    const hint = node('span', description, el);
+    hint.id = format + '-hint';
+    el.setAttribute('aria-describedby', hint.id);
     return el;
   }
+  const worksheet = card('worksheet', 'Worksheet', 'With answer key');
+  const slides = card('slide_deck', 'Teaching slides', 'With questions');
+  const error = node('p', '', panel);
+  error.setAttribute('role', 'alert');
 
   function render() {
     const data = clips[index]?.data;
     if (select) select.disabled = pending;
-    scores.disabled = cancel.disabled = pending;
+    scores.disabled = more.disabled = cancel.disabled = pending;
     worksheet.disabled = slides.disabled = pending || !data;
-    source.textContent = data ? data.publisher + (data.videoId ? ' · ' + data.videoId : '') : '';
-    name.textContent = data?.title || (data ? 'Video ' + (index + 1) : '');
-    if (pending) help.textContent = 'Opening Lulia…';
-    else if (!data) help.textContent = 'Choose the video you want to use.';
-    else if (data.kind === 'topic') help.textContent = sensitive
-      ? 'This page stays private. Enter your own topic in Lulia. No video or page details will be shared.'
-      : 'Lulia can’t use this video directly. Enter your own topic in Lulia to create materials without the video.';
-    else if (data.kind === 'lookup') help.textContent =
-      'You can ' + (data.title ? 'check' : 'enter') + ' the title in Create and choose a public YouTube match.';
-    else if (data.kind === 'nasa') help.textContent =
-      'Lulia will check NASA’s public captions for this video in Create.';
-    else help.textContent = 'Lulia will check this YouTube video in Create. Review it there before generating materials.';
+    name.textContent = data ? displayTitle(data, index) : clips.length + ' videos on this page';
+    name.title = name.textContent;
+    name.className = name.textContent.length > 60 ? 'long' : '';
+    source.textContent = '';
+    if (pending) source.textContent = 'Opening Lulia…';
+    else if (!data) source.textContent = 'Select a video to continue.';
+    else if (data.kind === 'topic') source.textContent = sensitive
+      ? 'This page stays private. Only your own notes will be used.'
+      : 'Use your own topic in Lulia. This video won’t be analyzed.';
+    else if (data.kind === 'lookup') source.textContent = data.title
+      ? data.publisher + ' · Find a public match on YouTube'
+      : 'Enter the title in Create to find a public YouTube match.';
+    else if (data.kind === 'nasa') {
+      icon(source, 'M5 4h14q3 0 3 3v10q0 3-3 3H5q-3 0-3-3V7q0-3 3-3z M10.5 10q0-1-1-1H8q-1.5 0-1.5 1.5v3Q6.5 15 8 15h1.5q1 0 1-1m7-4q0-1-1-1H15q-1.5 0-1.5 1.5v3Q13.5 15 15 15h1.5q1 0 1-1');
+      node('span', 'NASA captions', source);
+    } else {
+      icon(source, 'M5 4h14q3 0 3 3v10q0 3-3 3H5q-3 0-3-3V7q0-3 3-3z M10 9l5 3-5 3z');
+      const origin = data.publisher === 'YouTube' ? 'YouTube' : data.publisher + ' on YouTube';
+      node('span', origin + (data.title === 'YouTube video' ? ' · ' + data.videoId : ''), source);
+    }
   }
 
   async function submit(format) {
@@ -378,6 +464,6 @@
 
   render();
   document.documentElement.append(host);
-  (select || worksheet).focus();
+  (select || worksheet).focus({ preventScroll: true });
   return 'video-ready';
 })();
