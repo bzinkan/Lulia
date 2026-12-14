@@ -194,6 +194,9 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
     if revision_notes:
         sections.append("YOUR PREVIOUS ATTEMPT FAILED THESE CHECKS. Fix exactly these and keep everything else:\n"
                         + "\n".join(f"- {n}" for n in revision_notes))
+    if work_order.get("reader_source"):
+        from src.lms_agents.tools import reader_text
+        sections.append(reader_text.prompt(work_order))
     sections.append("Return the deck JSON now.")
     support = work_order.get("student_support")
     if support in ("questions_only", "reading"):
@@ -279,6 +282,9 @@ def build_content(raw: Any, work_order: dict, counts: dict) -> tuple[dict, list[
         deck["meta"].update(plain=True, subject="")
     content["deck"] = deck
     content["title"] = deck["title"] if deck["title"].lower().endswith("slides") else f"{deck['title']} — Slides"
+    if work_order.get("reader_source"):
+        from src.lms_agents.tools import reader_text
+        errors += reader_text.deck_notes(work_order, raw, content)
     return content, errors + found
 
 
@@ -307,7 +313,7 @@ def write(work_order: dict, *, client=None) -> dict:
     meanings = {s["code"]: s["description"] for s in order.get("catalog_standards", [])}
     if codes and not meanings:
         meanings = lookup_standard_descriptions(None, codes)
-    plans = [] if plain else crew.search_teacher_plans(order.get("topic") or "", str(order["teacher_id"]), order.get("class_id"))
+    plans = [] if plain or order.get("reader_source") else crew.search_teacher_plans(order.get("topic") or "", str(order["teacher_id"]), order.get("class_id"))
     limits = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
     limits += "\n" + create_catalog.teaching_direction(work_order)
     client = client or crew._get_client()

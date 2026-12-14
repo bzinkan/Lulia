@@ -375,6 +375,9 @@ def judge(work_order: dict, content: dict, *, own_questions: bool = True, client
         user = hidden(work_order["teacher_id"], user)
         user += ("\nVerify quotations, attribution and location against the numbered readings. Check the "
                  "evidence in the key for each document in a comparison. Report unsupported claims.")
+    if work_order.get("reader_source"):
+        from src.lms_agents.tools import reader_text
+        user += reader_text.prompt(work_order, "check")
     for _ in range(2):          # an empty or cut-off reply is asked for once more
         raw = _ask(_JUDGE, user, 4096, client=client)
         if isinstance(raw, dict) and isinstance(raw.get("problems"), list):

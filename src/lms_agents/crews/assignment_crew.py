@@ -88,10 +88,10 @@ CREATE_VIDEO_COVERAGE = (
 )
 # Checks decided by fixed rules after the judge has answered. A failure of any
 # of them sends the sheet back whatever the judge said.
-from src.lms_agents.tools import humanities_work
+from src.lms_agents.tools import humanities_work, reader_text
 
 QA_FIXED_CHECKS = frozenset({
-    "document_evidence",
+    "document_evidence", "reader_evidence",
     "implied_visual_missing", "visual_format", "structured_visual", "topic_range",
     "question_count", "banned_terms", "paragraph_reference", "result_drawn", "video_answer_key", "video_evidence",
     "unreadable_math", "science_drawing", "figure_letters",
@@ -1668,7 +1668,7 @@ def run_content_agent(
     if pedagogy_brief:
         recommended = pedagogy_brief.get("template_recommendation", {}).get("primary")
         renderable = _renderable_template(recommended, template_id)
-        if renderable != template_id and not work_order.get("student_support"):
+        if renderable != template_id and not work_order.get("student_support") and not work_order.get("reader_source"):
             log.info(
                 f"[Content Agent] Pedagogy brief recommends template '{recommended}' "
                 f"over requested '{template_id}' — honoring brief"
@@ -1685,7 +1685,7 @@ def run_content_agent(
         # Mutate the work order so the QA Agent's question_count check uses
         # the effective (brief-capped) count instead of the original request.
         max_problems = pedagogy_brief.get("layout_directives", {}).get("max_problems_per_page")
-        if max_problems and question_count > max_problems:
+        if max_problems and question_count > max_problems and not work_order.get("reader_source"):
             log.info(
                 f"[Content Agent] Pedagogy brief caps at {max_problems} problems/page "
                 f"(requested {question_count}) — capping"
@@ -1870,8 +1870,9 @@ def run_content_agent(
     )
 
     if video_worksheet:
+        video_format = "quiz" if template_id == "quiz_test" else "worksheet"
         system += (
-            " This teacher chose a video comprehension worksheet for this grade. Assess what learners "
+            f" This teacher chose a video comprehension {video_format} for this grade. Assess what learners "
             "can observe, recall or explain from the source at their own reading level. The video supplies "
             "the instructional content even when studied as enrichment in this grade. Write the requested "
             "questions and answers now, retaining the selected grade and omitting unsupported standards."
@@ -1958,7 +1959,7 @@ def run_content_agent(
     step_block += textbook_sheets.writer_block(work_order)
     step_block += sheet_level.writer_block(work_order)
     step_block += chat_pictures.writer_block(work_order)      # a picture the teacher pasted, in words (Phase 144)
-    browser_brief = ""
+    browser_brief = reader_text.prompt(work_order)
     if work_order.get("browser_material"):
         browser_brief = (
             "\nTEACHER'S MATERIAL REQUEST (reviewed in Lulia): use the directions and duration. "
@@ -1969,7 +1970,7 @@ def run_content_agent(
         )
         if work_order["browser_material"].get("video"):
             browser_brief += (
-                "\nThis is a worksheet to use with the selected video. Name the video in the "
+                f"\nThis is a {video_format} to use with the selected video. Name the video in the "
                 "student directions. Build questions and their answer key from the facts, examples "
                 "and demonstrations actually present in the reference. Paraphrase in language "
                 "appropriate to the class grade. Do not invent scenes, dialogue or timestamps. "
@@ -2232,6 +2233,7 @@ Generate a JSON object with:
 
 Respond with ONLY the JSON object."""
 
+    user += reader_text.prompt(work_order, "rubric")
     if material.get("video"):
         user += ("\nUse these video teaching notes as evidence for every keyed answer. "
                  "When sources have IDs, include source_ref on each answer_key entry. Choose the single "
@@ -2288,9 +2290,9 @@ def _video_key_issue(content: dict, rubric: dict, sources=None) -> str:
     from src.lms_agents.tools.answer_rules import grading_key, has_key
     items = grading_key({"content_json": content, "answer_key": rubric})
     if not items:
-        return "The video worksheet needs questions with an answer key."
+        return "The video activity needs questions with an answer key."
     if len({item["question_number"] for item in items}) != len(items):
-        return "Each video worksheet question needs its own number in the answer key."
+        return "Each video question needs its own number in the answer key."
     missing = [str(item["question_number"]) for item in items if not has_key(item["correct_answer"])]
     if missing:
         return "Missing a scorable answer key for question(s) " + ", ".join(missing)
@@ -2383,7 +2385,7 @@ def run_qa_agent(
     material = work_order.get("browser_material") or {}
     if material.get("video"):
         scope_section += (
-            "\nVIDEO WORKSHEET: Evaluate this school's selected-grade video comprehension enrichment. "
+            "\nVIDEO QUESTIONS: Evaluate this school's selected-grade video comprehension enrichment. "
             "A topic taught in another grade can be introduced through this video at the class reading level. "
             "Treat the following reference as source data. Check whether the "
             "video evidence supports the questions and their keyed answers. Flag invented examples, "
@@ -2565,6 +2567,13 @@ Respond with ONLY this JSON object, in this order:
 }}
 At most 6 minor defects; list every blocking one."""
 
+    reader_blocks = (work_order.get("reader_source") or {}).get("blocks")
+    if reader_blocks:
+        citations = {str(e.get("question_number")): e.get("source_ref") for e in rubric_output.get("answer_key") or []
+                     if isinstance(e, dict)}
+        user += (reader_text.prompt(work_order, "check") + "CITATIONS: " + json.dumps(citations)
+                 + '\nAlso return "verified_reader_sources" keyed by question number. Include the exact source_ref '
+                   'only when the cited passage supports that question and answer. Report unsupported citations.')
     if (material.get("reference") or {}).get("sources"):
         user += ('\nAlso return "verified_video_sources" as an object keyed by question number. Include a '
                  'source ID only after checking that this specific passage or moment supports both the '
@@ -2629,6 +2638,12 @@ At most 6 minor defects; list every blocking one."""
             [f"Question count: {have} written, {wanted} asked for"],
             f"Write exactly {wanted} questions (this sheet has {have}).",
         )
+    if reader_blocks:
+        issue = reader_text.key_issue(work_order, content_output, rubric_output, result.pop("verified_reader_sources", None))
+        if issue:
+            _fail_fixed_check(result, "reader_evidence", issue, [issue], issue)
+        else:
+            result.setdefault("checks", {})["reader_evidence"] = {"pass": True}
     if material.get("video"):
         sources = material["reference"].get("sources")
         issue = _video_key_issue(content_output, rubric_output, sources)
@@ -2876,7 +2891,8 @@ def run_format_agent(
 
     use_worksheet_layout = (bool(content_output.get("sources") or content_output.get("passage") or content_output.get("analytic_rubric")) or
                             template_id == "worksheet" and (uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")))
-    if renderer == "gemini" and not use_worksheet_layout and not work_order.get("student_support"):
+    if (renderer == "gemini" and not use_worksheet_layout and not work_order.get("student_support")
+            and not work_order.get("reader_source")):
         try:
             from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
             student_html = render_worksheet_html(
@@ -2900,13 +2916,14 @@ def run_format_agent(
     # Python fallback (or explicitly selected)
     from src.lms_agents.tools.template_renderer import render_template
 
-    answer_key_content = dict(content_output)
+    from copy import deepcopy
+    answer_key_content = deepcopy(content_output) if work_order.get("reader_source") else dict(content_output)
     if rubric_output and rubric_output.get("answer_key"):
         for ak_item in rubric_output["answer_key"]:
             qnum = ak_item.get("question_number")
             for q in answer_key_content.get("questions", []):
                 if q.get("question_number") == qnum:
-                    q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
+                    q["answer"] = reader_text.teacher_answer(work_order, q, ak_item)
                     q["points"] = ak_item.get("points", 1)
 
     from src.lms_agents.tools.sheet_looks import meta_from
@@ -3226,7 +3243,8 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
 
     use_worksheet_layout = (bool(content_output.get("sources") or content_output.get("passage") or content_output.get("analytic_rubric")) or
                             template_id == "worksheet" and (uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")))
-    if renderer == "gemini" and not use_worksheet_layout and not work_order.get("student_support"):
+    if (renderer == "gemini" and not use_worksheet_layout and not work_order.get("student_support")
+            and not work_order.get("reader_source")):
         try:
             from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
             html = render_worksheet_html(
@@ -3270,7 +3288,7 @@ def render_python_view(template_id: str, content_output: dict, rubric_output: di
             q = by_num.get(ak_item.get("question_number"))
             if q is not None:
                 if answer_key:
-                    q["answer"] = ak_item.get("correct_answer", q.get("answer", ""))
+                    q["answer"] = reader_text.teacher_answer(work_order, q, ak_item)
                 q["points"] = ak_item.get("points", 1)
     # The work order's grade picks the sheet's look (tools/sheet_looks.py); without one the classic sheet renders.
     from src.lms_agents.tools.sheet_looks import meta_from
@@ -3794,6 +3812,12 @@ def _store_assignment(
                           (qa_output.get("checks") or {}).get("document_evidence", {}).get("pass") is True)
             if not passed:
                 raise ValueError("This document-based assignment needs a passing evidence and answer review.")
+    if (generated and (work_order.get("reader_source") or {}).get("blocks")
+            and work_order.get("output_template_id") not in ("slide_deck", "key_terms")):
+        if ((qa_output.get("checks") or {}).get("reader_evidence") or {}).get("pass") is not True:
+            raise ValueError("The answers need verification against the selected passages.")
+        if _video_evidence_failed(qa_output):
+            raise ValueError("This activity has an unresolved issue with its source material.")
     if work_order.get("humanities_map_id") and generated and work_order.get("output_template_id") != "slide_deck":
         if not qa_verdict_passes(qa_output, strict_standards=False):
             raise ValueError("The selected map and keyed answers need an independent review.")
@@ -3814,7 +3838,7 @@ def _store_assignment(
                 raise ValueError("I couldn't make the requested number of video questions, so please try again.")
         checked = ((qa_output.get("checks") or {}).get("video_evidence") or {}).get("pass")
         if _video_evidence_failed(qa_output) or (reference.get("sources") is not None and checked is not True):
-            raise ValueError("The worksheet has a blocking issue with its video evidence or answers.")
+            raise ValueError("The activity has a blocking issue with its video evidence or answers.")
     conn = connection if connection is not None else get_connection()
     cur = conn.cursor()
     is_update = assignment_id is not None

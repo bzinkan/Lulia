@@ -38,6 +38,8 @@ import { AttachPicture, PictureTray } from '@/components/chat/PictureTray';
 import { canSend } from '@/lib/chatPictures.mjs';
 import { videoProgress, videoTurn } from '@/lib/createVideo.mjs';
 import { claimReaderVideo } from '@/lib/readerVideoReview.mjs';
+import ReaderSourceReview from '@/components/create/ReaderSourceReview';
+import { claimReaderSource } from '@/lib/readerSourceTransfer.mjs';
 import ReaderVideoReview from '@/components/create/ReaderVideoReview';
 
 const LAST_THREAD_KEY = 'lulia.create.thread';
@@ -184,6 +186,20 @@ export default function CreatePage() {
     if (authLoading || (studio && classesLoading) || initialized.current) return;
     // A Reader selection always opens on its own, even if the one-use handoff expired.
     const hash = window.location.hash;
+    if (/^#reader-source(?:=|$)/i.test(hash)) {
+      if (!teacher?.onboarding_complete || classesLoading) return;
+      initialized.current = true;
+      window.history.replaceState(window.history.state, '', '/create');
+      const pending = { teacherId: teacher.teacher_id, mode: 'source', status: 'waiting' };
+      setReader(pending);
+      const finish = (status, source) => setReader(current => current === pending ? { ...pending, status, source } : current);
+      apiFetch('/api/v1/config').then(async config => {
+        if (config.reader_sources_mode !== 'public') return finish('off');
+        const source = await claimReaderSource(window.chrome?.runtime, hash);
+        finish(source ? 'ready' : 'expired', source);
+      }).catch(() => finish('unavailable'));
+      return;
+    }
     if (/^#reader-video(?:=|$)/i.test(hash)) {
       if (!teacher?.onboarding_complete) return;
       initialized.current = true;
@@ -351,7 +367,7 @@ export default function CreatePage() {
     try {
       const r = await apiFetch('/api/v1/create/turns', {
         method: 'POST',
-        body: JSON.stringify({
+        body: JSON.stringify(body.action === 'from_reader' ? body : {
           thread_id: threadId, class_id: threadId ? null : activeClassId || null,
           artifact_id: artifactId || null,   // edits apply to the sheet on screen, not just the latest
           no_standards: noStandards,
@@ -576,7 +592,14 @@ export default function CreatePage() {
       </header>
 
       <div className={`cw-layout${viewing ? ' cw-viewing' : ''}`}>
-        {reader ? (
+        {reader?.mode === 'source' ? (
+          <ReaderSourceReview key={scope} status={reader.teacherId === teacher?.teacher_id ? reader.status : 'off'}
+            source={reader.source} activeClass={activeClass} busy={busy} error={error}
+            onDismiss={newThread} Cost={GenerationCost} onCreate={async body => {
+              if (reader.teacherId !== teacher?.teacher_id || body.class_id !== activeClassId) return;
+              if (await sendTurn(body)) setReader(null);
+            }} />
+        ) : reader ? (
           <ReaderVideoReview key={scope} status={videoEnabled && reader.teacherId === teacher?.teacher_id ? reader.status : 'off'}
             video={reader.video} activeClass={activeClass} busy={busy} progress={videoStatus} error={error}
             onDismiss={newThread} Cost={GenerationCost} onCreate={async body => {
@@ -708,7 +731,7 @@ export default function CreatePage() {
               placeholder={fresh ? 'A topic, a standard code, or attach a sheet like the one you want'
                 : 'Ask a follow-up, say what to change, or attach a sheet'} />
             {videoEnabled && <p id="cw-video-help" className="text-xs" style={{ color: 'var(--text-mid)' }}>
-              Paste a YouTube or NASA SVS link to make a worksheet or slides from a video.
+              Paste a YouTube or NASA SVS link to make a worksheet, slides or a quiz from a video.
             </p>}
             {fresh && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
               label={selectedItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
@@ -746,7 +769,7 @@ export default function CreatePage() {
           <ThreadRail studio={studio} scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
-              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : currentArtifact.output_template_id === 'key_terms' ? 'Key terms' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
+              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : currentArtifact.output_template_id === 'key_terms' ? 'Key terms' : currentArtifact.output_template_id === 'quiz_test' ? 'Quiz' : currentArtifact.output_template_id === 'study_guide' ? 'Study guide' : currentArtifact.output_template_id === 'exit_ticket' ? 'Exit ticket' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
                   {previewToggleText(currentArtifact, viewing)}
                 </button> : <p>{threadId ? 'Nothing has been made in this thread yet.'

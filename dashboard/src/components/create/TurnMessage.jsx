@@ -1,4 +1,5 @@
 'use client';
+import { ReaderResult } from './ReaderSourceReview';
 import GoogleIcon from '@/components/GoogleIcon';
 import { FileText, Loader2, CheckCircle2, AlertCircle, Sparkles, Upload } from 'lucide-react';
 import { generationDelayed, generationMessage } from '@/lib/generationProgress.mjs';
@@ -119,6 +120,7 @@ export default function TurnMessage({
         >
           {message.kind === 'error' && <AlertCircle className="inline w-3.5 h-3.5 mr-1 -mt-0.5" style={{ color: 'var(--coral)' }} />}
           {generationMessage(message)}
+          <ReaderResult message={message} busy={busy} onShowArtifact={onShowArtifact} />
           {preview && <a className="cw-link block mt-1" target="_blank" rel="noopener noreferrer" href={preview}>
             Watch on {videoHost(preview)}
           </a>}

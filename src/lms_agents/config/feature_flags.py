@@ -96,6 +96,18 @@ def create_video_enabled(teacher_id, *, cur=None) -> bool:
     return mode == "public"
 
 
+def reader_sources_mode() -> str:
+    return "public" if os.getenv("LULIA_READER_SOURCES", "").strip().lower() == "public" else "off"
+
+
+def reader_grade_support() -> bool:
+    return os.getenv("LULIA_READER_GRADE_SUPPORT", "").strip().lower() in ("1", "on", "true", "public")
+
+
+def reader_grade_fill() -> bool:
+    return os.getenv("LULIA_READER_GRADE_FILL", "").strip().lower() in ("1", "on", "true", "public")
+
+
 def reader_score_table_mode() -> str:
     """Pilot enables the review flow. Public also promotes Store installation."""
     mode = os.environ.get("LULIA_READER_SCORE_TABLE_MODE", "off").strip().lower()

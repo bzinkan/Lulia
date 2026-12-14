@@ -17,12 +17,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from psycopg2.extras import RealDictCursor
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src.lms_agents.tools import create_orchestrator as orch, humanities_sources as humanities
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
+from src.lms_agents.tools import reader_sources
 from src.lms_agents.tools.student_support import StudentSupport
 
 log = logging.getLogger(__name__)
@@ -43,9 +44,24 @@ TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_
 
 
 class TurnRequest(BaseModel):
+    @model_validator(mode="wrap")
+    @classmethod
+    def validate_reader(cls, data, handler):
+        # FastAPI normally echoes the offending input in a 422. Never echo a private reading.
+        if not isinstance(data, dict) or ("reader_source" not in data and data.get("action") != "from_reader"):
+            return handler(data)
+        if set(data) - {"action", "reader_source", "class_id", "question_count"}:
+            raise HTTPException(422, "Open a fresh Reader review with one source.")
+        try:
+            return handler(data)
+        except ValidationError:
+            raise HTTPException(422, "Review your source, selected text and action, then try again.") from None
+
+    reader_source: Optional[reader_sources.ReaderSource] = None
     video_id: Optional[str] = Field(default=None, pattern=r"^(?:[A-Za-z0-9_-]{11}|nasa:[1-9][0-9]{3,5})$")
-    video_choice: Optional[Literal["worksheet", "slide_deck", "approve", "partial", "retry", "cancel"]] = None
+    video_choice: Optional[Literal["worksheet", "slide_deck", "quiz_test", "approve", "partial", "retry", "cancel"]] = None
     video_request_id: Optional[UUID] = None
+    video_question_type: Optional[Literal["multiple_choice", "short_answer", "true_false"]] = None
     thread_id: Optional[str] = None
     message: str = ""
     class_id: Optional[str] = None
@@ -221,6 +237,15 @@ async def post_turn(
     conn=Depends(get_db),
 ):
     """One turn of the Create conversation. Omit thread_id to start a thread."""
+    if req.action == "from_reader" or req.reader_source is not None:
+        try:
+            return await reader_sources.turn(conn, teacher_id, req)
+        except HTTPException as exc:
+            return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+        except Exception as exc:
+            log.warning("Reader generation failed (%s)", type(exc).__name__)
+            return JSONResponse({"error": "I couldn’t create that material. Review the source and try again."},
+                                status_code=502)
     if req.action == "from_video":
         from src.lms_agents.config.feature_flags import create_video_enabled
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -239,6 +264,7 @@ async def post_turn(
         return await orch.run_turn(
             conn, teacher_id,
             thread_id=req.thread_id, message=req.message, class_id=req.class_id, action=req.action,
+            **({"video_question_type": req.video_question_type} if req.video_question_type else {}),
             **({"video_id": req.video_id, "video_choice": req.video_choice,
                 "video_request_id": str(req.video_request_id)} if req.action == "from_video" else {}),
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
@@ -272,6 +298,38 @@ async def _uploaded(uploads: List[UploadFile], limit: int) -> list:
             continue
         out.append((upload.filename, await upload.read(MAX_BYTES + 1)))
     return out
+
+
+@router.post("/reader/pdf")
+@limiter.limit("12/minute")
+async def preview_reader_pdf(
+    request: Request,
+    file: UploadFile = File(...),
+    class_id: UUID = Form(...),
+    pages: str = Form(""),
+    teacher_id: str = Depends(require_teacher),
+    conn=Depends(get_db),
+):
+    """Private preview only. Reviewed pages enter Create separately through /turns."""
+    import asyncio
+    from src.lms_agents.tools import reader_pdf
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cls = reader_sources.check_access(cur, teacher_id, str(class_id))
+        conn.rollback()
+        if not (file.filename or "").lower().endswith(".pdf"):
+            raise reader_pdf.PdfProblem("Choose a PDF file.")
+        data = await file.read(reader_pdf.MAX_BYTES + 1)
+        result = await asyncio.to_thread(reader_pdf.preview, data, pages)
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            reader_sources.check_access(cur, teacher_id, str(class_id), str(cls["grade_level"]))
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    except HTTPException as exc:
+        return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+    except reader_pdf.PdfProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+    finally:
+        await file.close()
 
 
 @router.post("/turns/file")
