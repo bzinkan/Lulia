@@ -15,11 +15,9 @@
 #   can chmod or chroot their way out. ECS/Fargate also prefer non-root
 #   containers (IAM task-role policies assume least-privilege).
 #
-# Base pin:
-#   `python:3.12.7-slim-bookworm` is tagged by specific patch + OS release
-#   so rebuilds are reproducible week-to-week. The published tag is
-#   immutable per SemVer patch. For a stricter posture, swap to `@sha256:…`
-#   once the prod base digest is captured via `docker inspect`.
+# Pull current patch releases on each release build. The Playwright driver
+# uses the maintained Node 24 binary from the same Debian release.
+FROM node:24-bookworm-slim AS driver
 
 # ---------------------------------------------------------------------------
 # Stage 1: builder — install Python deps into an isolated virtualenv
@@ -30,7 +28,8 @@ FROM python:3.12-slim-bookworm AS builder
 # deps ship wheels, but cryptography / psycopg2-binary still benefit from
 # having libpq-dev + build-essential available so pip doesn't have to pick
 # a sub-optimal install path.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+    && apt-get install -y --no-install-recommends \
       build-essential \
       libpq-dev \
       && rm -rf /var/lib/apt/lists/*
@@ -46,6 +45,7 @@ ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r /tmp/requirements.txt
+COPY --from=driver /usr/local/bin/node /opt/venv/lib/python3.12/site-packages/playwright/driver/node
 
 
 # ---------------------------------------------------------------------------
@@ -60,7 +60,9 @@ FROM python:3.12-slim-bookworm AS runtime
 #                 OpenType MATH font, so typeset equations and chemical
 #                 formulas are spaced by the font (math_notation.MATH_FONTS)
 #   - curl      : used by HEALTHCHECK below. Tiny, worth the 1 MB.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+    && apt-get install -y --no-install-recommends \
+      libatomic1 \
       libpq5 \
       ffmpeg \
       fonts-liberation \
@@ -90,7 +92,7 @@ ENV PYTHONUNBUFFERED=1 \
 # (the default per-user cache wouldn't be reachable by the non-root user).
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN playwright install-deps chromium \
-    && playwright install chromium \
+    && playwright install --only-shell chromium \
     && chmod -R a+rX /opt/ms-playwright \
     && rm -rf /var/lib/apt/lists/*
 

@@ -18,6 +18,7 @@ ME = API + "/auth/me"
 LOGOUT = API + "/auth/logout"
 LOGIN = API + "/auth/login"
 REGISTER = API + "/auth/register"
+FIXTURE_PASSWORD = "Teacher-" + uuid4().hex
 CSRF = "X-Lulia-CSRF"
 
 
@@ -35,7 +36,7 @@ def browser(monkeypatch):
     def create():
         email = f"secure-{uuid4().hex}@example.com"
         emails.append(email)
-        result = client.post(REGISTER, json={"email": email, "password": "juniper-meadow-789", "name": "Teacher"})
+        result = client.post(REGISTER, json={"email": email, "password": FIXTURE_PASSWORD, "name": "Teacher"})
         assert result.status_code == 200
         assert "access_token" not in result.json()
         cookie = result.headers["set-cookie"].lower()
@@ -87,13 +88,13 @@ def test_password_change_rotates_session_and_revokes_other_devices(browser):
     client, create = browser
     teacher = create()
     previous = client.cookies.get("__Host-lulia")
-    old = "juniper-meadow-789"
+    old = FIXTURE_PASSWORD
     with closing(TestClient(app, base_url="https://api.school.example", headers=SITE)) as other:
         login = other.post(LOGIN, json={"email": teacher.json()["email"], "password": old})
         assert login.status_code == 200 and "access_token" not in login.json()
         assert other.get(ME).status_code == 200
         changed = client.post(API + "/auth/password/change", headers={CSRF: teacher.headers[CSRF]},
-                              json={"current_password": old, "new_password": "stream-hike-436"})
+                              json={"current_password": old, "new_password": "New-" + uuid4().hex})
         assert changed.status_code == 200 and "access_token" not in changed.json()
         assert changed.headers[CSRF] != teacher.headers[CSRF]
         assert previous != client.cookies.get("__Host-lulia")

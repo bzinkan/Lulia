@@ -51,7 +51,7 @@ google-generativeai==0.8.*
 google-genai>=1.0
 
 # Catalog slide-deck pipeline (grade-appropriate Google Slides backfill)
-playwright==1.49.*
+playwright==1.66.0
 python-pptx==1.0.*
 openpyxl==3.1.*
 

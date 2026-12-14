@@ -131,16 +131,26 @@ def test_separate_switches_and_checked_prices(accounts, monkeypatch):
     monkeypatch.setattr(stripe_client.stripe.Price, "retrieve", lambda _: price)
     sub = lambda: a.post("/api/v1/billing/checkout/subscription", json={"tier": "pro", "teacher_id": bob})
     pack = lambda: a.post("/api/v1/billing/checkout/credits", json={"pack_id": "credits_75", "teacher_id": bob})
+    def flags():
+        response = a.get("/api/v1/config", headers={"Origin": "https://untrusted.example"})
+        assert "access-control-allow-origin" not in response.headers
+        assert response.headers["cache-control"] == "no-store"
+        config = response.json()
+        return config["billing_enabled"], config["credit_packs_enabled"]
+
+    assert flags() == (False, False)
     assert not a.get("/api/v1/billing/me").json()["upgrade_checkout_available"]
     assert not any(p["checkout_available"] for p in a.get("/api/v1/billing/credit-packs").json()["packs"])
     assert sub().status_code == 400 and pack().status_code == 503
     monkeypatch.setenv("LULIA_BILLING_ENABLED", "1")
+    assert flags() == (True, False)
     price["unit_amount"] += 1
     assert sub().status_code == 503
     price["unit_amount"] -= 1
     assert sub().status_code == 200 and pack().status_code == 503
     monkeypatch.setenv("LULIA_BILLING_ENABLED", "0")
     monkeypatch.setenv("LULIA_CREDIT_PACKS_ENABLED", "1")
+    assert flags() == (False, True)
     price.update(type="one_time", unit_amount=1499, id="price_pack_fixture")
     assert sub().status_code == 400 and pack().status_code == 200
     assert session_calls == [(customer, "price_pro_fixture"), (customer, "price_pack_fixture")]

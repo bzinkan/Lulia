@@ -7,6 +7,7 @@ import pytest
 SUITES = [
     "tests/test_security_coverage.py",
     "tests/test_browser_sessions.py",
+    "tests/test_isolation_smoke.py",
     "tests/test_database_isolation.py",
     "tests/test_private_file_role.py",
     "tests/test_private_files.py",

@@ -79,6 +79,74 @@ resource "aws_ssm_parameter" "generated" {
   value = local.generated_secrets[each.value]
 }
 
+# Keep the old URI byte-for-byte during the role split. Only retire it once all
+# old jobs are drained and the window for a compatible rollback has closed.
+variable "keep_legacy_db_access" {
+  description = "Temporarily keep existing service definitions able to start during database role provisioning."
+  type        = bool
+  default     = false
+}
+
+moved {
+  from = aws_ssm_parameter.generated["INNGEST_POSTGRES_URI"]
+  to   = aws_ssm_parameter.legacy_inngest[0]
+}
+
+resource "aws_ssm_parameter" "legacy_inngest" {
+  count = var.keep_legacy_db_access ? 1 : 0
+  name  = "${local.ssm_prefix}/INNGEST_POSTGRES_URI"
+  type  = "SecureString"
+  value = "postgres://${aws_db_instance.main.username}:${random_password.db.result}@${aws_db_instance.main.address}:5432/inngest?sslmode=require"
+
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+# These two synthetic accounts have independent logins and worksheets. Keep
+# generated identifiers out of resource IDs, command lines and plan output.
+locals {
+  smoke_accounts = toset(["SMOKE", "SMOKE2"])
+}
+
+resource "random_password" "smoke" {
+  for_each = local.smoke_accounts
+  length   = 48
+  special  = false
+}
+
+resource "random_password" "smoke_email_seed" {
+  for_each = local.smoke_accounts
+  length   = 48
+  special  = false
+}
+
+resource "aws_ssm_parameter" "smoke_email" {
+  for_each = local.smoke_accounts
+  name     = "${local.ssm_prefix}/${each.value}_EMAIL"
+  type     = "SecureString"
+  value    = "lulia-smoke-${substr(sha256(random_password.smoke_email_seed[each.key].result), 0, 32)}@example.org"
+}
+
+resource "aws_ssm_parameter" "smoke_password" {
+  for_each = local.smoke_accounts
+  name     = "${local.ssm_prefix}/${each.value}_PASSWORD"
+  type     = "SecureString"
+  value    = random_password.smoke[each.key].result
+}
+
+resource "aws_ssm_parameter" "smoke_assignment" {
+  for_each = local.smoke_accounts
+  name     = "${local.ssm_prefix}/${each.value}_ASSIGNMENT_ID"
+  type     = "SecureString"
+  value    = sensitive(uuid())
+
+  # uuid() supplies a fresh UUIDv4 on creation only, never on routine applies.
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
 # Created empty here and filled by infra/scripts/push_secrets.py, so real provider
 # keys never pass through Terraform or its state file.
 resource "aws_ssm_parameter" "external" {

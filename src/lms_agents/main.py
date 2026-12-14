@@ -5,7 +5,7 @@ import os
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.responses import JSONResponse
 
 from src.lms_agents.tools.browser_sessions import SessionCors, dashboard_origins
@@ -159,18 +159,21 @@ async def health_check():
 
 
 @app.get("/api/v1/config")
-async def public_config():
+async def public_config(response: Response):
     """Public runtime config the frontend reads on load — drives which surfaces +
     billing UI show. Lets the product mode be flipped via backend env with no
     frontend rebuild. See config.feature_flags."""
     from src.lms_agents.config.feature_flags import (
-        billing_enabled, browser_assistant_enabled, material_source, product_mode, report_share_extension_ids, report_share_modes,
+        billing_enabled, credit_packs_enabled, browser_assistant_enabled, material_source, product_mode,
+        report_share_extension_ids, report_share_modes,
         report_share_providers, reader_score_table_mode,
     )
+    response.headers["Cache-Control"] = "no-store"
     return {
         "product_mode": product_mode(),
         "material_source": material_source(),
         "billing_enabled": billing_enabled(),
+        "credit_packs_enabled": credit_packs_enabled(),
         "report_share_providers": report_share_providers(),
         "report_share_modes": report_share_modes(),
         "report_share_extension_ids": report_share_extension_ids(),

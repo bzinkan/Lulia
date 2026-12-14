@@ -61,6 +61,27 @@ def environment_of(task_definition: dict, container: str) -> dict[str, str]:
     return {}
 
 
+def check_purchase_flags(task: dict, *, outgoing: bool = False) -> None:
+    """Only the previous launch image can predate the credit-pack switch."""
+    containers = [item for item in task.get("containerDefinitions", []) if item.get("name") == "api"]
+    if len(containers) != 1:
+        raise ReleaseFailed("Cannot verify purchases without exactly one API container.")
+    api = containers[0]
+    secrets = {s["name"] for s in api.get("secrets", [])}
+    environment = api.get("environment", [])
+
+    def values(name):
+        return [entry.get("value") for entry in environment if entry.get("name") == name]
+
+    subscriptions, packs = "LULIA_BILLING_ENABLED", "LULIA_CREDIT_PACKS_ENABLED"
+    legacy = (outgoing and not values(packs) and values("LULIA_PRODUCT_MODE") == ["launch"]
+              and "LULIA_PRODUCT_MODE" not in secrets and "STRIPE_API_KEY" not in secrets
+              and not values("STRIPE_API_KEY"))
+    if (api.get("environmentFiles") or secrets.intersection({subscriptions, packs})
+            or values(subscriptions) != ["0"] or (values(packs) != ["0"] and not legacy)):
+        raise ReleaseFailed("Cannot confirm that subscription and credit-pack purchases are disabled.")
+
+
 def check_database_bindings(ecs) -> None:
     """Before snapshot or migration, reject pre-isolation task templates."""
     for name, role, password in (
@@ -176,15 +197,36 @@ class Release:
         family = f"{NAME}-{family_suffix}"
         current = self.ecs.describe_task_definition(taskDefinition=family)["taskDefinition"]
         definition = with_image(current, container, self.images[container], picker_configured=self.picker_configured)
+        if container == "api":
+            # Check the exact merged template before registering anything.
+            check_purchase_flags(definition)
         new = self.ecs.register_task_definition(**definition)
         arn = new["taskDefinition"]["taskDefinitionArn"]
         self.say(f"registered {arn.rsplit('/', 1)[-1]}")
         return arn
 
-    def _has_job_address(self, task_definition: str) -> bool:
+    def _check_api_service(self, expected: str, *, outgoing: bool = False) -> None:
+        """Require the intended revision to be the only deployment serving traffic."""
+        service = self._service("api")
+        deployments = service.get("deployments", [])
+        primary = [d for d in deployments if d.get("status") == "PRIMARY"]
+        if (service.get("taskDefinition") != expected or len(primary) != 1
+                or primary[0].get("taskDefinition") != expected or rollout_state(service) != "COMPLETED"
+                or primary[0].get("runningCount") != service.get("desiredCount")
+                or (not outgoing and not service.get("desiredCount"))
+                or any(d.get("pendingCount") or (d.get("status") != "PRIMARY" and d.get("runningCount"))
+                       for d in deployments)):
+            raise ReleaseFailed("Cannot verify one stable API revision for purchase checks.")
+        task = self.ecs.describe_task_definition(taskDefinition=expected)["taskDefinition"]
+        check_purchase_flags(task, outgoing=outgoing)
+        self.say(f"purchases closed on API revision {expected.rsplit('/', 1)[-1]}")
+
+    def _has_job_address(self, task_definition: str, *, incoming: bool = False) -> bool:
         """Whether a version of the API knows its address inside the network. One that does not would hand the job
         runner the public address, where a long job is cut off."""
         found = self.ecs.describe_task_definition(taskDefinition=task_definition)["taskDefinition"]
+        if incoming:
+            check_purchase_flags(found)
         return bool(environment_of(found, "api").get(JOB_ADDRESS))
 
     # -- steps ---------------------------------------------------------------
@@ -233,10 +275,11 @@ class Release:
         try:
             stream = f"migrate/migrate/{task_arn.rsplit('/', 1)[-1]}"
             events = self.logs.get_log_events(logGroupName=f"/ecs/{NAME}/migrate", logStreamName=stream, limit=40)
-            for event in events["events"]:
-                self.say(f"  {event['message']}")
-        except Exception as exc:  # noqa: BLE001 - a missing log never decides a release
-            self.say(f"could not read the migration log: {exc}")
+            # This workflow is public. Never echo database errors, SQL or row
+            # contents from CloudWatch to the release log.
+            self.say(f"migration diagnostic events in private logs: {len(events['events'])}")
+        except Exception:  # noqa: BLE001 - a missing log never decides a release
+            self.say("migration diagnostics unavailable")
 
     def _wait_stable(self, name: str) -> None:
         deadline = self.clock() + SERVICE_TIMEOUT
@@ -257,6 +300,8 @@ class Release:
                                 desiredCount=previous.desired)
         if previous.desired:
             self._wait_stable(name)
+            if name == "api":
+                self._check_api_service(previous.task_definition, outgoing=True)
 
     def _tell_jobs_again(self, previous: Previous) -> None:
         """After a rollback, the previous version's jobs. Never decides anything: the services are already back."""
@@ -282,8 +327,9 @@ class Release:
             before[name] = Previous(service["taskDefinition"], int(service.get("desiredCount") or 0))
         network = self._service("api")["networkConfiguration"]
 
+        self._check_api_service(before["api"].task_definition, outgoing=True)
         targets = {name: self._register(name, name) for name in ROLLOUT}
-        if not self._has_job_address(targets["api"]):
+        if not self._has_job_address(targets["api"], incoming=True):
             raise ReleaseFailed("The API does not know the job runner's address (INNGEST_BASE_URL). Nothing was changed.")
         migration = self._register("migrate", "migrate")
         snapshot = self.snapshot()
@@ -298,6 +344,8 @@ class Release:
                 self.ecs.update_service(cluster=NAME, service=name, taskDefinition=targets[name],
                                         desiredCount=max(before[name].desired, 1))
                 self._wait_stable(name)
+                if name == "api":
+                    self._check_api_service(targets["api"])
             job_runner = self._service("inngest")
             if not job_runner.get("desiredCount"):
                 self.ecs.update_service(cluster=NAME, service="inngest", desiredCount=1)
@@ -309,15 +357,20 @@ class Release:
             self.tell_jobs()
             self.say("running the smoke test")
             self.smoke()
+            self._check_api_service(targets["api"])
         except Exception as exc:
             self.say(f"release failed: {exc}")
+            rollback_failed = False
             for name in reversed(changed):
                 try:
                     self._roll_back(name, before[name])
                 except Exception as back:  # noqa: BLE001 - keep trying the other service
+                    rollback_failed = True
                     self.say(f"could not roll {name} back: {back}")
-            if told:
+            if told and not rollback_failed:
                 self._tell_jobs_again(before["api"])
+            if rollback_failed:
+                raise ReleaseFailed(f"Rollback unverified. Keep traffic closed. Database snapshot: {snapshot}.") from exc
             raise ReleaseFailed(f"{exc} Services were rolled back. Database snapshot: {snapshot}.") from exc
         self.say(f"released {self.sha[:12]}")
 
@@ -345,20 +398,29 @@ def tell_job_runner(api_url: str, *, put: Optional[Callable] = None, attempts: i
     raise ReleaseFailed(f"The job runner did not take this version's jobs ({said}).")
 
 
-def run_smoke(ssm, site_url: str, api_url: str, files_url: str) -> None:
-    """A production deployment must exercise a dedicated synthetic account."""
-    env = os.environ.copy()
-    for name in ("SMOKE_EMAIL", "SMOKE_PASSWORD", "SMOKE_ASSIGNMENT_ID"):
+def smoke_settings(ssm) -> dict[str, str]:
+    """Read and validate the synthetic account before any release changes."""
+    settings = {}
+    for name in ("SMOKE_EMAIL", "SMOKE_ASSIGNMENT_ID", "SMOKE_PASSWORD",
+                 "SMOKE2_EMAIL", "SMOKE2_ASSIGNMENT_ID", "SMOKE2_PASSWORD"):
         try:
             value = ssm.get_parameter(Name=f"/lulia/prod/{name}", WithDecryption=True)["Parameter"]["Value"]
-            env[name] = value
         except Exception as exc:
             raise ReleaseFailed(f"Missing synthetic smoke account setting {name}") from exc
-        if not value or value.strip().lower() == "unset":
+        if not isinstance(value, str) or value.strip().lower() in {"", "unset"}:
             raise ReleaseFailed(f"Empty synthetic smoke account setting {name}")
+        settings[name] = value
+    return settings
+
+
+def run_smoke(settings: dict[str, str], site_url: str, api_url: str, files_url: str) -> None:
+    """Pass the preflight values to the child process without logging them."""
+    env = {**os.environ, **settings}
     script = Path(__file__).with_name("smoke.py")
     subprocess.run([sys.executable, str(script), "--site", site_url, "--api", api_url, "--files", files_url],
                    check=True, env=env)
+    subprocess.run([sys.executable, "-m", "scripts.verify_isolation_smoke",
+                    "--site", site_url, "--api", api_url], cwd=script.parents[2], check=True, env=env)
 
 
 def main() -> int:
@@ -378,15 +440,17 @@ def main() -> int:
 
     session = boto3.Session(region_name=REGION)
     ssm = session.client("ssm")
+    settings = {}
     release = Release(
         session.client("ecs"), session.client("rds"), session.client("logs"), args.sha,
         f"{args.registry}/lulia-api:{args.sha}", f"{args.registry}/lulia-dashboard:{args.sha}",
-        lambda: run_smoke(ssm, args.site, args.api, args.files),
+        lambda: run_smoke(settings, args.site, args.api, args.files),
         tell_jobs=lambda: tell_job_runner(args.api),
         picker_configured=os.environ.get("DRIVE_PICKER_CONFIGURED") == "true",
     )
     try:
         if not args.prepare_only:
+            settings = smoke_settings(ssm)
             check_database_bindings(release.ecs)
         release.prepare() if args.prepare_only else release.run()
     except ReleaseFailed as exc:

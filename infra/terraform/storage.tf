@@ -141,7 +141,9 @@ resource "aws_cloudfront_distribution" "files" {
   price_class     = "PriceClass_100"
 
   dynamic "origin" {
-    for_each = local.public_prefixes
+    # Leave the original routing in place while revoking the bucket grant.
+    # Every viewer request, including a cache hit, passes through files_gate.
+    for_each = toset(["uploads", "generated", "activities"])
 
     content {
       origin_id                = origin.key
@@ -165,7 +167,7 @@ resource "aws_cloudfront_distribution" "files" {
   }
 
   dynamic "ordered_cache_behavior" {
-    for_each = { activities = "/lulia-activities/*" }
+    for_each = { uploads = "/lulia-uploads/*", activities = "/lulia-activities/*" }
 
     content {
       path_pattern           = ordered_cache_behavior.value

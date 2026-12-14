@@ -32,7 +32,8 @@ data "aws_iam_policy_document" "execution_secrets" {
   statement {
     actions = ["ssm:GetParameters"]
     resources = [for name in distinct(concat(local.api_secret_names, local.drive_picker_parameters,
-      ["RUNTIME_DB_PASSWORD", "MIGRATION_DB_PASSWORD", "JOB_POSTGRES_URI"]
+      ["RUNTIME_DB_PASSWORD", "MIGRATION_DB_PASSWORD", "JOB_POSTGRES_URI"],
+      var.keep_legacy_db_access ? ["DB_PASSWORD", "INNGEST_POSTGRES_URI"] : []
     )) : "${local.secret_arn_prefix}/${name}"]
   }
 
@@ -71,9 +72,25 @@ data "aws_iam_policy_document" "api" {
   }
 
   statement {
-    sid       = "AppBuckets"
-    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    sid       = "AppBucketLocations"
+    actions   = ["s3:GetBucketLocation"]
     resources = [for b in aws_s3_bucket.app : b.arn]
+  }
+
+  # Recovery objects contain historical versions of private records. Keep
+  # their bytes and their object names out of the runtime role, even if an
+  # ordinary file operation supplies an unexpected object key.
+  statement {
+    sid       = "NoRecoveryObjects"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = ["${aws_s3_bucket.app["generated"].arn}/quarantine/*"]
+  }
+
+  statement {
+    sid       = "ListOrdinaryBuckets"
+    actions   = ["s3:ListBucket"]
+    resources = [for key, b in aws_s3_bucket.app : b.arn if key != "generated"]
   }
 
   statement {
@@ -260,9 +277,10 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
-    sid       = "SmokeTestAccount"
-    actions   = ["ssm:GetParameter"]
-    resources = ["${local.secret_arn_prefix}/SMOKE_*"]
+    sid     = "SmokeTestAccount"
+    actions = ["ssm:GetParameter"]
+    resources = [for name in ["SMOKE_EMAIL", "SMOKE_ASSIGNMENT_ID", "SMOKE_PASSWORD",
+    "SMOKE2_EMAIL", "SMOKE2_ASSIGNMENT_ID", "SMOKE2_PASSWORD"] : "${local.secret_arn_prefix}/${name}"]
   }
 
   statement {

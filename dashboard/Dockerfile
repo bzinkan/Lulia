@@ -10,7 +10,9 @@
 # ---------------------------------------------------------------------------
 # Stage 1: builder
 # ---------------------------------------------------------------------------
-FROM node:24-slim AS builder
+FROM node:24-bookworm-slim AS builder
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+    && rm -rf /var/lib/apt/lists/*
 
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
@@ -37,7 +39,13 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2: runtime — standalone server only
 # ---------------------------------------------------------------------------
-FROM node:24-slim AS runtime
+FROM debian:bookworm-slim AS runtime
+
+# The standalone server only needs node and its runtime libraries.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+    && apt-get install -y --no-install-recommends ca-certificates libatomic1 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 ENV NODE_ENV=production

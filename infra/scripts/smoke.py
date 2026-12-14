@@ -36,6 +36,28 @@ def check_public(client: httpx.Client, site: str, api: str, files: str) -> None:
         expect(client.get(f"{api}{path}").status_code == 404, f"{path} is public.")
 
 
+def check_purchases_closed(client: httpx.Client, api: str) -> None:
+    """Read both live switches and the catalog, without opening a checkout."""
+    def read(path):
+        response = client.get(f"{api}/api/v1/{path}", headers={"Cache-Control": "no-cache"},
+                              follow_redirects=False)
+        expect(response.status_code == 200, f"Purchase check unavailable at {path}.")
+        try:
+            data = response.json()
+        except ValueError:
+            raise SmokeFailed(f"Invalid purchase check response at {path}.") from None
+        expect(isinstance(data, dict), f"Invalid purchase check response at {path}.")
+        return data
+
+    flags = read("config")
+    expect(flags.get("billing_enabled") is False and flags.get("credit_packs_enabled") is False,
+           "Expected both purchase flags to be explicitly disabled.")
+    packs = read("billing/credit-packs").get("packs")
+    expect(isinstance(packs, list) and bool(packs)
+           and all(isinstance(p, dict) and p.get("checkout_available") is False for p in packs),
+           "Cannot confirm that every credit pack is unavailable for purchase.")
+
+
 def check_closed_doors(client: httpx.Client, api: str, files: str) -> None:
     # Sign-up is open, so this must never try to register: that would create a real account.
     ways_in = client.get(f"{api}/api/v1/auth/providers")
@@ -61,6 +83,9 @@ def check_signed_in(client: httpx.Client, site: str, api: str, email: str, passw
     try:
         me = client.get(f"{api}/api/v1/auth/me", headers=headers)
         expect(me.status_code == 200 and me.json()["teacher_id"] == login.json()["teacher_id"], "Identity changed.")
+        billing = client.get(f"{api}/api/v1/billing/me", headers=headers, follow_redirects=False)
+        expect(billing.status_code == 200 and billing.json().get("upgrade_checkout_available") is False,
+               "Cannot confirm that subscription checkout is closed.")
         expect(client.get(f"{api}/api/v1/class-folders", headers=headers).status_code == 200, "Class folders failed.")
         pdf = client.get(f"{api}/api/v1/assignments/{assignment_id}/pdf", headers=headers, timeout=120)
         expect(pdf.status_code == 200, f"The PDF could not be made ({pdf.status_code}).")
@@ -100,6 +125,8 @@ def main() -> int:
         try:
             with_retries(lambda: check_public(client, site, api, files))
             print("ok: website, API and database are up, and the API map is private")
+            check_purchases_closed(client, api)
+            print("ok: subscriptions and credit packs are closed for purchase")
             with_retries(lambda: check_closed_doors(client, api, files))
             print("ok: sign-in is available, login is required, private files are blocked")
             if email and password and assignment:
