@@ -3,6 +3,9 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { isAbsolute, join } from 'node:path';
 import { luliaBookmarkCode } from '../../dashboard/src/lib/luliaBookmark.mjs';
 
+import { readerActions } from '../../dashboard/src/lib/readerActions.mjs';
+import { bundlePicker } from './bundle-picker.mjs';
+
 const output = process.argv[2];
 if (!output || !isAbsolute(output) || (existsSync(output) && readdirSync(output).length > 0)) {
   throw new Error('Pass a new or empty absolute output directory.');
@@ -10,7 +13,7 @@ if (!output || !isAbsolute(output) || (existsSync(output) && readdirSync(output)
 
 const code = luliaBookmarkCode('https://lulialessonlab.com', 'extension');
 mkdirSync(output, { recursive: true });
-for (const name of ['manifest.json', 'background.js', 'score-table.js']) {
+for (const name of ['manifest.json', 'background.js', 'score-table.js', 'manual.html']) {
   copyFileSync(new URL(name, import.meta.url), join(output, name), constants.COPYFILE_EXCL);
 }
 
@@ -20,20 +23,26 @@ const read = (name, encoding = 'utf8') => readFileSync(new URL(name, dashboard),
 const assets = {
   css: readFileSync(new URL('video-picker.css', import.meta.url), 'utf8'),
   sky: readFileSync(new URL('video-sky.svg', import.meta.url), 'utf8'),
-  worksheet: read('icons/worksheet.svg'),
-  slide_deck: read('icons/chalkboard.svg'),
+  icons: Object.fromEntries(readerIcons()),
   sans: read('fonts/dm-sans.woff2', 'base64'),
   serif: read('fonts/instrument-serif.woff2', 'base64'),
 };
-const picker = readFileSync(new URL('video-picker.js', import.meta.url), 'utf8');
-const marker = '/* READER_ASSETS */ {}';
-if (!picker.includes(marker)) throw new Error('Missing video picker asset placeholder.');
-writeFileSync(join(output, 'video-picker.js'), picker.replace(marker, () => JSON.stringify(assets)), { flag: 'wx' });
+function readerIcons() {
+  const files = new Set(Object.values(readerActions).flat().map(card => card[3]));
+  return [...files].map(name => [name, name.endsWith('.svg') ? read('icons/' + name)
+    : 'data:image/png;base64,' + read('icons/' + name, 'base64')]);
+}
+writeFileSync(join(output, 'video-picker.js'), bundlePicker(assets), { flag: 'wx' });
 writeFileSync(join(output, 'font-licenses.txt'),
   [read('fonts/dm-sans-license.txt'), read('fonts/instrument-serif-license.txt')].join('\n\n'), { flag: 'wx' });
 
-copyFileSync(new URL('../../dashboard/src/lib/scoreTableImport.mjs', import.meta.url),
-  join(output, 'score-table-data.mjs'), constants.COPYFILE_EXCL);
+for (const name of ['scoreTableImport.mjs', 'readerActions.mjs', 'readerSourceTransfer.mjs']) {
+  copyFileSync(new URL('../../dashboard/src/lib/' + name, import.meta.url), join(output, name), constants.COPYFILE_EXCL);
+}
+for (const [action] of [...readerActions.report, ...readerActions.gradebook]) {
+  const script = luliaBookmarkCode('https://lulialessonlab.com', 'extension', action);
+  writeFileSync(join(output, 'reader-' + action + '.js'), script + '\n', { flag: 'wx' });
+}
 copyFileSync(new URL('../../dashboard/src/lib/readerVideoTransfer.mjs', import.meta.url),
   join(output, 'reader-video-data.mjs'), constants.COPYFILE_EXCL);
 mkdirSync(join(output, 'icons'));

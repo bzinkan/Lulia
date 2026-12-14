@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { bundlePicker } from '../reader/bundle-picker.mjs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { parseHtml } from './miniDom.mjs';
 
-const picker = new vm.Script(readFileSync(new URL('../reader/video-picker.js', import.meta.url), 'utf8'));
+const picker = new vm.Script(bundlePicker({}));
 const first = 'aB9cD-e_fGH';
 const second = 'X8YXuvcbgPA';
 const watch = 'https://www.youtube.com/watch?v=' + first;
@@ -13,7 +13,7 @@ const native = '<video src="https://cdn.example/clip.mp4?token=private"></video>
 
 // Supply only the DOM features used for discovery and local interaction. No media,
 // cross-origin frames, network, extension storage or report data are available.
-function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}]) {
+function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}], highlight = '') {
   const document = parseHtml('<html><head>' + head + '</head><body>' + body + '</body></html>');
   const location = new URL(href);
   const messages = [];
@@ -23,7 +23,7 @@ function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}]
     node.children.forEach(prepare);
     node.getBoundingClientRect = () => ({ width: 360, height: 240 });
     node.querySelectorAll = (tags) => {
-      const names = tags.toUpperCase().split(/,\s*/);
+      const names = tags.replace('th:not([scope="row"])','th').toUpperCase().split(/,\s*/);
       return node.children.flatMap(child => [
         ...(names.includes(child.tagName) ? [child] : []), ...child.querySelectorAll(tags),
       ]);
@@ -41,6 +41,18 @@ function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}]
   document.head = document.documentElement.children[0];
   document.querySelectorAll = document.documentElement.querySelectorAll;
 
+  if (highlight) {
+    const parentElement = document.documentElement.children[1];
+    parentElement.isConnected = true;
+    const text = { nodeType: 3, parentElement, data: highlight, length: highlight.length };
+    const range = { startContainer: text, endContainer: text, commonAncestorContainer: text,
+      startOffset: 0, endOffset: text.length, intersectsNode: () => true, cloneRange() { return { ...this }; } };
+    document.getSelection = () => ({ rangeCount: 1, isCollapsed: false, getRangeAt: () => range });
+    document.createTreeWalker = () => {
+      let next = text;
+      return { nextNode() { const value = next; next = null; return value; } };
+    };
+  }
   const controls = [];
   function create(tag) {
     const element = {
@@ -66,7 +78,8 @@ function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}]
     parseFromString() { return { documentElement: create('svg') }; }
   }
   document.importNode = el => el;
-  const result = picker.runInNewContext({ document, chrome, location, URL, DOMParser });
+  const result = picker.runInNewContext({ document, chrome, location, URL, DOMParser,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 }, NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 } });
   assert.equal(messages.length, 0);
   const get = tag => controls.find(c => c.tag === tag);
   const button = label => controls.find(c => c.tag === 'button' && c['aria-label'] === label);
@@ -76,7 +89,7 @@ function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}]
     select.value = String(index);
     select.change({ isTrusted: true });
   };
-  return { result, messages, location, elements, controls, get, button, click, choose };
+  return { document, result, messages, location, elements, controls, get, button, click, choose };
 }
 
 test('direct YouTube URLs ignore other players and send only the selected ID after trusted consent', async () => {
@@ -385,4 +398,44 @@ test('page-specific video declarations can open a topic without transferring res
   await page.click();
   assert.equal(page.messages[0].selection.kind, 'lookup');
   assert.equal(page.messages[0].selection.title, 'The sea');
+});
+
+test('the video quiz card passes only the chosen clip and quiz format', async () => {
+  const page = fixture(watch);
+  await page.click('Quiz');
+  assert.deepEqual(page.messages[0].selection, { kind: 'youtube', videoId: first, publisher: 'YouTube', title: 'Clouds', format: 'quiz_test' });
+});
+
+test('an open video picker stops when the page becomes a sign-in screen or report', async () => {
+  const signIn = fixture('https://earth.example/moon', embed(first));
+  signIn.document.querySelector = sel => sel.includes('password') ? {} : null;
+  await signIn.click();
+  assert.equal(signIn.messages.length, 0);
+  const report = fixture('https://earth.example/moon', embed(first) + '<table hidden><tr><th>Student</th></tr></table>');
+  delete report.elements.find(el => el.tagName === 'TABLE').attributes.hidden;
+  await report.click();
+  assert.equal(report.messages.length, 0);
+});
+
+test('ambiguous report headings take precedence over a video on an ordinary URL', () => {
+  for (const label of ['Name','Full Name','Surname','Student ID']) {
+    const page = fixture('https://earth.example/one', embed(first) + '<table><tr><th>' + label + '</th><th>Fractions</th></tr></table>');
+    assert.ok(page.button('Who needs support?'), label);
+    assert.equal(page.button('Worksheet'), undefined);
+  }
+});
+
+test('a reviewed highlight survives a focus-cleared selection only on a still-eligible page', async () => {
+  for (const state of ['same', 'password', 'report', 'pdf']) {
+    const page = fixture('https://earth.example/text', '<table hidden><tr><th>Name</th></tr></table>',
+      undefined, [{}], 'Water evaporates.');
+    await page.click('Explain');
+    page.document.getSelection = () => ({rangeCount:0, isCollapsed:true});
+    if (state === 'password') page.document.querySelector = sel => sel.includes('password') ? {} : null;
+    if (state === 'report') delete page.elements.find(el => el.tagName === 'TABLE').attributes.hidden;
+    if (state === 'pdf') page.document.contentType = 'application/pdf';
+    await page.click('Review in Lulia');
+    if (state === 'same') assert.equal(page.messages[0].selection.blocks[0].text, 'Water evaporates.');
+    else assert.equal(page.messages.length, 0, state);
+  }
 });

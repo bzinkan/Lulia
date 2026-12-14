@@ -59,6 +59,8 @@ test('sign-in guidance recognizes only known receiver routes', () => {
 test('only a Reader video opens the Create reminder and no ticket or user path reaches sign-in', () => {
   const hash = '#reader-video=806ab733-2964-4406-a07b-504f4532752f';
   assert.equal(readerAccessQuery('/create', hash), '?reader=%2Fcreate');
+  assert.equal(readerAccessQuery('/create', hash.replace('video', 'source')), '?reader=source');
+  assert.equal(readerSite('source'), 'reading or lesson');
   assert.equal(readerAccessQuery('/grades/optionc', '#private'), '?reader=%2Fgrades%2Foptionc');
   for (const value of ['', '#anything', hash + '&next=other', '#reader-video=bad']) {
     assert.equal(readerAccessQuery('/create', value), '');

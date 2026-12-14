@@ -16,7 +16,9 @@ test('Store build packages only the action, icons and canonical production reade
   t.after(() => rmSync(output, { recursive: true, force: true }));
   execFileSync(process.execPath, [build, output]);
   assert.deepEqual(readdirSync(output).sort(), ['background.js', 'font-licenses.txt', 'icons', 'manifest.json', 'reader-video-data.mjs',
-    'reader.js', 'score-table-data.mjs', 'score-table.js', 'video-picker.js']);
+    'reader.js', 'scoreTableImport.mjs', 'score-table.js', 'video-picker.js',
+    'readerActions.mjs', 'readerSourceTransfer.mjs', 'manual.html',
+    ...['import_scores','reteach','support','import_grades','fill_grades'].map(a => 'reader-' + a + '.js')].sort());
   const manifest = JSON.parse(readFileSync(join(output, 'manifest.json')));
   assert.deepEqual(manifest.permissions.sort(), ['activeTab', 'scripting', 'storage']);
   assert.equal(manifest.name, 'Lulia Reader');
@@ -89,13 +91,14 @@ test('an unfamiliar HTTPS site with no video falls through to scores in the isol
   ]);
 });
 
-test('a vendor click uses the main-frame packaged reader first and falls back when unsupported', async () => {
+test('vendor clicks classify in isolation before opening a vetted adapter', async () => {
   for (const result of [undefined, 'unsupported', new Error('blocked by policy')]) {
     const { click, calls } = toolbar(result);
     await click({ id: 8, url: 'https://www.ixl.com/analytics/score-grid' });
     const injections = calls.filter(([name]) => name === 'inject');
-    assert.equal(injections.length, result === 'unsupported' ? 2 : 1);
-    assert.deepEqual(JSON.parse(JSON.stringify(injections[0][1])), {target: {tabId: 8}, files: ['reader.js'], world: 'MAIN'});
+    assert.equal(injections.length, result instanceof Error ? 1 : result === 'unsupported' ? 3 : 2);
+    assert.deepEqual(JSON.parse(JSON.stringify(injections[0][1])), {target: {tabId: 8}, files: ['video-picker.js'], world: 'ISOLATED'});
+    if (injections[1]) assert.equal(injections[1][1].files[0], 'reader.js');
     const badge = calls.filter(([name]) => name === 'setBadgeText').at(-1)[1];
     assert.equal(badge.tabId, 8);
     assert.equal(Boolean(badge.text), result instanceof Error);

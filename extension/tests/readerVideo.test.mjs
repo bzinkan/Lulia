@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import * as scoreData from '../../dashboard/src/lib/scoreTableImport.mjs';
 import * as videoData from '../../dashboard/src/lib/readerVideoTransfer.mjs';
 
+import * as sourceData from '../../dashboard/src/lib/readerSourceTransfer.mjs';
 const worker = readFileSync(new URL('../reader/background.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '');
 const id = 'a9306c9a-19ca-4f34-9f5c-b9d91f4b69e3';
 const source = { id: 'reader', tab: { id: 7 }, frameId: 0, documentId: 'doc', origin: 'https://player.example' };
@@ -26,14 +27,14 @@ function setup() {
       return [{ result: options.files[0] === 'video-picker.js' ? 'video-ready' : 'score-table-ready', documentId: 'doc' }];
     } },
     storage: { local: { async setAccessLevel() {} }, session: {
-      async get(key) { return { [key]: memory.get(key) }; },
+      async get(key) { return key == null ? Object.fromEntries(memory) : { [key]: memory.get(key) }; },
       async set(items) { for (const [k, v] of Object.entries(items)) memory.set(k, v); },
       async remove(keys) { for (const k of [keys].flat()) memory.delete(k); },
     } },
     tabs: { onRemoved: event('remove'), async create() { return { id: 9 }; },
       async update(tab, details) { opened.push([tab, details.url]); }, async remove() {} },
   };
-  const restart = () => vm.runInNewContext(worker, { chrome, ...scoreData, ...videoData, URL,
+  const restart = () => vm.runInNewContext(worker, { chrome, ...scoreData, ...videoData, ...sourceData, URL,
     crypto: { randomUUID: () => id }, Date: { now: () => now }, setTimeout() {} });
   restart();
   const message = (type, data, sender) => new Promise(resolve => {
@@ -111,4 +112,37 @@ test('score fallback uses the original document, without opening any video trans
   assert.equal(t.scripts.at(-1).target.documentIds[0], 'doc');
   assert.ok((await t.select()).error);
   assert.equal(t.opened.length, 0);
+});
+
+test('instructional handoffs are tab-bound, one-use, and never redeem as videos', async () => {
+  const t = setup();
+  const input = {kind:'article',action:'comprehension',title:'Clouds',attribution:'Earth',blocks:[{id:1,text:'A cloud.'}]};
+  await t.click();
+  await t.select({}, {type:'reader-source-select',selection:input});
+  const dest = url.replace('reader-video','reader-source');
+  assert.deepEqual(t.opened, [[9,dest]]);
+  t.restart();
+  const data = {type:sourceData.READER_SOURCE_CLAIM,id};
+  assert.equal(await t.claim({url:dest,tab:{id:10}},data),null);
+  assert.equal(await t.claim({},claim),null);
+  assert.deepEqual(await t.claim({url:dest},data),input);
+  assert.equal(await t.claim({url:dest},data),null);
+});
+
+test('expired instructional text is purged on wake and subsequent toolbar clicks without a claim', async () => {
+  for (const event of ['wake','click']) {
+    const t = setup();
+    await t.click();
+    const input = {kind:'article',action:'worksheet', title:'Rain',attribution:'Science', blocks:[{id:1,text:'Expiring text'}]};
+    await t.select({}, {type:'reader-source-select', selection:input});
+    t.memory.set('unrelated', {expires:1});
+    t.memory.set('video-transfer:4', {expires:2000000});
+    t.expire();
+    if (event === 'wake') t.restart();
+    else await t.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(t.memory.has('video-transfer:9'), false, event);
+    assert.ok(t.memory.has('unrelated'));
+    assert.ok(t.memory.has('video-transfer:4'));
+  }
 });

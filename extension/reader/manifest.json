@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Lulia Reader",
-  "description": "Make worksheets or slides from videos, import score tables and supported school reports, and fill OptionC grades for review.",
-  "version": "1.2.1",
+  "description": "Create from videos, readings, PDFs and lessons. Review scores, plan reteaching and fill supported gradebooks with teacher approval.",
+  "version": "1.3.0",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",
@@ -10,7 +10,9 @@
     "storage"
   ],
   "externally_connectable": {
-    "matches": ["https://lulialessonlab.com/*"],
+    "matches": [
+      "https://lulialessonlab.com/*"
+    ],
     "ids": []
   },
   "action": {

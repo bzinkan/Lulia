@@ -57,7 +57,7 @@ function ReaderAccessNotice({ onboarding }) {
   return (
     <p role="status" className="bg-[var(--warm-card)] px-4 py-3 text-center text-sm text-[var(--text-dark)]">
       {onboarding ? 'Finish setting up your account' : 'Sign in to Lulia'}, then return to your {site} tab
-      and click {site === 'score report' || site === 'video' ? 'the Lulia Reader icon' : 'the same Lulia icon or bookmark'} again.
+      and click {['score report', 'video', 'reading or lesson'].includes(site) ? 'the Lulia Reader icon' : 'the same Lulia icon or bookmark'} again.
     </p>
   );
 }
