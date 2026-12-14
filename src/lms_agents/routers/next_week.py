@@ -12,9 +12,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from psycopg2.extras import Json, RealDictCursor
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from src.lms_agents.crews.planning_crew import count_plan_terminal, finalize_plan, run_planner
+from src.lms_agents.crews.planning_crew import check_reader_lesson, count_plan_terminal, finalize_plan, run_planner
 from src.lms_agents.routers.plans import PlannedSourceActivity, start_plan_generation
 from src.lms_agents.tools import humanities_sources
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
@@ -124,6 +124,61 @@ class NextWeekPreviewRequest(BaseModel):
     print_look: PrintLook | None = None
     replace_from: date | None = None      # starting a built week over: the first day to replace (Phase 111)
     expected_dates: list[date] | None = Field(default=None, min_length=1, max_length=5)
+
+
+class ReaderPlan(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    class_id: UUID
+    title: str = Field(min_length=1, max_length=180)
+    objective: str = Field(min_length=1, max_length=400)
+    day: date
+    minutes: int = Field(ge=10, le=180)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def validate_reader(cls, data, handler):
+        # A normal validation error echoes the rejected material to the browser.
+        try:
+            return handler(data)
+        except ValidationError:
+            raise HTTPException(422, "Check your lesson details, teaching day and period length.") from None
+
+
+@router.post("/reader/preview")
+def preview_reader_lesson(req: ReaderPlan, teacher_id: str = Depends(require_teacher)):
+    """One reviewed lesson in the active Week Plan UI. Approval stays a separate teacher action."""
+    from src.lms_agents.tools import reader_sources
+
+    if req.day.weekday() > 4:
+        raise HTTPException(422, "Choose a teaching day from Monday to Friday.")
+    class_id = str(req.class_id)
+    source = reader_sources.ReaderSource(kind="lesson", action="worksheet",
+                                         title=req.title, focus=req.objective)
+    conn = get_connection()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cls = check_reader_lesson(cur, teacher_id, class_id, req.day)
+            roster = reader_sources.check_source(cur, teacher_id, source)
+    finally:
+        conn.close()
+
+    # Week Plan reopens a stored week by ID. Supply a single weekday directly, without a restart request.
+    subject = cls.get("course_subject") or cls.get("subject") or "General"
+    if humanities_sources.has_personal_details(roster, subject):
+        subject = "General"
+    result = run_planner(
+        class_id=class_id, teacher_id=teacher_id, duration_type="week",
+        week_start_date=req.day - timedelta(days=req.day.weekday()),
+        selected_days=[DAY_IDS[req.day.weekday()]], expected_dates=[req.day],
+        reader_class={"grade_level": cls["grade_level"], "subject": subject},
+        period_length_minutes=req.minutes, content_source="custom",
+        custom_prompt=f"Lesson topic: {req.title}\nTeaching objective: {req.objective}",
+        design_theme="retro_earth", material_types=["worksheet"], materials_by_lesson=True,
+        print_look=cls.get("print_look"), question_counts=cls.get("question_counts"), level=cls.get("level"),
+    )
+    if result.get("error"):
+        return JSONResponse(result, status_code=409 if result.get("schedule_conflict") else 400)
+    return result
 
 
 class KeepBuiltRequest(BaseModel):
@@ -1110,7 +1165,9 @@ async def approve_next_week(
             them = "it" if len(mine) == 1 else "them"
             return JSONResponse({"error": f"{own_days.names(mine)} {'is' if len(mine) == 1 else 'are'} yours now. "
                                           f"Build the preview again so Lulia plans round {them}."}, status_code=409)
-        if week_start and class_id and plan.get("duration_type") == "week":
+        # A Reader preview can never authorize a week replacement, even from an old tab.
+        if (week_start and class_id and plan.get("duration_type") == "week"
+                and not (plan.get("plan_data") or {}).get("reader_lesson_date")):
             starts = week_replace.first_day(plan.get("plan_data") or {}, week_start)
             week = week_replace.built_week(cur, teacher_id, str(class_id), week_start, str(plan_id))
             if week_replace.replaces(week, starts):
@@ -1126,6 +1183,8 @@ async def approve_next_week(
         conn.commit()
     except humanities_sources.SourceError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
+    except HTTPException:
+        raise
     except week_replace.WeekBusy as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except DailyCapReached as exc:

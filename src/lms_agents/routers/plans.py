@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from src.lms_agents.tools import humanities_sources, plan_humanities
 from src.lms_agents.tools import private_files
 
-from src.lms_agents.crews.planning_crew import run_planner, approve_plan
+from src.lms_agents.crews.planning_crew import run_planner, approve_plan, check_reader_lesson
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 from src.lms_agents.tools.week_materials import preview_without_retired_orders
 
@@ -56,6 +56,10 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
         if not before:
             raise ValueError("No available plan for this account")
         data = before[3] or {}
+        if day := data.get("reader_lesson_date"):
+            with conn.cursor(cursor_factory=RealDictCursor) as guard:
+                check_reader_lesson(guard, teacher_id, before[6], date.fromisoformat(day), str(data["grade_level"]),
+                                    approving=True)
         grade = data.get("grade_level") or before[4]
         subject = data.get("subject") or before[5]
         plan_humanities.validate_plan({**data, "grade_level": grade, "subject": subject},
@@ -257,6 +261,7 @@ async def modify_plan(
             f"""UPDATE lesson_plans
                 SET plan_data = {expr}, status = 'suggested'
                 WHERE plan_id = %s AND teacher_id = %s::uuid
+                  AND plan_data->>'reader_lesson_date' IS NULL
                   AND plan_data #> '{{focus,pacing_days}}' IS NULL""",
             params,
         )
@@ -268,7 +273,7 @@ async def modify_plan(
             exists = cur.fetchone()
             cur.close()
             if exists:
-                return JSONResponse({"error": "Edit this paced plan in Week Plan."}, status_code=409)
+                return JSONResponse({"error": "Edit this plan in Week Plan."}, status_code=409)
             return JSONResponse({"error": "Plan not found"}, status_code=404)
     conn.commit()
     cur.close()
