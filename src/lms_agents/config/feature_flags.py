@@ -87,6 +87,15 @@ def material_source() -> str:
     return v if v in _VALID else "library"
 
 
+def create_video_enabled(teacher_id, *, cur=None) -> bool:
+    """Create has its own rollout, independent of the browser assistant."""
+    mode = os.environ.get("LULIA_CREATE_VIDEO", "off").strip().lower()
+    if mode == "pilot" and teacher_id:
+        from src.lms_agents.tools.feature_flags import teacher_override_enabled
+        return teacher_override_enabled(str(teacher_id), "create_video", cur=cur)
+    return mode == "public"
+
+
 def reader_score_table_mode() -> str:
     """Pilot enables the review flow. Public also promotes Store installation."""
     mode = os.environ.get("LULIA_READER_SCORE_TABLE_MODE", "off").strip().lower()

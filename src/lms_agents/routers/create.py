@@ -43,6 +43,9 @@ TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_
 
 
 class TurnRequest(BaseModel):
+    video_id: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{11}$")
+    video_choice: Optional[Literal["worksheet", "slide_deck", "approve", "partial", "retry", "cancel"]] = None
+    video_request_id: Optional[UUID] = None
     thread_id: Optional[str] = None
     message: str = ""
     class_id: Optional[str] = None
@@ -178,7 +181,14 @@ async def post_turn(
     conn=Depends(get_db),
 ):
     """One turn of the Create conversation. Omit thread_id to start a thread."""
-    if req.action and req.action not in TURN_ACTIONS:
+    if req.action == "from_video":
+        from src.lms_agents.config.feature_flags import create_video_enabled
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if not create_video_enabled(teacher_id, cur=cur):
+                return JSONResponse({"error": "Video creation is unavailable."}, status_code=403)
+        if not all((req.thread_id, req.video_id, req.video_choice, req.video_request_id)):
+            return JSONResponse({"error": "Paste the video link again."}, status_code=400)
+    elif req.action and req.action not in TURN_ACTIONS:
         return JSONResponse({"error": f"action must be one of {', '.join(TURN_ACTIONS)}"}, status_code=400)
     try:
         if req.action == "from_mistake":
@@ -189,6 +199,8 @@ async def post_turn(
         return await orch.run_turn(
             conn, teacher_id,
             thread_id=req.thread_id, message=req.message, class_id=req.class_id, action=req.action,
+            **({"video_id": req.video_id, "video_choice": req.video_choice,
+                "video_request_id": str(req.video_request_id)} if req.action == "from_video" else {}),
             activity_id=req.activity_id, template_id=req.template_id, question_count=req.question_count,
             artifact_id=req.artifact_id, shaped_like=req.shaped_like,
             diagram_id=req.diagram_id, parts=req.parts, look=req.look, standard_code=req.standard_code,

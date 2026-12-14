@@ -4,7 +4,8 @@
 
 - Teacher sessions now use revocable browser cookies. Switching accounts clears cached work and billing details, and signing out ends administrator access. Existing users sign in again at rollout. A pending Google Drive or Classroom connection must be restarted.
 - Private materials require the same signed-in session to download. Community previews and copies use separate student editions. Private search, document generation, Google connections and billing check the teacher and relevant class or provider record. Both purchase switches remain off.
-- Deployment requires the [database and file cutover](docs/AWS_DEPLOYMENT_PLAN.md#teacher-isolation-cutover) and a synthetic signed-in smoke account. CI checks every registered access policy and runs the isolation tests with no development login fallback.
+- Deployment requires the [database and file cutover](docs/AWS_DEPLOYMENT_PLAN.md#teacher-isolation-cutover) and two synthetic signed-in teachers. CI checks every registered access policy and runs the isolation tests with no development login fallback.
+- With video creation enabled, teachers can paste a public YouTube link in Create and make a worksheet with an answer key or slides with questions. Questions follow the video from beginning to end. Teachers can preview the source, see what supports each answer, and decide whether to use a video after a warning or an incomplete reading. The feature is switched off by default.
 
 - The public homepage shows how teachers can turn a topic or pacing guide into daily lessons. Before signing up, teachers can compare and enlarge the student copy, answer key and ink-saving version of a fifth-grade water cycle worksheet with a Sunburst illustration. The page also answers common questions about free access, individual worksheets, accommodations and student accounts.
 

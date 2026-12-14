@@ -145,7 +145,8 @@ def test_release_applies_report_switches_and_preserves_other_live_configuration(
     config = json.loads(deploy.REPORT_SHARE_CONFIG.read_text(encoding="utf-8"))
     assert set(config) == {"LULIA_REPORT_SHARE_PROVIDERS", "LULIA_REPORT_SHARE_MODES",
                            "LULIA_REPORT_SHARE_EXTENSION_IDS", "LULIA_BROWSER_ASSISTANT_ENABLED",
-                           "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256", "LULIA_READER_SCORE_TABLE_MODE"}
+                           "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256", "LULIA_READER_SCORE_TABLE_MODE", "LULIA_CREATE_VIDEO"}
+    assert config["LULIA_CREATE_VIDEO"] == "off"
     assert config["LULIA_BROWSER_ASSISTANT_ENABLED"] == "pilot"
     assert config["LULIA_READER_SCORE_TABLE_MODE"] == "pilot"
     assert config["LULIA_OPTIONC_PILOT_ACCOUNT_SHA256"] == "b1c9f41698db1086916d87cf6a33306f773bd3b990277786851cc93716dc756d"
