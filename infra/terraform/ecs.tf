@@ -287,6 +287,8 @@ resource "aws_ecs_task_definition" "inngest" {
     name      = "inngest"
     image     = var.inngest_image
     essential = true
+    # INFO includes entire event payloads, which can carry private work orders.
+    environment = [{ name = "LOG_LEVEL", value = "WARN" }]
     command = [
       "inngest", "start",
       "--host", "0.0.0.0",
