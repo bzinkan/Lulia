@@ -17,7 +17,7 @@ Written and updated December 13, 2026. Part A is behind a switch that defaults t
 
 | Decision | Agreed approach |
 |---|---|
-| Release | Keep `LULIA_CREATE_VIDEO=off` in this pull request. After checks pass and the owner authorizes release, make it public for all teachers. No account-by-account trial is required. |
+| Release | PR #206 kept `LULIA_CREATE_VIDEO=off`. The approved production release sets it to `public` for all teachers. Environments without the setting still default to off. |
 | Scope | Pasted public YouTube links in Create. No new page, address, tile, extension, bookmark, Reader shortcut, topic search, student player or student feedback. |
 | Coverage | The pilot's 720-second limit remains exclusive to the pilot. Create uses timed observations across the video. Untimed catalog captions can help with incomplete readings and are clearly labeled. |
 | Public access | Verify the exact video ID in the public catalog or independent search before sending the video to the media model. A title returned by oEmbed alone does not establish public access. Keep the existing key setup unless more than two baseline misses are caused by search. |
