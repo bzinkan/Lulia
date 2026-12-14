@@ -22,7 +22,10 @@ export function readerTurn(source, classId, { focus = '', level = 'all', count, 
   if (!classId || !allowsReaderAction(kind, action) || action === 'lesson_plan'
       || !['lesson', 'article', 'pdf', 'selection'].includes(kind)) return null;
   if (kind === 'lesson' && lesson?.key) {
-    return { action: 'from_lesson', class_id: classId, lesson_key: lesson.key, template_id: action };
+    // A book replacement can reuse unit.lesson numbers. Resolve the exact publisher reference.
+    const ref = source.ref?.split('/')[1];
+    if (!ref || !/^[A-Fa-f0-9]{32}$/.test(ref)) return null;
+    return { action: 'from_lesson', class_id: classId, lesson_key: ref, template_id: action };
   }
   const blocks = pageSelection(source.blocks);
   if (!title.trim() || (!blocks && (kind !== 'lesson' || source.blocks.length))) return null;

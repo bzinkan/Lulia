@@ -42,7 +42,7 @@ test('resolve the exact program and lesson in the selected class only', () => {
   assert.equal(matchingLesson(shelf,ref.toLowerCase()),null);
   assert.equal(matchingLesson({units:[]},ref),null);
   assert.deepEqual(readerTurn({...sample,kind:'lesson',action:'exit_ticket',ref},'c',{lesson}),{
-    action:'from_lesson',class_id:'c',lesson_key:'1.4',template_id:'exit_ticket',
+    action:'from_lesson',class_id:'c',lesson_key:'A'.repeat(32),template_id:'exit_ticket',
   });
 });
 
