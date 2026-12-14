@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
     fn_id="cron-stale-games-cleanup",
     trigger=inngest.TriggerCron(cron="0 2 * * *"),
 )
-async def cleanup_stale_games(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def cleanup_stale_games(ctx: inngest.Context) -> dict:
     @in_thread
     def scan_and_delete():
         from src.lms_agents.tools.redis_client import get_redis
@@ -45,4 +45,4 @@ async def cleanup_stale_games(ctx: inngest.Context, step: inngest.Step) -> dict:
         log.info(f"[Cron] Stale game cleanup: deleted {deleted} keys")
         return {"deleted": deleted}
 
-    return await step.run("scan-delete", scan_and_delete)
+    return await ctx.step.run("scan-delete", scan_and_delete)

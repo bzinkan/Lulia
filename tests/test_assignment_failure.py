@@ -19,7 +19,7 @@ worker = import_module("src.lms_agents.inngest.functions.assignment_generation")
 def deliver(data):
     event = inngest.Event(name="inngest/function.failed", data=data)
     step = _FakeStep()
-    asyncio.run(worker._on_assignment_failure(SimpleNamespace(event=event), step))
+    asyncio.run(worker._on_assignment_failure(SimpleNamespace(event=event, step=step)))
     return step.ran
 
 

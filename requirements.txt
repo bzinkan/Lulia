@@ -81,7 +81,8 @@ redis>=5,<6
 slowapi>=0.1.9,<1
 
 # === Inngest: Durable Workflow Engine ===
-inngest>=0.4,<1
+# The worker, failure callbacks and ownership wrapper use the ctx.step API.
+inngest==0.5.20
 
 # === Phase 11.5: Lulings ===
 

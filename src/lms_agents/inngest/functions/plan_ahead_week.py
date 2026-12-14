@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
     concurrency=[inngest.Concurrency(limit=2)],
 )
 @owned_job("week")
-async def plan_ahead_week(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def plan_ahead_week(ctx: inngest.Context) -> dict:
     data = ctx.event.data
     class_id, teacher_id, monday = str(data["class_id"]), str(data["teacher_id"]), date.fromisoformat(data["week_start"])
 
@@ -35,19 +35,19 @@ async def plan_ahead_week(ctx: inngest.Context, step: inngest.Step) -> dict:
             log.error("[plan-ahead] preview failed for %s %s: %s", class_id, monday, exc)
             return {"error": "Lulia couldn't plan that week. Try again, or plan it on Week Plan.", "detail": str(exc)}
 
-    made = await step.run("preview", _preview)
+    made = await ctx.step.run("preview", _preview)
     if made.get("error"):
         @in_thread
         def _failed():
             plan_ahead.record(class_id, teacher_id, monday, "failed", made["error"], detail=made.get("detail", ""))
 
-        await step.run("record-failed", _failed)
+        await ctx.step.run("record-failed", _failed)
         return {"week": monday.isoformat(), "status": "failed"}
 
     async def _approve():
         return await plan_ahead.approve_week(class_id, teacher_id, monday, made["plan_id"])
 
-    approved = await step.run("approve", _approve)
+    approved = await ctx.step.run("approve", _approve)
 
     @in_thread
     def _record():
@@ -58,5 +58,5 @@ async def plan_ahead_week(ctx: inngest.Context, step: inngest.Step) -> dict:
         else:
             plan_ahead.record(class_id, teacher_id, monday, "making", plan_id=made["plan_id"])
 
-    await step.run("record", _record)
+    await ctx.step.run("record", _record)
     return {"week": monday.isoformat(), "plan_id": made["plan_id"], "status": "failed" if approved.get("error") else "making"}

@@ -34,7 +34,7 @@ def fail_clip(teacher_id, clip_id):
             refund_generation_charge(cur, teacher_id, clip_id, "Clip generation failed", reference_type="short_clip")
 
 
-async def _on_clip_failure(ctx: inngest.Context, step: inngest.Step) -> None:
+async def _on_clip_failure(ctx: inngest.Context) -> None:
     data = ctx.event.data
     if isinstance(data, dict) and "event" in data:
         trigger = data["event"]
@@ -53,7 +53,7 @@ async def _on_clip_failure(ctx: inngest.Context, step: inngest.Step) -> None:
     def record_failure():
         fail_clip(teacher_id, clip_id)
 
-    await step.run("record-clip-failure", record_failure)
+    await ctx.step.run("record-clip-failure", record_failure)
 
 
 @inngest_client.create_function(
@@ -64,7 +64,7 @@ async def _on_clip_failure(ctx: inngest.Context, step: inngest.Step) -> None:
     on_failure=_on_clip_failure,
 )
 @owned_job("clip")
-async def clip_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def clip_generation(ctx: inngest.Context) -> dict:
     data = ctx.event.data
     clip_id = data["clip_id"]
     teacher_id = data["teacher_id"]
@@ -85,7 +85,7 @@ async def clip_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
             reference_image_uri=data.get("reference_image_uri"),
         )
 
-    result = await step.run("generate-clip", call_veo)
+    result = await ctx.step.run("generate-clip", call_veo)
 
     if not result.get("success"):
         raise inngest.NonRetriableError(
@@ -103,5 +103,5 @@ async def clip_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
                          result.get("model"), result.get("duration_sec", data["duration_sec"]),
                          clip_id, teacher_id))
 
-    await step.run("persist-clip", persist)
+    await ctx.step.run("persist-clip", persist)
     return {"clip_id": clip_id, "status": "complete"}

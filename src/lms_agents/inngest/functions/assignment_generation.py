@@ -81,7 +81,7 @@ def publish_material(aid, store, *args, **kwargs):
 # Ship rule: assignment_crew.qa_verdict_passes (no blocking defect, no fixed check failed).
 
 
-async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> None:
+async def _on_assignment_failure(ctx: inngest.Context) -> None:
     """After retries are exhausted, flip the pending row to 'failed' so the
     polling client stops waiting instead of spinning forever — and refund the
     reserve charge so a failed generation never costs the teacher credits."""
@@ -132,7 +132,7 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
             refund_generation_charge(cur, teacher_id, aid, "assignment generation failed", reference_type="assignment")
             return True
 
-    if await step.run("record-generation-failure", _record_failure):
+    if await ctx.step.run("record-generation-failure", _record_failure):
         log.error("[Inngest] Assignment generation permanently failed: assignment_id=%s", aid)
 
 
@@ -147,7 +147,7 @@ async def _on_assignment_failure(ctx: inngest.Context, step: inngest.Step) -> No
     on_failure=_on_assignment_failure,
 )
 @owned_job("material")
-async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def assignment_generation(ctx: inngest.Context) -> dict:
     wo = ctx.event.data["work_order"]
     aid = ctx.event.data["assignment_id"]
     skip_format = ctx.event.data.get("skip_format", False)
@@ -160,7 +160,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
             raise ValueError(" ".join(issues))
         return check_funds_for(wo, aid)
 
-    charge = await step.run("charge-credits", _charge)
+    charge = await ctx.step.run("charge-credits", _charge)
     if charge.get("terminal_status"):
         return {"assignment_id": aid, "status": charge["terminal_status"]}
     if charge.get("insufficient") or (charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0):
@@ -169,7 +169,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
             from src.lms_agents.crews.assignment_crew import mark_assignment_failed
             mark_assignment_failed(aid, "insufficient credits")
 
-        await step.run("mark-insufficient-credits", _mark_broke)
+        await ctx.step.run("mark-insufficient-credits", _mark_broke)
         log.warning(f"[Inngest] Assignment {aid} aborted — insufficient credits")
         return {"assignment_id": aid, "status": "failed", "error": "insufficient_credits"}
 
@@ -181,7 +181,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
         with _usage(wo, aid):
             return prepare_generation(wo)
 
-    prep = await step.run("prepare", _prepare)
+    prep = await ctx.step.run("prepare", _prepare)
     curriculum_output = prep["curriculum_output"]
     pedagogy_brief = prep.get("pedagogy_brief")
     teacher_style = prep.get("teacher_style")
@@ -205,7 +205,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
                 return run_one_attempt(wo, curriculum_output, pedagogy_brief, teacher_style, _pc, _rn,
                                        assignment_id=aid, prior_qa=_pq)
 
-        result = await step.run(f"attempt-{attempt}", _attempt)
+        result = await ctx.step.run(f"attempt-{attempt}", _attempt)
         score = (result.get("qa") or {}).get("score", 0) or 0
         from src.lms_agents.crews.assignment_crew import better_attempt, qa_verdict_passes
         # A passing attempt beats a failing one, then the higher score.
@@ -234,7 +234,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
                 drawn, report = science_drawings.draw_sheet(best["content"], eff_wo)
             return {"content": drawn, "report": report}
 
-        painted = await step.run("draw-pictures", _draw)
+        painted = await ctx.step.run("draw-pictures", _draw)
         best["content"] = painted["content"]
         best["qa"] = {**(best.get("qa") or {}), "drawings": painted["report"]}
 
@@ -248,7 +248,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
             with _usage(wo, aid):
                 return student_slide_lesson.write(eff_wo, best["content"])
 
-        slide_lesson = await step.run("teach-student-slides", _teach)
+        slide_lesson = await ctx.step.run("teach-student-slides", _teach)
     tutorial_pictures = {}
     if slide_lesson.get("slides"):
         @in_thread
@@ -261,7 +261,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
                     slide_lesson)
 
         # A picture for each slide of the tutorial, painted at the same time and checked (Phase 174).
-        tutorial_pictures = await step.run("paint-tutorial", _paint_tutorial)
+        tutorial_pictures = await ctx.step.run("paint-tutorial", _paint_tutorial)
     worksheet_image = None
     if wo.get("illustrate_worksheet") and eff_wo.get("output_template_id") == "worksheet" and not student_slides:
         worksheet_image = slide_artwork.worksheet_image_request(best["content"])
@@ -271,7 +271,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
             return slide_artwork.make_cover_art(wo["teacher_id"], worksheet_image["description"], printable=True,
                                                 image_style=slide_artwork.image_style_for(wo), subject=slide_artwork.art_subject(wo))
 
-        if picture := await step.run("illustrate-material", _illustrate):
+        if picture := await ctx.step.run("illustrate-material", _illustrate):
             best["content"][slide_artwork.WORKSHEET_FIELD] = picture
 
     digital_question = (slide_artwork.worksheet_image_request(best["content"], digital=True)
@@ -291,7 +291,7 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
                     pictures[field] = picture
             return pictures
 
-        digital_images = await step.run("illustrate-instruction", _illustrate_instruction)
+        digital_images = await ctx.step.run("illustrate-instruction", _illustrate_instruction)
     else:
         digital_images = {}
 
@@ -318,8 +318,8 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
                 answer_key=True, skip_format=skip_format,
             )
 
-    fmt_student = await step.run("format-student", _format_student)
-    fmt_key = await step.run("format-key", _format_key)
+    fmt_student = await ctx.step.run("format-student", _format_student)
+    fmt_key = await ctx.step.run("format-key", _format_key)
     if slide_lesson:
         best["content"][student_slide_lesson.FIELD] = slide_lesson
     if tutorial_pictures:
@@ -342,5 +342,5 @@ async def assignment_generation(ctx: inngest.Context, step: inngest.Step) -> dic
                 pedagogy_brief=pedagogy_brief,
             )
 
-    published = await step.run("store", _finalize)
+    published = await ctx.step.run("store", _finalize)
     return published if isinstance(published, dict) and published.get("status") == "failed" else {"assignment_id": aid, "status": "complete"}

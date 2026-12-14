@@ -22,14 +22,14 @@ log = logging.getLogger(__name__)
     on_failure=_on_assignment_failure,
 )
 @owned_job("material")
-async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def slides_generation(ctx: inngest.Context) -> dict:
     wo, aid = ctx.event.data["work_order"], ctx.event.data["assignment_id"]
 
     @in_thread
     def _charge():
         return check_funds_for(wo, aid)
 
-    charge = await step.run("charge-credits", _charge)
+    charge = await ctx.step.run("charge-credits", _charge)
     if charge.get("terminal_status"):
         return {"assignment_id": aid, "status": charge["terminal_status"]}
     if charge.get("insufficient") or (charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0):
@@ -38,7 +38,7 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
             from src.lms_agents.crews.assignment_crew import mark_assignment_failed
             mark_assignment_failed(aid, "insufficient credits")
 
-        await step.run("mark-insufficient-credits", _mark_broke)
+        await ctx.step.run("mark-insufficient-credits", _mark_broke)
         return {"assignment_id": aid, "status": "failed", "error": "insufficient_credits"}
 
     @in_thread
@@ -48,7 +48,7 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         with _usage(wo, aid):
             return topic_deck.write(wo)
 
-    content = await step.run("write", _write)
+    content = await ctx.step.run("write", _write)
 
     @in_thread
     def _check():
@@ -58,7 +58,7 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
             checked, report = topic_deck.check(wo, content)
             return {"content": checked, "report": report}
 
-    read = await step.run("check", _check)
+    read = await ctx.step.run("check", _check)
 
     from src.lms_agents.tools import science_drawings
 
@@ -72,7 +72,7 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
             return {"content": drawn, "report": report}
 
         # Science pictures the slides ask for, painted by Sunburst once the words are checked (Phase 173).
-        painted = await step.run("draw-pictures", _draw)
+        painted = await ctx.step.run("draw-pictures", _draw)
         read = {**read, "content": painted["content"], "drawings": painted["report"]}
 
     @in_thread
@@ -83,7 +83,7 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         with _usage(wo, aid):
             return slide_artwork.make_teaching_art(wo, read["content"])
 
-    teaching_art = await step.run("illustrate-instruction", _illustrate_instruction)
+    teaching_art = await ctx.step.run("illustrate-instruction", _illustrate_instruction)
 
     @in_thread
     def _store():
@@ -95,6 +95,6 @@ async def slides_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         return publish_material(aid, topic_deck.store, wo, content, read["report"], aid,
                                 drawings=read.get("drawings"))
 
-    published = await step.run("store", _store)
+    published = await ctx.step.run("store", _store)
     # Old memoized store steps returned only the id.
     return published if isinstance(published, dict) else {"assignment_id": aid, "status": "complete"}

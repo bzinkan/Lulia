@@ -26,14 +26,14 @@ log = logging.getLogger(__name__)
     on_failure=_on_assignment_failure,
 )
 @owned_job("material")
-async def key_terms_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def key_terms_generation(ctx: inngest.Context) -> dict:
     wo, aid = ctx.event.data["work_order"], ctx.event.data["assignment_id"]
 
     @in_thread
     def _charge():
         return check_funds_for(wo, aid)
 
-    charge = await step.run("charge-credits", _charge)
+    charge = await ctx.step.run("charge-credits", _charge)
     if charge.get("terminal_status"):
         return {"assignment_id": aid, "status": charge["terminal_status"]}
     if charge.get("insufficient") or (charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0):
@@ -42,7 +42,7 @@ async def key_terms_generation(ctx: inngest.Context, step: inngest.Step) -> dict
             from src.lms_agents.crews.assignment_crew import mark_assignment_failed
             mark_assignment_failed(aid, "insufficient credits")
 
-        await step.run("mark-insufficient-credits", _mark_broke)
+        await ctx.step.run("mark-insufficient-credits", _mark_broke)
         return {"assignment_id": aid, "status": "failed", "error": "insufficient_credits"}
 
     @in_thread
@@ -59,7 +59,7 @@ async def key_terms_generation(ctx: inngest.Context, step: inngest.Step) -> dict
                 mark_assignment_failed(aid, str(exc))
                 return {"error": str(exc)}
 
-    written = await step.run("write", _write)
+    written = await ctx.step.run("write", _write)
     if written.get("error"):
         return {"assignment_id": aid, "status": "failed", "error": written["error"]}
 
@@ -80,7 +80,7 @@ async def key_terms_generation(ctx: inngest.Context, step: inngest.Step) -> dict
                 mark_assignment_failed(aid, str(exc))
                 return {"error": str(exc)}
 
-    read = await step.run("check", _check)
+    read = await ctx.step.run("check", _check)
     if read.get("error"):
         return {"assignment_id": aid, "status": "failed", "error": read["error"]}
 
@@ -90,5 +90,5 @@ async def key_terms_generation(ctx: inngest.Context, step: inngest.Step) -> dict
         set_stage(aid, "rendering")
         return publish_material(aid, key_terms.store, wo, read["content"], read["report"], aid)
 
-    published = await step.run("store", _store)
+    published = await ctx.step.run("store", _store)
     return published if isinstance(published, dict) else {"assignment_id": aid, "status": "complete"}
