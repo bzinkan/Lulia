@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reader 1.3 adds illustrated menus for videos, articles, PDFs, lessons, highlighted text, score reports and school gradebooks. Teachers can make a video quiz, review sources in Create, preview one period in Week Plan, check who needs support, prepare reteaching practice and preview empty OptionC cells before filling. [Release checks](docs/READER_CLASSROOM_CARDS.md) · [Teacher guide](docs/LULIA_READER_TEACHERS.md)
+
 - Reader 1.2.1 gives video pages two illustrated choices, Worksheet and Teaching slides. On pages that also show scores, open More tools to read the table.
 
 - Lulia Reader 1.2 opens Create from a video page. Teachers can choose a worksheet or slides, confirm a public match for a native player, or use their own notes. Supported NASA SVS captions work directly. The extension still uses the same three permissions. The dashboard and API must be released before the Store update.

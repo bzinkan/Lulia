@@ -1,5 +1,7 @@
 # Lulia Reader pilot
 
+For version 1.3 use the [classroom cards release checks](READER_CLASSROOM_CARDS.md). The installation and pilot records below describe earlier versions.
+
 Lulia Reader imports one teacher-selected score table and keeps the existing IXL, HMH, and OptionC workflows. Update the existing unlisted Store item for the pilot. Hold public distribution and dashboard promotion until the release checks pass. [Teacher setup](LULIA_READER_TEACHERS.md) · [School IT setup](LULIA_READER_IT.md)
 
 ## Build and submit the unlisted item
@@ -36,13 +38,13 @@ node extension/scripts/smoke-reader.mjs $package (Join-Path $releaseRoot 'Lulia-
 
 ## Store listing
 
-**Video activities.** On a supported video page, click Reader and choose a worksheet or teaching slides. Review the source and class in Lulia before creating. Some players need a public video search or your own notes. Reader hands off the title, publisher, format and public video ID when available. Lulia can use search and AI services for video materials.
+**Classroom activities.** Make a worksheet, teaching slides or a quiz from a supported video. Review an article, a selection, a PDF or lesson details to create activities. Compare text versions, prepare a lesson or build a study guide. Review scores against a cutoff and make new practice from the skill you choose. Instructional sources you approve can be processed by AI and saved with your teaching materials. Review the source and class in Lulia before creating. Some players need a public video search or your own notes. Reader hands off the title, publisher, format and public video ID when available. Lulia can use search and AI services for video materials.
 
 **Lulia Reader** brings scores from a visible report into your Lulia Lesson Lab class. Click the icon, choose the student and score columns for one assignment, and review matches and grades before importing. Open IXL, HMH Ed, or OptionC to use a dedicated workflow. You can add IXL Score Grid results, bring HMH lesson details and student book page numbers into your calendar, or review grades from an OptionC class gradebook. On an OptionC assignment, paste the list of scores you copied from Lulia and press Fill to put matched scores in empty Points boxes. Check the results and press Save Grades yourself. A Lulia teacher account and access to the school page are required.
 
 **Single purpose.** Bring teacher-selected teaching sources and school records into the teacher’s Lulia class for review and use.
 
-**Permissions.** `activeTab` grants temporary access to the tab where the teacher clicks. `scripting` runs the bundled reader there. `storage` keeps optional column choices and temporary picker metadata. Only the designated Lulia review tab can collect a score-table transfer.
+**Permissions.** `activeTab` grants temporary access to the tab where the teacher clicks. `scripting` runs the bundled reader there. `storage` keeps optional column choices and temporary picker state and one-use instructional selections. Only the designated Lulia review tab can collect a score-table transfer.
 
 **Data.** The reader can handle names, assignments, scores, practice details, instructional text and lesson links on the selected page. IXL name matching takes place in the Lulia tab. Confirmed scores and their supporting skill data go to the class gradebook. HMH lesson details and page references can be saved for the class. Lulia may use instructional titles and filtered calendar text to suggest calendar matches. OptionC import sends the grade file to signed-in Lulia for review after the teacher chooses a class, and saves the chosen scores on confirmation. OptionC Fill uses the score list the teacher pastes. An optional spelling check sends names to the Lulia tab and allows the teacher to correct their Lulia roster. For a score table, selected names and scores are held in memory during transfer and sent to Lulia for preview when the teacher chooses a class and asks for review. Lulia keeps class records and uses browser storage for setup and matching preferences. [Reader privacy policy](LULIA_READER_PRIVACY.md)
 
