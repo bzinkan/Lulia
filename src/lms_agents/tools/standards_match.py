@@ -444,6 +444,47 @@ def _framework_label(rows: list[dict]) -> str:
     return " and ".join(sorted(kinds))
 
 
+def state_is_loaded(cur: Any, state_code: Optional[str]) -> Optional[bool]:
+    """Whether Lulia has any standards of this state. None when it cannot tell (no state, or the question
+    failed): only a plain False may be told to a teacher as "Lulia doesn't have your state's standards"."""
+    sc = (state_code or "").strip().upper()
+    if not sc or cur is None:
+        return None
+    try:
+        cur.execute(
+            "SELECT EXISTS (SELECT 1 FROM standards_frameworks "
+            "WHERE tier = 'state' AND state_code = %s AND is_active = true) AS loaded",
+            (sc,),
+        )
+        row = cur.fetchone()
+    except Exception as exc:  # noqa: BLE001 - a note is never worth a failed turn
+        log.warning(f"[Standards] could not tell whether {sc} is loaded: {type(exc).__name__}")
+        return None
+    if row is None:
+        return None
+    value = row.get("loaded") if isinstance(row, dict) else row[0]
+    return value if isinstance(value, bool) else None
+
+
+def missing_state_note(state_code: Optional[str], matches: Optional[list[dict]] = None,
+                       fallback: Optional[dict] = None) -> Optional[str]:
+    """What a teacher in a state Lulia does not have is told about a topic's codes: whose codes these are
+    ("Lulia doesn't have Texas standards yet, so these are Common Core codes."), or that there are none.
+    A fact about Lulia, never about the state. None when every code is from the teacher's own uploaded
+    standards: those outrank a state's, so the state's absence changed nothing."""
+    sc = (state_code or "").strip().upper()
+    lead = f"Lulia doesn't have {STATE_NAMES.get(sc, sc)} standards yet"
+    if not matches:
+        return f"{lead}, so no standard is attached."
+    borrowed = [m for m in matches if m.get("tier") != "custom"]
+    if not borrowed:
+        return None
+    label = _framework_label(borrowed)
+    if (fallback or {}).get("used") == "adjacent_grade":
+        label += f" {grade_phrase(fallback.get('used_grade'))}"
+    return f"{lead}, so these are {label} codes."
+
+
 # Haiku verdicts by prompt. The model has no temperature knob (Haiku 5.5 rejects
 # a non-default value), so the same prompt answers from here after its first
 # call: one topic in one scope gets one answer for the life of the process.

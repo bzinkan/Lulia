@@ -159,6 +159,10 @@ def grade_catalog(state: str, grade: str, subject: str) -> dict:
         loaded = load_state_units(state, nearby, subject)
         if index == 0:
             own = loaded
+        elif bool(loaded.get("is_fallback")) != bool(own.get("is_fallback")):
+            # A state's list and Common Core are never mixed. A grade beside the class's joins only when it
+            # comes from the same place, or Common Core codes would be offered as the state's own.
+            continue
         for unit in loaded["units"]:
             for standard in unit["standards"]:
                 if standard["code"] in seen:

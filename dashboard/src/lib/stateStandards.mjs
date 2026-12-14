@@ -1,0 +1,41 @@
+// What a teacher is told about standards when they pick their state: at sign-up, in onboarding and in Settings.
+//
+// The note used to promise "<State> state standards" to every teacher, though Lulia holds only some states' lists.
+// It now says one of three things, and never more than Lulia knows:
+//   loaded === true   Lulia has the state's standards, and they are the default.
+//   loaded === false  Lulia does not have them yet, and says what it uses meanwhile.
+//   loaded === null   Lulia could not find out (still asking, or the request failed), so it promises neither.
+
+/** Whether `code` is in the list `GET /standards/states` gave. `states` is null until that list is known. */
+export function stateLoaded(states, code) {
+  const wanted = String(code || '').trim().toUpperCase();
+  if (!wanted || !Array.isArray(states)) return null;
+  return states.some((row) => String(row?.state_code || '').toUpperCase() === wanted);
+}
+
+/** What Lulia uses for a state it does not have: true of every such state, so Settings says it too. */
+export const MEANWHILE = 'math and English use Common Core, and science and social studies are made from your topic and grade';
+
+const UPLOAD = ' You can also upload your own standards.';
+
+/**
+ * The note in three parts, so the page can set the middle one in bold: { before, strong, after }.
+ * `name` is the state's full name ("Texas").
+ */
+export function standardsNote(name, loaded) {
+  if (loaded === true) {
+    return { before: 'Your default standards will be ', strong: `${name} state standards`, after: `.${UPLOAD}` };
+  }
+  if (loaded === false) {
+    return { before: "Lulia doesn't have ", strong: `${name} standards`, after: ` yet. For now, ${MEANWHILE}.${UPLOAD}` };
+  }
+  return {
+    before: 'Lulia uses ', strong: `${name} standards`,
+    after: ` where it has them, and Common Core for math and English where it does not.${UPLOAD}`,
+  };
+}
+
+/** Settings, after a teacher saves a state Lulia does not have. */
+export function savedWithoutStandards(name) {
+  return `Saved. Lulia doesn't have ${name} standards yet. For now, ${MEANWHILE}.`;
+}

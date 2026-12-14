@@ -481,7 +481,7 @@ function Curriculum() {
             Set Up Your Curriculum
           </h2>
           <p className="text-[14px] mb-6 max-w-md mx-auto" style={{ color: 'var(--text-mid)' }}>
-            Add your own units, upload your school&apos;s pacing guide, or let Lulia generate one from your
+            Add your own units, upload your school&apos;s pacing guide, or let Lulia generate one from your{' '}
             {studioCourse ? 'course' : 'state'} standards. You can always edit, rearrange, and adjust later.
           </p>
 
@@ -612,7 +612,9 @@ function Curriculum() {
             )}
             {unitOptions && unitChoices.length === 0 && !studioCourse && (
               <p className="text-[13px] rounded-lg px-3 py-2 mb-4" style={{ background: 'var(--cream)', color: 'var(--text-mid)' }}>
-                Lulia doesn&apos;t have {genState} standards for this class yet. Choose another state or upload a pacing guide.
+                {/* The note above already says why when Lulia has none of the state's standards. */}
+                {!unitOptions.note && <>Lulia doesn&apos;t have {stateName(genState)} standards for this class yet. </>}
+                Choose another state or upload a pacing guide.
               </p>
             )}
 
