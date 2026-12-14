@@ -81,6 +81,11 @@ QA_BLOCKING_KINDS = frozenset({
     "wrong_answer", "false_statement", "off_topic", "cannot_answer",
     "answer_given_away", "picture_mismatch", "above_grade", "unsafe",
 })
+CREATE_VIDEO_COVERAGE = (
+    "Ask questions in viewing order across the available beginning, middle and end. "
+    "Include at least one question per available section. Focus on the topic, skipping credits and promotions. "
+    "If there are fewer questions than sections, use distinct sections spread across the video."
+)
 # Checks decided by fixed rules after the judge has answered. A failure of any
 # of them sends the sheet back whatever the judge said.
 from src.lms_agents.tools import humanities_work
@@ -1973,6 +1978,8 @@ def run_content_agent(
                 "of its supporting passage, acceptable_alternatives (a list), and brief scoring_notes "
                 "for grading equivalent responses or partial credit. These fields are for the teacher."
             )
+            if work_order["browser_material"]["video"].get("create_video"):
+                browser_brief += "\n" + CREATE_VIDEO_COVERAGE
 
     worksheet_guidance = ""
     if template_id == "worksheet":
@@ -2294,6 +2301,12 @@ def _video_key_issue(content: dict, rubric: dict, sources=None) -> str:
                  and isinstance(entry.get("source_ref"), str) and entry["source_ref"] in ids]
         if sorted(valid) != sorted(str(item["question_number"]) for item in items) or len(entries) != len(items):
             return "Cite one supporting video source ID on the answer key for every question."
+        if any(source.get("section") for source in sources):
+            from src.lms_agents.tools.create_video import coverage_issue
+
+            # Only Create tags sections. Check the order students see, even if the key is shuffled.
+            by_number = {str(entry["question_number"]): entry for entry in entries}
+            return coverage_issue(sources, [by_number[str(item["question_number"])] for item in items])
     return ""
 
 
@@ -2621,6 +2634,7 @@ At most 6 minor defects; list every blocking one."""
         issue = _video_key_issue(content_output, rubric_output, sources)
         if issue:
             _fail_fixed_check(result, "video_answer_key", issue, [issue],
+                              issue if material["video"].get("create_video") else
                               "Give each question an individually keyed, scorable answer supported by the video evidence.")
         if sources:
             confirmed = result.pop("verified_video_sources", None)
@@ -3794,6 +3808,10 @@ def _store_assignment(
         issue = _video_key_issue(content_output, rubric_output, reference.get("sources"))
         if issue:
             raise ValueError(issue)
+        if generated and work_order["browser_material"]["video"].get("create_video"):
+            requested = work_order.get("question_count")
+            if requested and len(content_output.get("questions") or []) != requested:
+                raise ValueError("I couldn't make the requested number of video questions, so please try again.")
         checked = ((qa_output.get("checks") or {}).get("video_evidence") or {}).get("pass")
         if _video_evidence_failed(qa_output) or (reference.get("sources") is not None and checked is not True):
             raise ValueError("The worksheet has a blocking issue with its video evidence or answers.")

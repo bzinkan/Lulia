@@ -223,8 +223,12 @@ async def enqueue_generation(payload: dict) -> str:
     try:
         await dispatch_generation(assignment_id, payload)
     except Exception as e:
-        if payload.get("browser_material") is not None:
+        if payload.get("browser_material") is not None and not (
+                payload["browser_material"].get("video") or {}).get("create_video"):
             # Its authenticated executor can resend the same event for this existing row.
+            raise
+        if (payload.get("browser_material") or {}).get("video"):
+            mark_assignment_failed(assignment_id, "I couldn’t start this video worksheet, so please try again.")
             raise
         log.error(f"[Assignments] Failed to enqueue generation for {assignment_id}: {e}")
         mark_assignment_failed(assignment_id, f"could not enqueue generation: {e}")

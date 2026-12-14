@@ -215,7 +215,7 @@ function StageStrip({ artifact }) {
  * with Print, PDF, Open, Send to class and the refine chips.
  */
 export default function ArtifactPane({
-  artifact, assignment, classes = [], threadClassId, sending,
+  artifact, assignment, classes = [], threadClassId, sending, videoEnabled = false,
   onRefine, onLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
   googleTarget = null, googleRun = null, onGoogleRan = null, onMakeSlidesForGoogle = null, fileTarget = null,
   classroom, classroomReturnPath,
@@ -577,7 +577,11 @@ export default function ArtifactPane({
       <div className="px-3 py-2.5 flex flex-col gap-2" style={{ borderTop: '1px solid var(--border)' }}>
         <div className="flex flex-wrap items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
-          {isActivity ? (
+          {videoEnabled && isDeck && assignment?.work_order?.browser_material?.video ? (
+            <span className="text-xs" style={{ color: 'var(--text-mid)' }}>
+              Slides made from a video can’t be changed by message.
+            </span>
+          ) : isActivity ? (
             <span className="text-[11.5px]" style={{ color: 'var(--text-light)' }}>
               Built from Lulia&apos;s drawing library; nothing is generated. For other parts, ask for a new one and list them.
             </span>

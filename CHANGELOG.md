@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- With video creation enabled, teachers can paste a public YouTube link in Create and make a worksheet with an answer key or slides with questions. Questions follow the video from beginning to end. Teachers can preview the source, see what supports each answer, and decide whether to use a video after a warning or an incomplete reading. The feature is switched off by default.
+
 - The public homepage shows how teachers can turn a topic or pacing guide into daily lessons. Before signing up, teachers can compare and enlarge the student copy, answer key and ink-saving version of a fifth-grade water cycle worksheet with a Sunburst illustration. The page also answers common questions about free access, individual worksheets, accommodations and student accounts.
 
 - Office downloads now show the Word, Excel or PowerPoint icon in export menus, material choices and direct download buttons. CSV and PDF keep their existing icons.

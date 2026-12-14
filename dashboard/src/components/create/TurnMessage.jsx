@@ -5,6 +5,7 @@ import { generationDelayed, generationMessage } from '@/lib/generationProgress.m
 import { isSlides } from '@/lib/materialView.mjs';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
 import { ChatPictures } from '@/components/chat/ChatPicture';
+import { videoReply } from '@/lib/createVideo.mjs';
 
 const STATUS_ICON = {
   generating: <Loader2 className="w-3.5 h-3.5 animate-spin" />,
@@ -81,6 +82,7 @@ function ShelfCards({ cards, busy, onPreview, onUse, onDownload, onPrint }) {
  */
 export default function TurnMessage({
   message, artifacts = {}, selectedArtifactId, busy,
+  videoEnabled = false, latest = false,
   onAction, onPreview, onUse, onDownload, onPrint, onShowArtifact,
 }) {
   if (message.role === 'teacher') {
@@ -88,7 +90,7 @@ export default function TurnMessage({
       <div className="flex justify-end">
         <div className="max-w-[82%] rounded-2xl rounded-br-md px-3.5 py-2 text-[13.5px] leading-relaxed text-white" style={{ background: 'var(--coral)' }}>
           <ChatPictures ids={message.pictures} />
-          {message.text && <span>{message.text}</span>}
+          {message.text && <span className="[overflow-wrap:anywhere]">{message.text}</span>}
         </div>
       </div>
     );
@@ -100,11 +102,12 @@ export default function TurnMessage({
   const material = slides ? 'Slides' : 'Worksheet';
   const codes = message.codes || [];
   const cards = message.cards || [];
-  const actions = (message.actions || []).filter(action => (
+  const { preview, actions: offered } = videoReply(message, videoEnabled, latest);
+  const actions = offered.filter(action => (
     artifact || !message.artifact_id || action.assignment_id !== message.artifact_id
   ));
   // A made sheet comes first; the ready-made sheets that match it and its other formats are notes under it (Phase 130).
-  const made = message.kind === 'make' && !!message.artifact_id;
+  const made = message.kind === 'make' && !!message.artifact_id && !actions.some(a => a.type === 'from_video');
   const shelf = { cards, busy, onPreview, onUse, onDownload, onPrint };
 
   return (
@@ -116,6 +119,9 @@ export default function TurnMessage({
         >
           {message.kind === 'error' && <AlertCircle className="inline w-3.5 h-3.5 mr-1 -mt-0.5" style={{ color: 'var(--coral)' }} />}
           {generationMessage(message)}
+          {preview && <a className="cw-link block mt-1" target="_blank" rel="noopener noreferrer" href={preview}>
+            Watch on YouTube
+          </a>}
         </div>
 
         {codes.length > 0 && (

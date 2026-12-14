@@ -3,7 +3,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from src.lms_agents.crews.assignment_crew import render_python_view
+from src.lms_agents.crews.assignment_crew import CREATE_VIDEO_COVERAGE, render_python_view
 from src.lms_agents.tools.claude_client import get_client
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.slide_html_builder import deck_slides
@@ -39,6 +39,11 @@ def make_video_slides(video, sources, directions, subject):
     """Only the teacher's instructions and checked, de-identified source passages reach the model."""
     payload = {"grade": video["grade_level"], "subject": subject, "title": video["title"],
                "directions": directions, "passages": sources}
+    create = video.get("create_video") is True
+    count = video.get("question_count") if create else None
+    guidance = " " + CREATE_VIDEO_COVERAGE if create else ""
+    if count is not None:
+        guidance += f" Write exactly {count} questions."
     with usage_context(agent="browser_video_slides"):
         response = get_client(provider="openai", timeout=50, max_retries=0).messages.create(
             model="claude-haiku-5-5", max_tokens=3200,
@@ -50,7 +55,7 @@ def make_video_slides(video, sources, directions, subject):
                    "Follow the requested number of questions up to twelve; otherwise use three to five, as the "
                    "evidence permits. For each question provide a concise exact quote from a single supplied passage "
                    "that directly answers the question, and its source_ref. No outside facts, invented claims, "
-                   "or URLs. Use straightforward language. Do not include the answer in the question.",
+                   "or URLs. Use straightforward language. Do not include the answer in the question." + guidance,
             messages=[{"role":"user","content":json.dumps(payload,ensure_ascii=False)}],
             tools=[{"name":"video_slides","description":"Write the evidence-based slide questions and teacher key.",
                     "input_schema":SlideDraft.model_json_schema()}],
@@ -91,6 +96,14 @@ def make_video_slides(video, sources, directions, subject):
         # Student PowerPoint exports include slide notes. The verified excerpt
         # remains in the owner-only source map, while both decks can show a cue.
         notes[str(number)] = cue.strip()
+    if create:
+        from src.lms_agents.tools.create_video import coverage_issue
+
+        if count is not None and len(answers) != count:
+            raise InvalidSlideEvidence("I couldn't make the requested number of questions, so please try again.")
+        sections = {source["section"] for source in sources if source.get("section")}
+        if (count is None and len(answers) < len(sections)) or coverage_issue(sources, answers):
+            raise InvalidSlideEvidence("I couldn't cover the available parts of the video in order, so please try again.")
     deck = {"title":draft.title, "objective":draft.objective, "title_notes":video["url"], "teach":teach,
             "practice_notes":notes, "meta":{"grade":video["grade_level"], "subject":subject, "codes":[]}}
     content = {"title":draft.title, "questions":questions, "deck":deck}
