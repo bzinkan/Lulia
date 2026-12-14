@@ -1,8 +1,7 @@
 """Run blocking Inngest step bodies on a worker thread.
 
 Inngest calls each step through ``POST /api/inngest`` inside the API process, on
-the FastAPI event loop. The async ``step.run`` of the installed SDK (0.4.x)
-calls the step callback directly (``transforms.maybe_await(handler(...))``), so
+the FastAPI event loop. The async ``ctx.step.run`` calls the step callback, so
 a callback that does synchronous work (crew code, Claude calls through the
 shared client, psycopg2, boto3, subprocess) holds the loop for the whole step.
 A 50 s generation step then stalls every other request the API is serving.

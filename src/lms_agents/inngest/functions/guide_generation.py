@@ -34,14 +34,14 @@ def _give_up(wo: dict, aid: str, message: str) -> None:
     on_failure=_on_assignment_failure,
 )
 @owned_job("material")
-async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def guide_generation(ctx: inngest.Context) -> dict:
     wo, aid = ctx.event.data["work_order"], ctx.event.data["assignment_id"]
 
     @in_thread
     def _charge():
         return check_funds_for(wo, aid)
 
-    charge = await step.run("charge-credits", _charge)
+    charge = await ctx.step.run("charge-credits", _charge)
     if charge.get("terminal_status"):
         return {"assignment_id": aid, "status": charge["terminal_status"]}
     if charge.get("insufficient") or (charge.get("enforced") and not charge.get("charged") and charge.get("cost", 0) > 0):
@@ -49,7 +49,7 @@ async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         def _mark_broke():
             _give_up(wo, aid, "insufficient credits")
 
-        await step.run("mark-insufficient-credits", _mark_broke)
+        await ctx.step.run("mark-insufficient-credits", _mark_broke)
         return {"assignment_id": aid, "status": "failed", "error": "insufficient_credits"}
 
     @in_thread
@@ -63,7 +63,7 @@ async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
                 _give_up(wo, aid, str(exc))
                 return {"error": str(exc)}
 
-    written = await step.run("write", _write)
+    written = await ctx.step.run("write", _write)
     if written.get("error"):
         return {"assignment_id": aid, "status": "failed", "error": written["error"]}
 
@@ -74,7 +74,7 @@ async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         with _usage(wo, aid):
             return teacher_guide.check(wo, written["guide"])
 
-    guide = await step.run("check", _check)
+    guide = await ctx.step.run("check", _check)
 
     @in_thread
     def _draw():
@@ -83,12 +83,12 @@ async def guide_generation(ctx: inngest.Context, step: inngest.Step) -> dict:
         with _usage(wo, aid):       # a step's picture is checked by a vision call before it is used (Phase 174)
             return teacher_guide.draw(teacher_guide.with_source(wo), guide)
 
-    art = await step.run("draw", _draw)
+    art = await ctx.step.run("draw", _draw)
 
     @in_thread
     def _store():
         return publish_material(aid, teacher_guide.store, wo, guide, art, aid)
 
-    published = await step.run("store", _store)
+    published = await ctx.step.run("store", _store)
     # Old memoized store steps returned only the id.
     return published if isinstance(published, dict) else {"assignment_id": aid, "status": "complete"}

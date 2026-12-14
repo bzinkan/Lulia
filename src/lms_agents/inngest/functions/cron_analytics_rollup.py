@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
     fn_id="cron-analytics-rollup",
     trigger=inngest.TriggerCron(cron="0 3 * * 0"),
 )
-async def analytics_rollup(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def analytics_rollup(ctx: inngest.Context) -> dict:
     @in_thread
     def aggregate():
         from src.lms_agents.tools.db import get_connection, set_maintenance_context
@@ -43,4 +43,4 @@ async def analytics_rollup(ctx: inngest.Context, step: inngest.Step) -> dict:
         log.info(f"[Cron] Weekly rollup: {credit_summary}, games: {game_summary}")
         return {"credits": credit_summary, "games": game_summary}
 
-    return await step.run("aggregate-weekly", aggregate)
+    return await ctx.step.run("aggregate-weekly", aggregate)

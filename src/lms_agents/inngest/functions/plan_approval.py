@@ -32,7 +32,7 @@ from src.lms_agents.inngest.threads import in_thread
 log = logging.getLogger(__name__)
 
 
-async def _on_plan_failure(ctx: inngest.Context, step: inngest.Step) -> None:
+async def _on_plan_failure(ctx: inngest.Context) -> None:
     data = ctx.event.data
     if isinstance(data, dict) and "event" in data:
         trigger = data["event"]
@@ -58,7 +58,7 @@ async def _on_plan_failure(ctx: inngest.Context, step: inngest.Step) -> None:
             )
             return bool(cur.rowcount)
 
-    if await step.run("mark-failed", mark_failed):
+    if await ctx.step.run("mark-failed", mark_failed):
         log.error("[Inngest] Plan approval permanently failed")
 
 
@@ -69,7 +69,7 @@ async def _on_plan_failure(ctx: inngest.Context, step: inngest.Step) -> None:
     on_failure=_on_plan_failure,
 )
 @owned_job("plan")
-async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
+async def plan_approval(ctx: inngest.Context) -> dict:
     plan_id = ctx.event.data["plan_id"]
     sync_to_classroom = ctx.event.data.get("sync_to_classroom", False)
 
@@ -80,7 +80,7 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
         from src.lms_agents.tools import week_figures
         return week_figures.ensure_for_plan(plan_id)
 
-    await step.run("week-figures", _figures)
+    await ctx.step.run("week-figures", _figures)
 
     # Step 1: create pending rows + fan out one durable generation per material.
     # The row work blocks on psycopg2, so it runs on a worker thread;
@@ -109,7 +109,7 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
             )
         return {"total": len(materials)}
 
-    prep = await step.run("prepare-and-dispatch", _prepare_and_dispatch)
+    prep = await ctx.step.run("prepare-and-dispatch", _prepare_and_dispatch)
     total = prep.get("total", 0)
 
     # Step 2..N: poll until every material is terminal, refreshing progress.
@@ -120,10 +120,10 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
                 from src.lms_agents.crews.planning_crew import count_plan_terminal
                 return count_plan_terminal(plan_id)
 
-            prog = await step.run(f"check-{attempt}", _check)
+            prog = await ctx.step.run(f"check-{attempt}", _check)
             if prog.get("done", 0) >= prog.get("total", 0):
                 break
-            await step.sleep(f"wait-{attempt}", timedelta(seconds=30))
+            await ctx.step.sleep(f"wait-{attempt}", timedelta(seconds=30))
 
     # Final: refresh progress + flip the plan to complete.
     @in_thread
@@ -131,5 +131,5 @@ async def plan_approval(ctx: inngest.Context, step: inngest.Step) -> dict:
         from src.lms_agents.crews.planning_crew import finalize_plan
         return finalize_plan(plan_id)
 
-    final = await step.run("finalize-plan", _finalize)
+    final = await ctx.step.run("finalize-plan", _finalize)
     return {"plan_id": plan_id, "status": "complete", "final": final}
