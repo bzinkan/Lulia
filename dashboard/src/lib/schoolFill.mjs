@@ -35,11 +35,21 @@ export const BOOKMARK_NAME = '🟧 Lulia';
  * another subject, the newest bookmark's number, so an older one says so, and the class's id, so a name the page spells
  * another way is checked against the right class list), then one "name<TAB>score" line per student with a score. An
  * older bookmark reads the header's first six parts and ignores the rest. */
-export function scoresForBookmark(preview, cls, version = '') {
+export function scoresForBookmark(preview, cls, version = '', readerEnabled) {
+  const fields = [preview.column.title, cls?.name, cls?.class_id, ...preview.rows.flatMap(r => [r.name, r.value])];
+  if (fields.some(value => /[\t\r\n]/.test(value ?? ''))) throw new Error('Check names and assignment titles before copying.');
+  if (readerEnabled) {
+    const names = preview.rows.map(row => {
+      const raw = String(row.name || '').normalize('NFKC').toLowerCase().replace(/[’']/g, '').trim();
+      return raw.split(',').reverse().join(' ').replace(/\s+/g, ' ').trim();
+    }).filter(Boolean);
+    if (new Set(names).size !== names.length) throw new Error('Two students have the same name. Enter those scores manually.');
+  }
   const head = [FILL_MARK, preview.column.title || '', preview.column.possible ?? '',
     ...(cls ? [cls.name || '', classKind(cls) || '', ...(version ? [version, cls.class_id || ''] : [])] : [])].join('\t');
-  const lines = preview.rows.filter((r) => r.value).map((r) => `${r.name}\t${r.value}`);
-  return [head, ...lines].join('\n');
+  const permission = typeof readerEnabled === 'boolean' ? (readerEnabled ? '\treader-fill' : '\treader-paused') : '';
+  const lines = preview.rows.filter((r) => r.value || r.value === 0).map((r) => `${r.name}\t${r.value}`);
+  return [head + permission, ...lines].join('\n');
 }
 
 /** The bookmark's own code. It runs on the gradebook's page, so it imports nothing and keeps to plain DOM. It is kept

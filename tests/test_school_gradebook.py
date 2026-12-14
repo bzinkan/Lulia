@@ -306,3 +306,19 @@ def test_another_teacher_cannot_see_or_send_this_class(school_book):
         r = httpx.request(method, _url(cid, tail), headers=_auth(b), json=body, timeout=30)
         assert r.status_code in (403, 404), (method, tail, r.status_code)
     assert _sql("SELECT COUNT(*) FROM school_gradebook_rows WHERE class_id = %s::uuid", cid)[0][0] == 4
+
+
+def test_reader_cannot_copy_from_archived_class():
+    from fastapi import HTTPException
+    from src.lms_agents.routers import school_gradebook as api
+
+    class Cursor:
+        def execute(self, query, params):
+            assert "archived_at IS NULL" in query
+
+        def fetchone(self):
+            return None
+
+    with pytest.raises(HTTPException) as error:
+        api._class(Cursor(), "archived", "teacher")
+    assert error.value.status_code == 404

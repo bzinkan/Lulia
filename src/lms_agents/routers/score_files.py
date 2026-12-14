@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.config.feature_flags import reader_score_table_mode
+from src.lms_agents.config.feature_flags import reader_grade_support, reader_score_table_mode
 from src.lms_agents.tools import score_file as sf
 from src.lms_agents.tools import school_gradebook as sg
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
@@ -34,7 +34,8 @@ def get_db():
 
 
 def _class(cur, class_id: str, teacher_id: str) -> dict:
-    cur.execute("SELECT class_id::text, teacher_id, name FROM classes WHERE class_id = %s::uuid", (class_id,))
+    cur.execute("SELECT class_id::text, teacher_id, name FROM classes "
+                "WHERE class_id = %s::uuid AND archived_at IS NULL FOR SHARE", (class_id,))
     row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Class not found")
@@ -46,12 +47,15 @@ def _class(cur, class_id: str, teacher_id: str) -> dict:
 async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_column: Optional[int] = Form(None),
                           teacher_id: str = Depends(require_teacher), conn=Depends(get_db),
                           source: Optional[Literal["reader-table"]] = Form(None),
-                          assignment_title: Optional[str] = Form(None, max_length=120)):
+                          assignment_title: Optional[str] = Form(None, max_length=120),
+                          support_review: bool = Form(False)):
     """What a site's report holds: its students paired with the class list where code can tell, and its columns of
     scores. For a file with one row a try, ``score_column`` chooses which of its score columns is read."""
     cid = str(class_id)
     if source == "reader-table" and reader_score_table_mode() == "off":
         raise HTTPException(status_code=404, detail="Score table imports are paused. You can still import a file.")
+    if support_review and (source != "reader-table" or not reader_grade_support()):
+        raise HTTPException(status_code=404, detail="Score support is paused. You can still review an import.")
     content = await file.read(sg.MAX_FILE + 1)
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -59,6 +63,14 @@ async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_co
         cur.execute("SELECT student_id::text, class_number, display_name FROM students "
                     "WHERE class_id = %s::uuid AND active ORDER BY class_number", (cid,))
         roster = [dict(r) for r in cur.fetchall()]
+        if support_review:
+            # No other grades or column metadata are needed to calculate the cutoff.
+            try:
+                reading = sf.read_score_table(content, assignment_title or "", roster)
+            except sf.FileProblem as problem:
+                raise HTTPException(status_code=422, detail=str(problem)) from problem
+            return {**reading, "class": {"class_id": cid, "name": cls["name"]}, "fillable": [],
+                    "roster": [{"name": s.get("display_name")} for s in roster]}
         earlier = sf.imported_columns(cur, cid, teacher_id)
         cur.execute("SELECT column_id::text, title, points_possible, due_date, category FROM gradebook_columns WHERE class_id = %s::uuid "
                     "AND teacher_id = %s::uuid AND assignment_id IS NULL AND source IS NULL ORDER BY created_at DESC LIMIT 40",
@@ -66,6 +78,8 @@ async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_co
         typed_in = [{"key": f"c:{r['column_id']}", "title": r["title"],
                      "due_date": r["due_date"], "category": r["category"],
                      "points_possible": float(r["points_possible"]) if r["points_possible"] else None} for r in cur.fetchall()]
+        if source == "reader-table" or (file.filename or "").casefold() == sf.OPTIONC_BOOKMARK:
+            sf.attach_reviews(cur, cid, teacher_id, earlier + typed_in)
     finally:
         cur.close()
     try:
@@ -103,6 +117,7 @@ class ColumnIn(BaseModel):
     out_of: float = Field(..., gt=0, le=100000)
     due_date: Optional[date] = None
     column_key: Optional[str] = Field(None, max_length=80)
+    review_token: Optional[str] = Field(None, pattern=r"^[a-f0-9]{64}$")
     cells: list[CellIn] = Field(default_factory=list, max_length=sf.MAX_PEOPLE)
 
 
@@ -124,6 +139,8 @@ def import_scores(class_id: UUID, body: ImportIn, teacher_id: str = Depends(requ
         raise HTTPException(status_code=404, detail="Score table imports are paused. You can still import a file.")
     if is_reader_table and len(body.columns) != 1:
         raise HTTPException(status_code=422, detail="Choose one assignment from the score table.")
+    if is_reader_table and body.columns[0].column_key and not body.columns[0].review_token:
+        raise HTTPException(status_code=409, detail="Reopen the report to review the latest grades.")
     if is_reader_table and not body.columns[0].column_key and not body.reader_import_id:
         raise HTTPException(status_code=422, detail="Open the score table again before importing a new assignment.")
     for column in body.columns:
@@ -143,6 +160,8 @@ def import_scores(class_id: UUID, body: ImportIn, teacher_id: str = Depends(requ
                          for c in body.columns],
                         body.mark_missing and not is_reader_table,
                         reader_import_id=str(body.reader_import_id) if is_reader_table and body.reader_import_id else None)
+    except sf.ChangedReview as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

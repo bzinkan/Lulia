@@ -114,7 +114,12 @@ def worksheet_sources(evidence: str, kind: str, *, create=False, duration_second
     return [dict(item, id=f"v{i}") for i, item in enumerate(sources, 1)]
 
 
-def create_coverage(lesson: YouTubeLesson) -> str:
+def create_coverage(lesson) -> str:
+    if getattr(lesson, "nasa_id", None):
+        if lesson.partial:
+            return "NASA captions with gaps"
+        return ("Passages from across NASA’s captions" if lesson.evidence_kind == "transcript_excerpts"
+                else "NASA’s published captions")
     if lesson.partial and lesson.evidence_kind in {"transcript", "transcript_excerpts"}:
         return "Available transcript passages only"
     if lesson.evidence_kind == "transcript_excerpts":
@@ -142,7 +147,9 @@ def video_answer_sources(assignment: dict) -> list[dict]:
     video = material.get("video") or {}
     url = video.get("url", "")
     limit = video.get("duration_seconds") if video.get("create_video") is True else MAX_SECONDS
-    if not evidence or not re.fullmatch(r"https://www\.youtube\.com/watch\?v=[\w-]{11}", url, re.ASCII):
+    nasa = (video.get("create_video") is True and
+            re.fullmatch(r"https://svs\.gsfc\.nasa\.gov/[1-9][0-9]{3,5}/", url))
+    if not evidence or not (nasa or re.fullmatch(r"https://www\.youtube\.com/watch\?v=[\w-]{11}", url, re.ASCII)):
         return []
     rubric = assignment.get("answer_key") or {}
     if not isinstance(rubric, dict):
@@ -161,7 +168,7 @@ def video_answer_sources(assignment: dict) -> list[dict]:
             row["source_text"] = source["text"]
             row["kind"] = reference.get("evidence_kind")
             seconds = source.get("seconds")
-            if (row["kind"] == "video_observations" and type(limit) is int
+            if (not nasa and row["kind"] == "video_observations" and type(limit) is int
                     and type(seconds) is int and 0 <= seconds < limit):
                 row.update(seconds=seconds, url=f"{url}&t={seconds}s")
         rows.append(row)

@@ -231,3 +231,19 @@ test('two OptionC rows with the same normalized name still require manual entry'
   assert.match(page.state.said, /More than one student here/);
   assert.doesNotMatch(page.state.said, /lf-ask/);
 });
+
+test('Reader copy marks rollout state while keeping the original bookmark header intact', () => {
+  const cls = {name:'6 Mathematics',subject:'Mathematics',class_id:'class-1'};
+  const old = scoresForBookmark(preview, cls, 8);
+  assert.equal(scoresForBookmark(preview, cls, 8, false), old.replace(head, head + '\treader-paused'));
+  assert.equal(scoresForBookmark(preview, cls, 8, true), old.replace(head, head + '\treader-fill'));
+  assert.throws(() => scoresForBookmark({...preview,rows:[{name:'Maya\nFlint',value:'7'}]}, cls, 8, true));
+});
+
+test('a matched name on an ungraded roster row still makes a Reader source ambiguous', () => {
+  const cls = { name:'6 Mathematics', subject:'Math', class_id:'c' };
+  const two = { ...preview, rows:[...preview.rows,{name:'Maya Flint',value:''}] };
+  assert.throws(() => scoresForBookmark(two,cls,9,true),/same name/);
+  assert.throws(() => scoresForBookmark({ ...preview, rows:[{name:'王小明',value:'0'},{name:'王小明',value:''}] },
+    cls,9,true),/same name/);
+});

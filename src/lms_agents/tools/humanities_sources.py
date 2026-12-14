@@ -430,7 +430,8 @@ def preflight(work_order):
 def shareable_source_material(row):
     content = row.get("content_json") or {}
     order = row.get("work_order") or {}
-    return reuse_allowed(content) and reuse_allowed({"sources": order.get("humanities_sources") or []})
+    return (not order.get("reader_source") and reuse_allowed(content)
+            and reuse_allowed({"sources": order.get("humanities_sources") or []}))
 
 
 def copy_work_order(row):

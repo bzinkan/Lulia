@@ -77,3 +77,15 @@ test('reads visible students and leaves hidden or conflicting assignment metadat
   ]);
   assert.deepEqual(received.rows, [{ name: 'Mia Rivera', scores: ['75%', '0'] }]);
 });
+
+test('Reader grade directions stay on the requested site and page', async () => {
+  const { luliaBookmarkCode } = await import('../src/lib/luliaBookmark.mjs');
+  const script = action => luliaBookmarkCode('https://lulialessonlab.com', 'extension', action);
+  const context = { location:new URL('https://nextgensms.optionc.com/gradebook'),
+    document: { querySelector: () => null } };
+  assert.equal(vm.runInNewContext(script('fill_grades'),context),'unsupported');
+  context.document.querySelector = s => s === 'table#tblAssignmentGrades input.points' ? {} : null;
+  assert.equal(vm.runInNewContext(script('import_grades'),context),'unsupported');
+  context.location = new URL('https://www.ixl.com/analytics/score-grid');
+  assert.equal(vm.runInNewContext(script('fill_grades'),context),'unsupported');
+});

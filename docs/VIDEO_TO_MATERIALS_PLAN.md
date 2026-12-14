@@ -2,7 +2,22 @@
 
 Written and updated December 13, 2026. Part A is behind a switch that defaults to off.
 
-## What a teacher will do
+## Reader 1.2 follow-up
+
+The original scope below describes Part A. [Lulia Reader](LULIA_READER_TEACHERS.md) now has a separate toolbar entry point for video materials. It uses the same Create feature switch, limits, class scope and teacher review. There is no change to the paused browser assistant.
+
+| Page | What Reader can use |
+| --- | --- |
+| Public YouTube, Crash Course, SciShow Kids or independent sites with a visible YouTube player | The exact player ID, including privacy-enhanced and supported deferred embeds. The server still checks the public video. |
+| [NASA Scientific Visualization Studio](https://svs.gsfc.nasa.gov/help/) | The official API for a numeric product with one video group and a single English WebVTT track. Credit NASA SVS and retain the source link. Review [NASA media guidance](https://www.nasa.gov/nasa-brand-center/images-and-media/) before using third-party material. |
+| PBS, PBS KIDS, National Geographic, other NASA sites, Vimeo and independent players | An identifiable YouTube player works directly. Otherwise the teacher reviews a public title and publisher, then selects a public match if one exists. Reader does not pull protected streams or page transcripts. |
+| [Amoeba Sisters](https://www.amoebasisters.com/termsofuse.html), [TED-Ed](https://www.ted.com/about/our-organization/our-policies-terms/ted-com-terms-of-use) and [Khan Academy](https://support.khanacademy.org/hc/en-us/articles/42929097425037-What-s-allowed-and-not-allowed-under-Khan-Academy-s-Terms-of-Service) pages | Original material from teacher-provided notes only. These integrations omit page titles and IDs. |
+
+The handoff uses Chrome session memory, a random fragment, a five-minute deadline and the exact destination tab. A search spends one video check. Confirming a new public video spends another. A stored review can supply both formats. See [packaging and release checks](LULIA_READER_PILOT.md).
+
+Create checks the reported YouTube channel before video analysis, including for pasted links. The notes-only publishers listed above are excluded from public matches and analysis. Channel names are a heuristic. An unrelated upload or a renamed channel can evade the check. Treat publisher support and verification of public access as separate questions. Review permissions before release.
+
+## Original Part A workflow
 
 1. Open Create with a class selected. Paste one public YouTube watch link and press Send. Optionally ask for the format, a topic or a number of questions in the same message.
 2. Check the title and channel. Follow the video link to preview it. Choose **Worksheet** or **Slides with questions**. Asking for a format in the message skips this choice.

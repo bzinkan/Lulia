@@ -25,6 +25,8 @@ from copy import deepcopy
 from typing import Any, Optional
 from uuid import uuid4
 
+from src.lms_agents.tools import reader_text
+
 log = logging.getLogger(__name__)
 
 EVENT = "key-terms/generation.requested"
@@ -483,6 +485,8 @@ def build_prompt(work_order: dict, plan: dict, *, constraints: dict, plans: list
     if revision_notes:
         sections.append("YOUR PREVIOUS ATTEMPT FAILED THESE CHECKS. Fix exactly these and keep everything else:\n"
                         + "\n".join(f"- {n}" for n in revision_notes))
+    if work_order.get("reader_source"):
+        sections.append(reader_text.prompt(work_order))
     sections.append("Return the JSON now.")
     return _system(_RULES, work_order, constraints), "\n\n".join(sections)
 
@@ -587,6 +591,9 @@ def settle(raw: Any, plan: dict, work_order: dict, constraints: dict) -> tuple[d
             if why:
                 errors.append(why)
             if not term:
+                continue
+            if not reader_text.attach_term(work_order, term):
+                errors.append("choose a term present verbatim in the selected passage")
                 continue
             if _key(term["term"]) in seen:
                 errors.append(f"\"{term['term']}\" is on the list twice")
@@ -694,6 +701,7 @@ def judge(work_order: dict, content: dict, numbers: Optional[set[int]] = None, *
             + _listed(content, asked)
             + ("" if numbers is None else "\n\nTHE REST OF THE LIST, for context only\n" + _listed(content, {t["n"] for t in terms_of(content)} - asked))
             + sheet_level.judge_line(work_order) + "\nReturn the verdicts now.")
+    user += reader_text.prompt(work_order, "check")
     client = client or crew._get_client()
     try:
         raw = crew._extract_json(crew._call_claude(client, crew.QA_MODEL, _CHECK_RULES, user, max_tokens=3000))
@@ -746,7 +754,7 @@ def _apply_fixes(content: dict, raw: Any, numbers: set[int], work_order: dict, c
             continue
         term, _why = clean_term(item, grade=work_order.get("grade_level"), codes=codes | {by_n[n].get("standard_code") or ""},
                                 constraints=constraints)
-        if not term or _key(term["term"]) in others:
+        if not term or _key(term["term"]) in others or not reader_text.attach_term(work_order, term):
             continue
         term["standard_code"] = term["standard_code"] or by_n[n].get("standard_code") or ""
         by_n[n].clear()
@@ -770,7 +778,7 @@ def check(work_order: dict, content: dict, *, numbers: Optional[set[int]] = None
         order = _hidden(work_order)
         constraints = _constraints(order)
         notes = "\n".join(f"- {n}: {held[n]['kind'].replace('_', ' ')}. {held[n]['why']}" for n in sorted(held))
-        user = (_for_section(order.get(FIELD) or {}, order) + "\n\nTHE LIST\n" + _listed(content)
+        user = (reader_text.prompt(work_order) + _for_section(order.get(FIELD) or {}, order) + "\n\nTHE LIST\n" + _listed(content)
                 + f"\n\nFIX THESE\n{notes}\n\nReturn the JSON now.")
         try:
             raw = crew._extract_json(crew._call_claude(client, crew.SONNET, _system(_FIX_RULES, order, constraints), user,
@@ -873,13 +881,14 @@ def apply_change(content: dict, raw: Any, work_order: dict, constraints: dict) -
         merged = {**{k: by_n[n].get(k) for k in ("term", "definition", "example", "standard_code")},
                   **{k: v for k, v in item.items() if k in ("term", "definition", "example") and v}}
         term, _why = clean_term(merged, grade=grade, codes=codes, constraints=constraints)
-        if term and any(term[k] != by_n[n].get(k) for k in ("term", "definition", "example")):
+        if (term and reader_text.attach_term(work_order, term)
+                and any(term[k] != by_n[n].get(k) for k in ("term", "definition", "example"))):
             by_n[n].clear()
             by_n[n].update({**term, "n": n, "_new": True})
     groups = content.get("groups") or []
     for item in raw.get("add") or []:
         term, _why = clean_term(item, grade=grade, codes=codes, constraints=constraints)
-        if not term:
+        if not term or not reader_text.attach_term(work_order, term):
             continue
         try:
             at = int(item.get("lesson")) - 1
@@ -914,7 +923,7 @@ def change(work_order: dict, stored: dict, *, client=None) -> tuple[dict, set[in
 
     order = _hidden(work_order)
     constraints = _constraints(order)
-    user = (_for_section(order.get(FIELD) or {}, order) + "\n\nTHE LIST\n" + _listed(stored)
+    user = (reader_text.prompt(order) + _for_section(order.get(FIELD) or {}, order) + "\n\nTHE LIST\n" + _listed(stored)
             + f"\n\nTHE TEACHER ASKED\n{order.get('key_terms_change') or ''}")
     if work_order.get("picture_notes"):
         from src.lms_agents.tools import chat_pictures

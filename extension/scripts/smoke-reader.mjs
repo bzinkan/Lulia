@@ -88,6 +88,7 @@ try {
     if (url.origin === lulia) html = url.pathname === '/grades/score-table' ? scoreReceiver : receiver;
     if (url.origin === practice) {
       html = url.pathname === '/grid' ? scoreGrid : scoreTable;
+      if (url.pathname === '/mixed') html += '<video title="Moon phases" controls></video>';
       if (url.pathname === '/showcase') html = html.replace('PRIVATE NAME', '').replace('Private notes', 'Reviewed')
         .replaceAll('Private notes', '—').replace('Other table', 'Report filters').replace('Ignore', 'Week 4');
     }
@@ -101,6 +102,20 @@ try {
       html = url.pathname.endsWith('.xhtml') ? (url.pathname.endsWith('pagefm1.xhtml') ? 'Lesson 1 Clouds 12' : 'Front matter') : book;
     }
     if (url.hostname === 'unrelated.example') html = '<h1>Unrelated site</h1>';
+    if (url.hostname === 'science.example') {
+      html = '<iframe title="Moon phases" src="https://www.youtube-nocookie.com/embed/forest00001?si=omit"></iframe>';
+      if (url.pathname === '/pair') html += '<iframe title="Solar eclipse" src="https://www.youtube.com/embed/shadow00002"></iframe>';
+    }
+    if (url.hostname === 'science.example' && ['/reading','/text'].includes(url.pathname)) {
+      if (url.pathname === '/text') html = '';
+      html += '<article><h1>Wetlands</h1><p>Wetlands filter water as it travels to lakes. <span hidden>HIDDEN</span></p>'
+        + '<aside><p>IGNORE this block.</p></aside><p>Plants hold soil and help slow the flow of rainwater. <span style="opacity:0">SECRET</span></p></article>';
+    }
+    if (url.hostname === 'www.pbs.org') html = '<title>Moon phases</title><video controls></video>';
+    if (url.hostname === 'svs.gsfc.nasa.gov') {
+      html = '<title>Eclipse</title><video controls><track kind="captions" src="/vis/eclipse.en_US.vtt"></video>';
+    }
+    if (url.hostname === 'ed.ted.com') html = '<title>Do not transfer</title><video controls></video>';
     if (html === undefined) return route.abort();
     await route.fulfill({ contentType:'text/html; charset=utf-8', body:html });
   });
@@ -120,6 +135,16 @@ try {
     assert.ok(target, 'a real Chrome tab for ' + page.url());
     await cdp.send('Extensions.triggerAction', {id, targetId:target.targetId});
   };
+  // Reader creates a blank tab first, then navigates it once the ticket is
+  // bound. Wait for the real tab to commit before claiming the ticket.
+  async function waitForReview(page, path) {
+    const prefix = lulia + path;
+    for (let i = 0; i < 150 && !page.url().startsWith(prefix); i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.ok(page.url().startsWith(prefix), 'Navigation to ' + path);
+    await page.waitForLoadState('domcontentloaded');
+  }
   const receipt = async (popup, type) => {
     await popup.waitForFunction(t => window.receipts?.some(r => r.type === t), type);
     return popup.evaluate(t => window.receipts.find(r => r.type === t), type);
@@ -143,13 +168,114 @@ try {
   });
   assert.deepEqual(await outside.evaluate(() => [window.mutations,window.clipReads]),[0,0]);
 
-  async function picker(page) {
-    await click(page);
-    await page.waitForSelector('lulia-score-table');
+  const videoHost = 'lulia-video-picker';
+  const mixed = await open(practice + '/mixed');
+  await mixed.evaluate(() => window.getSelection().selectAllChildren(document.querySelector('#practice td')));
+  const reportCards = await picker(mixed, videoHost);
+  assert.ok(await reportCards.query('[data-action="support"]'));
+  assert.ok(await reportCards.query('[data-action="reteach"]'));
+  assert.equal(await reportCards.query('[data-action="worksheet"]'), 0);
+  await mixed.keyboard.press('Escape');
+  await mixed.waitForSelector(videoHost, { state: 'detached' });
+
+  await Promise.all([mixed.close(), outside.close()]);
+  const reading = await open('https://science.example/reading');
+  const videoTools = await picker(reading, videoHost);
+  assert.ok(await videoTools.query('header svg.sky'));
+  assert.ok(await videoTools.query('button[data-action="worksheet"] svg'));
+  assert.ok(await videoTools.query('button[data-action="slide_deck"] svg'));
+  await videoTools.press('button[aria-label="More tools"]');
+  await videoTools.press('button[data-action="article"]');
+  assert.ok(await videoTools.query('[data-action="comprehension"]'));
+  await videoTools.press('button[aria-label="Close"]');
+  await reading.waitForSelector(videoHost, { state: 'detached' });
+  await reading.close();
+
+  const contexts = [
+    ['article','https://science.example/text',['comprehension','worksheet','slide_deck','key_terms']],
+    ['selection','https://science.example/text',['explain','simplify','questions','differentiate']],
+    ['pdf','https://science.example/reading.pdf',['worksheet','study_guide','quiz_test','slide_deck']],
+    ['lesson',hmh+'/ui/#/allResources/SCI/pCID/'+'1'.repeat(32),['lesson_plan','worksheet','slide_deck','exit_ticket']],
+  ];
+  for (const [kind, address, choices] of contexts) {
+    for (const action of choices) {
+      const page = await open(address);
+      if (kind === 'selection') await page.evaluate(() => {
+        const range=document.createRange(), text=document.querySelector('article p').firstChild;
+        range.setStart(text, 0); range.setEnd(text, 9);
+        window.getSelection().addRange(range);
+      });
+      const cards = await picker(page, videoHost);
+      const handoff = context.waitForEvent('page');
+      await cards.press('button[data-action="'+action+'"]');
+      if (kind === 'article' || kind === 'selection') await cards.press('button.send');
+      const create = await handoff;
+      await waitForReview(create, '/create#reader-source=');
+      const claim = p => p.evaluate(extension => new Promise(resolve => {
+        chrome.runtime.sendMessage(extension, {type:'claim-reader-source', id:location.hash.split('=')[1]}, data => {
+          resolve(chrome.runtime.lastError ? null : data || null);
+        });
+      }), id);
+      const result = await claim(create);
+      assert.equal(result?.kind, kind);
+      assert.equal(result.action, action);
+      assert.doesNotMatch(JSON.stringify(result), /HIDDEN|IGNORE|SECRET/);
+      if (kind === 'selection') assert.equal(result.blocks[0].text, 'Wetlands');
+      if (kind === 'article') assert.equal(result.blocks.length, 2);
+      if (kind === 'lesson') assert.equal(result.ref, 'SCI/'+'1'.repeat(32));
+      if (kind === 'pdf') assert.deepEqual(result.blocks, []);
+      assert.equal(await claim(create), null);
+      await Promise.all([create.close(),page.close()]);
+    }
+  }
+  console.log('All 16 article, highlight, PDF and lesson cards reached one-use review.');
+
+  for (const [url, expected, format = 'worksheet'] of [
+    ['https://science.example/lesson', { kind: 'youtube', videoId: 'forest00001', title: 'Moon phases', publisher: 'YouTube' }, 'quiz_test'],
+    ['https://science.example/lesson', { kind: 'youtube', videoId: 'forest00001', title: 'Moon phases', publisher: 'YouTube' }],
+    ['https://science.example/pair', { kind: 'youtube', videoId: 'shadow00002', title: 'Solar eclipse', publisher: 'YouTube' }, 'slide_deck'],
+    ['https://www.pbs.org/video/moon/', { kind: 'lookup', title: 'Moon phases', publisher: 'PBS' }, 'slide_deck'],
+    ['https://svs.gsfc.nasa.gov/14527/', { kind: 'nasa', nasaId: '14527', title: 'Eclipse', publisher: 'NASA' }],
+    ['https://ed.ted.com/lessons/moon', { kind: 'topic', title: 'Your own topic', publisher: 'TED-Ed' }],
+  ]) {
+    const video = await open(url);
+    const cards = await picker(video, videoHost);
+    if (url.endsWith('/pair')) {
+      assert.ok(await cards.query('select'), 'Multiple videos require an explicit choice');
+      await video.keyboard.press('End');
+      await video.keyboard.press('Tab');
+    }
+    const destination = context.waitForEvent('page');
+    if (format === 'slide_deck' || format === 'quiz_test') await video.keyboard.press('Tab');
+    if (format === 'quiz_test') await video.keyboard.press('Tab');
+    await video.keyboard.press('Enter');
+    const create = await destination;
+    await waitForReview(create, '/create#reader-video=');
+    assert.match(create.url(), /\/create#reader-video=[\da-f-]{36}$/);
+    const getVideo = page => page.evaluate(extension => new Promise(resolve => {
+      const ticket = location.hash.split('=')[1];
+      chrome.runtime.sendMessage(extension, { type: 'claim-reader-video', id: ticket }, value => {
+        resolve(chrome.runtime.lastError ? null : value ?? null);
+      });
+    }), id);
+    const copy = await open(create.url());
+    assert.equal(await getVideo(copy), null);
+    assert.deepEqual(await getVideo(create), { ...expected, format });
+    assert.equal(await getVideo(create), null);
+    await Promise.all([copy.close(), create.close(), video.close()]);
+  }
+  console.log('Passed dismissal, score switching, keyboard clip choice, and single-use Create handoffs for embeds, title lookup, NASA and teacher notes.');
+
+  async function picker(page, host = 'lulia-score-table', action = 'import_scores') {
+    if (host === 'lulia-score-table') {
+      const menu = await picker(page, videoHost);
+      await menu.press('button[data-action="' + action + '"]');
+    } else await click(page);
+    await page.waitForSelector(host, { state: 'attached' });
     const dom = await context.newCDPSession(page);
     async function query(selector) {
       const { root } = await dom.send('DOM.getDocument', { depth: 3, pierce: true });
-      const { nodeId } = await dom.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'lulia-score-table' });
+      const { nodeId } = await dom.send('DOM.querySelector', { nodeId: root.nodeId, selector: host });
       const { node } = await dom.send('DOM.describeNode', { nodeId, depth: 1, pierce: true });
       return (await dom.send('DOM.querySelector', { nodeId: node.shadowRoots[0].nodeId, selector })).nodeId;
     }
@@ -191,7 +317,7 @@ try {
   const reviewPage = context.waitForEvent('page');
   await scorePicker.press('button[type="submit"]');
   const review = await reviewPage;
-  await review.waitForURL(lulia + '/grades/score-table*');
+  await waitForReview(review, '/grades/score-table#');
   const send = page => page.evaluate(extension => new Promise(resolve => {
     const token = location.hash.slice(1);
     chrome.runtime.sendMessage(extension, { type: 'claim-score-table', id: token }, value => {
@@ -202,27 +328,30 @@ try {
   const wrongTab = await open(review.url());
   assert.equal(await send(wrongTab), null);
   assert.deepEqual(await send(review), {
-    title: 'Fractions quiz', partial: false, skipped: 0,
+    action: 'import_scores', title: 'Fractions quiz', partial: false, skipped: 0,
     rows: [['Alex Finch', '8/10'], ['Sam Grove', '0/10'], ['Robin Moss', 'Excused']],
   });
   assert.equal(await send(review), null);
 
   const accessibleReport = await open(practice + '/grid');
-  const accessiblePicker = await picker(accessibleReport);
-  await accessiblePicker.press('button:first-of-type');
-  await accessiblePicker.select('table', 1);
-  await accessiblePicker.select('student', 1);
-  await accessiblePicker.select('score', 2);
-  await accessiblePicker.select('mode', 2);
-  const accessibleReview = context.waitForEvent('page');
-  await accessiblePicker.press('button[type="submit"]');
-  const secondReview = await accessibleReview;
-  await secondReview.waitForURL(lulia + '/grades/score-table*');
-  assert.deepEqual(await send(secondReview), {
-    title: 'Equivalent fractions', partial: true, skipped: 0,
-    rows: [['Jordan Reed', '85%'], ['Maya Flint', '0%']],
-  });
-  console.log('Score table and accessible grid reached only the intended Lulia review tab.');
+  for (const action of ['import_scores', 'support', 'reteach']) {
+    const accessiblePicker = await picker(accessibleReport, 'lulia-score-table', action);
+    await accessiblePicker.press('button:first-of-type');
+    await accessiblePicker.select('table', 1);
+    await accessiblePicker.select('student', 1);
+    await accessiblePicker.select('score', 2);
+    await accessiblePicker.select('mode', 2);
+    const accessibleReview = context.waitForEvent('page');
+    await accessiblePicker.press('button[type="submit"]');
+    const secondReview = await accessibleReview;
+    await waitForReview(secondReview, '/grades/score-table#');
+    assert.deepEqual(await send(secondReview), {
+      action, title: 'Equivalent fractions', partial: true, skipped: 0,
+      rows: [['Jordan Reed', '85%'], ['Maya Flint', '0%']],
+    });
+    await secondReview.close();
+  }
+  console.log('All score actions reached the correct Grades tab and reported visible rows only.');
   if (process.env.SCORE_TABLE_SCREENSHOT) {
     const shotPage = await open(practice + '/showcase');
     const shot = await picker(shotPage);
@@ -236,6 +365,7 @@ try {
     await shotPage.screenshot({ path: process.env.SCORE_TABLE_SCREENSHOT });
   }
 
+  await Promise.all([review.close(), wrongTab.close(), schoolReport.close(), accessibleReport.close()]);
   const grid = await open(ixl+'/analytics/score-grid');
   const installGrid = (page, student) => page.evaluate(student => {
     const skill = {permacode:'83P', enhancedSkillCode:'6-A.2', taglessSkillName:'Equivalent fractions',
@@ -250,12 +380,14 @@ try {
     // Exercise the documented fallback even on Chrome versions that propagate activation.
     window.open = function(...args){window.open=original;return null};
   });
-  await click(grid);
+  const ixlCards = await picker(grid, videoHost);
+  await ixlCards.press('button[data-action="import_scores"]');
   const gridWindow = grid.waitForEvent('popup');
   await grid.getByRole('button',{name:'Send to Lulia'}).click();
   const gridReceipt = await receipt(await gridWindow,'lulia-ixl-grid');
   assert.equal(gridReceipt.grid.students[0].firstName, 'Alex');
   assert.equal(gridReceipt.via, 'extension');
+  assert.equal(gridReceipt.action, 'import_scores');
   const [skill] = readGrid(gridReceipt.grid).skills;
   assert.equal(skill.name, 'Equivalent fractions');
   assert.deepEqual(skill.cells[0], {id:'1',score:82,questions:12,seconds:300});
@@ -268,11 +400,20 @@ try {
   const secondGrid = await secondSource;
   await secondGrid.waitForLoadState();
   await installGrid(secondGrid, {userId:2,firstName:'Robin',lastName:'Moss'});
-  await click(secondGrid);
+  const supportCards = await picker(secondGrid, videoHost);
+  await supportCards.press('button[data-action="support"]');
+  // Named windows can reload between the URL check and reading the fixture.
+  // Retry that navigation in the existing polling loop, preserving all other failures.
+  function duringNavigation(error) {
+    if (!error.message.includes('Execution context was destroyed')) throw error;
+  }
   let secondReceived = false;
-  for (let i = 0; i < 60 && !secondReceived; i++) {
+  const retryGrid = secondGrid.getByRole('button', { name:'Send to Lulia' });
+  for (let i = 0; i < 150 && !secondReceived; i++) {
+    if (await retryGrid.isVisible()) await retryGrid.click();
     for (const p of context.pages().filter(page=>page.url().startsWith(lulia+'/grades/ixl'))) {
-      secondReceived = await p.evaluate(() => window.receipts?.some(r=>r.grid?.students?.[0]?.firstName === 'Robin'));
+      secondReceived = await p.evaluate(() => window.receipts?.some(r=>r.action === 'support' && r.grid?.students?.[0]?.firstName === 'Robin'))
+        .catch(duringNavigation);
       if (secondReceived) break;
     }
     if (!secondReceived) await new Promise(resolve=>setTimeout(resolve,100));
@@ -281,24 +422,36 @@ try {
 
   const gradebook = await open(optionc+'/gradebook');
   const gradeWindow = gradebook.waitForEvent('popup');
-  await click(gradebook);
-  const gradeReceipt = await receipt(await gradeWindow,'lulia-optionc-grades');
+  const importCards = await picker(gradebook, videoHost);
+  assert.equal(await importCards.query('button[data-action="fill_grades"]'), 0);
+  await importCards.press('button[data-action="import_grades"]');
+  async function receiveWithPopupFallback(page, popup, type) {
+    const retry = page.getByRole('button', { name:'Send to Lulia' });
+    if (await Promise.race([popup.then(() => false), retry.waitFor().then(() => true)])) {
+      await retry.click();
+    }
+    return receipt(await popup, type);
+  }
+  const gradeReceipt = await receiveWithPopupFallback(gradebook, gradeWindow, 'lulia-optionc-grades');
   assert.deepEqual(gradeReceipt.report.rows[0],{name:'Alex Finch',scores:['8']});
   assert.equal(gradeReceipt.via,'extension');
 
   const program = await open(hmh+'/ui/#/discover/SCI');
   const programWindow = program.waitForEvent('popup');
   await click(program);
-  const programReceipt = await receipt(await programWindow,'lulia-hmh-hello');
+  const programReceipt = await receiveWithPopupFallback(program, programWindow, 'lulia-hmh-hello');
   assert.deepEqual(readHmh(programReceipt.reading).lessons.map(row=>row.title),['Clouds','Rain']);
   assert.equal(programReceipt.via,'extension');
   const ebook = await open(hmh+'/content/science/epub/SCI6/#original');
   await click(ebook);
   // Chrome may open another named window or reuse the previous HMH receiver.
   let bookResult;
-  for (let i = 0; i < 100 && !bookResult; i++) {
+  const retryBook = ebook.getByRole('button', { name:'Send to Lulia' });
+  for (let i = 0; i < 300 && !bookResult; i++) {
+    if (await retryBook.isVisible()) await retryBook.click();
     for (const receiverPage of context.pages().filter(p => p.url().startsWith(lulia + '/curriculum/hmh'))) {
-      bookResult = await receiverPage.evaluate(() => window.receipts?.find(r => r.type === 'lulia-hmh-book'));
+      bookResult = await receiverPage.evaluate(() => window.receipts?.find(r => r.type === 'lulia-hmh-book'))
+        .catch(duringNavigation);
       if (bookResult) break;
     }
     if (!bookResult) await new Promise(resolve => setTimeout(resolve, 100));
@@ -307,11 +460,35 @@ try {
   await ebook.waitForFunction(()=>location.hash==='#original');
 
   const entry = await open(optionc+'/fill');
-  await click(entry);
-  await entry.locator('.lf-text').fill('Lulia scores\tEquivalent fractions\t10\tGrade 6 Math\tmath\nAlex Finch\t8\nSam Grove\t7\nRobin Moss\t9');
-  await entry.locator('.lf-go').click();
-  assert.deepEqual(await entry.locator('input.points').evaluateAll(inputs=>inputs.map(x=>x.value)), ['8','7','9']);
-  assert.deepEqual(await entry.evaluate(()=>window.edited),['Alex Finch','Robin Moss']);
+  async function previewFill() {
+    const fillCards = await picker(entry, videoHost);
+    assert.equal(await fillCards.query('button[data-action="import_grades"]'), 0);
+    await fillCards.press('button[data-action="fill_grades"]');
+    await entry.locator('.lf-text').fill('Lulia scores\tEquivalent fractions\t10\tGrade 6 Math\tmath\t9\tclass-a\treader-fill\nAlex Finch\t8\nSam Grove\t6\nRobin Moss\t9');
+    await entry.locator('.lf-go').click();
+  }
+  const marks = () => entry.locator('input.points').evaluateAll(inputs => inputs.map(x => x.value));
+  await previewFill();
+  await entry.locator('.lf-close').click();
+  assert.deepEqual(await marks(), ['', '7', '']);
+  await previewFill();
+  await entry.evaluate(() => document.querySelector('select option').textContent = 'Wrong quiz');
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(), ['', '7', '']);
+  await entry.locator('.lf-close').click();
+  await entry.evaluate(() => document.querySelector('select option').textContent = 'Equivalent fractions');
+  await previewFill();
+  await entry.evaluate(() => {
+    document.querySelector('input.points').value = '0';
+    document.querySelector('input.points').closest('td').dataset.status = 'excused';
+  });
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(), ['0','7','9']);
+  assert.deepEqual(await entry.evaluate(()=>window.edited),[], 'No synthetic save handlers fired');
+  await entry.locator('.lf-close').click();
+  await previewFill();
+  assert.equal(await entry.locator('.lf-confirm').count(), 0);
+  assert.deepEqual(await marks(), ['0','7','9']);
   assert.equal(await entry.evaluate(()=>window.saves),0);
   if (process.argv[3]) await entry.screenshot({path:resolve(process.argv[3])});
   console.log('Passed real Chrome toolbar checks for unrelated pages, blocked pop-ups, IXL, HMH and its eBook, OptionC import, and teacher-reviewed Fill.');

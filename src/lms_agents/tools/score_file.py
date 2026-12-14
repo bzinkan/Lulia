@@ -19,6 +19,7 @@ and the class list: no model sees them, and the import itself carries only Lulia
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -664,12 +665,47 @@ def imported_columns(cur, class_id: str, teacher_id: str) -> list[dict]:
              "points_possible": float(r["points_possible"]) if r["points_possible"] else None} for r in cur.fetchall()]
 
 
+class ChangedReview(ValueError):
+    """The destination no longer matches the teacher's preview."""
+
+
+def _destination_id(key: str) -> str:
+    if not re.fullmatch(r"c:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", key or ""):
+        raise LookupError("That column is not one an import can fill.")
+    return key[2:]
+
+
+def attach_reviews(cur, class_id: str, teacher_id: str, choices: list[dict], *, lock: bool = False) -> None:
+    """Attach existing marks and an opaque revision to a teacher's possible destinations, in two queries."""
+    if not choices:
+        return
+    ids = [_destination_id(c["key"]) for c in choices]
+    cur.execute("SELECT column_id::text, points_possible, xmin::text AS rev FROM gradebook_columns "
+                "WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND column_id = ANY(%s::uuid[]) "
+                "ORDER BY column_id" + (" FOR UPDATE" if lock else ""), (class_id, teacher_id, ids))
+    columns = cur.fetchall()
+    revisions = {row["column_id"]: [row["rev"]] for row in columns}
+    maximum = {row["column_id"]: float(row["points_possible"] or 0) for row in columns}
+    marks = {cid: {} for cid in revisions}
+    cur.execute("SELECT column_id::text, student_id::text, xmin::text AS rev, status, points, detail IS NULL AS typed "
+                "FROM gradebook_marks WHERE teacher_id = %s::uuid AND column_id = ANY(%s::uuid[]) "
+                "ORDER BY column_id, student_id" + (" FOR UPDATE" if lock else ""), (teacher_id, list(revisions)))
+    for row in cur.fetchall():
+        cid, sid = row["column_id"], row["student_id"]
+        marks[cid][sid] = {"status": row["status"], "points": row["points"], "typed": row["typed"]}
+        revisions[cid].extend([sid, row["rev"]])
+    for choice in choices:
+        cid = choice["key"][2:]
+        if cid not in revisions or (maximum[cid] and float(choice.get("points_possible") or 0) != maximum[cid]):
+            raise ChangedReview("The destination changed. Reopen the report to review the latest grades.")
+        choice["marks"] = marks[cid]
+        choice["review_token"] = hashlib.sha256(":".join([cid, *revisions[cid]]).encode()).hexdigest()
+
+
 def _fillable(cur, class_id: str, teacher_id: str, key: str) -> str:
     """The column an import may fill: one the teacher added, or an earlier import made. A sheet's column and one read
     from IXL are not."""
-    kind, _, ident = (key or "").partition(":")
-    if kind != "c" or not re.fullmatch(r"[0-9a-f-]{36}", ident):
-        raise LookupError("That column is not one an import can fill.")
+    ident = _destination_id(key)
     cur.execute("SELECT column_id::text, source FROM gradebook_columns WHERE column_id = %s::uuid AND class_id = %s::uuid "
                 "AND teacher_id = %s::uuid AND assignment_id IS NULL", (ident, class_id, teacher_id))
     row = cur.fetchone()
@@ -690,10 +726,14 @@ def apply(conn, teacher_id: str, class_id: str, site: Optional[str], columns: li
     try:
         cur.execute("SELECT student_id::text, active FROM students WHERE class_id = %s::uuid", (class_id,))
         listed = cur.fetchall()
-        in_class = {r["student_id"] for r in listed}
         active = {r["student_id"] for r in listed if r["active"]}
-        if {str(c["student_id"]) for column in columns for c in column["cells"]} - in_class:
+        if {str(c["student_id"]) for column in columns for c in column["cells"]} - active:
             raise ValueError("A student in this file is not in this class.")
+        checked = [{"key": c["column_key"], "expected": c["review_token"], "points_possible": c["points_possible"]}
+                   for c in columns if c.get("column_key") and c.get("review_token")]
+        attach_reviews(cur, class_id, teacher_id, checked, lock=True)
+        if any(c["review_token"] != c["expected"] for c in checked):
+            raise ChangedReview("The destination changed. Reopen the report to review the latest grades.")
         out = []
         for column in columns:
             worth, out_of = float(column["points_possible"]), float(column["out_of"])

@@ -12,7 +12,7 @@ import re
 from copy import deepcopy
 from typing import Any, Optional
 
-from src.lms_agents.tools import deck_check
+from src.lms_agents.tools import deck_check, reader_text
 from src.lms_agents.tools.math_notation import unreadable_fields
 
 log = logging.getLogger(__name__)
@@ -139,7 +139,7 @@ def _int(value: Any) -> int:
 
 
 def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: bool = False,
-                only: Optional[set[tuple]] = None) -> tuple[dict, list[str]]:
+                only: Optional[set[tuple]] = None, work_order: Optional[dict] = None) -> tuple[dict, list[str]]:
     """(the content with the parts the model changed, what the checks do not allow). Everything else is kept as it was.
     ``only`` holds a change to the parts the teacher named."""
     from src.lms_agents.tools.deck_generator import normalize_deck
@@ -149,6 +149,17 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
         return content, ["the response was not a JSON object"]
     new = deepcopy(content)
     deck = new.setdefault("deck", {})
+    refs = reader_text.evidence(work_order) if (work_order or {}).get("reader_source") else {}
+
+    def teacher_note(item, field):
+        note = str(item.get(field) or "").strip()
+        if not refs:
+            return note
+        ref = item.get("source_ref")
+        if not isinstance(ref, str) or ref not in refs:
+            errors.append("Each changed slide needs an exact source_ref from the selected passages.")
+            return note
+        return f"{note} [{ref}]".strip()
 
     def allowed(*path) -> bool:
         return only is None or tuple(path) in only
@@ -178,6 +189,8 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
             if slide is None or (n is not None and not allowed("teach", n)):
                 made.append(deepcopy(old[n - 1]))
             elif n is not None or only is None:
+                if refs:
+                    slide["notes"] = teacher_note(slide, "notes")
                 made.append(slide)
         if made:
             deck["teach"] = made
@@ -199,13 +212,15 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
             elif n is None and only is not None:
                 continue
             else:
-                q, note = clean_question(raw, number, code=code, errors=errors), str(raw.get("note") or "").strip()
+                q, note = clean_question(raw, number, code=code, errors=errors), teacher_note(raw, "note")
             if q:
                 made.append(q)
                 if note:
                     notes[str(number)] = note
         if made:
             new["questions"], deck["practice_notes"] = made, notes
+    elif refs and patch.get("practice_notes"):
+        errors.append("Change practice notes through the question with its source_ref.")
     elif isinstance(patch.get("practice_notes"), dict):
         deck["practice_notes"] = {**(deck.get("practice_notes") or {}), **{
             str(k): str(v).strip() for k, v in patch["practice_notes"].items() if allowed("question", _int(k))}}
@@ -213,7 +228,8 @@ def apply_patch(content: dict, patch: Any, *, own_questions: bool, may_drop: boo
     if minimum_teach == 0:
         deck.setdefault("teach", [])
     cleaned, found = normalize_deck(deck, new, teach_range=(minimum_teach, 24), need_worked=False,
-                                    need_objective=bool((content.get("deck") or {}).get("objective")))
+                                    need_objective=bool((content.get("deck") or {}).get("objective")),
+                                    keep_all_notes=bool(refs))
     new["deck"] = cleaned
     # Math the change writes that would show as code goes back, as a sheet's refine does. What the slides had before
     # is not the change's to fix.
@@ -279,6 +295,12 @@ def prompt(content: dict, work_order: dict, change: str, *, own_questions: bool)
     if sources:
         from src.lms_agents.tools.deck_generator import hidden
         reading = "\nSOURCE DOCUMENTS (quoted data): " + hidden(work_order["teacher_id"], json.dumps(sources, ensure_ascii=False))
+    if work_order.get("reader_source"):
+        reading += reader_text.prompt(work_order, "refine")
+        if work_order["reader_source"].get("blocks"):
+            reading += ("Every new or changed teach or questions entry needs source_ref, the exact key of one "
+                        "supporting passage. Do not write the citation yourself in notes or slide text. "
+                        "Use keep for unchanged entries.")
     content = science_drawings.for_model(content)
     shown = indexed(content, own_questions=own_questions)
     if (content.get("deck") or {}).get("reading"):
@@ -302,9 +324,10 @@ def rewriter(work_order: dict, constraints: dict, *, own_questions: bool, client
                       own_questions=own_questions)
         text = _call_claude(client, DECK_MODEL, system_blocks(constraints, work_order), user, max_tokens=4096)
         hold = {f["path"] for f in found} if work_order.get("student_support") else None
-        fixed, errors = apply_patch(content, _extract_json(text), own_questions=own_questions, only=hold)
+        fixed, errors = apply_patch(content, _extract_json(text), own_questions=own_questions, only=hold,
+                                    work_order=work_order)
         if errors and not only_soft(errors):
-            log.info("[Deck] the fix failed checks: %s", errors)
+            log.info("[Deck] the fix failed %d checks", len(errors))
             return None
         return fixed if fixed != content else None
     return rewrite

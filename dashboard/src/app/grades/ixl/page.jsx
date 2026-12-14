@@ -9,6 +9,7 @@ import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Check, ExternalLink, FileUp, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
+import SupportFromReport from '@/components/gradebook/ScoreSupportReview';
 import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
 import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
 import { lastReaderMethod, recordReaderLaunch } from '@/lib/readerLaunch.mjs';
@@ -207,6 +208,7 @@ function AddFromIxl() {
   const classId = activeClassId || null;
   const setClassId = setActiveClassId;
   const [grid, setGrid] = useState(null);
+  const [support, setSupport] = useState(null);
   const [error, setError] = useState('');
   const [setup, setSetup] = useState(null);
   const [roster, setRoster] = useState([]);
@@ -256,22 +258,28 @@ function AddFromIxl() {
     setLaunch({ via: lastReaderMethod(window.localStorage, 'ixl') });
     const timer = window.opener ? window.setTimeout(() => setHandoffExpired(true), 10000) : null;
     try { window.name = 'lulia-ixl'; } catch { /* ignore */ }
+    const expires = Date.now() + 60_000;
     function hear(e) {
       if (!window.opener || !IXL_ORIGIN.test(e.origin) || e.source !== window.opener || e.data?.type !== GRID) return;
+      if (e.data.via === 'extension' && Date.now() >= expires) return;
       window.clearTimeout(timer);
+      window.removeEventListener('message', hear);
       const clean = readGrid(e.data.grid);
       if (!clean) {
         setHandoffExpired(true);
         setError('What came from IXL was not a Score Grid Lulia can read.');
         return;
       }
+      setSupport(e.data.via === 'extension' && ['support', 'reteach'].includes(e.data.action) ? e.data.action : null);
       setLaunch(recordReaderLaunch(window.localStorage, 'ixl', e.data));
       setHandoffExpired(false);
       setGrid(clean); setResult(null); setError('');
     }
     window.addEventListener('message', hear);
     if (window.opener) window.opener.postMessage({ type: READY }, '*');
+    const expiry = window.setTimeout(() => window.removeEventListener('message', hear), 180_000);
     return () => {
+      window.clearTimeout(expiry);
       window.clearTimeout(timer);
       window.removeEventListener('message', hear);
     };
@@ -531,6 +539,21 @@ function AddFromIxl() {
     : [];
   const noQuestions = grid?.from === 'file';
   const longRange = Boolean(grid?.start && grid?.end && (new Date(grid.end) - new Date(grid.start)) / 86400000 > 14);
+
+  if (support && grid) return (
+    <section className="mx-auto max-w-xl space-y-4 p-4">
+      <h1 className="font-serif text-3xl">{support === 'reteach' ? 'Reteach an IXL skill' : 'Who needs support?'}</h1>
+      <label className="block text-sm font-bold">Review this class
+        <select value={classId || ''} onChange={e => setClassId(e.target.value)}
+          className="mt-1 block w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2">
+          {!classId && <option value="">Choose a class</option>}
+          {(classes || []).map(c => <option key={c.class_id} value={c.class_id}>{c.name}</option>)}
+        </select>
+      </label>
+      {cls ? <SupportFromReport key={classId} intent={support} classroom={cls} grid={grid}
+        onImport={() => setSupport(null)} /> : <p>Choose an active class to review your Score Grid.</p>}
+    </section>
+  );
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-6 space-y-4">
@@ -890,5 +913,9 @@ function AddFromIxl() {
 }
 
 export default function AddFromIxlPage() {
-  return <Suspense fallback={<div className="p-6"><Loader2 className="w-5 h-5 animate-spin" /></div>}><AddFromIxl /></Suspense>;
+  const { teacher } = useAuth();
+  return teacher?.onboarding_complete ?
+    <Suspense fallback={<div className="p-6"><Loader2 className="w-5 h-5 animate-spin" /></div>}>
+      <AddFromIxl key={teacher.teacher_id} />
+    </Suspense> : null;
 }

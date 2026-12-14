@@ -14,6 +14,10 @@ import { optioncNames } from '@/lib/optioncNames.mjs';
 // page, the names it could not find there, for Lulia to check their spelling (components/gradebook/OptionCNames).
 export default function OptionCImportPage() {
   const { teacher } = useAuth();
+  return teacher?.teacher_id ? <OptionCReview key={teacher.teacher_id} teacher={teacher} /> : null;
+}
+
+function OptionCReview({ teacher }) {
   const { classes, setActiveClassId } = useClassContext();
   const [incoming, setIncoming] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -33,12 +37,15 @@ export default function OptionCImportPage() {
     if (!opener) return;
     setIncoming(true);
     const timer = window.setTimeout(() => setIncoming(false), 10000);
+    const expires = Date.now() + 60_000;
     function receive(event) {
+      if (event.data?.via === 'extension' && Date.now() >= expires) return;
       const message = optioncMessage(event, opener, nonce);
       const handed = message ? null : optioncNames(event, opener, nonce);
       if (!message && !handed) return;
       window.clearTimeout(timer);
       window.removeEventListener('message', receive);
+      window.history.replaceState(window.history.state, '', window.location.pathname);
       const job = message ? 'optionc-import' : 'optionc-fill';
       setVia(recordReaderLaunch(window.localStorage, job, message || handed)?.via);
       if (message) setReport(message.report);
@@ -49,7 +56,9 @@ export default function OptionCImportPage() {
     window.addEventListener('message', receive);
     // This contains only a nonce. The OptionC tab checks the exact Lulia origin and window before replying.
     opener.postMessage({ type: OPTIONC_READY, nonce }, '*');
+    const expiry = window.setTimeout(() => window.removeEventListener('message', receive), 120_000);
     return () => {
+      window.clearTimeout(expiry);
       window.clearTimeout(timer);
       window.removeEventListener('message', receive);
     };

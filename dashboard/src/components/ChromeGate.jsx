@@ -7,7 +7,7 @@ import AppChrome from './AppChrome';
 import { isAdminRoute, isFullOnlyRoute, isStandaloneRoute, launchReplacement } from '@/lib/routeModes';
 import { fetchProductMode, isFullProduct } from '@/lib/productMode';
 import { workspaceHome } from '@/lib/studio.mjs';
-import { readerSite } from '@/lib/readerLaunch.mjs';
+import { readerAccessQuery, readerSite } from '@/lib/readerLaunch.mjs';
 import { dashboardReturn, rememberBrowserReturn } from '@/lib/browserReturn.mjs';
 
 /**
@@ -57,7 +57,7 @@ function ReaderAccessNotice({ onboarding }) {
   return (
     <p role="status" className="bg-[var(--warm-card)] px-4 py-3 text-center text-sm text-[var(--text-dark)]">
       {onboarding ? 'Finish setting up your account' : 'Sign in to Lulia'}, then return to your {site} tab
-      and click {site === 'score report' ? 'the Lulia Reader icon' : 'the same Lulia icon or bookmark'} again.
+      and click {['score report', 'video', 'reading or lesson'].includes(site) ? 'the Lulia Reader icon' : 'the same Lulia icon or bookmark'} again.
     </p>
   );
 }
@@ -107,8 +107,7 @@ export default function ChromeGate({ children }) {
 
     // App routes: require auth, then require completed onboarding.
     if (pathname === '/dashboard' && (!authed || !teacher?.onboarding_complete)) rememberBrowserReturn(window.location.search);
-    // Carry only the known receiver path. School data and the OptionC nonce stay out of sign-in URLs.
-    const readerQuery = readerSite(pathname) ? '?reader=' + encodeURIComponent(pathname) : '';
+    const readerQuery = readerAccessQuery(pathname, window.location.hash);
     if (!authed) { router.replace('/login' + readerQuery); return; }
     if (!teacher?.onboarding_complete && !isAdminRoute(pathname)) { router.replace('/onboarding' + readerQuery); return; }
   }, [loading, authed, unreachable, teacher, isPublic, isOnboarding, standalone, pathname, router, fullOnly, replacement, modeResolved, productMode]);

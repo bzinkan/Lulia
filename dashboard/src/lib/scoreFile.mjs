@@ -101,6 +101,10 @@ export function importProblems(reading, choices, pairs) {
   if (new Set(fills).size !== fills.length) problems.push('Two columns would fill the same gradebook column.');
   for (const choice of chosen) {
     const column = reading.columns.find((c) => c.id === choice.id);
+    const target = reading.fillable?.find(c => c.key === choice.fill);
+    if (target?.review_token && target.points_possible && Number(choice.worth) !== Number(target.points_possible)) {
+      problems.push('Keep the existing points possible or choose a new column.');
+    }
     if (!choice.title.trim()) problems.push('Every column needs a name.');
     if (column.plain && !(Number(choice.outOf) > 0)) problems.push(`Say what ${choice.title || column.heading} is out of.`);
     if (!(Number(choice.worth) > 0 && Number(choice.worth) <= 1000)) problems.push(`Say what ${choice.title || column.heading} is worth (up to 1000 points).`);
@@ -118,7 +122,9 @@ export function importBody({ reading, choices, pairs, site, category, day, markM
     const cells = Object.entries(column.values || {})
       .filter(([key]) => pairs[key])
       .map(([key, raw]) => ({ student_id: pairs[key], raw: String(raw).slice(0, 40) }));
+    const target = reading.fillable?.find(c => c.key === choice.fill);
     columns.push({
+      ...(target?.review_token ? { review_token: target.review_token } : {}),
       heading: column.heading, title: choice.title.trim().slice(0, 120), category,
       points_possible: Number(choice.worth), out_of: Number(column.plain ? choice.outOf : column.out_of) || 100,
       due_date: column.date || day || null, column_key: choice.fill || null, cells,

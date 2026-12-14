@@ -13,6 +13,7 @@ from fastapi.responses import Response
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field
 
+from src.lms_agents.config.feature_flags import reader_grade_fill
 from src.lms_agents.tools import gradebook as gb
 from src.lms_agents.tools import school_gradebook as sg
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
@@ -30,7 +31,8 @@ def get_db():
 
 
 def _class(cur, class_id: str, teacher_id: str) -> dict:
-    cur.execute("SELECT class_id::text, teacher_id, name FROM classes WHERE class_id = %s::uuid", (class_id,))
+    cur.execute("SELECT class_id::text, teacher_id, name FROM classes "
+                "WHERE class_id = %s::uuid AND archived_at IS NULL", (class_id,))
     row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Class not found")
@@ -149,7 +151,7 @@ def _last_send(cur, cid: str, key: str) -> Optional[dict]:
 def _preview(conn, teacher_id: str, cid: str, key: str) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        _class(cur, cid, teacher_id)
+        classroom = _class(cur, cid, teacher_id)
         system, links = _saved(cur, cid)
         last = _last_send(cur, cid, key)
         roster = _roster(cur, cid)
@@ -164,7 +166,8 @@ def _preview(conn, teacher_id: str, cid: str, key: str) -> dict:
     rows = sg.column_rows(data, key, links)
     route = sg.SYSTEMS.get(system or "other", sg.SYSTEMS["other"])
     changed = sg.changed_since(rows, last)
-    return {"column": {"key": key, "title": column["title"], "possible": column.get("possible"), "date": column.get("date")},
+    return {"class": {"class_id": cid, "name": classroom["name"]},
+            "column": {"key": key, "title": column["title"], "possible": column.get("possible"), "date": column.get("date")},
             "system": system or "other", "label": route["label"], "short": route["short"], "file": route.get("file") is not None,
             "bookmark": bool(route.get("bookmark")),
             "rows": rows, "copy": sg.copy_text(rows),
@@ -181,6 +184,7 @@ def column_for_school(class_id: UUID, key: str, teacher_id: str = Depends(requir
     """One column in the school's order: what each line gets, why a line gets nothing, and the text to copy."""
     preview = _preview(conn, teacher_id, str(class_id), key)
     preview.pop("roster", None)
+    preview["reader_grade_fill"] = preview["system"] == "optionc" and reader_grade_fill()
     return preview
 
 

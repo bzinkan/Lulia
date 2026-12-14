@@ -2085,6 +2085,8 @@ def render_key_terms(content: dict, config: dict, answer_key: bool = False) -> s
         for term in group["terms"]:
             code = (f'<span class="kt-code">{_html.escape(short_code(term["standard_code"]))}</span>'
                     if answer_key and term.get("standard_code") else "")
+            if answer_key and term.get("source_ref"):
+                code += f'<span class="kt-code">{_html.escape(str(term["source_ref"]))}</span>'
             if lines:
                 meaning = '<div class="kt-line"></div><div class="kt-line"></div>'
             else:

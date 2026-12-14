@@ -166,7 +166,7 @@ async def public_config(response: Response):
     from src.lms_agents.config.feature_flags import (
         billing_enabled, credit_packs_enabled, browser_assistant_enabled, material_source, product_mode,
         report_share_extension_ids, report_share_modes,
-        report_share_providers, reader_score_table_mode,
+        report_share_providers, reader_score_table_mode, reader_sources_mode, reader_grade_support, reader_grade_fill,
     )
     response.headers["Cache-Control"] = "no-store"
     return {
@@ -179,6 +179,9 @@ async def public_config(response: Response):
         "report_share_extension_ids": report_share_extension_ids(),
         "browser_assistant_enabled": browser_assistant_enabled(),
         "reader_score_table_mode": reader_score_table_mode(),
+        "reader_sources_mode": reader_sources_mode(),
+        "reader_grade_support": reader_grade_support(),
+        "reader_grade_fill": reader_grade_fill(),
     }
 
 

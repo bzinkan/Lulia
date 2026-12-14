@@ -113,7 +113,8 @@ function Columns({ reading, choices, setChoice, pairs, optionc }) {
                 )}
               </td>
               <td className="px-2 py-1.5 w-[90px]">
-                <input inputMode="decimal" value={choice.worth} onChange={(e) => setChoice(choice.id, { worth: e.target.value })}
+                <input inputMode="decimal" disabled={fillable.some(f => f.key === choice.fill && f.review_token && f.points_possible)}
+                  value={choice.worth} onChange={(e) => setChoice(choice.id, { worth: e.target.value })}
                   className={input} style={inputStyle} aria-label="Points it is worth" />
               </td>
               <td className="px-2 py-1.5 w-[190px]">
@@ -192,6 +193,7 @@ function People({ reading, pairs, setPair }) {
 function ScoreReview({ reading, choices, pairs }) {
   const columns = choices.filter((choice) => choice.on).map((choice) => ({
     choice, column: reading.columns.find((item) => item.id === choice.id),
+    destination: reading.fillable?.find(item => item.key === choice.fill),
   }));
   const roster = new Map(reading.roster.map((student) => [student.student_id, student.name]));
   if (!columns.length) return null;
@@ -213,11 +215,18 @@ function ScoreReview({ reading, choices, pairs }) {
                   <th scope="row" className="min-w-40 p-2 text-left">{target || person.name}
                     {!target && <span className="block font-normal">No student selected</span>}
                   </th>
-                  {columns.map(({ choice, column }) => {
+                  {columns.map(({ choice, column, destination }) => {
                     const raw = column.values[person.key];
                     const score = pointsFor(raw, choice.outOf, choice.worth);
                     const missing = reading.reader_table ? (raw === 'Excused' ? 'Excused' : raw ? 'Unrecognized' : 'Blank') : '—';
-                    return <td key={choice.id} className="min-w-24 p-2">{score === null ? missing : score + ' / ' + choice.worth}</td>;
+                    const before = destination?.marks?.[pairs[person.key]];
+                    const old = before?.status === 'score' ? before.points : before?.status;
+                    const change = !target || score === null ? 'No update' : before?.typed ? 'Keep teacher mark · ' + old
+                      : before ? 'Current · ' + old : 'New score';
+                    return <td key={choice.id} className="min-w-24 p-2">
+                      {score === null ? missing : score + ' / ' + choice.worth}
+                      <span className="block text-[11.5px] text-[var(--text-mid)]">{change}</span>
+                    </td>;
                   })}
                 </tr>
               );
@@ -231,7 +240,7 @@ function ScoreReview({ reading, choices, pairs }) {
 
 export default function ScoreFileImport({ classId, initialFile, optioncClass, scoreTableTitle, scoreTableClass, onClose, onSaved }) {
   const destinationName = optioncClass || scoreTableClass;
-  const reviewTitle = scoreTableTitle ? 'Review score table' : optioncClass ? 'Review OptionC scores' : 'Import scores from a file';
+  const reviewTitle = scoreTableTitle ? 'Review score table' : optioncClass ? 'Import OptionC grades into Lulia' : 'Import scores from a file';
   const picker = useRef(null);
   const readerImportId = useRef(null);
   const [file, setFile] = useState(null);

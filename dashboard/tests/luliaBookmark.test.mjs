@@ -188,3 +188,20 @@ test('a new toolbar click dismisses an earlier popup retry when the window opens
   vm.runInNewContext(js, context);
   assert.ok(!elements.has('lulia-send-to-lulia'));
 });
+
+test('IXL action-specific Reader scripts preserve the requested action and reject other domains', () => {
+  for (const action of ['support', 'reteach', 'import_scores']) {
+    const script = bookmark.luliaBookmarkCode(LULIA, 'extension', action);
+    assert.ok(script.includes("action: '" + action + "'"));
+    const context = { location: new URL('https://school.optionc.com/gradebook') };
+    assert.equal(vm.runInNewContext(script, context), 'unsupported');
+  }
+  assert.throws(() => bookmark.luliaBookmarkCode(LULIA, 'extension', 'arbitrary'));
+});
+
+test('extension grade transfers use short deadlines and immediate stale receipt checks', () => {
+  const code = bookmark.luliaBookmarkCode(LULIA,'extension','support');
+  assert.ok(code.includes("var lifetime = 'extension' === 'extension' ? 60000"));
+  assert.ok(code.includes("const lifetime = 'extension' === 'extension' ? 60000"));
+  assert.equal(code.match(/Date\.now\(\) >= expires/g).length >= 2,true);
+});

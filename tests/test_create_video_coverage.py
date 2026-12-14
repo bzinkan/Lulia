@@ -126,3 +126,16 @@ def test_slides_cover_late_moments_and_honor_the_teachers_exact_count(monkeypatc
 def test_slides_refuse_missing_or_out_of_order_sections(monkeypatch, questions):
     with pytest.raises(slides.InvalidSlideEvidence, match="available parts"):
         make_deck(monkeypatch, questions)
+
+
+def test_quiz_brief_preserves_format_and_requires_complete_ordered_evidence(monkeypatch):
+    content, key, order = worksheet()
+    order["output_template_id"] = "quiz_test"
+    brief = crew.video_comprehension_brief(order)
+    assert brief["template_recommendation"]["primary"] == "quiz_test"
+    assert "quiz" in brief["pedagogy_notes"]
+    assert not crew._video_key_issue(content, key, SOURCES)
+    key["answer_key"][-1]["source_ref"] = "v2"
+    monkeypatch.setattr(crew, "get_connection", Mock(side_effect=AssertionError("must fail before storage")))
+    with pytest.raises(ValueError, match="Spread the questions"):
+        crew._store_assignment(order, content, key, {"checks": {"video_evidence": {"pass": True}}}, {}, generated=True)

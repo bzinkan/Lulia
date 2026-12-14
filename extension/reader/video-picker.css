@@ -1,0 +1,210 @@
+/* Styles are scoped to the closed Reader shadow root. */
+:host {
+  all: initial !important;
+  position: fixed !important;
+  right: 14px !important;
+  top: 14px !important;
+  z-index: 2147483647 !important;
+  width: min(361px, 100vw - 28px) !important;
+  color-scheme: light !important;
+  direction: ltr !important;
+}
+* { box-sizing: border-box }
+[hidden], [role="alert"]:empty { display: none !important }
+section {
+  max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: #153b39;
+  background: #fffaf0;
+  border-radius: 18px;
+  box-shadow: 0 9px 23px -12px #22414044, 0 2px 4px #123b3910, 0 0 0 1px #0e383726;
+  font: 15px/1.4 LuliaReaderSans, "Segoe UI", sans-serif;
+  text-align: left;
+}
+button, select {
+  font: inherit;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+}
+button:disabled, select:disabled { cursor: default; opacity: .58 }
+button:focus-visible, select:focus-visible { outline: 3px solid #ffcf75; outline-offset: 2px }
+.actions button:focus-visible, .options button:focus-visible { outline-color: #12655b }
+/* Chrome initially focuses the first card on a toolbar click. Neither format is chosen yet. */
+section.resting .actions button:focus-visible, section.resting select:focus-visible { outline: none }
+header {
+  background: #103e3c;
+  color: #fff9ec;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 54px;
+  padding: 0 12px 0 19px;
+  gap: 2px;
+  z-index: 1;
+  color: #fdf5dc;
+}
+.brand {
+  margin-right: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -.38px;
+}
+.books { display: inline-flex; gap: 2px; align-items: flex-end }
+.books i { width: 5px; height: 13px; background: #dfa73f; border-radius: 1px 1px 0 0 }
+.books i:nth-child(2) { height: 17px; background: #cf7b5f }
+.books i:last-child { height: 21px; background: #9cc4a4 }
+.tool {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  opacity: .85;
+}
+.tool[aria-expanded=true], .tool:hover:not(:disabled) { background: #ffffff24; opacity: 1 }
+svg { display: block; flex: none; width: 20px; height: 20px; pointer-events: none }
+.options {
+  position: absolute;
+  top: 48px;
+  right: 14px;
+  padding: 6px;
+  background: white;
+  color: #153b39;
+  border-radius: 10px;
+  box-shadow: 0 6px 18px #071f1f4d;
+}
+.options button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.options button:hover { background: #edf5f1 }
+.options svg, small svg { width: 17px; height: 17px }
+select {
+  display: block;
+  width: calc(100% - 36px);
+  margin: 0 18px 9px;
+  padding: 7px 10px;
+  border: 1px solid #7eaaa1;
+  border-radius: 8px;
+  color: #143f3a;
+  background: #fffaf0;
+  text-overflow: ellipsis;
+}
+article {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 18px 19px;
+  min-height: 117px;
+}
+.sky { position: absolute; z-index: -1; right: 0; bottom: 0; width: 36%; height: auto }
+h2 {
+  font: 400 29px/1.07 LuliaReaderSerif, Georgia, serif;
+  max-width: 75%;
+  text-wrap: balance;
+  letter-spacing: .05px;
+  margin: 0 0 12px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+h2.long { font-size: 23px; line-height: 1.13; text-wrap: wrap }
+small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #c1dfd0;
+  font-size: 13px;
+  font-weight: 560;
+  max-width: 72%;
+  text-wrap: pretty;
+}
+small svg { color: #f8cc79 }
+.actions {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 12px;
+  padding: 15px;
+}
+.actions button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+  padding: 14px 3px 13px;
+  border-radius: 12px;
+  background: #fff0cb;
+  border: 1px solid #e7d4a4;
+  box-shadow: 0 2px 0 #e2c994;
+  color: #423824;
+}
+.actions button + button {
+  background: #e4f0e6;
+  border-color: #c3d9c8;
+  box-shadow: 0 2px 0 #afcbb7;
+  color: #143f3a;
+}
+.actions svg { width: 49px; height: 49px; margin: 0 auto 7px }
+.actions strong { font-size: 16px; letter-spacing: -.25px; line-height: 1.25; font-weight: 700 }
+.actions span { font-size: 13px; color: #514a3b }
+.actions button + button span { color: #365b50 }
+.actions button:hover:not(:disabled) { filter: brightness(.97) }
+[role="alert"] { margin: 0; padding: 0 18px 15px; color: #86261d }
+@media (prefers-reduced-motion: no-preference) {
+  .actions button:hover:not(:disabled) { transform: translateY(-2px) }
+  .actions button:active:not(:disabled) { transform: translateY(1px) }
+}
+@media (max-width: 355px) {
+  h2 { font-size: 25px }
+  .actions { padding: 12px; gap: 9px }
+  .actions strong { font-size: 14px }
+  .actions span { font-size: 12px }
+}
+@media (max-width: 290px) {
+  .actions { grid-template-columns: 1fr }
+  .sky { display: none }
+  h2, small { max-width: none }
+}
+
+.actions img { width:49px; height:49px; object-fit:contain; margin:0 auto 7px }
+.actions button:only-child { grid-column:1/-1 }
+.actions button:nth-child(3) { background:#fbe5d7; border-color:#ebc7b0; color:#583628; box-shadow:0 2px 0 #dfb79e }
+.actions button:nth-child(3) span { color:#6c4833 }
+.actions button:nth-child(4) { background:#e2eef4; border-color:#c0d4e0; color:#234659; box-shadow:0 2px 0 #adc9d6 }
+.actions button:nth-child(4) span { color:#385663 }
+.actions button:nth-child(3):last-child { grid-column:1/-1; display:grid; grid-template-columns:47px auto; justify-content:center; column-gap:13px; row-gap:0; text-align:left; padding:12px 4px }
+.actions button:nth-child(3):last-child img,.actions button:nth-child(3):last-child svg { grid-row:1/3; width:42px; height:42px; margin:0 }
+.options { max-height:min(220px, 48vh); overflow:auto; max-width:90% }
+.options button { width:100%; padding:7px 10px; text-align:left }
+section:has(.options:not([hidden])) header { overflow:visible; z-index:2 }
+header { border-radius:18px 18px 0 0 }
+.review { padding:15px; font-size:14px }
+.review p { margin:5px 0 12px }
+.passages { overflow:auto; max-height:35vh; overscroll-behavior:contain; margin-bottom:12px }
+.passages label { display:flex; align-items:baseline; gap:6px; padding:9px 0; border-top:1px solid #d7e0d3 }
+.review button { padding:10px 14px; border-radius:12px; font-weight:700 }
+.review .send { color:white; background:#103e3c }
+.review :focus-visible { outline:2px solid #12655b }
+section.resting .actions button:focus-visible { outline:3px solid #12655b }

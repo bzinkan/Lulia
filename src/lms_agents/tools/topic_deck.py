@@ -194,6 +194,9 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
     if revision_notes:
         sections.append("YOUR PREVIOUS ATTEMPT FAILED THESE CHECKS. Fix exactly these and keep everything else:\n"
                         + "\n".join(f"- {n}" for n in revision_notes))
+    if work_order.get("reader_source"):
+        from src.lms_agents.tools import reader_text
+        sections.append(reader_text.prompt(work_order))
     sections.append("Return the deck JSON now.")
     support = work_order.get("student_support")
     if support in ("questions_only", "reading"):
@@ -279,13 +282,17 @@ def build_content(raw: Any, work_order: dict, counts: dict) -> tuple[dict, list[
         deck["meta"].update(plain=True, subject="")
     content["deck"] = deck
     content["title"] = deck["title"] if deck["title"].lower().endswith("slides") else f"{deck['title']} — Slides"
+    if work_order.get("reader_source"):
+        from src.lms_agents.tools import reader_text
+        errors += reader_text.deck_notes(work_order, raw, content)
     return content, errors + found
 
 
 def _hidden(work_order: dict) -> dict:
     """The order with no student's name in it, for a model to read (decision 10)."""
-    from src.lms_agents.tools.deck_generator import hidden
+    from src.lms_agents.tools.deck_generator import check_reader_access, hidden
 
+    check_reader_access(work_order, message=work_order.get("revision_notes") or "")
     teacher_id = str(work_order["teacher_id"])
     return {**work_order, **{k: hidden(teacher_id, str(work_order[k])) for k in ("topic", "original_prompt", "revision_notes")
                              if work_order.get(k)}}
@@ -307,7 +314,7 @@ def write(work_order: dict, *, client=None) -> dict:
     meanings = {s["code"]: s["description"] for s in order.get("catalog_standards", [])}
     if codes and not meanings:
         meanings = lookup_standard_descriptions(None, codes)
-    plans = [] if plain else crew.search_teacher_plans(order.get("topic") or "", str(order["teacher_id"]), order.get("class_id"))
+    plans = [] if plain or order.get("reader_source") else crew.search_teacher_plans(order.get("topic") or "", str(order["teacher_id"]), order.get("class_id"))
     limits = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
     limits += "\n" + create_catalog.teaching_direction(work_order)
     client = client or crew._get_client()
@@ -316,11 +323,16 @@ def write(work_order: dict, *, client=None) -> dict:
     for attempt in range(MAX_ATTEMPTS):
         system, user = build_prompt(order, counts, constraints=constraints, meanings=meanings, plans=plans, revision_notes=notes,
                                     limits=limits)
-        raw = crew._extract_json(crew._call_claude(client, DECK_MODEL, system, user, max_tokens=8000))
+        try:
+            raw = crew._extract_json(crew._call_claude(client, DECK_MODEL, system, user, max_tokens=8000))
+        except Exception:
+            if work_order.get("reader_source"):
+                raise SlidesProblem("I couldn’t make slides from this reading. Please try again.") from None
+            raise
         content, errors = build_content(raw, work_order, counts)
         if not errors:
             return content
-        log.info("[Slides] attempt %s failed checks: %s", attempt + 1, errors)
+        log.info("[Slides] attempt %s failed %d checks", attempt + 1, len(errors))
         if content and (best is None or len(errors) < len(best[1])):
             best = (content, errors)
         notes = errors
@@ -345,10 +357,12 @@ def store(work_order: dict, content: dict, report: dict, assignment_id: str,
           drawings: Optional[dict] = None) -> str:
     from src.lms_agents.crews import assignment_crew as crew
     from src.lms_agents.tools.assignment_refiner import pack_constraints
-    from src.lms_agents.tools.deck_generator import report_of, rubric_for, views_for
+    from src.lms_agents.tools.deck_generator import check_reader_access, report_of, rubric_for, views_for
     from src.lms_agents.tools.sheet_looks import base_theme
     from src.lms_agents.tools.slide_html_builder import deck_slides
 
+    deck_check.require_reader_review(work_order, content, report)
+    check_reader_access(work_order, content)
     content = deepcopy(content)
     theme = base_theme(work_order.get("design_theme") or "retro_earth")
     slides = deck_slides(content, work_order, theme, teacher=False)

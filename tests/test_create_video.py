@@ -92,10 +92,10 @@ def choices(result):
     return [b["video_choice"] for b in result["message"].get("actions", [])]
 
 
-def test_link_only_reuses_checked_source_for_both_materials_and_reload(lab, monkeypatch):
+def test_link_only_reuses_checked_source_for_all_materials_and_reload(lab, monkeypatch):
     monkeypatch.setenv("CREATE_VIDEO_DAILY_CHECKS", "1")
     first = lab.post(URL)
-    assert choices(first) == ["worksheet", "slide_deck"]
+    assert choices(first) == ["worksheet", "slide_deck", "quiz_test"]
     assert first["message"]["video"]["creator"] == "Botany"
     assert lab.observe.call_args.args[1] == "Photosynthesis"
     sheet = lab.click(first, "worksheet")
@@ -109,8 +109,51 @@ def test_link_only_reuses_checked_source_for_both_materials_and_reload(lab, monk
     assert slides["message"]["kind"] == "slides" and len(slides["artifacts"]) == 2
     assert slides["artifact"]["output_template_id"] == "slide_deck"
     assert lab.deck.call_args.args[1] == payload["browser_material"]["reference"]["sources"]
+    assert choices(slides) == ["quiz_test"]
+    quiz = lab.click(slides, "quiz_test")
+    assert not choices(quiz) and len(quiz["artifacts"]) == 3
+    assert quiz["artifact"]["output_template_id"] == "quiz_test"
+    quiz_work = lab.send.call_args.args[0].data["work_order"]
+    assert quiz_work["output_template_id"] == "quiz_test"
+    assert quiz_work["browser_material"]["reference"] == payload["browser_material"]["reference"]
+    assert "no longer" in lab.click(slides, "quiz_test")["message"]["text"]
+    assert lab.send.call_count == 2
     assert "video checks" in lab.post(URL)["message"]["text"]
     assert lab.metadata.call_count == lab.search.call_count == lab.observe.call_count == 1
+
+
+def test_nasa_captioned_video_retains_its_own_source_for_all_formats(lab, monkeypatch):
+    from src.lms_agents.tools import reader_nasa
+
+    link = "https://svs.gsfc.nasa.gov/14527/"
+    lesson = reader_nasa.NasaLesson("14527", "An eclipse", "The Moon orbits Earth. " * 90, "transcript", False)
+    read = Mock(return_value=lesson)
+    monkeypatch.setattr(reader_nasa, "read", read)
+    sheet = lab.post(link, template_id="worksheet")
+    assert sheet["message"]["kind"] == "make"
+    assert sheet["message"]["actions"][0]["video_id"] == "nasa:14527"
+    material = lab.send.call_args.args[0].data["work_order"]["browser_material"]
+    assert material["video"]["url"] == link and "NASA" in material["video"]["coverage"]
+    sources = material["reference"]["sources"]
+    assert {s["section"] for s in sources} == {"beginning", "middle", "end"}
+    assert all("seconds" not in s for s in sources)
+    slides = lab.click(sheet, "slide_deck")
+    assert slides["message"]["kind"] == "slides" and slides["message"]["video"]["url"] == link
+    assert lab.deck.call_args.args[1] == sources
+    quiz = lab.click(slides, "quiz_test")
+    assert quiz["artifact"]["output_template_id"] == "quiz_test"
+    assert lab.send.call_args.args[0].data["work_order"]["browser_material"]["reference"]["sources"] == sources
+    assert read.call_count == 1
+    assert not lab.metadata.called and not lab.search.called and not lab.observe.called
+
+
+def test_nasa_unavailable_never_substitutes_another_video(lab, monkeypatch):
+    from src.lms_agents.tools import reader_nasa
+
+    monkeypatch.setattr(reader_nasa, "_get", Mock(return_value="{}"))
+    reply = lab.post("https://svs.gsfc.nasa.gov/14527/", template_id="slide_deck")
+    assert "caption" in reply["message"]["text"] and not choices(reply)
+    assert not lab.deck.called and not lab.send.called and not lab.search.called
 
 
 def test_teacher_can_proceed_after_warning_without_rechecking(lab):
@@ -218,7 +261,7 @@ def test_disabled_and_pilot(lab, monkeypatch):
     with transaction() as cur:
         cur.execute("INSERT INTO teacher_feature_overrides VALUES (%s,'create_video',true)", (lab.teacher,))
     assert not create_video_enabled(lab.other)
-    assert choices(lab.post(URL)) == ["worksheet", "slide_deck"]
+    assert choices(lab.post(URL)) == ["worksheet", "slide_deck", "quiz_test"]
 
 
 @pytest.mark.parametrize("n", [1, 2])
@@ -238,7 +281,7 @@ def test_sparse_sources_offer_a_shorter_material_and_keep_the_limit_for_both_for
 
 def test_link_from_selected_standard_and_teaching_slide_shortcut_use_the_checked_reading(lab):
     first = lab.post(URL, action="from_catalog", catalog_standard_id=str(uuid4()), catalog_grade="5")
-    assert choices(first) == ["worksheet", "slide_deck"]
+    assert choices(first) == ["worksheet", "slide_deck", "quiz_test"]
     sheet = lab.click(first, "worksheet")
     deck = lab.post("Make slides for this", thread_id=first["thread_id"], class_id=None,
                     action="slides", google="slides", artifact_id=sheet["artifact"]["assignment_id"])
@@ -266,3 +309,94 @@ def test_failed_queue_does_not_leave_a_generating_assignment(lab):
     lab.send.side_effect = None
     assert lab.click(failed, "worksheet")["message"]["kind"] == "make"
     assert lab.observe.call_count == 1
+
+
+def test_quiz_parse_free_text_or_reader_with_an_explicit_format():
+    request = create_video.parse(f"Make a 6-question quiz {URL}")
+    assert request.kind == "quiz_test" and request.topic == "" and request.count == 6
+    assert create_video.parse(f"Make a test about cells {URL}").kind == "quiz_test"
+    # Focus text is part of the selected subject, even when it names a different format.
+    assert create_video.parse(f"{URL} about microscope slides", "quiz_test").kind == "quiz_test"
+    assert create_video.parse(f"{URL} about test anxiety", "worksheet").kind == "worksheet"
+
+
+def test_reader_quiz_then_sheet_and_slides_reuse_verified_source_and_discard_quiz_directions(lab):
+    quiz = lab.post(URL + " about plants", template_id="quiz_test", question_count=15,
+                    video_question_type="multiple_choice")
+    assert "quiz" in quiz["message"]["text"].lower() and choices(quiz) == ["worksheet", "slide_deck"]
+    assert quiz["artifact"]["output_template_id"] == "quiz_test"
+    work = lab.send.call_args.args[0].data["work_order"]
+    assert work["question_count"] == 15 and work["topic"] == "plants"
+    assert "multiple-choice" in work["browser_material"]["directions"].lower()
+    sheet = lab.click(quiz, "worksheet")
+    assert "multiple-choice" not in lab.send.call_args.args[0].data["work_order"]["browser_material"]["directions"].lower()
+    assert choices(sheet) == ["slide_deck"]
+    # Both assignments can be sources for a slide shortcut while this review is active.
+    slides = lab.post("Make slides for this", thread_id=quiz["thread_id"], class_id=None,
+                      action="slides", artifact_id=quiz["artifact"]["assignment_id"])
+    assert slides["message"]["kind"] == "slides" and not choices(slides)
+    assert not lab.deck.call_args.args[0].get("question_count")
+    assert lab.observe.call_count == 1
+
+
+def test_quiz_requires_independent_grade_warning_and_partial_consent(lab):
+    lab.observe.return_value = yt.Assessment("warn", True, EVIDENCE, True, 2700, "Graphic scenes.")
+    result = lab.post(f"Make a quiz {URL}")
+    assert choices(result) == ["approve", "cancel"]
+    partial = lab.click(result, "approve")
+    assert choices(partial) == ["partial", "retry", "cancel"]
+    lab.send.assert_not_called()
+    quiz = lab.click(partial, "partial")
+    assert quiz["artifact"]["output_template_id"] == "quiz_test"
+    assert lab.send.call_count == lab.observe.call_count == 1
+
+
+def test_quiz_checks_cap_before_reading_and_rejects_invalid_question_style(lab, monkeypatch):
+    invalid = lab.client.post("/create/turns", json={"message": URL, "template_id": "quiz_test",
+                             "video_question_type": "arbitrary", "class_id": lab.classroom})
+    assert invalid.status_code == 422
+    monkeypatch.setattr("src.lms_agents.tools.launch_limits.fresh_cap", lambda: 1)
+    monkeypatch.setattr("src.lms_agents.tools.launch_limits.fresh_drafts_today", lambda *a, **k: 1)
+    assert "fresh drafts" in lab.post("make a quiz " + URL)["message"]["text"]
+    lab.metadata.assert_not_called()
+
+
+def test_quiz_retry_after_failure_preserves_the_requested_kind(lab, monkeypatch):
+    from src.lms_agents.routers import assignments
+    fail = Mock(wraps=assignments.mark_assignment_failed)
+    monkeypatch.setattr(assignments, "mark_assignment_failed", fail)
+    lab.send.side_effect = RuntimeError("dispatcher internals")
+    result = lab.post(f"Make a quiz {URL}")
+    assert "quiz" in fail.call_args.args[1].lower() and "worksheet" not in fail.call_args.args[1].lower()
+    assert "dispatcher" not in result["message"]["text"] and "quiz_test" in choices(result)
+    lab.send.side_effect = None
+    retry = lab.click(result, "quiz_test")
+    assert retry["artifact"]["output_template_id"] == "quiz_test"
+    assert lab.observe.call_count == 1
+
+
+def test_long_link_only_question_count_offers_compatible_formats_then_a_shorter_deck(lab):
+    checked = lab.post(f"Make 15 questions {URL}")
+    assert choices(checked) == ["worksheet", "quiz_test"]
+    assert "12" in checked["message"]["text"]
+    quiz = lab.click(checked, "quiz_test")
+    assert choices(quiz) == ["worksheet", "slide_deck"]
+    slides = lab.click(quiz, "slide_deck")
+    assert slides["message"]["kind"] == "slides"
+    assert not lab.deck.call_args.args[0].get("question_count") and lab.observe.call_count == 1
+
+@pytest.mark.parametrize("kind", ["worksheet", "quiz_test"])
+def test_regeneration_keeps_checked_video_evidence(kind):
+    from src.lms_agents.routers.assignments import build_revision_work_order
+    material = {"video": {"create_video": True, "grade_level": "5"},
+                "reference": {"sources": [{"id": "end", "seconds": 2535, "text": "Plants make sugar."}]}}
+    source = dict(assignment_id=str(uuid4()), teacher_id=str(uuid4()), class_id=str(uuid4()),
+                  output_template_id=kind, class_grade="5", work_order={"browser_material": material,
+                  "subject": "Science", "grade_level": "5", "topic": "Plants"})
+    order = build_revision_work_order(source, "regenerate")
+    assert order["browser_material"]["reference"] == material["reference"]
+    assert order["has_kb_coverage"] is False
+    assert order["output_template_id"] == kind
+    assert order["subject"] == "Science"
+    with pytest.raises(ValueError):
+        build_revision_work_order(dict(source, class_grade="7"), "regenerate")

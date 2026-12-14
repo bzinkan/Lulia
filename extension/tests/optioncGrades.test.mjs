@@ -79,3 +79,24 @@ test('a discovered OptionC navigation link is scoped to its observation, documen
   await assert.rejects(invoke('navigate',{kind,documentId:currentDoc}));
   assert.equal(navigations,1);
 });
+
+import { reviewedFillPlan } from '../../dashboard/src/lib/readerGradeFill.mjs';
+
+test('Reader offers only unique empty editable matches on an exact, manually saved assignment', () => {
+  const copied = 'Lulia scores\tFractions\t10\tGrade 6 Math\tmath\t9\tclass-a\treader-fill\n'
+    + 'Maya Flint\t0\nSam Grove\t8\nEve Moss\t6\nBen Reed\t5\nJo North\t4\nChris Green\t5\nPam Ray\t5\nRay, Pam\t2';
+  const page = {
+    classes:['Grade 6 Math'], assignments:['Fractions'], possible:10, manual:true,
+    rows:[{name:'Flint, Maya',editable:true,before:''},{name:'Sam Grove',editable:true,before:'0'},
+      {name:'Eve Moss',editable:false,before:''},{name:'Ben Reed',editable:true,before:'EX'},
+      {name:'Jo North',editable:true,before:''},{name:'North, Jo',editable:true,before:''},
+      {name:'Pam Ray',editable:true,before:''}],
+  };
+  const plan = reviewedFillPlan(copied,page);
+  assert.deepEqual(plan.ready.map(row=>[row.name,row.score,row.index]),[['Maya Flint','0',0]]);
+  assert.deepEqual(plan.skips.map(row=>row.reason),['Existing grade','Locked or exempt','Existing grade','Duplicate','No match','Duplicate','Duplicate']);
+  for (const delta of [{classes:['Grade 6 Science']},{classes:['Grade 5 Math']},{assignments:['Fractions 2']},
+    {possible:0},{possible:20},{manual:false},{assignments:['Fractions','Fractions']},{classes:['Grade 6 Math','Grade 6 Math']}]) assert.ok(reviewedFillPlan(copied,{...page,...delta}).error);
+  assert.ok(reviewedFillPlan(copied.replace('reader-fill','reader-paused'), page).error);
+  assert.ok(reviewedFillPlan(copied.replace('\treader-fill',''),page).error);
+});

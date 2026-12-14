@@ -15,7 +15,10 @@ test('Store build packages only the action, icons and canonical production reade
   const output = mkdtempSync(join(tmpdir(), 'lulia-reader-test-'));
   t.after(() => rmSync(output, { recursive: true, force: true }));
   execFileSync(process.execPath, [build, output]);
-  assert.deepEqual(readdirSync(output).sort(), ['background.js', 'icons', 'manifest.json', 'reader.js', 'score-table-data.mjs', 'score-table.js']);
+  assert.deepEqual(readdirSync(output).sort(), ['background.js', 'font-licenses.txt', 'icons', 'manifest.json', 'reader-video-data.mjs',
+    'reader.js', 'scoreTableImport.mjs', 'score-table.js', 'video-picker.js',
+    'readerActions.mjs', 'readerSourceTransfer.mjs', 'manual.html',
+    ...['import_scores','reteach','support','import_grades','fill_grades'].map(a => 'reader-' + a + '.js')].sort());
   const manifest = JSON.parse(readFileSync(join(output, 'manifest.json')));
   assert.deepEqual(manifest.permissions.sort(), ['activeTab', 'scripting', 'storage']);
   assert.equal(manifest.name, 'Lulia Reader');
@@ -23,7 +26,7 @@ test('Store build packages only the action, icons and canonical production reade
   assert.equal(manifest.background.service_worker, 'background.js');
   assert.equal(manifest.background.type, 'module');
   assert.deepEqual(manifest.externally_connectable.matches, ['https://lulialessonlab.com/*']);
-  for (const key of ['host_permissions', 'optional_permissions', 'content_scripts', 'key', 'side_panel']) {
+  for (const key of ['host_permissions', 'optional_permissions', 'content_scripts', 'web_accessible_resources', 'key', 'side_panel']) {
     assert.equal(key in manifest, false, key);
   }
   for (const icon of Object.values(manifest.icons)) assert.ok(readFileSync(join(output, icon)).length);
@@ -32,6 +35,19 @@ test('Store build packages only the action, icons and canonical production reade
   assert.equal(script.trimEnd(), luliaBookmarkCode('https://lulialessonlab.com', 'extension'));
   assert.doesNotMatch(script, /__LULIA_|localhost/);
   new vm.Script(script);
+  const picker = readFileSync(join(output, 'video-picker.js'), 'utf8');
+  new vm.Script(picker);
+  assert.doesNotMatch(picker, /READER_ASSETS/);
+  const licenses = readFileSync(join(output, 'font-licenses.txt'), 'utf8');
+  for (const font of ['dm-sans', 'instrument-serif']) {
+    const base = new URL('../../dashboard/public/fonts/' + font, import.meta.url);
+    assert.ok(picker.includes(readFileSync(new URL(base.href + '.woff2'), 'base64')));
+    assert.ok(licenses.includes(readFileSync(new URL(base.href + '-license.txt'), 'utf8')));
+  }
+  for (const icon of ['worksheet', 'chalkboard']) {
+    const file = new URL('../../dashboard/public/icons/' + icon + '.svg', import.meta.url);
+    assert.ok(picker.includes(JSON.stringify(readFileSync(file, 'utf8'))));
+  }
   assert.throws(() => execFileSync(process.execPath, [build, output], {stdio: 'pipe'}), /empty/i);
 });
 
@@ -51,7 +67,7 @@ function toolbar(result) {
     runtime: { onMessage: { addListener() {} }, onMessageExternal: { addListener() {} } },
     tabs: { onRemoved: { addListener() {} } },
   };
-  vm.runInNewContext(readFileSync(worker, 'utf8').replace(/^import [\s\S]*? from '[^']+';\s*/, ''),
+  vm.runInNewContext(readFileSync(worker, 'utf8').replace(/^import .*;$/gm, ''),
     { ...scoreData, chrome, URL });
   return { click, calls };
 }
@@ -65,22 +81,24 @@ test('insecure, Lulia and browser-internal tabs get toolbar guidance without inj
   }
 });
 
-test('an unfamiliar HTTPS site only gets the isolated picker', async () => {
+test('an unfamiliar HTTPS site with no video falls through to scores in the isolated world', async () => {
   const { click, calls } = toolbar();
   await click({ id: 7, url: 'https://school.example/report' });
   const scripts = calls.filter(([name]) => name === 'inject').map(([, options]) => options);
   assert.deepEqual(JSON.parse(JSON.stringify(scripts)), [
+    { target: { tabId: 7 }, files: ['video-picker.js'], world: 'ISOLATED' },
     { target: { tabId: 7 }, files: ['score-table.js'], world: 'ISOLATED' },
   ]);
 });
 
-test('a vendor click uses the main-frame packaged reader first and falls back when unsupported', async () => {
+test('vendor clicks classify in isolation before opening a vetted adapter', async () => {
   for (const result of [undefined, 'unsupported', new Error('blocked by policy')]) {
     const { click, calls } = toolbar(result);
     await click({ id: 8, url: 'https://www.ixl.com/analytics/score-grid' });
     const injections = calls.filter(([name]) => name === 'inject');
-    assert.equal(injections.length, result === 'unsupported' ? 2 : 1);
-    assert.deepEqual(JSON.parse(JSON.stringify(injections[0][1])), {target: {tabId: 8}, files: ['reader.js'], world: 'MAIN'});
+    assert.equal(injections.length, result instanceof Error ? 1 : result === 'unsupported' ? 3 : 2);
+    assert.deepEqual(JSON.parse(JSON.stringify(injections[0][1])), {target: {tabId: 8}, files: ['video-picker.js'], world: 'ISOLATED'});
+    if (injections[1]) assert.equal(injections[1][1].files[0], 'reader.js');
     const badge = calls.filter(([name]) => name === 'setBadgeText').at(-1)[1];
     assert.equal(badge.tabId, 8);
     assert.equal(Boolean(badge.text), result instanceof Error);

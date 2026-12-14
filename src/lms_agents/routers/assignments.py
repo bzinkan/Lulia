@@ -124,6 +124,19 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
     if action in {"make_easier", "add_ell_support"}:
         difficulty = {"easy": 6, "medium": 3, "hard": 1}
 
+    order = source.get("work_order") or {}
+    reader = order.get("reader_source") if isinstance(order, dict) else None
+    material = order.get("browser_material") if isinstance(order, dict) else None
+    video = (material or {}).get("video") or {}
+    if video.get("create_video"):
+        from src.lms_agents.tools.browser_video import class_grade, VideoGradeUnavailable
+        try:
+            same_grade = class_grade(source.get("class_grade")) == video.get("grade_level")
+        except VideoGradeUnavailable:
+            same_grade = False
+        if (not same_grade or source.get("output_template_id") not in ("worksheet", "quiz_test")
+                or not (material.get("reference") or {}).get("sources")):
+            raise ValueError("Please reopen the video in Reader to check it for this class.")
     return {
         "work_order_id": f"REV-{str(source['assignment_id'])[:8]}-{action}-{str(uuid4())[:8]}",
         "class_id": str(source["class_id"]) if source.get("class_id") else None,
@@ -138,7 +151,7 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         "grade_level": source.get("class_grade") or source.get("grade_level") or "4",
         "question_count": question_count,
         "difficulty_distribution": difficulty,
-        "has_kb_coverage": True,
+        "has_kb_coverage": not (reader or video.get("create_video")),
         "topic": (
             (source.get("work_order") or {}).get("topic")
             if isinstance(source.get("work_order"), dict) else None
@@ -154,6 +167,9 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
         **({"subject": "General", "standards_origin": "matched"}
            if isinstance(source.get("work_order"), dict) and source["work_order"].get("no_standards") else {}),
+        **({"reader_source": reader, "subject": order.get("subject") or "General"} if reader else {}),
+        **({"browser_material": material, "subject": order.get("subject") or "General",
+            "grade_level": video["grade_level"]} if video.get("create_video") else {}),
         "revision_action": action,
         "revision_notes": notes or "",
         "revision_instructions": REVISION_ACTIONS[action],
@@ -235,7 +251,8 @@ async def enqueue_generation(payload: dict) -> str:
             # Its authenticated executor can resend the same event for this existing row.
             raise
         if (payload.get("browser_material") or {}).get("video"):
-            mark_assignment_failed(assignment_id, "I couldn’t start this video worksheet, so please try again.")
+            kind = "quiz" if payload.get("output_template_id") == "quiz_test" else "worksheet"
+            mark_assignment_failed(assignment_id, f"I couldn’t start this video {kind}, so please try again.")
             raise
         log.error(f"[Assignments] Failed to enqueue generation for {assignment_id}: {e}")
         mark_assignment_failed(assignment_id, f"could not enqueue generation: {e}")
@@ -656,9 +673,37 @@ async def revise_assignment(
         except key_terms.KeyTermsProblem as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)
     else:
-        work_order = build_revision_work_order(dict(source), action, req.notes)
+        try:
+            work_order = build_revision_work_order(dict(source), action, req.notes)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+    if ((work_order.get("browser_material") or {}).get("video") or {}).get("create_video"):
+        from src.lms_agents.config.feature_flags import create_video_enabled
+        from src.lms_agents.tools import create_orchestrator, browser_video
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cls = create_orchestrator.load_class(cur, teacher_id, work_order["class_id"])
+            if not cls or not create_video_enabled(teacher_id, cur=cur):
+                raise HTTPException(403, "Open an active class with access to video creation.")
+            try:
+                grade = browser_video.class_grade(cls["grade_level"])
+            except browser_video.VideoGradeUnavailable:
+                grade = None
+            if grade != work_order["grade_level"]:
+                raise HTTPException(409, "Review the video for this class grade before continuing.")
+    if work_order.get("reader_source") or (work_order.get("browser_material") or {}).get("video"):
+        from src.lms_agents.tools.roster_privacy import load_roster
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            roster = load_roster(cur, teacher_id)
+            for name in ("revision_notes", "class_name", "subject", "source_assignment_content"):
+                if name in work_order:
+                    work_order[name] = roster.hide_all(work_order[name])
     from src.lms_agents.tools.credit_manager import check_generation_funds
     work_order.pop("prepared", None)
+    if work_order.get("reader_source"):
+        from src.lms_agents.tools import reader_sources
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            reader_sources.check_access(cur, teacher_id, work_order.get("class_id"), str(work_order["grade_level"]))
+            reader_sources.check_source(cur, teacher_id, reader_sources.ReaderSource.model_validate(work_order["reader_source"]))
     check_generation_funds(work_order)
     new_assignment_id = create_pending_assignment(work_order)
     plan_replaced = False
@@ -1396,7 +1441,8 @@ async def share_assignment(
                              SELECT %s::uuid UNION SELECT a.source_assignment_id FROM assignments a
                              JOIN parent_ids p ON p.id=a.assignment_id WHERE a.source_assignment_id IS NOT NULL
                            ) SELECT a.work_order, a.content_json FROM assignments a JOIN parent_ids p ON p.id=a.assignment_id
-                           WHERE a.work_order ? 'humanities_sources' OR a.content_json ? 'sources'""",
+                           WHERE a.work_order ? 'humanities_sources' OR a.content_json ? 'sources'
+                              OR a.work_order ? 'reader_source'""",
                         (str(row["source_assignment_id"]),))
             blocked = any(not humanities.shareable_source_material(parent) for parent in cur.fetchall())
         if blocked:
