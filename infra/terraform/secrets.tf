@@ -107,6 +107,18 @@ resource "aws_ssm_parameter" "legacy_inngest" {
 # generated identifiers out of resource IDs, command lines and plan output.
 locals {
   smoke_accounts = toset(["SMOKE", "SMOKE2"])
+
+  # Terraform's uuid() can produce arbitrary version and variant bits. Set
+  # both explicitly for the private worksheet provisioner's UUIDv4 contract.
+  smoke_assignment_hex = { for slot in local.smoke_accounts : slot => replace(uuid(), "-", "") }
+  smoke_assignment_ids = {
+    for slot, hex in local.smoke_assignment_hex : slot => format(
+      "%s-%s-4%s-%s%s-%s",
+      substr(hex, 0, 8), substr(hex, 8, 4), substr(hex, 13, 3),
+      substr("89ab", parseint(substr(hex, 16, 1), 16) % 4, 1),
+      substr(hex, 17, 3), substr(hex, 20, 12)
+    )
+  }
 }
 
 resource "random_password" "smoke" {
@@ -139,11 +151,16 @@ resource "aws_ssm_parameter" "smoke_assignment" {
   for_each = local.smoke_accounts
   name     = "${local.ssm_prefix}/${each.value}_ASSIGNMENT_ID"
   type     = "SecureString"
-  value    = sensitive(uuid())
+  value    = sensitive(local.smoke_assignment_ids[each.key])
 
-  # uuid() supplies a fresh UUIDv4 on creation only, never on routine applies.
+  # Existing IDs are bound to private worksheets. Never regenerate on refresh.
   lifecycle {
     ignore_changes = [value]
+
+    postcondition {
+      condition     = can(regex("^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$", self.value))
+      error_message = "The synthetic worksheet identifier must be a canonical UUIDv4."
+    }
   }
 }
 
