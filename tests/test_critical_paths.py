@@ -5,6 +5,8 @@ Run: docker compose exec api pytest tests/ -v
 import json
 import os
 import sys
+from contextlib import closing
+from uuid import uuid4
 
 sys.path.insert(0, "/app")
 os.environ.setdefault("DB_HOST", "db")
@@ -29,40 +31,80 @@ def test_standards_query():
 
 # --- Phase 2a: RAG Search ---
 
-def test_rag_search_returns_results():
-    """RAG search finds relevant chunks when KB has data."""
+@pytest.fixture
+def private_owners():
+    """Two unique test teachers, without using an arbitrary existing assignment."""
     from src.lms_agents.tools.db import get_connection
-    from psycopg2.extras import RealDictCursor
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT COUNT(*) as count FROM knowledge_chunks WHERE embedding IS NOT NULL")
-    count = cur.fetchone()["count"]
-    cur.close(); conn.close()
-    # Only test search if we have embedded chunks
-    if count > 0:
-        from src.lms_agents.tools.rag_search import search_kb
-        results = search_kb("fractions", top_k=3)
-        assert len(results) > 0, "RAG search should return results"
+
+    pair = (str(uuid4()), str(uuid4()))
+    with closing(get_connection()) as conn:
+        with conn, conn.cursor() as cur:
+            for tid in pair:
+                cur.execute("INSERT INTO teachers (teacher_id, email, name) VALUES (%s,%s,'Fixture')",
+                            (tid, f"{tid}@example.org"))
+        try:
+            yield *pair, conn
+        finally:
+            with conn, conn.cursor() as cur:
+                for table in ("generation_history", "assignments", "knowledge_sources",
+                              "teacher_feature_overrides", "classes", "teachers"):
+                    cur.execute(f"DELETE FROM {table} WHERE teacher_id IN %s", (pair,))
+
+
+def test_rag_search_returns_results(private_owners, monkeypatch):
+    """Equally relevant private chunks must still be scoped to their owners."""
+    from src.lms_agents.tools import rag_search
+
+    a, b, conn = private_owners
+    vector = [1.0] + [0.0] * 1023
+    monkeypatch.setattr(rag_search, "embed_text", lambda _: vector)
+    subject = uuid4().hex
+    with conn, conn.cursor() as cur:
+        for tid in (a, b):
+            cur.execute("""INSERT INTO knowledge_sources
+                (source_id,teacher_id,name,file_type,original_path,upload_lane,processing_status,scope,subject)
+                VALUES (%s,%s,'Fractions','pdf','fixture','materials','complete','teacher',%s)""",
+                        (tid, tid, subject))
+            cur.execute("""INSERT INTO knowledge_chunks(source_id,chunk_number,content,embedding)
+                           VALUES (%s,1,%s,%s::vector)""", (tid, tid, str(vector)))
+    for owner in (a, b):
+        results = rag_search.search_kb("fractions", teacher_id=owner, subject=subject)
+        assert [r["content"] for r in results] == [owner]
+    assert not rag_search.search_kb("fractions", subject=subject)
 
 
 # --- Phase 3b: Generation History ---
 
-def test_generation_history_stores():
-    """Generation history stores fingerprints."""
-    from src.lms_agents.tools.generation_history import store_generation, query_history
-    from src.lms_agents.tools.db import get_connection
-    tid = "00000000-0000-0000-0000-000000000001"
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT assignment_id FROM assignments LIMIT 1")
-    row = cur.fetchone()
-    cur.close(); conn.close()
-    if not row:
-        pytest.skip("No assignments in DB")
-    aid = str(row[0])
-    store_generation(tid, aid, ["TEST.1"], "worksheet", {"title": "Test", "questions": [{"question_text": "Q1"}]})
-    history = query_history(tid, ["TEST.1"])
-    assert len(history) > 0, "History should contain the stored generation"
+def test_generation_history_stores(private_owners):
+    from src.lms_agents.tools.generation_history import store_generation, query_history, get_history_stats
+    tid, other, conn = private_owners
+    aid = str(uuid4())
+    with conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO assignments(assignment_id,teacher_id,title,output_template_id,output_format)
+                       VALUES (%s,%s,'Fixture','worksheet','html')""", (aid, tid))
+    payload = {"title": "Test", "questions": [{"question_text": "Q1"}]}
+    saved = store_generation(tid, aid, ["TEST.1"], "worksheet", payload)
+    assert saved and [str(r["history_id"]) for r in query_history(tid, ["TEST.1"])] == [saved]
+    assert store_generation(other, aid, ["TEST.1"], "worksheet", payload) is None
+    assert not query_history(other, ["TEST.1"])
+    foreign_class = str(uuid4())
+    with conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO classes (class_id,teacher_id,name,grade_level,subject,school_year)
+                       VALUES (%s,%s,'Fixture','5','Math','2026-2027')""", (foreign_class, other))
+    assert store_generation(tid, aid, ["TEST.1"], "worksheet", payload, foreign_class) is None
+
+    # Rehearse stale references in this synthetic pair, including a detached
+    # record retained by the normal saved-work deletion flow.
+    for owner, linked, classroom, expected in (
+        (other, aid, None, 0), (tid, aid, foreign_class, 0), (tid, None, None, 1),
+    ):
+        with conn, conn.cursor() as cur:
+            cur.execute("""UPDATE generation_history SET teacher_id=%s, assignment_id=%s, class_id=%s
+                           WHERE history_id=%s""", (owner, linked, classroom, saved))
+        assert len(query_history(owner, ["TEST.1"])) == expected
+        stats = get_history_stats(owner)
+        assert stats["total_generations"] == len(stats["standards_coverage"]) == expected
+        assert not query_history(other if owner == tid else tid, ["TEST.1"])
 
 
 # --- Phase 4: Template Renderer ---
@@ -163,16 +205,21 @@ def test_ai_fill_component_types():
 
 # --- Phase 14.5: Feature Flags ---
 
-def test_feature_flags():
-    """Feature flags seeded and queryable."""
-    from src.lms_agents.tools.db import get_connection
-    from psycopg2.extras import RealDictCursor
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT COUNT(*) as count FROM feature_flags")
-    count = cur.fetchone()["count"]
-    cur.close(); conn.close()
-    assert count >= 9
+def test_feature_flags(private_owners):
+    """Check the migrated flags by name and verify private overrides stay private."""
+    from src.lms_agents.tools.feature_flags import teacher_override_enabled
+    a, b, conn = private_owners
+    with conn, conn.cursor() as cur:
+        cur.execute("SELECT key FROM feature_flags")
+        flags = {r[0] for r in cur}
+        assert {"worksheet_library", "browser_assistant", "optionc_grade_entry",
+                "humanities_sources_pilot", "class_pacing"} <= flags
+        if os.environ.get("LULIA_CLEAN_DB") != "1":
+            assert len(flags) >= 9
+        cur.execute("INSERT INTO teacher_feature_overrides (teacher_id,flag_key,enabled) VALUES (%s,%s,true)",
+                    (a, "browser_assistant"))
+    assert teacher_override_enabled(a, "browser_assistant")
+    assert not teacher_override_enabled(b, "browser_assistant")
 
 
 # --- Phase 15: Credit System ---

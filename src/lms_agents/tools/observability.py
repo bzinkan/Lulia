@@ -5,8 +5,7 @@ Why this exists:
     - Pre-AWS the app logged unstructured text to stderr with no request IDs,
       making CloudWatch debugging painful. This module wires in JSON logs with
       a request_id field that every log call in a request gets for free.
-    - Also exposes a single ExceptionHandler so stack traces never leak to
-      clients in prod, while still logging full traces server-side.
+    - Exposes one exception handler that omits private error details in production.
 
 Usage (main.py):
 
@@ -53,7 +52,7 @@ class _RequestIdFilter(logging.Filter):
     """Attaches request_id to every LogRecord so the formatter can include it."""
 
     def filter(self, record: logging.LogRecord) -> bool:  # noqa: D401
-        record.request_id = _request_id_var.get() or "-"
+        record.request_id = _request_id_var.get() or getattr(record, "request_id", "-")
         return True
 
 
@@ -121,12 +120,12 @@ def _log_path(request: Request) -> str:
 class RequestIdMiddleware(BaseHTTPMiddleware):
     """Assign each request a unique request_id + log duration/status.
 
-    Reuses an inbound `X-Request-ID` header when present so multi-hop traces
-    stay correlated across the dashboard -> API boundary.
+    Generate IDs on the server so callers cannot merge separate audit trails
+    or inject private values into the request logs.
     """
 
     async def dispatch(self, request: Request, call_next):
-        rid = request.headers.get("x-request-id") or uuid.uuid4().hex
+        rid = request.state.request_id = uuid.uuid4().hex
         token = _request_id_var.set(rid)
         log = logging.getLogger("request")
         start = time.perf_counter()
@@ -189,10 +188,11 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):  # type: ignore[unused-variable]
-        rid = current_request_id() or "-"
+        rid = current_request_id() or getattr(request.state, "request_id", "-")
         logging.getLogger("error").error(
             "unhandled_exception",
             extra={
+                "request_id": rid,
                 "path": _log_path(request),
                 "method": request.method,
                 "exc_type": exc.__class__.__name__,
@@ -208,4 +208,5 @@ def register_exception_handlers(app: FastAPI) -> None:
         }
         if show_detail:
             body["detail"] = f"{exc.__class__.__name__}: {exc}"
-        return JSONResponse(status_code=500, content=body)
+        return JSONResponse(status_code=500, content=body,
+                            headers={"x-request-id": rid, "Cache-Control": "private, no-store"})

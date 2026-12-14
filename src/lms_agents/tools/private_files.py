@@ -7,6 +7,7 @@ from contextvars import ContextVar
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 from urllib.parse import quote, urlsplit
@@ -104,7 +105,9 @@ def download(request: Request, token: str, teacher_id: str):
         raise denied from None
     if not (request.cookies.get(cookie_name()) or request.headers.get("authorization")):
         raise denied
-    if not hmac.compare_digest(owner, _binding(request, teacher_id)):
+    matches = hmac.compare_digest(owner, _binding(request, teacher_id))
+    logging.getLogger(__name__).info("file_session_check", extra={"session_match": matches})
+    if not matches:
         raise denied
     if video and not _still_visible(video, key, teacher_id):
         raise denied

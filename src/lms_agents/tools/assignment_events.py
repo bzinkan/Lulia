@@ -43,6 +43,6 @@ def record(kind: str, *, assignment_id=None, teacher_id=None, conn=None, **meta)
             if own:
                 conn.close()
         return True
-    except Exception as exc:  # noqa: BLE001 - never fail a request over a metrics row
-        log.warning(f"[events] could not record {kind} for {assignment_id}: {exc}")
+    except Exception:  # noqa: BLE001 - never fail a request over a metrics row
+        log.warning("Assignment event recording failed")
         return False

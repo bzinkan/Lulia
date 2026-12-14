@@ -17,6 +17,22 @@ from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
+# Deleting saved work detaches the assignment but retains the teacher's
+# no-repeat history. Check every reference that is still present.
+_OWNED_HISTORY = """
+    teacher_id = %s::uuid
+    AND (assignment_id IS NULL OR EXISTS (
+        SELECT 1 FROM assignments a
+        WHERE a.assignment_id = generation_history.assignment_id
+          AND a.teacher_id = generation_history.teacher_id
+    ))
+    AND (class_id IS NULL OR EXISTS (
+        SELECT 1 FROM classes c
+        WHERE c.class_id = generation_history.class_id
+          AND c.teacher_id = generation_history.teacher_id
+    ))
+"""
+
 
 def store_generation(
     teacher_id: str,
@@ -25,12 +41,12 @@ def store_generation(
     output_template_id: str,
     content: dict,
     class_id: str | None = None,
-) -> str:
+) -> str | None:
     """
     Store a generation record after successful content creation.
 
     Extracts fingerprint, summary, question texts, and vocabulary
-    from the content dict. Returns the history_id.
+    from the content dict. Return an ID only for a committed, owned assignment.
     """
     questions = content.get("questions", [])
     question_texts = [q.get("question_text", "") for q in questions]
@@ -62,19 +78,28 @@ def store_generation(
                (history_id, teacher_id, class_id, assignment_id, standard_codes,
                 output_template_id, content_fingerprint, content_summary,
                 question_texts, vocabulary_used)
-               VALUES (%s, %s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s)""",
+               SELECT %s, a.teacher_id, a.class_id, a.assignment_id, %s, %s, %s, %s, %s, %s
+               FROM assignments a
+               WHERE a.assignment_id = %s::uuid AND a.teacher_id = %s::uuid
+                 AND a.class_id IS NOT DISTINCT FROM %s::uuid
+                 AND (a.class_id IS NULL OR EXISTS (
+                    SELECT 1 FROM classes c WHERE c.class_id=a.class_id AND c.teacher_id=a.teacher_id
+                 ))""",
             (
-                history_id, teacher_id, class_id, assignment_id,
-                Json(standard_codes), output_template_id,
+                history_id, Json(standard_codes), output_template_id,
                 fingerprint, summary,
-                Json(question_texts), Json(vocabulary),
+                Json(question_texts), Json(vocabulary), assignment_id, teacher_id, class_id,
             ),
         )
+        if cur.rowcount != 1:
+            conn.rollback()
+            log.warning("Generation history ownership check rejected")
+            return None
         conn.commit()
-        log.info(f"[History] Stored generation {history_id} (fingerprint: {fingerprint[:8]}...)")
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        log.error(f"[History] Failed to store: {e}")
+        log.error("Generation history write failed")
+        return None
     finally:
         cur.close()
         conn.close()
@@ -103,10 +128,7 @@ def query_history(
 
     cutoff = datetime.now() - timedelta(days=freshness_months * 30)
 
-    conditions = [
-        "teacher_id = %s::uuid",
-        "created_at > %s",
-    ]
+    conditions = [_OWNED_HISTORY, "created_at > %s"]
     params = [teacher_id, cutoff]
 
     if class_id:
@@ -172,21 +194,21 @@ def get_history_stats(teacher_id: str) -> dict:
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
     cur.execute(
-        """SELECT
+        f"""SELECT
              COUNT(*) as total_generations,
              COUNT(DISTINCT output_template_id) as unique_templates,
              COUNT(DISTINCT content_fingerprint) as unique_fingerprints
            FROM generation_history
-           WHERE teacher_id = %s::uuid""",
+           WHERE {_OWNED_HISTORY}""",
         (teacher_id,),
     )
     stats = dict(cur.fetchone())
 
     cur.execute(
-        """SELECT jsonb_array_elements_text(standard_codes) as code,
+        f"""SELECT jsonb_array_elements_text(standard_codes) as code,
                   COUNT(*) as gen_count
            FROM generation_history
-           WHERE teacher_id = %s::uuid
+           WHERE {_OWNED_HISTORY}
            GROUP BY code
            ORDER BY gen_count DESC
            LIMIT 20""",

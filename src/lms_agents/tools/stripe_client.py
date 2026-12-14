@@ -4,9 +4,19 @@ Stripe Client — wrapper around the Stripe Python SDK.
 import logging
 import os
 
+# The SDK reads this environment fallback at import time and can write
+# request diagnostics directly to stderr outside Python logging.
+os.environ.pop("STRIPE_LOG", None)
 import stripe
 
 log = logging.getLogger(__name__)
+
+# SDK request paths and response diagnostics may include provider identifiers.
+# Only this wrapper's fixed operation messages should reach application logs.
+_sdk_log = logging.getLogger("stripe")
+_sdk_log.setLevel(logging.CRITICAL + 1)
+_sdk_log.addHandler(logging.NullHandler())
+_sdk_log.propagate = False
 
 
 def live_mode() -> bool:
@@ -26,6 +36,7 @@ def configured(*, webhook=False) -> bool:
 def _init():
     if not configured():
         raise ValueError("Stripe is not configured for this environment")
+    stripe.log = None
     stripe.api_key = os.environ["STRIPE_API_KEY"].strip()
 
 
@@ -45,8 +56,8 @@ def _checkout_price(price_id: str, cents: int, *, recurring=False) -> bool:
         _init()
         price = stripe.Price.retrieve(price_id)
         return price.get("active") is True and price_matches(price, price_id, cents, recurring=recurring)
-    except Exception as exc:
-        log.warning("Stripe price validation failed (%s)", type(exc).__name__)
+    except Exception:
+        log.warning("Stripe price validation failed")
         return False
 
 
@@ -62,7 +73,10 @@ def subscription_price_matches(price_id: str, cents: int) -> bool:
 def current_subscription(subscription_id: str, customer_id: str):
     """Reconcile from the provider even when notifications arrive out of order."""
     _init()
-    sub = stripe.Subscription.retrieve(subscription_id, expand=["latest_invoice"])
+    try:
+        sub = stripe.Subscription.retrieve(subscription_id, expand=["latest_invoice"])
+    except Exception:
+        raise RuntimeError("Stripe subscription lookup unavailable") from None
     if (sub.get("id") != subscription_id or sub.get("customer") != customer_id
             or sub.get("livemode") is not live_mode()):
         raise ValueError("Stripe subscription owner or mode mismatch")
@@ -75,8 +89,8 @@ def create_customer(email: str, name: str, idempotency_key: str | None = None) -
         customer = stripe.Customer.create(email=email, name=name, metadata={"app": "lulia"},
                                           **({"idempotency_key": idempotency_key} if idempotency_key else {}))
         return customer.id
-    except Exception as e:
-        log.error("Stripe customer creation failed (%s)", type(e).__name__)
+    except Exception:
+        log.error("Stripe customer creation failed")
         return None
 
 
@@ -94,8 +108,8 @@ def create_checkout_session(customer_id: str, price_id: str, success_url: str, c
             **({"payment_intent_data": {"metadata": payment_metadata}} if payment_metadata else {}),
         )
         return session.url
-    except Exception as e:
-        log.error("Stripe checkout failed (%s)", type(e).__name__)
+    except Exception:
+        log.error("Stripe checkout failed")
         return None
 
 
@@ -104,8 +118,8 @@ def create_portal_session(customer_id: str, return_url: str) -> str | None:
     try:
         session = stripe.billing_portal.Session.create(customer=customer_id, return_url=return_url)
         return session.url
-    except Exception as e:
-        log.error("Stripe portal failed (%s)", type(e).__name__)
+    except Exception:
+        log.error("Stripe portal failed")
         return None
 
 
@@ -114,23 +128,8 @@ def cancel_subscription(subscription_id: str, customer_id: str) -> bool:
         current_subscription(subscription_id, customer_id)
         stripe.Subscription.modify(subscription_id, cancel_at_period_end=True)
         return True
-    except Exception as e:
-        log.error("Stripe subscription cancellation failed (%s)", type(e).__name__)
-        return False
-
-
-def update_subscription(subscription_id: str, new_price_id: str) -> bool:
-    _init()
-    try:
-        sub = stripe.Subscription.retrieve(subscription_id)
-        stripe.Subscription.modify(
-            subscription_id,
-            items=[{"id": sub["items"]["data"][0].id, "price": new_price_id}],
-            proration_behavior="create_prorations",
-        )
-        return True
-    except Exception as e:
-        log.error(f"[Stripe] update subscription failed: {e}")
+    except Exception:
+        log.error("Stripe subscription cancellation failed")
         return False
 
 
@@ -144,6 +143,6 @@ def construct_webhook_event(payload: bytes, sig_header: str) -> dict | None:
             payload, sig_header, signing_secret
         )
         return event
-    except Exception as e:
-        log.warning("Stripe webhook verification failed (%s)", type(e).__name__)
+    except Exception:
+        log.warning("Stripe webhook verification failed")
         return None

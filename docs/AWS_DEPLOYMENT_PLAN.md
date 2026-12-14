@@ -28,6 +28,12 @@ Pull request → automatic tests → merge → press **Deploy** in GitHub → bu
 - **Deploy** (`.github/workflows/deploy.yml`) starts only by hand, only from `main`, only for a commit whose tests passed. GitHub signs in to AWS with a short-lived role, so no AWS keys are stored there.
 - **`infra/scripts/deploy.py`** snapshots the database (keeping the last five pre-deploy snapshots), runs migrations as a one-off task, rolls out the API and then the website, and runs `infra/scripts/smoke.py`. If anything after the migration fails, the services return to the previous version. A database change is not undone automatically; the snapshot named in the failure message is the way back.
 
+## Job log privacy
+
+Use [Inngest's LOG_LEVEL setting](https://www.inngest.com/docs/self-hosting) at WARN for the production job runner. INFO can log complete event payloads, including private assignment data. The API uses a separate logging configuration.
+
+The application deployment does not replace the running job definition. For this configuration change, use the Terraform wrapper to review the job definition change, drain active work, roll the Inngest service onto the reviewed revision and verify the running task's LOG_LEVEL. Confirm job registration and delivery with a synthetic assignment. Check new log entries for work-order fields using aggregate counts only. Keep historical evidence under its existing access and retention controls.
+
 ## What runs
 
 | Part | On AWS | Size |

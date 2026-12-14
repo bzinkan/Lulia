@@ -6,8 +6,7 @@ library sheets (``file_paths.source = 'worksheet_library'``) with zero LLM calls
 the flag-off path still generates, and ``GET /prebuilt-worksheets/week`` lists the
 matches for the current week's plan.
 
-Needs: Postgres, the migration + Grade 3 Science seed (run by the fixture), the
-AWS keys in .env so the student files can be copied from s3://lulia-worksheets.
+Uses the committed Grade 3 Science catalog, offline source objects and local MinIO.
 """
 from __future__ import annotations
 
@@ -21,13 +20,14 @@ import httpx
 import pytest
 from psycopg2.extras import RealDictCursor
 
+from tests.worksheet_shelf_fixture import PRIVATE, set_library_for, shelf
+
 API = os.environ.get("API_BASE_FOR_TESTS", "http://api:8000")
 ROOT = Path(__file__).resolve().parents[1]
 CODE = "3-ESS3-1"
 LESSON_ID = "ws-3-science-3-ess3-1-lesson"
 REVIEW_ID = "ws-3-science-3-ess3-1-review"
 QUIZ_ID = "ws-3-science-3-ess3-1-quiz"
-FLAG = "worksheet_library"
 
 _created_teachers: list[str] = []
 
@@ -52,22 +52,6 @@ def _register(prefix: str = "wsp2") -> dict:
     body = res.json()
     _created_teachers.append(body["teacher_id"])
     return {"teacher_id": body["teacher_id"], "headers": {"Authorization": f"Bearer {body['access_token']}"}}
-
-
-def _set_flag(teacher_id: str, enabled: bool) -> None:
-    conn = _db()
-    cur = conn.cursor()
-    try:
-        cur.execute(
-            """INSERT INTO teacher_feature_overrides (teacher_id, flag_key, enabled)
-               VALUES (%s::uuid, %s, %s)
-               ON CONFLICT (teacher_id, flag_key) DO UPDATE SET enabled = EXCLUDED.enabled""",
-            (teacher_id, FLAG, enabled),
-        )
-        conn.commit()
-    finally:
-        cur.close()
-        conn.close()
 
 
 def _make_class(teacher: dict, name: str = "Grade 3 Science") -> str:
@@ -178,7 +162,7 @@ def migrated_and_seeded():
 
 
 @pytest.fixture
-def library_first(monkeypatch):
+def library_first(monkeypatch, shelf):
     """Default material source (library) regardless of the host's env."""
     monkeypatch.delenv("LULIA_MATERIAL_SOURCE", raising=False)
 
@@ -187,13 +171,14 @@ def library_first(monkeypatch):
 def no_llm(monkeypatch, library_first):
     """Fail loudly if anything tries to build an LLM client or run the assignment crew."""
     import anthropic
+    import openai
     from src.lms_agents.crews import assignment_crew
 
     calls: list[str] = []
 
     class _NoLLM:
         def __init__(self, *args, **kwargs):
-            calls.append("anthropic.Anthropic")
+            calls.append("LLM client")
             raise AssertionError("LLM client constructed during a library-first approval")
 
     def _no_crew(*args, **kwargs):
@@ -201,6 +186,7 @@ def no_llm(monkeypatch, library_first):
         raise AssertionError("run_assignment_crew called during a library-first approval")
 
     monkeypatch.setattr(anthropic, "Anthropic", _NoLLM)
+    monkeypatch.setattr(openai, "OpenAI", _NoLLM)
     monkeypatch.setattr(assignment_crew, "run_assignment_crew", _no_crew)
     return calls
 
@@ -208,7 +194,7 @@ def no_llm(monkeypatch, library_first):
 @pytest.fixture(scope="module")
 def teacher_on():
     t = _register("wson")
-    _set_flag(t["teacher_id"], True)
+    set_library_for(t["teacher_id"], True)
     t["class_id"] = _make_class(t)
     return t
 
@@ -216,7 +202,7 @@ def teacher_on():
 @pytest.fixture(scope="module")
 def teacher_off():
     t = _register("wsoff")
-    _set_flag(t["teacher_id"], False)
+    set_library_for(t["teacher_id"], False)
     t["class_id"] = _make_class(t)
     return t
 
@@ -239,6 +225,8 @@ def _assert_library_week(rows: list[dict], week_start: date) -> None:
         # these three sheets ship source JSON, so the key and items are stored
         assert row["answer_key"] and len(row["answer_key"]) >= 8
         assert row["questions"] and len(row["questions"]) == len(row["answer_key"])
+        assert all(PRIVATE in a["answer"] for a in row["answer_key"])
+        assert PRIVATE not in str(row["questions"])
     # lesson on Monday, review on Wednesday, quiz on Friday — never the same sheet twice
     by_day = {row["day_of_week"]: row for row in rows}
     assert set(by_day) == {"mon", "wed", "fri"}
@@ -303,6 +291,7 @@ def test_approve_plan_sync_path_uses_library(teacher_on, no_llm):
 
 def test_flag_off_falls_back_to_generation(teacher_off, library_first, monkeypatch):
     import anthropic
+    import openai
     from src.lms_agents.crews import assignment_crew
     from src.lms_agents.crews.planning_crew import approve_plan, prepare_plan_materials
 
@@ -317,6 +306,7 @@ def test_flag_off_falls_back_to_generation(teacher_off, library_first, monkeypat
         return {"assignment_id": str(uuid.uuid4()), "title": f"Generated {work_order['output_template_id']}"}
 
     monkeypatch.setattr(anthropic, "Anthropic", _NoLLM)
+    monkeypatch.setattr(openai, "OpenAI", _NoLLM)
     monkeypatch.setattr(assignment_crew, "run_assignment_crew", _fake_crew)
 
     # Durable path: pending rows are created and flagged for dispatch.
@@ -337,12 +327,12 @@ def test_flag_off_falls_back_to_generation(teacher_off, library_first, monkeypat
     assert [wo["output_template_id"] for wo in crew_calls] == ["worksheet", "worksheet", "quiz_test"]
 
 
-def test_week_endpoint_lists_matches_for_current_plan(teacher_on):
+def test_week_endpoint_lists_matches_for_current_plan(teacher_on, shelf):
     plan_id = _make_plan(teacher_on["teacher_id"], teacher_on["class_id"], _this_monday())
 
-    res = httpx.get(
-        f"{API}/api/v1/prebuilt-worksheets/week",
-        params={"class_id": teacher_on["class_id"]}, headers=teacher_on["headers"], timeout=15,
+    res = shelf.client.get(
+        "/api/v1/prebuilt-worksheets/week",
+        params={"class_id": teacher_on["class_id"]}, headers=teacher_on["headers"],
     )
     res.raise_for_status()
     body = res.json()
@@ -356,31 +346,39 @@ def test_week_endpoint_lists_matches_for_current_plan(teacher_on):
 
     # No plan this week -> plan is null, nothing to show.
     other = _register("wsnoplan")
-    _set_flag(other["teacher_id"], True)
-    res = httpx.get(f"{API}/api/v1/prebuilt-worksheets/week", headers=other["headers"], timeout=15)
+    set_library_for(other["teacher_id"], True)
+    res = shelf.client.get("/api/v1/prebuilt-worksheets/week", headers=other["headers"])
     res.raise_for_status()
     assert res.json() == {"plan": None, "standards": [], "total_matches": 0}
 
+    # Naming a different teacher's class must not reveal the plan.
+    foreign = shelf.client.get(
+        "/api/v1/prebuilt-worksheets/week",
+        params={"class_id": teacher_on["class_id"]}, headers=other["headers"],
+    )
+    foreign.raise_for_status()
+    assert foreign.json() == {"plan": None, "standards": [], "total_matches": 0}
+
     # Flag off -> the endpoint is gated like the rest of the router.
     gated = _register("wsgate")
-    _set_flag(gated["teacher_id"], False)
-    res = httpx.get(f"{API}/api/v1/prebuilt-worksheets/week", headers=gated["headers"], timeout=15)
+    set_library_for(gated["teacher_id"], False)
+    res = shelf.client.get("/api/v1/prebuilt-worksheets/week", headers=gated["headers"])
     assert res.status_code == 403
 
 
-def test_list_filter_matches_every_code_spelling(teacher_on):
-    res = httpx.get(
-        f"{API}/api/v1/prebuilt-worksheets",
+def test_list_filter_matches_every_code_spelling(teacher_on, shelf):
+    res = shelf.client.get(
+        "/api/v1/prebuilt-worksheets",
         params={"standard_code": "ngss.3-ESS3-1", "grade_level": "3"},
-        headers=teacher_on["headers"], timeout=15,
+        headers=teacher_on["headers"],
     )
     res.raise_for_status()
     assert res.json()["total"] == 0  # unknown prefixes are not stripped
 
-    res = httpx.get(
-        f"{API}/api/v1/prebuilt-worksheets",
+    res = shelf.client.get(
+        "/api/v1/prebuilt-worksheets",
         params={"standard_code": "CCSS.3-ESS3-1", "grade_level": "3"},
-        headers=teacher_on["headers"], timeout=15,
+        headers=teacher_on["headers"],
     )
     res.raise_for_status()
     ids = {w["activity_id"] for w in res.json()["worksheets"]}

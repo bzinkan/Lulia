@@ -1,8 +1,7 @@
 """Chat-first Phase 2 (docs/CHAT_FIRST_PLAN.md, Phase 2): the Create turn orchestrator.
 
-Unit tests swap every DB-touching helper and the intent model for fakes, so
-they run anywhere. The integration test at the bottom needs the api container
-with an Anthropic key and skips itself elsewhere.
+The API test uses local PostgreSQL and Redis with a scripted model and shelf.
+Set LULIA_LIVE_CHAT_TESTS=1 locally with an Anthropic key and seeded data to use live matches.
 
 Run: docker compose exec api pytest tests/test_chat_first_phase2.py -v
 """
@@ -10,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import os
+import json
 import uuid
 
 import pytest
@@ -499,49 +498,57 @@ def test_generate_and_create_share_enqueue_generation():
 
 
 # ---------------------------------------------------------------------------
-# 7. Integration: one real topic turn through the API (api container + key only)
+# 7. Integration: only the thread owner can list, read, continue or delete it
 # ---------------------------------------------------------------------------
-API = os.environ.get("API_BASE_FOR_TESTS", "http://api:8000")
+def test_topic_turn_round_trips_through_the_api(monkeypatch):
+    from src.lms_agents.routers import assignments
+    from tests.chat_ci_support import chat_teachers, live_chat_enabled
 
+    live = live_chat_enabled()
+    calls = []
 
-def _api_up() -> bool:
-    try:
-        import httpx
-        return httpx.get(f"{API}/health", timeout=3).status_code < 500
-    except Exception:
-        return False
+    def intent_response(client, model, system, user, **kwargs):
+        calls.append(user)
+        return json.dumps({"action": "find", "topic": "comparing fractions", "template_id": None,
+                           "question_count": None, "grade": "4", "subject": "Mathematics", "confidence": 0.9})
 
+    async def unexpected_generation(*args, **kwargs):
+        pytest.fail("A request for ready-made worksheets must not enqueue generation")
 
-@pytest.mark.skipif(not (_api_up() and os.environ.get("ANTHROPIC_API_KEY")), reason="needs the api container and an Anthropic key")
-def test_topic_turn_round_trips_through_the_api():
-    import httpx
+    monkeypatch.setattr(assignments, "enqueue_generation", unexpected_generation)
+    if not live:
+        monkeypatch.setattr(orch, "_get_client", lambda: object())
+        monkeypatch.setattr(orch, "_call_claude", intent_response)
+        monkeypatch.setattr(orch, "match_codes", lambda cur, topic, ctx, teacher_id: _codes())
+        monkeypatch.setattr(orch, "shelf_cards", lambda conn, teacher_id, codes, grade, subject: [_card()])
 
-    def register(tag):
-        r = httpx.post(f"{API}/api/v1/auth/register",
-                       json={"email": f"phase2_{tag}_{uuid.uuid4().hex[:8]}@lulia.example",
-                             "password": "TestPass123", "name": f"Phase2 {tag}", "state_code": "OH"}, timeout=15)
-        r.raise_for_status()
-        return r.json()
-
-    owner, other = register("owner"), register("other")
-    auth = lambda t: {"Authorization": f"Bearer {t['access_token']}"}  # noqa: E731
-    thread_id = None
-    try:
-        r = httpx.post(f"{API}/api/v1/create/turns", json={"message": "4th grade math: comparing fractions"},
-                       headers=auth(owner), timeout=90)
-        assert r.status_code == 200, r.text
-        body = r.json()
+    with chat_teachers(monkeypatch) as (owner, other):
+        turns = "/api/v1/create/turns"
+        threads = "/api/v1/create/threads"
+        # Plain topics now generate a worksheet. Ask for the existing shelf explicitly.
+        message = "show me ready-made sheets on 4th grade math: comparing fractions"
+        response = owner.post(turns, json={"message": message})
+        assert response.status_code == 200, response.text
+        body = response.json()
         thread_id = body["thread_id"]
+        thread = f"{threads}/{thread_id}"
         assert body["message"]["kind"] == "find", body["message"]
         assert body["context"]["grade"] == "4" and body["context"]["subject"] == "Mathematics"
-        # Ohio + Common Core: codes come back as "4.NF.A.2" or "CCSS.Math.Content.4.NF.A.2"
-        assert any("4.NF" in c["code"] for c in body["message"]["codes"]), body["message"]["codes"]
+        assert any("4.NF" in c["code"] for c in body["message"]["codes"])
         assert body["message"]["actions"][0]["type"] == "make"
-        listed = httpx.get(f"{API}/api/v1/create/threads", headers=auth(owner), timeout=15).json()["threads"]
-        assert listed[0]["thread_id"] == thread_id
-        assert httpx.get(f"{API}/api/v1/create/threads/{thread_id}", headers=auth(other), timeout=15).status_code == 404
-        detail = httpx.get(f"{API}/api/v1/create/threads/{thread_id}", headers=auth(owner), timeout=15).json()
+        if not live:
+            assert body["message"]["cards"] == [_card()]
+
+        assert owner.get(threads).json()["threads"][0]["thread_id"] == thread_id
+        assert other.get(threads).json()["threads"] == []
+        detail = owner.get(thread).json()
         assert [m["role"] for m in detail["messages"]] == ["teacher", "lulia"]
-    finally:
-        if thread_id:
-            httpx.delete(f"{API}/api/v1/create/threads/{thread_id}", headers=auth(owner), timeout=15)
+        assert other.get(thread).status_code == 404
+        assert other.post(turns, json={"thread_id": thread_id, "message": message}).status_code == 404
+        assert other.delete(thread).status_code == 404
+        assert other.get(threads).json()["threads"] == []
+        assert owner.get(thread).json()["messages"] == detail["messages"]
+        if not live:
+            assert len(calls) == 1 and "comparing fractions" in calls[0]
+        assert owner.delete(thread).json()["deleted"] is True
+        assert owner.get(thread).status_code == 404

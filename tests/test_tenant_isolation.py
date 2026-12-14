@@ -91,11 +91,9 @@ class TestActivities:
                          headers=_auth(b["access_token"]), timeout=15)
         assert r.status_code == 403, f"expected 403, got {r.status_code}: {r.text}"
 
-    def test_unauthenticated_strict_endpoints(self, alice_activity):
-        """No token + no dev bypass header — must 401.
-        We can't disable DEV_AUTH_BYPASS at runtime, so skip if it's enabled.
-        """
-        # Try with an obviously-bad token: that path always 401s regardless of bypass.
+    def test_unauthenticated_strict_endpoints(self, alice_activity, strict_client):
+        response = strict_client.get(f"/api/v1/interactive/{alice_activity}/data")
+        assert response.status_code == 401
         r = httpx.get(f"{API}/api/v1/interactive/{alice_activity}/data",
                       headers={"Authorization": "Bearer not-a-real-token"}, timeout=15)
         assert r.status_code == 401, f"expected 401, got {r.status_code}: {r.text}"

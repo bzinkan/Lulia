@@ -239,6 +239,12 @@ def test_the_api_gives_the_runner_its_address_inside_the_network():
     assert f'"--sdk-url", "{origin}/api/inngest"' in terraform         # the address the runner is started with
 
 
+def test_job_runner_does_not_log_work_orders_at_info_level():
+    terraform = (ROOT / "infra" / "terraform" / "ecs.tf").read_text(encoding="utf-8")
+    runner = terraform.split('resource "aws_ecs_task_definition" "inngest" {', 1)[1].split("\n}", 1)[0]
+    assert re.search(r'environment\s*=\s*\[\s*\{\s*name\s*=\s*"LOG_LEVEL",\s*value\s*=\s*"WARN"', runner)
+
+
 def test_a_release_with_no_address_for_its_jobs_changes_nothing():
     ecs = FakeEcs(runner="", old_has_address=False)
     run = release(ecs)
