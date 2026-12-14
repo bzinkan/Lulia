@@ -146,12 +146,13 @@ def test_release_applies_report_switches_and_preserves_other_live_configuration(
     assert set(config) == {"LULIA_REPORT_SHARE_PROVIDERS", "LULIA_REPORT_SHARE_MODES",
                            "LULIA_REPORT_SHARE_EXTENSION_IDS", "LULIA_BROWSER_ASSISTANT_ENABLED",
                            "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256", "LULIA_READER_SCORE_TABLE_MODE", "LULIA_CREATE_VIDEO"}
-    assert config["LULIA_CREATE_VIDEO"] == "off"
+    assert config["LULIA_CREATE_VIDEO"] == "public"
     assert config["LULIA_BROWSER_ASSISTANT_ENABLED"] == "pilot"
     assert config["LULIA_READER_SCORE_TABLE_MODE"] == "pilot"
     assert config["LULIA_OPTIONC_PILOT_ACCOUNT_SHA256"] == "b1c9f41698db1086916d87cf6a33306f773bd3b990277786851cc93716dc756d"
     google = {"name": "GOOGLE_DRIVE_ENABLED", "value": "1"}
-    stale = [{"name": "LULIA_REPORT_SHARE_PROVIDERS", "value": ""},
+    stale = [{"name": "LULIA_CREATE_VIDEO", "value": "off"},
+             {"name": "LULIA_REPORT_SHARE_PROVIDERS", "value": ""},
              {"name": "LULIA_READER_SCORE_TABLE_MODE", "value": "off"}]
     secret = {"name": "DB_PASSWORD", "valueFrom": "example-parameter-reference"}
     for name in ("api", "migrate", "dashboard"):
