@@ -48,7 +48,7 @@ copyFileSync(new URL('../../dashboard/src/lib/readerVideoTransfer.mjs', import.m
 mkdirSync(join(output, 'icons'));
 for (const size of [16, 32, 48, 128]) {
   const name = 'icon' + size + '.png';
-  copyFileSync(new URL('../icons/' + name, import.meta.url), join(output, 'icons', name), constants.COPYFILE_EXCL);
+  copyFileSync(new URL('./icons/' + name, import.meta.url), join(output, 'icons', name), constants.COPYFILE_EXCL);
 }
 writeFileSync(join(output, 'reader.js'), code + '\n', { flag: 'wx' });
 console.log('Built Lulia Reader in ' + output);

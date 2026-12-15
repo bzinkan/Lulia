@@ -2,7 +2,7 @@
 
 ## Choose a classroom activity
 
-These instructions cover version 1.3 when enabled at your school. Install [Lulia Reader for Chrome](https://chromewebstore.google.com/detail/lulia-reader/mbhfognbencdgpilbniopckpbkcjpfeb), pin it, and sign in to Lulia in the same Chrome profile. Open the source and click the book icon. Choose a card. Check your class, what was read and what you want to make. The cards depend on the page.
+These instructions cover version 1.3 when enabled at your school. Install [Lulia Reader for Chrome](https://chromewebstore.google.com/detail/lulia-reader/mbhfognbencdgpilbniopckpbkcjpfeb), pin it, and sign in to Lulia in the same Chrome profile. Open the source and click the green **L** in Chrome’s toolbar. Choose a card. Check your class, what was read and what you want to make. The cards depend on the page.
 
 | What you open | What you can do |
 | --- | --- |

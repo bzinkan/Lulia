@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lulia Reader 1.3.1 uses the same green L on cream as the Lulia website in Chrome’s toolbar and extension list.
+
 - Reader 1.3 adds illustrated menus for videos, articles, PDFs, lessons, highlighted text, score reports and school gradebooks. Teachers can make a video quiz, review sources in Create, preview one period in Week Plan, check who needs support, prepare reteaching practice and preview empty OptionC cells before filling. [Release checks](docs/READER_CLASSROOM_CARDS.md) · [Teacher guide](docs/LULIA_READER_TEACHERS.md)
 
 - Reader 1.2.1 gives video pages two illustrated choices, Worksheet and Teaching slides. On pages that also show scores, open More tools to read the table.

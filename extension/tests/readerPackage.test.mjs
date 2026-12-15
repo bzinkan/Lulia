@@ -29,7 +29,14 @@ test('Store build packages only the action, icons and canonical production reade
   for (const key of ['host_permissions', 'optional_permissions', 'content_scripts', 'web_accessible_resources', 'key', 'side_panel']) {
     assert.equal(key in manifest, false, key);
   }
-  for (const icon of Object.values(manifest.icons)) assert.ok(readFileSync(join(output, icon)).length);
+  for (const size of [16, 32, 48, 128]) {
+    const icon = manifest.icons[size];
+    if (size <= 32) assert.equal(manifest.action.default_icon[size], icon);
+    const png = readFileSync(join(output, icon));
+    assert.deepEqual(png, readFileSync(new URL('../reader/' + icon, import.meta.url)), icon);
+    assert.equal(png.readUInt32BE(16), size, icon + ' width');
+    assert.equal(png.readUInt32BE(20), size, icon + ' height');
+  }
   const { luliaBookmarkCode } = await import('../../dashboard/src/lib/luliaBookmark.mjs');
   const script = readFileSync(join(output, 'reader.js'), 'utf8');
   assert.equal(script.trimEnd(), luliaBookmarkCode('https://lulialessonlab.com', 'extension'));
