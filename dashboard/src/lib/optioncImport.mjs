@@ -5,6 +5,7 @@ export const OPTIONC_NONCE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-
 
 const SCORE = /^\d+(?:\.\d+)?(?:\s*(?:%|\/\s*\d+(?:\.\d+)?))?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const CATEGORIES = new Set(['test', 'quiz', 'classwork', 'homework', 'exit_ticket']);
 
 export function optioncMessage(event, opener, nonce) {
   const data = event.data;
@@ -15,6 +16,7 @@ export function optioncMessage(event, opener, nonce) {
     || !Array.isArray(report.columns) || !report.columns.length || report.columns.length > 60
     || !Array.isArray(report.rows) || !report.rows.length || report.rows.length > 300) return null;
   if (!report.columns.every((column) => typeof column?.title === 'string' && column.title.trim() && column.title.length <= 120
+    && (column.category === undefined || CATEGORIES.has(column.category))
     && (column.points === null || (Number.isFinite(column.points) && column.points > 0 && column.points <= 1000))
     && (column.date === null || (typeof column.date === 'string' && DATE.test(column.date))))) return null;
   if (!report.rows.every((row) => typeof row?.name === 'string' && row.name.trim() && row.name.length <= 120
@@ -24,7 +26,8 @@ export function optioncMessage(event, opener, nonce) {
 }
 
 export function optioncCsv({ columns, rows }) {
-  const headers = columns.map(({ title, points, date }) => JSON.stringify([title, points, date]));
+  const headers = columns.map(({ title, points, date, category }) =>
+    JSON.stringify(category ? [title, points, date, category] : [title, points, date]));
   const line = (values) => values.map((value) => '"' + value.replace(/"/g, '""') + '"').join(',');
   return [line(['Student Name', ...headers]), ...rows.map(({ name, scores }) => line([name, ...scores]))].join('\r\n');
 }
@@ -105,6 +108,9 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC(openLulia,
       if (!name || !/\p{L}/u.test(name) || summary.test(name)) return [];
       return [{ name: name.slice(0, 120), scores: columns.map(({ index }) => readScore(row.cells[index])) }];
     });
+    return report(columns, people);
+  }
+  function report(columns, people) {
     const used = columns.map((_, i) => i).filter((i) => people.some((person) => person.scores[i] !== ''));
     if (!used.length) return null;
     const names = new Set(people.map((person) => person.name.normalize('NFKC').toLowerCase()));
@@ -112,14 +118,15 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC(openLulia,
     if (names.size !== people.length || titles.size !== used.length) return { ambiguous: true };
     if (used.length > 60 || people.length > 300) return { tooLarge: true };
     return {
-      columns: used.map((i) => { const { title, points, date } = columns[i]; return { title, points, date }; }),
+      columns: used.map((i) => { const { index, ...column } = columns[i]; return column; }),
       rows: people.map(({ name, scores }) => ({ name, scores: used.map((i) => scores[i]) })),
     };
   }
 
   const headings = [...document.querySelectorAll('h1, h2, h3')].map(shown).filter(Boolean);
   const gradeHeading = headings.find((heading) => /\bgrade\s*book\b|\bclass grades\b/i.test(heading));
-  const grids = [...document.querySelectorAll('table')].flatMap((table) => {
+  const tables = [...document.querySelectorAll('table')];
+  const grids = __OPTIONC_OVERVIEW__ tables.flatMap((table) => {
     const grid = readGrid(table, gradeHeading);
     return grid ? [grid] : [];
   });

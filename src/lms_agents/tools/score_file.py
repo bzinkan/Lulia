@@ -94,6 +94,8 @@ SITES = (("iready", "i-Ready"), ("i ready", "i-Ready"), ("quizlet", "Quizlet"), 
          ("mcgraw", "McGraw Hill"), ("hmh", "HMH"), ("form responses", "Google Forms"), ("google form", "Google Forms"),
          ("google classroom", "Google Classroom"), ("optionc", "OptionC"))
 OPTIONC_BOOKMARK = "optionc bookmark grades.csv"
+_OPTIONC_CATEGORIES = {"classwork", "homework", "quiz", "test", "exit_ticket"}
+_OPTIONC_POINTS = re.compile(r"(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?)\s*%)?")
 
 
 def _words(head: str) -> list[str]:
@@ -401,6 +403,65 @@ def title_for(heading: str, filename: str) -> str:
     return (stem[:120] or clean[:120] or "Imported scores")
 
 
+def _optionc_score(raw: str, total: float) -> str:
+    """OptionC writes the earned points beside a rounded percentage in one Excel cell."""
+    if raw.upper() in {"", "X", "M", "E", "H", "C", "I"}:
+        return ""
+    match = _OPTIONC_POINTS.fullmatch(raw)
+    if not match or len(raw) > 40 or float(match[1]) > MAX_POINTS:
+        raise FileProblem("Lulia couldn't read a score. Download a fresh All Assignments report from OptionC.")
+    earned, percent = match.groups()
+    if percent is not None:
+        tolerance = 0.5 * 10 ** -len(percent.partition(".")[2]) + 1e-9
+        if abs(float(earned) * 100 / total - float(percent)) > tolerance:
+            raise FileProblem("The points and percentage disagree in OptionC. Check the scores and export again.")
+    return earned
+
+
+def _optionc_export(rows: list[list[str]]) -> Optional[dict]:
+    """Turn the All Assignments grid into the same assignment headers and scores as OptionC Reader."""
+    start = next((i for i, row in enumerate(rows[:25]) if len(row) >= 3 and re.fullmatch(r"C\s*\*", row[1], re.I)
+                  and (not row[0] or _is_name_head(fold(row[0])))
+                  and any(r and fold(r[0]) == "included in c" for r in rows[i + 1:i + 6])), None)
+    if start is None:
+        return None
+    titles = rows[start]
+    metadata = rows[start + 1:start + 6]
+    labels = [fold(row[0]) if row else "" for row in metadata]
+    if (labels != ["included in c", "category", "due date", "total points", "average"]
+            or any(len(row) != len(titles) for row in metadata)):
+        raise FileProblem("Download the full All Assignments report for one class from OptionC.")
+    _, categories, dates, totals, _ = metadata
+    header = ["Student Name"]
+    possible = []
+    for title, kind, written_date, points in zip(titles[2:], categories[2:], dates[2:], totals[2:]):
+        due = day_of(written_date)
+        if not title or len(title) > 120 or (written_date and not due):
+            raise FileProblem("Check the assignment titles and due dates in OptionC and export again.")
+        total = float(points) if _NUMBER.fullmatch(points) else 0
+        if not 0 < total <= MAX_POINTS:
+            raise FileProblem("Check Total Points in OptionC. Each assignment needs a total above 0 and at most 1000.")
+        possible.append(total)
+        details = [title, total, due.isoformat() if due else None]
+        category = fold(kind).replace(" ", "_")
+        if category in _OPTIONC_CATEGORIES:
+            details.append(category)
+        header.append(json.dumps(details))
+
+    normalized = [header]
+    for row in rows[start + 6:]:
+        if not any(row[1:]) or SUMMARY_LINE.fullmatch(fold(row[0])):
+            continue                                    # blank lines, totals and the report footer
+        if not row[0] or len(row[0]) > 120 or len(row) != len(titles):
+            raise FileProblem("The names and scores in OptionC aren't lined up. Export one class again.")
+        scores = [_optionc_score(raw, total) for raw, total in zip(row[2:], possible)]
+        normalized.append([row[0], *scores])
+    where = {"header": 0, "name": 0, "first": None, "last": None}
+    reading = _read(normalized, where, OPTIONC_BOOKMARK, None)
+    reading["header_row"] = start + 1
+    return reading
+
+
 def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optional[int]) -> dict:
     optionc = filename.casefold() == OPTIONC_BOOKMARK
     header = rows[where["header"]]
@@ -424,7 +485,7 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
         name = person_name(row, where)
         if not name:
             continue
-        if not any(c.strip() for i, c in enumerate(row) if i not in named):
+        if not optionc and not any(c.strip() for i, c in enumerate(row) if i not in named):
             continue                                    # a line under the table: a note, a date, nothing else
         ident = row[id_col].strip() if id_col is not None and id_col < len(row) else ""
         key = "id:" + fold(ident) if ident else "name:" + " ".join(sorted(sg.name_words(name)))
@@ -449,7 +510,14 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
         found = profile("Score" if optionc else head_of(i), values)
         if found and optionc:
             try:
-                title, points, written_date = json.loads(head_of(i))
+                details = json.loads(head_of(i))
+                if not isinstance(details, list):
+                    raise ValueError("assignment details")
+                title, points, written_date, *extra = details
+                if extra:
+                    if len(extra) != 1 or extra[0] not in _OPTIONC_CATEGORIES:
+                        raise ValueError("assignment category")
+                    found["category"] = extra[0]
                 if not isinstance(title, str) or not title.strip() or len(title) > 120:
                     raise ValueError("assignment title")
                 due = day_of(written_date)
@@ -469,6 +537,11 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
 
     out = {"layout": "wide", "score_columns": [], "score_column": None, "columns": [], "more_columns": 0,
            "people": list(people.values()), "header_row": where["header"] + 1}
+    if optionc:
+        keys = {(unicodedata.normalize("NFKC", c["title"]).casefold(), c["date"]) for _, c in candidates}
+        if len(keys) != len(candidates):
+            raise FileProblem("Two OptionC assignments have the same title and due date. Check them and try again.")
+        out["optionc_export"] = True
     if activity_col is not None and candidates:
         by_default = [i for i, p in candidates if p["default"]]
         chosen = score_column if any(i == score_column for i, _ in candidates) else (by_default or [candidates[0][0]])[0]
@@ -517,6 +590,10 @@ def read_scores(content: bytes, filename: str, roster: list[dict], score_column:
     hint = "ixl" if any(w.startswith("ixl") for w in _name_words(filename)) else None
     found, problem = None, None
     for sheet, rows in tables(content, filename):
+        gradebook = _optionc_export(rows)
+        if gradebook is not None:
+            found = {**gradebook, "sheet": sheet}
+            break
         if hint is None and any("smartscore" in fold(c).replace(" ", "") for r in rows[:25] for c in r):
             hint = "ixl"
         where = find_heading(rows)
@@ -538,9 +615,10 @@ def read_scores(content: bytes, filename: str, roster: list[dict], score_column:
         raise FileProblem(IXL_FILE if hint == "ixl" else NO_NAMES)
     if not found["columns"]:
         raise FileProblem(NO_SCORES)
-    found["people"] = _match_people(found["people"], roster, exact=filename.casefold() == OPTIONC_BOOKMARK)
-    found["hint"] = hint
-    found["site"] = site_from(filename)
+    optionc = bool(found.get("optionc_export"))
+    found["people"] = _match_people(found["people"], roster, exact=optionc)
+    found["hint"] = None if optionc else hint
+    found["site"] = "OptionC" if optionc else site_from(filename)
     return found
 
 

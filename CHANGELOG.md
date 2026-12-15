@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lulia Reader 1.3.2 recognizes OptionC’s All Assignments view. Teachers can also import the original Excel export in Grades. Both paths show earned points and assignment details for review and leave missing, hidden and excused scores alone. When filling OptionC, Reader recognizes term headings and dated assignment menus.
+
 - Lulia Reader 1.3.1 uses the same green L on cream as the Lulia website in Chrome’s toolbar and extension list.
 
 - Reader 1.3 adds illustrated menus for videos, articles, PDFs, lessons, highlighted text, score reports and school gradebooks. Teachers can make a video quiz, review sources in Create, preview one period in Week Plan, check who needs support, prepare reteaching practice and preview empty OptionC cells before filling. [Release checks](docs/READER_CLASSROOM_CARDS.md) · [Teacher guide](docs/LULIA_READER_TEACHERS.md)

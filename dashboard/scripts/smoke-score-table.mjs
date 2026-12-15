@@ -53,9 +53,22 @@ try {
       onboarding_complete: true, tier: 'free' };
     if (url.pathname === '/api/v1/config') json = { product_mode: 'launch', reader_score_table_mode: 'pilot' };
     if (url.pathname === '/api/v1/classes/') json = { classes: [classRow] };
+    if (url.pathname === '/api/v1/submissions') json = [];
+    if (url.pathname === '/api/v1/gradebook/classes/' + classId) json = {
+      class: classRow, columns: [], students: roster.map(student => ({ ...student, missing: [], cells: {} })),
+      terms: [], settings: {}, summary: { under: [], missing: 0 },
+    };
     if (url.pathname === '/api/v1/gradebook/classes/' + classId + '/score-file/read') {
       assert.equal(method, 'POST');
       const multipart = route.request().postData();
+      if (multipart.includes('Gradebook.csv')) {
+        return route.fulfill({ headers: cors, json: {
+          optionc_export: true, site: 'OptionC', layout: 'wide', class: classRow, roster, fillable: [],
+          people: reading.people.slice(0, 2),
+          columns: [{ id: 'c1', title: 'Decimals', heading: '[2026-11-04] Decimals', date: '2026-11-04',
+            category: 'homework', kind: 'number', out_of: 5, worth: 5, sure: true, plain: true, default: true, values: { p1: '0' } }],
+        } });
+      }
       for (const expected of ['reader-table', 'Fractions quiz', '"Jordan Reed","0/10"']) assert.ok(multipart.includes(expected));
       previews++;
       json = reading;
@@ -72,8 +85,8 @@ try {
   await chooseClass.selectOption(classId);
   await page.getByRole('button', { name: 'Review scores' }).click();
   const dialog = page.getByRole('dialog', { name: 'Review score table' });
-  await dialog.getByText('0 / 10', { exact: true }).waitFor();
-  await dialog.getByText('Excused', { exact: true }).waitFor();
+  await dialog.getByRole('cell', { name: /^0 \/ 10\b/ }).waitFor();
+  await dialog.getByRole('cell', { name: /^Excused\b/ }).waitFor();
   await dialog.getByText('No student selected', { exact: true }).waitFor();
   assert.equal(previews, 1);
   assert.equal(saved.length, 0);
@@ -92,6 +105,30 @@ try {
   assert.equal(saved[0].columns[0].column_key, 'c:two');
   assert.deepEqual(saved[0].columns[0].cells.map(cell => cell.student_id), ['s1', 's2']);
   console.log('Dashboard score-table review, cancel, and explicit save passed with fictional data.');
+
+  await page.goto(dashboard + '/grades?view=gradebook');
+  await page.getByRole('button', { name: 'Import scores from a file' }).click();
+  const upload = page.getByRole('dialog', { name: 'Import scores from a file' });
+  await upload.locator('input[type=file]').setInputFiles({
+    name: 'Gradebook.csv', mimeType: 'text/csv',
+    buffer: Buffer.from(',C*,Decimals\nIncluded in C *?,,Yes\nCategory:,,Homework\nDue Date:,,11/04/2026\nTotal Points:,,5\nAverage:,,0\nJordan Reed,,0 0.00%\nMaya Flint,,H'),
+  });
+  const optionc = page.getByRole('dialog', { name: 'Import OptionC grades into Lulia' });
+  await optionc.getByRole('cell', { name: /^0 \/ 5\b/ }).waitFor();
+  await optionc.getByText('No update', { exact: true }).waitFor();
+  assert.equal(await optionc.getByLabel('Kind of work for Decimals').inputValue(), 'homework');
+  assert.equal(await optionc.getByText('Mark them missing').count(), 0);
+  assert.equal(saved.length, 1, 'Selecting a file only previews it');
+  await optionc.getByRole('button', { name: /^Import 1 column/ }).click();
+  await optionc.waitFor({ state: 'hidden' });
+  assert.equal(saved.length, 2);
+  assert.equal(saved[1].site, 'OptionC');
+  assert.equal(saved[1].mark_missing, false);
+  assert.equal(saved[1].columns[0].title, 'Decimals');
+  assert.equal(saved[1].columns[0].category, 'homework');
+  assert.equal(saved[1].columns[0].due_date, '2026-11-04');
+  assert.deepEqual(saved[1].columns[0].cells, [{ student_id: 's1', raw: '0' }]);
+  console.log('OptionC file review preserved zero, skipped a hidden entry and waited for explicit import.');
 } finally {
   await browser.close();
 }

@@ -111,7 +111,10 @@ async function vendorAction(action, sender) {
   const [response] = await chrome.scripting.executeScript({
     target: { tabId: sender.tab.id, documentIds: [sender.documentId] }, files: [file], world: 'MAIN',
   });
-  return !response || response.result === 'unsupported' ? { error: 'Check the school page and try again.' } : {};
+  if (response && response.result !== 'unsupported') return {};
+  return { error: action === 'import_grades'
+    ? 'In OptionC, choose All Assignments and one class, click Go, then wait for scores. You can also export to Excel and choose the file in Lulia.'
+    : 'Check the school page and try again.' };
 }
 
 // The student report picker and video picker have distinct document grants and destinations.

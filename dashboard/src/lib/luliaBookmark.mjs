@@ -7,6 +7,7 @@
 import { HMH_READER_SOURCE } from './hmhContents.mjs';
 import { IXL_READER_SOURCE } from './ixlGrid.mjs';
 import { OPTIONC_READER_SOURCE } from './optioncImport.mjs';
+import { readOptioncOverview } from './optioncOverview.mjs';
 import { READER_FILL_SOURCE } from './readerGradeFill.mjs';
 import { FILL_SOURCE } from './schoolFill.mjs';
 
@@ -159,11 +160,15 @@ export function luliaBookmarkCode(origin, via = 'bookmark', action = '') {
     : optionc ? String.raw`if (!/(^|\.)optionc\.com$/.test(location.hostname) ||
       !!document.querySelector('table#tblAssignmentGrades input.points') !== ${action === 'fill_grades'}) return unsupported();` : '';
   const scores = ixl ? IXL_READER_SOURCE.replace('grid: report', "action: '" + action + "', grid: report") : IXL_READER_SOURCE;
+  // Only the requested Reader action needs the split gradebook parser. Keep bookmark URLs compact.
+  const overview = action === 'import_grades'
+    ? '(' + readOptioncOverview + ')(tables, { visible, shown, text, dateOf, report, summary, status }) ??' : '';
   const code = WRAPPER
     .replace('__READER_GUARD__', () => guard)
     .replace('__IXL__', () => scores.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__HMH__', () => HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__OPTIONC__', () => OPTIONC_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
+    .replace('__OPTIONC_OVERVIEW__', () => overview)
     .replace('__FILL__', () => via === 'extension' ? READER_FILL_SOURCE : FILL_SOURCE.replace('__LULIA_ORIGIN__', () => origin));
   return ('(' + code.replace(/__LULIA_VERSION__/g, String(LULIA_BOOKMARK_VERSION)).replace(/__LULIA_VIA__/g, via) + ')()')
     .replace(/\s+/g, ' ');

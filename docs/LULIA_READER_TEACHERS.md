@@ -38,8 +38,12 @@ Leave the focus blank for the full available video. Choose a length and optional
 
 ## Move grades in the right direction
 
-**Into Lulia.** Open the OptionC gradebook overview, choose Import grades, review the columns and students, then confirm the import in Lulia.
+**Into Lulia.** In the OptionC gradebook, choose **All Assignments** and one class. Click **Go** and wait for the scores. In Reader 1.3.2, choose **Import grades**, pick the matching Lulia class, then click **Review scores**.
 
-**Into OptionC.** Copy the reviewed assignment with **Copy for Reader or bookmark** in Lulia. Open the matching OptionC assignment, choose Fill grades and paste. Check the proposed fills and skips. Only matched, empty, editable points boxes qualify. Existing zeros stay in place. Review the results and press **Save Grades** yourself. For other gradebooks use a supported export or manual entry.
+**Using Excel.** Export the same OptionC view to Excel. In the matching Lulia gradebook, choose **Import scores from a file** and select the original workbook. Leave the headings and report rows in place.
+
+Check student matches, points, dates and categories before confirming. Lulia reads earned points, skips the cumulative grade and class averages, and leaves status codes such as M and H alone. A score of zero counts. Untick any assignments you want to leave out.
+
+**Into OptionC.** Copy the reviewed assignment with **Copy for Reader or bookmark** in Lulia. Open the matching OptionC assignment, choose **Fill grades**, paste, and click **Preview grades**. Reader recognizes class names such as “Grade 6 Math” and “Math 6 - Trimester 2” and checks the title after the date in **Change To**. Check the class, term, assignment and scores. Only matched, empty, editable points boxes qualify. Existing zeros stay in place. Click **Fill empty points boxes**, review the results and press **Save Grades** yourself. For other gradebooks use a supported export or manual entry.
 
 If you sign in after clicking Reader, or a handoff expires, return to the source tab and click Reader again. [School IT guidance](LULIA_READER_IT.md) · [Reader privacy](LULIA_READER_PRIVACY.md)

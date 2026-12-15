@@ -113,9 +113,15 @@ function OptionCReview({ teacher }) {
         <p className="mt-3" role="status">Reading your OptionC gradebook…</p>
       ) : (
         <div className="mt-3 space-y-3">
-          {attempted ? <p role="status">Lulia is still waiting for OptionC. Return to the same OptionC page and click your Lulia icon or bookmark again.</p>
-            : <p>Open a class gradebook in OptionC, then click {via === 'extension' ? 'the Lulia toolbar icon' : 'your 🟧 Lulia bookmark'}.</p>}
-          <Link href="/settings#bookmark" className="font-bold text-[var(--coral)] underline">Bookmark setup</Link>
+          {attempted && <p role="status">Lulia is still waiting for OptionC. Return to the same OptionC page and try again.</p>}
+          <ol className="ml-5 list-decimal space-y-2">
+            <li>Open the OptionC gradebook. Choose <strong>All Assignments</strong> and one class, then click <strong>Go</strong>.</li>
+            <li>When the scores appear, click <strong>Lulia Reader</strong> in Chrome and choose <strong>Import grades</strong>.</li>
+            <li>Choose the matching class in Lulia and click <strong>Review scores</strong>. Check the assignments and names before importing.</li>
+          </ol>
+          <p>To use a file instead, export that view to Excel. In your <Link href="/grades?view=gradebook"
+            className="font-bold text-[var(--coral)] underline">Lulia gradebook</Link>, choose <strong>Import scores from a file</strong>.</p>
+          <Link href="/settings#bookmark" className="font-bold text-[var(--coral)] underline">Set up the bookmark for other OptionC views</Link>
         </div>
       )}
       {preview && destination && (

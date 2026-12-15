@@ -63,12 +63,13 @@ async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_co
         cur.execute("SELECT student_id::text, class_number, display_name FROM students "
                     "WHERE class_id = %s::uuid AND active ORDER BY class_number", (cid,))
         roster = [dict(r) for r in cur.fetchall()]
+        try:
+            reading = (sf.read_score_table(content, assignment_title or "", roster) if source == "reader-table"
+                       else sf.read_scores(content, file.filename or "", roster, score_column))
+        except sf.FileProblem as problem:
+            raise HTTPException(status_code=422, detail=str(problem)) from problem
         if support_review:
             # No other grades or column metadata are needed to calculate the cutoff.
-            try:
-                reading = sf.read_score_table(content, assignment_title or "", roster)
-            except sf.FileProblem as problem:
-                raise HTTPException(status_code=422, detail=str(problem)) from problem
             return {**reading, "class": {"class_id": cid, "name": cls["name"]}, "fillable": [],
                     "roster": [{"name": s.get("display_name")} for s in roster]}
         earlier = sf.imported_columns(cur, cid, teacher_id)
@@ -78,19 +79,15 @@ async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_co
         typed_in = [{"key": f"c:{r['column_id']}", "title": r["title"],
                      "due_date": r["due_date"], "category": r["category"],
                      "points_possible": float(r["points_possible"]) if r["points_possible"] else None} for r in cur.fetchall()]
-        if source == "reader-table" or (file.filename or "").casefold() == sf.OPTIONC_BOOKMARK:
+        optionc = bool(reading.get("optionc_export"))
+        if source == "reader-table" or optionc:
             sf.attach_reviews(cur, cid, teacher_id, earlier + typed_in)
     finally:
         cur.close()
-    try:
-        reading = (sf.read_score_table(content, assignment_title or "", roster) if source == "reader-table"
-                   else sf.read_scores(content, file.filename or "", roster, score_column))
-    except sf.FileProblem as problem:
-        raise HTTPException(status_code=422, detail=str(problem)) from problem
     # A title may be reused on different sites or in different terms. Let the teacher choose the destination.
     same = {} if source == "reader-table" else sf.matches(
         earlier, reading["site"], reading["columns"],
-        optionc_bookmark=(file.filename or "").casefold() == sf.OPTIONC_BOOKMARK,
+        optionc_bookmark=optionc,
     )
     for column in reading["columns"]:
         column["match"] = same.get(column["id"])

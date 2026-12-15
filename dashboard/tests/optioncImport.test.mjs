@@ -23,6 +23,18 @@ test('generates an in-memory CSV with exact assignment metadata, zeroes and blan
   assert.equal(second, '"Chen, Sam","9.5",""');
 });
 
+test('Reader hands off only recognized assignment categories and keeps older headers intact', () => {
+  const incoming = { ...report, columns: [{ ...report.columns[0], category: 'homework' }, report.columns[1]] };
+  const event = { origin: 'https://nextgensms.optionc.com', source: destination,
+    data: { type: 'lulia-optionc-grades', nonce, via: 'extension', report: incoming } };
+  assert.equal(optioncMessage(event, destination, nonce), event.data);
+  const [line] = optioncCsv(incoming).split('\r\n');
+  const fields = [...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].slice(1).map(m => JSON.parse(m[1].replaceAll('""', '"')));
+  assert.deepEqual(fields, [['Fractions, part "A"', 10, '2026-12-01', 'homework'], ['Decimals', null, null]]);
+  incoming.columns[0].category = 'unknown';
+  assert.equal(optioncMessage(event, destination, nonce), null);
+});
+
 test('accepts only the expected OptionC opener, channel and bounded score data', () => {
   const event = { origin: 'https://nextgen.optionc.com', source: destination,
     data: { type: 'lulia-optionc-grades', nonce, bookmark: 7, report } };
