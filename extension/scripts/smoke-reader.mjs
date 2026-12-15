@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { readGrid } from '../../dashboard/src/lib/ixlGrid.mjs';
 import { readHmh } from '../../dashboard/src/lib/hmhContents.mjs';
+import { optioncMessage } from '../../dashboard/src/lib/optioncImport.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 if (!process.argv[2]) throw new Error('Pass the built reader directory.');
@@ -75,6 +76,27 @@ const scoreReceiver = '<h1>Review score table</h1>';
 
 const report = `<h1>Math Gradebook</h1><table aria-label="Class grades"><tr><th>Student</th><th data-points-possible="10">Fractions</th></tr>
 <tr><td>Alex Finch</td><td>8</td></tr></table>`;
+// OptionC's All Assignments view can put the scrolling roster in its own table.
+// There is no Student heading, and the C* summary is never an assignment.
+function optioncOverview(split) {
+  return `<!doctype html><main>
+    <label>View: <select><option>All Assignments</option></select></label>
+    <label>Class: <select name="classId"><option>Practice Math</option></select></label>
+    <table>
+      <tr><th></th><th>C*</th><th><a href="/assignment/1">Ratios</a></th><th><a href="/assignment/2">Angles</a></th></tr>
+      <tr><td>Included in C *?</td><td></td><td>(grade it)</td><td>(grade it)</td></tr>
+      <tr><td>Category:</td><td></td><td>Homework</td><td>Classwork</td></tr>
+      <tr><td>Due Date:</td><td></td><td>11/03/2026</td><td>11/05/2026</td></tr>
+      <tr><td>Total Points:</td><td></td><td>12</td><td>8</td></tr>
+      <tr><td>Average:</td><td></td><td>5.50</td><td>5.00</td></tr>
+    ${split ? '</table><div style="max-height:50px;overflow:auto"><table>' : ''}
+      <tr><td><a href="/student/1">Finch, Alex</a></td><td>75.00 [C]</td>
+        <td><a href="#"><span>11</span><span>91.67%</span></a></td><td>4 50.00% <i title="Late"></i></td></tr>
+      <tr><td><a href="/student/2">Grove, Sam</a></td><td>30.00 [F]</td><td>0 0.00%</td><td>6 75.00%</td></tr>
+      <tr><td><a href="/student/3">Moss, Robin</a></td><td></td><td>M</td><td>E</td></tr>
+      <tr><td><a href="/student/4">Reed, Jordan</a></td><td></td><td>X</td><td>H</td></tr>
+    </table>${split ? '</div>' : ''}</main>`;
+}
 const book = `<title>Grade 6 Science</title><iframe></iframe><script>
   function show(){const page=location.hash.match(/^#(pagefm\\d+)\\//);if(page)document.querySelector('iframe').src=page[1]+'.xhtml'}
   addEventListener('hashchange',show);show();
@@ -436,6 +458,52 @@ try {
   assert.deepEqual(gradeReceipt.report.rows[0],{name:'Alex Finch',scores:['8']});
   assert.equal(gradeReceipt.via,'extension');
 
+  for (const split of [true, false]) {
+    await gradebook.setContent(optioncOverview(split));
+    const cards = await picker(gradebook, videoHost);
+    assert.ok(await cards.query('button[data-action="import_grades"]'));
+    assert.equal(await cards.query('button[data-action="fill_grades"]'), 0);
+    assert.equal(await gradebook.locator('lulia-score-table').count(), 0);
+    const popup = gradebook.waitForEvent('popup');
+    await cards.press('button[data-action="import_grades"]');
+    const message = await receiveWithPopupFallback(gradebook, popup, 'lulia-optionc-grades');
+    const optioncReview = await popup;
+    const reviewUrl = new URL(optioncReview.url());
+    assert.equal(reviewUrl.origin + reviewUrl.pathname, lulia + '/grades/optionc');
+    assert.equal(optioncMessage({ origin: optionc, source: gradebook, data: message }, gradebook, reviewUrl.hash.slice(1)), message);
+    assert.deepEqual(message.report, {
+      className: 'Practice Math',
+      columns: [
+        { title: 'Ratios', points: 12, date: '2026-11-03', category: 'homework' },
+        { title: 'Angles', points: 8, date: '2026-11-05', category: 'classwork' },
+      ],
+      rows: [
+        { name: 'Finch, Alex', scores: ['11', '4'] },
+        { name: 'Grove, Sam', scores: ['0', '6'] },
+        { name: 'Moss, Robin', scores: ['', ''] },
+        { name: 'Reed, Jordan', scores: ['', ''] },
+      ],
+    });
+    await optioncReview.close();
+  }
+
+  for (const unsafe of [
+    optioncOverview(false).replace('4 50.00%', '4 75.00%'),
+    optioncOverview(true).replace('<td>M</td>', ''),
+    optioncOverview(true).replace('</table><div', '</table><h2>Different class</h2><div'),
+    optioncOverview(true).replace(/<span>[\d.]+%<\/span>|\s[\d.]+%/g, ''),
+  ]) {
+    await gradebook.setContent(unsafe);
+    const menu = await picker(gradebook, videoHost);
+    await menu.press('button[data-action="import_grades"]');
+    let alert;
+    for (let i = 0; i < 30 && !alert; i++) {
+      alert = await menu.query('[role="alert"]:not(:empty)');
+      if (!alert) await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    assert.ok(alert, 'An unsafe OptionC pairing stays on the page with guidance');
+  }
+
   const program = await open(hmh+'/ui/#/discover/SCI');
   const programWindow = program.waitForEvent('popup');
   await click(program);
@@ -491,6 +559,58 @@ try {
   assert.deepEqual(await marks(), ['0','7','9']);
   assert.equal(await entry.evaluate(()=>window.saves),0);
   if (process.argv[3]) await entry.screenshot({path:resolve(process.argv[3])});
+
+  // The current assignment page puts the class and term in one heading,
+  // and prefixes the selected assignment with its date.
+  await entry.goto(optionc + '/assignment-grades');
+  await entry.setContent(fill
+    .replace('<h1>Assignment Grades</h1><p>Grade 6 Math</p>',
+      '<div id="title"><span>ASSIGNMENT GRADES</span> <span>(Math 6 - Trimester 2)</span></div>')
+    .replace('<label>Assignment <select><option>Equivalent fractions</option></select></label>',
+      '<label>Change To: <select><option>12/15/2026 Equivalent fractions</option></select></label>' +
+      '<div><a href="/assignment/12">Equivalent fractions</a></div>'));
+  const setClass = name => entry.locator('#title span:last-child').evaluate((element, value) => {
+    element.textContent = '(' + value + ' - Trimester 2)';
+  }, name);
+  await previewFill();
+  assert.equal(await entry.locator('.lf-confirm').count(), 1, 'Math 6 and Grade 6 Math should match');
+  assert.deepEqual(await marks(), ['', '7', ''], 'Preview does not write points');
+  await setClass('Math 7');
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(), ['', '7', ''], 'A changed class invalidates the preview');
+  await entry.locator('.lf-close').click();
+  for (const other of ['Math 7', 'Math 6 Section B']) {
+    await setClass(other);
+    await previewFill();
+    assert.equal(await entry.locator('.lf-confirm').count(), 0, 'Cannot fill ' + other);
+    assert.deepEqual(await marks(), ['', '7', '']);
+    await entry.locator('.lf-close').click();
+  }
+  await setClass('Math 6');
+  await entry.evaluate(() => document.querySelector('select').add(new Option('12/01/2026 Equivalent fractions', 'another')));
+  await previewFill();
+  assert.equal(await entry.locator('.lf-confirm').count(), 0, 'Repeated titles with different dates are ambiguous');
+  await entry.locator('.lf-close').click();
+  await entry.evaluate(() => document.querySelector('select').remove(1));
+  await entry.evaluate(() => {
+    const control = document.querySelector('select');
+    const menu = document.createElement('span');
+    menu.setAttribute('role', 'combobox');
+    menu.textContent = control.selectedOptions[0].textContent;
+    control.replaceWith(menu);
+  });
+  await previewFill();
+  assert.equal(await entry.locator('.lf-confirm').count(), 1, 'Visible Change To menu matches the separate title');
+  await entry.locator('a[href="/assignment/12"]').evaluate(link => { link.textContent = 'Changed assignment'; });
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(), ['', '7', ''], 'Changed title stops a custom menu fill');
+  await entry.locator('.lf-close').click();
+  await entry.locator('a[href="/assignment/12"]').evaluate(link => { link.textContent = 'Equivalent fractions'; });
+  await previewFill();
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(), ['8', '7', '9'], 'Only empty boxes may be filled');
+  assert.deepEqual(await entry.evaluate(() => window.edited), []);
+  assert.equal(await entry.evaluate(() => window.saves), 0, 'The teacher still saves grades');
   console.log('Passed real Chrome toolbar checks for unrelated pages, blocked pop-ups, IXL, HMH and its eBook, OptionC import, and teacher-reviewed Fill.');
 } finally {
   await context.close();

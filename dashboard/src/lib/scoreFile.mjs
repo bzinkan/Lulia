@@ -1,6 +1,7 @@
 // Scores from a site's report file (Phase 139). The page reads a score the same way the server does
 // (tools/score_file.py), so the teacher sees what each student will get before anything is imported; the server
 // works the points out again from the scores as the file wrote them.
+import { CATEGORY_ORDER } from './gradebook.mjs';
 
 const PERCENT = /^(\d+(?:\.\d+)?)\s*%$/;
 const FRACTION = /^(\d+(?:\.\d+)?)\s*(?:\/|out of|of)\s*(\d+(?:\.\d+)?)$/;
@@ -53,12 +54,24 @@ function startingWorth(column, fill) {
   return '100';
 }
 
+/** Switching back to a new column restores the original OptionC title and points. */
+export function optioncDestination(column, target) {
+  return { fill: target?.key || '', title: target?.title || column.title, worth: startingWorth(column, target) };
+}
+
 /** Each column of the file as the teacher starts from it. */
 export function startingColumns(reading) {
   const site = (reading.site || '').trim();
   const fillable = Object.fromEntries((reading.fillable || []).map((f) => [f.key, f]));
   return (reading.columns || []).map((c) => {
     const fill = c.match && fillable[c.match] ? c.match : '';
+    if (reading.optionc_export) {
+      return {
+        id: c.id, on: Boolean(c.default), outOf: String(c.out_of ?? ''),
+        category: CATEGORY_ORDER.includes(c.category) ? c.category : 'classwork',
+        ...optioncDestination(c, fillable[fill]),
+      };
+    }
     const named = site && !reading.reader_table && !c.title.toLowerCase().includes(site.toLowerCase()) ? `${site} ${c.title}` : c.title;
     return { id: c.id, on: Boolean(c.default), title: named.slice(0, 120), outOf: String(c.out_of ?? ''), worth: startingWorth(c, fillable[fill]), fill };
   });
@@ -108,6 +121,9 @@ export function importProblems(reading, choices, pairs) {
     if (!choice.title.trim()) problems.push('Every column needs a name.');
     if (column.plain && !(Number(choice.outOf) > 0)) problems.push(`Say what ${choice.title || column.heading} is out of.`);
     if (!(Number(choice.worth) > 0 && Number(choice.worth) <= 1000)) problems.push(`Say what ${choice.title || column.heading} is worth (up to 1000 points).`);
+    if ((reading.optionc_export || reading.reader_table) && !columnPreview(column, choice, pairs).scores) {
+      problems.push(`Match a student's score for ${choice.title} or untick the column.`);
+    }
   }
   const ids = Object.values(pairs).filter(Boolean);
   if (new Set(ids).size !== ids.length) problems.push('Two lines of the file are paired with the same student.');
@@ -120,17 +136,18 @@ export function importBody({ reading, choices, pairs, site, category, day, markM
   for (const choice of choices.filter((c) => c.on)) {
     const column = reading.columns.find((c) => c.id === choice.id);
     const cells = Object.entries(column.values || {})
-      .filter(([key]) => pairs[key])
+      .filter(([key, raw]) => pairs[key] && (!reading.optionc_export || shareOf(raw, choice.outOf) !== null))
       .map(([key, raw]) => ({ student_id: pairs[key], raw: String(raw).slice(0, 40) }));
     const target = reading.fillable?.find(c => c.key === choice.fill);
     columns.push({
       ...(target?.review_token ? { review_token: target.review_token } : {}),
-      heading: column.heading, title: choice.title.trim().slice(0, 120), category,
+      heading: column.heading, title: choice.title.trim().slice(0, 120),
+      category: reading.optionc_export ? target?.category || choice.category : category,
       points_possible: Number(choice.worth), out_of: Number(column.plain ? choice.outOf : column.out_of) || 100,
       due_date: column.date || day || null, column_key: choice.fill || null, cells,
     });
   }
-  return { site: (site || '').trim().slice(0, 60) || null, mark_missing: Boolean(markMissing), columns };
+  return { site: (site || '').trim().slice(0, 60) || null, mark_missing: !reading.optionc_export && Boolean(markMissing), columns };
 }
 
 /** The note on an imported cell: what the file said. */

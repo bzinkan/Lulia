@@ -19,7 +19,8 @@ export function detectContext(url, sensitive, restricted, clips, reading) {
   if (!url.port && on('optionc.com')) {
     const fill = all('table#tblAssignmentGrades input.points').length;
     const table = all('table');
-    const gradebook = table.length && (all('h1,h2,h3').some(el => /\bgrade\s*book\b|\bclass grades\b/i.test(el.innerText))
+    const gradebook = table.length && (/^\/gradebook\/?$/i.test(url.pathname)
+      || all('h1,h2,h3').some(el => /\bgrade\s*book\b|\bclass grades\b/i.test(el.innerText))
       || table.some(el => /grade.?book|class.?grades/i.test(el.id + ' ' + el.getAttribute('aria-label'))));
     return fill || gradebook ? [option('gradebook', fill ? 'Fill this assignment' : 'School gradebook',
       fill ? 'OptionC · Check empty cells before saving' : 'OptionC · Review in Lulia',

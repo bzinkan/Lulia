@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  columnPreview, fileNote, importBody, importProblems, pointsFor, shareOf, startingColumns, startingPairs, takenBy,
+  columnPreview, fileNote, importBody, importProblems, optioncDestination, pointsFor, shareOf, startingColumns, startingPairs, takenBy,
 } from '../src/lib/scoreFile.mjs';
 
 // The same cases as tests/test_score_file.py: the page and the server read a score the same way.
@@ -99,4 +99,51 @@ test('Reader updates carry exactly the chosen grade column revision and leave it
   assert.equal(body.columns[0].marks, undefined);
   choices[0].worth='11';
   assert.ok(importProblems(reviewed,choices,pairs).some(message => /possible/.test(message)));
+});
+
+const optionc = {
+  ...reading, optionc_export: true, site: 'OptionC',
+  columns: [
+    { ...reading.columns[0], title: 'Area', heading: '[2026-11-21] Area', kind: 'number', out_of: 12,
+      plain: true, worth: 12, category: 'homework', values: { p1: '0', p3: '' } },
+    { ...reading.columns[1], default: true, category: 'custom', values: { p1: '8', p2: '10' }, out_of: 10, worth: 10 },
+  ],
+  fillable: [{ ...reading.fillable[0], title: 'My Area Quiz', category: 'quiz', review_token: 'r2' }],
+};
+
+test('OptionC keeps existing gradebook details, respects teacher choices and leaves missing cells alone', () => {
+  const choices = startingColumns(optionc);
+  const pairs = startingPairs(optionc);
+  assert.equal(choices[0].title, 'My Area Quiz');
+  assert.equal(choices[0].worth, '10');
+  assert.equal(choices[1].title, 'Points');
+  assert.equal(choices[1].category, 'classwork');
+  choices[1].category = 'test';
+  const args = { reading: optionc, choices, pairs, site: optionc.site, day: '2026-11-29', markMissing: true };
+  const body = importBody(args);
+  assert.equal(body.mark_missing, false);
+  assert.deepEqual(body.columns[0], {
+    heading: '[2026-11-21] Area', title: 'My Area Quiz', category: 'quiz', points_possible: 10, out_of: 12,
+    due_date: '2026-11-21', column_key: 'c:old', review_token: 'r2', cells: [{ student_id: 's1', raw: '0' }],
+  });
+  assert.equal(body.columns[1].category, 'test');
+  assert.equal(body.columns[1].due_date, '2026-11-29');
+  assert.deepEqual(body.columns[1].cells, [{ student_id: 's1', raw: '8' }]);
+
+  Object.assign(choices[0], optioncDestination(optionc.columns[0], null));
+  const fresh = importBody(args).columns[0];
+  assert.equal(fresh.title, 'Area');
+  assert.equal(fresh.category, 'homework');
+  assert.equal(fresh.points_possible, 12);
+  assert.equal(fresh.column_key, null);
+  assert.equal(fresh.review_token, undefined);
+});
+
+test('OptionC requires a matched numeric score in each selected assignment, including earned zeroes', () => {
+  const choices = startingColumns(optionc);
+  const pairs = startingPairs(optionc);
+  assert.deepEqual(importProblems(optionc, choices, pairs), []);
+  assert.ok(importProblems(optionc, choices, { ...pairs, p1: '' }).some(message => message.includes('My Area Quiz')));
+  choices[0].on = false;
+  assert.deepEqual(importProblems(optionc, choices, { ...pairs, p1: '', p2: 's2' }), []);
 });

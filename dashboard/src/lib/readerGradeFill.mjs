@@ -8,12 +8,24 @@ export function reviewedFillPlan(raw, page) {
       permission !== 'reader-fill') return { error: 'Copy these grades again using Copy for Reader in Lulia, or use your existing bookmark.' };
   if (!page.manual) return { error: 'Use the OptionC assignment page with a separate Save Grades button, or enter these scores manually.' };
   const normalize = s => String(s || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
-  const subject = s => normalize(s).replace(/\bmathematics\b/g, 'math').replace(/\bgrade\s+(?=\d)/g, '');
-  if (page.classes.filter(label => subject(label) === subject(fromClass)).length !== 1) {
-    return { error: 'The class does not match. Open the matching class in OptionC or enter grades manually.' };
+  const term = /\s+[-–—]\s*(?:trimester|quarter|semester|term)\s+\d+$/;
+  const classKey = value => {
+    const label = normalize(value).replace(/\bmathematics\b/g, 'math')
+      .replace(/\bgrade\s+(?=\d)/g, '').replace(/\b(\d{1,2})(?:st|nd|rd|th)(?:\s+grade)?\b/g, '$1');
+    const parts = /^(\d{1,2})\s+([a-z]+(?: [a-z]+)*)$/.exec(label);
+    return parts ? parts[2] + ' ' + parts[1] : label;
+  };
+  const target = page.classes.length === 1 ? normalize(page.classes[0]) : '';
+  const source = normalize(fromClass);
+  const matchesClass = label => classKey(source) === classKey(term.test(source) ? label : label.replace(term, ''));
+  if (!target || !matchesClass(target) || (page.classChoice && !matchesClass(normalize(page.classChoice)))) {
+    return { error: !target
+      ? 'Reader could not identify one OptionC class. Open Assignment Grades for the class you copied and try again.'
+      : 'Lulia has “' + fromClass + '” and OptionC shows “' + page.classes[0] + '”. Check the class and section. Nothing was filled.' };
   }
-  if (page.assignments.filter(label => normalize(label) === normalize(title)).length !== 1) {
-    return { error: 'The assignment does not match. Open the matching assignment and try again.' };
+  const selected = page.assignments.length === 1 ? normalize(page.assignments[0]) : '';
+  if (!selected || (normalize(title) !== selected && normalize(title) !== selected.replace(/^\d{1,2}\/\d{1,2}\/\d{4}\s+/, ''))) {
+    return { error: 'Select “' + title + '” under Change To in OptionC. Check for duplicate assignment titles before trying again.' };
   }
   if (!(Number(possible) > 0) || Number(possible) !== page.possible) {
     return { error: 'Check the assignment points possible. Nothing was filled.' };
@@ -96,21 +108,41 @@ function reviewedFill(plan) {
     const choices = selects.map(s => [s.selectedOptions[0]?.textContent || '', s.value]);
     const label = s => [s.id, s.name, s.getAttribute('aria-label'),
       ...Array.from(s.labels || []).map(l => Array.from(l.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' '))].join(' ');
-    const classPick = selects.filter(s => /class|section/i.test(label(s)));
-    const assignmentPick = selects.filter(s => /assignment/i.test(label(s)));
-    const unique = controls => {
+    const onAssignment = /^\/assignment-grades\/?$/i.test(location.pathname);
+    const dated = /^\d{1,2}\/\d{1,2}\/\d{4}\s+/;
+    const assignmentPick = selects.filter(s => /assignment/i.test(label(s)) ||
+      (onAssignment && (/change\s*to/i.test(label(s)) || dated.test(s.selectedOptions[0]?.textContent.trim() || ''))));
+    const classPick = selects.filter(s => !assignmentPick.includes(s) && /class|section/i.test(label(s)));
+    const unique = (controls, assignment = false) => {
       if (controls.length !== 1 || controls[0].selectedOptions.length !== 1) return [];
       const control = controls[0];
       const canonical = opt => opt.textContent.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
-      const selected = canonical(control.selectedOptions[0]);
-      return Array.from(control.options).filter(opt => canonical(opt) === selected).length === 1 ? [selected] : [];
+      const selected = control.selectedOptions[0].textContent.trim();
+      const key = opt => assignment ? canonical(opt).replace(dated, '') : canonical(opt);
+      return Array.from(control.options).filter(opt => key(opt) === key(control.selectedOptions[0])).length === 1 ? [selected] : [];
     };
     const classHeaders = shown('[data-class-name],h1 + p,h2 + p').filter(el => el.dataset.className ||
       /^assignment grades$/i.test(text(el.previousElementSibling)));
-    const classes = classPick.length ? unique(classPick) : classHeaders.map(el => el.dataset.className || text(el));
-    const assignments = assignmentPick.length ? unique(assignmentPick) : shown('[data-assignment-title]').map(el => el.dataset.assignmentTitle);
+    const pageText = doc.body.innerText;
+    const headings = onAssignment ? Array.from(pageText.matchAll(/^\s*assignment\s+grades\s*\(\s*([^()\r\n]{1,160})\s*\)\s*$/gim), m => m[1].trim()) : [];
+    const classChoice = unique(classPick)[0];
+    const classes = classPick.length && !classChoice ? [] : headings.length ? headings
+      : classChoice ? [classChoice] : classHeaders.map(el => el.dataset.className || text(el));
+    let assignments = assignmentPick.length ? unique(assignmentPick, true) : shown('[data-assignment-title]').map(el => el.dataset.assignmentTitle);
 
-    const totals = Array.from(doc.body.innerText.matchAll(/Assignment Total Points:\s*(\d+(?:\.\d+)?)(?![\d.,])/gi));
+    /* A custom Change To menu can expose only the rendered choice. Require the
+       dated selection and the separate assignment title to agree. */
+    if (onAssignment && !assignmentPick.length && !assignments.length) {
+      const header = pageText.split(/Assignment Total Points\s*:/i)[0];
+      const rendered = Array.from(header.matchAll(/^\s*change\s+to\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4}[ \t]+[^\r\n]+)$/gim), m => m[1].trim());
+      if (rendered.length === 1) {
+        const title = rendered[0].replace(dated, '');
+        const links = shown('a').filter(el => text(el) === title && !table.contains(el));
+        if (links.length === 1) assignments = rendered;
+      }
+    }
+
+    const totals = Array.from(pageText.matchAll(/Assignment Total Points\s*:\s*(\d+(?:\.\d+)?)(?![\d.,])/gi));
     const possible = totals.length === 1 ? Number(totals[0][1]) : 0;
     const manual = visible(table) && doc.querySelectorAll('#tblAssignmentGrades').length === 1 &&
       doc.querySelector('#tblAssignmentGrades') === table &&
@@ -128,7 +160,7 @@ function reviewedFill(plan) {
         !/\b(?:excused|exempt|excluded|missing|locked|ex)\b/i.test(status) && !/change all/i.test(name);
       return { box, name, before: box?.value, editable };
     });
-    return { classes, assignments, possible, manual, rows,
+    return { classes, classChoice, assignments, possible, manual, rows,
       stamp: JSON.stringify([location.href, choices, classes, assignments, possible, rows.map(r => r.name)]) };
   };
   const preview = () => {
@@ -138,7 +170,8 @@ function reviewedFill(plan) {
     const review = plan(raw, page);
     body.replaceChildren();
     if (review.error) { add(body, 'p', review.error); return; }
-    add(body, 'p', review.fromClass + ' · ' + review.title + ' · ' + review.possible + ' points');
+    add(body, 'p', review.fromClass + ' → ' + page.classes[0]);
+    add(body, 'p', page.assignments[0] + ' · ' + review.possible + ' points');
     add(body, 'strong', review.ready.length + ' to fill · ' + review.skips.length + ' skipped');
     const list = add(body, 'ul', '');
     list.style.cssText = 'padding-left:18px;max-height:40vh;overflow:auto';

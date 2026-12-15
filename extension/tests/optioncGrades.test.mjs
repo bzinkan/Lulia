@@ -100,3 +100,18 @@ test('Reader offers only unique empty editable matches on an exact, manually sav
   assert.ok(reviewedFillPlan(copied.replace('reader-fill','reader-paused'), page).error);
   assert.ok(reviewedFillPlan(copied.replace('\treader-fill',''),page).error);
 });
+
+test('Reader recognizes OptionC term labels and dated titles without dropping the section or guessing a class', () => {
+  const copied = 'Lulia scores\tDecimals\t5\tGrade 6 Math\tmath\t9\tclass-a\treader-fill\nFinch, Alex\t0';
+  const page = { manual: true, possible: 5, classes: ['Math 6 - Trimester 2'], assignments: ['12/15/2026 Decimals'],
+    rows: [{ name: 'Alex Finch', editable: true, before: '' }] };
+  for (const label of ['Grade 6 Math', '6th Grade Mathematics', 'Math 6', 'Math Grade 6']) {
+    assert.equal(reviewedFillPlan(copied.replace('Grade 6 Math', label), page).ready[0].score, '0');
+  }
+  for (const label of ['Math 6A', 'Math 6 - Section 2', 'Math 6 - Trimester 1', 'Math 7', 'Science 6', 'Math']) {
+    assert.ok(reviewedFillPlan(copied.replace('Grade 6 Math', label), page).error);
+  }
+  assert.ok(reviewedFillPlan(copied, { ...page, classes: ['Math 6','Math 7'] }).error);
+  assert.ok(reviewedFillPlan(copied, { ...page, classChoice: 'Math 7' }).error);
+  assert.ok(reviewedFillPlan(copied, { ...page, assignments: ['12/15/2026 Decimals 2'] }).error);
+});

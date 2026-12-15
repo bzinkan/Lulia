@@ -9,7 +9,7 @@ import { FileSpreadsheet, FileUp, Loader2, X } from 'lucide-react';
 import { apiFetch, apiRequest } from '@/lib/api';
 import { CATEGORY_LABELS, CATEGORY_ORDER } from '@/lib/gradebook.mjs';
 import {
-  SITES, columnPreview, importBody, importProblems, percent, pointsFor, startingColumns, startingPairs, takenBy,
+  SITES, columnPreview, importBody, importProblems, optioncDestination, percent, pointsFor, startingColumns, startingPairs, takenBy,
 } from '@/lib/scoreFile.mjs';
 
 const input = 'w-full px-2.5 py-1.5 rounded-lg text-[13px] outline-none';
@@ -82,6 +82,7 @@ function Columns({ reading, choices, setChoice, pairs, optionc }) {
       <tbody>
         {choices.map((choice) => {
           const column = reading.columns.find((c) => c.id === choice.id);
+          const target = fillable.find((f) => f.key === choice.fill);
           const preview = columnPreview(column, choice, pairs);
           const unsure = column.plain && !column.sure;
           return (
@@ -93,7 +94,15 @@ function Columns({ reading, choices, setChoice, pairs, optionc }) {
               <td className="px-2 py-1.5 min-w-[220px]">
                 <input value={choice.title} onChange={(e) => setChoice(choice.id, { title: e.target.value.slice(0, 120) })}
                   disabled={Boolean(choice.fill)} className={input} style={inputStyle} aria-label="Column name" />
+                {optionc && (
+                  <select aria-label={`Kind of work for ${choice.title}`} className={`${input} mt-1`} style={inputStyle}
+                    disabled={Boolean(target)} value={target?.category || choice.category}
+                    onChange={(e) => setChoice(choice.id, { category: e.target.value })}>
+                    {CATEGORY_ORDER.map((c) => <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>)}
+                  </select>
+                )}
                 <p className="text-[11.5px] mt-1" style={{ color: 'var(--text-light)' }}>
+                  {optionc && column.title !== choice.title && <>OptionC · {column.title} · </>}
                   {!optionc && column.heading !== choice.title && <>File: {column.heading} · </>}
                   <Range preview={preview} />
                   {column.date && <> · {column.date}</>}
@@ -113,19 +122,20 @@ function Columns({ reading, choices, setChoice, pairs, optionc }) {
                 )}
               </td>
               <td className="px-2 py-1.5 w-[90px]">
-                <input inputMode="decimal" disabled={fillable.some(f => f.key === choice.fill && f.review_token && f.points_possible)}
+                <input inputMode="decimal" disabled={Boolean(target?.review_token && target.points_possible)}
                   value={choice.worth} onChange={(e) => setChoice(choice.id, { worth: e.target.value })}
                   className={input} style={inputStyle} aria-label="Points it is worth" />
               </td>
               <td className="px-2 py-1.5 w-[190px]">
                 <select value={choice.fill} onChange={(e) => {
                   const fill = fillable.find((f) => f.key === e.target.value);
+                  if (optionc) return setChoice(choice.id, optioncDestination(column, fill));
                   setChoice(choice.id, { fill: e.target.value, ...(fill ? { title: fill.title, ...(fill.points_possible ? { worth: String(fill.points_possible) } : {}) } : {}) });
                 }} className={input} style={inputStyle} aria-label="Gradebook column it goes into">
                   <option value="">A new column</option>
                   {fillable.map((f) => <option key={f.key} value={f.key}>
                     {f.imported ? 'Update: ' : 'Fill: '}{f.title}
-                    {reading.reader_table ? [' · ', f.due_date || 'Undated', f.category && ' · ' + (CATEGORY_LABELS[f.category] || f.category)] : ''}
+                    {reading.reader_table || optionc ? [' · ', f.due_date || 'Undated', f.category && ' · ' + (CATEGORY_LABELS[f.category] || f.category)] : ''}
                   </option>)}
                 </select>
               </td>
@@ -202,9 +212,12 @@ function ScoreReview({ reading, choices, pairs }) {
       <summary className="cursor-pointer font-extrabold">Review scores by student</summary>
       <div className="mt-2 max-h-60 overflow-auto">
         <table className="w-full border-collapse">
-          <thead className="sticky top-0 bg-[var(--warm-card)]">
-            <tr><th scope="col" className={th}>Lulia student</th>
-              {columns.map(({ choice }) => <th key={choice.id} scope="col" className={th}>{choice.title}</th>)}
+          <thead className="sticky top-0 z-10 bg-[var(--warm-card)]">
+            <tr><th scope="col" className={`${th} sticky left-0 bg-[var(--warm-card)]`}>Lulia student</th>
+              {columns.map(({ choice, column }) => <th key={choice.id} scope="col" className={th}>
+                {choice.title}
+                {reading.optionc_export && column.date && <span className="block font-normal">{column.date}</span>}
+              </th>)}
             </tr>
           </thead>
           <tbody>
@@ -212,7 +225,7 @@ function ScoreReview({ reading, choices, pairs }) {
               const target = roster.get(pairs[person.key]);
               return (
                 <tr key={person.key} className="border-t border-[var(--border)]">
-                  <th scope="row" className="min-w-40 p-2 text-left">{target || person.name}
+                  <th scope="row" className="sticky left-0 min-w-40 p-2 text-left bg-[var(--warm-card)]">{target || person.name}
                     {!target && <span className="block font-normal">No student selected</span>}
                   </th>
                   {columns.map(({ choice, column, destination }) => {
@@ -239,12 +252,14 @@ function ScoreReview({ reading, choices, pairs }) {
 }
 
 export default function ScoreFileImport({ classId, initialFile, optioncClass, scoreTableTitle, scoreTableClass, onClose, onSaved }) {
-  const destinationName = optioncClass || scoreTableClass;
-  const reviewTitle = scoreTableTitle ? 'Review score table' : optioncClass ? 'Import OptionC grades into Lulia' : 'Import scores from a file';
   const picker = useRef(null);
   const readerImportId = useRef(null);
   const [file, setFile] = useState(null);
   const [reading, setReading] = useState(null);
+  const optionc = Boolean(optioncClass || reading?.optionc_export);
+  const review = optionc || Boolean(scoreTableTitle);
+  const destinationName = optioncClass || scoreTableClass || (optionc && reading?.class?.name);
+  const reviewTitle = scoreTableTitle ? 'Review score table' : optionc ? 'Import OptionC grades into Lulia' : 'Import scores from a file';
   const [choices, setChoices] = useState([]);
   const [pairs, setPairs] = useState({});
   const [site, setSite] = useState('');
@@ -255,12 +270,13 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
-  const start = useCallback((next) => {
+  const start = useCallback((result) => {
+    const next = optioncClass ? { ...result, optionc_export: true } : result;
     setReading(next);
     setChoices(startingColumns(next));
     setPairs(startingPairs(next));
     setSite(next.site || '');
-  }, []);
+  }, [optioncClass]);
 
   useEffect(() => {
     if (!initialFile) return undefined;
@@ -279,7 +295,15 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
   async function choose(chosen) {
     if (!chosen) return;
     setBusy(true); setError(null);
-    try { setFile(chosen); start(await readFile(classId, chosen, null)); } catch (e) { setError(problem(e)); setReading(null); }
+    try {
+      setFile(chosen);
+      const next = await readFile(classId, chosen, null);
+      if (next.optionc_export) {
+        setMarkMissing(false);
+        setDay('');
+      } else if (optionc) setDay(today());
+      start(next);
+    } catch (e) { setError(problem(e)); setReading(null); }
     setBusy(false);
     if (picker.current) picker.current.value = '';
   }
@@ -290,26 +314,16 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
     setBusy(false);
   }
 
-  const problems = useMemo(() => {
-    if (!reading) return [];
-    const invalid = importProblems(reading, choices, pairs);
-    if (destinationName && !invalid.length) {
-      const empty = choices.find((choice) => choice.on && !columnPreview(
-        reading.columns.find((column) => column.id === choice.id), choice, pairs,
-      ).scores);
-      if (empty) invalid.push(`Match a student's score for ${empty.title} or untick the column.`);
-    }
-    return invalid;
-  }, [reading, choices, pairs, destinationName]);
+  const problems = useMemo(() => reading ? importProblems(reading, choices, pairs) : [], [reading, choices, pairs]);
   const chosen = choices.filter((c) => c.on).length;
-  const needsDate = optioncClass && choices.some((choice) => choice.on && !reading?.columns.find((column) => column.id === choice.id)?.date);
+  const needsDate = optionc && choices.some((choice) => choice.on && !choice.fill && !reading?.columns.find((column) => column.id === choice.id)?.date);
   const blocked = problems[0] || (needsDate && !day ? 'Choose a date for assignments that have no date in OptionC.' : '');
 
   async function save() {
     if (blocked) { setError(blocked); return; }
     setBusy(true); setSaving(true); setError(null);
     try {
-      const body = importBody({ reading, choices, pairs, site, category, day, markMissing: !scoreTableTitle && markMissing });
+      const body = importBody({ reading, choices, pairs, site, category, day, markMissing: !review && markMissing });
       if (scoreTableTitle) {
         readerImportId.current ||= crypto.randomUUID();
         body.source = 'reader-table';
@@ -361,7 +375,11 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
                 className="action-primary mt-3 px-4 py-2 rounded-xl text-[13px] font-extrabold inline-flex items-center gap-1.5">
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />} Choose a file
               </button>
-              <Link href="/grades/optionc" className="mt-3 block text-[13px] font-bold text-[var(--coral)] underline">Import from OptionC</Link>
+              <p className="mt-3 text-[13px]" style={{ color: 'var(--text-mid)' }}>
+                In OptionC, select <strong>All Assignments</strong> and one class, click <strong>Go</strong>, then export to Excel.
+                Choose the downloaded file here without editing it.
+              </p>
+              <Link href="/grades/optionc" className="mt-1 block text-[13px] font-bold text-[var(--coral)] underline">Import from OptionC with Lulia Reader</Link>
             </div>
           ) : (
             <>
@@ -381,22 +399,22 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
                 </p>
               )}
 
-              <div className="grid sm:grid-cols-3 gap-2 mb-3">
-                {!destinationName && <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Where is it from?
+              {(!optionc || needsDate) && <div className="grid sm:grid-cols-3 gap-2 mb-3">
+                {!review && <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Where is it from?
                   <input list="score-file-sites" value={site} onChange={(e) => setSite(e.target.value.slice(0, 60))} placeholder="i-Ready"
                     className={`${input} mt-1`} style={inputStyle} />
                   <datalist id="score-file-sites">{SITES.map((s) => <option key={s} value={s} />)}</datalist>
                 </label>}
-                <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Kind of work
+                {!optionc && <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>Kind of work
                   <select value={category} onChange={(e) => setCategory(e.target.value)} className={`${input} mt-1`} style={inputStyle}>
                     {CATEGORY_ORDER.map((c) => <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>)}
                   </select>
-                </label>
-                {(!optioncClass || needsDate) && <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>
-                  {optioncClass ? 'Date for undated assignments' : 'Date'}
-                  <input type="date" value={day} onChange={(e) => setDay(e.target.value)} className={`${input} mt-1`} style={inputStyle} />
                 </label>}
-              </div>
+                <label className="block text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>
+                  {optionc ? 'Date for undated assignments' : 'Date'}
+                  <input type="date" value={day} onChange={(e) => setDay(e.target.value)} className={`${input} mt-1`} style={inputStyle} />
+                </label>
+              </div>}
 
               {reading.layout === 'long' && reading.score_columns.length > 1 && (
                 <label className="flex items-center gap-2 text-[12.5px] mb-2" style={{ color: 'var(--text-mid)' }}>
@@ -410,7 +428,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
 
               <div className="flex items-center gap-3 mb-1">
                 <p className="text-[13px] font-extrabold" style={{ color: 'var(--text-dark)' }}>
-                  {reading.layout === 'long' ? `Each ${(reading.activity_heading || 'activity').toLowerCase()} in the file` : 'Columns of scores in the file'}
+                  {optionc ? 'OptionC assignments' : reading.layout === 'long' ? `Each ${(reading.activity_heading || 'activity').toLowerCase()} in the file` : 'Columns of scores in the file'}
                 </p>
                 {choices.length > 3 && (
                   <>
@@ -419,7 +437,9 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
                   </>
                 )}
               </div>
-              <Columns reading={reading} choices={choices} setChoice={setChoice} pairs={pairs} optionc={Boolean(optioncClass)} />
+              <div className="overflow-x-auto">
+                <Columns reading={reading} choices={choices} setChoice={setChoice} pairs={pairs} optionc={optionc} />
+              </div>
               {reading.more_columns > 0 && (
                 <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
                   The file has {reading.more_columns} more. Lulia shows the first {reading.columns.length}: download fewer at a time to import the rest.
@@ -437,15 +457,15 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
                 </p>
               )}
               <People reading={reading} pairs={pairs} setPair={setPair} />
-              {destinationName && <ScoreReview reading={reading} choices={choices} pairs={pairs} />}
+              {review && <ScoreReview reading={reading} choices={choices} pairs={pairs} />}
 
-              {!destinationName && <fieldset className="text-[12.5px]" style={{ color: 'var(--text-dark)' }}>
+              {!review && <fieldset className="text-[12.5px]" style={{ color: 'var(--text-dark)' }}>
                 <legend className="font-extrabold mb-1">Students on your class list with no score in a column</legend>
                 <label className="flex items-center gap-2"><input type="radio" checked={!markMissing} onChange={() => setMarkMissing(false)} /> Leave their cells as they are</label>
                 <label className="flex items-center gap-2"><input type="radio" checked={markMissing} onChange={() => setMarkMissing(true)} /> Mark them missing</label>
               </fieldset>}
               <p className="text-[11.5px] mt-2" style={{ color: 'var(--text-light)' }}>
-                {destinationName ? 'Blank, missing, and excused scores are left alone. Scores you typed in Lulia are kept.'
+                {review ? 'Blank, hidden, missing, and excused scores are left alone. Scores you typed in Lulia are kept.'
                   : 'A score you typed yourself is never replaced. Importing the same file again later updates these columns.'}
               </p>
             </>

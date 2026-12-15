@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from datetime import datetime
 
 import httpx
 import pytest
@@ -217,10 +218,74 @@ Skill,Jordan Reed,Maya Flint
         sf.read_scores(b"\xd0\xcf\x11\xe0old", "scores.xls", ROSTER)
 
 
+def _optionc_export_rows():
+    return [
+        ["Gradebook"], [datetime(2026, 12, 15)], [], ["Math"], [], ["All Assignments"],
+        [None, "C*", "Exit ticket", "Practice", "Exit ticket", "Unscored"],
+        ["Included in C *?", None, "Yes", "Yes", "Yes", "Yes"],
+        ["Category:", None, "Classwork", "Homework", "Classwork", "Classwork"],
+        ["Due Date:", None, datetime(2026, 12, 9), datetime(2026, 12, 8), datetime(2026, 12, 7), datetime(2026, 12, 6)],
+        ["Total Points:", None, 5, 10, 17, 10],
+        ["Average:", None, 2.5, 8.25, 14, None],
+        ["Reed, Jordan", "81.25 [C]", "5 100.00%", "7 70.00%", "14 82.35%", "X"],
+        ["Flint, Maya", "0.00 [F]", "0 0.00%", "E", "H", None],
+        ["Stone, Avery", None, "M", "C", "I", "X"],
+        ["Low, Noah A.", "95.00 [A]", None, "9.5  95.00%", "X", None],
+    ]
+
+
+def test_optionc_excel_export_reads_the_assignment_grid_without_a_student_heading():
+    file = _xlsx({"Gradebook": _optionc_export_rows()})
+    report = sf.read_scores(file, "Gradebook (1).xlsx", ROSTER)
+    assert report["site"] == "OptionC" and report["optionc_export"]
+    assert report["sheet"] == "Gradebook" and report["header_row"] == 7
+    assert [(p["name"], p["student_id"]) for p in report["people"]] == [
+        ("Reed, Jordan", "s1"), ("Flint, Maya", "s2"), ("Stone, Avery", "s3"), ("Low, Noah A.", None),
+    ]
+    assert [(c["title"], c["date"], c["worth"], c["out_of"]) for c in report["columns"]] == [
+        ("Exit ticket", "2026-12-09", 5, 5), ("Practice", "2026-12-08", 10, 10), ("Exit ticket", "2026-12-07", 17, 17),
+    ]
+    assert all(c["default"] and c["sure"] and c["heading"] == f"[{c['date']}] {c['title']}" for c in report["columns"])
+    assert [c["category"] for c in report["columns"]] == ["classwork", "homework", "classwork"]
+    assert [c["values"] for c in report["columns"]] == [
+        {"p1": "5", "p2": "0"}, {"p1": "7", "p4": "9.5"}, {"p1": "14"},
+    ]
+
+
+def test_optionc_export_also_reads_csv_with_text_dates():
+    rows = _optionc_export_rows()
+    rows[9][2:] = [day.strftime("%m/%d/%Y") for day in rows[9][2:]]
+    file = io.StringIO()
+    csv.writer(file).writerows(rows)
+    report = sf.read_scores(file.getvalue().encode(), "scores.csv", ROSTER)
+    assert report["site"] == "OptionC" and report["columns"][0]["date"] == "2026-12-09"
+    assert report["columns"][0]["values"] == {"p1": "5", "p2": "0"}
+
+
+@pytest.mark.parametrize(("row", "col", "value"), [
+    (13, 0, "Jordan Reed"),             # duplicate student, reversed order
+    (9, 4, datetime(2026, 12, 9)),     # same assignment title and date
+    (10, 2, 0),                        # unusable total points
+    (12, 3, "7 80.00%"),               # points disagree with the percentage
+])
+def test_optionc_export_rejects_ambiguous_or_inconsistent_data(row, col, value):
+    rows = _optionc_export_rows()
+    rows[row][col] = value
+    with pytest.raises(FileProblem, match="OptionC"):
+        sf.read_scores(_xlsx({"Gradebook": rows}), "Gradebook.xlsx", ROSTER)
+
+
+def test_gradebook_filename_alone_does_not_trigger_optionc_import():
+    file = _xlsx({"Scores": [["Student", "Quiz"], ["Jordan Reed", "8/10"]]})
+    report = sf.read_scores(file, "Gradebook (1).xlsx", ROSTER)
+    assert report["site"] is None and not report.get("optionc_export")
+    assert report["columns"][0]["values"] == {"p1": "8/10"}
+
+
 def test_optionc_bookmark_uses_assignment_dates_and_points():
     data = io.StringIO()
     csv.writer(data).writerows([
-        ["Student Name", json.dumps(["Test Date", 20, "2026-11-13"]),
+        ["Student Name", json.dumps(["Test Date", 20, "2026-11-13", "test"]),
          json.dumps(["Decimals (out of 10) [2026-11-13]", None, None])],
         ["Rivera Mia", "75%", "0.5"],
         ["Chen Sam", "14", "1"],
@@ -229,6 +294,7 @@ def test_optionc_bookmark_uses_assignment_dates_and_points():
     assert report["site"] == "OptionC"
     test, decimals = report["columns"]
     assert (test["title"], test["date"], test["worth"], test["out_of"]) == ("Test Date", "2026-11-13", 20, 20)
+    assert test["category"] == "test"
     assert decimals["title"] == "Decimals (out of 10) [2026-11-13]"
     assert decimals["date"] is None and decimals["out_of"] is None and not decimals["sure"]
     assert decimals["values"] == {"p1": "0.5", "p2": "1"}
@@ -311,7 +377,7 @@ def _headers(t):
 
 def _read(t, cid, content=API_FILE, name="iready.csv"):
     return httpx.post(f"{_base()}/classes/{cid}/score-file/read", headers=_headers(t), timeout=20,
-                      files={"file": (name, content, "text/csv")})
+                      files={"file": (name, content)})
 
 
 def _import_body(reading, **extra):
@@ -391,6 +457,39 @@ def test_an_import_can_fill_a_column_the_teacher_added(book):
     grid = httpx.get(f"{_base()}/classes/{cid}?term_id=all", headers=_headers(a), timeout=20).json()
     cells = {s["student_id"]: s["cells"][key] for s in grid["students"]}
     assert cells[ids[1]]["earned"] == 16 and cells[ids[2]]["earned"] == 20
+
+
+def test_optionc_upload_previews_existing_destinations_for_the_class_teacher(book):
+    a, b, cid, ids = book
+    file = _xlsx({"Gradebook": _optionc_export_rows()})
+    assert _read(b, cid, file, "Gradebook (1).xlsx").status_code == 403
+    added = httpx.post(f"{_base()}/classes/{cid}/columns", headers=_headers(a), timeout=15,
+                       json={"title": "Practice", "category": "homework", "points_possible": 10})
+    assert added.status_code == 200, added.text
+    result = _read(a, cid, file, "Gradebook (1).xlsx")
+    assert result.status_code == 200, result.text
+    preview = result.json()
+    assert preview["site"] == "OptionC" and preview["people"][0]["student_id"] == ids[1]
+    assert all(c["match"] is None for c in preview["columns"])
+    choice = next(c for c in preview["fillable"] if c["key"] == added.json()["key"])
+    assert choice["marks"] == {} and choice["review_token"]
+
+    body = _import_body(preview)
+    for incoming, column in zip(body["columns"], preview["columns"], strict=True):
+        incoming.update(title=column["title"], points_possible=column["worth"],
+                        due_date=column["date"], category=column["category"])
+    url = f"{_base()}/classes/{cid}"
+    result = httpx.put(url + "/score-file", headers=_headers(a), json=body, timeout=20)
+    assert result.status_code == 200, result.text
+    keys = [column["key"] for column in result.json()["columns"]]
+    grid = httpx.get(url + "?term_id=all", headers=_headers(a), timeout=20).json()
+    cells = {s["student_id"]: s["cells"] for s in grid["students"]}
+    assert [cells[ids[1]][key]["earned"] for key in keys] == [5, 7, 14]
+    assert cells[ids[2]][keys[0]]["earned"] == 0
+    assert all(cells[ids[2]][key]["state"] == "empty" for key in keys[1:])
+    assert all(cells[ids[3]][key]["state"] == "empty" for key in keys)
+    again = _read(a, cid, file, "Gradebook.xlsx").json()
+    assert [column["match"] for column in again["columns"]] == keys
 
 
 def test_reader_review_and_save_keep_existing_marks_and_do_not_mark_missing(book):
