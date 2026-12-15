@@ -31,6 +31,7 @@ from src.lms_agents.tools.slide_answers import Answers, Shape, UnreadableSlides
 log = logging.getLogger(__name__)
 
 TEMPLATE = "own_slides"
+FORM = "form"            # the same setup holding a teacher's own Google Form: ``kind`` in its meta (form_answers)
 STATUS = "classroom"
 LAYOUT = 1
 MAX_BOXES = 120
@@ -47,6 +48,10 @@ MORE_TYPING = sa.MORE_TYPING
 
 _NAME = re.compile(r"^\s*(?:student'?s?\s+|first\s+|last\s+|your\s+)?name\b", re.I)
 _PLACEHOLDER = re.compile(r"^(?:(?:click|type|write)\b.{0,40}|.{0,30}\bhere)\.?$", re.I)
+
+
+KEY_KEPT = {False: "The key is saved, so Lulia keeps these boxes. Change the answers instead.",
+            True: "The key is saved, so Lulia keeps these questions. Change the answers instead."}
 
 
 class OwnSlidesError(ValueError):
@@ -214,10 +219,7 @@ def draft_key(layout: dict, *, roster=None, teacher_id: Optional[str] = None, cl
     """``{box number: {answer, kind, alternatives, unsure}}`` for what the model could work out.
     Every name on the class lists is hidden first and put back after (decision 10). Empty when no
     model is set up or the call fails: the teacher types the key."""
-    from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
-    from src.lms_agents.tools.llm_usage import usage_context
-
-    if not layout["boxes"] or (client is None and not llm_api_key()):
+    if not layout["boxes"]:
         return {}
     by_slide: dict[int, list[dict]] = {}
     for box in layout["boxes"]:
@@ -230,22 +232,33 @@ def draft_key(layout: dict, *, roster=None, teacher_id: Optional[str] = None, cl
         if boxes or words:
             slides.append({"slide": index + 1, "words": words,
                            "boxes": [{"n": box["number"], "answers": box["label"] or "(no line beside it)"} for box in boxes]})
+    return ask_key(KEY_SYSTEM, {"slides": slides}, {box["number"] for box in layout["boxes"]}, roster=roster,
+                   teacher_id=teacher_id, client=client)
+
+
+def ask_key(system: str, payload: dict, wanted: set[int], *, roster=None, teacher_id: Optional[str] = None,
+            client=None) -> dict[int, dict]:
+    """The one model call behind a draft key, for slides and for a teacher's own Google Form (``form_answers``)."""
+    from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
+    from src.lms_agents.tools.llm_usage import usage_context
+
+    if not wanted or (client is None and not llm_api_key()):
+        return {}
     if roster is not None:
-        slides = roster.hide_all(slides)
+        payload = roster.hide_all(payload)
     try:
         model = client or get_client(api_key=llm_api_key())
         with usage_context(agent="own_slides_key", teacher_id=teacher_id):
             response = model.messages.create(
-                model=key_model(), max_tokens=min(8000, 400 + 160 * len(layout["boxes"])), temperature=0,
-                system=KEY_SYSTEM,
-                messages=[{"role": "user", "content": json.dumps({"slides": slides}, ensure_ascii=False)}],
+                model=key_model(), max_tokens=min(8000, 400 + 160 * len(wanted)), temperature=0,
+                system=system,
+                messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
             )
         text = response_text(response)
         data = json.loads(text[text.find("{"):text.rfind("}") + 1])
     except Exception as exc:  # noqa: BLE001 - the teacher can type every answer
         log.warning(f"[own_slides] key draft failed: {exc}")
         return {}
-    wanted = {box["number"] for box in layout["boxes"]}
     out: dict[int, dict] = {}
     for item in data.get("answers") or [] if isinstance(data, dict) else []:
         try:
@@ -256,12 +269,14 @@ def draft_key(layout: dict, *, roster=None, teacher_id: Optional[str] = None, cl
             continue
         restore = roster.restore if roster is not None else (lambda v: v)
         alternatives = item.get("alternatives") if isinstance(item.get("alternatives"), list) else []
+        picks = item.get("answers") if isinstance(item.get("answers"), list) else []
         out[number] = {
             "answer": _clip(restore(item.get("answer")), MAX_ANSWER),
             "kind": "open" if item.get("kind") == "open" else "exact",
             "alternatives": [a for a in (_clip(restore(a), 200) for a in alternatives[:4]) if a],
             "unsure": _clip(restore(item.get("unsure")), 200) or None,
             "not_an_answer": item.get("not_an_answer") is True,
+            **({"answers": [str(restore(pick)) for pick in picks[:30] if pick]} if picks else {}),
         }
     return out
 
@@ -287,9 +302,14 @@ def key_columns(layout: dict, items: dict[int, dict]) -> tuple[list[dict], dict]
         item = items.get(box["number"]) or {}
         if not item.get("graded", True) or not float(item.get("points") or 0):
             continue
-        questions.append({"question_number": box["number"], "question_text": question_text(layout, box),
-                          "label": box["label"], "slide": box["slide"] + 1,
-                          "question_type": "open" if item.get("kind") == "open" else "short"})
+        question = {"question_number": box["number"], "question_text": question_text(layout, box),
+                    "label": box["label"], "slide": box["slide"] + 1,
+                    "question_type": "open" if item.get("kind") == "open" else "short"}
+        if layout.get("kind") == FORM:          # a question of a Form is its own words, and its choices (form_answers)
+            question["question_text"] = box["label"]
+            if box.get("options"):
+                question.update(options=box["options"], question_type="multi_select" if box["type"] == "multi" else "multiple_choice")
+        questions.append(question)
         key.append({"question_number": box["number"], "correct_answer": _clip(item.get("answer"), MAX_ANSWER),
                     "acceptable_alternatives": list(item.get("alternatives") or [])[:6],
                     "points": float(item.get("points") or 1),
@@ -306,12 +326,20 @@ def own_meta(row: dict) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
+def _first_items(layout: dict, drafted: dict[int, dict]) -> dict[int, dict]:
+    if layout.get("kind") == FORM:
+        from src.lms_agents.tools import form_answers
+        return form_answers.own_items(layout, drafted)
+    return {box["number"]: _item(drafted.get(box["number"])) for box in layout["boxes"]}
+
+
 def create(cur, *, teacher_id: str, class_id: str, title: str, file_id: str, course_id: str, coursework_id: str,
            layout: dict, drafted: dict[int, dict]) -> str:
     """Store the setup: every box with Lulia's draft answer, not yet checked by the teacher."""
     from psycopg2.extras import Json
 
-    items = {box["number"]: _item(drafted.get(box["number"])) for box in layout["boxes"]}
+    items = _first_items(layout, drafted)
+    form = layout.get("kind") == FORM
     questions, key = key_columns(layout, items)
     meta = {"file_id": file_id, "course_id": course_id, "coursework_id": coursework_id, "checked": False,
             "items": {str(n): item for n, item in items.items()}, **layout}
@@ -319,8 +347,9 @@ def create(cur, *, teacher_id: str, class_id: str, title: str, file_id: str, cou
     cur.execute(
         """INSERT INTO assignments (assignment_id, class_id, teacher_id, title, output_template_id, output_format,
                                     questions, answer_key, content_json, status, visibility, renderer, version, created_at)
-           VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, 'google_slides', %s, %s, %s, %s, 'private', 'own', 1, NOW())""",
-        (aid, class_id, teacher_id, _clip(title, 200) or "My slides", TEMPLATE, Json(questions), Json(key),
+           VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, 'private', 'own', 1, NOW())""",
+        (aid, class_id, teacher_id, _clip(title, 200) or ("My quiz" if form else "My slides"), TEMPLATE,
+         "google_form" if form else "google_slides", Json(questions), Json(key),
          Json({"title": _clip(title, 200), "questions": questions, "own_slides": meta}), STATUS),
     )
     return aid
@@ -333,8 +362,8 @@ def redo(cur, row: dict, layout: dict, drafted: dict[int, dict]) -> None:
 
     meta = own_meta(row)
     if meta.get("checked"):
-        raise OwnSlidesError("The key is saved, so Lulia keeps these boxes. Change the answers instead.")
-    items = {box["number"]: _item(drafted.get(box["number"])) for box in layout["boxes"]}
+        raise OwnSlidesError(KEY_KEPT[meta.get("kind") == FORM])
+    items = _first_items(layout, drafted)
     questions, key = key_columns(layout, items)
     fresh = {"file_id": meta.get("file_id"), "course_id": meta.get("course_id"), "coursework_id": meta.get("coursework_id"),
              "checked": False, "items": {str(n): item for n, item in items.items()}, **layout}
@@ -349,12 +378,14 @@ def save_key(cur, row: dict, edits: list[dict]) -> dict:
     from psycopg2.extras import Json
 
     meta = dict(own_meta(row))
-    numbers = {box["number"] for box in meta.get("boxes") or []}
+    form = meta.get("kind") == FORM
+    word = "question" if form else "box"
+    boxes = {box["number"]: box for box in meta.get("boxes") or []}
     items = {int(n): dict(item) for n, item in (meta.get("items") or {}).items()}
     for edit in edits:
         number = int(edit["number"])
-        if number not in numbers:
-            raise OwnSlidesError("That box is not on these slides.")
+        if number not in boxes:
+            raise OwnSlidesError("That question is not in this Form." if form else "That box is not on these slides.")
         item = items.setdefault(number, {})
         item["answer"] = _clip(edit.get("answer"), MAX_ANSWER)
         item["graded"] = bool(edit.get("graded", True))
@@ -365,13 +396,18 @@ def save_key(cur, row: dict, edits: list[dict]) -> dict:
             points = 1.0
         item["points"] = min(100.0, max(0.5, round(points * 2) / 2))
         item["alternatives"] = [a for a in (_clip(a, 200) for a in (edit.get("alternatives") or [])[:6]) if a]
+        if form and boxes[number].get("options"):          # its key is the choices ticked, in the Form's own words
+            from src.lms_agents.tools import form_answers
+            ticked = set(edit.get("answers") or [])
+            item["answers"] = [option for option in boxes[number]["options"] if option in ticked]
+            item.update(form_answers.pick_key(boxes[number]["type"], item["answers"]), kind="exact")
     graded = [n for n, item in items.items() if item.get("graded", True)]
     if not graded:
-        raise OwnSlidesError("Grade at least one box.")
+        raise OwnSlidesError(f"Grade at least one {word}.")
     missing = [n for n in graded if not items[n].get("answer")]
     if missing:
-        raise OwnSlidesError(f"Give an answer for box {missing[0]}, or leave it ungraded.")
-    layout = {"slides": meta.get("slides") or [], "boxes": meta.get("boxes") or []}
+        raise OwnSlidesError(f"Give an answer for {word} {missing[0]}, or leave it ungraded.")
+    layout = {"kind": meta.get("kind"), "slides": meta.get("slides") or [], "boxes": meta.get("boxes") or []}
     questions, key = key_columns(layout, items)
     meta.update(items={str(n): item for n, item in items.items()}, checked=True)
     content = dict(row.get("content_json") or {})
@@ -396,8 +432,12 @@ def view(row: dict) -> dict:
                                                                            ("alternatives", []), ("unsure", None),
                                                                            ("points", 1), ("graded", True),
                                                                            ("why_off", None))},
+            **({"type": box["type"], "options": box.get("options") or [],
+                **{k: (items.get(str(box["number"])) or {}).get(k, d) for k, d in (("answers", []), ("from_form", False))}}
+               if meta.get("kind") == FORM else {}),
         } for box in boxes]})
     return {"assignment_id": str(row["assignment_id"]), "title": row.get("title"), "checked": bool(meta.get("checked")),
+            "kind": FORM if meta.get("kind") == FORM else "slides",
             "slides": slides, "boxes": len(meta.get("boxes") or []), "as_assigned": meta.get("as_assigned"),
             "changed_after": bool(meta.get("changed_after"))}
 

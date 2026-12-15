@@ -31,6 +31,10 @@ Test with pilot coursework and synthetic scores before broadening the Google rol
 
 Slides the teacher made (Phase 143) are listed too, and set up once: the chooser opens on the file the class was given (the coursework's own attachment, often titled "[Template] ..."), Lulia finds the boxes and drafts a key, and the teacher saves it. Their scores cannot be sent back to Classroom, because Google allows it only for coursework the same Google project created.
 
+Google Forms quizzes (Phase 205) are in the same list. A Form Lulia made is read and graded at once. A Form the teacher made is set up once: they choose it in Google's chooser, and Lulia takes its questions and answer key from the Form for the teacher to check. Responses are read with the Forms API under the same `drive.file` permission, so the consent screen does not change; `forms.googleapis.com` must be on in the Drive OAuth project, as it already is for making Forms. Responses are matched by the name students type on the Form. One that fits nobody, or two students, waits for the teacher.
+
+Check with one real Form on the live site: that the assignment is in the list (Classroom decides what address it gives for a Form), that the responses come in, and that **Open response** opens the right one.
+
 Check these with pilot students before relying on it: that a chosen copy opens, that a copy's `userId` is the one in the course's student list, and that a real exported copy reads the same as the file it came from.
 
 ## On the live site

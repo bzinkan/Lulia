@@ -1,4 +1,4 @@
-"""Student slides turned in on Google Classroom, graded as drafts (Phase 126).
+"""Student slides and Google Forms quizzes done on Google Classroom, graded as drafts (Phase 126).
 
 Everything here runs on the teacher's tap. A Classroom assignment is one of ours when it
 gives every student a copy of a Slides file Lulia made (``google_exports``), whether it
@@ -10,6 +10,12 @@ the teacher selects it in Google's own chooser. ``slide_answers`` reads the type
 with no model, the grader marks them, and every paper is a draft until it is approved
 (decision 40). A copy is read and let go: neither the file nor a student's Google id is
 kept. Scores go back only when the teacher sends them, as draft grades.
+
+A Google Forms quiz is graded the same way. It is ours when it is a Form Lulia made
+(``google_exports``), and the teacher's own is set up the way their slides are, from the Form's
+own questions and key. There is no copy to open: every student's answers are in the Form's
+responses, which ``form_answers`` reads and gives to the student whose name is on them. A response
+whose student code cannot tell is shown to the teacher, who says whose it is.
 """
 from __future__ import annotations
 
@@ -23,7 +29,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from src.lms_agents.tools import google_integration_sync as sync
-from src.lms_agents.tools import own_slides, slide_answers, student_slides
+from src.lms_agents.tools import form_answers, own_slides, slide_answers, student_slides
+from src.lms_agents.tools.google_exports import FORMS
 from src.lms_agents.tools.google_integration_sync import CLASSROOM, DRIVE, SyncError, _q, api_for, transaction
 
 log = logging.getLogger(__name__)
@@ -44,7 +51,8 @@ STARTED = ("CREATED", "RECLAIMED_BY_STUDENT")
 BLANK = "blank"
 
 WORK_FIELDS = ("id,title,alternateLink,state,creationTime,scheduledTime,dueDate,maxPoints,associatedWithDeveloper,"
-               "materials(driveFile(driveFile(id,title,alternateLink),shareMode))")
+               "materials(driveFile(driveFile(id,title,alternateLink),shareMode),form(formUrl,responseUrl,title),"
+               "link(url,title))")
 SUBMISSION_FIELDS = ("id,userId,state,late,draftGrade,assignedGrade,"
                      "assignmentSubmission(attachments(driveFile(id,alternateLink)))")
 NOT_SURE_WHO = "Lulia matched this student by first and last name, so check it is the right one."
@@ -55,6 +63,13 @@ NO_BOXES_CHANGED = ("Lulia found no empty boxes on these slides. They were chang
                     "would not give Lulia the version your class got. Clear the answers typed into your slides, then "
                     "try again.")
 
+# Google Forms quizzes.
+FORM = form_answers.KIND
+FORM_NOT_SET_UP = "Set up grading for this quiz first: let Lulia open the Form and check the key."
+FORM_GONE = "Lulia cannot open this Form. Choose it again in Google Drive."
+FIRST_NAME_ONLY = "Only a first name was typed on the Form, so check it is the right student."
+SENT_AGAIN = "This student sent the Form {n} times. Lulia graded the newest."
+
 _TEMPLATES: dict[tuple[str, str], tuple[float, list]] = {}
 _TEMPLATE_SECONDS = 600
 
@@ -63,7 +78,7 @@ _TEMPLATE_SECONDS = 600
 # What is ours to read
 # ---------------------------------------------------------------------------
 def _context(teacher_id: str, class_id: str) -> dict:
-    """The class, its linked courses, and every student-slides file Lulia made for the teacher."""
+    """The class, its linked courses, and every student-slides file and Google Form Lulia made for the teacher."""
     from src.lms_agents.tools.google_connections import provider_enabled
 
     if not provider_enabled("classroom") or not provider_enabled("drive"):
@@ -86,26 +101,43 @@ def _context(teacher_id: str, class_id: str) -> dict:
             if row["class_id"] == class_id:
                 courses[row["external_id"]] = row["name"]
         cur.execute(
-            """SELECT x.google_file_id, x.variant, a.assignment_id::text AS assignment_id, a.title, a.class_id::text AS class_id
+            """SELECT x.google_file_id, x.variant, x.kind, x.responder_url, a.assignment_id::text AS assignment_id, a.title,
+                      a.class_id::text AS class_id
                  FROM google_exports x
                  JOIN assignments a ON a.assignment_id = x.assignment_id AND a.teacher_id = x.teacher_id
-                WHERE x.teacher_id=%s AND x.kind='slides' AND x.variant ~ %s
+                WHERE x.teacher_id=%s AND ((x.kind='slides' AND x.variant ~ %s) OR x.kind='form')
                   AND (x.version IS NULL OR a.version IS NULL OR x.version = a.version)""",
             (teacher_id, VARIANTS),
         )
-        files = {row["google_file_id"]: dict(row) for row in cur.fetchall()}
-        # Slides the teacher made, set up for grading here (Phase 143).
+        files: dict[str, dict] = {}
+        forms: dict[str, dict] = {}             # a Form by each of its names (``form_answers.form_key``)
+        unlinked: list[dict] = []               # ours, whose link for students Lulia never learned
+        for row in map(dict, cur.fetchall()):
+            if row["kind"] != FORM:
+                files[row["google_file_id"]] = row
+                continue
+            forms[f"file:{row['google_file_id']}"] = row
+            if link := form_answers.form_key(row["responder_url"]):
+                forms[link] = row
+            else:
+                unlinked.append(row)
+        # Slides and Forms the teacher made, set up for grading here (Phase 143).
         cur.execute(
             """SELECT content_json->'own_slides'->>'file_id' AS google_file_id, assignment_id::text AS assignment_id,
-                      title, class_id::text AS class_id,
+                      title, class_id::text AS class_id, content_json->'own_slides'->>'kind' AS kind,
+                      content_json->'own_slides'->'keys' AS keys,
                       COALESCE((content_json->'own_slides'->>'checked')::boolean, false) AS checked
                  FROM assignments WHERE teacher_id=%s AND output_template_id=%s AND status=%s""",
             (teacher_id, own_slides.TEMPLATE, own_slides.STATUS),
         )
-        for row in cur.fetchall():
+        for row in map(dict, cur.fetchall()):
             # Lulia's own file wins over a setup of it that was never finished: one was started while Lulia did
             # not know its newer student-slides names. A saved key is the teacher's, and may have graded copies.
-            if row["google_file_id"] and (row["checked"] or row["google_file_id"] not in files):
+            if row["kind"] == FORM:
+                for key in {f"file:{row['google_file_id']}", *(row["keys"] or [])}:
+                    if row["checked"] or key not in forms:
+                        forms[key] = {**row, "own": True}
+            elif row["google_file_id"] and (row["checked"] or row["google_file_id"] not in files):
                 files[row["google_file_id"]] = {**dict(row), "variant": "own", "own": True}
         cur.execute("""SELECT r.assignment_id::text, r.class_id::text FROM assignment_reuses r
                        JOIN assignments a USING (assignment_id) WHERE a.teacher_id=%s""", (teacher_id,))
@@ -113,7 +145,7 @@ def _context(teacher_id: str, class_id: str) -> dict:
         for row in cur.fetchall():
             reuses.setdefault(row["assignment_id"], set()).add(row["class_id"])
     return {"class_name": cls["name"], "revision": classroom["revision"], "same_drive": same_drive,
-            "courses": courses, "linked": linked, "files": files, "reuses": reuses}
+            "courses": courses, "linked": linked, "files": files, "forms": forms, "unlinked": unlinked, "reuses": reuses}
 
 
 def _shared_roster(ctx, sheet, course_id):
@@ -123,12 +155,15 @@ def _shared_roster(ctx, sheet, course_id):
 
 
 def _ours(ctx: dict, class_id: str, course_id: str, work: dict) -> Optional[dict]:
-    """The sheet behind a Classroom assignment, when its students were given a copy of our slides
-    and it belongs in this class (a homeroom course can be linked to several)."""
+    """The sheet behind a Classroom assignment, when its students were given a copy of our slides or a Form
+    of ours, and it belongs in this class (a homeroom course can be linked to several)."""
     for material in work.get("materials") or []:
         drive = material.get("driveFile") or {}
         sheet = ctx["files"].get(str((drive.get("driveFile") or {}).get("id") or ""))
         if not sheet or drive.get("shareMode") != "STUDENT_COPY":
+            form = form_answers.in_material(material)
+            sheet = next((ctx["forms"][key] for key in form["keys"] if key in ctx["forms"]), None) if form else None
+        if not sheet:
             continue
         uses = {sheet["class_id"]} | ctx["reuses"].get(sheet["assignment_id"], set())
         destinations = uses & ctx["linked"].get(course_id, set())
@@ -151,8 +186,19 @@ def _theirs(work: dict) -> Optional[dict]:
     return None
 
 
+def _their_form(work: dict) -> Optional[dict]:
+    """The Google Form an assignment holds: ``{keys, id, title, url}``. ``id`` is None when Classroom gives only the
+    link students open, which does not say which file in Drive the Form is."""
+    return next((form for material in work.get("materials") or [] if (form := form_answers.in_material(material))), None)
+
+
+def _is_form(sheet: Optional[dict], work: dict) -> bool:
+    """Whether what this assignment is graded from is a Form. Slides come first where an assignment has both."""
+    return sheet.get("kind") == FORM if sheet else not _theirs(work)
+
+
 def _available_to_set_up(ctx, course_id, work):
-    return _theirs(work) and not any(_ours(ctx, linked, course_id, work) for linked in ctx["linked"].get(course_id, ()))
+    return (_theirs(work) or _their_form(work)) and not any(_ours(ctx, linked, course_id, work) for linked in ctx["linked"].get(course_id, ()))
 
 
 def _setup_state(sheet: Optional[dict]) -> Optional[str]:
@@ -185,6 +231,39 @@ async def _drive(teacher_id: str):
     return api
 
 
+async def _form(drive, form_id: str, fields: Optional[str] = None) -> Optional[dict]:
+    """A Form's questions and key, or None when Google has not let Lulia open it."""
+    try:
+        return await drive.json("GET", f"{FORMS}/{_q(form_id)}", params={"fields": fields} if fields else {})
+    except SyncError as exc:
+        if exc.code in {"not_found", "permission"}:
+            return None
+        raise
+
+
+async def _responses(drive, form_id: str, fields: Optional[str] = None) -> list[dict]:
+    """Every response to a Form. Held for this request only."""
+    params: dict = {"pageSize": 5000}
+    if fields:
+        params["fields"] = f"nextPageToken,responses({fields})"
+    return await drive.pages(f"{FORMS}/{_q(form_id)}/responses", "responses", params)
+
+
+async def _learn_links(teacher_id: str, ctx: dict, works: list[dict]) -> None:
+    """A Form Lulia made before its pictures were in it was saved without its link for students. When an assignment
+    holds a Form Lulia does not know, ask Google for those links, so Lulia's own quiz is not taken for the teacher's."""
+    if not ctx["unlinked"] or not ctx["same_drive"]:
+        return
+    if not any(form and not any(key in ctx["forms"] for key in form["keys"]) for form in map(_their_form, works)):
+        return
+    sheets, ctx["unlinked"] = ctx["unlinked"][-20:], []
+    drive = await _drive(teacher_id)
+    found = await _each(sheets, lambda sheet: _form(drive, sheet["google_file_id"], "formId,responderUri"))
+    for sheet, form in zip(sheets, found):
+        for key in form_answers.keys_of(form or {}):
+            ctx["forms"].setdefault(key, sheet)
+
+
 async def _each(items: list, work, limit: int = 6) -> list:
     """``work(item)`` for every item, a few at a time, in order."""
     gate = asyncio.Semaphore(limit)
@@ -197,25 +276,28 @@ async def _each(items: list, work, limit: int = 6) -> list:
 
 
 async def list_work(teacher_id: str, class_id: str) -> dict:
-    """The class's Classroom assignments that give each student a copy of Slides, newest first, with
-    counts: Lulia's student slides, and the teacher's own (which wait for a setup until it is done)."""
+    """The class's Classroom assignments that give each student a copy of Slides or hold a Google Form, newest
+    first, with counts: the ones Lulia made, and the teacher's own (which wait for a setup until it is done)."""
     ctx = await asyncio.to_thread(_context, teacher_id, class_id)
     out = {"class_name": ctx["class_name"], "drive_ready": ctx["same_drive"], "linked": bool(ctx["courses"]),
-           "slides_made": bool(ctx["files"]), "work": []}
+           "slides_made": bool(ctx["files"] or ctx["forms"]), "work": []}
     if not ctx["courses"]:
         return out
     api = await _classroom(teacher_id, ctx)
     found: list[tuple[str, dict, Optional[dict]]] = []
+    posted: list[tuple[str, dict]] = []
     for course_id in ctx["courses"]:
         rows = await api.pages(f"{CLASSROOM}/courses/{_q(course_id)}/courseWork", "courseWork", {
             "courseWorkStates": "PUBLISHED", "pageSize": 100, "orderBy": "updateTime desc",
             "fields": f"nextPageToken,courseWork({WORK_FIELDS})",
         })
-        for row in rows:
-            if sheet := _ours(ctx, class_id, course_id, row):
-                found.append((course_id, row, sheet))
-            elif _available_to_set_up(ctx, course_id, row):
-                found.append((course_id, row, None))
+        posted += [(course_id, row) for row in rows]
+    await _learn_links(teacher_id, ctx, [row for _, row in posted])
+    for course_id, row in posted:
+        if sheet := _ours(ctx, class_id, course_id, row):
+            found.append((course_id, row, sheet))
+        elif _available_to_set_up(ctx, course_id, row):
+            found.append((course_id, row, None))
     found.sort(key=lambda item: str(item[1].get("creationTime") or ""), reverse=True)
     found = found[:MAX_LISTED]
 
@@ -240,7 +322,9 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
 
     counted = await _each(found, states)
     graded = await asyncio.to_thread(_graded_counts, teacher_id, class_id)
+    sent = await _responses_sent(teacher_id, ctx, [sheet for _, _, sheet in found])
     for (course_id, row, sheet), submissions in zip(found, counted):
+        form = _is_form(sheet, row)
         done = graded.get((course_id, str(row["id"])), {})
         if sheet and _shared_roster(ctx, sheet, course_id):
             roster = rosters.get(course_id)
@@ -248,17 +332,37 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
                            str(s.get("id")) in done.get("ids", [])] if roster is not None else None
         out["work"].append({
             "course_id": course_id, "course": ctx["courses"][course_id], "coursework_id": str(row["id"]),
-            "title": str(row.get("title") or (sheet or {}).get("title") or "Student slides")[:300],
-            "url": _classroom_url(row.get("alternateLink"), course_id), "due": _due(row),
+            "title": str(row.get("title") or (sheet or {}).get("title") or ("Google Forms quiz" if form else "Student slides"))[:300],
+            "url": _classroom_url(row.get("alternateLink"), course_id), "due": _due(row), "kind": FORM if form else "slides",
+            # How many times the Form was sent, from every class it was given to; None when Lulia cannot open it yet.
+            "responses": sent.get(sheet["google_file_id"]) if form and sheet else None,
             "assignment_id": (sheet or {}).get("assignment_id"), "own": sheet is None or bool(sheet.get("own")),
             "setup": _setup_state(sheet), "total": len(submissions) if submissions is not None else None,
             # The file a setup opens first, so one chooser can hold the slides of several (Phase 146).
-            "file_id": (_theirs(row) or {}).get("id") if sheet is None else None,
+            "file_id": ((_their_form(row) if form else _theirs(row)) or {}).get("id") if sheet is None else None,
             "turned_in": sum(s.get("state") in TURNED_IN for s in submissions) if submissions is not None else None,
-            "started": sum(s.get("state") in STARTED for s in submissions) if submissions is not None else None,
+            "started": None if submissions is None else 0 if form else sum(s.get("state") in STARTED for s in submissions),
             "graded": int(done.get("graded") or 0), "approved": int(done.get("approved") or 0),
         })
     return out
+
+
+async def _responses_sent(teacher_id: str, ctx: dict, sheets: list) -> dict[str, Optional[int]]:
+    """{a Form's id: how many responses it has} for the Forms among these sheets that Lulia may open."""
+    ids = list(dict.fromkeys(sheet["google_file_id"] for sheet in sheets if sheet and sheet.get("kind") == FORM))
+    if not ids or not ctx["same_drive"]:
+        return {}
+    drive = await _drive(teacher_id)
+
+    async def count(form_id: str) -> Optional[int]:
+        try:
+            return len(await _responses(drive, form_id, "responseId"))
+        except SyncError as exc:
+            if exc.code in {"reconnect", "stale"}:
+                raise
+            return None                         # the list is still worth showing; opening the quiz says what is wrong
+
+    return dict(zip(ids, await _each(ids, count)))
 
 
 def _graded_counts(teacher_id: str, class_id: str) -> dict:
@@ -292,11 +396,13 @@ async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id:
     api = await _classroom(teacher_id, ctx, **needs)
     work = await api.json("GET", f"{CLASSROOM}/courses/{_q(course_id)}/courseWork/{_q(coursework_id)}",
                           params={"fields": WORK_FIELDS})
+    await _learn_links(teacher_id, ctx, [work])
     sheet = _ours(ctx, class_id, course_id, work)
     if not sheet and not _available_to_set_up(ctx, course_id, work):
-        raise SyncError("not_ours", "This Classroom assignment has no student slides available for this class.", 409)
+        raise SyncError("not_ours", "This Classroom assignment has no student slides or Google Form Lulia can grade "
+                                    "for this class.", 409)
     if not setup and _setup_state(sheet):
-        raise SyncError("setup_needed", NOT_SET_UP, 409)
+        raise SyncError("setup_needed", FORM_NOT_SET_UP if _is_form(sheet, work) else NOT_SET_UP, 409)
     return ctx, api, work, sheet
 
 
@@ -317,7 +423,7 @@ def person_key(teacher_id: str, user_id: str) -> str:
 
 
 def _match(teacher_id: str, class_id: str, people: dict[str, str]) -> dict[str, dict]:
-    """{Google's id: {student_id, label, how}} for the class list. A name is never guessed: the
+    """{Google's id: {student_id, label, name, how}} for the class list. A name is never guessed: the
     same words in any order are the same student, and a student the teacher picked is remembered."""
     from src.lms_agents.tools.school_gradebook import pair
     from src.lms_agents.tools.sheet_codes import student_label
@@ -339,13 +445,14 @@ def _match(teacher_id: str, class_id: str, people: dict[str, str]) -> dict[str, 
     for user_id in people:
         student = by_id.get(remembered.get(person_key(teacher_id, user_id)) or "")
         if student:
-            out[user_id] = {"student_id": student["student_id"], "label": student_label(student), "how": "same"}
+            out[user_id] = {"student_id": student["student_id"], "label": student_label(student), "how": "same",
+                            "name": student["display_name"]}
     taken = {found["student_id"] for found in out.values()}
     rest = [{"name": name, "user_id": user_id} for user_id, name in people.items() if user_id not in out and name]
     for row in pair(rest, [student for student in roster if student["student_id"] not in taken]):
         if row["student_id"]:
             out[row["user_id"]] = {"student_id": row["student_id"], "label": student_label(by_id[row["student_id"]]),
-                                   "how": row["how"]}
+                                   "how": row["how"], "name": by_id[row["student_id"]]["display_name"]}
     return out
 
 
@@ -386,7 +493,8 @@ async def opened_files(teacher_id: str, file_ids: list[str]) -> dict:
 def _stored(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict[str, dict]:
     with transaction() as cur:
         cur.execute(
-            """SELECT p.google_submission_id, p.file_modified, p.note, p.sent_grade, p.submission_id::text AS submission_id,
+            """SELECT p.google_submission_id, p.file_modified, p.file_url, p.note, p.sent_grade,
+                      p.submission_id::text AS submission_id,
                       to_char(p.graded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS graded_at,
                       s.status, s.approved_at, s.student_id::text AS student_id, s.student_name,
                       SUM(g.points_earned) AS earned, SUM(g.points_possible) AS possible
@@ -422,14 +530,20 @@ def _paper_view(row: dict) -> dict:
             "sent": float(row["sent_grade"]) if row["sent_grade"] is not None else None, "note": row["note"]}
 
 
-def _record_turn_ins(class_id: str, assignment_id: str, seen: dict[str, bool], *, whole: bool) -> None:
+def _record_turn_ins(class_id: str, assignment_id: str, seen: dict[str, Optional[bool]], *, whole: bool) -> None:
     """Who turned the assignment in on Classroom, as Lulia just saw it, for the gradebook (Phase 159): a student
     who turned it in but whose copy is not graded yet is not missing there. ``whole``: ``seen`` is everyone Classroom
-    listed, so anyone else is forgotten. Only a student of this class is kept, by Lulia's own id."""
+    listed, so anyone else is forgotten. Only a student of this class is kept, by Lulia's own id. None: Lulia cannot
+    tell, so nothing is kept and the gradebook says nothing of them."""
+    unsure = [student_id for student_id, turned_in in seen.items() if turned_in is None]
+    seen = {student_id: turned_in for student_id, turned_in in seen.items() if turned_in is not None}
     with transaction() as cur:
         if whole:
             cur.execute("DELETE FROM classroom_turn_ins WHERE assignment_id=%s::uuid AND class_id=%s::uuid "
                         "AND NOT (student_id::text = ANY(%s))", (assignment_id, class_id, list(seen)))
+        elif unsure:
+            cur.execute("DELETE FROM classroom_turn_ins WHERE assignment_id=%s::uuid AND class_id=%s::uuid "
+                        "AND student_id::text = ANY(%s)", (assignment_id, class_id, unsure))
         for student_id, turned_in in seen.items():
             cur.execute(
                 """INSERT INTO classroom_turn_ins (assignment_id, class_id, student_id, turned_in, seen_at)
@@ -443,8 +557,10 @@ def _record_turn_ins(class_id: str, assignment_id: str, seen: dict[str, bool], *
 
 async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict:
     """Who turned the assignment in, whose copy Lulia may open, and what is graded. A copy that was not turned in
-    is graded like one that was (``turned_in`` says which), unless it had nothing typed in it (``blank``)."""
+    is graded like one that was (``turned_in`` says which), unless it had nothing typed in it (``blank``). For a
+    Google Form, whose response is in, and which responses the teacher has to place (``form``)."""
     ctx, api, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
+    form = sheet.get("kind") == FORM
     people = await _people(api, course_id)
     submissions = await api.pages(_submissions_url(course_id, coursework_id), "studentSubmissions", {
         "pageSize": 100, "fields": f"nextPageToken,studentSubmissions({SUBMISSION_FIELDS})"})
@@ -454,6 +570,10 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
         asyncio.to_thread(_blank_reads, teacher_id, class_id, course_id, coursework_id),
     )
     drive = await _drive(teacher_id)
+    room = None
+    if form:
+        owners = {str(s.get("id")): str(s.get("userId") or "") for s in submissions}
+        room = await _form_room(drive, teacher_id, class_id, sheet, people, matched, stored, owners)
     key_saved = ""
     if sheet.get("own"):
         key_saved = str(own_slides.own_meta(await asyncio.to_thread(_sheet_row, sheet["assignment_id"])).get("key_saved")
@@ -470,6 +590,8 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
                "returned": submission.get("state") == "RETURNED", "file_ids": [],
                "url": copies[0]["url"] if copies else None, "paper": _paper_view(paper) if paper else None,
                "turned_in": submission.get("state") in TURNED_IN}
+        if room:
+            return _form_row(out, room, user_id, paper, key_saved)
         if submission.get("state") not in TURNED_IN + STARTED or (not copies and not out["turned_in"]):
             return {**out, "status": "graded" if paper else "not_turned_in"}
         if not copies:
@@ -490,20 +612,148 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
         submissions = [s for s in submissions if str(s.get("userId")) in matched or str(s.get("id")) in stored]
     rows = await _each([s for s in submissions if s.get("id")], row)
     rows.sort(key=lambda r: r["name"].casefold())
-    seen: dict[str, bool] = {}
+    view = await asyncio.to_thread(_form_view, teacher_id, class_id, room) if room else None
+    seen: dict[str, Optional[bool]] = {}
     for item in rows:
         if item["student_id"]:
             seen[item["student_id"]] = seen.get(item["student_id"], False) or item["turned_in"]
+    if view and _unplaced(view):
+        seen = {student_id: turned_in or None for student_id, turned_in in seen.items()}
     await asyncio.to_thread(_record_turn_ins, class_id, sheet["assignment_id"], seen, whole=True)
     points = work.get("maxPoints")
     return {
         "course_id": course_id, "course": ctx["courses"][course_id], "coursework_id": coursework_id,
-        "title": str(work.get("title") or sheet["title"] or "Student slides")[:300],
-        "url": _classroom_url(work.get("alternateLink"), course_id), "due": _due(work),
+        "title": str(work.get("title") or sheet["title"] or ("Google Forms quiz" if form else "Student slides"))[:300],
+        "url": _classroom_url(work.get("alternateLink"), course_id), "due": _due(work), "kind": FORM if form else "slides",
+        "form": view,
         "assignment_id": sheet["assignment_id"], "class_name": ctx["class_name"], "papers": rows,
         "max_points": points if type(points) in (int, float) and points > 0 else None,
         "from_lulia": work.get("associatedWithDeveloper") is True, "own": bool(sheet.get("own")),
     }
+
+
+# ---------------------------------------------------------------------------
+# A Google Forms quiz: whose response is whose
+# ---------------------------------------------------------------------------
+def _known_whos(teacher_id: str, class_id: str) -> dict[str, str]:
+    """{a mark of a name or an email given on a Form: Lulia's student}, from papers the teacher approved. A mark two
+    students have had says nothing."""
+    with transaction() as cur:
+        cur.execute(
+            """SELECT w.mark, MIN(s.student_id::text) AS student_id
+                 FROM classroom_papers p JOIN submissions s ON s.submission_id = p.submission_id
+                CROSS JOIN LATERAL jsonb_array_elements_text(
+                      CASE WHEN jsonb_typeof(s.ocr_responses->'who') = 'array' THEN s.ocr_responses->'who'
+                           ELSE '[]'::jsonb END) AS w(mark)
+                WHERE p.teacher_id=%s AND p.class_id=%s::uuid AND s.student_id IS NOT NULL AND s.approved_at IS NOT NULL
+                GROUP BY w.mark HAVING COUNT(DISTINCT s.student_id) = 1""",
+            (teacher_id, class_id),
+        )
+        return {row["mark"]: row["student_id"] for row in cur.fetchall()}
+
+
+def _users_of(teacher_id: str, course_id: str, coursework_id: str, people: dict[str, str]) -> dict[str, str]:
+    """{Classroom's submission id: Google's id for its student} for the papers graded so far. Lulia keeps only a
+    one-way mark of Google's id, so it is found by marking everyone in the course."""
+    with transaction() as cur:
+        cur.execute("SELECT google_submission_id, person_key FROM classroom_papers WHERE teacher_id=%s AND course_id=%s "
+                    "AND coursework_id=%s", (teacher_id, course_id, coursework_id))
+        rows = cur.fetchall()
+    marks = {person_key(teacher_id, user): user for user in people}
+    return {row["google_submission_id"]: marks[row["person_key"]] for row in rows if row["person_key"] in marks}
+
+
+async def _form_room(drive, teacher_id: str, class_id: str, sheet: dict, people: dict[str, str], matched: dict[str, dict],
+                     stored: dict[str, dict], owners: dict[str, str]) -> dict:
+    """The Form, its responses, and who each is from: ``{form_id, form, questions, by_user, loose, count}``. ``by_user``
+    holds each Classroom student's responses, newest first; ``loose`` the ones code cannot place. ``owners`` says
+    whose each Classroom submission is. ``form`` is None when Google will not let Lulia open it."""
+    form_id = sheet["google_file_id"]
+    form = await _form(drive, form_id)
+    room = {"form_id": form_id, "form": form, "questions": [], "by_user": {}, "loose": [], "count": 0}
+    if form is None:
+        return room
+    questions, _ = form_answers.read_form(form)
+    responses = form_answers.read_responses(await _responses(drive, form_id), questions)
+    groups = form_answers.grouped(responses, teacher_id, class_id)
+    # A response a paper was graded from is that student's, whoever matched it: code, or the teacher.
+    held = {form_answers.response_in(paper.get("file_url")): owners.get(key) for key, paper in stored.items()}
+    for group in groups:
+        owner = next((held[r.id] for r in group["responses"] if held.get(r.id) in people), None)
+        if owner:
+            group.update(person=owner, how="same")
+    known = await asyncio.to_thread(_known_whos, teacher_id, class_id)
+    user_of = {match["student_id"]: user for user, match in matched.items()}
+    names = {user: [name, (matched.get(user) or {}).get("name") or ""] for user, name in people.items()}
+    form_answers.match_people(groups, names, {mark: user_of[s] for mark, s in known.items() if s in user_of})
+    for group in groups:
+        if not group["person"]:
+            room["loose"].append(group)
+            continue
+        mine = room["by_user"].setdefault(group["person"], {"responses": [], "how": group["how"]})
+        mine["responses"] = sorted([*mine["responses"], *group["responses"]], key=lambda r: r.sent, reverse=True)
+    return {**room, "questions": questions, "count": len(responses)}
+
+
+def _form_row(out: dict, room: dict, user_id: str, paper: Optional[dict], key_saved: str) -> dict:
+    """One student's line for a Form. A student whose response is in has turned it in, whatever Classroom says:
+    pressing Mark as done there is a second step many never take."""
+    mine = room["by_user"].get(user_id)
+    out = {**out, "url": (paper or {}).get("file_url"), "typed": None, "sent_times": len(mine["responses"]) if mine else 0}
+    if room["form"] is None:
+        return {**out, "status": "graded"} if paper else {**out, "status": "needs_file", "file_ids": [room["form_id"]]}
+    if mine is None:
+        return {**out, "status": "graded" if paper else "no_response" if out["turned_in"] else "not_turned_in"}
+    newest = mine["responses"][0]
+    out.update(turned_in=True, url=form_answers.response_url(room["form_id"], newest.id),
+               typed=(newest.name or None) if mine["how"] != "same" else None)
+    if paper and key_saved and str(paper.get("graded_at") or "") < key_saved:
+        return {**out, "status": "key_changed"}
+    if paper:
+        return {**out, "status": "graded" if paper["file_modified"] == newest.sent else "changed"}
+    return {**out, "status": "ready"}
+
+
+def _elsewhere(teacher_id: str, class_id: str, loose: list[dict]) -> dict[int, str]:
+    """{which loose response: the teacher's other class whose list has that very name}. One Form is often given to
+    two classes, and the other class's responses are not a puzzle for this one."""
+    from src.lms_agents.tools.school_gradebook import name_words
+
+    with transaction() as cur:
+        cur.execute(
+            """SELECT s.display_name, c.name FROM students s JOIN classes c ON c.class_id = s.class_id
+                WHERE c.teacher_id=%s AND c.class_id <> %s::uuid AND s.active AND c.archived_at IS NULL""",
+            (teacher_id, class_id),
+        )
+        classes: dict[str, set] = {}
+        for row in cur.fetchall():
+            key = " ".join(sorted(name_words(row["display_name"] or "")))
+            if " " in key:
+                classes.setdefault(key, set()).add(row["name"])
+    return {i: sorted(classes[group["key"]])[0] for i, group in enumerate(loose) if group["key"] in classes}
+
+
+def _form_view(teacher_id: str, class_id: str, room: dict) -> dict:
+    """What the page says about the Form itself, with the responses the teacher has to place."""
+    other = _elsewhere(teacher_id, class_id, room["loose"]) if room["loose"] else {}
+    counts: dict[str, int] = {}
+    for name in other.values():
+        counts[name] = counts.get(name, 0) + 1
+    newest = [group["responses"][0] for i, group in enumerate(room["loose"]) if i not in other][:200]
+    return {
+        "opened": room["form"] is not None, "file_id": room["form_id"], "responses": room["count"],
+        "url": f"https://docs.google.com/forms/d/{room['form_id']}/edit",
+        "loose": [{"response_id": r.id, "name": r.name or None, "email": r.email or None, "sent": r.sent,
+                   "url": form_answers.response_url(room["form_id"], r.id)} for r in newest],
+        "elsewhere": [{"class_name": name, "count": count} for name, count in sorted(counts.items())],
+    }
+
+
+def _unplaced(view: dict) -> bool:
+    """Whether a student with no response may still have sent one: the Form is closed to Lulia, or a response waits
+    for the teacher to say whose it is. Nobody is missing the quiz until then, as nobody in a scanned stack is
+    while a paper has no name."""
+    return not view["opened"] or bool(view["loose"])
 
 
 # ---------------------------------------------------------------------------
@@ -531,7 +781,7 @@ def _claim(teacher_id: str, class_id: str, course_id: str, coursework_id: str, g
         )
         row = cur.fetchone()
     if not row:
-        raise SyncError("already_grading", "This copy is being graded in another window.", 409)
+        raise SyncError("already_grading", "This work is being graded in another window.", 409)
     return dict(row)
 
 
@@ -545,7 +795,7 @@ def _sheet_row(assignment_id: str) -> dict:
         cur.execute("SELECT * FROM assignments WHERE assignment_id=%s::uuid", (assignment_id,))
         row = cur.fetchone()
     if not row:
-        raise SyncError("assignment_not_found", "The sheet behind these slides is no longer in Lulia.", 404)
+        raise SyncError("assignment_not_found", "The sheet behind this work is no longer in Lulia.", 404)
     return dict(row)
 
 
@@ -686,6 +936,21 @@ async def _questions(drive, sheet: dict, row: dict, work: dict, files: dict) -> 
     return questions
 
 
+def _form_asks(sheet: dict, row: dict, questions: list) -> list:
+    """What to read for each question of the key, from the Form as it stands. SYNC: run it on a thread. A question the
+    teacher took out of the Form was never asked, so it is left out of the paper, not marked wrong."""
+    if sheet.get("own"):
+        asks, gone = form_answers.own_asks(own_slides.own_meta(row), row, questions)
+    else:
+        from src.lms_agents.tools.google_exports import form_plan
+        asks, gone = form_answers.lulia_asks(form_plan(row), questions)
+    if gone:
+        log.info(f"[classroom_work] {len(gone)} questions of {sheet['assignment_id']} are not in its Form")
+    if not asks:
+        raise SyncError("no_questions", "Lulia could not find this quiz's questions in the Form.", 422)
+    return asks
+
+
 def _fingerprint(read: slide_answers.Answers, key: Any = None) -> str:
     """What was read, and for the teacher's own slides the key it was marked against, so a copy is
     graded again when either changes."""
@@ -698,8 +963,10 @@ def _fingerprint(read: slide_answers.Answers, key: Any = None) -> str:
 
 
 def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, read: slide_answers.Answers, *,
-                     match: Optional[dict], name: str, file: dict, modified: str, key: Any = None) -> dict:
-    """Grade one copy and put it in the place of the student's earlier draft of it. SYNC: run it on a thread."""
+                     match: Optional[dict], name: str, file: dict, modified: str, key: Any = None,
+                     form: Optional[dict] = None) -> dict:
+    """Grade one copy and put it in the place of the student's earlier draft of it. SYNC: run it on a thread.
+    ``form`` is what only a Form's response has: ``{marks, only, who, notes}`` (``_read_response``)."""
     from src.lms_agents.crews.grading_crew import delete_submission, grade_typed_copy
     from src.lms_agents.tools import lulia_watchers
     from src.lms_agents.tools.roster_privacy import load_roster
@@ -728,8 +995,9 @@ def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, r
     # A student the teacher already named keeps that name.
     if earlier and earlier["student_id"]:
         student_id = earlier["student_id"]
-    notes = []
-    if student_id and (match or {}).get("how") == "close" and not (earlier and earlier["student_id"]):
+    notes = list((form or {}).get("notes") or [])
+    if student_id and (match or {}).get("how") == "close" and not (earlier and earlier["student_id"]) \
+            and NOT_SURE_WHO not in notes:
         notes.append(NOT_SURE_WHO)
     if earlier and earlier["corrected"]:
         notes.append(KEPT_BOTH)
@@ -744,9 +1012,10 @@ def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, r
     result = grade_typed_copy(
         sheet["assignment_id"], read.answers, notes=read.notes, work=read.work, student_id=student_id,
         student_name=label, class_id=class_id, roster=roster, force_review=bool(notes) or not student_id,
+        **({"marks": form["marks"], "only": form["only"], "who": form["who"]} if form else {}),
     )
     if result.get("error"):
-        raise SyncError("assignment_not_found", "The sheet behind these slides is no longer in Lulia.", 404)
+        raise SyncError("assignment_not_found", "The sheet behind this work is no longer in Lulia.", 404)
     with transaction() as cur:
         if earlier and not earlier["corrected"]:
             cur.execute("UPDATE classroom_papers SET submission_id=NULL WHERE paper_id=%s::uuid", (claim["paper_id"],))
@@ -772,13 +1041,77 @@ def _record_blank(paper_id: str, modified: str, url: Optional[str]) -> None:
                     "WHERE paper_id=%s::uuid AND submission_id IS NULL", (BLANK, modified, url, paper_id))
 
 
-async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework_id: str, google_submission_id: str) -> dict:
+async def _read_response(drive, teacher_id: str, class_id: str, sheet: dict, people: dict[str, str], matched: dict[str, dict],
+                         stored: dict[str, dict], owners: dict[str, str], user_id: str, response_id: Optional[str]) -> dict:
+    """The response to grade for one student, read: ``{read, file, modified, key, form}``. ``response_id`` is one the
+    teacher said is this student's; it must be one nobody else has."""
+    room = await _form_room(drive, teacher_id, class_id, sheet, people, matched, stored, owners)
+    if room["form"] is None:
+        raise SyncError("needs_file", FORM_GONE, 409)
+    mine = room["by_user"].get(user_id)
+    if response_id and not any(r.id == response_id for r in (mine or {}).get("responses") or []):
+        chosen = next((g for g in room["loose"] if any(r.id == response_id for r in g["responses"])), None)
+        if chosen is None:
+            raise SyncError("response_taken", "That response is already another student's. Refresh the page.", 409)
+        mine = {"responses": chosen["responses"], "how": "same"}
+    if not mine:
+        raise SyncError("no_response", "Lulia found no response with this student's name on it.", 409)
+    notes = []
+    if mine["how"] != "same" and not response_id:
+        notes.append(FIRST_NAME_ONLY if mine["how"] == "first" else NOT_SURE_WHO)
+    if len(mine["responses"]) > 1:
+        notes.append(SENT_AGAIN.format(n=len(mine["responses"])))
+    newest = mine["responses"][0]
+    row = await asyncio.to_thread(_sheet_row, sheet["assignment_id"])
+    asks = await asyncio.to_thread(_form_asks, sheet, row, room["questions"])
+    read, marks = form_answers.read_answers(newest.raw, asks)
+    return {"read": read, "file": {"url": form_answers.response_url(room["form_id"], newest.id)}, "modified": newest.sent,
+            "key": row.get("answer_key") if sheet.get("own") else None,
+            "form": {"marks": marks, "only": {ask.number for ask in asks}, "notes": notes,
+                     "who": list(form_answers.who_keys(teacher_id, class_id, newest).values())}}
+
+
+async def _grade_response(ctx: dict, api, teacher_id: str, class_id: str, course_id: str, coursework_id: str,
+                          submission: dict, sheet: dict, key: str, response_id: Optional[str]) -> dict:
+    """Grade one student's response to a Form, as a draft."""
+    people = await _people(api, course_id)
+    user_id = str(submission.get("userId") or "")
+    matched = await asyncio.to_thread(_match, teacher_id, class_id, people)
+    if _shared_roster(ctx, sheet, course_id) and user_id not in matched:
+        raise SyncError("student_not_in_class", "This Classroom submission is outside this class roster.", 409)
+    claim = await asyncio.to_thread(_claim, teacher_id, class_id, course_id, coursework_id, key, sheet, user_id)
+    try:
+        stored = await asyncio.to_thread(_stored, teacher_id, class_id, course_id, coursework_id)
+        owners = await asyncio.to_thread(_users_of, teacher_id, course_id, coursework_id, people)
+        got = await _read_response(await _drive(teacher_id), teacher_id, class_id, sheet, people, matched, stored, owners,
+                                   user_id, response_id)
+        done = await asyncio.to_thread(
+            _grade_and_store, teacher_id, class_id, sheet, claim, got["read"], match=matched.get(user_id),
+            name=people.get(user_id, ""), file=got["file"], modified=got["modified"], key=got["key"], form=got["form"],
+        )
+    except BaseException:
+        await asyncio.shield(asyncio.to_thread(_release, claim["paper_id"]))
+        raise
+    return await _graded(done, teacher_id, class_id, course_id, coursework_id, key)
+
+
+async def _graded(done: dict, teacher_id: str, class_id: str, course_id: str, coursework_id: str, key: str) -> dict:
+    paper = (await asyncio.to_thread(_stored, teacher_id, class_id, course_id, coursework_id)).get(key)
+    return {**done, "id": key, "paper": _paper_view(paper) if paper else None, "student_id": (paper or {}).get("student_id")}
+
+
+async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework_id: str, google_submission_id: str,
+                      response_id: Optional[str] = None) -> dict:
     """Read and grade one student's copy, turned in or not. Nothing counts until the teacher approves it. A copy
     that was not turned in and has nothing typed in it is not graded (``status`` "blank"): the student stays
-    not turned in."""
+    not turned in. A Form's response is graded the same way; ``response_id`` is one the teacher said is this
+    student's."""
     ctx, api, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
     submission = await api.json("GET", f"{_submissions_url(course_id, coursework_id)}/{_q(google_submission_id)}",
                                 params={"fields": SUBMISSION_FIELDS})
+    if sheet.get("kind") == FORM:
+        return await _grade_response(ctx, api, teacher_id, class_id, course_id, coursework_id, submission, sheet,
+                                     google_submission_id, response_id)
     turned_in = submission.get("state") in TURNED_IN
     copies = _copies(submission)
     if not turned_in and (submission.get("state") not in STARTED or not copies):
@@ -832,9 +1165,7 @@ async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework
     except BaseException:
         await asyncio.shield(asyncio.to_thread(_release, claim["paper_id"]))
         raise
-    paper = (await asyncio.to_thread(_stored, teacher_id, class_id, course_id, coursework_id)).get(google_submission_id)
-    return {**done, "id": google_submission_id, "paper": _paper_view(paper) if paper else None,
-            "student_id": (paper or {}).get("student_id")}
+    return await _graded(done, teacher_id, class_id, course_id, coursework_id, google_submission_id)
 
 
 # ---------------------------------------------------------------------------
@@ -928,7 +1259,7 @@ async def send_scores(teacher_id: str, class_id: str, course_id: str, coursework
 
 
 # ---------------------------------------------------------------------------
-# Setting up a teacher's own slides (Phase 143)
+# Setting up a teacher's own slides (Phase 143), or their own Google Form
 # ---------------------------------------------------------------------------
 def _own_row(teacher_id: str, assignment_id: str) -> dict:
     with transaction() as cur:
@@ -936,18 +1267,31 @@ def _own_row(teacher_id: str, assignment_id: str) -> dict:
                     (assignment_id, teacher_id, own_slides.TEMPLATE))
         row = cur.fetchone()
     if not row:
-        raise SyncError("not_set_up", "These slides are not set up yet.", 404)
+        raise SyncError("not_set_up", "This is not set up yet.", 404)
     return dict(row)
 
 
+def _not_own(form: bool) -> SyncError:
+    return SyncError("not_own", "Lulia made this quiz, so it needs no setup." if form
+                     else "Lulia made these slides, so they need no setup.", 409)
+
+
 async def own_setup(teacher_id: str, class_id: str, course_id: str, coursework_id: str) -> dict:
-    """Where the setup of a teacher's own slides stands: whether Lulia may open the file, and the key."""
+    """Where the setup of a teacher's own slides or Form stands: whether Lulia may open the file, and the key."""
     _, _, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, setup=True)
+    form = _is_form(sheet, work)
     if sheet is not None and not sheet.get("own"):
-        raise SyncError("not_own", "Lulia made these slides, so they need no setup.", 409)
-    file = _theirs(work) or {"id": sheet["google_file_id"], "title": None, "url": None}
-    opened = await _open_file(await _drive(teacher_id), file["id"]) is not None
-    out = {"title": str(work.get("title") or file.get("title") or "My slides")[:300], "file": file, "opened": opened,
+        raise _not_own(form)
+    if form:
+        theirs = _their_form(work) or {}
+        file = {"id": sheet["google_file_id"] if sheet else theirs.get("id"), "title": theirs.get("title"),
+                "url": theirs.get("url")}
+        opened = bool(file["id"]) and await _form(await _drive(teacher_id), file["id"], "formId") is not None
+    else:
+        file = _theirs(work) or {"id": sheet["google_file_id"], "title": None, "url": None}
+        opened = await _open_file(await _drive(teacher_id), file["id"]) is not None
+    out = {"title": str(work.get("title") or file.get("title") or ("My quiz" if form else "My slides"))[:300], "file": file,
+           "kind": FORM if form else "slides", "opened": opened,
            "url": _classroom_url(work.get("alternateLink"), course_id), "setup": None}
     if sheet is not None:
         out["setup"] = own_slides.view(await asyncio.to_thread(_own_row, teacher_id, sheet["assignment_id"]))
@@ -960,10 +1304,14 @@ def _store_setup(teacher_id: str, class_id: str, course_id: str, coursework_id: 
 
     with transaction() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"own_slides:{teacher_id}:{file_id}",))
-        cur.execute("SELECT assignment_id::text AS assignment_id FROM assignments WHERE teacher_id=%s "
-                    "AND output_template_id=%s AND content_json->'own_slides'->>'file_id'=%s",
+        cur.execute("SELECT assignment_id::text AS assignment_id, content_json->'own_slides'->'keys' AS keys FROM assignments "
+                    "WHERE teacher_id=%s AND output_template_id=%s AND content_json->'own_slides'->>'file_id'=%s",
                     (teacher_id, own_slides.TEMPLATE, file_id))
         if row := cur.fetchone():
+            if layout.get("keys"):          # the same Form, given in another assignment under another of its links
+                keys = list(dict.fromkeys([*(row["keys"] or []), *layout["keys"]]))
+                cur.execute("UPDATE assignments SET content_json = jsonb_set(content_json, '{own_slides,keys}', %s::jsonb) "
+                            "WHERE assignment_id=%s::uuid", (json.dumps(keys), row["assignment_id"]))
             return row["assignment_id"]
         aid = own_slides.create(cur, teacher_id=teacher_id, class_id=class_id, title=title, file_id=file_id,
                                 course_id=course_id, coursework_id=coursework_id, layout=layout, drafted=drafted)
@@ -976,7 +1324,8 @@ def _draft(teacher_id: str, layout: dict) -> dict:
 
     with transaction() as cur:
         roster = load_roster(cur, teacher_id)
-    return own_slides.draft_key(layout, roster=roster, teacher_id=teacher_id)
+    drafter = form_answers if layout.get("kind") == FORM else own_slides
+    return drafter.draft_key(layout, roster=roster, teacher_id=teacher_id)
 
 
 def _redo_setup(teacher_id: str, assignment_id: str, layout: dict, drafted: dict) -> None:
@@ -985,24 +1334,56 @@ def _redo_setup(teacher_id: str, assignment_id: str, layout: dict, drafted: dict
                     "FOR UPDATE", (assignment_id, teacher_id, own_slides.TEMPLATE))
         row = cur.fetchone()
         if not row:
-            raise SyncError("not_set_up", "These slides are not set up yet.", 404)
+            raise SyncError("not_set_up", "This is not set up yet.", 404)
         try:
             own_slides.redo(cur, dict(row), layout, drafted)
         except own_slides.OwnSlidesError as exc:
             raise SyncError("key_saved", str(exc), 409) from None
 
 
-async def own_start(teacher_id: str, class_id: str, course_id: str, coursework_id: str, *, again: bool = False) -> dict:
-    """Read the teacher's slides once: find the boxes and draft a key, for the teacher to check. ``again``
-    reads them once more into a setup whose key is not saved yet, for slides changed since (Phase 148)."""
+async def _form_layout(drive, work: dict, sheet: Optional[dict], chosen: list[str]) -> tuple[dict, dict]:
+    """(the Form the assignment gives, what grading keeps of it). ``chosen`` are the Forms the teacher picked in
+    Google's chooser: Classroom may give only the link students open, so the right one is found by that link."""
+    theirs = _their_form(work) or {"keys": [], "id": None, "title": None}
+    ids = [i for i in dict.fromkeys([sheet["google_file_id"] if sheet else None, theirs["id"], *chosen]) if i]
+    opened = [form for form in await _each(ids, lambda form_id: _form(drive, form_id)) if form]
+    if not opened:
+        raise SyncError("needs_file", "Choose your Form in Google Drive so Lulia can open it.", 409)
+    form = next((f for f in opened if (sheet and f.get("formId") == sheet["google_file_id"])
+                 or form_answers.is_the_one(f, theirs["keys"])), None)
+    if form is None:
+        named = f' Choose "{theirs["title"]}".' if theirs["title"] else ""
+        raise SyncError("different_form", f"That is not the Form this assignment gives your class.{named}", 409)
+    layout = form_answers.find_questions(form)
+    if not layout["boxes"]:
+        raise SyncError("no_boxes", "Lulia found no questions to grade in this Form.", 422)
+    return form, {**layout, "keys": sorted(form_answers.keys_of(form) | set(theirs["keys"]))}
+
+
+async def own_start(teacher_id: str, class_id: str, course_id: str, coursework_id: str, *, again: bool = False,
+                    file_ids: Optional[list[str]] = None) -> dict:
+    """Read the teacher's slides or Form once: find the boxes or questions and draft a key, for the teacher to check.
+    ``again`` reads them once more into a setup whose key is not saved yet, for slides changed since (Phase 148).
+    ``file_ids`` are the Forms the teacher just chose, when Classroom did not say which file the Form is."""
     _, _, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, setup=True)
     if sheet is not None and not again:
         return await own_setup(teacher_id, class_id, course_id, coursework_id)
+    form = _is_form(sheet, work)
     if sheet is not None:
         if not sheet.get("own"):
-            raise SyncError("not_own", "Lulia made these slides, so they need no setup.", 409)
+            raise _not_own(form)
         if sheet.get("checked"):
-            raise SyncError("key_saved", "The key is saved, so Lulia keeps these boxes. Change the answers instead.", 409)
+            raise SyncError("key_saved", own_slides.KEY_KEPT[form], 409)
+    if form:
+        found, layout = await _form_layout(await _drive(teacher_id), work, sheet, file_ids or [])
+        drafted = await asyncio.to_thread(_draft, teacher_id, layout)
+        if sheet is not None:
+            await asyncio.to_thread(_redo_setup, teacher_id, sheet["assignment_id"], layout, drafted)
+        else:
+            title = str(work.get("title") or (found.get("info") or {}).get("title") or "My quiz")
+            await asyncio.to_thread(_store_setup, teacher_id, class_id, course_id, coursework_id, title, found["formId"],
+                                    layout, drafted)
+        return await own_setup(teacher_id, class_id, course_id, coursework_id)
     file = _theirs(work) or {"id": sheet["google_file_id"], "title": None, "url": None}
     drive = await _drive(teacher_id)
     found = await _open_file(drive, file["id"])
@@ -1043,7 +1424,7 @@ def _save(teacher_id: str, assignment_id: str, edits: list[dict]) -> dict:
                     "FOR UPDATE", (assignment_id, teacher_id, own_slides.TEMPLATE))
         row = cur.fetchone()
         if not row:
-            raise SyncError("not_set_up", "These slides are not set up yet.", 404)
+            raise SyncError("not_set_up", "This is not set up yet.", 404)
         try:
             saved = own_slides.save_key(cur, dict(row), edits)
         except own_slides.OwnSlidesError as exc:
@@ -1058,7 +1439,7 @@ async def own_save(teacher_id: str, class_id: str, course_id: str, coursework_id
     """The teacher's key, saved. Grading opens; papers graded before are marked again when graded next."""
     _, _, _, sheet = await _target(teacher_id, class_id, course_id, coursework_id, setup=True)
     if sheet is None or not sheet.get("own"):
-        raise SyncError("not_set_up", "These slides are not set up yet.", 404)
+        raise SyncError("not_set_up", "This is not set up yet.", 404)
     return await asyncio.to_thread(_save, teacher_id, sheet["assignment_id"], edits)
 
 
@@ -1082,11 +1463,12 @@ async def student_copy(teacher_id: str, class_id: str, assignment_id: str, stude
     if not where:
         raise SyncError("not_classroom", "This sheet was not graded from Google Classroom.", 404)
     course_id, coursework_id = where
-    _, api, work, _ = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
+    _, api, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
     people = await _people(api, course_id)
     matched = await asyncio.to_thread(_match, teacher_id, class_id, people)
     users = [user for user, match in matched.items() if (match or {}).get("student_id") == student_id]
-    out = {"url": None, "turned_in": False, "classroom_url": _classroom_url(work.get("alternateLink"), course_id)}
+    out = {"url": None, "turned_in": False, "kind": FORM if sheet.get("kind") == FORM else "slides",
+           "classroom_url": _classroom_url(work.get("alternateLink"), course_id)}
     if not users:
         return {**out, "status": "not_in_course"}
     rows = await api.pages(_submissions_url(course_id, coursework_id), "studentSubmissions", {
@@ -1094,13 +1476,23 @@ async def student_copy(teacher_id: str, class_id: str, assignment_id: str, stude
     submission = next((s for s in rows if str(s.get("userId") or "") == users[0]), None)
     copies = _copies(submission or {})
     turned_in = bool(submission) and submission.get("state") in TURNED_IN
-    await asyncio.to_thread(_record_turn_ins, class_id, assignment_id, {student_id: turned_in}, whole=False)
-    return {**out, "status": "found" if copies else "no_copy", "url": copies[0]["url"] if copies else None,
-            "turned_in": turned_in}
+    unsure = False
+    if out["kind"] == FORM:
+        stored = await asyncio.to_thread(_stored, teacher_id, class_id, course_id, coursework_id)
+        owners = await asyncio.to_thread(_users_of, teacher_id, course_id, coursework_id, people)
+        room = await _form_room(await _drive(teacher_id), teacher_id, class_id, sheet, people, matched, stored, owners)
+        mine = room["by_user"].get(users[0])
+        copies = [{"url": form_answers.response_url(room["form_id"], mine["responses"][0].id)}] if mine else []
+        turned_in = turned_in or bool(mine)
+        unsure = not turned_in and _unplaced(await asyncio.to_thread(_form_view, teacher_id, class_id, room))
+    await asyncio.to_thread(_record_turn_ins, class_id, assignment_id, {student_id: None if unsure else turned_in}, whole=False)
+    return {**out, "status": "unplaced" if unsure else "found" if copies else "no_copy",
+            "url": copies[0]["url"] if copies else None, "turned_in": turned_in}
 
 
 def paper_of(cur, submission_id: str) -> Optional[dict]:
     """For Review: where a typed paper came from, and what to know about it."""
     cur.execute("SELECT file_url, note FROM classroom_papers WHERE submission_id=%s::uuid", (submission_id,))
     row = cur.fetchone()
-    return {"url": row["file_url"], "note": row["note"]} if row else None
+    return {"url": row["file_url"], "note": row["note"],
+            "kind": FORM if form_answers.response_in(row["file_url"]) else "slides"} if row else None

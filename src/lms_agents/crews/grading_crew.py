@@ -256,21 +256,29 @@ def grade_typed_copy(
     roster=None,
     force_review: bool = False,
     method: str = TYPED_METHOD,
+    marks: dict[int, dict] | None = None,
+    only: set[int] | None = None,
+    who: list[str] | None = None,
 ) -> dict:
-    """Grade ONE student's typed copy (student slides turned in on Google Classroom, Phase 126).
+    """Grade ONE student's typed copy (student slides or a Google Form on Google Classroom, Phase 126).
 
     ``responses`` are what code found in the answer boxes, so there is no reading to doubt and
     no reader is called. ``notes`` say what the teacher should know about a question, and a
     question with one is always flagged. ``work`` is what was typed in the steps: shown to the
     teacher, never marked. ``roster`` hides every name on the teacher's class lists before the
     judge is asked, in the answer, the question and the key alike (decision 10).
+
+    For a Google Form (``form_answers``): ``marks`` are the picks code has already marked, ``only`` the questions
+    the Form has, and ``who`` one-way marks of the name and email on the response, kept to know the student again.
     """
     assignment = _get_assignment(assignment_id)
     if not assignment:
         return {"error": "Assignment not found"}
     class_id = class_id or _class_of(student_id, assignment)
-    key_items = grading_key(assignment)
+    key_items = [item for item in grading_key(assignment) if only is None or item["question_number"] in only]
     stored = {str(number): text for number, text in responses.items()}
+    if who:
+        stored["who"] = list(who)
     if work:
         stored["work"] = {str(number): lines for number, lines in work.items()}
     if notes:
@@ -283,7 +291,7 @@ def grade_typed_copy(
     # A student on the class list is already a token; anyone else's own name is taken out by the judge call.
     label = None if roster is not None and student_id else student_name
     with usage_context(agent="grade_judge", **usage):
-        grades_list = _grade_responses(responses, key_items, student_name=label, roster=roster)
+        grades_list = _grade_responses(responses, key_items, student_name=label, roster=roster, marks=marks)
     for g in grades_list:
         told = (notes or {}).get(g["question_number"])
         if not told:
@@ -462,6 +470,7 @@ def _grade_responses(
     student_name: str | None = None,
     roster=None,
     pending: list[dict] | None = None,
+    marks: dict[int, dict] | None = None,
 ) -> list[dict]:
     """Grade each answer. The rules decide what they can prove; everything else goes
     to one judge call for the whole copy, or, with a ``pending`` list, is added to it and
@@ -475,7 +484,9 @@ def _grade_responses(
         number = item["question_number"]
         read = responses.get(str(number), responses.get(number))
         read_conf = _read_confidence(confidence, number)
-        verdict = score_answer(item["question"], item, read, read_conf)
+        # A pick from a Form's list is marked already; a writing rubric always waits for the teacher.
+        given = (marks or {}).get(number) if not item.get("analytic_rubric") else None
+        verdict = given or score_answer(item["question"], item, read, read_conf)
         decided.append((item, read, read_conf, verdict))
         if verdict["share"] is None:
             for_judge.append(judge_item(item, read, verdict))

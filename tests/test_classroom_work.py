@@ -1010,7 +1010,7 @@ def test_the_gradebook_links_each_students_own_copy(room):
     r = ask(2)
     assert r.status_code == 200, r.text
     assert r.json() == {"url": "https://docs.google.com/presentation/d/copy2xx/edit", "turned_in": False,
-                        "classroom_url": "https://classroom.google.com/c/1/a/2", "status": "found"}
+                        "classroom_url": "https://classroom.google.com/c/1/a/2", "status": "found", "kind": "slides"}
     assert ask(3).json()["turned_in"] is True
     assert ask(2, str(uuid.uuid4())).status_code == 404               # a sheet never graded from Classroom
 

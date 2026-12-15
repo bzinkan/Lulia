@@ -427,6 +427,7 @@ export default function ReviewPaper() {
   const approved = paper.review_state === 'approved';
   const blocked = (paper.blockers || []).length > 0;
   const fromClassroom = classroomName(paper);     // a Classroom name not on the class list (2026-12-09)
+  const fromForm = paper.classroom?.kind === 'form';
   const total = reviewTotal(paper);
   const overridden = paper.gradebook?.status === 'score';
   const next = () => goOn(paper);
@@ -467,7 +468,7 @@ export default function ReviewPaper() {
           {allowedGoogleUrl(paper.classroom?.url) && (
             <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 mt-1 text-[13px] font-bold underline" style={{ color: 'var(--teal)' }}>
               <GoogleIcon product={googleProductForUrl(paper.classroom.url)} size={16} />
-              Open their {googleFileName(paper.classroom.url)} in Google <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+              Open their {fromForm ? 'response' : googleFileName(paper.classroom.url)} in Google <ExternalLink className="w-3.5 h-3.5" aria-hidden />
             </a>
           )}
           {paper.progress?.papers > 0 && <Progress {...paper.progress} />}
@@ -580,13 +581,14 @@ export default function ReviewPaper() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        <section aria-label={paper.classroom ? 'The turned-in slides' : 'The scanned paper'} className="space-y-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-40px)] lg:overflow-y-auto rounded-xl">
+        <section aria-label={fromForm ? 'The Google Forms response' : paper.classroom ? 'The turned-in slides' : 'The scanned paper'} className="space-y-3 lg:sticky lg:top-4 lg:max-h-[calc(100vh-40px)] lg:overflow-y-auto rounded-xl">
           {paper.classroom && (
             <div className="p-5 text-[13.5px]" style={{ ...card, color: 'var(--text-mid)' }}>
               <p className="flex items-center gap-1.5 font-bold mb-1" style={{ color: 'var(--text-dark)' }}>
-                <GoogleIcon product="classroom" /> Student slides from Google Classroom
+                <GoogleIcon product={fromForm ? 'forms' : 'classroom'} /> {fromForm ? 'Google Forms quiz from Google Classroom' : 'Student slides from Google Classroom'}
               </p>
-              <p>Lulia read what was typed in the answer boxes. The student&apos;s copy stays in Google and may have changed since.</p>
+              <p>{fromForm ? 'Lulia read this student’s response to the Form and marked it with the key in Lulia. The response stays in Google Forms.'
+                : 'Lulia read what was typed in the answer boxes. The student’s copy stays in Google and may have changed since.'}</p>
               {paper.classroom.note && (
                 <p className="mt-2 flex items-start gap-1.5">
                   <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--amber)' }} aria-hidden /> {paper.classroom.note}
@@ -595,7 +597,7 @@ export default function ReviewPaper() {
               {allowedGoogleUrl(paper.classroom.url) && (
                 <a href={allowedGoogleUrl(paper.classroom.url)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 mt-3 rounded-xl px-3.5 py-2 text-[13px] font-bold" style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--coral)' }}>
                   <GoogleIcon product={googleProductForUrl(paper.classroom.url)} />
-                  Open their {googleFileName(paper.classroom.url)} <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+                  Open their {fromForm ? 'response' : googleFileName(paper.classroom.url)} <ExternalLink className="w-3.5 h-3.5" aria-hidden />
                 </a>
               )}
             </div>

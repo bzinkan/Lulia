@@ -4,8 +4,8 @@ Everything goes through the Drive connection's one permission (``drive.file``):
 Lulia can create files and see only the files it created. A Word file, an Excel
 file or a PowerPoint is uploaded and Google converts it (Docs, Sheets, Slides). A
 quiz becomes a Google Form through the Forms API, with the key's answers set so
-choice and short answers grade themselves. No model is called, and nothing is
-read back from a Form.
+choice and short answers grade themselves. No model is called. What a class sends
+back is read by Grade from Classroom (``form_answers``), only when the teacher asks.
 
 ``form_plan`` decides what the Form holds and needs no network; ``make_form``
 sends it. Every file is recorded in ``google_exports`` so a second click opens
@@ -380,9 +380,11 @@ def form_plan(row: dict) -> dict:
 
     ``graded`` and ``manual`` count questions as the sheet numbers them. A matching exercise is one question on
     the sheet and several items here (its directions, then a pick for each part: 8a, 8b, 8c), so ``parts`` says
-    which items belong to one: ``{item index: [index of its directions, whether the whole exercise marks itself]}``."""
+    which items belong to one: ``{item index: [index of its directions, whether the whole exercise marks itself]}``.
+    ``asks`` says which question of the sheet each item answers, for reading the class's responses back
+    (``form_answers``): ``{item index: [question number as the key has it, part of a matching exercise or None]}``."""
     from src.lms_agents.tools import match_list
-    from src.lms_agents.tools.answer_rules import grading_key
+    from src.lms_agents.tools.answer_rules import _question_number, grading_key
     from src.lms_agents.tools.assignment_docx import check_exportable
     from src.lms_agents.tools.slide_artwork import question_art
     from src.lms_agents.tools.sheet_text import notation, question_lines, secondary
@@ -437,7 +439,8 @@ def form_plan(row: dict) -> dict:
 
     pictures: list[tuple[int, dict]] = []
     parts: dict[int, list] = {}
-    graded = manual = 0
+    asks: dict[int, list] = {}
+    asked = graded = manual = 0
     work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
     from_file = work_order.get("source") == "teacher_file"       # a quiz read from the teacher's own file (Phase 162)
     last_section = ""
@@ -449,6 +452,8 @@ def form_plan(row: dict) -> dict:
             items.append({"title": section, "textItem": {}})
         last_section = section
         number = q.get("question_number")
+        asked += 1
+        in_key = _question_number(number) if _question_number(number) is not None else asked
         entry = key.get(str(number)) or {}
         answer = str(entry.get("correct_answer") or "").strip()
         if answer.lower() in NO_ANSWER:
@@ -490,6 +495,7 @@ def form_plan(row: dict) -> dict:
                     question["grading"] = {"pointValue": each, "correctAnswers": {"answers": [{"value": right}]}}
                 part["questionItem"] = {"question": question}
                 parts[len(items)] = [directions, all(rights)]
+                asks[len(items)] = [in_key, index]
                 items.append(part)
             if all(rights):
                 graded += 1
@@ -593,11 +599,12 @@ def form_plan(row: dict) -> dict:
             pictures.append((len(items), {"artwork": art, **({"caption": caption} if caption else {})}))
         elif art := _figure_art(content, q):         # the week's figures it names (Phase 175)
             pictures.append((len(items), {"artwork": art}))
+        asks[len(items)] = [in_key, None]
         items.append(item)
     for item in items:          # whatever built it, no title leaves with a line break in it
         item["title"] = _one_line(item.get("title"))
     return {"title": _one_line(title), "description": instructions[:TEXT_LIMIT],
-            "items": items, "pictures": pictures, "parts": parts, "graded": graded, "manual": manual}
+            "items": items, "pictures": pictures, "parts": parts, "asks": asks, "graded": graded, "manual": manual}
 
 
 def _figure_art(content: dict, q: dict) -> str:

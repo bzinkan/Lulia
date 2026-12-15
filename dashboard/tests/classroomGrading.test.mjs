@@ -260,3 +260,86 @@ test('grade several: an assignment that cannot be graded leaves only its own pap
   assert.ok(!stopsAll(apiError(422, 'no_questions'), 'no_questions'));
   assert.ok(stopsTheRest(apiError(409, 'setup_needed'), 'setup_needed'));
 });
+
+// ---------------------------------------------------------------------------
+// Google Forms quizzes (Phase 205)
+// ---------------------------------------------------------------------------
+test('a Forms quiz speaks of responses, and slides still speak of copies', async () => {
+  const { openedNote, severalLine, workLine } = await import('../src/lib/classroomGrading.mjs');
+  const quiz = { kind: 'form', course_id: 'c', coursework_id: 'q', setup: null, graded: 0, total: 21, turned_in: 19, started: 0, responses: 20 };
+  assert.equal(workLine({ ...quiz, setup: 'needed' }), 'Your own Form · set up grading first');
+  assert.equal(workLine({ setup: 'needed', kind: 'slides' }), 'Your own slides · set up grading first');
+  assert.equal(openedNote(quiz), ' · 20 responses');
+  assert.equal(openedNote({ ...quiz, responses: 1 }), ' · 1 response');
+  assert.equal(openedNote({ ...quiz, responses: null }), '');                    // Lulia cannot open the Form yet
+  assert.equal(rowState(row('a', 'no_response'), undefined, 'form').text, 'No response with this name');
+  assert.equal(rowState(row('a', 'not_turned_in'), undefined, 'form').text, 'No response yet');
+  assert.equal(rowState(row('a', 'needs_file'), undefined, 'form').text, 'Lulia cannot open the Form');
+  assert.equal(rowState(row('a', 'needs_file'), undefined, 'slides').text, 'Choose this copy');
+  assert.equal(rowState(row('a', 'ready'), undefined, 'form').text, 'Turned in');
+  assert.equal(severalLine({ ...quiz, setup: 'needed' }).text, 'Your own Form · set up first');
+  assert.equal(severalLine(quiz).text, 'Reading the responses…');
+});
+
+test('in Grade several, a Form that cannot be opened or has responses to place is said on its line', async () => {
+  const { severalFiles, severalLine } = await import('../src/lib/classroomGrading.mjs');
+  const item = { kind: 'form', course_id: 'c', coursework_id: 'q', setup: null };
+  const shut = { kind: 'form', form: { opened: false, loose: [] }, papers: [row('a', 'needs_file', { file_ids: ['form-1'] })] };
+  assert.match(severalLine(item, { detail: shut }).text, /Lulia cannot open the Form/);
+  assert.deepEqual(severalFiles({ q: shut, s: { kind: 'slides', papers: [row('b', 'needs_file', { file_ids: ['copy-1'] })] } }), ['copy-1']);
+  const open = { kind: 'form', form: { opened: true, loose: [{ response_id: 'r' }] }, papers: [row('a', 'ready')] };
+  const line = severalLine(item, { detail: open });
+  assert.match(line.text, /1 response to place: open it · 1 to grade/);
+  assert.equal(line.tone, 'amber');
+});
+
+test('a Form’s key is the choices ticked, and its questions are called questions', async () => {
+  const { keyBoxes, keyProblem, keySummary, tickChoice } = await import('../src/lib/classroomGrading.mjs');
+  const setup = { slides: [{ slide: 1, boxes: [
+    { number: 1, type: 'choice', options: ['igneous', 'sedimentary'], answers: ['igneous'], answer: 'igneous', points: 2, graded: true },
+    { number: 2, type: 'multi', options: ['quartz', 'mica', 'shale'], answers: [], answer: '', points: 1, graded: true },
+    { number: 3, type: 'text', options: [], answer: 'weathering', points: 1, graded: true },
+  ] }] };
+  const boxes = keyBoxes(setup);
+  assert.deepEqual(boxes.map((b) => b.answers), [['igneous'], [], undefined]);
+  assert.equal(keyProblem(boxes, 'form'), 'Pick the right answer for question 2, or untick the question.');
+  const ticked = keyBoxes(setup, { 2: { answers: ['quartz', 'mica'] }, 3: { answer: '' } });
+  assert.equal(keyProblem(ticked, 'form'), 'Give question 3 an answer, or untick it.');
+  const done = keyBoxes(setup, { 2: { answers: ['quartz'] } });
+  assert.equal(keyProblem(done, 'form'), '');
+  assert.equal(keySummary(done, 'form'), '3 questions graded, 4 points.');
+  assert.equal(keyProblem(boxes.map((b) => ({ ...b, graded: false })), 'form'), 'Grade at least one question.');
+  assert.deepEqual(tickChoice(['a'], 'b', false), ['b']);
+  assert.deepEqual(tickChoice(['a'], 'b', true), ['a', 'b']);
+  assert.deepEqual(tickChoice(['a', 'b'], 'a', true), ['b']);
+});
+
+test('a response Lulia could not place is offered only to students with none of their own', async () => {
+  const { elsewhereLine, responseName, withoutResponse } = await import('../src/lib/classroomGrading.mjs');
+  const rows = [row('a', 'ready'), row('b', 'not_turned_in'), row('c', 'no_response'), row('d', 'graded', { paper: paper('s', 'approved') })];
+  assert.deepEqual(withoutResponse(rows).map((r) => r.id), ['b', 'c']);
+  assert.equal(responseName({ name: 'A-Dawg', email: 'a@x.org' }), 'A-Dawg');
+  assert.equal(responseName({ name: null, email: 'a@x.org' }), 'a@x.org');
+  assert.equal(responseName({}), 'No name typed');
+  assert.equal(elsewhereLine({ elsewhere: [{ class_name: '5th Science', count: 1 }, { class_name: '7th', count: 3 }] }),
+    '1 response is from students in 5th Science. 3 responses are from students in 7th.');
+  assert.equal(elsewhereLine({ elsewhere: [] }), '');
+  assert.equal(elsewhereLine(undefined), '');
+});
+
+test('the teacher’s own Forms are asked for apart from the slides files', async () => {
+  const { choosable, setupFiles, setupForms, setupOutcome } = await import('../src/lib/classroomGrading.mjs');
+  const items = [
+    { course_id: 'c', coursework_id: 'a', setup: 'needed', kind: 'slides', file_id: 'f1' },
+    { course_id: 'c', coursework_id: 'b', setup: 'needed', kind: 'form', file_id: null, title: 'Cells quiz' },
+    { course_id: 'c', coursework_id: 'd', setup: 'needed', kind: 'form', file_id: 'form-1', title: 'Rocks quiz' },
+    { course_id: 'c', coursework_id: 'e', setup: 'key', kind: 'form', file_id: 'form-2' },
+  ];
+  assert.deepEqual(setupFiles(items), ['f1']);
+  assert.deepEqual(setupForms(items).map((i) => i.title), ['Cells quiz', 'Rocks quiz']);
+  assert.deepEqual(setupForms(items, ['form-1']).map((i) => i.title), ['Cells quiz']);
+  assert.deepEqual(setupOutcome({ 'c.b': { state: 'failed', code: 'different_form', why: 'x' } }).unopened, ['c.b']);
+  // A quiz with responses can be graded even when nobody pressed Mark as done.
+  assert.deepEqual(choosable([{ coursework_id: 'q', turned_in: 0, started: 0, responses: 4 }, { coursework_id: 'z', turned_in: 0, responses: null }])
+    .map((i) => i.coursework_id), ['q']);
+});

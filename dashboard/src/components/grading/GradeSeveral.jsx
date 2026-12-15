@@ -1,6 +1,6 @@
 'use client';
 // Grade several (Phase 146): many Classroom assignments in one pass. The steps are the ones a single assignment has, in
-// order: the teacher's own slides are set up (one chooser holds every slides file, and Lulia finds the boxes in each), the
+// order: the teacher's own slides and Forms are set up (one chooser holds every slides file, another the Forms), the
 // teacher checks each key in turn, one chooser holds every student's copy (turned in or not), and one button grades them all. Nothing is
 // graded before its key is saved, and every grade is a draft until the teacher approves it (decision 40).
 import GoogleIcon from '@/components/GoogleIcon';
@@ -9,10 +9,10 @@ import { ArrowLeft, CheckCircle, Loader2, Sparkles, X } from 'lucide-react';
 import OwnSlidesSetup from '@/components/grading/OwnSlidesSetup';
 import { apiFetch } from '@/lib/api';
 import { useLulia } from '@/components/lulia/LuliaContext';
-import { googleJson, googleRequest, pickGoogleFiles } from '@/lib/googleIntegrations';
+import { googleJson, googleRequest, pickGoogleFiles, pickGoogleForms } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  chooserTip, gradeEach, gradedSummary, inParts, setupFiles, setupOutcome, setupRuns, severalApprovable, severalFiles,
+  chooserTip, gradeEach, gradedSummary, inParts, isForm, setupFiles, setupForms, setupOutcome, setupRuns, severalApprovable, severalFiles,
   severalLine, severalNotTurnedInLine, severalRows, severalStages, splitKey, workKey,
 } from '@/lib/classroomGrading.mjs';
 
@@ -164,7 +164,8 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
 
   // Google's chooser lists only the files Lulia cannot open yet, so the step counts only those, and a file chosen
   // before (on another visit, or for one assignment on its own) is not asked for again.
-  const setupKey = stages ? setupFiles(stages.setup).join(',') : '';
+  const askable = (list) => [...setupFiles(list), ...list.filter((item) => isForm(item) && item.file_id).map((item) => item.file_id)];
+  const setupKey = stages ? askable(stages.setup).join(',') : '';
   useEffect(() => {
     let current = true;
     setOpened(null);
@@ -175,25 +176,31 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
   // 1. Every slides file not set up and not open to Lulia, in one chooser; then Lulia reads each one and drafts its
   // key. When Lulia can open them all, there is no chooser.
   const setUp = () => run('setup', async () => {
-    const all = setupFiles(stages.setup);
-    const now = await openedAlready(all);
+    const now = await openedAlready(askable(stages.setup));
     if (live.current) setOpened(now);
     const files = setupFiles(stages.setup, now);
-    if (files.length) {
-      let picked;
-      try {
-        picked = await pickGoogleFiles(files, 'Select every slides file, then press Select');
-      } catch (e) {
-        const told = integrationError(e);
-        setError({ code: told.code, message: e?.status ? told.message : 'Google’s chooser did not open. Try again.' });
-        return;
+    const quizzes = setupForms(stages.setup, now);
+    let chosenForms = [];
+    try {
+      if (files.length && !(await pickGoogleFiles(files, 'Select every slides file, then press Select')).length) return;
+      if (quizzes.length) {
+        // Lulia finds which Form goes with which assignment, so they are all chosen at once.
+        chosenForms = await pickGoogleForms(quizzes.length === 1
+          ? `Select your Form for “${quizzes[0].title}”, then press Select`
+          : `Select your ${quizzes.length} Forms, then press Select`);
+        if (!chosenForms.length) return;
       }
-      if (!picked.length) return;
+    } catch (e) {
+      const told = integrationError(e);
+      setError({ code: told.code, message: e?.status ? told.message : 'Google’s chooser did not open. Try again.' });
+      return;
     }
     const runs = setupRuns(stages.setup);
-    setProgress({ label: 'Reading your slides', done: 0, total: runs.length });
+    setProgress({ label: runs.some(isForm) ? 'Reading your files' : 'Reading your slides', done: 0, total: runs.length });
     const out = await gradeEach(runs, {
-      grade: (item) => googleJson(`${workPath(item)}/own`, 'POST', { class_id: classId }),
+      grade: (item) => googleJson(`${workPath(item)}/own`, 'POST', {
+        class_id: classId, ...(isForm(item) ? { file_ids: chosenForms.slice(0, 40) } : {}),
+      }),
       readError: integrationError,
       report: (id, result) => { if (live.current && result.state !== 'grading') setProgress((p) => p && { ...p, done: p.done + 1 }); },
       group: (item) => item.id, limit: 2,
@@ -220,7 +227,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
       return next;
     });
     const parts = [];
-    if (told.made) parts.push(`${plural(told.made, 'slides file is', 'slides files are')} ready for you to check.`);
+    if (told.made) parts.push(`${plural(told.made, runs.some(isForm) ? 'key is' : 'slides file is', runs.some(isForm) ? 'keys are' : 'slides files are')} ready for you to check.`);
     if (told.unopened.length) parts.push(`Lulia still cannot open ${told.unopened.length}: choose ${told.unopened.length === 1 ? 'it' : 'them'} again, or leave ${told.unopened.length === 1 ? 'it' : 'them'} out.`);
     setNotice(parts.join(' '));
     if (out.ended) setError({ code: out.ended.code, message: out.ended.why });
@@ -305,7 +312,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
 
   const connect = error?.code === 'classroom_roster_required' ? (
     <Connect label="Allow class lists" onPress={() => onAllow('classroom', { roster: true })}
-      text="To put each copy with the right student, Lulia has to see who is in your Classroom course. Google asks you once. Names are matched to your class list in Lulia and never go to an AI service." />
+      text="To put each student's work with the right student, Lulia has to see who is in your Classroom course. Google asks you once. Names are matched to your class list in Lulia and never go to an AI service." />
   ) : error?.code === 'drive_required' ? (
     <Connect product="drive" label="Connect Google Drive" onPress={() => onAllow('drive')}
       text="Connect Google Drive with the same Google account you use for Classroom, so Lulia can open the files you choose." />
@@ -334,13 +341,47 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
   let step = null;
   if (stages.setup.length) {
     const all = setupFiles(stages.setup);
-    const asking = opened === null && all.length > 0;
+    const asking = opened === null && askable(stages.setup).length > 0;
     const count = asking ? all.length : setupFiles(stages.setup, opened).length;
     const already = all.length - count;
+    const quizzes = setupForms(stages.setup, opened || []);
+    const ownForms = stages.setup.filter(isForm);
+    const ownSlides = stages.setup.length - ownForms.length;
     const label = busy === 'setup' ? 'Setting up…'
-      : asking ? 'Checking your slides…'
-        : count ? `Choose the ${count === 1 ? 'slides file' : `${count} slides files`}` : 'Find the boxes';
-    step = (
+      : asking ? (ownForms.length ? 'Checking your files…' : 'Checking your slides…')
+        : count && quizzes.length ? 'Choose the files'
+          : count ? `Choose the ${count === 1 ? 'slides file' : `${count} slides files`}`
+            : quizzes.length ? `Choose the ${quizzes.length === 1 ? 'Form' : `${quizzes.length} Forms`}`
+              : ownForms.length ? 'Read the questions' : 'Find the boxes';
+    step = ownForms.length ? (
+      <div className="p-5 mb-4" style={card}>
+        <h3 className="text-[15px] font-bold mb-1" style={heading}>Set up your own {ownSlides ? 'slides and Forms' : ownForms.length === 1 ? 'Form' : 'Forms'}</h3>
+        <p className="text-[13px] mb-2" style={{ color: 'var(--text-mid)' }}>
+          Google lets Lulia open a file only after you choose it, and Lulia learns each one once.
+          {count > 0 && quizzes.length > 0 && ' Two choosers open, one after the other: your slides, then your Forms.'}
+          {count === 0 && quizzes.length === 0 && !asking && ' Lulia can open them all already, so there is nothing to choose.'}
+        </p>
+        {quizzes.length > 0 && (
+          <>
+            <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>Choose {quizzes.length === 1 ? 'the Form' : 'the Forms'} for:</p>
+            <ul className="list-disc pl-5 mb-2 text-[13px] font-bold" style={heading}>
+              {quizzes.map((item) => <li key={item.id}>{item.title}</li>)}
+            </ul>
+          </>
+        )}
+        <p className="text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
+          {chooserTip(Math.max(count, quizzes.length))} Lulia then takes each Form&apos;s own answer key{ownSlides ? ', finds the boxes on your slides,' : ''} and
+          drafts any answer that is missing, for you to check.
+        </p>
+        <button type="button" className={primary} disabled={!!busy || asking} onClick={setUp}>
+          {busy === 'setup' || asking ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+            : count || quizzes.length ? <GoogleIcon product={count && quizzes.length ? 'drive' : count ? 'slides' : 'forms'} size={18} onColor />
+              : <Sparkles className="w-4 h-4" aria-hidden />}
+          {label}
+        </button>
+        <Progress progress={busy === 'setup' ? progress : null} />
+      </div>
+    ) : (
       <div className="p-5 mb-4" style={card}>
         <h3 className="text-[15px] font-bold mb-1" style={heading}>Set up your own slides</h3>
         <p className="text-[13px] mb-3" style={{ color: 'var(--text-mid)' }}>
@@ -416,7 +457,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
           )}
           {readingDetails && (
             <span className="inline-flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>
-              <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> Reading each assignment&apos;s copies…
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> Reading each assignment&apos;s work…
             </span>
           )}
         </div>
@@ -432,8 +473,8 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
       <div className="p-5 mb-4" style={card}>
         <h2 className="font-serif text-[20px] leading-tight" style={heading}>Grading {plural(items.length, 'assignment', 'assignments')}</h2>
         <p className="text-[13px] mt-1 mb-3" style={{ color: 'var(--text-mid)' }}>
-          Lulia takes them in order: your own slides are set up first, you check each key, then every student&apos;s copy is
-          graded, turned in or not. Each grade is a draft until you approve it.
+          Lulia takes them in order: your own slides and Forms are set up first, you check each key, then every student&apos;s
+          work is graded, turned in or not. Each grade is a draft until you approve it.
         </p>
         <ul>
           {items.map((item) => {

@@ -1,7 +1,9 @@
 'use client';
-// Grade from Classroom (Phase 126). Student slides the class did on Google Classroom: pick the assignment, let
-// Lulia open each student's copy, turned in or not (Google asks the teacher to choose them), and each copy becomes a
-// draft grade to review and approve. Approved scores can go back to Classroom as draft grades.
+// Grade from Classroom (Phase 126). Student slides and Google Forms quizzes the class did on Google Classroom: pick the
+// assignment, let Lulia open each student's copy, turned in or not (Google asks the teacher to choose them), and each
+// copy becomes a draft grade to review and approve. A Forms quiz (Phase 205) is graded from the Form's responses: there
+// is nothing to choose, and the teacher says whose a response is when its name does not. Approved scores can go back to
+// Classroom as draft grades.
 import GoogleIcon from '@/components/GoogleIcon';
 import { googleProductForUrl } from '@/lib/googleProducts.mjs';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,6 +11,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AlertTriangle, ArrowLeft, CheckCircle, ExternalLink, KeyRound, ListChecks, Loader2, RefreshCw } from 'lucide-react';
 import GradeSeveral from '@/components/grading/GradeSeveral';
+import FormResponses from '@/components/grading/FormResponses';
 import OwnSlidesSetup from '@/components/grading/OwnSlidesSetup';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
@@ -16,8 +19,8 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 import { connectAndReturn, googleJson, googleRequest, loadGoogleProviders, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, notTurnedInCopy, notTurnedInLine, openedNote,
-  readKeys, rowState, scoresSummary, unsent,
+  MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, isForm, notTurnedInCopy, notTurnedInLine,
+  openedNote, readKeys, rowState, scoresSummary, unsent,
   workKey, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
 
@@ -83,8 +86,8 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
   if (!data.work.length) {
     return (
       <Note>
-        No assignment in this class&apos;s Classroom courses gives each student a copy of Google Slides yet. Lulia grades
-        slides assigned with &ldquo;Make a copy for each student&rdquo;, its own and yours.
+        No assignment in this class&apos;s Classroom courses has work Lulia can grade yet. Lulia grades Google Forms quizzes,
+        and Google Slides assigned with &ldquo;Make a copy for each student&rdquo;: its own and yours.
       </Note>
     );
   }
@@ -127,12 +130,13 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
                 <input type="checkbox" checked={chosen.has(key)} onChange={() => toggle(key)} className="w-4 h-4"
                   aria-label={`Grade ${item.title}`} />
               )}
-              <span className="flex-1 min-w-[220px]">
+              <GoogleIcon product={isForm(item) ? 'forms' : 'slides'} size={22} />
+              <span className="flex-1 min-w-[200px]">
                 <span className="block text-[15px] font-bold" style={heading}>{item.title}</span>
                 <span className="block text-[12.5px]" style={{ color: 'var(--text-light)' }}>{item.course}{item.due ? ` · due ${day(item.due)}` : ''}</span>
               </span>
               <span className="text-[13px] text-right" style={{ color: 'var(--text-mid)' }}>
-                {item.total == null ? 'Open to see the copies' : <><b style={heading}>{item.turned_in}</b> of {item.total} turned in{openedNote(item)}</>}
+                {item.total == null ? (isForm(item) ? 'Open to see the responses' : 'Open to see the copies') : <><b style={heading}>{item.turned_in}</b> of {item.total} turned in{openedNote(item)}</>}
                 <span className="block text-[12px]" style={{ color: item.setup ? 'var(--coral)' : 'var(--text-light)', fontWeight: item.setup ? 700 : 400 }}>
                   {workLine(item)}
                 </span>
@@ -158,7 +162,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
       {picking && (
         <div className="sticky bottom-4 mt-4 p-3 flex flex-wrap items-center gap-3" style={{ ...card, boxShadow: '0 6px 24px rgba(0,0,0,0.12)' }}>
           <p className="flex-1 text-[13px]" style={heading}>
-            {chosen.size ? <><b>{chosen.size}</b> chosen. Your own slides are set up first, then everything is graded together.</> : 'Nothing chosen yet.'}
+            {chosen.size ? <><b>{chosen.size}</b> chosen. Your own slides and Forms are set up first, then everything is graded together.</> : 'Nothing chosen yet.'}
           </p>
           <button type="button" className={primary} disabled={!chosen.size} onClick={go}>
             <CheckCircle className="w-4 h-4" aria-hidden /> Grade the {chosen.size || ''} chosen
@@ -207,7 +211,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
   const choose = () => run('choose', async () => {
     let picked;
     try {
-      picked = await pickGoogleFiles(filesToChoose(detail.papers), COPIES_HEADING);
+      picked = await pickGoogleFiles(filesToChoose(detail.papers), isForm(detail) ? 'Select the Form, then press Select' : COPIES_HEADING);
     } catch (e) {
       const told = integrationError(e);
       if (live.current) setError({ code: told.code, message: e?.status ? told.message : 'Google’s chooser did not open. Try again.' });
@@ -216,6 +220,10 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     if (!picked.length) return;
     const after = await load();
     const left = filesToChoose(after.papers).length;
+    if (isForm(after)) {
+      if (live.current && left) setError({ code: 'needs_file', message: 'Lulia still cannot open this Form. Use the Google account that has it, then choose it again.' });
+      return;
+    }
     if (live.current) setNotice(left ? `${left} ${left === 1 ? 'copy is' : 'copies are'} still to choose.` : 'Lulia can open every copy.');
   });
 
@@ -240,6 +248,14 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     lulia?.refresh?.();
     await load();
     if (live.current) setResults(Object.fromEntries(Object.entries(out.results).filter(([, r]) => r.state === 'failed')));
+  });
+
+  // A response whose name did not say whose it is: the teacher says, and it is graded as that student's.
+  const place = (responseId, row) => run(`place:${responseId}`, async () => {
+    await googleJson(`${path}/papers/${encodeURIComponent(row.id)}/grade`, 'POST', { class_id: classId, response_id: responseId });
+    if (live.current) setNotice(`Graded as ${row.name}'s.`);
+    lulia?.refresh?.();
+    await load();
   });
 
   const approve = () => run('approve', async () => {
@@ -281,13 +297,13 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
         {back}
         {error?.code === 'classroom_roster_required' ? (
           <Connect label="Allow class lists" onPress={() => onAllow('classroom', { roster: true })}
-            text="To put each copy with the right student, Lulia has to see who is in your Classroom course. Google asks you once. Names are matched to your class list in Lulia and never go to an AI service." />
+            text="To put each student's work with the right student, Lulia has to see who is in your Classroom course. Google asks you once. Names are matched to your class list in Lulia and never go to an AI service." />
         ) : error?.code === 'drive_required' ? (
           <Connect product="drive" label="Connect Google Drive" onPress={() => onAllow('drive')}
-            text="Connect Google Drive with the same Google account you use for Classroom, so Lulia can open the copies you choose." />
+            text="Connect Google Drive with the same Google account you use for Classroom, so Lulia can open the work you choose." />
         ) : error ? <Note tone="bad">{error.message}</Note> : (
           <p className="py-12 flex items-center justify-center gap-2 text-[14px]" style={{ color: 'var(--text-mid)' }}>
-            <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Reading the copies…
+            <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Reading the class&apos;s work…
           </p>
         )}
       </>
@@ -295,11 +311,12 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
   }
 
   const papers = detail.papers;
+  const form = isForm(detail);
   const files = filesToChoose(papers);
   const toGrade = gradable(papers);
   const ready = approvable(papers);
   const toSend = unsent(papers, detail.max_points);
-  const unmatched = papers.filter((p) => !p.student_id && !['not_turned_in', 'blank'].includes(p.status)).length;
+  const unmatched = papers.filter((p) => !p.student_id && !['not_turned_in', 'blank', 'no_response'].includes(p.status)).length;
   return (
     <>
       {back}
@@ -309,9 +326,10 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
             <h2 className="font-serif text-[20px] leading-tight" style={heading}>{detail.title}</h2>
             <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
               {detail.course}{detail.due ? ` · due ${day(detail.due)}` : ''} · <GoogleLink url={detail.url}>Open in Classroom</GoogleLink>
+              {form && detail.form?.opened && <> · <GoogleLink url={detail.form.url}>Open the Form</GoogleLink></>}
             </p>
             <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>{workSummary(papers)}</p>
-            {notTurnedInLine(papers) && <p className="text-[12.5px] mt-1" style={{ color: 'var(--text-light)' }}>{notTurnedInLine(papers)}</p>}
+            {!form && notTurnedInLine(papers) && <p className="text-[12.5px] mt-1" style={{ color: 'var(--text-light)' }}>{notTurnedInLine(papers)}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             {detail.own && (
@@ -328,11 +346,12 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
         {files.length > 0 && (
           <div className="mt-4 rounded-xl px-3.5 py-3 flex flex-wrap items-center gap-3" style={{ background: 'var(--amber-bg)' }}>
             <p className="flex-1 min-w-[240px] text-[13px]" style={heading}>
-              <b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s copy only after you choose it. The chooser opens on just these files: select them all, then press Select. {chooserTip(files.length)}
+              {form ? <><b>Lulia cannot open this Form.</b> Google lets Lulia read a Form&apos;s responses only for a Form Lulia made or you chose. The chooser opens on just this one: select it, then press Select.</>
+                : <><b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s copy only after you choose it. The chooser opens on just these files: select them all, then press Select. {chooserTip(files.length)}</>}
             </p>
             <button type="button" className={primary} disabled={!!busy} onClick={choose}>
               {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="drive" size={18} onColor />}
-              Choose the {files.length === 1 ? 'copy' : 'copies'}
+              Choose the {form ? 'Form' : files.length === 1 ? 'copy' : 'copies'}
             </button>
           </div>
         )}
@@ -383,6 +402,8 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
         </Note>
       )}
 
+      {form && <FormResponses form={detail.form} papers={papers} busy={busy} onPlace={place} />}
+
       <div className="overflow-x-auto" style={card}>
         <table className="w-full">
           <thead>
@@ -394,13 +415,15 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
           </thead>
           <tbody>
             {papers.map((row) => {
-              const state = rowState(row, results[row.id]);
+              const state = rowState(row, results[row.id], detail.kind);
               return (
                 <tr key={row.id} style={{ borderBottom: '1px solid var(--border)' }}>
                   <td className="px-4 py-2.5 text-[13px] font-semibold" style={heading}>
                     {row.name}
                     {row.late && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Late</span>}
-                    {notTurnedInCopy(row) && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Not turned in</span>}
+                    {!form && notTurnedInCopy(row) && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Not turned in</span>}
+                    {row.typed && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>Typed “{row.typed}” on the Form</span>}
+                    {row.sent_times > 1 && !row.paper?.note && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>Sent {row.sent_times} times: Lulia grades the newest</span>}
                     {row.paper?.note && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>{row.paper.note}</span>}
                   </td>
                   <td className="px-4 py-2.5 text-[12px]">
@@ -412,7 +435,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
                   </td>
                   <td className="px-4 py-2.5 text-[12.5px] text-right whitespace-nowrap">
                     {row.paper ? <Link href={`/grades/${row.paper.submission_id}`} className="font-bold underline" style={{ color: 'var(--coral)' }}>Review</Link>
-                      : <GoogleLink url={row.url}>Open copy</GoogleLink>}
+                      : <GoogleLink url={row.url}>{form ? 'Open response' : 'Open copy'}</GoogleLink>}
                   </td>
                 </tr>
               );
@@ -475,8 +498,8 @@ function ClassroomGradingInner() {
   let body;
   if (!providers) body = <p className="py-12 text-center text-[14px]" style={{ color: 'var(--text-light)' }}>Loading…</p>;
   else if (!classroom?.enabled || !drive?.enabled) body = <Note>Grading from Google Classroom is not available here.</Note>;
-  else if (!classroom.connected) body = <Connect label="Connect Google Classroom" busy={connecting} onPress={() => allow('classroom')} text="Connect Google Classroom to grade the student slides your class did there, turned in or not." />;
-  else if (!drive.connected) body = <Connect product="drive" label="Connect Google Drive" busy={connecting} onPress={() => allow('drive')} text="Connect Google Drive with the same Google account, so Lulia can open the copies you choose." />;
+  else if (!classroom.connected) body = <Connect label="Connect Google Classroom" busy={connecting} onPress={() => allow('classroom')} text="Connect Google Classroom to grade the slides and Google Forms quizzes your class did there." />;
+  else if (!drive.connected) body = <Connect product="drive" label="Connect Google Drive" busy={connecting} onPress={() => allow('drive')} text="Connect Google Drive with the same Google account, so Lulia can open the slides and Forms you choose." />;
   else if (courseId && workId && activeClassId) {
     body = <Work key={`${activeClassId}.${courseId}.${workId}`} classId={activeClassId} courseId={courseId} workId={workId}
       onBack={several.length ? () => toSeveral(several) : toList} onAllow={allow}
@@ -502,7 +525,7 @@ function ClassroomGradingInner() {
       </Link>
       <h1 className="flex items-center gap-2 font-serif text-[26px]" style={heading}><GoogleIcon product="classroom" size={32} /> Grade from Classroom</h1>
       <p className="text-[14px] mb-4" style={{ color: 'var(--text-mid)' }}>
-        Slides your class did on Google Classroom, Lulia&apos;s and your own. Lulia grades every student&apos;s copy, turned in or not, and nothing counts until you approve it.
+        Slides and Google Forms quizzes your class did on Google Classroom, Lulia&apos;s and your own. Lulia grades every student&apos;s work, turned in or not, and nothing counts until you approve it.
       </p>
       {body}
     </div>
