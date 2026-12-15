@@ -1,8 +1,11 @@
-// Grading a class's student slides on Google Classroom, turned in or not (Phase 126). Plain functions, so the page
+// Grading a class's student slides and Google Forms quizzes on Google Classroom (Phase 126). Plain functions, so the page
 // and the tests share them. Every paper is asked for on its own: leaving the page only means the
 // rest wait, and what was already graded is never graded twice.
 
 const GRADABLE = new Set(['ready', 'changed', 'key_changed']);
+
+/** Whether an assignment, its detail or a setup is a Google Forms quiz. */
+export const isForm = (thing) => thing?.kind === 'form';
 
 /** The papers Lulia can grade now: opened (turned in or not), and not graded as they stand (or graded with an older key). */
 export function gradable(papers) {
@@ -50,13 +53,21 @@ export function notTurnedInCopy(row) {
   return !turnedIn(row) && row?.status !== 'not_turned_in';
 }
 
-/** What a row says about a student's work: { text, tone }. */
-export function rowState(row, result) {
+// What a Forms quiz says where slides speak of a copy.
+const FORM_STATES = {
+  needs_file: { text: 'Lulia cannot open the Form', tone: 'amber' },
+  no_response: { text: 'No response with this name', tone: 'amber' },
+  not_turned_in: { text: 'No response yet', tone: 'grey' },
+};
+
+/** What a row says about a student's work: { text, tone }. `kind` is the assignment's ("form" or "slides"). */
+export function rowState(row, result, kind) {
   if (result?.state === 'grading') return { text: 'Grading…', tone: 'teal' };
   if (result?.state === 'failed') return { text: result.why, tone: 'red' };
   if (row.status === 'changed') return { text: turnedIn(row) ? 'Turned in again' : 'Changed since graded', tone: 'amber' };
   if (row.status === 'key_changed') return { text: 'Key changed', tone: 'amber' };
   if (row.paper) return STATES[row.paper.review_state] || STATES.needs_you;
+  if (kind === 'form' && FORM_STATES[row.status]) return FORM_STATES[row.status];
   return {
     ready: turnedIn(row) ? { text: 'Turned in', tone: 'teal' } : { text: 'Ready to grade', tone: 'teal' },
     needs_file: { text: 'Choose this copy', tone: 'amber' },
@@ -174,9 +185,12 @@ export function gradedSummary({ results, ended, left, closed = {} }) {
   return parts.join(' ') || 'Nothing to grade.';
 }
 
+/** What a teacher calls their own: "Your own slides" or "Your own Form". */
+const ownWords = (item) => (isForm(item) ? 'Your own Form' : 'Your own slides');
+
 /** A line under an assignment in the list: what it waits for, or how far grading has got. */
 export function workLine(item) {
-  if (item.setup === 'needed') return 'Your own slides · set up grading first';
+  if (item.setup === 'needed') return `${ownWords(item)} · set up grading first`;
   if (item.setup === 'key') return 'Check the key to start grading';
   if (!item.graded) return 'None graded yet';
   return `${item.graded} graded${item.approved ? `, ${item.approved} approved` : ''}`;
@@ -197,23 +211,54 @@ export function keyBoxes(setup, edits = {}) {
       points: Number.isFinite(points) && points > 0 ? points : 1,
       graded: changed.graded ?? box.graded ?? true,
       alternatives: box.alternatives || [],
+      // A question of a Form with choices: its key is the choices ticked (the server writes the answer from them).
+      ...(box.options?.length ? { answers: changed.answers ?? box.answers ?? [] } : {}),
     };
   }));
 }
 
-/** Why the key cannot be saved yet, or ''. */
-export function keyProblem(boxes) {
+/** The choices ticked after a press on one: only that one for a question with one answer, unless its Form takes several. */
+export function tickChoice(answers, option, several) {
+  if (!several) return [option];
+  return answers.includes(option) ? answers.filter((a) => a !== option) : [...answers, option];
+}
+
+/** Why the key cannot be saved yet, or ''. `kind` is the setup's ("form" or "slides"). */
+export function keyProblem(boxes, kind) {
+  const word = kind === 'form' ? 'question' : 'box';
   const graded = boxes.filter((b) => b.graded);
-  if (!graded.length) return 'Grade at least one box.';
-  const empty = graded.find((b) => !b.answer.trim());
-  return empty ? `Give box ${empty.number} an answer, or untick it.` : '';
+  if (!graded.length) return `Grade at least one ${word}.`;
+  const empty = graded.find((b) => (b.answers ? !b.answers.length : !b.answer.trim()));
+  if (!empty) return '';
+  return empty.answers ? `Pick the right answer for question ${empty.number}, or untick the question.`
+    : `Give ${word} ${empty.number} an answer, or untick it.`;
 }
 
 /** "9 boxes graded, 12 points" for the key. */
-export function keySummary(boxes) {
+export function keySummary(boxes, kind) {
   const graded = boxes.filter((b) => b.graded);
   const points = graded.reduce((sum, b) => sum + b.points, 0);
-  return `${plural(graded.length, 'box', 'boxes')} graded, ${plural(points, 'point', 'points')}.`;
+  const count = kind === 'form' ? plural(graded.length, 'question', 'questions') : plural(graded.length, 'box', 'boxes');
+  return `${count} graded, ${plural(points, 'point', 'points')}.`;
+}
+
+// ---------------------------------------------------------------------------
+// A Google Forms quiz: the responses Lulia could not place
+// ---------------------------------------------------------------------------
+/** The students a response can still be given to: the ones with no response of their own. */
+export function withoutResponse(papers) {
+  return (papers || []).filter((p) => !p.paper && ['not_turned_in', 'no_response'].includes(p.status));
+}
+
+/** Who a response says it is from, for the teacher to read. */
+export function responseName(response) {
+  return response?.name || response?.email || 'No name typed';
+}
+
+/** "4 responses are from 5th Science." for a Form given to more than one class, or ''. */
+export function elsewhereLine(form) {
+  return (form?.elsewhere || [])
+    .map((e) => `${e.count} ${e.count === 1 ? 'response is' : 'responses are'} from students in ${e.class_name}.`).join(' ');
 }
 
 /** What happened when scores were sent to Classroom. */
@@ -253,7 +298,7 @@ export function splitKey(key) {
 
 /** What Select all ticks: every assignment with student work, turned in or only started. */
 export function choosable(work) {
-  return (work || []).filter((item) => item.turned_in > 0 || item.started > 0).slice(0, MAX_SEVERAL);
+  return (work || []).filter((item) => item.turned_in > 0 || item.started > 0 || item.responses > 0).slice(0, MAX_SEVERAL);
 }
 
 function oncePer(items, by) {
@@ -274,7 +319,7 @@ export function severalStages(items, leftOut = {}) {
   };
 }
 
-/** One setup a slides file: assignments that give the same file share its key. */
+/** One setup a file: assignments that give the same file share its key. */
 export function setupRuns(items) {
   return oncePer((items || []).filter((item) => item.setup === 'needed'), (item) => item.file_id || workKey(item))
     .map((item) => ({ ...item, id: workKey(item) }));
@@ -284,8 +329,15 @@ export function setupRuns(items) {
  *  open yet, so the ones in `opened` are left out of it (Phase 147). */
 export function setupFiles(items, opened = []) {
   const open = new Set(opened || []);
-  return [...new Set((items || []).filter((item) => item.setup === 'needed' && item.file_id).map((item) => item.file_id))]
+  return [...new Set((items || []).filter((item) => item.setup === 'needed' && item.file_id && !isForm(item)).map((item) => item.file_id))]
     .filter((id) => !open.has(id));
+}
+
+/** The teacher's own Forms not set up that Lulia cannot open yet. Classroom often gives only the link students open,
+ *  which names no file in Drive, so these are asked for by title. */
+export function setupForms(items, opened = []) {
+  const open = new Set(opened || []);
+  return setupRuns((items || []).filter(isForm)).filter((item) => !item.file_id || !open.has(item.file_id));
 }
 
 /** How to select several files in Google's chooser, which has no Select all. Nothing for one file. */
@@ -306,7 +358,7 @@ export function setupOutcome(results) {
   let made = 0;
   for (const [key, result] of Object.entries(results || {})) {
     if (result.state === 'done') made += 1;
-    else if (result.code === 'needs_file') unopened.push(key);
+    else if (result.code === 'needs_file' || result.code === 'different_form') unopened.push(key);
     else if (NOT_SETTABLE.has(result.code)) leftOut[key] = result.why;
   }
   return { leftOut, unopened, made };
@@ -327,7 +379,7 @@ export function severalRows(details, order = Object.keys(details || {})) {
 
 /** Every student's copy Google has not let Lulia open yet, across the assignments. */
 export function severalFiles(details) {
-  return [...new Set(Object.values(details || {}).flatMap((detail) => filesToChoose(detail?.papers)))];
+  return [...new Set(Object.values(details || {}).filter((detail) => !isForm(detail)).flatMap((detail) => filesToChoose(detail?.papers)))];
 }
 
 /** Drafts with nothing flagged, across the assignments. */
@@ -339,23 +391,27 @@ export function severalApprovable(details) {
 export function severalLine(item, { detail, failed, closed, leftOut, notGraded = 0 } = {}) {
   if (leftOut) return { text: leftOut === true ? 'Left out' : `Left out: ${leftOut}`, tone: 'grey' };
   if (failed) return { text: failed, tone: 'red' };
-  if (item.setup === 'needed') return { text: 'Your own slides · set up first', tone: 'amber' };
+  if (item.setup === 'needed') return { text: `${ownWords(item)} · set up first`, tone: 'amber' };
   if (item.setup === 'key') return { text: 'Check the key', tone: 'amber' };
   if (closed) return { text: `Stopped: ${closed.why}`, tone: 'red' };
-  if (!detail) return { text: 'Reading the copies…', tone: 'grey' };
+  if (!detail) return { text: isForm(item) ? 'Reading the responses…' : 'Reading the copies…', tone: 'grey' };
   const papers = detail.papers || [];
   const parts = [workSummary(papers)];
-  const toChoose = papers.filter((p) => p.status === 'needs_file').length;
+  const closedForm = isForm(detail) && detail.form?.opened === false;
+  const toChoose = closedForm ? 0 : papers.filter((p) => p.status === 'needs_file').length;
+  const loose = detail.form?.loose?.length || 0;          // responses whose student only the teacher can say
   const toGrade = gradable(papers).length;
   const needsYou = papers.filter((p) => p.paper?.review_state === 'needs_you').length;
   // A copy nobody turned in is graded with the rest, and the line says so: "13 of 21 turned in" alone reads as 13.
   const late = notTurnedInToGrade(papers);
   const lateNote = !late ? '' : late === toGrade ? ', not turned in' : `, ${late} of them not turned in`;
+  if (closedForm) parts.push('Lulia cannot open the Form: open it to choose it again');
+  if (loose) parts.push(`${plural(loose, 'response', 'responses')} to place: open it`);
   if (toChoose) parts.push(`${plural(toChoose, 'copy', 'copies')} to choose`);
   if (toGrade) parts.push(`${toGrade} to grade${lateNote}`);
   if (needsYou) parts.push(`${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`);
   if (notGraded) parts.push(`${notGraded} not graded: open it to see why`);
-  return { text: parts.join(' · '), tone: notGraded || needsYou ? 'amber' : toChoose || toGrade ? 'teal' : 'green' };
+  return { text: parts.join(' · '), tone: notGraded || needsYou || closedForm || loose ? 'amber' : toChoose || toGrade ? 'teal' : 'green' };
 }
 
 /**
@@ -372,7 +428,9 @@ export function severalNotTurnedInLine(details) {
   return `${head} Lulia grades a copy as it is now. One with nothing typed in it is not graded.`;
 }
 
-/** In the list of assignments, after "13 of 21 turned in": the students who opened their copy and never turned it in. */
+/** In the list of assignments, after "13 of 21 turned in": the students who opened their copy and never turned it in,
+ *  or how many responses a Forms quiz has (students often send a Form and never press Mark as done). */
 export function openedNote(item) {
+  if (isForm(item)) return item.responses == null ? '' : ` · ${plural(item.responses, 'response', 'responses')}`;
   return item?.started > 0 ? ` · ${item.started} more opened it` : '';
 }

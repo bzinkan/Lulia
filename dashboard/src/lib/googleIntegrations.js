@@ -218,6 +218,24 @@ export async function pickGoogleFiles(fileIds, heading) {
   return openPicker(picker, config, heading, [docs]);
 }
 
+// The teacher's own Google Forms, to choose a quiz from (Phase 205). Classroom often gives only the link students open,
+// which does not say which file in Drive the Form is; when it does say, the chooser opens on just that one.
+export async function pickGoogleForms(heading, fileIds = []) {
+  const [picker, config] = await Promise.all([
+    loadPicker(),
+    googleRequest('/drive/picker-token', { method: 'POST' }),
+  ]);
+  const view = (sharedDrives) => {
+    const docs = new picker.DocsView(picker.ViewId.DOCS);
+    if (fileIds.length) docs.setFileIds(fileIds.join(','));
+    else docs.setMimeTypes('application/vnd.google-apps.form');
+    if (picker.DocsViewMode) docs.setMode(picker.DocsViewMode.LIST);
+    if (sharedDrives) docs.setEnableDrives(true);
+    return docs;
+  };
+  return openPicker(picker, config, heading, fileIds.length ? [view(false)] : [view(false), view(true)]);
+}
+
 function openPicker(picker, config, title, views) {
   return new Promise((resolve, reject) => {
     const builder = new picker.PickerBuilder()

@@ -116,3 +116,18 @@ test('a Google Picker error rejects instead of leaving the chooser busy', async 
   installPicker(t, { action: 'error' });
   await assert.rejects(integrations.pickGoogleDriveItems(), /Picker/);
 });
+
+test('a Form is chosen from the teacher’s Forms, or alone when Lulia knows which file it is', async t => {
+  const settings = installPicker(t, { action: 'picked', docs: [{ id: 'form-1' }] });
+  assert.deepEqual(await integrations.pickGoogleForms('Select “Cells quiz”, then press Select'), ['form-1']);
+  assert.equal(settings.added.length, 2);                       // My Drive and Shared drives
+  for (const view of settings.added) assert.equal(String(view.mimeTypes), 'application/vnd.google-apps.form');
+  assert.equal(settings.added[1].sharedDrives, true);
+  assert.equal(settings.title, 'Select “Cells quiz”, then press Select');
+
+  const one = installPicker(t, { action: 'picked', docs: [{ id: 'form-2' }] });
+  await integrations.pickGoogleForms('Select the Form', ['form-2']);
+  assert.equal(one.added.length, 1);
+  assert.equal(one.added[0].fileIds, 'form-2');
+  assert.equal(one.added[0].sharedDrives, undefined);
+});

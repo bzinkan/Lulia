@@ -1,4 +1,4 @@
-"""Grading student slides that were turned in on Google Classroom (Phase 126)."""
+"""Grading student slides and Google Forms quizzes done on Google Classroom (Phase 126)."""
 from __future__ import annotations
 
 from typing import Annotated
@@ -18,10 +18,17 @@ class ForClass(BaseModel):
     class_id: UUID
 
 
+class GradeOne(ForClass):
+    # A Form's response the teacher said is this student's, when the name on it did not say.
+    response_id: str | None = Field(default=None, min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class BoxKey(BaseModel):
     number: int = Field(ge=1, le=1000)
     answer: str = Field(default="", max_length=500)
     alternatives: list[str] = Field(default_factory=list, max_length=6)
+    # The choices ticked, for a question of a Google Form that has them.
+    answers: list[Annotated[str, Field(max_length=4000)]] = Field(default_factory=list, max_length=200)
     points: float = Field(default=1, ge=0, le=100)
     graded: bool = True
     kind: str = Field(default="exact", pattern=r"^(exact|open)$")
@@ -32,19 +39,22 @@ class OwnKey(BaseModel):
     boxes: list[BoxKey] = Field(min_length=1, max_length=120)
 
 
+FileId = Annotated[str, Field(min_length=5, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]
+
+
 class OwnStart(BaseModel):
     class_id: UUID
     again: bool = False
+    file_ids: list[FileId] = Field(default_factory=list, max_length=40)      # the Forms the teacher just chose
 
 
 class FileIds(BaseModel):
-    file_ids: list[Annotated[str, Field(min_length=5, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]] = Field(
-        min_length=1, max_length=100)
+    file_ids: list[FileId] = Field(min_length=1, max_length=100)
 
 
 @router.get("")
 async def list_work(teacher_id: Teacher, class_id: UUID = Query()):
-    """The class's Classroom assignments made from Lulia's student slides."""
+    """The class's Classroom assignments with student slides or a Google Form."""
     with service_errors():
         return await classroom_work.list_work(teacher_id, str(class_id))
 
@@ -72,32 +82,34 @@ async def work_detail(course_id: GoogleId, coursework_id: GoogleId, teacher_id: 
 
 @router.get("/{course_id}/{coursework_id}/own")
 async def own_setup(course_id: GoogleId, coursework_id: GoogleId, teacher_id: Teacher, class_id: UUID = Query()):
-    """The setup of the teacher's own slides: whether Lulia may open them, and the key."""
+    """The setup of the teacher's own slides or Form: whether Lulia may open it, and the key."""
     with service_errors():
         return await classroom_work.own_setup(teacher_id, str(class_id), course_id, coursework_id)
 
 
 @router.post("/{course_id}/{coursework_id}/own")
 async def own_start(course_id: GoogleId, coursework_id: GoogleId, body: OwnStart, teacher_id: Teacher):
-    """Read the teacher's slides once: the boxes students type in, and a draft key. ``again`` reads them
-    once more while the key is not saved yet."""
+    """Read the teacher's slides or Form once: the boxes students type in or its questions, and a draft key.
+    ``again`` reads them once more while the key is not saved yet."""
     with service_errors():
-        return await classroom_work.own_start(teacher_id, str(body.class_id), course_id, coursework_id, again=body.again)
+        return await classroom_work.own_start(teacher_id, str(body.class_id), course_id, coursework_id, again=body.again,
+                                              file_ids=body.file_ids)
 
 
 @router.put("/{course_id}/{coursework_id}/own")
 async def own_save(course_id: GoogleId, coursework_id: GoogleId, body: OwnKey, teacher_id: Teacher):
-    """The teacher's key for their own slides. Grading opens once it is saved."""
+    """The teacher's key for their own slides or Form. Grading opens once it is saved."""
     with service_errors():
         return await classroom_work.own_save(teacher_id, str(body.class_id), course_id, coursework_id,
                                              [box.model_dump() for box in body.boxes])
 
 
 @router.post("/{course_id}/{coursework_id}/papers/{submission}/grade")
-async def grade_paper(course_id: GoogleId, coursework_id: GoogleId, submission: GoogleId, body: ForClass, teacher_id: Teacher):
-    """Grade one turned-in copy as a draft. The page asks for them one after another."""
+async def grade_paper(course_id: GoogleId, coursework_id: GoogleId, submission: GoogleId, body: GradeOne, teacher_id: Teacher):
+    """Grade one student's copy or response as a draft. The page asks for them one after another."""
     with service_errors():
-        return await classroom_work.grade_paper(teacher_id, str(body.class_id), course_id, coursework_id, submission)
+        return await classroom_work.grade_paper(teacher_id, str(body.class_id), course_id, coursework_id, submission,
+                                                response_id=body.response_id)
 
 
 @router.post("/{course_id}/{coursework_id}/scores")

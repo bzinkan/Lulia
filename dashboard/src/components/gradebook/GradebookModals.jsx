@@ -193,7 +193,7 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   const classroomUrl = !fileUrl && allowedGoogleUrl(copy?.classroom_url);
   const fileLink = fileUrl ? (
     <a href={fileUrl} target="_blank" rel="noreferrer" className={`${pill} inline-flex items-center gap-1`} style={quiet}>
-      <GoogleIcon product={googleProductForUrl(fileUrl)} size={16} /> Open their {googleFileName(fileUrl)} <ExternalLink className="w-3 h-3" aria-hidden />
+      <GoogleIcon product={googleProductForUrl(fileUrl)} size={16} /> Open their {fileUrl.includes('#response=') ? 'response' : googleFileName(fileUrl)} <ExternalLink className="w-3 h-3" aria-hidden />
     </a>
   ) : classroomUrl ? (
     <a href={classroomUrl} target="_blank" rel="noreferrer" className={`${pill} inline-flex items-center gap-1`} style={quiet}>
@@ -204,6 +204,9 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
     : copy.loading ? 'Finding their copy in Classroom…'
       : copy.failed ? 'Classroom did not answer, so there is no link to their copy.'
         : copy.status === 'not_in_course' ? 'Lulia did not find this student in the Classroom course.'
+          : copy.kind === 'form' ? (copy.status === 'found' ? 'Their response is in, not graded yet.'
+            : copy.status === 'unplaced' ? 'No response with this name yet, and Lulia cannot place every response. Check them on Grade from Classroom.'
+              : copy.turned_in ? 'Turned in on Classroom, but the Form has no response with this name.' : 'No response to the Form yet.')
           : copy.status === 'no_copy' ? 'Classroom has no copy for this student yet.'
             : copy.turned_in ? 'Turned in on Classroom, not graded yet.'
               : 'Not turned in on Classroom yet. Grade from Classroom can still grade their copy.';
