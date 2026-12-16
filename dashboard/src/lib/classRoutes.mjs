@@ -37,6 +37,7 @@ export function classAddress(pathname, search, classId) {
   if (path.startsWith('/assignments/') && path !== '/assignments/new') {
     const back = backLink(search);
     if (back.from === 'class') return folder(classId, search);
+    if (back.from === 'library') return '/library';
     return back.from ? back.href : '/dashboard';
   }
   if (path === '/dashboard/growth-reports') return `${path}?${new URLSearchParams({ class: classId })}`;

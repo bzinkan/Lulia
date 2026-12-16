@@ -12,6 +12,8 @@ test('a class clicked from a sheet leaves the sheet', () => {
   assert.equal(classAddress(SHEET, fromNextWeek('2026-11-30'), SCIENCE), '/next-week?week=2026-11-30');
   assert.equal(classAddress(SHEET, fromCalendar('2026-11-30'), SCIENCE), '/calendar?week=2026-11-30');
   assert.equal(classAddress(SHEET, fromClassFolder(MATH, 'materials'), SCIENCE), `/classes/${SCIENCE}?tab=materials`);
+  assert.equal(classAddress(SHEET, `?from=library&class=${MATH}&unit=unassigned`, SCIENCE), '/library');
+  assert.equal(classAddress('/library', '?unit=unassigned', SCIENCE), '/library');
   assert.equal(classAddress(SHEET, '', SCIENCE), '/dashboard', 'where it was opened from is not known: the class itself');
   assert.equal(classAddress(SHEET, '?export=student-slides', SCIENCE), '/dashboard');
 });
