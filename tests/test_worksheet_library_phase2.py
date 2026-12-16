@@ -289,6 +289,37 @@ def test_approve_plan_sync_path_uses_library(teacher_on, no_llm):
     assert _plan_row(plan_id)["status"] == "complete"
 
 
+@pytest.mark.parametrize("purpose", ["quiz", "unit_test", "exam"])
+def test_custom_assessment_keeps_teacher_plan_in_both_approval_paths(teacher_on, library_first, monkeypatch, purpose):
+    from src.lms_agents.crews import assignment_crew, planning_crew
+    from src.lms_agents.tools.assessment_plan import week_settings
+
+    settings = week_settings({"purpose": purpose, "question_count": 7, "total_points": 15}, "3")
+    owner, group = teacher_on["teacher_id"], teacher_on["class_id"]
+    day = {"day": "fri", "work_orders": [{"output_template_id": "quiz_test", "standards_ids": [CODE],
+                                           "question_count": 7, "config": {"question_count": 7}}]}
+    plan = {"title": "Weather hazards", "subject": "Science", "grade_level": "3", "daily_plans": [day],
+            "day_shape": {"assessment_plan": settings}}
+    plan_id = planning_crew._store_plan(group, owner, "week", ["fri"], _next_monday(), plan)
+    durable, = planning_crew._build_plan_work_orders(plan_id, plan, group, owner, "Science", "3")
+    assert durable["fresh"]
+
+    calls = []
+
+    def generate(order):
+        calls.append(order)
+        return {"assignment_id": str(uuid.uuid4()), "title": "Weather hazards"}
+
+    monkeypatch.setattr(assignment_crew, "run_assignment_crew", generate)
+    result = planning_crew.approve_plan(plan_id)
+    assert result["total_generated"] == 1
+    assert len(calls) == 1
+    for order in (durable["work_order"], calls[0]):
+        assert order["assessment_plan"]["purpose"] == purpose
+        assert order["assessment_plan"]["question_count"] == 7
+        assert order["assessment_plan"]["total_points"] == 15
+
+
 def test_flag_off_falls_back_to_generation(teacher_off, library_first, monkeypatch):
     import anthropic
     import openai
@@ -325,6 +356,7 @@ def test_flag_off_falls_back_to_generation(teacher_off, library_first, monkeypat
     assert len(crew_calls) == 3
     assert all(a.get("source") != "library" for a in result["assignments"])
     assert [wo["output_template_id"] for wo in crew_calls] == ["worksheet", "worksheet", "quiz_test"]
+    assert crew_calls[-1]["assessment_plan"]["purpose"] == "quiz"
 
 
 def test_week_endpoint_lists_matches_for_current_plan(teacher_on, shelf):

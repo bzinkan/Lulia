@@ -27,6 +27,7 @@ from math import gcd
 from typing import Any, Optional
 
 from src.lms_agents.tools.math_notation import has_math, plain_fields, plain_math
+from src.lms_agents.tools.quiz_key import ambiguous_selection, criteria_for, scoring_rules, selected_positions, teacher_scored
 
 READ_SURE = 0.7                 # below this the reader is not sure what the page says
 
@@ -89,7 +90,6 @@ _ASKS = {
 }
 _FORM_WORDS = {"simplest": "simplest form", "mixed": "a mixed number", "improper": "an improper fraction",
                "decimal": "a decimal", "percent": "a percent", "fraction": "a fraction"}
-_ASKS_UNITS_RE = re.compile(r"\b(?:include|with|label|write|show)\b[^.?!]*\bunits?\b", re.I)
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +136,7 @@ def key_numbers(key_text: Any) -> list[tuple[str, "Number"]]:
 def has_key(answer: Any) -> bool:
     """True when the key states an answer ("(open response)" is not one)."""
     norm = _norm(answer)
-    return bool(norm) and norm not in _OPEN_KEYS
+    return (bool(norm) and norm not in _OPEN_KEYS) or str(answer).strip() in {".", ",", ";", ":", "?", "!", "'", '"'}
 
 
 def _answer_text(value: Any) -> str:
@@ -264,6 +264,53 @@ def forms_asked(question_text: str, key: Optional[Number] = None) -> list[str]:
     in the problem, not a request ("write the decimal 0.5 as a fraction")."""
     asked = [form for form, pattern in _ASKS.items() if pattern.search(question_text or "")]
     return [form for form in asked if key is None or _meets(key, form)]
+
+
+def _required_forms(question: dict, key: Number, rules: dict) -> list[str]:
+    forms = forms_asked(question.get("question_text"), key)
+    if required := rules.get("required_form"):
+        if required not in forms:
+            forms.append(required)
+    return forms
+
+
+def _literal(text: Any, rules: dict) -> str:
+    """Keep the distinctions the child is asked to demonstrate, including a final punctuation mark."""
+    value = " ".join(str(text).split()).translate(str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'}))
+    if not rules["case_sensitive"]:
+        value = value.casefold()
+    return value if rules["punctuation_sensitive"] else value.rstrip(" .,;:!?")
+
+
+def accepted_alternatives(question: dict, answer: str, values: list) -> list:
+    """An alternative cannot undo an answer-format requirement, in a grade or on a Form."""
+    if not values:
+        return []
+    rules = scoring_rules(question)
+    strict = rules["case_sensitive"] or rules["punctuation_sensitive"]
+    key = parse_number(plain_math(answer))
+    forms = _required_forms(question, key, rules) if key else []
+    kept = []
+    for value in values:
+        text = _answer_text(value)
+        if not text or (strict and _norm(text) == _norm(answer) and _literal(text, rules) != _literal(answer, rules)):
+            continue
+        if key and (forms or rules["require_units"]):
+            other = parse_number(plain_math(text))
+            # An uploaded key may explicitly accept a fraction in words. Keep that spelling for
+            # "what fraction ...?", without relaxing a notation or units requirement.
+            if (forms == ["fraction"] and not rules.get("required_form") and not rules["require_units"]
+                    and re.fullmatch(r"[a-z]+(?:[ -][a-z]+)*[ -](?:half|halves|(?:quarter|third|fourth|fifth|"
+                                     r"sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|hundredth|thousandth)s?)",
+                                     text, re.I)):
+                kept.append(value)
+                continue
+            if not other or any(not _meets(other, form) for form in forms):
+                continue
+            if rules["require_units"] and (not other.unit or other.unit != key.unit):
+                continue
+        kept.append(value)
+    return kept
 
 
 def _written_alike(a: Number, b: Number) -> bool:
@@ -455,15 +502,16 @@ def _two_things(question_text: str, key_text: str, alternatives: list[str], read
 # ---------------------------------------------------------------------------
 # Comparing
 # ---------------------------------------------------------------------------
-def _compare_units(question_text: str, key_text: str, read: str, key: Number, got: Number) -> Optional[dict]:
+def _compare_units(question_text: str, key_text: str, read: str, key: Number, got: Number,
+                   rules: dict) -> Optional[dict]:
     """Credit for a right number with its unit in question, or None when the units agree."""
     if key.unit and got.unit and key.unit != got.unit:
-        return _undecided(note="The number and unit differ from the key.")
+        return _undecided(True, "Check the unit against the key.")
     if key.unit and not got.unit:
+        if rules["require_units"]:
+            return _decided(0.0, f'Read "{read}". The number is right, but the question asks for the unit ({key_text}).')
         if key.unit == "dollar":
             return None
-        if _ASKS_UNITS_RE.search(question_text or ""):
-            return _decided(0.0, f'Read "{read}". The number is right, but the question asks for the unit ({key_text}).')
         return _decided(1.0, f'Read "{read}". The number matches {key_text}, but the unit is missing. Credit given.', True)
     if got.unit and not key.unit:
         named = {_UNIT_LOOKUP[w] for w in re.findall("[a-z°]+", (question_text or "").lower())
@@ -475,12 +523,14 @@ def _compare_units(question_text: str, key_text: str, read: str, key: Number, go
     return None
 
 
-def _compare_numbers(question_text: str, key_text: str, read: str, key: Number, got: Number) -> dict:
+def _compare_numbers(question: dict, key_text: str, read: str, key: Number, got: Number) -> dict:
+    question_text = str(question.get("question_text") or "")
+    rules = scoring_rules(question)
     if got.value == key.value:
-        for form in forms_asked(question_text, key):
+        for form in _required_forms(question, key, rules):
             if not _meets(got, form):
                 return _decided(0.0, f'Read "{read}". It equals {key_text}, but the question asks for {_FORM_WORDS[form]}.')
-        by_unit = _compare_units(question_text, key_text, read, key, got)
+        by_unit = _compare_units(question_text, key_text, read, key, got, rules)
         if by_unit:
             return by_unit
         if not _written_alike(key, got):
@@ -502,7 +552,7 @@ def _compare_numbers(question_text: str, key_text: str, read: str, key: Number, 
     if _rounds_to(got, key) or _rounds_to(key, got):
         return _decided(1.0, f'Read "{read}". It rounds to the key, {key_text}. Credit given.', True)
     if key.unit and got.unit and key.unit != got.unit:
-        return _undecided(note="The number and unit differ from the key.")
+        return _undecided(True, "The number and unit differ from the key.")
     return _decided(0.0, f'Read "{read}". The key is {key_text}.')
 
 
@@ -561,17 +611,47 @@ def _compare_choice(question: dict, key_text: str, read: str) -> Optional[dict]:
     return None
 
 
+def _literal_mark(question: dict, key_text: str, response: Any, alternatives: list, rules: dict) -> dict:
+    """Compare before tidy or _norm erase the very distinction being tested."""
+    def literal(value):
+        return _literal(value, rules)
+
+    choices = _choices(question, format_text=literal)
+    if choices:
+        def choice(value):
+            letter = _letter_of(str(value).strip())
+            if letter in choices:
+                return choices[letter]
+            return literal(value)
+        actual, expected = choice(response), choice(key_text)
+    else:
+        actual, expected = literal(response), literal(key_text)
+    if actual == expected or any(actual == literal(a) for a in alternatives):
+        return _decided(1.0, "The response matches the required wording.")
+    feature = " and ".join(label for label, field in (("capitalization", "case_sensitive"),
+                                                      ("punctuation", "punctuation_sensitive")) if rules[field])
+    if _norm(actual) == _norm(expected) or actual in choices.values() and expected in choices.values():
+        return _decided(0.0, f"The response differs from the key. Check {feature}.", True)
+    return _undecided(True, f"Check {feature} before approving this mark.")
+
+
 def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
     if not has_key(key_text):
         return _undecided(True, "This question has no key answer.")
     question_text = str(question.get("question_text") or "")
-    if _norm(read) == _norm(key_text) and not (second_ask(question_text, key_text) and _bare(read)):
+    # tidy() already normalizes the response's dash, minus and fraction slash.
+    # Apply the same substitutions to the key before comparing mixed words and math.
+    key_text = key_text.translate(_PLAIN_MARKS)
+    if (_norm(read) == _norm(key_text) and not (second_ask(question_text, key_text) and _bare(read))
+            and not (read != key_text and parse_number(key_text) and parse_number(read))):
         return _decided(1.0, f'Read "{read}", which matches the key.')
-    alternatives = [_answer_text(a) for a in (key_item.get("acceptable_alternatives") or []) if _answer_text(a)]
+    alternatives = [_answer_text(a) for a in accepted_alternatives(question, key_text,
+                                                                  key_item.get("acceptable_alternatives") or [])]
     ask = second_ask(question_text, key_text)
     if ask:
         return _two_things(question_text, key_text, alternatives, read, ask)
-    if any(_norm(read) == _norm(a) for a in alternatives):
+    if any(_norm(read) == _norm(a.translate(_PLAIN_MARKS)) and not (read != a and parse_number(a) and parse_number(read))
+           for a in alternatives):
         return _decided(1.0, f'Read "{read}", an answer the key also accepts.')
 
     got_word, key_word = _norm(read), _norm(key_text)
@@ -594,7 +674,7 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
 
     stated = key_numbers(key_text)                 # "8/12 or 2/3": the second is an answer the key accepts too
     key_number = stated[0][1] if stated else None
-    alternatives = [*alternatives, *(text for text, _ in stated[1:])]
+    alternatives.extend(accepted_alternatives(question, stated[0][0], [text for text, _ in stated[1:]]) if stated else [])
     got = parse_number(read)
     if got is not None:
         for alternative in alternatives:
@@ -602,13 +682,13 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
             if other is not None and other.value == got.value and other.unit == got.unit and _written_alike(other, got):
                 return _decided(1.0, f'Read "{read}", an answer the key also accepts.')
     if got is not None and key_number is not None:
-        return _compare_numbers(question_text, key_text, read, key_number, got)
+        return _compare_numbers(question, key_text, read, key_number, got)
     if got is None and _about_this(question_text, read):       # working with an answer in it: only a right one is settled here
         right = []
         for wanted, text in [(key_number, key_text), *((parse_number(a), a) for a in alternatives)]:
             last = final_number(read, wanted) if wanted is not None else None
             if last is not None:
-                right += [r for r in [_compare_numbers(question_text, text, read, wanted, last)] if r["share"] == 1.0]
+                right += [r for r in [_compare_numbers(question, text, read, wanted, last)] if r["share"] == 1.0]
         if right:
             best = min(right, key=lambda r: r["needs_review"])
             return {**best, "reason": f"{best['reason']} The final answer in the working was marked."}
@@ -644,13 +724,49 @@ def score_answer(question: dict, key_item: dict, response: Any, confidence: Opti
     if key_item.get("analytic_rubric"):
         # This score waits for the teacher's criterion selections, including an apparently blank response.
         return {"share": 0.0, "decided_by": "none", "needs_review": True, "reason": "Score the writing rubric."}
+    if ambiguous_selection(question or {}, response):
+        return {"share": 0.0, "decided_by": "none", "needs_review": True,
+                "reason": "A letter could refer to two choices. Check the original response and enter the mark."}
+    if key_item.get("review_criteria"):
+        return {"share": 0.0, "decided_by": "none", "needs_review": True,
+                "reason": "The key changed. Review the scoring criteria and enter the mark."}
+    question = question or {}
+    if teacher_scored(question):
+        return {"share": 0.0, "decided_by": "none", "needs_review": True,
+                "reason": "Check the demonstration or work and enter the mark."}
+    rules = scoring_rules(question)
     read = tidy(response)
+    if rules["punctuation_sensitive"] and response is not None:
+        read = str(response).strip()
     if not read or _norm(read) in _BLANK_WORDS:
         return _decided(0.0, "Lulia found no answer here. Check the page in case it is written lightly.", True)
     key_text = _answer_text(key_item.get("correct_answer"))
     whole = re.sub(r"(?<=[\d%])\s*[-+=*×÷]+$", "", read)     # "3/10 +": a sign with nothing after it
-    if key_item.get("symbolic_answer"):
+    if question.get("criteria"):
+        criteria = criteria_for(question)
+        if not criteria or sum(c["points"] for c in criteria) != key_item.get("points"):
+            return {"share": 0.0, "decided_by": "none", "needs_review": True,
+                    "reason": "Check the scoring criteria and enter the mark."}
+        result = {**_undecided(), "asks": "criteria", "criteria": criteria}
+    elif key_item.get("symbolic_answer"):
         result = _score_symbolic(question or {}, key_item, response)
+    elif (question.get("question_type") in ("multiple_choice", "multi_select") and
+          (right := selected_positions(question, key_text)) is not None and
+          (picked := selected_positions(question, response)) is not None):
+        if picked == right:
+            result = _decided(1.0, "The selection matches the key.")
+        elif picked & right:
+            result = _decided(0.0, "Only part of the selection matches. Check for partial credit.", True)
+        else:
+            result = _decided(0.0, "The selection does not match the key.")
+    elif question.get("question_type") == "multi_select":
+        result = _undecided(True, "Check the full selection against the key.")
+    elif (rules["case_sensitive"] or rules["punctuation_sensitive"]) and has_key(key_text):
+        alternatives = accepted_alternatives(question, key_text, key_item.get("acceptable_alternatives") or [])
+        result = _literal_mark(question, key_text, response, alternatives, rules)
+    elif (key := parse_number(key_text)) and ((rules["require_units"] and not key.unit)
+                                             or not _meets(key, rules.get("required_form", ""))):
+        result = _undecided(True, "The key does not show the requested form or unit. Check the answer.")
     else:
         result = _decide(question or {}, key_item or {}, key_text, whole)
     if whole != read and result["share"] is not None:
@@ -730,16 +846,24 @@ def grading_key(assignment: dict, *, source: bool = False) -> list[dict]:
         answer = entry.get("correct_answer", entry.get("answer"))
         if not has_key(_answer_text(answer)):
             answer = question.get("answer", answer)
-        if str(number) in corrections:
+        corrected = str(number) in corrections
+        review = corrected and bool(question.get("criteria"))
+        if corrected:
             answer = corrections[str(number)]
-        alternatives = entry.get("acceptable_alternatives")
+            # The old key's model answer, criteria and notes cannot justify credit after a correction.
+            from src.lms_agents.tools.quiz_key import ANSWER_DETAILS
+            question = {k: v for k, v in question.items() if k not in ANSWER_DETAILS}
+            question["answer"] = answer
+        alternatives = None if corrected else entry.get("acceptable_alternatives")
         item = {
             "question_number": number,
             "question": question,
             "correct_answer": _answer_text(answer),
-            "acceptable_alternatives": alternatives if isinstance(alternatives, list) else [],
+            "acceptable_alternatives": accepted_alternatives(question, _answer_text(answer), alternatives)
+            if isinstance(alternatives, list) else [],
             "points": _points(entry.get("points", question.get("points"))),
-            "scoring_notes": str(entry.get("scoring_notes") or ""),
+            "scoring_notes": "" if corrected else str(entry.get("scoring_notes") or ""),
+            **({"review_criteria": True} if review else {}),
         }
         if not source:
             symbolic = has_math(item["correct_answer"]) or any(has_math(str(a)) for a in item["acceptable_alternatives"])

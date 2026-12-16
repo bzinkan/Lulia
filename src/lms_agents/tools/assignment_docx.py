@@ -147,6 +147,9 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=Non
     entry = key.get(str(number)) or {}
     visual = _visual_for(q, teacher) if isinstance(q.get("visual"), dict) else None
     lines = 0 if teacher or answers_on_picture(q, grade=grade) else (4 if math_work and needs_written_work(q) else 1)
+    from src.lms_agents.tools.assessment_flow import printed_lines, scoring_guide, key_notes
+    if show_points and lines:
+        lines = max(lines, printed_lines(q))
     if entry.get("analytic_rubric") and not teacher:
         lines = 8
     return {
@@ -155,7 +158,8 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=Non
         "visual": visual,
         "write_lines": lines,
         "answer": _text(q.get("answer")) if teacher else "",
-        "explanation": _text(q.get("explanation")) if teacher else "",
+        "explanation": " ".join(filter(None, (_text(q.get("explanation")), scoring_guide(q) if show_points else "",
+                                               key_notes(q, entry) if show_points else ""))) if teacher else "",
         "points": entry.get("points") if show_points else None,
     }
 
@@ -180,6 +184,9 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     meta = looks.meta_from(_work_order(row))
     key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content}, source=True)}
     from src.lms_agents.tools.sheet_text import display_content, math_course, notation, secondary
+    if teacher and template == "quiz_test":
+        from src.lms_agents.tools.assessment_flow import without_old_explanations
+        content = without_old_explanations(content, row.get("key_corrections"))
     content = display_content(content, meta.get("grade"))
     if secondary(meta.get("grade")) and not content.get("sources"):
         key = {n: {**entry, "correct_answer": notation(str(entry.get("correct_answer") or ""), meta.get("grade"))}
@@ -200,6 +207,8 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     scaffolds = shown.get("scaffolds") if isinstance(shown.get("scaffolds"), dict) else {}
     glossary = content.get("standards_glossary") if isinstance(content.get("standards_glossary"), dict) else {}
     show_points = template == "quiz_test"
+    from src.lms_agents.tools.assessment_flow import LABELS
+    assessment_label = LABELS.get((_work_order(row).get("assessment_plan") or {}).get("purpose"), "Quiz")
     before, after = _boxes(scaffolds, teacher, sections=template == "study_guide")
 
     codes: list[str] = []
@@ -259,7 +268,7 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     return {
         "template": template,
         "title": _text(content.get("title")) or _text(row.get("title")) or "Worksheet",
-        "kicker": "Answer Key" if teacher else KICKERS.get(template, "Worksheet"),
+        "kicker": "Answer Key" if teacher else (assessment_label if template == "quiz_test" else KICKERS.get(template, "Worksheet")),
         "answer_key": teacher,
         "band": looks.look_band(meta.get("grade")),
         "grade": _text(meta.get("grade")),
@@ -619,6 +628,8 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     layout = LAYOUT + 1 if uses_alternate_question_text(row) else LAYOUT
     from src.lms_agents.tools.sheet_text import secondary
     suffix = ".secondary" if secondary(_work_order(row).get("grade_level")) else ""
+    if row.get("output_template_id") == "quiz_test":
+        suffix += ".assessment2"
     from src.lms_agents.tools.math_notation import contains_math
     if contains_math([row.get("content_json"), row.get("answer_key"), fixes]):
         suffix += ".math"

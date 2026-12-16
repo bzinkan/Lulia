@@ -24,6 +24,9 @@ from src.lms_agents.crews.assignment_crew import (
 )
 from src.lms_agents.config.feature_flags import full_product_enabled
 from src.lms_agents.tools import community, sheet_level
+from src.lms_agents.tools import assessment_flow
+from src.lms_agents.tools.assessment_plan import AssessmentPlanRequest
+from src.lms_agents.tools.trust import assessment_hold
 from src.lms_agents.tools import private_files
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
@@ -79,6 +82,7 @@ class WorkOrder(BaseModel):
     grade_level: str = "4"
     student_support: Optional[StudentSupport] = None
     question_count: int = 10
+    assessment_plan: AssessmentPlanRequest | None = None
     difficulty_distribution: dict = {"easy": 3, "medium": 4, "hard": 3}
     has_kb_coverage: bool = False
     accommodation_versions: list[str] = []
@@ -114,6 +118,9 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
     if action not in REVISION_ACTIONS:
         raise ValueError("Invalid revision action")
 
+    if source.get("output_template_id") == "quiz_test":
+        from src.lms_agents.tools.quiz_key import corrected_copy
+        source = corrected_copy(source)
     questions = source.get("questions") or []
     question_count = len(questions) if isinstance(questions, list) and questions else 10
     if action == "make_shorter":
@@ -137,7 +144,7 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         if (not same_grade or source.get("output_template_id") not in ("worksheet", "quiz_test")
                 or not (material.get("reference") or {}).get("sources")):
             raise ValueError("Please reopen the video in Reader to check it for this class.")
-    return {
+    revised = {
         "work_order_id": f"REV-{str(source['assignment_id'])[:8]}-{action}-{str(uuid4())[:8]}",
         "class_id": str(source["class_id"]) if source.get("class_id") else None,
         "teacher_id": str(source["teacher_id"]),
@@ -147,8 +154,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         "output_format": source.get("output_format") or "html",
         "design_theme": source.get("design_theme") or "retro_earth",
         "standards_ids": source.get("standards_ids") or [],
-        "subject": source.get("class_subject") or source.get("subject") or "Mathematics",
-        "grade_level": source.get("class_grade") or source.get("grade_level") or "4",
+        "subject": source.get("class_subject") or source.get("subject") or order.get("subject") or "Mathematics",
+        "grade_level": source.get("class_grade") or source.get("grade_level") or order.get("grade_level") or "4",
         "question_count": question_count,
         "difficulty_distribution": difficulty,
         "has_kb_coverage": not (reader or video.get("create_video")),
@@ -180,6 +187,15 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         },
     }
 
+    if assessment_flow.ordinary(revised) and order.get("assessment_plan"):
+        assessment_flow.revision(revised, order["assessment_plan"], action)
+        if action == "regenerate":
+            # The new form needs the old prompts for exclusion, never the old answers as a starting key.
+            revised["source_assignment_content"] = {"questions": [
+                {k: q[k] for k in ("question_number", "question_text", "question_type", "skill", "reasoning", "points")
+                 if k in q} for q in questions[:50] if isinstance(q, dict)]}
+    return revised
+
 
 @router.post("/generate")
 # Each full generate call fans out 5 agent turns across Claude/Gemini/Bedrock,
@@ -210,6 +226,18 @@ async def generate_assignment(
     payload["teacher_id"] = teacher_id
     _assert_class_owner(payload.get("class_id"), teacher_id)
     normalize_topic(payload)
+    payload.pop("assessment_plan", None)
+    if work_order.assessment_plan and not assessment_flow.ordinary(payload):
+        raise HTTPException(422, "Choose Quiz or Test to use these assessment settings.")
+    if assessment_flow.ordinary(payload):
+        try:
+            if work_order.assessment_plan:
+                payload["assessment_plan"] = assessment_flow.validated_settings(
+                    teacher_id, payload.get("class_id"), work_order.assessment_plan)
+            payload["assessment_count_explicit"] = "question_count" in work_order.model_fields_set
+            assessment_flow.settle(payload)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     from src.lms_agents.tools.credit_manager import InsufficientCredits
     from src.lms_agents.tools.launch_limits import DailyCapReached
@@ -595,10 +623,16 @@ async def get_assignment(
         d["answer_key_html"] = await asyncio.to_thread(html_for, d, "teacher", redraw_grids=redraw)
         if fp.get("error"):
             d["error"] = fp["error"]
+    from src.lms_agents.tools.quiz_key import corrected_copy
+    from src.lms_agents.tools.trust import saved_key_issues, trust_summary
+    d = corrected_copy(d)
     d.pop("key_corrections", None)
     qr = d.get("qa_report") or {}
-    from src.lms_agents.tools.trust import trust_summary
-    d["trust"] = trust_summary(qr, has_content=bool(d.get("content_json")), source=fp.get("source") if isinstance(fp, dict) else None)
+    if problems := saved_key_issues(d):
+        checks = {**(qr.get("checks") or {}), "assessment_key": {"pass": False, "notes": problems[0]}}
+        d["qa_report"] = qr = {**qr, "approved": False, "checks": checks}
+    d["trust"] = trust_summary(qr, template_id=d.get("output_template_id"), has_content=bool(d.get("content_json")),
+                               source=fp.get("source") if isinstance(fp, dict) else None)
     if isinstance(qr, dict):
         d["qa_score"] = qr.get("score", 0)
         d["qa_approved"] = qr.get("approved", False)
@@ -641,7 +675,7 @@ async def revise_assignment(
         """SELECT a.assignment_id, a.class_id, a.teacher_id, a.plan_id,
                   a.work_order_id, a.title, a.output_template_id, a.output_format,
                   a.design_theme, a.standards_ids, a.questions, a.answer_key,
-                  a.status, a.file_paths, a.source_assignment_id, a.work_order,
+                  a.status, a.file_paths, a.source_assignment_id, a.work_order, a.content_json, a.key_corrections,
                   c.subject AS class_subject, c.grade_level AS class_grade
            FROM assignments a
            LEFT JOIN classes c ON c.class_id = a.class_id
@@ -690,7 +724,7 @@ async def revise_assignment(
                 grade = None
             if grade != work_order["grade_level"]:
                 raise HTTPException(409, "Review the video for this class grade before continuing.")
-    if work_order.get("reader_source") or (work_order.get("browser_material") or {}).get("video"):
+    if work_order.get("assessment_plan") or work_order.get("reader_source") or (work_order.get("browser_material") or {}).get("video"):
         from src.lms_agents.tools.roster_privacy import load_roster
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             roster = load_roster(cur, teacher_id)
@@ -782,6 +816,11 @@ class EditedEvidenceRef(BaseModel):
     quote: Optional[str] = Field(default=None, max_length=4000)
 
 
+class EditedQuizCriterion(BaseModel):
+    criterion: str = Field(min_length=1, max_length=1000)
+    points: int = Field(strict=True, ge=1, le=500)
+
+
 class EditedQuestion(BaseModel):
     from_number: Optional[int] = Field(default=None, alias="from")     # its number on the sheet; None for a new one
     question_text: str = Field(default="", max_length=8000)
@@ -789,6 +828,10 @@ class EditedQuestion(BaseModel):
     choices: Optional[list[str]] = Field(default=None, max_length=40)
     drop_drawing: bool = False
     evidence_refs: Optional[list[EditedEvidenceRef]] = Field(default=None, max_length=30)
+    criteria: Optional[list[EditedQuizCriterion]] = Field(default=None, min_length=1, max_length=500)
+    criteria_confirmed: bool = False
+    skill: Optional[str] = Field(default=None, max_length=180)
+    question_type: Optional[str] = Field(default=None, max_length=30)
 
 
 class EditedCriterion(BaseModel):
@@ -1068,7 +1111,7 @@ async def check_key(
     Owner only; 409 when the sheet has no stored questions."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT a.assignment_id, a.teacher_id, a.content_json, a.work_order, a.qa_report, a.status,
+        """SELECT a.assignment_id, a.teacher_id, a.content_json, a.work_order, a.qa_report, a.status, a.output_template_id,
                   a.file_paths, a.answer_key, a.key_corrections, c.grade_level AS class_grade, c.subject AS class_subject
            FROM assignments a LEFT JOIN classes c ON c.class_id = a.class_id
            WHERE a.assignment_id = %s""",
@@ -1082,7 +1125,8 @@ async def check_key(
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.trust import check_assignment_key, trust_summary
     try:
-        verdict = await asyncio.to_thread(check_assignment_key, dict(row))
+        checked = dict(row)
+        verdict = await asyncio.to_thread(check_assignment_key, checked)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except Exception as exc:  # noqa: BLE001
@@ -1091,13 +1135,14 @@ async def check_key(
     from src.lms_agents.tools.assignment_events import record as record_event
     record_event("key_check", assignment_id=str(assignment_id), teacher_id=str(teacher_id), conn=conn,
                  checked=verdict.get("checked"), problems=len(verdict.get("problems") or []))
-    qa = dict(row.get("qa_report") or {}) if isinstance(row.get("qa_report"), dict) else {}
+    qa = dict(checked.get("qa_report") or {}) if isinstance(checked.get("qa_report"), dict) else {}
     qa["key_check"] = verdict
     fp = row.get("file_paths") if isinstance(row.get("file_paths"), dict) else {}
     return {
         "assignment_id": str(assignment_id),
         "key_check": verdict,
-        "trust": trust_summary(qa, has_content=True, source=fp.get("source")),
+        "trust": trust_summary(qa, template_id=row.get("output_template_id"), has_content=True, source=fp.get("source")),
+        "qa_report": qa,
     }
 
 
@@ -1112,7 +1157,7 @@ async def assignment_student_slides(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT teacher_id, status, title, version, output_template_id, design_theme, content_json, work_order, "
-        "answer_key, key_corrections FROM assignments WHERE assignment_id = %s",
+        "answer_key, key_corrections, qa_report FROM assignments WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
@@ -1123,6 +1168,8 @@ async def assignment_student_slides(
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     if row["status"] not in {"complete", "completed", "ready"}:
         return JSONResponse({"error": "Wait until the worksheet is ready."}, status_code=409)
+    if reason := assessment_hold(row):
+        return JSONResponse({"error": reason}, status_code=409)
     from src.lms_agents.tools.student_slides import StudentSlidesUnavailable, ensure_student_slides
     download_name = None
     if download:
@@ -1237,7 +1284,7 @@ async def assignment_pptx(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT teacher_id, visibility, status, title, version, output_template_id, design_theme, "
-        "content_json, work_order FROM assignments WHERE assignment_id = %s",
+        "content_json, work_order, qa_report FROM assignments WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
@@ -1250,6 +1297,8 @@ async def assignment_pptx(
     from src.lms_agents.tools.assignment_pdf import normalize_variant
     from src.lms_agents.tools.assignment_pptx import PptxUnavailable, ensure_pptx
     variant = normalize_variant(variant)
+    if variant == "student" and (reason := assessment_hold(row)):
+        return JSONResponse({"error": reason}, status_code=409)
     if variant == "teacher" and not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     download_name = None
@@ -1294,7 +1343,7 @@ async def assignment_docx(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT teacher_id, visibility, status, title, version, output_template_id, design_theme, "
-        "content_json, work_order, answer_key, key_corrections FROM assignments WHERE assignment_id = %s",
+        "content_json, work_order, qa_report, answer_key, key_corrections FROM assignments WHERE assignment_id = %s",
         (str(assignment_id),),
     )
     row = cur.fetchone()
@@ -1307,6 +1356,8 @@ async def assignment_docx(
     from src.lms_agents.tools.assignment_docx import DocxUnavailable, ensure_docx
     from src.lms_agents.tools.assignment_pdf import normalize_variant
     variant = normalize_variant(variant)
+    if variant == "student" and (reason := assessment_hold(row)):
+        return JSONResponse({"error": reason}, status_code=409)
     if variant == "teacher" and not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     if str(row.get("status") or "complete") not in ("complete", "completed", "ready"):
@@ -1339,10 +1390,10 @@ def _pdf_source(assignment_id: str) -> tuple[dict | None, bool]:
             cur.execute(
                 # The content of a sheet the PDF may be drawn again from: a deck, a reading sheet, and a sheet with a
                 # coordinate grid whose stored page printed it small (Phase 183, `assignment_pdf.grids_redrawn`).
-                "SELECT teacher_id, visibility, status, title, version, file_paths, output_template_id, design_theme, "
-                "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN content_json END AS content_json, "
-                "CASE WHEN output_template_id='slide_deck' OR content_json ? 'passage' OR redrawn THEN work_order END AS work_order, "
-                "CASE WHEN content_json ? 'passage' OR redrawn THEN answer_key END AS answer_key, key_corrections "
+                "SELECT teacher_id, visibility, qa_report, status, title, version, file_paths, output_template_id, design_theme, "
+                "CASE WHEN output_template_id IN ('slide_deck', 'quiz_test') OR content_json ? 'passage' OR redrawn THEN content_json END AS content_json, "
+                "CASE WHEN output_template_id IN ('slide_deck', 'quiz_test') OR content_json ? 'passage' OR redrawn THEN work_order END AS work_order, "
+                "CASE WHEN output_template_id='quiz_test' OR content_json ? 'passage' OR redrawn THEN answer_key END AS answer_key, key_corrections "
                 "FROM assignments, LATERAL (SELECT output_template_id IN ('warm_up', 'exit_ticket', 'worksheet') "
                 "AND content_json::text LIKE '%%coordinate_%%' AS redrawn) AS r "
                 "WHERE assignment_id = %s",
@@ -1375,6 +1426,8 @@ async def assignment_pdf(
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     from src.lms_agents.tools.assignment_pdf import PdfUnavailable, ensure_pdf, normalize_variant
     variant = normalize_variant(variant)
+    if variant == "student" and (reason := assessment_hold(row)):
+        return JSONResponse({"error": reason}, status_code=409)
     if variant == "teacher" and not is_owner:
         return JSONResponse({"error": "You do not have access to this resource"}, status_code=403)
     download_name = None
@@ -1422,7 +1475,7 @@ async def share_assignment(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         "SELECT teacher_id, status, title, questions, file_paths, output_template_id, work_order, content_json, "
-        "source_assignment_id, key_corrections FROM assignments "
+        "source_assignment_id, key_corrections, qa_report, answer_key FROM assignments "
         "WHERE assignment_id = %s AND teacher_id = %s FOR UPDATE",
         (str(assignment_id), teacher_id),
     )
@@ -1433,6 +1486,10 @@ async def share_assignment(
     assert_owner_or_403(teacher_id, row["teacher_id"])
     from src.lms_agents.tools import humanities_sources as humanities
     if req.make_public:
+
+        if reason := assessment_hold(row):
+            cur.close()
+            return JSONResponse({"error": reason}, status_code=409)
         blocked = not humanities.shareable_source_material(row)
         if not blocked and row.get("source_assignment_id"):
             # An export or conversion can change its schema. Keep the parent source policy

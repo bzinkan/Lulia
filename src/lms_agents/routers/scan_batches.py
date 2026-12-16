@@ -244,7 +244,7 @@ def _sheet_for_print(conn, assignment_id: str, teacher_id: str) -> dict:
     cur.execute(
         # work_order, design_theme and key_corrections: a page drawn again prints in its own look (Phase 183)
         "SELECT teacher_id, class_id::text AS class_id, status, title, version, file_paths, output_template_id, "
-        "questions, answer_key, content_json, work_order, design_theme, key_corrections "
+        "questions, answer_key, content_json, work_order, design_theme, key_corrections, qa_report "
         "FROM assignments WHERE assignment_id = %s::uuid",
         (assignment_id,),
     )
@@ -262,6 +262,9 @@ def _print_source(assignment_id: str, teacher_id: str, class_id: str | None = No
         row = _sheet_for_print(conn, assignment_id, teacher_id)
         if class_id:
             _assert_class_owner(conn, class_id, teacher_id)
+    from src.lms_agents.tools.trust import assessment_hold
+    if reason := assessment_hold(row):
+        raise HTTPException(409, reason)
     if row.get("output_template_id") == "own_sheet":
         from src.lms_agents.tools.own_sheets import ensure_looked, own_meta, prepare_look
 

@@ -14,7 +14,11 @@ from fastapi.responses import JSONResponse, Response
 from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
-from src.lms_agents.crews.planning_crew import check_reader_lesson, count_plan_terminal, finalize_plan, run_planner
+from src.lms_agents.crews.planning_crew import (
+    check_reader_lesson, count_plan_terminal, finalize_plan, refresh_assessment_status, run_planner,
+)
+from src.lms_agents.tools.assessment_plan import AssessmentPlanRequest
+from src.lms_agents.tools.assessment_flow import validated_settings
 from src.lms_agents.routers.plans import PlannedSourceActivity, start_plan_generation
 from src.lms_agents.tools import humanities_sources
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
@@ -105,6 +109,7 @@ class PracticeSitesRequest(BaseModel):
 
 
 class NextWeekPreviewRequest(BaseModel):
+    assessment_plan: AssessmentPlanRequest | None = None
     humanities_selections: list[PlannedSourceActivity] = Field(default_factory=list, max_length=5)
     class_id: str
     week_start: str | None = None
@@ -834,8 +839,13 @@ def preview_next_week(
         except practice_sites.PracticeProblem as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
+    try:
+        settings = validated_settings(teacher_id, req.class_id, req.assessment_plan) if req.assessment_plan else None
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
     result = run_planner(
         class_id=req.class_id,
+        **({"assessment_plan": settings} if settings else {}),
         teacher_id=teacher_id,
         duration_type="week",
         selected_days=selected_days,
@@ -1002,6 +1012,7 @@ async def get_next_week(
     changes = pack_changes.shown(pdata)
     pdata.pop("pack_changes", None)         # the copies Undo goes back to stay on the server
     assignments = _merge_progress_metadata(pdata)
+    refresh_assessment_status(assignments, teacher_id, plan["class_id"])
     for item in assignments:
         aid = item.get("assignment_id")
         # count_plan_terminal already writes the quality summary into progress;

@@ -30,7 +30,12 @@ import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { saveNowRun } from '@/lib/googleChoices.mjs';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
 import StudentSupportSelect from '@/components/StudentSupportSelect';
-import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, canChooseSupport, choiceHint, choiceTurn, itemFor, levelOf, makeTurn, moreItems, primaryQuizId } from '@/lib/makeChoices.mjs';
+import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, canChooseSupport, choiceHint, choiceTurn, filesFor, interventionTurn, itemFor, levelOf, makeTurn, moreItems, primaryQuizId } from '@/lib/makeChoices.mjs';
+import { assessmentLabel, assessmentLink, assessmentPlan } from '@/lib/assessmentPlan.mjs';
+import { applyKeyCheck } from '@/lib/assessmentReview.mjs';
+import AssessmentPlanner from '@/components/create/AssessmentPlanner';
+import InterventionReview from '@/components/create/InterventionReview';
+import { scopedInsight } from '@/lib/gradingInsight.mjs';
 import { iso, planningDay } from '@/lib/schoolWeek.mjs';
 import { dayTurn, todayCard } from '@/lib/todayCard.mjs';
 import useChatPictures from '@/components/chat/useChatPictures';
@@ -90,6 +95,9 @@ export default function CreatePage() {
   const [sending, setSending] = useState(false);
   const [videoStatus, setVideoStatus] = useState('');
   const [reader, setReader] = useState(null);
+  const [intervention, setIntervention] = useState(null);
+  const review = intervention?.request && intervention.teacherId === teacher?.teacher_id
+    && intervention.request.class_id === activeClass?.class_id ? intervention : null;
   const [busyCard, setBusyCard] = useState(null);
   const [error, setError] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -132,6 +140,7 @@ export default function CreatePage() {
     operationBusy.current = false;
     setSending(false); setOpening(false); setSheetOpen(false); setInput('');
     setVideoStatus('');
+    setIntervention(null);
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
     setMessages([]); setContext({}); setArtifacts({}); setArtifactId(null); setAssignment(null);
     setError(null); setGoogleRun(null); setBrought(null); setNoStandards(false);
@@ -142,6 +151,7 @@ export default function CreatePage() {
 
   async function openThread(id, { restoring = false, previewId = null } = {}) {
     setReader(null);
+    setIntervention(null);
     const token = ++selection.current;
     setOpening(true); setError(null);
     try {
@@ -214,8 +224,19 @@ export default function CreatePage() {
       }
       return;
     }
-    initialized.current = true;
     const query = new URLSearchParams(window.location.search);
+    if (query.has('purpose') && classesLoading) return;
+    if (query.has('intervention')) {
+      if (classesLoading) return;
+      initialized.current = true;
+      window.history.replaceState(window.history.state, '', '/create');
+      // Preserve the saved conversation. This review cannot edit it, switch classes or start generation.
+      const request = interventionTurn(query);
+      setIntervention({ teacherId: teacher?.teacher_id, request: teacher?.teacher_id && request?.class_id === activeClassId
+        && activeClass ? request : null });
+      return;
+    }
+    initialized.current = true;
     if (query.get('upload')) {
       window.history.replaceState(window.history.state, '', '/create');
       setBringing(true);
@@ -234,6 +255,16 @@ export default function CreatePage() {
     if (asked) {
       window.history.replaceState(null, '', '/create');
       resetThread();
+      if (query.has('purpose')) {
+        const setup = assessmentLink(asked, query.get('purpose'), classes);
+        if (!setup) {
+          setError('Choose an available class and assessment in Curriculum.');
+          return;
+        }
+        syncClass(asked.class_id);
+        setChoice(setup);
+        return;
+      }
       if (studio && !classes.some(c => c.class_id === asked.class_id)) {
         setError('Choose one of your Studio periods to create this material.');
         return;
@@ -246,6 +277,22 @@ export default function CreatePage() {
     try { last = window.localStorage.getItem(LAST_THREAD_KEY); } catch { /* ignore */ }
     if (last && !studio) openThread(last, { restoring: true });
   }, [authLoading, classesLoading, studio, teacher?.onboarding_complete, videoEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!review || review.insight || review.problem) return;
+    const { class_id, summary_id, intervention_question } = review.request;
+    const params = new URLSearchParams({ class_id, assignment_id: summary_id, question_number: intervention_question });
+    const controller = new AbortController();
+    const finish = result => {
+      if (!controller.signal.aborted) setIntervention(current => current === review ? { ...review, ...result } : current);
+    };
+    apiFetch(`/api/v1/lulia/insights?${params}`, { signal: controller.signal }).then(data => {
+      const insight = scopedInsight(data, class_id, summary_id);
+      if (insight?.question_number === intervention_question && insight.focus) finish({ insight });
+      else finish({ problem: 'The class results have changed. Return to Grades and choose a material again.' });
+    }).catch(e => finish({ problem: friendlyError(e, 'Lulia couldn’t check the approved results. Try again.') }));
+    return () => controller.abort();
+  }, [review]);
 
   useEffect(() => {
     let live = true;
@@ -297,7 +344,8 @@ export default function CreatePage() {
               .find((s) => s.id === a.stage)?.label || null,
             output_template_id: a.output_template_id,
             delivery: a.work_order?.delivery || null,
-            template_label: prev[artifactId]?.template_label || a.output_template_id?.replace(/_/g, ' '),
+            template_label: a.work_order?.assessment_plan ? assessmentLabel(a.work_order.assessment_plan.purpose)
+              : prev[artifactId]?.template_label || a.output_template_id?.replace(/_/g, ' '),
             version: a.version, question_count: a.question_count, class_id: a.class_id, error: a.error,
             activity_url: a.file_paths?.activity_url || prev[artifactId]?.activity_url || null,
             slide_count: a.content_json?.deck?.slide_count || prev[artifactId]?.slide_count || null,
@@ -305,7 +353,10 @@ export default function CreatePage() {
             trust: a.status === 'complete' ? a.trust : prev[artifactId]?.trust,
           },
         }));
-        if (a.status === 'complete') setAssignment(a);
+        if (a.status === 'complete') {
+          if (a.trust?.release_blocked) setGoogleRun(was => was?.assignmentId === artifactId ? null : was);
+          setAssignment(a);
+        }
         if (a.status === 'generating') {
           timer = setTimeout(fetchAssignment, generationDelayed(a) ? 60_000 : 2000);
         }
@@ -367,7 +418,7 @@ export default function CreatePage() {
     try {
       const r = await apiFetch('/api/v1/create/turns', {
         method: 'POST',
-        body: JSON.stringify(body.action === 'from_reader' ? body : {
+        body: JSON.stringify(body.action === 'from_reader' || body.intervention_question ? body : {
           thread_id: threadId, class_id: threadId ? null : activeClassId || null,
           artifact_id: artifactId || null,   // edits apply to the sheet on screen, not just the latest
           no_standards: noStandards,
@@ -388,6 +439,12 @@ export default function CreatePage() {
       return r;
     } catch (e) {
       if (token === selection.current) {
+        if (body.intervention_question && [400, 404, 409, 422].includes(e.status)) {
+          // A rejected selection must be checked again before the teacher can retry generation.
+          const problem = friendlyError(e, 'Return to Grades and choose a material again.');
+          setIntervention(current => current === review ? { ...review, insight: null, problem } : current);
+          return;
+        }
         setError(friendlyError(e, 'That turn did not go through.'));
         if (body.message && !reader) setInput(body.message);
         if (sent) setMessages(prev => prev[prev.length - 1]?.id?.startsWith('local-') ? prev.slice(0, -1) : prev);
@@ -399,9 +456,13 @@ export default function CreatePage() {
 
   function submit(e) {
     e?.preventDefault?.();
-    const text = input.trim();
+    const text = input.trim() || skillTopic;
     const standard = fresh && selectedStandard;
-    if ((!standard && !canSend(text, pics.pictures)) || operationBusy.current || opening || (fresh && !firstTurn)) return;
+    if ((!standard && !source && !canSend(text, pics.pictures)) || operationBusy.current || opening || (fresh && !firstTurn)) return;
+    if (source) {
+      sendTurn({ ...source, ...firstTurn, no_standards: false });
+      return;
+    }
     setInput('');
     const onDay = fresh ? dayTurn(usingDay, text) : null;
     setUsingDay(null);
@@ -468,8 +529,11 @@ export default function CreatePage() {
   // Trust (Phase 4): the answer key is Haiku-checked before the first print of a
   // sheet nobody has checked yet (a shelf copy, say); the verdict sticks to the row.
   async function onCheckKey(assignmentId) {
+    const token = selection.current;
     const r = await apiFetch(`/api/v1/assignments/${assignmentId}/check-key`, { method: 'POST' });
-    if (r?.trust) {
+    if (r?.trust && token === selection.current) {
+      setAssignment(prev => applyKeyCheck(prev, assignmentId, r));
+      if (r.trust.release_blocked) setGoogleRun(was => was?.assignmentId === assignmentId ? null : was);
       setArtifacts((prev) => ({ ...prev, [assignmentId]: { ...(prev[assignmentId] || {}), trust: r.trust } }));
     }
     return r?.trust || null;
@@ -530,11 +594,26 @@ export default function CreatePage() {
   const starters = classStarters(activeClass);
   const level = levelOf(activeClass);
   const photoClass = usesPhotographicArt(activeClass?.subject);
-  const firstTurn = choiceTurn(photoClass ? { ...choice, imageStyle: 'photorealistic' } : choice, driveOn);
   const quizId = primaryQuizId(driveOn);
   const selectedItem = choice.kind !== 'worksheet' && choice.kind !== 'slides' ? itemFor(choice.kind) : null;
   const moreItem = choice.kind === quizId ? null : selectedItem;
-  const card = fresh && activeClassId && today?.classId === activeClassId ? todayCard(today.lesson, activeClass?.name) : null;
+  const assessing = fresh && selectedItem?.template === 'quiz_test';
+  const source = assessing && choice.source;
+  const delivery = choice.file || (choice.kind === 'google_form' ? 'form' : 'pdf');
+  // Attached originals, examples and videos have their own fidelity rules.
+  const copying = assessing && delivery === 'form' && pics.pictures.length > 0 && !input.trim() && !selectedStandard;
+  const sourceNote = !assessing ? '' : copying ? 'The Form keeps the questions in your file. Enter a topic to make new questions like these.'
+    : pics.pictures.length ? 'The example sets the question structure. Remove it to use your assessment plan.'
+      : videoEnabled && videoProgress({ message: input }, activeClass?.grade_level || '4')
+        ? 'Video questions follow the source. Remove the link to use your assessment plan.' : '';
+  const assessment = assessing && assessmentPlan(choice.plan, { grade: activeClass?.grade_level, level });
+  const hasTaughtCodes = assessment?.plan?.skills.some(s => s.code);
+  const skillTopic = assessment && !sourceNote && !selectedStandard
+    ? assessment.plan.skills.map(s => s.name).join(', ') : '';
+  const baseTurn = choiceTurn(photoClass ? { ...choice, imageStyle: 'photorealistic' } : choice, driveOn);
+  const firstTurn = !baseTurn || (!sourceNote && assessment?.error) || (source && source.class_id !== activeClassId) ? null
+    : assessment && choice.plan && !sourceNote ? { ...baseTurn, assessment_plan: assessment.plan } : baseTurn;
+  const card = fresh && !source && activeClassId && today?.classId === activeClassId ? todayCard(today.lesson, activeClass?.name) : null;
   const onDayNow = fresh ? dayTurn(usingDay, input) : null;
 
   // How hard this class's work is, kept on the class for everything made next (Phase 132).
@@ -583,7 +662,7 @@ export default function CreatePage() {
           {!studio && <option value="add">Add a class…</option>}
           {!studio && scope === activeClassId && activeClass && <optgroup label="Current class"><option value="edit">Edit class details…</option><option value="archive">Archive class…</option></optgroup>}
         </select>
-        {scope !== 'none' && scope === activeClassId && activeClass && (
+        {scope !== 'none' && scope === activeClassId && activeClass && !assessing && (
           <select aria-label="Level for this class" title={LEVELS.find(l => l.id === level)?.hint} value={level} disabled={busy || savingLevel} onChange={e => saveLevel(e.target.value)}>
             {LEVELS.map(l => <option key={l.id} value={l.id}>Level: {l.label.toLowerCase()}</option>)}
           </select>
@@ -592,7 +671,14 @@ export default function CreatePage() {
       </header>
 
       <div className={`cw-layout${viewing ? ' cw-viewing' : ''}`}>
-        {reader?.mode === 'source' ? (
+        {intervention ? (
+          <InterventionReview review={review} busy={busy} error={error} Cost={GenerationCost}
+            onDismiss={newThread} onRetry={() => setIntervention({ ...review, problem: null })}
+            onCreate={async templateId => {
+              if (!review?.insight || threadId || artifactId || review.request.class_id !== activeClassId) return;
+              if (await sendTurn({ ...review.request, template_id: templateId })) setIntervention(null);
+            }} />
+        ) : reader?.mode === 'source' ? (
           <ReaderSourceReview key={scope} status={reader.teacherId === teacher?.teacher_id ? reader.status : 'off'}
             source={reader.source} activeClass={activeClass} busy={busy} error={error}
             onDismiss={newThread} Cost={GenerationCost} onCreate={async body => {
@@ -609,7 +695,9 @@ export default function CreatePage() {
         ) : (
         <section className="cw-panel cw-chat">
           <h1 tabIndex={-1} ref={heading}><img src="/icons/chalkboard.svg" alt="" width="32" height="32" />{threadTitle || (fresh ? 'What are you making?' : 'What are you teaching?')}</h1>
-          {fresh && <p className="cw-intro">Pick one, or just type what you need. Lulia makes it right away.</p>}
+          {fresh && <p className="cw-intro">{source
+            ? 'Review the plan, then create the assessment when you’re ready.'
+            : 'Pick one, or just type what you need. Lulia makes it right away.'}</p>}
           {fresh && <div className="cw-kinds" role="group" aria-label="What to make">
             <button type="button" className="cw-kind" aria-pressed={choice.kind === 'worksheet'} disabled={busy} onClick={() => chooseKind('worksheet')}>
               <MaterialIcon kind="worksheet" />
@@ -623,8 +711,8 @@ export default function CreatePage() {
             </button>
             <button type="button" className="cw-kind" aria-pressed={choice.kind === quizId} disabled={busy} onClick={() => chooseKind(quizId)}>
               <MaterialIcon kind={quizId} />
-              <strong>{driveOn ? 'Google Forms quiz' : 'Quiz'}</strong>
-              <span>{driveOn ? 'Grade automatically' : 'Print with a score box'}</span>
+              <strong>Quiz or test</strong>
+              <span>{driveOn ? 'Print or Google Forms' : 'Plan skills and points'}</span>
             </button>
             <button type="button" className={`cw-kind${moreItem ? ' cw-on' : ''}`} aria-expanded={moreOpen} aria-controls="cw-more" disabled={busy}
               onClick={() => setMoreOpen(open => !open)}>
@@ -653,7 +741,13 @@ export default function CreatePage() {
               </label>
             ))}</div>
           </fieldset>}
-          {fresh && canChooseSupport(choice.kind === 'slides' ? choice.slides : choice.kind) &&
+          {source && <p className="cw-intro">From {source.standard_code ? `standard ${source.standard_code}`
+            : source.day ? `the lesson on ${source.day}` : `HMH lesson ${source.lesson_key}`}</p>}
+          {assessment && <AssessmentPlanner key={scope} classId={!noStandards && !selectedStandard && !source?.standard_code && activeClassId} disabled={busy} sourceNote={sourceNote}
+            draft={choice.plan} result={assessment} files={filesFor(itemFor('quiz_test'), driveOn)} file={delivery}
+            onFile={file => setChoice(current => ({ ...current, file }))}
+            onChange={plan => setChoice(current => ({ ...current, plan }))} />}
+          {fresh && !copying && canChooseSupport(choice.kind === 'slides' ? choice.slides : choice.kind) &&
             <StudentSupportSelect value={choice.studentSupport} disabled={busy}
               onChange={studentSupport => setChoice(current => ({ ...current, studentSupport }))} />}
           {fresh && choice.kind === 'slides' && choice.slides && <fieldset className="cw-slide-kinds">
@@ -667,7 +761,7 @@ export default function CreatePage() {
               </label>
             ))}</div>
           </fieldset>}
-          {fresh && studio && activeClass?.course_id && <StudioStandardPicker key={activeClassId}
+          {fresh && !source && !hasTaughtCodes && studio && activeClass?.course_id && <StudioStandardPicker key={activeClassId}
             section={activeClass} stateCode={teacher.state_code} selected={selectedStandard}
             onSelect={value => { setSelectedStandard(value); setNoStandards(false); setUsingDay(null); }} />}
           {card && <section className="cw-today" aria-labelledby="cw-today-title">
@@ -713,13 +807,14 @@ export default function CreatePage() {
                 <Link href={`/assignments/${brought.assignment_id}`} className="cw-link">Open the sheet</Link></span>
             </p>
           )}
-          {teacher?.humanities_sources_enabled && supportsHumanities(activeClass) && (fresh || assignment?.content_json?.sources?.length > 0 || context.pending_humanities || messages.at(-1)?.pending === 'humanities_sources') &&
+          {!source && teacher?.humanities_sources_enabled && supportsHumanities(activeClass) && (fresh || assignment?.content_json?.sources?.length > 0 || context.pending_humanities || messages.at(-1)?.pending === 'humanities_sources') &&
             <HumanitiesComposer key={scope + ':' + (artifactId || 'new')} grade={activeClass.grade_level} subject={activeClass.subject}
               initialActivity={context.pending_humanities?.activity || assignment?.content_json?.humanities_activity}
               replace={!!artifactId && !!assignment?.content_json?.sources?.length} busy={busy}
               onMake={body => sendTurn({ ...body, ...(selectedStandard ? { action: 'from_catalog',
                 catalog_standard_id:selectedStandard.row.standard_id, catalog_grade:selectedStandard.grade, no_standards:false } : {}) })} />}
-          <form onSubmit={submit} className={`cw-composer${pics.dropping ? ' chat-dropping' : ''}`} {...pics.drop}>
+          <form onSubmit={submit} className={`cw-composer${pics.dropping ? ' chat-dropping' : ''}`} {...(source ? {} : pics.drop)}>
+            {!source && <>
             {fresh && <label htmlFor="cw-topic" className="cw-topic-label">Topic</label>}
             <PictureTray pics={pics} disabled={busy} />
             <textarea id="cw-topic" ref={composer} aria-label={fresh ? undefined : 'Follow-up message'} value={input}
@@ -728,26 +823,27 @@ export default function CreatePage() {
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
-              placeholder={fresh ? 'A topic, a standard code, or attach a sheet like the one you want'
+              placeholder={fresh ? skillTopic || 'A topic, a standard code, or attach a sheet like the one you want'
                 : 'Ask a follow-up, say what to change, or attach a sheet'} />
             {videoEnabled && <p id="cw-video-help" className="text-xs" style={{ color: 'var(--text-mid)' }}>
               Paste a YouTube or NASA SVS link to make a worksheet, slides or a quiz from a video.
             </p>}
+            </>}
             {fresh && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
-              label={selectedItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
+              label={assessment && !sourceNote ? assessmentLabel(assessment.plan.purpose) : selectedItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
             <div className="cw-composer-foot">
-              {fresh && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null, studio, selectedCode: selectedStandard?.row.code })}</span>}
-              <AttachPicture pics={pics} disabled={busy} className="cw-attach" />
-              <button type="button" className={`cw-none${noStandards ? ' cw-on' : ''}`} aria-pressed={noStandards} disabled={busy}
+              {fresh && !sourceNote && !source && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null, studio, selectedCode: selectedStandard?.row.code })}</span>}
+              {!source && <AttachPicture pics={pics} disabled={busy} className="cw-attach" />}
+              {!source && !hasTaughtCodes && <button type="button" className={`cw-none${noStandards ? ' cw-on' : ''}`} aria-pressed={noStandards} disabled={busy}
                 title="Make it from your topic and grade alone, with no standard, subject or lesson plans"
-                onClick={() => { setSelectedStandard(null); setNoStandards(v => !v); composer.current?.focus(); }}>No standards</button>
-              <button type="submit" className="action-primary cw-submit" disabled={busy || (!(fresh && selectedStandard) && !canSend(input, pics.pictures)) || (fresh && !firstTurn)}>
+                onClick={() => { setSelectedStandard(null); setNoStandards(v => !v); composer.current?.focus(); }}>No standards</button>}
+              <button type="submit" className="action-primary cw-submit" disabled={busy || (!source && !(fresh && selectedStandard) && !canSend(input.trim() || skillTopic, pics.pictures)) || (fresh && !firstTurn)}>
                 {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
                 {fresh ? 'Create' : 'Send'}
               </button>
             </div>
           </form>
-          {fresh && <div className="cw-starters"><strong>{activeClass ? `Ideas for ${activeClass.name}` : 'Try a topic'}</strong>
+          {fresh && !source && <div className="cw-starters"><strong>{activeClass ? `Ideas for ${activeClass.name}` : 'Try a topic'}</strong>
             <div>{starters.map(s => <button type="button" key={s} disabled={busy} onClick={() => { setInput(s); composer.current?.focus(); }}>{s}</button>)}</div>
           </div>}
           {fresh && <div className="cw-starters cw-own"><strong>Already have a worksheet or a quiz?</strong>
@@ -760,7 +856,7 @@ export default function CreatePage() {
                 {driveOn ? <GoogleIcon product="forms" size={16} /> : <FileUp size={13} aria-hidden="true" />}
                 {driveOn ? 'Make a Google Form from a file' : 'Bring in a quiz from a file'}
               </button>
-              <span>{driveOn ? 'A PDF or Word quiz becomes a Google Form that marks itself.' : 'Lulia copies the questions from a PDF or Word file.'}</span>
+              <span>{driveOn ? 'Lulia copies your questions into a Google Form and shows what needs manual grading.' : 'Lulia copies the questions from a PDF or Word file.'}</span>
             </div>
           </div>}
         </section>
@@ -769,7 +865,7 @@ export default function CreatePage() {
           <ThreadRail studio={studio} scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
-              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : currentArtifact.output_template_id === 'key_terms' ? 'Key terms' : currentArtifact.output_template_id === 'quiz_test' ? 'Quiz' : currentArtifact.output_template_id === 'study_guide' ? 'Study guide' : currentArtifact.output_template_id === 'exit_ticket' ? 'Exit ticket' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
+              <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : currentArtifact.output_template_id === 'key_terms' ? 'Key terms' : currentArtifact.output_template_id === 'quiz_test' ? assessmentLabel(assignment?.work_order?.assessment_plan?.purpose || currentArtifact.assessment_plan?.purpose) : currentArtifact.output_template_id === 'study_guide' ? 'Study guide' : currentArtifact.output_template_id === 'exit_ticket' ? 'Exit ticket' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
                   {previewToggleText(currentArtifact, viewing)}
                 </button> : <p>{threadId ? 'Nothing has been made in this thread yet.'

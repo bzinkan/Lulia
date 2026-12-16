@@ -11,9 +11,11 @@ from __future__ import annotations
 import logging
 import re
 from copy import deepcopy
+from typing import get_args
 from uuid import uuid4
 
 from src.lms_agents.crews import assignment_crew as crew
+from src.lms_agents.tools import quiz_key
 from src.lms_agents.tools.answer_rules import grading_key, rubric_applies
 from src.lms_agents.tools.assignment_refiner import (
     SWITCHABLE_TEMPLATES, RefineUnavailable, _work_order_from_row, refine_assignment, render_views,
@@ -39,7 +41,7 @@ class EditProblem(ValueError):
 def most_questions(template: str) -> int:
     """How many questions the page can print: a half-page ticket or warm-up leaves out the ones past its limit."""
     from src.lms_agents.tools.template_renderer import get_template_config
-    return int((get_template_config(template) or {}).get("max_questions") or MAX_QUESTIONS)
+    return int((get_template_config(template) or {}).get("max_questions") or (50 if template == "quiz_test" else MAX_QUESTIONS))
 
 
 def squash(value) -> str:
@@ -105,9 +107,16 @@ def editor_view(row: dict) -> dict:
     from src.lms_agents.tools.humanities_sources import read_sources
     content = row["content_json"]
     key = _key(row, content)
+    plan = (row.get("work_order") or {}).get("assessment_plan") if row.get("output_template_id") == "quiz_test" else None
     questions = []
     for number, question in _numbered(content).items():
         visual = question.get("visual") if isinstance(question.get("visual"), dict) else None
+        scoring = {}
+        if row.get("output_template_id") == "quiz_test" and (question.get("criteria")
+                or plan and question.get("question_type") in ("open_response", "performance")):
+            item = key.get(number) or {}
+            scoring = {"criteria": quiz_key.criteria_for(item.get("question") or {}),
+                       "points": item.get("points", 1)}
         questions.append({
             "from": number,
             "question_text": str(question.get("question_text") or ""),
@@ -115,8 +124,15 @@ def editor_view(row: dict) -> dict:
             "choices": plain_choices(question),
             **({"evidence_refs": question.get("evidence_refs", [])} if content.get("sources") else {}),
             "drawing": str(visual.get("type") or "") if visual else None,
+            **scoring,
         })
+    quiz = {}
+    if plan:
+        from src.lms_agents.tools.assessment_plan import Format
+        quiz = {"quiz": {"skills": [s["name"] for s in plan["skills"]],
+                         "formats": plan.get("formats") or list(get_args(Format))}}
     return {
+        **quiz,
         "can_edit": True, "title": str(content.get("title") or ""), "instructions": str(content.get("instructions") or ""),
         "questions": questions, "max_lulia_adds": MAX_LULIA_ADDS,
         **({"sources": [{**{k: s[k] for k in ("id", "label", "title", "unit")}, "unit_count": len(s["units"])}
@@ -225,6 +241,32 @@ def _common_code(content: dict) -> str | None:
     return max(set(codes), key=codes.count) if codes else None
 
 
+def _new_quiz_question(question, entry, plan, where):
+    """Only a skill from this teacher's assessment can be assigned to a new question."""
+    from src.lms_agents.tools.assessment_plan import Format
+    skills = {skill["name"]: skill for skill in plan["skills"]}
+    skill = skills.get(entry.get("skill")) if entry.get("skill") else (
+        next(iter(skills.values())) if len(skills) == 1 else None)
+    if not skill:
+        raise EditProblem(f"{where} needs a skill from the assessment plan.")
+    question.pop("standard_code", None)
+    question["skill"] = skill["name"]
+    if skill.get("code"):
+        question["standard_code"] = skill["code"]
+    kind = entry.get("question_type") or question["question_type"]
+    if kind not in (plan.get("formats") or get_args(Format)):
+        raise EditProblem(f"{where} needs a response format from the assessment plan.")
+    if (kind in ("multiple_choice", "multi_select")) != bool(plain_choices(question)):
+        raise EditProblem(f"{where} needs choices that match its response format.")
+    question["question_type"] = kind
+    if kind in ("open_response", "performance"):
+        criteria = quiz_key.criteria_for(entry)
+        if not criteria:
+            raise EditProblem(f"{where} needs distinct scoring criteria.")
+        question["criteria"] = [{**c, "criterion": clean_text(c["criterion"], 1000)} for c in criteria]
+        question["points"] = sum(part["points"] for part in criteria)
+
+
 def _keep_artwork(content: dict, new_content: dict, moved: dict[int, int]) -> None:
     """The sheet's illustration belongs to one question: it follows it, or goes when that question
     was removed or reworded. ``moved`` maps untouched questions to their new numbers."""
@@ -247,6 +289,9 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
     reason = why_not(row)
     if reason:
         raise RefineUnavailable(reason)
+    row = quiz_key.corrected_copy(row)
+    quiz = row.get("output_template_id") == "quiz_test"
+    plan = (row.get("work_order") or {}).get("assessment_plan") if quiz else None
     content = row["content_json"]
     old, key = _numbered(content), _key(row, content)
     stored = row.get("answer_key")
@@ -287,7 +332,13 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
             choices = _clean_choices(entry.get("choices"), where)
             if choices:
                 question["visual"] = {"type": "picture_choice", "options": choices}
-            item = {"question_number": number, "correct_answer": answer, "acceptable_alternatives": [], "points": 1,
+            if quiz:
+                question.update(question_type="multiple_choice" if choices else "short_answer", points=1)
+                if choices:
+                    question["visual"]["words"] = True
+                if plan:
+                    _new_quiz_question(question, entry, plan, where)
+            item = {"question_number": number, "correct_answer": answer, "acceptable_alternatives": [], "points": question.get("points", 1),
                     "scoring_notes": ""}
             added.append(number)
         else:
@@ -315,6 +366,33 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
                 question["evidence_refs"] = deepcopy(entry["evidence_refs"])
                 if number not in added and number not in changed:
                     changed.append(number)
+        if quiz and came_from is not None:
+            prior = quiz_key.criteria_for(old[came_from])
+            if number in changed:
+                for field in quiz_key.ANSWER_DETAILS:
+                    question.pop(field, None)
+                if wording:
+                    question.pop("scoring_rules", None)
+                    if plain_choices(question) and question.get("question_type") == "short_answer":
+                        question["question_type"] = "multiple_choice"
+                    elif plain_choices(old[came_from]) and not plain_choices(question):
+                        question["question_type"] = "short_answer"
+                item = {"question_number": number, "correct_answer": item["correct_answer"], "points": points,
+                        "acceptable_alternatives": [], "scoring_notes": ""}
+            if entry.get("criteria") is not None:
+                if not prior and old[came_from].get("question_type") not in ("open_response", "performance"):
+                    raise EditProblem(f"{where} does not use scoring criteria.")
+                criteria = quiz_key.criteria_for(entry)
+                if not criteria or sum(c["points"] for c in criteria) != points:
+                    raise EditProblem(f"{where} needs distinct scoring criteria adding up to {points} points.")
+                if criteria == prior and number in changed and not entry.get("criteria_confirmed"):
+                    raise EditProblem(f"{where} changed. Review its scoring criteria before saving.")
+                if criteria != prior or number in changed:
+                    question["criteria"] = [{**c, "criterion": clean_text(c["criterion"], 1000)} for c in criteria]
+                    item.pop("criteria", None)
+                    item["scoring_notes"] = ""
+                    if number not in changed:
+                        changed.append(number)
         questions.append(question)
         items.append(item)
 
@@ -372,6 +450,13 @@ def apply_edit(row: dict, edit: dict) -> tuple[dict, dict, dict]:
         errors = evidence_errors(new_content, rubric) + requested_map_errors(order, new_content, rubric)
         if errors:
             raise EditProblem(" ".join(errors))
+    if plan:
+        try:
+            rubric = quiz_key.canonical_key(new_content, rubric)
+        except ValueError as exc:
+            raise EditProblem(str(exc)) from exc
+        if rubric["total_points"] > 500:
+            raise EditProblem("A planned assessment can have up to 500 points.")
     return new_content, crew._recompute_total_points(rubric), record
 
 
@@ -457,6 +542,9 @@ def edit_sheet(source: dict, teacher_id: str, edit: dict, *, client=None) -> dic
     new_work_order = {**work_order, "work_order_id": f"EDIT-{source_id[:8]}-{uuid4().hex[:6]}",
                       "output_template_id": template_id, "question_count": len(content["questions"]),
                       "source_assignment_id": source_id}
+    resize = bool(record["added"] or record["removed"])
+    quiz_key.review_edit(new_work_order, content, rubric, qa_report, resize=resize,
+                         changed=bool(resize or record["changed"] or record["text"] or source.get("key_corrections")))
     new_id = crew._store_assignment(new_work_order, content, rubric, qa_report, views, version=version + 1,
                                     source_assignment_id=source_id, pack_id=source.get("pack_id"))
     log.info(f"[Edit] {source_id} -> {new_id} v{version + 1}: {summary(record)}")

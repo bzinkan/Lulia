@@ -28,6 +28,7 @@ SHARES = {"full": 1.0, "partial": 0.5, "none": 0.0}
 MORE_ASKED = {
     "explain": "an answer AND an explanation",
     "ways": "an answer AND two different ways of getting it",
+    "criteria": "each listed criterion, independently",
 }
 
 JUDGE_SYSTEM = """You mark a class's answers against a teacher's answer key. The teacher reviews every mark you give.
@@ -49,7 +50,9 @@ A question that asks for TWO THINGS gets two marks an answer:
 - "more": "yes" when the second thing is there, "no" when it is not, "unsure" when you cannot tell. An explanation counts when it gives the key's reason, or another right reason, in any words, however short or misspelled. When the question asks what a mistake was, naming the mistake counts. Two ways count only when two different ways are written: one chain of steps is one way, and the same steps again are not another.
 Do not lower "more" because the value is missing or wrong, and do not raise it because the value is right.
 
-Judge meaning, not wording. A spelling slip that keeps the meaning is fine, unless the question is about spelling. Follow the scoring notes when there are any. Use only the question and the key; do not add requirements of your own.
+When a question lists "criteria", judge each separately, in the given order. For each answer return "criteria": ["yes","no","unsure"] with one entry per criterion. Use "yes" only for something the answer demonstrates, "no" if absent, and "unsure" when unclear. Never supply a numeric score. This takes the place of verdict, value and more.
+
+Judge meaning, not wording. A spelling slip that keeps the meaning is fine, unless the question is about spelling. Respect scoring_rules for capitalization, punctuation, units and required form. Follow the scoring notes when there are any. Use only the question and the key; do not add requirements of your own.
 
 Set "sure" to false if you cannot tell, if the key looks wrong, or if the question has no key.
 
@@ -103,10 +106,20 @@ def _same(text: str) -> str:
     return " ".join(re.sub(r"[.,!?;:'\"]+(?=\s|$)", "", str(text).lower()).split())
 
 
-def _verdict(result: dict, asks: Optional[str], value: Optional[bool]) -> Optional[dict]:
+def _verdict(result: dict, asks: Optional[str], value: Optional[bool], criteria=None) -> Optional[dict]:
     """One answer's mark, or None when the model's reply for it is not one of the closed answers."""
     reason = " ".join(str(result.get("reason") or "").split())[:240]
     sure = result.get("sure") is True
+    if asks == "criteria":
+        marks = result.get("criteria")
+        if not criteria or not isinstance(marks, list) or len(marks) != len(criteria) or any(
+                mark not in ("yes", "no", "unsure") for mark in marks):
+            return None
+        total = sum(c["points"] for c in criteria)
+        earned = sum(c["points"] for c, mark in zip(criteria, marks) if mark == "yes")
+        details = ", ".join(f"{i} {mark}" for i, mark in enumerate(marks, 1))
+        return {"share": earned / total, "reason": f"Criteria ({details}). {reason}".strip()[:240],
+                "sure": sure and "unsure" not in marks}
     if not asks:
         verdict = str(result.get("verdict") or "").strip().lower()
         return {"share": SHARES[verdict], "reason": reason, "sure": sure} if verdict in SHARES else None
@@ -147,7 +160,10 @@ def judge_class(items: list[dict], *, model: Optional[str] = None,
         group = groups.setdefault(item["n"], {"item": item, "answers": {}, "asks": item.get("asks")})
         text = _scrub(item.get("student_answer"), item.get("label"))[:900]
         value = item.get("value")
-        group["answers"].setdefault((_same(text), value), {"text": text, "value": value, "keys": []})["keys"].append(item["key"])
+        rules = item.get("scoring_rules") or {}
+        strict = rules.get("case_sensitive") or rules.get("punctuation_sensitive")
+        match = text if strict else _same(text)
+        group["answers"].setdefault((match, value), {"text": text, "value": value, "keys": []})["keys"].append(item["key"])
 
     # Calls: several short questions together, a long one in parts that share its rule.
     calls: list[list[tuple[Any, list]]] = []
@@ -190,17 +206,23 @@ def _run_calls(calls, groups, rules, out, model, before) -> None:
                 "asks_for": MORE_ASKED.get(asks, "one answer"),
                 "answers": [],
             }
+            if item.get("criteria"):
+                entry["criteria"] = item["criteria"]
+            if item.get("scoring_rules"):
+                entry["scoring_rules"] = item["scoring_rules"]
             if n in rules:
                 entry["rule"] = rules[n]
             if (before or {}).get(n):
                 seen: dict[str, dict] = {}
+                exact = entry.get("scoring_rules") or {}
                 for past in before[n]:
                     text = _scrub(past["answer"], past.get("label"))[:200]
-                    seen.setdefault(_same(text), {"answer": text, "mark": past["mark"]})
+                    match = text if exact.get("case_sensitive") or exact.get("punctuation_sensitive") else _same(text)
+                    seen.setdefault(match, {"answer": text, "mark": past["mark"]})
                 entry["teacher_marked"] = list(seen.values())[:10]
             for i, answer in enumerate(part):
                 name = _letters(i)
-                ids[(str(n), name)] = (answer, asks)
+                ids[(str(n), name)] = (answer, asks, item.get("criteria"))
                 given = {"id": name, "answer": answer["text"]}
                 if asks and answer["value"] is not None:
                     given["value"] = "yes" if answer["value"] else "no"
@@ -220,10 +242,10 @@ def _run_calls(calls, groups, rules, out, model, before) -> None:
             name = str(result.get("id") or "").strip().lower()
             if not name and len(alone.get(question, [])) == 1:
                 name = alone[question][0]
-            answer, asks = ids.get((question, name), (None, None))
+            answer, asks, criteria = ids.get((question, name), (None, None, None))
             if answer is None:
                 continue
-            verdict = _verdict(result, asks, answer["value"])
+            verdict = _verdict(result, asks, answer["value"], criteria)
             if verdict:
                 for key in answer["keys"]:
                     out[key] = verdict

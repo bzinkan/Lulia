@@ -17,6 +17,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.answer_matcher import judge_answers, judge_class, judge_model
 from src.lms_agents.tools.answer_rules import grading_key, key_is_usable, score_answer, tidy
+from src.lms_agents.tools.quiz_key import scoring_rules, teacher_scored
 from src.lms_agents.tools.claude_client import llm_provider, split_provider
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_review import approve as approve_paper
@@ -435,6 +436,8 @@ def _read_confidence(confidence: dict | None, number: int) -> float | None:
 
 def judge_item(item: dict, read, verdict: dict) -> dict:
     """What the judge is given for one answer the rules left (``item`` from ``grading_key``)."""
+    rules = scoring_rules(item["question"])
+    exact = rules["case_sensitive"] or rules["punctuation_sensitive"]
     return {
         "n": item["question_number"],
         "question": item["question"].get("question_text") or "",
@@ -442,7 +445,9 @@ def judge_item(item: dict, read, verdict: dict) -> dict:
         "also_accept": item["acceptable_alternatives"],
         "scoring_notes": item["scoring_notes"],
         "points": item["points"],
-        "student_answer": tidy(read),
+        "student_answer": str(read).strip() if exact else tidy(read),
+        **({"scoring_rules": rules} if exact or rules["require_units"] or rules.get("required_form") else {}),
+        **({"criteria": verdict["criteria"]} if verdict.get("criteria") else {}),
         "asks": verdict.get("asks"),
         "value": verdict.get("value"),
     }
@@ -456,7 +461,7 @@ def judged_mark(got: dict | None, verdict: dict) -> tuple[float, str, bool, str]
         reason = " ".join(part for part in (NOT_JUDGED_REASON, verdict["reason"]) if part)
         return 0.0, "none", True, reason
     reason = " ".join(part for part in (got["reason"], verdict["reason"]) if part)
-    review = verdict["needs_review"] or not got["sure"] or got["share"] == 0.5
+    review = verdict["needs_review"] or not got["sure"] or 0 < got["share"] < 1
     if verdict.get("asks") and got["share"] < 1:
         review = True
     return got["share"], "model", bool(review), reason
@@ -485,7 +490,10 @@ def _grade_responses(
         read = responses.get(str(number), responses.get(number))
         read_conf = _read_confidence(confidence, number)
         # A pick from a Form's list is marked already; a writing rubric always waits for the teacher.
-        given = (marks or {}).get(number) if not item.get("analytic_rubric") else None
+        given = (marks or {}).get(number)
+        if (item.get("analytic_rubric") or item.get("review_criteria") or teacher_scored(item["question"])
+                or item["question"].get("criteria")):
+            given = None
         verdict = given or score_answer(item["question"], item, read, read_conf)
         decided.append((item, read, read_conf, verdict))
         if verdict["share"] is None:
@@ -521,7 +529,7 @@ def _grade_responses(
             "feedback": reason,
             "reason": reason,
             "decided_by": decided_by,
-            "ai_points": None if item.get("analytic_rubric") else points,
+            "ai_points": None if item.get("analytic_rubric") or item.get("review_criteria") or teacher_scored(item["question"]) else points,
             "read_confidence": read_conf,
             "needs_review": bool(review),
         })
@@ -535,7 +543,7 @@ def _marked_before(assignment_id: str, items: list[dict]) -> dict[int, list[dict
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute(
-            """SELECT g.question_number, g.student_response, s.student_name,
+            """SELECT g.question_number, g.student_response, g.correct_answer, s.student_name,
                       g.points_earned / NULLIF(g.points_possible, 0) AS mark
                FROM grades g JOIN submissions s ON s.submission_id = g.submission_id
                WHERE s.assignment_id = %s::uuid AND g.question_number = ANY(%s)
@@ -545,10 +553,11 @@ def _marked_before(assignment_id: str, items: list[dict]) -> dict[int, list[dict
             (assignment_id, sorted({i["n"] for i in items}), sorted({i["submission_id"] for i in items})),
         )
         out: dict[int, list[dict]] = {}
+        current = {i["n"]: i["key"] for i in items}
         for r in cur.fetchall():
-            if r["mark"] is not None:
+            if r["mark"] is not None and r["correct_answer"] == current.get(r["question_number"]):
                 out.setdefault(r["question_number"], []).append(
-                    {"answer": tidy(r["student_response"]), "mark": round(float(r["mark"]), 2), "label": r["student_name"]})
+                    {"answer": r["student_response"], "mark": round(float(r["mark"]), 2), "label": r["student_name"]})
         return out
     finally:
         cur.close()

@@ -10,6 +10,7 @@ import { useClassContext } from '@/components/ClassContext';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import StudentSupportSelect from '@/components/StudentSupportSelect';
 import { LEVELS, canChooseSupport, filesFor, groupsFor, itemFor, levelOf, makeHref } from '@/lib/makeChoices.mjs';
+import { PURPOSES, assessmentLabel } from '@/lib/assessmentPlan.mjs';
 
 const LAST = 'lulia.make.last';
 
@@ -32,6 +33,7 @@ export default function MakeChoices({ classId, target, note, lessonSupport }) {
   const [chosen, setChosen] = useState('worksheet');
   const [file, setFile] = useState(null);
   const [studentSupport, setStudentSupport] = useState('');
+  const [purpose, setPurpose] = useState('quiz');
   const [level, setLevel] = useState(() => levelOf(classes.find((c) => c.class_id === classId)));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -47,6 +49,7 @@ export default function MakeChoices({ classId, target, note, lessonSupport }) {
   const item = groups.flatMap((g) => g.items).find((i) => i.id === chosen) || itemFor('worksheet');
   const files = filesFor(item, driveOn);
   const as = files.find((f) => f.id === file) || files[0];
+  const assessment = item.template === 'quiz_test';
 
   function choose(id) {
     setChosen(id);
@@ -85,6 +88,14 @@ export default function MakeChoices({ classId, target, note, lessonSupport }) {
       </div>
       <p className="text-[12.5px] mt-2" style={{ color: 'var(--text-mid)' }}>{item.hint}.</p>
 
+      {assessment && <div className="mt-4" role="radiogroup" aria-label="Assessment purpose">
+        <p className={label} style={{ color: 'var(--text-mid)' }}>Purpose</p>
+        <div className="flex flex-wrap gap-1.5">
+          {PURPOSES.map(p => <Chip key={p.id} on={purpose === p.id} onClick={() => setPurpose(p.id)}>{p.label}</Chip>)}
+        </div>
+        <p className="text-xs mt-2">Adjust timing, question formats and skills in Create before generating.</p>
+      </div>}
+
       {lessonSupport === undefined && canChooseSupport(item.id) &&
         <StudentSupportSelect value={studentSupport} onChange={setStudentSupport} />}
 
@@ -97,22 +108,22 @@ export default function MakeChoices({ classId, target, note, lessonSupport }) {
         </div>
       )}
 
-      <div className="mt-4" role="radiogroup" aria-label="Level">
+      {!assessment && <div className="mt-4" role="radiogroup" aria-label="Level">
         <p className={label} style={{ color: 'var(--text-mid)' }}>Level for this class</p>
         <div className="flex flex-wrap items-center gap-1.5">
           {LEVELS.map((l) => <Chip key={l.id} on={l.id === level} disabled={saving} title={l.hint} onClick={() => pickLevel(l.id)}>{l.label}</Chip>)}
           {saving && <Loader2 className="w-4 h-4 animate-spin" aria-label="Saving" style={{ color: 'var(--text-mid)' }} />}
         </div>
         <p className="text-[12px] mt-1" style={{ color: 'var(--text-mid)' }}>{LEVELS.find((l) => l.id === level).hint}. Kept for this class.</p>
-      </div>
+      </div>}
 
       {note && <p className="text-[12.5px] mt-3 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>{note}</p>}
       {error && <p role="alert" className="text-[12.5px] mt-3" style={{ color: 'var(--red, #B91C1C)' }}>{error}</p>}
 
-      <Link href={makeHref(classId, target, item.id, as?.id, lessonSupport ?? studentSupport)} aria-disabled={saving} onClick={(e) => { if (saving) e.preventDefault(); }}
+      <Link href={makeHref(classId, target, item.id, as?.id, lessonSupport ?? studentSupport, assessment ? purpose : undefined)} aria-disabled={saving} onClick={(e) => { if (saving) e.preventDefault(); }}
         className={`action-primary mt-4 w-full py-2.5 rounded-xl font-semibold text-[14px] flex items-center justify-center gap-2 ${saving ? 'opacity-60' : ''}`}>
         <ExportIcon product={as?.id} onColor fallback={<Sparkles className="w-4 h-4" aria-hidden="true" />} />
-        Make {item.label.replace(/^(?!Google)./, (c) => c.toLowerCase())}
+        {assessment ? `Plan ${assessmentLabel(purpose).toLowerCase()} in Create` : `Make ${item.label.replace(/^(?!Google)./, c => c.toLowerCase())}`}
       </Link>
     </div>
   );

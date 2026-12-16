@@ -124,6 +124,10 @@ async def push_to_classroom(
         return JSONResponse({"error": "Assignment not found"}, status_code=404)
     assert_owner_or_403(teacher_id, assignment["teacher_id"])
 
+    from src.lms_agents.tools.trust import assessment_hold
+    if reason := assessment_hold(assignment):
+        return JSONResponse({"error": reason}, status_code=409)
+
     # Create topic if specified
     topic_id = None
     if req.topic_name:

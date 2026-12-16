@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
-from src.lms_agents.tools import lulia_ask, lulia_drafts, lulia_watchers
+from src.lms_agents.tools import lulia_ask, lulia_drafts, lulia_insights, lulia_watchers
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 
@@ -37,6 +37,26 @@ def today(
 ):
     """The note and the list, of the class that is open. A plain route, so the watchers never block other requests."""
     return lulia_watchers.today_view(conn, str(teacher_id), tz, class_id=str(class_id) if class_id else None)
+
+
+@router.get("/insights")
+def insights(class_id: UUID, assignment_id: Optional[UUID] = None,
+             question_number: Optional[int] = Query(None, gt=0, le=2147483647),
+             teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """One aggregate question for the current class, computed from approved marks without a model."""
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if question_number is not None:
+                if assignment_id is None:
+                    raise HTTPException(422, detail="Choose a material for this question.")
+                insight = lulia_insights.intervention_focus(cur, str(teacher_id), str(class_id),
+                                                           str(assignment_id), question_number)
+            else:
+                insight = lulia_insights.review_insight(cur, str(teacher_id), str(class_id),
+                                                       str(assignment_id) if assignment_id else None)
+    except LookupError as exc:
+        raise HTTPException(404, detail="Material or class not found.") from exc
+    return {"class_id": str(class_id), "insight": insight}
 
 
 def _set_status(conn, teacher_id: str, item_id: UUID, status: str, snooze=None) -> dict:

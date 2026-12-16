@@ -164,8 +164,9 @@ def reopen(cur, submission_id: str) -> dict:
     item_by_number = {i["question_number"]: i for i in grading_key(_assignment(cur, paper["assignment_id"]))}
     for grade in _grades(cur, submission_id):
         item = item_by_number.get(grade["question_number"])
+        # A final question mark can itself be the correction.
         if item and not grade["teacher_override"] and has_key(item["correct_answer"]) \
-                and tidy(item["correct_answer"]) != tidy(grade["correct_answer"]):
+                and item["correct_answer"].strip() != (grade["correct_answer"] or "").strip():
             _rescore(cur, grade, item)
     cur.execute("SELECT BOOL_OR(needs_review) AS flagged FROM grades WHERE submission_id = %s::uuid", (submission_id,))
     row = cur.fetchone()
@@ -297,7 +298,7 @@ def _rescore(cur, grade: dict, item: dict, pending: Optional[list] = None) -> bo
     cur.execute(
         "UPDATE grades SET points_earned = %s, ai_points = %s, correct_answer = %s, reason = %s, feedback = %s, "
         "decided_by = %s, needs_review = %s WHERE grade_id = %s::uuid",
-        (points, None if item.get("analytic_rubric") else points, item["correct_answer"], reason, reason, decided_by, review, grade["grade_id"]),
+        (points, None if decided_by == "none" else points, item["correct_answer"], reason, reason, decided_by, review, grade["grade_id"]),
     )
     return bool(review)
 
@@ -356,7 +357,13 @@ def change_grade(cur, grade_id: str, *, points: Optional[float] = None, read: Op
         items = {i["question_number"]: i for i in grading_key(_assignment(cur, grade["assignment_id"]))}
         item = items.get(grade["question_number"])
         verdict = score_answer(item["question"], item, read) if item else {"share": None, "reason": ""}
-        if points is None and verdict["share"] is not None:
+        if points is None and grade.get("approved_at") and (verdict["share"] is None or verdict.get("needs_review")):
+            raise ValueError("Give a mark or reopen this paper to correct the reading.")
+        if points is None and verdict.get("decided_by") == "none":
+            # Transcribing work alone cannot stand in for scoring a performance.
+            points, decided_by, flagged = float(grade["points_earned"] or 0), "none", True
+            reason = verdict["reason"]
+        elif points is None and verdict["share"] is not None:
             points = round(verdict["share"] * possible, 2)
             flagged = bool(verdict.get("needs_review"))
             reason = f"You corrected what Lulia read. {verdict['reason']}"
@@ -395,11 +402,23 @@ def fix_key(cur, assignment_id: str, question_number: int, answer: str) -> dict:
     cur.execute("SELECT 1 FROM assignments WHERE assignment_id = %s::uuid FOR NO KEY UPDATE", (assignment_id,))
     lock_submissions(cur, assignment_id=assignment_id)
     cur.execute("UPDATE assignments SET key_corrections = COALESCE(key_corrections, '{}'::jsonb) || %s "
-                "WHERE assignment_id = %s::uuid", (Json({str(question_number): answer}), assignment_id))
-    items = {i["question_number"]: i for i in grading_key(_assignment(cur, assignment_id))}
+                "WHERE assignment_id = %s::uuid RETURNING questions, answer_key, content_json, key_corrections, "
+                "output_template_id, work_order, qa_report", (Json({str(question_number): answer}), assignment_id))
+    row = _as_dict(cur, cur.fetchone()) or {}
+    items = {i["question_number"]: i for i in grading_key(row)}
     item = items.get(question_number)
     if not item:
         raise LookupError("That question is not on this sheet.")
+    order = row.get("work_order") or {}
+    qa = dict(row.get("qa_report") or {})
+    if row.get("output_template_id") == "quiz_test" and order.get("assessment_plan") and not qa.get("from_file"):
+        # Invalidate the old assessment review in the same transaction as the corrected key.
+        # Approved papers keep their marks until the teacher explicitly reopens them.
+        from src.lms_agents.tools import quiz_key
+        corrected = quiz_key.corrected_copy(row)
+        quiz_key.review_revision({**order, "output_template_id": "quiz_test"}, corrected["content_json"],
+                                 corrected["answer_key"], qa, changed=True)
+        cur.execute("UPDATE assignments SET qa_report = %s WHERE assignment_id = %s::uuid", (Json(qa), assignment_id))
     cur.execute(
         """SELECT g.grade_id::text, g.submission_id::text, g.student_response, g.points_possible, g.read_confidence,
                   g.teacher_override, s.approved_at

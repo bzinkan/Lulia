@@ -105,6 +105,18 @@ def _checked_procedures(raw: Any, original: list[dict]) -> Optional[list[dict]]:
     return phases if _fit_minutes(phases, target) else None
 
 
+def _settle_revision(days, shape):
+    from src.lms_agents.tools import day_shape
+    settled = day_shape.settle_days(days, int(shape.get("period") or 50), shape.get("include") or [],
+                                    by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
+    if settings := shape.get("assessment_plan"):
+        try:
+            day_shape.apply_assessment(settled, settings)
+        except ValueError as exc:
+            raise PlanProblem(str(exc)) from exc
+    return settled
+
+
 def _checked_work_orders(raw: Any, original: list[dict], count_asked: bool = False) -> list[dict]:
     """The changed materials. A sheet's question count changes only when the teacher asked about it (Phase 109)."""
     if not isinstance(raw, list) or not raw:
@@ -130,7 +142,7 @@ def _checked_work_orders(raw: Any, original: list[dict], count_asked: bool = Fal
             config.update({k: v for k, v in item["config"].items() if k not in ("question_count", "count_from")})
         asked_config = item.get("config") if isinstance(item.get("config"), dict) else {}
         count = sheet_counts.whole(item.get("question_count")) or sheet_counts.whole(asked_config.get("question_count"))
-        if count_asked and count and count <= sheet_counts.MOST and count != was:
+        if count_asked and count and count <= sheet_counts.max_requested(base.get("output_template_id")) and count != was:
             base["question_count"] = config["question_count"] = count
             config["count_from"] = "teacher"
         base["config"] = config
@@ -432,10 +444,7 @@ def revise_lessons(data: dict, teacher_id: str, message: str, allowed_days: set[
                     order["standards_ids"] = list(new_codes)
     if changed and isinstance(data.get("day_shape"), dict):
         # A changed day keeps the week's shape (Phase 84); every other day stays byte for byte.
-        from src.lms_agents.tools import day_shape
-        shape = data["day_shape"]
-        settled = day_shape.settle_days(new_days, int(shape.get("period") or 50), shape.get("include") or [],
-                                        by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
+        settled = _settle_revision(new_days, data["day_shape"])
         new_days = [fresh if _day_key(day.get("day")) in changed else day for day, fresh in zip(new_days, settled)]
     if changed and data.get("humanities_days"):
         from src.lms_agents.tools import plan_humanities
@@ -530,10 +539,7 @@ def revise_preview(plan_id: str, teacher_id: str, message: str, client=None, pic
                    if key in changed or key in {c["day"] for c in asked}]
     if changed and isinstance(data.get("day_shape"), dict):
         # A changed day keeps the week's shape (Phase 84); every other day stays byte for byte.
-        from src.lms_agents.tools import day_shape
-        shape = data["day_shape"]
-        settled = day_shape.settle_days(new_days, int(shape.get("period") or 50), shape.get("include") or [],
-                                        by_lesson=bool(shape.get("by_lesson")), counts=shape.get("counts"))
+        settled = _settle_revision(new_days, data["day_shape"])
         new_days = [fresh if str(day.get("day") or "").strip().lower()[:3] in changed else day
                     for day, fresh in zip(new_days, settled)]
     if data.get("humanities_days"):
@@ -654,6 +660,8 @@ def set_question_counts(plan_id: str, teacher_id: str, counts: dict) -> dict:
     shape = data.get("day_shape") if isinstance(data.get("day_shape"), dict) else {}
     if not shape.get("by_lesson"):
         raise PlanProblem("Build the preview again to use these question counts.")
+    if planned := (shape.get("assessment_plan") or {}).get("question_count"):
+        counts = {**counts, "quiz_test": planned}
 
     def settled(week: list[dict]) -> list[dict]:
         return [{**d, "work_orders": [sheet_counts.settle(o, counts) for o in d.get("work_orders") or [] if isinstance(o, dict)]}

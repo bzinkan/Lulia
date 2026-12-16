@@ -41,7 +41,11 @@ UNDER = 70.0                                 # the "under 70%" card
 COUNTING = ("approved", "typed")
 
 
-def category_for(template_id: Optional[str], output_format: Optional[str] = None) -> str:
+def category_for(template_id: Optional[str], output_format: Optional[str] = None, purpose: str | None = None) -> str:
+    if purpose in ("unit_test", "exam"):
+        return "test"
+    if purpose == "quiz":
+        return "quiz"
     if output_format == "google_form":          # a Form the teacher made, set up on Grade from Classroom
         return "quiz"
     return TEMPLATE_CATEGORY.get(template_id or "", "classwork")
@@ -398,6 +402,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
                    WHERE teacher_id = %(t)s::uuid AND class_id = %(c)s::uuid GROUP BY assignment_id
                )
                SELECT a.assignment_id::text, a.title, a.output_template_id, a.output_format, u.assigned_date, a.created_at,
+                      a.work_order->'assessment_plan'->>'purpose' AS assessment_purpose,
                       p.first_paper, COALESCE(p.n, 0) AS papers, pr.first_print,
                       gc.category AS category_override, COALESCE(gc.hidden, false) AS hidden,
                       gc.title AS title_override, gc.points_possible AS possible_override, gc.due_date,
@@ -480,7 +485,7 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
         columns.append({"key": f"s:{row['assignment_id']}", "kind": "sheet", "assignment_id": row["assignment_id"],
                         "title": row.get("title_override") or row.get("title") or "Sheet",
                         "template": row.get("output_template_id"),
-                        "category": row.get("category_override") or category_for(row.get("output_template_id"), row.get("output_format")),
+                        "category": row.get("category_override") or category_for(row.get("output_template_id"), row.get("output_format"), row.get("assessment_purpose")),
                         "date": day.isoformat() if day else None,
                         "possible": float(possible) if possible else None,
                         "possible_override": float(override) if override is not None else None, "hidden": bool(row.get("hidden")),

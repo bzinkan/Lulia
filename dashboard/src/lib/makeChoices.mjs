@@ -3,6 +3,7 @@
 // share them. Every file is made from one finished material: choosing one only says which button to show first.
 import { studioMaterialLabel } from './studio.mjs';
 import { addDays, iso, mondayOf } from './schoolWeek.mjs';
+import { assessmentLabel, PURPOSES } from './assessmentPlan.mjs';
 
 export const LEVELS = [
   { id: 'easier', label: 'Easier', hint: 'Same standard, smaller steps and simpler reading' },
@@ -42,7 +43,7 @@ export const MAKE_GROUPS = [
     { id: 'worksheet', template: 'worksheet', label: 'Worksheet', hint: 'Practice with an answer key' },
     { id: 'warm_up', template: 'warm_up', label: 'Warm-up', hint: 'A half page for the first minutes of class' },
     { id: 'exit_ticket', template: 'exit_ticket', label: 'Exit ticket', hint: 'A quick check at the end of class' },
-    { id: 'quiz_test', template: 'quiz_test', label: 'Quiz', hint: 'Points and a score box' },
+    { id: 'quiz_test', template: 'quiz_test', label: 'Quiz or test', hint: 'Choose skills, questions and points' },
     { id: 'task_cards', template: 'task_cards', label: 'Task cards', hint: 'Cards to cut out, with a recording sheet' },
     { id: 'homework_packet', template: 'homework_packet', label: 'Homework packet', hint: 'A page for each night' },
     { id: 'study_guide', template: 'study_guide', label: 'Study guide', hint: 'Examples, words and practice' },
@@ -53,7 +54,7 @@ export const MAKE_GROUPS = [
     { id: 'teacher_guide', template: 'teacher_guide', label: 'Teacher guide', hint: 'What to say, write and ask' },
   ] },
   { id: 'chromebooks', label: 'On Chromebooks', items: [
-    { id: 'google_form', template: 'quiz_test', label: 'Google Form quiz', hint: 'Marks itself', google: true },
+    { id: 'google_form', template: 'quiz_test', label: 'Google Form quiz or test', hint: 'Review written responses in Forms', google: true },
     { id: 'student_slides', template: 'student_slides', label: 'Slides students fill in', hint: 'An assignment they type into' },
   ] },
 ];
@@ -89,7 +90,7 @@ export function filesFor(item, driveOn) {
 
 /** Where the Make button goes: Create, which makes it at once. `target` is { standard }, { lesson } or a day's lesson
  * { day, plan } (`dayTarget`) or a named mistake { summary, questions, pattern }. */
-export function makeHref(classId, target, itemId, fileId, studentSupport) {
+export function makeHref(classId, target, itemId, fileId, studentSupport, purpose) {
   const params = new URLSearchParams({ class: classId, ...studentSupportFields(itemId, studentSupport) });
   if (target?.summary) {
     params.set('summary', target.summary);
@@ -102,12 +103,40 @@ export function makeHref(classId, target, itemId, fileId, studentSupport) {
   else if (target?.standard) params.set('standard', target.standard);
   if (itemId) params.set('make', itemId);
   if (fileId) params.set('as', fileId);
+  if (itemFor(itemId)?.template === 'quiz_test' && PURPOSES.some(p => p.id === purpose)) params.set('purpose', purpose);
   return `/create?${params}`;
+}
+
+export const INTERVENTIONS = [
+  { id: 'warm_up', label: 'Warm-up', hint: 'A short set of fresh problems to start class' },
+  { id: 'worksheet', label: 'Guided practice', hint: 'A short tutorial followed by practice questions' },
+  { id: 'exit_ticket', label: 'Exit ticket', hint: 'A quick check after reteaching' },
+];
+
+const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Only identifiers travel between Grades and Create. Opening this link never starts a turn. */
+export function interventionHref(classId, assignmentId, questionNumber, templateId) {
+  const params = new URLSearchParams({ class: classId, intervention: assignmentId, q: questionNumber, make: templateId });
+  return interventionTurn(params) ? `/create?${params}` : null;
+}
+
+/** A separate review step, even if an address also tries to make a material automatically. */
+export function interventionTurn(search) {
+  const params = new URLSearchParams(search || '');
+  const classId = params.get('class');
+  const sheetId = params.get('intervention');
+  const q = params.get('q');
+  const template = params.get('make');
+  if ([...params].length !== 4 || !uuid.test(classId) || !uuid.test(sheetId)
+      || !/^[1-9]\d*$/.test(q) || Number(q) > 2147483647 || !INTERVENTIONS.some(item => item.id === template)) return null;
+  return { action: 'from_mistake', class_id: classId, summary_id: sheetId, intervention_question: Number(q), template_id: template };
 }
 
 /** The turn Create sends for such an address, or null when it is not one. Anything it does not know is left out. */
 export function makeTurn(search) {
   const params = new URLSearchParams(search || '');
+  if (params.has('intervention')) return null;
   const classId = params.get('class');
   if (params.has('summary')) {
     const summary = params.get('summary');
@@ -179,6 +208,11 @@ export function choiceTurn(choice, driveOn) {
   }
   const item = itemFor(choice.kind);
   if (!item || WORKSHEET_AND_SLIDES.has(item.id)) return {};
+  if (item.template === 'quiz_test' && choice.file) {
+    const delivery = filesFor(itemFor('quiz_test'), driveOn).find(f => f.id === choice.file);
+    if (!delivery) return null;
+    return { template_id: item.template, ...(delivery.google ? { google: delivery.google } : { file: delivery.id }), ...support };
+  }
   const google = item.google ? filesFor(item, true)[0]?.google : null;
   return { template_id: item.template, ...(google ? { google } : {}), ...support };
 }
@@ -217,6 +251,7 @@ export function choiceHint(choice, { noStandards = false, day = null, studio = f
   if (choice?.kind === 'slides' && !SLIDE_KINDS.some((k) => k.id === choice.slides)) return 'Choose which slides first';
   let name = choice?.kind === 'slides' ? SLIDE_KINDS.find((k) => k.id === choice.slides).label
     : choice?.kind && choice.kind !== 'worksheet' && itemFor(choice.kind) ? itemFor(choice.kind).label : 'A worksheet';
+  if (itemFor(choice?.kind)?.template === 'quiz_test') name = choice.plan ? assessmentLabel(choice.plan.purpose) : 'Quiz or test';
   if (studio) name = choice?.kind === 'worksheet' ? 'A problem set' : studioMaterialLabel(choice?.kind, name);
   if (selectedCode) return `${name}, aligned to ${selectedCode}`;
   if (day) return `${name} for ${day === 'today' ? 'today' : day}’s lesson, on your Calendar that day`;

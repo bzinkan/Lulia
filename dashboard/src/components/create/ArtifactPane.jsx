@@ -13,6 +13,8 @@ import PrintDialog from '@/components/PrintDialog';
 import { generationDelayed } from '@/lib/generationProgress.mjs';
 import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
+import AssessmentReview from '@/components/create/AssessmentReview';
+import { assessmentReview } from '@/lib/assessmentReview.mjs';
 import { keyTermsChips, termCountLine } from '@/lib/keyTerms.mjs';
 import ClassroomDraftButton from '@/components/integrations/ClassroomDraftButton';
 import { stagesFor } from '@/lib/materialView.mjs';
@@ -61,7 +63,7 @@ function SheetFrame({ title, html }) {
 const CHIPS = [
   { text: 'Make it easier', first: true },
   { text: 'Make it harder', first: true },
-  { text: 'Add 2 word problems', first: true },
+  { text: 'Add 2 word problems', first: true, template: 'quiz_test' },
   { text: 'Exit ticket version', template: 'exit_ticket' },
   { text: 'Spanish version' },
   { text: 'Turn this into a homework packet', template: 'homework_packet' },
@@ -249,19 +251,24 @@ export default function ArtifactPane({
     return () => { live = false; };
   }, [showSlides, tab, artifactId, slidesView?.id]);
 
-  // Print (Phase 4): a sheet nobody has checked yet gets its answer key checked
-  // first, then prints either way; the verdict shows on the trust line.
+  // A fresh key check may put a generated quiz on hold. Stop the print
+  // before asking for a PDF when this happens.
   async function checkKeyFirst() {
     const trust = artifact?.trust;
     if (!trust || trust.key_checked || !trust.can_check || !onCheckKey) return null;
     try {
       const t = await onCheckKey(artifact.assignment_id);
+      if (t?.release_blocked) {
+        setPrinting(null);
+        throw new Error('Check the flagged questions before printing.');
+      }
       if (t?.key_problems) {
         const text = `${t.key_problems} answer${t.key_problems === 1 ? '' : 's'} may be wrong. Check the key before handing this out.`;
         setNotice(text);
         return text;
       }
-    } catch {
+    } catch (error) {
+      if (artifact.output_template_id === 'quiz_test') throw error;
       const text = 'Lulia could not check the key just now. Printing anyway.';
       setNotice(text);
       return text;
@@ -422,11 +429,15 @@ export default function ArtifactPane({
   const html = tab === 'teacher' ? (assignment?.answer_key_html || '')
     : tab === 'slides' ? (slides?.html || '') : (assignment?.student_html || '');
   const lookAt = artifact.trust?.check_these || [];
+  const review = assessmentReview(assignment || artifact);
+  // Do not mount GoogleButtons with a queued save until the complete review has arrived.
+  const blocked = review.blocked || (review.isAssessment && !assignment);
+  const trusted = artifact.trust?.key_checked && !review.needsReview;
   const toggle = (active) => `px-2.5 py-1.5 text-[12px] font-bold flex items-center gap-1 ${active ? 'text-white' : ''}`;
 
   return (
     <section className={shell} style={shellStyle}>
-      {printing && (
+      {!blocked && printing && (
         <PrintDialog
           assignmentId={artifact.assignment_id}
           title={artifact.title}
@@ -441,13 +452,18 @@ export default function ArtifactPane({
           <h3 className="font-serif text-[16px]" style={{ color: 'var(--text-dark)' }}>{artifact.title}</h3>
           <p className="text-[11px]" style={{ color: 'var(--text-light)' }}>{artifactMeta(artifact)}</p>
           <VideoWorksheetSource video={assignment?.work_order?.browser_material?.video} printable={!isDeck} />
-          {artifact.trust?.label && (
-            <p className="text-[11px] flex items-center gap-1" style={{ color: artifact.trust.key_checked && !artifact.trust.key_problems ? 'var(--sage)' : artifact.trust.key_problems ? 'var(--coral)' : 'var(--text-light)' }}>
-              {artifact.trust.key_checked ? <ShieldCheck className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+          {review.isAssessment && assignment && (
+            <div className="max-h-[36vh] overflow-y-auto">
+              <AssessmentReview key={artifactId} assignment={assignment} review={review} disabled={sending || !!busy || !!printing} onCheckKey={onCheckKey} />
+            </div>
+          )}
+          {!review.isAssessment && artifact.trust?.label && (
+            <p className="text-[11px] flex items-center gap-1" style={{ color: trusted ? 'var(--sage)' : review.needsReview ? 'var(--coral)' : 'var(--text-light)' }}>
+              {trusted ? <ShieldCheck className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
               {artifact.trust.label}
             </p>
           )}
-          {lookAt.length > 0 && (
+          {!review.isAssessment && lookAt.length > 0 && (
             <ul className="mt-1 text-[11.5px] list-disc pl-4" style={{ color: 'var(--text-mid)' }}>
               {lookAt.map((c) => <li key={`${c.slide}-${c.what}`}>{c.slide ? `Slide ${c.slide}: ` : ''}{c.what}</li>)}
             </ul>
@@ -490,20 +506,20 @@ export default function ArtifactPane({
               <KeyRound className="w-3.5 h-3.5" /> {isDeck ? 'Teacher notes' : isKeyTerms ? 'Teacher copy' : 'With key'}
             </button>
           </div>
-          {tab !== 'slides' && <button type="button" disabled={!!busy} onClick={printStudent} className={btn} style={btnStyle}>
+          {tab !== 'slides' && <button type="button" disabled={blocked || !!busy} onClick={printStudent} className={btn} style={btnStyle}>
             {busy === 'student' || busy === 'checking' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
             {busy === 'checking' ? 'Checking the key…' : 'Print'}
           </button>}
-          {tab !== 'slides' && <button type="button" disabled={!!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={`${wanted === 'pdf' ? 'action-primary ' : ''}${btn}`} style={wanted === 'pdf' ? { border: 'none' } : btnStyle}>
+          {tab !== 'slides' && <button type="button" disabled={(blocked && tab !== 'teacher') || !!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={`${wanted === 'pdf' ? 'action-primary ' : ''}${btn}`} style={wanted === 'pdf' ? { border: 'none' } : btnStyle}>
             {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
           </button>}
-          <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
+          {!blocked && <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
             studentSlidesOnly={tab === 'slides'} wanted={wanted} keyTerms={isKeyTerms}
-            label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides' : isKeyTerms ? 'Export key terms' : 'Export worksheet'} className={btn} style={btnStyle} />
+            label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides' : isKeyTerms ? 'Export key terms' : 'Export worksheet'} className={btn} style={btnStyle} />}
           <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
             <ExternalLink className="w-3.5 h-3.5" /> Open
           </Link>
-          {showSlides && (
+          {!blocked && showSlides && (
             <ClassroomDraftButton key={artifactId} assignmentId={artifactId} title={artifact.title}
               preferredClassId={artifact.used_class_ids?.includes(threadClassId) ? threadClassId : undefined}
               classroom={classroom} returnPath={classroomReturnPath} label="Send to Google Classroom"
@@ -512,7 +528,7 @@ export default function ArtifactPane({
           </>)}
         </div>
         {/* A fixed shelf copy has no stored questions to send to Google. */}
-        {!isActivity && artifact.editable !== false && (
+        {!blocked && !isActivity && artifact.editable !== false && (
           <GoogleButtons assignmentId={artifact.assignment_id}
             templateId={isStudentSlides ? 'student_slides' : artifact.output_template_id}
             highlight={googleTarget} run={googleRun} onRan={onGoogleRan} disabled={sending} className="mt-2" label="Save to"
@@ -614,12 +630,12 @@ export default function ArtifactPane({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {artifact.class_id && (
+          {!blocked && artifact.class_id && (
             <span className="flex items-center gap-1 text-[12px]" style={{ color: 'var(--sage)' }}>
               <Check className="w-3.5 h-3.5" /> On {classes.find(c => c.class_id === artifact.class_id)?.name || 'your class'}
             </span>
           )}
-          <UseInClass key={artifact.assignment_id} material={artifact} preferredClassId={threadClassId} disabled={sending} onSend={onSend} />
+          {!blocked && <UseInClass key={artifact.assignment_id} material={artifact} preferredClassId={threadClassId} disabled={sending} onSend={onSend} />}
           <button
             type="button"
             onClick={() => setReporting((v) => !v)}

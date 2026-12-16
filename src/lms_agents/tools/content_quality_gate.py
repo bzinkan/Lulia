@@ -17,6 +17,8 @@ FRESHNESS_RULE = 2
 def score_assignment_payload(assignment: dict, dna: dict | None = None, history: list[dict] | None = None) -> dict:
     """Pure scoring function used by the API and tests."""
     issues: list[dict] = []
+    from src.lms_agents.tools.quiz_key import corrected_copy
+    assignment = corrected_copy(assignment)
     questions = assignment.get("questions") or []
     answer_key = assignment.get("answer_key") or {}
     standards = assignment.get("standards_ids") or []
@@ -35,6 +37,22 @@ def score_assignment_payload(assignment: dict, dna: dict | None = None, history:
     style_match_score = _style_score(template, dna, issues)
     completeness_score = _completeness_score(assignment, questions, issues)
     answer_key_score = _answer_key_score(questions, answer_key, issues)
+    if template == "quiz_test" and isinstance(answer_key, dict) and questions:
+        from src.lms_agents.tools.quiz_key import key_issues
+        if problems := key_issues({"questions": questions}, answer_key):
+            answer_key_score = 0
+            issues.append(_issue("assessment_key", "blocker", " ".join(problems[:4])))
+        from src.lms_agents.tools.trust import assessment_hold
+        if reason := assessment_hold(assignment):
+            issues.append(_issue("assessment_review", "blocker", reason))
+        if plan := (assignment.get("work_order") or {}).get("assessment_plan"):
+            from src.lms_agents.tools.assessment_quality import assess
+            report = assess(assignment.get("content_json") or {"questions": questions}, plan, answer_key)
+            if report["issues"]:
+                standards_score = 0
+                issues.append(_issue("assessment_coverage", "blocker", " ".join(report["issues"][:4])))
+            for note in report["advisories"][:5]:
+                issues.append(_issue("assessment_design", "warning", note))
     freshness_score = _freshness_score(questions, history or [], issues)
     render_score = _render_score(assignment, file_paths, issues)
 
@@ -190,7 +208,7 @@ def _fetch_assignment(assignment_id: str, teacher_id: str) -> dict | None:
         cur.execute(
             """SELECT assignment_id, plan_id, class_id, teacher_id, title,
                       output_template_id, output_format, standards_ids, questions,
-                      answer_key, qa_report, status, file_paths, approval_status
+                      answer_key, qa_report, status, file_paths, approval_status, work_order, content_json, key_corrections
                FROM assignments
                WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid""",
             (assignment_id, teacher_id),

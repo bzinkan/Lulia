@@ -1693,7 +1693,7 @@ def planner_note(kind: str, counts: dict) -> str | None:
 def _load_material(cur, teacher_id, assignment_id):
     cur.execute(
         """SELECT a.assignment_id,a.class_id,a.file_paths,a.version,a.status,a.title,a.output_template_id,a.content_json,
-                  a.work_order,a.design_theme,a.answer_key,a.key_corrections,
+                  a.work_order,a.design_theme,a.answer_key,a.key_corrections,a.qa_report,
                   ARRAY(SELECT u.class_id::text FROM assignment_class_uses u
                         WHERE u.assignment_id=a.assignment_id AND u.class_id IS NOT NULL) AS used_class_ids,
                   (SELECT ia.access_url FROM interactive_activities ia
@@ -1713,6 +1713,9 @@ def _load_material(cur, teacher_id, assignment_id):
         raise SyncError("assignment_not_found", "Material not found.", 404)
     if assignment["status"] not in {"complete", "completed", "ready"}:
         raise SyncError("material_unavailable", "Wait until the material is ready before creating a draft.", 409)
+    from src.lms_agents.tools.trust import assessment_hold
+    if reason := assessment_hold(assignment):
+        raise SyncError("assessment_review", reason, 409)
     return dict(assignment)
 
 
@@ -2117,7 +2120,8 @@ async def create_draft(teacher_id, assignment_id, course_id, title, attachment, 
             elif attachment == "slides":
                 slides_id = await _classroom_slides(teacher_id, assignment_id, assignment, drive)
                 payload = coursework_payload(title, file_id=slides_id, make_student_copy=True)
-                # Points, so a score Lulia drafts from the turned-in slides can go back (Phase 126).
+            # Keep the assessment's point scale for Classroom, whatever the delivery format.
+            if attachment == "slides" or (assignment.get("work_order") or {}).get("assessment_plan"):
                 if points := await asyncio.to_thread(_slides_points, assignment):
                     payload["maxPoints"] = points
             set_due_time(payload, due_at)

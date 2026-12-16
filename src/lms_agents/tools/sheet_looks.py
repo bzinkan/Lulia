@@ -375,7 +375,11 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
         grade, subject = _grade_label(m.get("grade")), _subject_label(m.get("subject"))
         tab = f'<div class="lk-tab"><b>{html.escape(grade)}</b><span>{html.escape(subject)}</span></div>' if grade else ""
     # With a subject theme the workbook's grade tab is a pill over the title: "6th Grade Science · Worksheet".
-    pill = _pill(m, kicker) if look == "workbook" and worn and not slim else ""
+    # An assessment title can already include its purpose. Print it in one place.
+    named = score and kicker and re.search(r"\b" + re.escape(kicker) + r"\b", title, re.I)
+    pill = _pill(m, "" if named else kicker) if look == "workbook" and worn and not slim else ""
+    if score and (pill or named) and detail == kicker:
+        detail = ""
     eyebrow = _eyebrow(m) if look in EYEBROW_LOOKS and not slim and cover else ""
     # The day and step of a science week's story over the title, which is the day's question (Phase 176).
     step = week_story.step_line(m.get("story")) if look not in EYEBROW_LOOKS and not slim and cover else ""
@@ -384,6 +388,9 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
         selected = m["catalog_standards"][0]
         detail = " · ".join(filter(None, (detail, selected["framework_name"],
                                           f"Grade {selected['grade_level']} standard {selected['code']}")))
+    # Keep the cover art and the assessment type, even for titles without "Quiz".
+    if score and not pill and not slim and kicker == "Quiz" and not named:
+        detail = " · ".join(filter(None, (kicker, detail)))
     kick = f'<div class="lk-kicker">{html.escape(detail)}</div>' if detail else ""
     cls = "lk-head" + (" slim" if slim or not cover else "") + ("" if art else " no-art") + ("" if tab else " no-tab")
     title_html = f'<div class="lk-title {size}">{pill}{eyebrow}<h1>{title}{ak}</h1>{kick}</div>'

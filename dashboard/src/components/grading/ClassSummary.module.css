@@ -72,6 +72,23 @@
 .compact .stem strong { font-size: 13px; }
 .compact .bar { height: 9px; }
 .compact .chip { background: none; border: 0; padding: 0; }
+.skills { margin-top: 7px; background: white; border: 1px solid var(--border); border-radius: 14px; padding: 0 14px; }
+.skill + .skill { border-top: 1px solid var(--border); }
+.skill summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; cursor: pointer; padding: 12px 0; }
+.skill summary::before { content: '▸'; color: var(--action-terracotta); }
+.skill[open] summary::before { content: '▾'; }
+.skill[open] { padding-bottom: 12px; }
+.skillTitle { flex: 1 1 180px; font-weight: 700; }
+.skillTitle small { display: block; font-weight: 500; }
+.skillCount { color: var(--text-mid); font-size: 13px; }
+.skill summary strong { min-width: 55px; margin-left: auto; text-align: right; }
+.caution { color: #805a22; font-size: 12px; font-weight: 700; }
+.questionLinks, .skill .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 13px; }
+.questionLinks a, .skill .action { color: var(--action-terracotta); border: 1px solid var(--border); border-radius: 10px; font-weight: 700; }
+.questionLinks a { padding: 5px 9px; min-width: 30px; text-align: center; }
+.skill a:hover { background: var(--warm-card); text-decoration: underline; }
+.choice { grid-column: 1 / -1; margin-top: 4px; font-size: 13px; color: var(--text-mid); }
+.question:target, .compact:target { scroll-margin-top: 100px; background: #fff1db; border-radius: 10px; }
 @media (min-width: 760px) {
   .compact .questionBody { display: grid; grid-template-columns: minmax(150px, 1.2fr) minmax(150px, 1fr) minmax(100px, 1fr); align-items: center; gap: 4px 16px; }
   .compact .barRow, .compact .answers { margin-top: 0; }

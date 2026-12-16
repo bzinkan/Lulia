@@ -24,6 +24,7 @@ from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools import reader_sources
+from src.lms_agents.tools.assessment_plan import AssessmentPlanRequest
 from src.lms_agents.tools.student_support import StudentSupport
 
 log = logging.getLogger(__name__)
@@ -44,6 +45,22 @@ TURN_ACTIONS = ("make", "use_shelf", "refine", "save_class", "slides", "student_
 
 
 class TurnRequest(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def validate_intervention(cls, data):
+        # Only the identifiers from a reviewed choice. Never accept prompt text,
+        # evidence, or an existing conversation to change through this shortcut.
+        if isinstance(data, dict) and data.get("intervention_question") is not None:
+            fields = {"action", "class_id", "summary_id", "intervention_question", "template_id"}
+            if (set(data) != fields or data["action"] != "from_mistake" or not data["summary_id"]
+                    or data["template_id"] not in orch.INTERVENTION_TEMPLATES):
+                raise HTTPException(422, "Choose a material from the class results again.")
+            try:
+                UUID(str(data["class_id"]))
+            except ValueError:
+                raise HTTPException(422, "Choose a class first.") from None
+        return data
+
     @model_validator(mode="wrap")
     @classmethod
     def validate_reader(cls, data, handler):
@@ -69,6 +86,7 @@ class TurnRequest(BaseModel):
     activity_id: Optional[str] = None       # for use_shelf
     template_id: Optional[str] = None       # for make / refine; slide_deck or student_slides for slides (Phase 130)
     question_count: Optional[int] = None
+    assessment_plan: AssessmentPlanRequest | None = None
     student_support: Optional[StudentSupport] = None
     illustrate_worksheet: bool = False
     slide_image_style: Optional[Literal["standard", "photorealistic"]] = None
@@ -85,6 +103,7 @@ class TurnRequest(BaseModel):
     day: Optional[date] = None              # from_day: the day whose lesson it is for (Phase 140)
     plan_id: Optional[UUID] = None          # from_day: the week open on Next Week, a preview included (Phase 160)
     summary_id: Optional[UUID] = None       # from_mistake: the sheet reviewed in this class
+    intervention_question: Optional[int] = Field(default=None, strict=True, gt=0, le=2147483647)
     question_numbers: Optional[List[Annotated[int, Field(gt=0)]]] = None
     pattern_id: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     file: Optional[Literal["pdf", "docx", "pptx"]] = None               # the file the teacher wants once it is ready
@@ -257,12 +276,15 @@ async def post_turn(
         return JSONResponse({"error": f"action must be one of {', '.join(TURN_ACTIONS)}"}, status_code=400)
     try:
         if req.action == "from_mistake":
-            # A pattern link starts a fresh warm-up. Only its identifiers come from the browser.
+            # Both shortcuts start fresh. Named patterns still make a warm-up.
             return await orch.run_turn(conn, teacher_id, class_id=req.class_id, action=req.action,
                                        summary_id=str(req.summary_id) if req.summary_id else None,
+                                       intervention_question=req.intervention_question,
+                                       template_id=req.template_id if req.intervention_question else None,
                                        question_numbers=req.question_numbers, pattern_id=req.pattern_id)
         return await orch.run_turn(
             conn, teacher_id,
+            **({"assessment_plan": req.assessment_plan.model_dump(exclude_none=True, exclude_unset=True)} if req.assessment_plan else {}),
             thread_id=req.thread_id, message=req.message, class_id=req.class_id, action=req.action,
             **({"video_question_type": req.video_question_type} if req.video_question_type else {}),
             **({"video_id": req.video_id, "video_choice": req.video_choice,
@@ -379,6 +401,16 @@ async def send_to_class(
     except orch.CreateError as exc:
         status = 404 if "not found" in str(exc).lower() else 400
         return JSONResponse({"error": str(exc)}, status_code=status)
+
+
+@router.get("/assessment-skills")
+def assessment_skills(class_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Suggest lesson goals without treating a scheduled lesson as completed."""
+    from src.lms_agents.tools.assessment_flow import completed_skills
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        if not orch.load_class(cur, teacher_id, str(class_id)):
+            raise HTTPException(404, "Class not found")
+        return {"skills": completed_skills(cur, teacher_id, str(class_id))[:20]}
 
 
 @router.get("/today")
