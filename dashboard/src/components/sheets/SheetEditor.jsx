@@ -8,7 +8,7 @@ import EvidenceReferences from './EvidenceReferences';
 import { apiError } from '@/components/calendar/calendarShared';
 import { useLeaveGuard } from '@/components/ClassContext';
 import {
-  addRow, bringBack, caution, countOf, dirty, moveRow, numbersOf, oneFewer, payload, problem, removeRow, startRows, writeItMyself,
+  addRow, bringBack, caution, countOf, dirty, moveRow, numbersOf, oneFewer, payload, problem, quizFormat, removeRow, reviewCriteria, startRows, writeItMyself,
 } from '@/lib/sheetEdit.mjs';
 
 const field = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -33,6 +33,41 @@ function Words({ id, text, value, onChange, rows = 2, disabled }) {
       <textarea id={id} value={value} rows={rows} disabled={disabled} onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg px-2.5 py-2 text-[14px] leading-snug" style={field} />
     </div>
+  );
+}
+
+function ScoringCriteria({ row, number, disabled, update }) {
+  const { criteria, points } = row;
+  const total = criteria.reduce((sum, part) => sum + Number(part.points), 0);
+  const review = reviewCriteria(row);
+  const revise = (index, patch) => update({
+    criteria: criteria.map((part, i) => i === index ? { ...part, ...patch } : part),
+  });
+  return (
+    <fieldset className="mt-2 rounded-xl px-3 py-2 text-[12px]" style={quiet} disabled={disabled}>
+      <legend className="font-bold px-1">Scoring criteria · {total}{points ? ` of ${points}` : ''} points</legend>
+      <p>Describe the evidence that earns each part of the score. Only teachers see this.</p>
+      {criteria.map((part, i) => (
+        <div className="mt-2 flex flex-wrap items-end gap-2" key={i}>
+          <label className="grow basis-36">Criterion {i + 1}
+            <textarea value={part.criterion} maxLength={1000} rows={2} className="block w-full rounded-lg px-2 py-1 text-sm" style={field}
+              onChange={e => revise(i, { criterion: e.target.value })} />
+          </label>
+          <label>Points
+            <input type="number" min={1} max={points ?? 500} step={1} value={part.points} className="block w-16 rounded-lg px-2 py-1 text-sm" style={field}
+              onChange={e => revise(i, { points: e.target.value === '' ? '' : Number(e.target.value) })} />
+          </label>
+          <button type="button" aria-label={`Remove criterion ${i + 1} from question ${number}`} className={small}
+            onClick={() => update({ criteria: criteria.filter((_, j) => i !== j) })}><Trash2 className="w-4 h-4" /></button>
+        </div>
+      ))}
+      {criteria.length < (points ?? 500) && <button type="button" className="mt-2 font-bold" style={{ color: 'var(--coral)' }}
+        onClick={() => update({ criteria: [...criteria, { criterion: '', points: 1 }] })}>Add criterion</button>}
+      {review && <label className="mt-2 flex items-start gap-2">
+        <input type="checkbox" checked={row.confirmed === review} onChange={e => update({ confirmed: e.target.checked ? review : null })} />
+        These criteria still fit my revised question and answer.
+      </label>}
+    </fieldset>
   );
 }
 
@@ -76,7 +111,7 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
   const add = (kind) => {
     setError(null);
     setRows((all) => {
-      const next = addRow(all, kind);
+      const next = addRow(all, kind, editor.quiz);
       const { key } = next[next.length - 1];
       window.setTimeout(() => {
         const el = document.getElementById(`sheet-${key}-text`) || document.getElementById(`sheet-${key}`);
@@ -184,15 +219,32 @@ export default function SheetEditor({ assignmentId, editor, focus, onClose, onSa
                   </div>
                 ) : (
                   <>
+                    {row.type && <div className="mt-2 flex flex-wrap gap-2">
+                      <label className="grow basis-36 text-xs font-bold">Skill
+                        <select className="mt-1 block w-full rounded-lg px-2 py-2 text-sm" style={field}
+                          value={row.skill} disabled={saving} onChange={e => set(row.key, { skill: e.target.value })}>
+                          <option value="" disabled>Choose a skill</option>
+                          {editor.quiz.skills.map(skill => <option key={skill} value={skill}>{skill}</option>)}
+                        </select>
+                      </label>
+                      <label className="grow basis-36 text-xs font-bold">Response format
+                        <select className="mt-1 block w-full rounded-lg px-2 py-2 text-sm capitalize" style={field}
+                          value={row.type} disabled={saving} onChange={e => set(row.key, quizFormat(e.target.value, row))}>
+                          {editor.quiz.formats.map(type => <option key={type} value={type}>{type.replaceAll('_', ' ')}</option>)}
+                        </select>
+                      </label>
+                    </div>}
                     <Words id={`${base}-text`} text="Question" value={row.text} rows={3} disabled={saving} onChange={(text) => set(row.key, { text })} />
                     {row.choices !== null && (
                       <Words id={`${base}-choices`} text="Choices, one on each line" value={row.choices} rows={3} disabled={saving} onChange={(choices) => set(row.key, { choices })} />
                     )}
                     <Words id={`${base}-answer`} text="Answer (on the key only)" value={row.answer} rows={1} disabled={saving} onChange={(answer) => set(row.key, { answer })} />
+                    {row.type === 'multi_select' && <p className="text-xs">Separate correct answers with a semicolon.</p>}
+                    {row.criteria && <ScoringCriteria row={row} number={n} disabled={saving} update={patch => set(row.key, patch)} />}
                     {!!editor.sources?.length && <EvidenceReferences sources={editor.sources} refs={row.evidence || []}
                       question={n} disabled={saving} onChange={(evidence) => set(row.key, { evidence })} />}
                     <div className="mt-1 flex flex-wrap gap-3 text-[12px] font-bold" style={{ color: 'var(--coral)' }}>
-                      {row.choices === null && !row.drawing && (
+                      {!row.type && row.choices === null && !row.drawing && (
                         <button type="button" disabled={saving} onClick={() => set(row.key, { choices: '' })}>Add choices to pick from</button>
                       )}
                       {row.choices === null && row.drawing && (

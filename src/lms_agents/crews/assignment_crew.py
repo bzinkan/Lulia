@@ -89,12 +89,14 @@ CREATE_VIDEO_COVERAGE = (
 # Checks decided by fixed rules after the judge has answered. A failure of any
 # of them sends the sheet back whatever the judge said.
 from src.lms_agents.tools import humanities_work, reader_text
+from src.lms_agents.tools import assessment_flow, assessment_plan, assessment_quality, quiz_key
 
 QA_FIXED_CHECKS = frozenset({
     "document_evidence", "reader_evidence",
     "implied_visual_missing", "visual_format", "structured_visual", "topic_range",
     "question_count", "banned_terms", "paragraph_reference", "result_drawn", "video_answer_key", "video_evidence",
     "unreadable_math", "science_drawing", "figure_letters",
+    "assessment_key", "assessment_plan",
 })
 # The check each kind of defect is filed under in `qa_report.checks` (what the
 # assignment page and the stored report show).
@@ -149,14 +151,19 @@ _SELF_CANCELLING_RE = re.compile(
 )
 
 
-def _same_answer(a, b) -> bool:
+def _same_answer(a, b, question=None) -> bool:
+    if question:
+        rules = quiz_key.scoring_rules(question)
+        if rules["case_sensitive"] or rules["punctuation_sensitive"]:
+            from src.lms_agents.tools.answer_rules import _literal
+            return _literal(a, rules) == _literal(b, rules)
     # Case, spaces and a closing full stop aside. Signs stay: "1/2 > 1/4" and
     # "1/2 < 1/4" are different answers.
     norm = lambda v: re.sub(r"\s+", "", str(v or "").lower()).rstrip(".")  # noqa: E731
     return bool(norm(a)) and norm(a) == norm(b)
 
 
-def normalize_defects(raw, key_answers: dict | None = None) -> list[dict]:
+def normalize_defects(raw, key_answers: dict | None = None, questions: dict | None = None) -> list[dict]:
     """The judge's `defects` as clean dicts. A defect is blocking only when the
     judge said so AND its kind is one a teacher would send a sheet back for
     (QA_BLOCKING_KINDS); `polish`, an unknown kind and anything marked minor
@@ -185,7 +192,7 @@ def normalize_defects(raw, key_answers: dict | None = None) -> list[dict]:
         if blocking and _SELF_CANCELLING_RE.search(what):
             blocking = False
         if blocking and kind == "wrong_answer":
-            if not right or (key_answers is not None and _same_answer(right, key_answers.get(q))):
+            if not right or (key_answers is not None and _same_answer(right, key_answers.get(q), (questions or {}).get(q))):
                 blocking = False
         fix = str(d.get("fix") or "").strip()
         if (kind == "false_statement" and re.match(r"no (?:change|correction) (?:is )?needed\b", fix, re.I)
@@ -257,12 +264,24 @@ def revision_targets(qa: dict | None) -> set[int] | None:
     if not isinstance(qa, dict) or not isinstance(qa.get("defects"), list):
         return None
     checks = qa.get("checks") or {}
-    if any(isinstance(checks.get(n), dict) and checks[n].get("pass") is False for n in QA_FIXED_CHECKS):
-        return None
+    failed = {n for n in QA_FIXED_CHECKS if isinstance(checks.get(n), dict) and checks[n].get("pass") is False}
+    targets = set()
+    if failed:
+        if failed != {"assessment_plan"}:
+            return None
+        # Local choice or rubric problems can be repaired in place. A missing passage, count
+        # mismatch or skill allocation can require changes across the assessment.
+        for issue in (qa.get("assessment") or {}).get("issues") or []:
+            match = re.match(r"Question (\d+)\b", str(issue))
+            if not match:
+                return None
+            targets.add(int(match[1]))
+        if not targets:
+            return None
     blocking = [d for d in qa["defects"] if isinstance(d, dict) and d.get("severity") == "blocking"]
-    if not blocking or any(d.get("question") is None for d in blocking):
+    if any(d.get("question") is None for d in blocking):
         return None
-    return {int(d["question"]) for d in blocking}
+    return (targets | {int(d["question"]) for d in blocking}) or None
 
 
 def carry_through(prior: dict | None, new: dict, targets: set[int] | None) -> dict:
@@ -301,10 +320,10 @@ def better_attempt(best: dict | None, attempt: dict, strict_standards: bool = Tr
             score = float(qa.get("score", 0) or 0)
         except (TypeError, ValueError):
             score = 0.0
-        video_checks = (qa.get("checks") or {})
-        video_can_ship = all(video_checks.get(name, {}).get("pass") is not False
-                             for name in ("video_answer_key", "video_evidence"))
-        return (video_can_ship, qa_verdict_passes(qa, strict_standards=strict_standards), score)
+        checks = qa.get("checks") or {}
+        usable = all(checks.get(name, {}).get("pass") is not False
+                     for name in ("video_answer_key", "video_evidence", "assessment_key"))
+        return (usable, qa_verdict_passes(qa, strict_standards=strict_standards), score)
 
     return attempt if rank(attempt) > rank(best) else best
 
@@ -609,13 +628,13 @@ def _printed_source(content_output: dict, rubric_output: dict | None, template_i
     answer_key = rubric_output.get("answer_key") if isinstance(rubric_output, dict) else None
     for item in answer_key if isinstance(answer_key, list) else []:
         if isinstance(item, dict):
-            key[item.get("question_number")] = item
+            key.setdefault(str(item.get("question_number")), item)
     with_codes = template_id in _GLOSSARY_TEMPLATES
     questions = []
     for q in content.get("questions") or []:
         if not isinstance(q, dict):
             continue
-        item = key.get(q.get("question_number")) or {}
+        item = key.get(str(q.get("question_number"))) or {}
         row = {"question_number": q.get("question_number"), "question_text": q.get("question_text", "")}
         if q.get("visual"):
             row["visual"] = q["visual"]
@@ -633,6 +652,10 @@ def _printed_source(content_output: dict, rubric_output: dict | None, template_i
             row["key_explanation"] = q["explanation"]
         if template_id == "quiz_test" and item.get("points") is not None:
             row["points"] = item["points"]
+            if guide := assessment_flow.scoring_guide(q):
+                row["key_criteria"] = guide
+            if notes := assessment_flow.key_notes(q, item):
+                row["key_notes"] = notes
         if with_codes and q.get("standard_code"):
             row["section"] = q["standard_code"]
         elif template_id in ("worksheet", "quiz_test") and str(q.get("section") or "").strip():
@@ -947,7 +970,7 @@ def cap_question_count(work_order: dict) -> dict:
         asked = int(work_order.get("question_count") or 0)
     except (TypeError, ValueError):
         asked = 0
-    if cap and asked > cap and not _source_sheet_count(work_order):
+    if work_order.get("output_template_id") != "quiz_test" and cap and asked > cap and not _source_sheet_count(work_order):
         log.info(f"[AssignmentCrew] {asked} questions asked for; the pack's ceiling for this grade is {cap}")
         work_order["question_count"] = cap
     work_order["difficulty_distribution"] = _normalize_difficulty(
@@ -1119,6 +1142,8 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
             rows = cur.fetchall()
             if rows:
                 return [dict(r) for r in rows]
+        if work_order.get("output_template_id") == "quiz_test":
+            return []  # Never borrow an assessment standard from another framework.
         # 3) Legacy cross-framework fallback — never return empty if the code
         #    matches somewhere (e.g. the teacher has no state set).
         cur.execute(
@@ -1192,6 +1217,8 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                     log.info(f"[Curriculum Agent] No standard fits topic '{topic[:60]}'; none attached")
             except Exception as e:
                 log.warning(f"[Curriculum Agent] Topic match failed, using grade fallback: {e}")
+        if standards_source == "grade_fallback" and work_order.get("output_template_id") == "quiz_test":
+            standards_source = "topic_match:none"
         if not standards and standards_source == "grade_fallback" and teacher_id and teacher_state:
             # Grade-level pull inside the teacher's framework scope (band-aware:
             # HS standards are labelled '9-12' etc., not '11').
@@ -1681,7 +1708,7 @@ def run_content_agent(
     if pedagogy_brief:
         recommended = pedagogy_brief.get("template_recommendation", {}).get("primary")
         renderable = _renderable_template(recommended, template_id)
-        if renderable != template_id and not work_order.get("student_support") and not work_order.get("reader_source"):
+        if template_id != "quiz_test" and renderable != template_id and not work_order.get("student_support") and not work_order.get("reader_source"):
             log.info(
                 f"[Content Agent] Pedagogy brief recommends template '{recommended}' "
                 f"over requested '{template_id}' — honoring brief"
@@ -1698,7 +1725,7 @@ def run_content_agent(
         # Mutate the work order so the QA Agent's question_count check uses
         # the effective (brief-capped) count instead of the original request.
         max_problems = pedagogy_brief.get("layout_directives", {}).get("max_problems_per_page")
-        if max_problems and question_count > max_problems and not work_order.get("reader_source"):
+        if template_id != "quiz_test" and max_problems and question_count > max_problems and not work_order.get("reader_source"):
             log.info(
                 f"[Content Agent] Pedagogy brief caps at {max_problems} problems/page "
                 f"(requested {question_count}) — capping"
@@ -1939,6 +1966,7 @@ def run_content_agent(
             template_id, question_count, subject=subject, grade=grade,
             codes=[s.get("code") for s in (curriculum_output.get("standards") or []) if isinstance(s, dict)],
             shown=bool(work_order.get("picture_notes")),
+            assessment=work_order.get("assessment_plan"),
         )
         shape_hint = f"\n{_brief}" if _brief else ""
     except Exception:  # noqa: BLE001 - never block generation on a prompt hint
@@ -2025,7 +2053,7 @@ def run_content_agent(
         )
     user = f"""Create educational content for the following assignment:
 
-TEMPLATE: {template_id}{shape_hint}{shape_ref_block}{step_block}
+TEMPLATE: {template_id}{shape_hint}{shape_ref_block}{step_block}{assessment_plan.writer_block(work_order)}
 SUBJECT: {subject}
 GRADE LEVEL: {grade}
 QUESTION COUNT: {question_count}
@@ -2097,7 +2125,8 @@ Respond with ONLY the JSON object."""
     ]
     with usage_context(agent="content"):
         # Long checked quizzes also carry a citation, answer and scoring notes for each question.
-        budget = max(8192, 320 * _source_sheet_count(work_order))
+        budget = max(8192, 320 * _source_sheet_count(work_order),
+                     440 * (work_order.get("assessment_plan") or {}).get("question_count", 0))
         response = _call_claude(client, SONNET, system_blocks, user, max_tokens=budget)
     result = _extract_json(response)
 
@@ -2123,6 +2152,15 @@ Respond with ONLY the JSON object."""
         for q in result.get("questions") or []:
             if isinstance(q, dict):
                 q["standard_code"] = selected_code
+    if plan := work_order.get("assessment_plan"):
+        # Save the same unambiguous skill mapping used by QA for later class results.
+        for q in result.get("questions") or []:
+            if not isinstance(q, dict) or q.get("skill"):
+                continue
+            skills = plan["skills"]
+            matches = [s for s in skills if s.get("code") and s["code"] == q.get("standard_code")]
+            if len(matches) == 1 or len(skills) == 1:
+                q["skill"] = (matches or skills)[0]["name"]
     # Only the authorized work order can supply documents; never accept a writer-created source.
     from src.lms_agents.tools.humanities_sources import bind_sources
     for q in result.get("questions") or []:
@@ -2248,7 +2286,7 @@ Generate a JSON object with:
 
 Respond with ONLY the JSON object."""
 
-    user += reader_text.prompt(work_order, "rubric")
+    user += reader_text.prompt(work_order, "rubric") + assessment_plan.rubric_block(work_order)
     if material.get("video"):
         user += ("\nUse these video teaching notes as evidence for every keyed answer. "
                  "When sources have IDs, include source_ref on each answer_key entry. Choose the single "
@@ -2264,7 +2302,8 @@ Respond with ONLY the JSON object."""
     # scoring notes were truncating mid-key, which the QA agent then rejected
     # ("answer key cuts off in question 7"), forcing wasteful retries.
     with usage_context(agent="rubric"):
-        budget = max(4096, 160 * _source_sheet_count(work_order))
+        budget = max(4096, 160 * _source_sheet_count(work_order),
+                     200 * (work_order.get("assessment_plan") or {}).get("question_count", 0))
         response = _call_claude(client, HAIKU, system, user, max_tokens=budget)
     result = _extract_json(response)
 
@@ -2274,12 +2313,17 @@ Respond with ONLY the JSON object."""
         # Haiku sometimes returns ONLY the answer_key array instead of the
         # wrapping object — coerce it into the expected shape so downstream
         # `.get()` calls never see a bare list.
-        total = sum((item.get("points", 0) or 0) for item in result if isinstance(item, dict))
-        result = {"answer_key": result, "total_points": total, "grading_notes": ""}
+        result = {"answer_key": result, "grading_notes": ""}
     elif not isinstance(result, dict):
         result = {"answer_key": [], "total_points": 0, "raw_response": str(response)}
 
     humanities_work.update_key(content_output, result)
+    if work_order.get("output_template_id") == "quiz_test":
+        try:
+            return quiz_key.canonical_key(content_output, result)
+        except ValueError:
+            # QA requests a repair before this attempt can ship.
+            return result
     _recompute_total_points(result)
     log.info(f"[Rubric Agent] Answer key: {len(result.get('answer_key', []))} items, {result.get('total_points', 0)} points")
     return result
@@ -2595,10 +2639,16 @@ At most 6 minor defects; list every blocking one."""
                  'source ID only after checking that this specific passage or moment supports both the '
                  'question and the keyed answer. Omit unsupported citations and report the defect.')
 
-    # 4096 again (was 8192): the verdict is a short list of defects, not nine
-    # checks of prose, and a reply that long has gone wrong.
+    if work_order.get("assessment_plan"):
+        mappings = [{key: q[key] for key in ("question_number", "skill", "standard_code", "scoring_rules",
+                                               "response_mode", "reasoning") if key in q}
+                    for q in content_output.get("questions") or [] if isinstance(q, dict)]
+        user += assessment_quality.judge_block(work_order)
+        user += "Teacher-only question goals and rules for the review:\n" + json.dumps(mappings, ensure_ascii=False)
+    # Long assessments need room for the judge's independent answers as well as defects.
+    qa_budget = max(4096, 150 * (work_order.get("assessment_plan") or {}).get("question_count", 0))
     with usage_context(agent="qa"):
-        response = _call_claude(client, QA_MODEL, system, user, max_tokens=4096)
+        response = _call_claude(client, QA_MODEL, system, user, max_tokens=qa_budget)
     result = _extract_json(response)
     if not isinstance(result, dict):
         # Ask once more before failing closed: an empty or cut-off reply is a
@@ -2606,7 +2656,7 @@ At most 6 minor defects; list every blocking one."""
         # that may have nothing wrong with it.
         log.warning("[QA Agent] Verdict did not parse; asking once more")
         with usage_context(agent="qa"):
-            response = _call_claude(client, QA_MODEL, system, user, max_tokens=4096)
+            response = _call_claude(client, QA_MODEL, system, user, max_tokens=qa_budget)
         result = _extract_json(response)
 
     if result is None or not isinstance(result, dict):
@@ -2622,7 +2672,8 @@ At most 6 minor defects; list every blocking one."""
         # The judge found things; the arithmetic and the decision are ours.
         view = printed_view(content_output, rubric_output, template_id)
         defects = normalize_defects(
-            result["defects"], {q.get("question_number"): q.get("key_answer") for q in view["questions"]}
+            result["defects"], {q.get("question_number"): q.get("key_answer") for q in view["questions"]},
+            {q.get("question_number"): q for q in content_output.get("questions") or [] if isinstance(q, dict)}
         )
         result.pop("my_answers", None)        # the judge's working, not part of the report
         result["defects"] = defects
@@ -2839,6 +2890,24 @@ At most 6 minor defects; list every blocking one."""
             )
             log.info(f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(problems)} figure problem(s)")
 
+    if template_id == "quiz_test":
+        errors = quiz_key.key_issues(content_output, rubric_output)
+        if errors:
+            _fail_fixed_check(result, "assessment_key", errors[0], errors, "Repair the key. " + " ".join(errors))
+        elif plan := work_order.get("assessment_plan"):
+            audit = assessment_quality.assess(content_output, plan, rubric_output)
+            if work_order.get("revision_action") == "regenerate":
+                source = (work_order.get("source_assignment_content") or {}).get("questions") or []
+                repeats = assessment_quality.repeated_prompts(content_output, source)
+                audit["issues"].extend(repeats)
+            suggestions = result.pop("assessment_advisories", [])
+            if isinstance(suggestions, list):
+                audit["advisories"].extend(s[:300] for s in suggestions[:6] if isinstance(s, str))
+            result["assessment"] = audit
+            if errors := audit["issues"]:
+                _fail_fixed_check(result, "assessment_plan", errors[0], errors,
+                                  "Repair the assessment while preserving correct items. " + " ".join(errors))
+
     # The stored flag is the ship rule's decision, not the model's own word: it
     # said false whenever it listed anything, so a sheet that shipped on the
     # first pass was still stored as not approved.
@@ -2907,7 +2976,7 @@ def run_format_agent(
 
     use_worksheet_layout = (bool(content_output.get("sources") or content_output.get("passage") or content_output.get("analytic_rubric")) or
                             template_id == "worksheet" and (uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")))
-    if (renderer == "gemini" and not use_worksheet_layout and not work_order.get("student_support")
+    if (renderer == "gemini" and not work_order.get("assessment_plan") and not use_worksheet_layout and not work_order.get("student_support")
             and not work_order.get("reader_source")):
         try:
             from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
@@ -2929,22 +2998,9 @@ def run_format_agent(
         except Exception as e:
             log.warning("[Format Agent] Gemini renderer failed (%s), falling back to Python template", type(e).__name__)
 
-    # Python fallback (or explicitly selected)
-    from src.lms_agents.tools.template_renderer import render_template
-
-    from copy import deepcopy
-    answer_key_content = deepcopy(content_output) if work_order.get("reader_source") else dict(content_output)
-    if rubric_output and rubric_output.get("answer_key"):
-        for ak_item in rubric_output["answer_key"]:
-            qnum = ak_item.get("question_number")
-            for q in answer_key_content.get("questions", []):
-                if q.get("question_number") == qnum:
-                    q["answer"] = reader_text.teacher_answer(work_order, q, ak_item)
-                    q["points"] = ak_item.get("points", 1)
-
-    from src.lms_agents.tools.sheet_looks import meta_from
-    student_html = render_template(template_id, content_output, answer_key=False, theme=theme, meta=meta_from(work_order))
-    answer_key_html = render_template(template_id, answer_key_content, answer_key=True, theme=theme, meta=meta_from(work_order))
+    # Both the worker and synchronous generation print the same effective key.
+    student_html = render_python_view(template_id, content_output, rubric_output, theme, False, work_order)
+    answer_key_html = render_python_view(template_id, content_output, rubric_output, theme, True, work_order)
 
     log.info(
         f"[Format Agent] Python rendered {template_id}: "
@@ -3124,9 +3180,11 @@ def prepare_generation(work_order: dict) -> dict:
     client = _get_client()
     # The question count and its difficulty split are settled before the brief
     # is written, so the brief is written for the sheet that will exist.
+    assessment_flow.settle(work_order)
     cap_question_count(work_order)
 
     curriculum_output = run_curriculum_agent(client, work_order)
+    assessment_flow.settle(work_order, curriculum_output)
 
     kb_chunks = _fetch_kb_chunks_for_brief(work_order, curriculum_output)
     class_intel_prompt = _fetch_class_intel_prompt(work_order)
@@ -3206,6 +3264,7 @@ def run_one_attempt(work_order, curriculum_output, pedagogy_brief, teacher_style
     'checking' once the questions exist. ``prior_qa`` is the verdict that sent
     the previous attempt back: the rewrite may touch only what it named."""
     client = _get_client()
+    assessment_flow.settle(work_order, curriculum_output)
     cap_question_count(work_order)   # the durable path hands each step the event's own work order
     content_output = run_content_agent(
         client, work_order, curriculum_output, pedagogy_brief, revision_notes,
@@ -3259,7 +3318,7 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
 
     use_worksheet_layout = (bool(content_output.get("sources") or content_output.get("passage") or content_output.get("analytic_rubric")) or
                             template_id == "worksheet" and (uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")))
-    if (renderer == "gemini" and not use_worksheet_layout and not work_order.get("student_support")
+    if (renderer == "gemini" and not work_order.get("assessment_plan") and not use_worksheet_layout and not work_order.get("student_support")
             and not work_order.get("reader_source")):
         try:
             from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
@@ -3294,17 +3353,26 @@ def render_python_view(template_id: str, content_output: dict, rubric_output: di
     from copy import deepcopy
     from src.lms_agents.tools.template_renderer import render_template
     render_content = content_output
+    if template_id == "quiz_test":
+        render_content = {**content_output, "assessment_purpose":
+                          ((work_order or {}).get("assessment_plan") or {}).get("purpose")}
     if rubric_output and rubric_output.get("answer_key"):
-        render_content = dict(content_output)
+        render_content = dict(render_content)
         render_content["questions"] = deepcopy(content_output.get("questions", []))
-        by_num = {q.get("question_number"): q for q in render_content["questions"] if isinstance(q, dict)}
+        by_num = {str(q.get("question_number")): q for q in render_content["questions"] if isinstance(q, dict)}
+        applied = set()
         for ak_item in rubric_output["answer_key"]:
             if not isinstance(ak_item, dict):
                 continue
-            q = by_num.get(ak_item.get("question_number"))
-            if q is not None:
+            number = str(ak_item.get("question_number"))
+            q = by_num.get(number)
+            if q is not None and number not in applied:
+                applied.add(number)
                 if answer_key:
                     q["answer"] = reader_text.teacher_answer(work_order, q, ak_item)
+                    if template_id == "quiz_test" and (notes := assessment_flow.key_notes(q, ak_item)):
+                        from html import escape
+                        q["explanation"] = " ".join(filter(None, (q.get("explanation"), escape(notes))))
                 q["points"] = ak_item.get("points", 1)
     # The work order's grade picks the sheet's look (tools/sheet_looks.py); without one the classic sheet renders.
     from src.lms_agents.tools.sheet_looks import meta_from
@@ -3406,6 +3474,10 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                     log.warning("[Accommodation] Student slide tutorial unavailable (%s)", type(exc).__name__)
             keep_rubric = modified.get("questions") == content_output.get("questions")
             version_rubric = rubric_output if keep_rubric else {}
+            if template_id == "quiz_test" and not keep_rubric and not modified.get("sources"):
+                from src.lms_agents.tools.answer_rules import grading_key
+                version_rubric = quiz_key.adapted_key(modified, {"answer_key": grading_key(
+                    {"content_json": content_output, "answer_key": rubric_output}, source=True)})
             if modified.get("sources"):
                 version_rubric = humanities_work.adapted_key(modified, rubric_output)
             mod_student = render_python_view(template_id, modified, version_rubric, theme, False, work_order)
@@ -3431,9 +3503,12 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                 pedagogy_brief=pedagogy_brief, generated=True, connection=connection,
             )
             for profile_id, name, modified, version_rubric, views in variants:
+                adapted_order, adapted_qa = assessment_flow.adaptation(
+                    work_order, qa_output, modified, version_rubric,
+                    changed=modified.get("questions") != content_output.get("questions"))
                 mod_id = _store_assignment(
-                    {**work_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
-                    modified, version_rubric, qa_output, views, pedagogy_brief=pedagogy_brief, connection=connection,
+                    {**adapted_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
+                    modified, version_rubric, adapted_qa, views, pedagogy_brief=pedagogy_brief, connection=connection,
                 )
                 result["accommodation_versions"].append({
                     "profile_id": profile_id, "profile_name": name, "assignment_id": mod_id,
@@ -3477,10 +3552,12 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
     # Settle the question count (the pack's ceiling for the grade) and scale the
     # difficulty split to it before the brief, Content Agent and QA Agent read
     # them (see cap_question_count, _normalize_difficulty).
+    assessment_flow.settle(work_order)
     cap_question_count(work_order)
 
     # Step 1: Curriculum Agent — retrieve aligned standards
     curriculum_output = run_curriculum_agent(client, work_order)
+    assessment_flow.settle(work_order, curriculum_output)
 
     # Step 2: Pedagogy Director — generate developmentally-correct brief
     # Pre-fetch the inputs the director needs so its brief can be grounded.
@@ -3811,6 +3888,8 @@ def _store_assignment(
     were patched from). The rendered HTML is persisted in ``file_paths`` so the
     polling GET can return it. ``pack_id`` overrides the brief's ``_pack_id``.
     """
+    if generated and work_order.get("output_template_id") == "quiz_test":
+        rubric_output = quiz_key.canonical_key(content_output, rubric_output)
     if content_output.get("humanities_activity") or work_order.get("humanities_activity") or content_output.get("sources"):
         from src.lms_agents.tools.humanities_sources import read_sources
         selected = work_order.get("humanities_sources") or []

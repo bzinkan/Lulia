@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   LEVELS, MAKE_GROUPS, SLIDE_KINDS, choiceHint, choiceTurn, dayTarget, fileShownFirst, filesFor, groupsFor, itemFor, levelOf, makeHref,
-  makeTurn, moreItems, primaryQuizId, quickMakes,
+  interventionHref, interventionTurn, makeTurn, moreItems, primaryQuizId, quickMakes,
 } from '../src/lib/makeChoices.mjs';
 
 const ids = (files) => files.map((f) => f.id);
@@ -60,6 +60,30 @@ test('a warm-up from a mistake passes only the class, sheet, question numbers an
     invalid.set(field, bad);
     assert.equal(makeTurn(invalid), null);
   }
+});
+
+test('approved class results open a separate review with just the selected question and material', () => {
+  const cls = 'e98f10db-6900-4964-b9eb-00afd4793287';
+  const sheet = '8dd2bca9-68af-4557-8cd5-52508b22c703';
+  for (const template of ['warm_up', 'worksheet', 'exit_ticket']) {
+    const url = new URL(interventionHref(cls, sheet, 4, template), 'https://localhost');
+    assert.equal(url.pathname, '/create');
+    assert.deepEqual([...url.searchParams.keys()], ['class', 'intervention', 'q', 'make']);
+    assert.equal(makeTurn(url.search), null, 'never generate on arrival');
+    assert.deepEqual(interventionTurn(url.search), {
+      class_id: cls, summary_id: sheet, action: 'from_mistake', intervention_question: 4, template_id: template,
+    });
+    for (const extra of ['&q=5', '&summary=' + sheet, '&thread=' + sheet, '&standard=6.LS.1', '&focus=words']) {
+      assert.equal(interventionTurn(url.search + extra), null);
+      assert.equal(makeTurn(url.search + extra), null);
+    }
+  }
+  for (const q of [0, -1, '01', '4,5', '1e2', 1.2, 2147483648]) {
+    assert.equal(interventionHref(cls, sheet, q, 'worksheet'), null);
+  }
+  assert.equal(interventionHref(cls, sheet, 1, 'quiz_test'), null);
+  assert.equal(interventionHref('words', sheet, 1, 'worksheet'), null);
+  assert.equal(interventionHref(cls, 'words', 1, 'worksheet'), null);
 });
 
 test('an older link still makes a worksheet, and what is not known is left out', () => {

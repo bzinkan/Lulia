@@ -1,0 +1,46 @@
+.planner {
+  min-width: 0;
+  margin-top: 14px;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-dark);
+  font-size: 13px;
+  container-type: inline-size;
+}
+.planner legend { padding: 0 5px; font-weight: 800; }
+.controls, .numbers, .skill, .details { display: grid; min-width: 0; gap: 8px; }
+.controls { grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); }
+.planner label { display: grid; align-content: end; min-width: 0; gap: 4px; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+.planner select, .planner input:not([type=checkbox]) {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--control-border, var(--border));
+  border-radius: 8px;
+  padding: 7px 8px;
+  color: var(--text-dark);
+  background: var(--warm-card);
+  font-size: 13px;
+  font-weight: 500;
+}
+.planner input::placeholder { color: var(--text-mid); opacity: 1; }
+.planner p { margin-top: 5px; color: var(--text-mid); font-size: 12px; line-height: 1.45; }
+.planner p.warning { color: var(--red, #9b3032); font-weight: 700; }
+.summary, .summary b, .add, .skill button, .format, .format label { display: flex; align-items: center; gap: 5px; }
+.summary, .format { justify-content: space-between; }
+.summary { margin-top: 10px; width: 100%; background: var(--cream); padding: 8px; border-radius: 9px; flex-wrap: wrap; text-align: left; }
+.summary b, .add, .skill button { color: var(--action-terracotta); font-weight: 800; }
+.summary[aria-expanded=true] svg { transform: rotate(180deg); }
+.details { padding-top: 10px; gap: 10px; }
+.details h3 { font-weight: 800; margin-top: 4px; font-size: 14px; }
+.numbers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.skill { grid-template-columns: minmax(0, 1fr) 72px 68px 30px; align-items: end; }
+.skill button { justify-content: center; height: 35px; }
+.add { justify-self: start; padding: 4px 0; }
+.format label { font-size: 13px; font-weight: 500; min-height: 26px; gap: 8px; }
+.format input[type=checkbox] { width: 16px; height: 16px; flex: none; accent-color: var(--action-terracotta); }
+.format input[type=number] { width: 70px; flex: none; }
+@container (max-width: 390px) {
+  .skill { grid-template-columns: repeat(2, minmax(0, 1fr)) 30px; }
+  .skill > label:first-child { grid-column: 1 / -1; }
+}

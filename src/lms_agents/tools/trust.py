@@ -20,7 +20,58 @@ LIBRARY_SOURCE = "worksheet_library"
 DIAGRAM_SOURCE = "diagram_library"   # a Label the Diagram activity: its key is the drawing's own labels
 
 
-def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
+def review_issues(qa: dict) -> list[str]:
+    """What is still unresolved on this version. A key check cannot clear a content defect."""
+    defects = [d for d in qa.get("defects") or [] if isinstance(d, dict) and d.get("severity") == "blocking"]
+    # Rechecking one answer cannot certify a failed review of the whole assessment.
+    issues = []
+    for d in defects:
+        where = f"Question {d['question']}" if d.get("question") else "This material"
+        what = d.get("what") or str(d.get("kind") or "needs review").replace("_", " ")
+        issues.append(f"{where} — {what}")
+    for name, check in (qa.get("checks") or {}).items():
+        if not isinstance(check, dict) or check.get("pass") is not False:
+            continue
+        if name in ("assessment_key", "assessment_plan") or (not defects and qa.get("approved") is False):
+            issues.append(str(check.get("notes") or name.replace("_", " ")))
+    if not issues and not defects and qa.get("approved") is False:
+        issues.append("The review did not pass. Check the questions and answers before use.")
+    if not issues and qa.get("score") == 0:
+        issues.append("The answer check did not finish. Check the key again.")
+    return list(dict.fromkeys(issues))
+
+
+def saved_key_issues(row: dict) -> list[str]:
+    """Validate the stored mapping before effective-key lookup can hide duplicate or missing rows."""
+    if row.get("output_template_id") != "quiz_test" or (row.get("qa_report") or {}).get("from_file"):
+        return []
+    key, content = row.get("answer_key"), row.get("content_json")
+    if not isinstance(content, dict):
+        return []
+    if not (row.get("work_order") or {}).get("assessment_plan") and not (isinstance(key, dict) and "answer_key" in key):
+        return []  # A historical sheet may have only inline answers.
+    from src.lms_agents.tools.quiz_key import key_issues
+    return key_issues(content, key)
+
+
+def assessment_hold(row: dict) -> str | None:
+    """Keep a failed generated assessment editable, without distributing a broken copy."""
+    if row.get("output_template_id") != "quiz_test":
+        return None
+    qa = row.get("qa_report") or {}
+    if not isinstance(qa, dict) or qa.get("from_file"):
+        return None
+    if problems := saved_key_issues(row):
+        return "Review this assessment before sharing it. " + problems[0][:280]
+    issues = review_issues(qa)
+    if issues:
+        return "Review this assessment before sharing it. " + issues[0][:280]
+    if (qa.get("key_check") or {}).get("problems"):
+        return "Review the flagged answers before sharing this assessment."
+    return None
+
+
+def trust_summary(qa_report, *, has_content: bool, source: str | None, template_id: str | None = None) -> dict:
     qa = qa_report if isinstance(qa_report, dict) else {}
     key = qa.get("key_check") if isinstance(qa.get("key_check"), dict) else None
     score = qa.get("score")
@@ -85,12 +136,25 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None) -> dict:
         label = "From the Worksheet Library" + ("" if has_content else " · fixed copy")
     else:
         label = "Key not checked yet"
+    if has_content and not (from_file or guide or slides or terms or qa.get("deck")):
+        issues = review_issues(qa)
+        if issues:
+            checked = False
+            problems += len(issues)
+            label = "Needs review before use"
+            look_at.extend({"slide": None, "what": issue} for issue in issues)
+        for problem in (key or {}).get("problems") or []:
+            if isinstance(problem, dict):
+                number = problem.get("question_number") or problem.get("question")
+                look_at.append({"slide": None, "what": f"Question {number or '?'} — " +
+                                str(problem.get("issue") or problem.get("reason") or "check the answer.")})
     from src.lms_agents.tools.science_drawings import missing_note
     if pictures := missing_note(qa.get("drawings")):        # a science picture Sunburst could not paint (Phase 173)
         look_at = [*look_at, {"slide": None, "what": pictures}]
     return {
         "qa_score": score_int,
         "key_checked": checked,
+        "release_blocked": bool(assessment_hold({"output_template_id": template_id, "qa_report": qa})),
         "key_problems": problems,
         "checked_at": key.get("at") if key else None,
         "can_check": bool(has_content),
@@ -113,15 +177,44 @@ def check_assignment_key(row: dict, *, client=None, conn=None) -> dict:
     if not questions:
         raise ValueError("This sheet has no stored questions to check.")
     wo = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
+    quiz = row.get("output_template_id") == "quiz_test"
+    qa = dict(row.get("qa_report") or {})
+    if quiz:
+        from contextlib import closing, nullcontext
+        from src.lms_agents.tools.answer_rules import grading_key
+        from src.lms_agents.tools.roster_privacy import load_roster
+        if problems := saved_key_issues(row):
+            raise ValueError("Edit the scoring key before rechecking. " + problems[0][:280])
+        key_rows = grading_key(row, source=True)
+        questions = [{**item["question"], "answer": item["correct_answer"]} for item in key_rows]
+        from src.lms_agents.tools.assessment_flow import without_old_explanations
+        content = without_old_explanations({**content, "questions": questions}, row.get("key_corrections"))
+        rubric = {"answer_key": [{k: v for k, v in item.items() if k != "question"} for item in key_rows]}
+        with (nullcontext(conn) if conn is not None else closing(get_connection())) as db, db.cursor() as cur:
+            roster = load_roster(cur, row["teacher_id"])
+        content, rubric, wo = roster.hide_all([content, rubric, wo])
+        questions = content["questions"]
     grade = str(wo.get("grade_level") or row.get("class_grade") or "")
     subject = str(wo.get("subject") or row.get("class_subject") or "")
     client = client or crew._get_client()
     with usage_context(agent="key_check", assignment_id=str(row.get("assignment_id")), teacher_id=str(row.get("teacher_id") or "") or None):
+        if quiz and not qa.get("from_file") and (review_issues(qa) or wo.get("assessment_plan")):
+            plan = wo.get("assessment_plan") or {}
+            standards = wo.get("catalog_standards") or [
+                {"code": skill["code"], "description": skill["name"]}
+                for skill in plan.get("skills") or [] if skill.get("code")]
+            curriculum = {"standards": standards, "standards_source": "selected" if standards else "topic_match:none"}
+            reviewed = crew.run_qa_agent(client, {**wo, "output_template_id": "quiz_test",
+                                                 "grade_level": grade, "subject": subject},
+                                         curriculum, content, rubric)
+            for field in ("assessment", "defects", "approved", "checks", "issues", "revision_notes", "score"):
+                qa.pop(field, None)
+            qa.update(reviewed)
         if content.get("sources") or content.get("passage"):
             from src.lms_agents.tools.answer_rules import grading_key
             from src.lms_agents.tools.humanities_sources import read_sources
             from src.lms_agents.tools.humanities_work import evidence_errors, update_key
-            key = {"answer_key": grading_key(row)}
+            key = {"answer_key": rubric["answer_key"] if quiz else grading_key(row)}
             update_key(content, key)
             if problems := evidence_errors(content, key):
                 raise ValueError(" ".join(problems))
@@ -131,14 +224,20 @@ def check_assignment_key(row: dict, *, client=None, conn=None) -> dict:
         else:
             verdict = check_changed_answers(client, questions, grade, subject)
     verdict["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    qa = dict(row.get("qa_report") or {}) if isinstance(row.get("qa_report"), dict) else {}
     qa["key_check"] = verdict
     own = conn is None
     if own:
         conn = get_connection()
     cur = conn.cursor()
     try:
-        cur.execute("UPDATE assignments SET qa_report = %s WHERE assignment_id = %s::uuid", (Json(qa), str(row["assignment_id"])))
+        cur.execute("""UPDATE assignments SET qa_report = %s
+                       WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid
+                         AND key_corrections IS NOT DISTINCT FROM %s::jsonb""",
+                    (Json(qa), str(row["assignment_id"]), str(row["teacher_id"]),
+                     Json(row.get("key_corrections")) if row.get("key_corrections") is not None else None))
+        if getattr(cur, "rowcount", None) == 0:
+            raise ValueError("The answer key changed. Reload it and check again.")
+        row["qa_report"] = qa
         conn.commit()
     finally:
         cur.close()

@@ -17,6 +17,7 @@ export function startRows(questions) {
     dropDrawing: false,
     removed: false,
     ...(q.evidence_refs ? { evidence: q.evidence_refs } : {}),
+    ...(q.criteria ? { criteria: q.criteria, originalCriteria: q.criteria, points: q.points } : {}),
     was: { ...(q.evidence_refs ? { evidence: q.evidence_refs } : {}), text: q.question_text || '', answer: q.answer || '', choices: q.choices ? q.choices.join('\n') : null },
   }));
 }
@@ -34,13 +35,23 @@ export function numbersOf(rows) {
   return out;
 }
 
+export function quizFormat(type, row = {}) {
+  return {
+    type,
+    choices: ['multiple_choice', 'multi_select'].includes(type) ? row.choices ?? '' : null,
+    criteria: ['open_response', 'performance'].includes(type) ? row.criteria ?? [{ criterion: '', points: 1 }] : undefined,
+  };
+}
+
 let made = 0;
 /** Adds one question at the end: one Lulia writes, or an empty one for the teacher. */
-export function addRow(rows, kind) {
+export function addRow(rows, kind, quiz) {
   made += 1;
   return [...rows, {
     key: `${kind}${made}`, kind, from: null, text: '', answer: '', choices: null, drawing: null, dropDrawing: false,
     removed: false, was: { text: '', answer: '', choices: null },
+    ...(quiz ? { skill: quiz.skills.length === 1 ? quiz.skills[0] : '',
+      ...quizFormat(quiz.formats.includes('short_answer') ? 'short_answer' : quiz.formats[0]) } : {}),
   }];
 }
 
@@ -79,11 +90,21 @@ export function moveRow(rows, key, step) {
   return next;
 }
 
-export function changed(row) {
-  if (row.kind !== 'sheet') return true;
-  return row.removed || row.dropDrawing || JSON.stringify(row.evidence) !== JSON.stringify(row.was.evidence)
+function questionChanged(row) {
+  return row.dropDrawing || JSON.stringify(row.evidence) !== JSON.stringify(row.was.evidence)
     || squash(row.text) !== squash(row.was.text)
     || squash(row.answer) !== squash(row.was.answer) || (row.choices ?? '') !== (row.was.choices ?? '');
+}
+
+const criteriaChanged = (row) => JSON.stringify(row.criteria) !== JSON.stringify(row.originalCriteria);
+
+export function reviewCriteria(row) {
+  return row.kind === 'sheet' && row.criteria?.length && questionChanged(row) && !criteriaChanged(row)
+    ? JSON.stringify([row.text, row.answer, row.choices, row.dropDrawing, row.evidence]) : null;
+}
+
+export function changed(row) {
+  return row.kind !== 'sheet' || row.removed || questionChanged(row) || criteriaChanged(row);
 }
 
 /** Has anything on the sheet changed? */
@@ -98,7 +119,21 @@ export function problem(row) {
   if (row.removed || row.kind === 'lulia') return null;
   if (!squash(row.text)) return 'Write the question, or remove it.';
   if (!squash(row.answer) && (row.kind === 'mine' || squash(row.was.answer))) return 'Write the answer, so it can be marked.';
+  if (row.type && !row.skill) return 'Choose the skill this question measures.';
+  if (row.type && row.choices !== null && !lines(row.choices).length) return 'Write the choices, one on each line.';
   if (lines(row.choices).length === 1) return 'Write at least two choices, one on each line.';
+  if (row.criteria && changed(row)) {
+    const labels = new Set(row.criteria.map(c => squash(c.criterion).toLowerCase()));
+    if (labels.has('') || labels.size !== row.criteria.length) return 'Give each scoring criterion a distinct description.';
+    const total = row.criteria.reduce((sum, c) => sum + Number(c.points), 0);
+    if (row.kind === 'mine' && (total < 1 || total > 500 || row.criteria.some(c => !Number.isInteger(c.points) || c.points < 1))) {
+      return 'Give each criterion at least one whole point, up to 500 points in total.';
+    }
+    if (row.kind === 'sheet' && (row.criteria.some(c => !Number.isInteger(c.points) || c.points < 1) || total !== row.points)) {
+      return `Use whole points adding up to ${row.points}.`;
+    }
+    if (reviewCriteria(row) && row.confirmed !== reviewCriteria(row)) return 'Check that these criteria still fit this question and answer.';
+  }
   return null;
 }
 
@@ -127,6 +162,8 @@ export function payload(rows, words) {
       choices: row.choices === null ? null : lines(row.choices),
       drop_drawing: row.dropDrawing,
       ...(row.evidence ? { evidence_refs: row.evidence } : {}),
+      ...(row.type ? { question_type: row.type, skill: row.skill } : {}),
+      ...(row.criteria && changed(row) ? { criteria: row.criteria, criteria_confirmed: Boolean(reviewCriteria(row) && row.confirmed === reviewCriteria(row)) } : {}),
     })),
     lulia_adds: kept.filter((row) => row.kind === 'lulia').length,
   };

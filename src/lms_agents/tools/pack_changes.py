@@ -198,8 +198,10 @@ def checked(raw: Any, data: dict, message: str) -> list[dict]:
             day, kind = _day(item.get("day")), item.get("kind")
             if day not in days or (allowed and day not in allowed) or kind not in week_materials.KINDS or (kinds and kind not in kinds):
                 continue
-            low, high = sheet_counts.BOUNDS.get(kind, (0, 0))
+            low, high = sheet_counts.requested_bounds(kind)
             count = sheet_counts.whole(item.get("questions"))
+            if kind == "quiz_test" and not sheet_counts.asks_about_count(message):
+                count = None
             change = {"do": "add", "day": day, "kind": kind, "about": clean_note(item.get("about"))[:200],
                       "questions": min(max(count, low), high) if count and high else None,
                       **({"picture": True} if item.get("picture") is True else {})}

@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { amount, leadSentence, orderedQuestions, questionList, waitingSentence } from '@/lib/classSummary.mjs';
+import { skillActions, skillAdvice } from '@/lib/assessmentResults.mjs';
+import { assessmentLabel } from '@/lib/assessmentPlan.mjs';
 import { kindLabel } from '@/lib/materialKinds.mjs';
 import { makeHref } from '@/lib/makeChoices.mjs';
 import { plainError } from '@/lib/plainError.mjs';
@@ -37,13 +39,49 @@ function ResultBar({ question }) {
   );
 }
 
-function Question({ question: q, compact }) {
+function SkillResults({ data }) {
+  if (!data.skills?.length) return null;
+  return (
+    <section className={styles.block} aria-label="Results by skill">
+      <div className={styles.sectionHead}><h4>Results by skill</h4><span>Points earned on approved papers</span></div>
+      <div className={styles.skills}>
+        {data.skills.map((skill) => {
+          const actions = skillActions(data.class_id, data.assignment_id, skill);
+          return (
+            <details className={styles.skill} key={skill.questions[0]}>
+              <summary>
+                <span className={styles.skillTitle}>{skill.name}
+                  {skill.code && skill.code !== skill.name && <small>{skill.code}</small>}
+                </span>
+                <span className={styles.skillCount}>{amount(skill.questions.length, 'question')} · {amount(skill.papers, 'paper')}</span>
+                {skill.limited && <span className={styles.caution}>Limited evidence</span>}
+                <strong>{skill.percent}%</strong>
+              </summary>
+              <p className={styles.detail}>{skill.earned} of {skill.possible} points earned. {skillAdvice(skill)}</p>
+              <div className={styles.questionLinks}>See {skill.questions.length === 1 ? 'question' : 'questions'}
+                {skill.questions.map((n) => <a key={n} href={`#result-${data.assignment_id}-${n}`}
+                  aria-label={`See question ${n}`}>{n}</a>)}
+              </div>
+              {actions.length > 0 && <div className={styles.actions}>
+                <span>For question {skill.follow_up}</span>
+                {actions.map(({ label, href }) => <Link href={href} key={href} prefetch={false} className={styles.action}>{label}</Link>)}
+              </div>}
+            </details>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function Question({ question: q, compact, assignmentId }) {
   const oldKey = q.old_key > 0 && (
     <p className={styles.keyNote}>{amount(q.old_key, 'approved paper')} {q.old_key === 1 ? 'was' : 'were'} marked with the old key.
       {' '}Reopen {q.old_key === 1 ? 'it' : 'them'} to mark {q.old_key === 1 ? 'it' : 'them'} again.</p>
   );
   return (
-    <article className={compact ? styles.compact : styles.question} aria-label={`Question ${q.n}`}>
+    <article className={compact ? styles.compact : styles.question} aria-label={`Question ${q.n}`}
+      id={`result-${assignmentId}-${q.n}`} tabIndex={-1}>
       <span className={styles.number}>{q.n}</span>
       <div className={styles.questionBody}>
         <div className={styles.stem}><strong>{q.text || `Question ${q.n}`}</strong>
@@ -71,6 +109,12 @@ function Question({ question: q, compact }) {
             <div key={c.label}><dt>{c.label}</dt><dd>{c.average == null ? 'No criterion scores recorded' : `${c.average} of ${c.max_points} on average`}</dd></div>
           ))}</dl>
         )}
+        {q.choice_evidence?.map((choice) => (
+          <p className={styles.choice} key={choice.choice}>
+            <b>{choice.students} students chose {choice.choice}.</b>{' '}
+            <span className={styles.reading}>Possible explanation</span> {choice.possible_reason}
+          </p>
+        ))}
         {oldKey}
       </div>
       {(!compact || q.old_key > 0) && <PaperLinks papers={q.papers} question={q.n} />}
@@ -106,12 +150,13 @@ function Pattern({ pattern, assignmentId, classId }) {
 function SummaryBody({ data, standalone, renderWaiting }) {
   const { look, rest } = orderedQuestions(data.questions);
   const waiting = waitingSentence(data.counted, data.waiting);
-  const showNote = data.questions.some((q) => q.marked > 0) && !look.length && !data.patterns.length;
+  const showNote = data.questions.some((q) => q.marked > 0) && !look.length && !data.patterns.length
+    && !data.skills?.some((s) => s.limited || s.old_key || s.follow_up);
   return (
     <>
       {standalone && <h2 className="text-[16px] font-bold">{data.title}</h2>}
       <div className={styles.sheetTitle}><h3 className="font-serif">How the class did</h3>
-        <span>{kindLabel(data.kind === 'reteach' ? 'worksheet' : data.kind)}</span></div>
+        <span>{data.purpose ? assessmentLabel(data.purpose) : kindLabel(data.kind === 'reteach' ? 'worksheet' : data.kind)}</span></div>
       {data.left_out > 0 && <p className={styles.detail}>{amount(data.left_out, 'paper')} {data.left_out === 1 ? 'was' : 'were'} left out
         {' '}because a gradebook entry covers {data.left_out === 1 ? 'it' : 'them'}.</p>}
       {data.counted > 0 ? <>
@@ -127,6 +172,7 @@ function SummaryBody({ data, standalone, renderWaiting }) {
         </div>
       </> : <p>{data.left_out ? 'There are no remaining approved papers with question scores.' : 'Approve papers with question scores to see how the class did.'}</p>}
       {waiting && <div className={styles.waiting}><p>{waiting}</p>{renderWaiting(data)}</div>}
+      <SkillResults data={data} />
       {showNote && <p className={styles.good}>Nothing here needs going over.</p>}
       {data.patterns.length > 0 && <section className={styles.block}>
         <h4>What to go over</h4>
@@ -141,10 +187,10 @@ function SummaryBody({ data, standalone, renderWaiting }) {
         </div>
         {look.length > 0 && <section className={styles.block}>
           <div className={styles.sectionHead}><h4>Questions that need a look</h4><span>Most points lost first</span></div>
-          {look.map((q) => <Question key={q.n} question={q} />)}
+          {look.map((q) => <Question key={q.n} question={q} assignmentId={data.assignment_id} />)}
         </section>}
         {rest.length > 0 && <section className={styles.block}><h4>{look.length ? 'The other questions' : 'Question by question'}</h4>
-          <div className={styles.rest}>{rest.map((q) => <Question key={q.n} question={q} compact />)}</div>
+          <div className={styles.rest}>{rest.map((q) => <Question key={q.n} question={q} assignmentId={data.assignment_id} compact />)}</div>
         </section>}
       </>}
     </>

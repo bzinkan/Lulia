@@ -1111,10 +1111,17 @@ PASSAGE_WORDS = {"K": "20-40", "1": "50-90", "2": "100-160", "3": "200-350", "4"
 _READING_CODE_RE = re.compile(r"(?:^|[.\s])R[LI]\.(?:K|\d)", re.IGNORECASE)
 
 
-def passage_words(grade) -> str:
-    """Passage length for the grade, mirroring the ELA packs' passage_length_words."""
-    g = str(grade or "").strip().upper()
-    return PASSAGE_WORDS.get(g, "800-1200" if g.isdigit() else "300-500")
+def passage_words(grade, *, short=False) -> str:
+    """Default ELA pack range, or a short original selection for a quick assessment."""
+    from src.lms_agents.tools.assessment_plan import grade_band
+    from src.lms_agents.tools.grade_levels import grade_label
+    g = (grade_label(grade) or "").split("-")[0]
+    band = grade_band(grade)
+    if short:
+        # Allow time to use the text. This hint never shortens a teacher-supplied source.
+        early = {"K": "20-40", "0": "20-40", "1": "40-70", "2": "70-120", "3": "100-180"}
+        return early.get(g, {"k2": "40-70", "g35": "120-220", "g68": "180-300", "g912": "220-375"}[band])
+    return PASSAGE_WORDS.get("K" if g == "0" else g, "800-1200" if band == "g912" else "300-500")
 
 
 def is_reading(codes, template_id: str = "") -> bool:
@@ -1125,28 +1132,48 @@ def is_reading(codes, template_id: str = "") -> bool:
     return any(_READING_CODE_RE.search(str(c or "")) for c in (codes or []))
 
 
-def _reading_shape(grade, codes, template_id: str, subject) -> str:
+def _reading_shape(grade, codes, template_id: str, subject, assessment=None) -> str:
+    from src.lms_agents.tools.assessment_plan import subject_family
+    short = assessment and (assessment.get("purpose") == "quiz" or (assessment.get("minutes") or 0) <= 12)
+    words = passage_words(grade, short=short)
     if is_reading(codes, template_id):
+        if assessment:
+            return (
+                "READING SHAPE: write a top-level `passage` {title, text, source} of "
+                f"{words} words for {grade or 'this grade'}. Use a fresh text suitable for the selected goal. "
+                "Separate paragraphs with blank lines. Each text-dependent question names the paragraph or verse "
+                "line it needs and requires evidence from the text. Assess other selected skills on their own terms. "
+                "The reading does not count as a question. Do not print a question's answer as a hint."
+            )
         return (
             "READING SHAPE: write a top-level `passage` {title, text, source}: an original text for grade "
-            f"{grade or 'level'} of {passage_words(grade)} words, paragraphs separated by blank lines, fiction or "
+            f"{grade or 'level'} of {words} words, paragraphs separated by blank lines, fiction or "
             "informational to fit the standard. Every question refers to the passage and names the paragraph it "
             "draws on; put the questions in text order; no question is answerable without the text. The passage "
             "is not a question and does not count toward the question count."
         )
-    s = str(subject or "").lower()
-    if "ela" in s or "english" in s or "reading" in s or "language arts" in s:
+    if subject_family(subject) == "ela":
         return (
             "If the standard is about reading a text (RL / RI), write a top-level `passage` {title, text, source} at "
-            f"{passage_words(grade)} words and make the questions refer to it; for grammar, writing or phonics "
+            f"{words} words and make the questions refer to it; for grammar, writing or phonics "
             "standards leave `passage` out."
         )
     return ""
 
 
-def _inquiry_shape(subject) -> str:
-    s = str(subject or "").lower()
-    if "science" in s or "social" in s or "history" in s or "civics" in s or "geography" in s:
+def _inquiry_shape(subject, grade=None, assessment=None) -> str:
+    from src.lms_agents.tools.assessment_plan import grade_band, subject_family
+    family = subject_family(subject)
+    if family in ("science", "social"):
+        if assessment:
+            direction = ("Supply observations, a data_table or a labeled model with consistent units."
+                         if family == "science" else
+                         "Supply relevant source details, evidence or a timeline with dates. Identify invented examples.")
+            response = ("Ask for a choice and a short spoken, drawn or pointed reason when appropriate."
+                        if grade_band(grade) == "k2" else
+                        "When explanation is the goal, ask for a claim, evidence and reasoning as a scored question.")
+            return (f"EVIDENCE SHAPE: {direction} {response} Include only inputs the task requires. "
+                    "Keep model answers in the key. Do not add an unscored response after the planned questions.")
         return (
             "EVIDENCE SHAPE: for questions that analyze data, give a `data_table` visual with real values (3-6 rows) "
             "and ask about the table. When a standard asks students to explain, argue or construct an explanation, "
@@ -1159,7 +1186,8 @@ def _inquiry_shape(subject) -> str:
     return ""
 
 
-def shape_brief(template_id: str, question_count: int, *, subject=None, grade=None, codes=None, shown: bool = False) -> str:
+def shape_brief(template_id: str, question_count: int, *, subject=None, grade=None, codes=None, shown: bool = False,
+                assessment=None) -> str:
     """The renderer's own description of what the content JSON needs beyond
     questions, for the Content Agent prompt and the refine prompt alike: the
     template's shape (packet nights, study guide scaffolds), a reading passage
@@ -1169,8 +1197,8 @@ def shape_brief(template_id: str, question_count: int, *, subject=None, grade=No
     own = template_id != "warm_up" and not shown    # a warm-up is a few minutes of review: no passage, no frame
     parts = [
         _template_shape(template_id, question_count),
-        _reading_shape(grade, codes, template_id, subject) if own else "",
-        _inquiry_shape(subject) if own else "",
+        _reading_shape(grade, codes, template_id, subject, assessment) if own else "",
+        _inquiry_shape(subject, grade, assessment) if own else "",
     ]
     return "\n".join(p for p in parts if p)
 
@@ -1800,14 +1828,15 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
 
 
 def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> str:
-    """Quiz / test: band, name bar with a score box, point values on every
-    item, two answer lines per question; the key totals the points."""
+    """Use one assessment layout, with work space and teacher guidance for each task."""
+    from src.lms_agents.tools.assessment_flow import LABELS, printed_lines, scoring_guide
+    from html import escape
     title = content.get("title", "Quiz")
     instructions = content.get("instructions", "Read each question carefully. Show all work.")
     questions = content.get("questions", []) or []
     codes = _codes_in(questions)
     total = _total_points(questions)
-    kicker = "Quiz" if (config.get("name") or "").startswith("Quiz") else (config.get("name") or "Quiz")
+    kicker = LABELS.get(content.get("assessment_purpose"), "Quiz")
     chips = _code_chips(codes, [f"{len(questions)} questions", f"{_fmt_pts(total)} points"])
 
     body = _sheet_band(title, kicker, chips, answer_key=answer_key, score=_fmt_pts(total))
@@ -1818,11 +1847,18 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
     body += _figure_plates(content)
     body += _passage_html(content)
     body += _word_bank_html(content.get("word_bank"))
-    blocks = [_with_head(head, _q_block(q, answer_key, lines=2, show_points=True))
-              for head, q in zip(section_heads(questions), questions)]
+    top, bottom = _render_scaffolds(content, answer_key)
+    body += top
+    blocks = []
+    for head, q in zip(section_heads(questions), questions):
+        guide = scoring_guide(q) if answer_key else ""
+        if guide:
+            q = {**q, "explanation": " ".join(filter(None, (q.get("explanation"), escape(guide))))}
+        block = _q_block(q, answer_key, lines=printed_lines(q), show_points=True, explanation=True)
+        blocks.append(_with_head(head, block))
     closing = f'<div class="section-total grand">Total: {_fmt_pts(total)} points</div>' if answer_key else ""
     closing += f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
-    body += "".join(blocks[:-1]) + _keep(blocks[-1] if blocks else "", closing)
+    body += "".join(blocks[:-1]) + _keep(blocks[-1] if blocks else "", closing) + bottom
     return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 

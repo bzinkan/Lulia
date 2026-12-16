@@ -153,6 +153,44 @@ def _template(order: dict) -> str:
     return str(order.get("output_template_id") or "worksheet")
 
 
+def schedule_assessment(days: list[dict], teaching_days: list[str]) -> list[dict]:
+    """On initial unpaced previews only, supply a missing teacher-requested assessment.
+
+    A later revision may move or drop it. Never reinsert one when settling revisions.
+    """
+    planned = {str(day.get("day") or "").strip().lower()[:3]: day for day in days if isinstance(day, dict)}
+    if not teaching_days or teaching_days[-1] not in planned:
+        raise ValueError("The preview missed a teaching day. Build the preview again to schedule this assessment.")
+    if any(_template(order) == "quiz_test" for key in teaching_days
+           for order in planned.get(key, {}).get("work_orders") or [] if isinstance(order, dict)):
+        return days
+    last = planned[teaching_days[-1]]
+    orders = [o for o in last.get("work_orders") or [] if isinstance(o, dict) and _template(o) != "exit_ticket"]
+    orders.append(_order("quiz_test", last.get("standards") or [], 10))
+    return [{**day, "work_orders": orders} if day is last else day for day in days]
+
+
+def apply_assessment(days: list[dict], settings: dict) -> None:
+    """Attach the teacher's choices to settled quiz orders, including day-specific changes."""
+    from src.lms_agents.tools.assessment_plan import week_settings
+    for day in days:
+        for order in day.get("work_orders") or []:
+            if _template(order) != "quiz_test":
+                continue
+            config = order.get("config") or {}
+            count = order.get("question_count")
+            selected = settings
+            if config.get("count_from") == "teacher" and count != settings["question_count"]:
+                selected = week_settings(settings, revised_count=count)
+            # A cumulative test can cite earlier lessons. Use the teacher's validated codes
+            # for its own material, keeping the day's lesson and calendar references intact.
+            codes = list(dict.fromkeys(s["code"] for s in selected.get("skills") or [] if s.get("code")))
+            if codes:
+                order["standards_ids"] = codes
+            order.update(variant="quiz_test", assessment_plan=selected, question_count=selected["question_count"],
+                         config={**config, "question_count": selected["question_count"]})
+
+
 PRACTICE_PIECES = {"Practice and Homework Journal", "Student Edition"}
 
 

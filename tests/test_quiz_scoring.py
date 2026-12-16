@@ -1,0 +1,202 @@
+"""Assessment scoring contracts. Synthetic answers only. No database, network or model."""
+from copy import deepcopy
+
+import pytest
+
+from src.lms_agents.crews.grading_crew import _grade_responses
+from src.lms_agents.tools import answer_matcher, quiz_key
+from src.lms_agents.tools.answer_rules import grading_key, score_answer
+from src.lms_agents.tools.google_exports import form_plan
+
+
+def row_for(stem, answer, *, points=1, alternatives=None, **fields):
+    question = {"question_number": 1, "question_text": stem, "answer": answer, **fields}
+    key = {"question_number": 1, "correct_answer": answer, "points": points,
+           "acceptable_alternatives": alternatives or [], "scoring_notes": "Scoring notes."}
+    return {"output_template_id": "quiz_test", "content_json": {"title": "Quiz", "questions": [question]},
+            "answer_key": {"answer_key": [key], "total_points": points}}
+
+
+def mark(row, text):
+    key, = grading_key(row)
+    return score_answer(key["question"], key, text)
+
+
+@pytest.mark.parametrize("stem,right,wrong", [
+    ("Write the chemical symbol for cobalt.", "Co", "CO"),
+    ("Write the contraction of it is.", "it's", "its"),
+    ("Correct the capitalization.", "Canada", "canada"),
+    ("End with a question mark.", "Ready?", "Ready."),
+    ("Write the missing punctuation.", "?", "!"),
+])
+def test_sensitive_marks_survive_cleaning(stem, right, wrong):
+    row = row_for(stem, right, alternatives=[wrong])
+    assert mark(row, right)["share"] == 1
+    result = mark(row, wrong)
+    assert result["share"] == 0 and result["needs_review"]
+    assert form_plan(row)["manual"] == 1
+
+
+@pytest.mark.parametrize("choices", [
+    ["4", "−4", "−9"], ["(−3, 4)", "(−3, −4)", "(3, 4)"],
+    ["x − 4", "x + 4", "x + 3"], ["8 + 3v ≥ 32", "8 + 3v ≤ 32", "8v + 3 ≤ 32"],
+    ["4 + 6", "4 × 6", "4 − 6"], ["May", "may", "MAY"],
+])
+@pytest.mark.parametrize("inline", [False, True])
+def test_forms_keeps_distinct_printed_choices(choices, inline):
+    prompt = "Which is correct?"
+    if inline:
+        prompt += "".join(f"\n{letter}. {option}" for letter, option in zip("ABC", choices))
+    row = row_for(prompt, choices[1], question_type="multiple_choice", **(
+        {} if inline else {"visual": {"type": "picture_choice", "words": True, "options": choices}}))
+    exported = form_plan(row)["items"][-1]["questionItem"]["question"]
+    assert exported["choiceQuestion"]["options"] == [{"value": option} for option in choices]
+    assert exported["grading"]["correctAnswers"]["answers"] == [{"value": choices[1]}]
+    assert [mark(row, opt)["share"] for opt in choices] == [0, 1, 0]
+
+
+def test_grade_one_quiz_keeps_assessment_type_and_separates_scoring_criteria():
+    from src.lms_agents.crews.assignment_crew import render_python_view
+
+    row = row_for("Write the names correctly.", "Ava and Sam", question_type="open_response",
+                  points=2, criteria=["Capital A", "Capital S"])
+    row["content_json"]["title"] = "Names and dates"
+    order = {"grade_level": "1", "subject": "ELA", "assessment_plan": {"purpose": "quiz"}}
+    for teacher in (False, True):
+        page = render_python_view("quiz_test", row["content_json"], row["answer_key"], "retro_earth", teacher, order)
+        assert "Quiz" in page
+        assert ("Capital A • 1 pt" in page) == teacher
+
+
+def test_item_overrides_and_old_tolerant_grading():
+    assert mark(row_for("What star?", "The Sun"), "sun.")["share"] == 1
+    assert mark(row_for("Write the contraction.", "it's"), "it’s")["share"] == 1
+    assert mark(row_for("Copy it.", "Na", scoring_rules={"case_sensitive": True}), "NA")["share"] == 0
+    assert mark(row_for("Capitalization?", "Na", scoring_rules={"case_sensitive": False}), "na")["share"] == 1
+
+
+@pytest.mark.parametrize("stem,key,read,rules", [
+    ("Write 3/4 as a decimal.", "0.75", "3/4", {}),
+    ("Write 4/10 in simplest form.", "2/5", "4/10", {}),
+    ("Find the area. Include units.", "9 cm²", "9", {}),
+    ("Convert.", "0.75", "3/4", {"required_form": "decimal"}),
+    ("How long?", "12 cm", "12", {"require_units": True}),
+])
+def test_wrong_form_in_alternatives_cannot_buy_credit(stem, key, read, rules):
+    row = row_for(stem, key, alternatives=[read], scoring_rules=rules)
+    assert mark(row, read)["share"] == 0
+    assert grading_key(row)[0]["acceptable_alternatives"] == []
+    assert mark(row, key)["share"] == 1
+
+
+def test_key_correction_removes_stale_notes_and_alternatives_in_the_grade_and_form():
+    original = row_for("What is 2 divided by 5?", "1/2", alternatives=["0.5"])
+    row = {**original, "key_corrections": {"1": "2/5"}}
+    key, = grading_key(row)
+    assert not key["scoring_notes"] and not key["acceptable_alternatives"]
+    assert mark(row, "0.5")["share"] == 0 and mark(row, "2/5")["share"] == 1
+    question = form_plan(row)["items"][-1]["questionItem"]["question"]
+    assert question["grading"]["correctAnswers"]["answers"] == [{"value": "2/5"}]
+    assert grading_key(original)[0]["acceptable_alternatives"] == ["0.5"]
+
+
+def test_corrected_partial_credit_question_waits_for_a_teacher_mark():
+    row = row_for("Explain.", "Old answer", points=2, criteria=["Old evidence", "Old reason"])
+    row["key_corrections"] = {"1": "Revised answer"}
+    verdict = mark(row, "Revised answer")
+    assert verdict["needs_review"] and verdict["decided_by"] == "none"
+    assert form_plan(row)["manual"] == 1
+
+
+def test_weighted_criteria_only_code_converts_to_points(monkeypatch):
+    row = row_for("Explain your conclusion.", "A model answer", points=3, question_type="open_response",
+                  criteria=["Makes a claim", {"criterion": "Supports it with data", "points": 2}])
+    monkeypatch.setattr(answer_matcher, "llm_api_key", lambda: "test")
+
+    def reply(payload, *_):
+        assert payload[0]["criteria"][1]["points"] == 2
+        return [{"q": 1, "id": "a", "criteria": ["no", "yes"], "sure": True, "score": 999}], {}
+
+    monkeypatch.setattr(answer_matcher, "_ask", reply)
+    result, = _grade_responses({"1": "Only the data."}, grading_key(row))
+    assert result["points_earned"] == 2 and result["needs_review"]
+    monkeypatch.setattr(answer_matcher, "_ask", lambda *_: ([{"q": 1, "criteria": ["yes"], "verdict": "full"}], {}))
+    result, = _grade_responses({"1": "Only the data."}, grading_key(row))
+    assert result["decided_by"] == "none" and result["needs_review"]
+
+
+def test_form_keeps_frame_and_performance_without_ever_printing_the_model_answer():
+    row = row_for("Demonstrate the process.", "teacher only", question_type="performance")
+    row["content_json"]["scaffolds"] = {
+        "cer_frame": {"question": "What happened?", "claim_starter": "I think", "exemplar": "teacher only"}}
+    plan = form_plan(row)
+    assert plan["manual"] == 1 and plan["graded"] == 0 and len(plan["asks"]) == 1
+    assert "I think" in plan["items"][1]["description"] and "teacher only" not in str(plan)
+    assert not plan["items"][-1]["questionItem"]["question"]["required"]
+    result, = _grade_responses({"1": "teacher only"}, grading_key(row))
+    assert result["needs_review"] and result["decided_by"] == "none"
+
+
+def test_forms_preserve_case_sensitive_choices_and_embedded_multiple_picks():
+    row = row_for("Chemical symbol for cobalt?", "Co", options=["CO", "Co"], question_type="multiple_choice")
+    question = form_plan(row)["items"][-1]["questionItem"]["question"]
+    assert question["grading"]["correctAnswers"]["answers"] == [{"value": "Co"}]
+    assert mark(row, "A")["share"] == 0 and mark(row, "B")["share"] == 1
+    row = row_for("Pick all primes.\nA. 2\nB. 3\nC. 4", "A, B", question_type="multi_select")
+    question = form_plan(row)["items"][-1]["questionItem"]["question"]
+    assert question["choiceQuestion"]["type"] == "CHECKBOX"
+    assert question["grading"]["correctAnswers"]["answers"] == [{"value": "2"}, {"value": "3"}]
+    assert mark(row, "B; A")["share"] == 1
+    assert mark(row, "3; 2")["share"] == 1
+    partial = mark(row, "B")
+    assert partial["share"] == 0 and partial["needs_review"]
+    assert mark(row, "2; unknown")["needs_review"]
+
+
+def test_leading_decimal_point_is_not_sentence_punctuation():
+    assert mark(row_for("Find half of one.", ".5"), "5")["share"] == 0
+    assert mark(row_for("Find five.", "5"), ".5")["share"] == 0
+
+
+def test_single_key_is_ordered_with_a_computed_total():
+    content = {"questions": [{"question_number": 2}, {"question_number": 1}]}
+    rubric = {"answer_key": [{"question_number": "1", "points": 2, "correct_answer": "A"},
+                             {"question_number": 2, "points": 1, "correct_answer": 0}], "total_points": 10}
+    assert quiz_key.key_issues(content, rubric)
+    key = quiz_key.canonical_key(content, rubric)
+    assert key["total_points"] == 3 and not quiz_key.key_issues(content, key)
+    assert [entry["question_number"] for entry in key["answer_key"]] == [2, 1]
+    assert rubric["total_points"] == 10
+
+
+@pytest.mark.parametrize("change", [
+    {"question_number": 2}, {"question_number": True}, {"question_number": -1}, {"points": 0}, {"points": -1},
+    {"points": 0.5}, {"points": float("inf")}, {"correct_answer": ""}, {"correct_answer": None},
+])
+def test_invalid_quiz_keys_are_never_guessed(change):
+    row = row_for("Name one.", "A")
+    row["answer_key"]["answer_key"][0].update(change)
+    with pytest.raises(ValueError):
+        quiz_key.canonical_key(row["content_json"], row["answer_key"])
+
+
+def test_duplicates_and_missing_criteria_fail():
+    row = row_for("Name one.", "A", criteria=["one", "two"])
+    content, rubric = row["content_json"], row["answer_key"]
+    assert quiz_key.key_issues(content, rubric)
+    content["questions"][0].pop("criteria")
+    assert quiz_key.key_issues(content, {"answer_key": rubric["answer_key"] * 2})
+    assert quiz_key.key_issues({"questions": content["questions"] * 2}, rubric)
+    assert quiz_key.key_issues(content, {})
+
+
+def test_adapted_question_keeps_weight_and_uses_its_own_answer():
+    original = row_for("Which?", "old", points=2, alternatives=["stale"], question_type="short_answer")
+    snapshot = deepcopy(original)
+    adapted = {"questions": [{"question_number": 1, "question_text": "Which one?", "answer": "new"}]}
+    key = quiz_key.adapted_key(adapted, {"answer_key": grading_key(original, source=True)})
+    assert key["total_points"] == 2 and adapted["questions"][0]["question_type"] == "short_answer"
+    assert key["answer_key"][0]["correct_answer"] == "new"
+    assert not key["answer_key"][0]["acceptable_alternatives"] and original == snapshot
+    with pytest.raises(ValueError):
+        quiz_key.adapted_key({"questions": [{"question_number": 1, "question_text": "Different?"}]}, key)

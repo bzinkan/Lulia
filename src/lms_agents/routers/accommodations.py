@@ -131,8 +131,8 @@ async def generate_accommodated(
     # Get the original assignment
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT * FROM assignments WHERE assignment_id = %s",
-        (req.assignment_id,),
+        "SELECT * FROM assignments WHERE assignment_id = %s AND teacher_id = %s",
+        (req.assignment_id, teacher_id),
     )
     original = cur.fetchone()
     cur.close()
@@ -142,6 +142,8 @@ async def generate_accommodated(
     assert_owner_or_403(teacher_id, original["teacher_id"])
     req.teacher_id = teacher_id
 
+    from src.lms_agents.tools import assessment_flow, quiz_key
+    original = quiz_key.corrected_copy(original)
     original_content = original["questions"] or []
     template_id = original["output_template_id"]
     design_theme = original.get("design_theme") or "modern_clean"
@@ -184,8 +186,11 @@ async def generate_accommodated(
         saved_key = original.get("answer_key") if same_questions else {"accommodation": profile_id}
         corrections = (original.get("key_corrections") or {}) if same_questions else {}
         rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")}, source=True)} if same_questions else {}
-        if modified_content.get("sources"):
-            from src.lms_agents.tools.humanities_work import adapted_key
+        if modified_content.get("sources") or (template_id == "quiz_test" and not same_questions):
+            if modified_content.get("sources"):
+                from src.lms_agents.tools.humanities_work import adapted_key
+            else:
+                from src.lms_agents.tools.quiz_key import adapted_key
             # The adapted key is stored, so it keeps its math as written, as the rubric above does.
             current_key = {"answer_key": grading_key({**original, "questions": questions}, source=True)}
             try:
@@ -193,8 +198,12 @@ async def generate_accommodated(
             except ValueError as exc:
                 results.append({"profile_id": profile_id, "error": str(exc)})
                 continue
-        student_html = render_python_view(template_id, modified_content, rubric, design_theme, False, work_order)
-        answer_key_html = render_python_view(template_id, modified_content, rubric, design_theme, True, work_order)
+        adapted_order, adapted_qa = assessment_flow.adaptation(
+            {**work_order, "output_template_id": template_id} if template_id == "quiz_test" else work_order,
+            original.get("qa_report") or {},
+            modified_content, rubric, changed=not same_questions)
+        student_html = render_python_view(template_id, modified_content, rubric, design_theme, False, adapted_order)
+        answer_key_html = render_python_view(template_id, modified_content, rubric, design_theme, True, adapted_order)
 
         # Store as new assignment
         new_id = str(uuid4())
@@ -203,8 +212,8 @@ async def generate_accommodated(
             """INSERT INTO assignments
                (assignment_id, class_id, teacher_id, work_order_id, title,
                 output_template_id, output_format, design_theme,
-                standards_ids, questions, answer_key, status, file_paths, content_json, work_order, key_corrections)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s, %s, %s, %s)""",
+                standards_ids, questions, answer_key, status, file_paths, content_json, work_order, key_corrections, qa_report)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'complete', %s, %s, %s, %s, %s)""",
             (
                 new_id,
                 original["class_id"],
@@ -224,8 +233,9 @@ async def generate_accommodated(
                     "answer_key_html": answer_key_html,
                 }),
                 Json(modified_content),
-                Json(work_order),
+                Json(adapted_order),
                 Json(corrections),
+                Json(adapted_qa if template_id == "quiz_test" else {}),
             ),
         )
         conn.commit()

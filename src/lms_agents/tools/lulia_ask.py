@@ -106,10 +106,26 @@ def _own_class(cur, teacher_id: str, class_id: Any) -> Optional[dict]:
     cid = _uuid(class_id)
     if not cid:
         return None
-    cur.execute("SELECT class_id::text, name FROM classes WHERE class_id = %s::uuid AND teacher_id = %s::uuid",
+    cur.execute("SELECT class_id::text, name, grade_level, subject FROM classes "
+                "WHERE class_id = %s::uuid AND teacher_id = %s::uuid AND archived_at IS NULL",
                 (cid, teacher_id))
     row = cur.fetchone()
     return dict(row) if row else None
+
+
+# Library membership plus papers that are already in the class's gradebook.
+# A null class in _MATERIAL means unfiled work, never a wildcard.
+_FINISHED = """
+    a.teacher_id = %(teacher)s::uuid AND a.status IN ('complete', 'ready')
+    AND COALESCE(a.work_order->>'quarantined', 'false') = 'false'"""
+_MATERIAL = _FINISHED + """
+    AND (a.class_id IS NOT DISTINCT FROM %(class)s::uuid
+         OR EXISTS (SELECT 1 FROM assignment_reuses r WHERE r.assignment_id = a.assignment_id
+                    AND r.class_id = %(class)s::uuid)
+         OR EXISTS (SELECT 1 FROM sheet_codes sc WHERE sc.assignment_id = a.assignment_id
+                    AND sc.teacher_id = a.teacher_id AND sc.class_id = %(class)s::uuid)
+         OR EXISTS (SELECT 1 FROM submissions s WHERE s.assignment_id = a.assignment_id
+                    AND COALESCE(s.class_id, a.class_id) = %(class)s::uuid))"""
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +197,8 @@ def _sheet_results(cur, teacher_id: str, roster: Roster, args: dict) -> dict:
     aid = _uuid(args.get("assignment_id"))
     if not cls or not aid:
         return {"error": "sheet or class not found"}
-    cur.execute("SELECT title FROM assignments WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid", (aid, teacher_id))
+    cur.execute(f"SELECT a.title FROM assignments a WHERE a.assignment_id = %(id)s::uuid AND {_MATERIAL}",
+                {"teacher": teacher_id, "class": cls["class_id"], "id": aid})
     sheet = cur.fetchone()
     if not sheet:
         return {"error": "sheet or class not found"}
@@ -197,7 +214,21 @@ def _sheet_results(cur, teacher_id: str, roster: Roster, args: dict) -> dict:
     cur.execute("SELECT student_id::text, class_number FROM students WHERE class_id = %s::uuid AND active "
                 "AND class_number IS NOT NULL", (cls["class_id"],))
     have = set(counts["students"] or [])
-    missing = sorted(r["class_number"] for r in cur.fetchall() if r["student_id"] not in have)
+    # Without a single identified paper, an empty stack is not evidence of absences.
+    missing = sorted(r["class_number"] for r in cur.fetchall() if r["student_id"] not in have) if have else None
+    if args.get("selected_material"):
+        # Use the same newest, non-overridden papers as Review and the intervention card.
+        # A selected sheet supplies its own instructional context. Send only aggregate scores.
+        from src.lms_agents.tools import class_summary
+        summary = class_summary.build(cur, teacher_id, aid, cls["class_id"])
+        aggregates = [{"question": q["n"], "marked": q["marked"], "right": q["right"], "wrong": q["wrong"],
+                      "partial_credit": q["part"], "blank": q["blank"], "score_only_zero": q["scored_only_zero"],
+                      "lost_points": q["marked"] - q["right"], "old_key": q["old_key"], "needs_look": q["needs_look"],
+                      "shared_count": max((a["students"] for a in q["answers"] if a["shared"]), default=0)}
+                     for q in summary["questions"] if q["marked"]]
+        return {"sheet": sheet["title"], "class": cls["name"], "approved_papers": summary["counted"],
+                "papers_waiting": counts["waiting"], "set_aside": summary["left_out"],
+                "missing_class_numbers": missing, "questions": aggregates}
     cur.execute(
         """SELECT g.question_number, g.student_response, g.points_earned, g.points_possible, g.correct_answer
            FROM grades g JOIN submissions s ON s.submission_id = g.submission_id

@@ -10,6 +10,7 @@ from psycopg2.extras import Json
 
 from src.lms_agents.tools import answer_rules, grade_review, slide_answers
 from src.lms_agents.tools.answer_matcher import _same
+from src.lms_agents.tools.quiz_key import scoring_rules, teacher_scored
 
 SCAN, TYPED = grade_review.PAPER_METHODS
 WAITING = ("graded", "needs_review")
@@ -45,7 +46,7 @@ def _work(row):
 
 def _reading(row, item):
     """Return the matching key, or the reason to visit the paper."""
-    if item is None or item.get("analytic_rubric"):
+    if item is None or item.get("analytic_rubric") or teacher_scored(item.get("question") or {}):
         return None, "Score this question on the paper."
     if row["submission_method"] not in (SCAN, TYPED) or not row["points_possible"] or row["points_possible"] < 0:
         return None, "Check this answer on the paper."
@@ -54,7 +55,8 @@ def _reading(row, item):
     if confidence is not None and float(confidence) < answer_rules.READ_SURE:
         return None, "Check what Lulia read on the paper."
     work = _work(row)
-    symbolic = bool(item.get("symbolic_answer"))
+    rules = scoring_rules(item.get("question") or {})
+    symbolic = bool(item.get("symbolic_answer") or rules["case_sensitive"] or rules["punctuation_sensitive"])
     if row["submission_method"] == TYPED:
         notes = (row["ocr_responses"] or {}).get("notes") or {}
         if any(note in entry for entry in notes.get(str(row["question_number"])) or [] for note in UNCERTAIN_SLIDES):

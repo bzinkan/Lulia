@@ -22,6 +22,7 @@ without developmental constraints.
 """
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import usage_context
+from src.lms_agents.tools import assessment_plan
 import json
 import logging
 import os
@@ -50,56 +51,13 @@ SUBJECTS_DIR = PACKS_DIR / "subjects"
 # ---------------------------------------------------------------------------
 
 def _grade_to_band(grade: str) -> str:
-    """Map a grade level string to a grade band identifier."""
-    g = str(grade).strip().upper()
-    if g in ("K", "KINDERGARTEN", "0", "1", "2"):
-        return "k2"
-    if g in ("3", "4", "5"):
-        return "g35"
-    if g in ("6", "7", "8"):
-        return "g68"
-    if g in ("9", "10", "11", "12"):
-        return "g912"
-    # Default to the closest band for edge cases
-    log.warning(f"[PedagogyDirector] Unknown grade '{grade}', defaulting to g35")
-    return "g35"
+    return assessment_plan.grade_band(grade)
 
 
 def _normalize_subject(subject: str) -> str:
-    """Map a subject string to a canonical subject identifier.
-
-    Ordering matters: disambiguating multi-word phrases that merely CONTAIN the
-    'science' substring but are NOT natural science (computer science, political
-    science, social science) are resolved FIRST, so the bare 'science' check
-    below can't wrongly bucket them into the natural-science pack.
-    """
-    s = (subject or "").lower().strip()
-    if not s:
-        return "generalist"
-
-    # 1. Disambiguate "<x> science" phrases up front.
-    #    Computer science / coding has no dedicated pack yet → generalist (the
-    #    grade-band base + generalist overlay), NOT the natural-science pack.
-    if any(k in s for k in (
-        "computer science", "comp sci", "computer programming", "computing",
-        "informatics", "coding", "programming",
-    )):
-        return "generalist"
-    #    Political/social science ARE social studies, not natural science.
-    if any(k in s for k in ("social studies", "social science", "political science")):
-        return "social"
-
-    # 2. Core-subject substring matching (forgiving: "mathematics" -> "math").
-    #    Note: "statistic" (not bare "stat") so "State History" doesn't match math.
-    if any(k in s for k in ("math", "algebra", "geometry", "calculus", "trig", "statistic", "precalc", "pre-calc")):
-        return "math"
-    if any(k in s for k in ("english", "ela", "language art", "reading", "writing", "literature", "grammar", "composition", "rhetoric", "humanities")):
-        return "ela"
-    if any(k in s for k in ("science", "biology", "physics", "chemistry", "earth", "anatomy", "physiology", "geology", "astronomy")):
-        return "science"
-    if any(k in s for k in ("social", "history", "civic", "geograph", "economic", "government", "apush")):
-        return "social"
-    return "generalist"
+    """Use the same discipline that supplied the evidence and scoring guidance."""
+    family = assessment_plan.subject_family(subject)
+    return family if family in {"math", "ela", "science", "social"} else "generalist"
 
 
 # ---------------------------------------------------------------------------
@@ -283,6 +241,8 @@ def fit_brief_to_sheet(brief: dict, work_order: dict) -> dict:
     would shrink the sheet after the brief was written for the full count)."""
     if not isinstance(brief, dict):
         return brief
+    if work_order.get("assessment_plan") and work_order.get("output_template_id") == "quiz_test":
+        brief["template_recommendation"] = {"primary": "quiz_test"}
     if "scaffolds_required" in brief:
         brief["scaffolds_required"] = normalize_scaffolds(brief.get("scaffolds_required"))
         if work_order.get("student_support"):
@@ -623,7 +583,10 @@ def _build_user_prompt(
         )
 
     curriculum_section = ""
-    if curriculum_context:
+    assessment = assessment_plan.brief_block(work_order)
+    if assessment:
+        curriculum_section = assessment
+    elif curriculum_context:
         curriculum_section = f"""
 
 CURRICULUM POSITION (the teacher's actual position in their scope & sequence):

@@ -384,6 +384,9 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
         selected = m["catalog_standards"][0]
         detail = " · ".join(filter(None, (detail, selected["framework_name"],
                                           f"Grade {selected['grade_level']} standard {selected['code']}")))
+    # Keep the cover art and the assessment type, even for titles without "Quiz".
+    if score and not pill and not slim and kicker.lower() == "quiz" and not re.search(r"\bquiz\b", title, re.I):
+        detail = " · ".join(filter(None, (kicker, detail)))
     kick = f'<div class="lk-kicker">{html.escape(detail)}</div>' if detail else ""
     cls = "lk-head" + (" slim" if slim or not cover else "") + ("" if art else " no-art") + ("" if tab else " no-tab")
     title_html = f'<div class="lk-title {size}">{pill}{eyebrow}<h1>{title}{ak}</h1>{kick}</div>'

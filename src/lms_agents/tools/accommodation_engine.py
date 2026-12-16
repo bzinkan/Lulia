@@ -257,6 +257,10 @@ IMPORTANT:
 - Keep the same topic/theme
 - Only apply the specific modifications listed above
 - Do NOT change the template type or overall structure
+- Retained questions keep their original question_number, even when others are removed.
+  Number any new extension questions above the highest original number. Preserve each question's
+  response type, visual, choices, scoring_rules, criteria, and points unless the requested support
+  requires a change. Include the answer for the version you wrote and update any affected criteria.
 
 Respond with ONLY the JSON object."""
 

@@ -33,7 +33,7 @@ _WORDS = (
     ("fluency", rf"fluency{_PAGE}"),
     ("exit_ticket", r"exit\s+(?:tickets?|slips?)"),
     ("student_slides", r"(?:student|chromebook)\s+slides?|chromebook\s+activit\w+|slides?"),
-    ("quiz_test", r"quiz(?:zes)?|tests?"),
+    ("quiz_test", r"quiz(?:zes)?|tests?|exams?|assessments?"),
     ("worksheet", r"work\s?sheets?|practice\s+sheets?|homework(?:\s+packets?)?|morning\s+work"),
 )
 _DROP = re.compile(r"\b(?:remove|drop|delete|skip|cut|lose|without|no|not|don'?t|get rid of|take\b.{0,30}\b(?:off|out|away))\b", re.I)
@@ -164,7 +164,7 @@ def clean_changes(raw: Any, message: str, days: list[dict], allowed_days: set[st
         change = {"day": day, "kind": kind, "do": do}
         count = sheet_counts.whole(item.get("questions"))
         if count and kind in sheet_counts.BOUNDS and sheet_counts.asks_about_count(message):
-            low, high = sheet_counts.BOUNDS[kind]
+            low, high = sheet_counts.requested_bounds(kind)
             change["questions"] = min(max(count, low), high)
         if do == "add" and kind in have[day]:
             change["do"] = do = "count"

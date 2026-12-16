@@ -26,6 +26,7 @@ from anyio import CancelScope
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.math_notation import has_math, plain_math
+from src.lms_agents.tools.quiz_key import scoring_rules, teacher_scored
 from src.lms_agents.tools.google_integration_sync import DRIVE, SyncError, api_for, transaction
 
 log = logging.getLogger(__name__)
@@ -191,7 +192,7 @@ def _option_text(option) -> str:
     return ""
 
 
-def _choices(q: dict) -> list[str] | None:
+def _choices(q: dict, *, exact=False) -> list[str] | None:
     """The question's choices as text, or None when they are not words (clocks,
     shapes, or pictures whose words the sheet hides on purpose)."""
     visual = q.get("visual") if isinstance(q.get("visual"), dict) else {}
@@ -205,7 +206,7 @@ def _choices(q: dict) -> list[str] | None:
     texts = [_option_text(o) for o in raw or []]
     if len(texts) < 2 or not all(texts):
         return None
-    if not any(has_math(t) for t in texts) and len({_norm(t) for t in texts}) != len(texts):
+    if not exact and not any(has_math(t) for t in texts) and len({_norm(t) for t in texts}) != len(texts):
         return None
     return texts[:10]
 
@@ -290,7 +291,7 @@ def _key_choice(options: list[str], answer: str) -> str | None:
     return _choice_answer(shown, answer)
 
 
-def _stem_choices(stem: str) -> tuple[str, list[str]] | None:
+def _stem_choices(stem: str, *, exact=False) -> tuple[str, list[str]] | None:
     """A question's choices from where a sheet's writer puts them, inside the question's own words
     ("...What might it be?\\nA. A mineral\\nB. A cloud"), as (stem, choices). None unless they can be a Form's
     choices: two to ten of them, no two the same."""
@@ -300,7 +301,7 @@ def _stem_choices(stem: str) -> tuple[str, list[str]] | None:
     if not found or not 2 <= len(found[1]) <= 10:
         return None
     shown = [_one_line(plain_math(choice)) for choice in found[1]]
-    same = _math_choice if any(has_math(choice) for choice in found[1]) else (lambda c: _norm(c) or c.lower())
+    same = _math_choice if exact or any(has_math(choice) for choice in found[1]) else (lambda c: _norm(c) or c.lower())
     if not all(shown) or len({same(choice) for choice in shown}) != len(shown):
         return None
     return found[0], found[1]
@@ -385,7 +386,7 @@ def form_plan(row: dict) -> dict:
     (``form_answers``): ``{item index: [question number as the key has it, part of a matching exercise or None]}``."""
     from src.lms_agents.tools import match_list
     from src.lms_agents.tools.answer_rules import _question_number, grading_key
-    from src.lms_agents.tools.assignment_docx import check_exportable
+    from src.lms_agents.tools.assignment_docx import _boxes, check_exportable
     from src.lms_agents.tools.slide_artwork import question_art
     from src.lms_agents.tools.sheet_text import notation, question_lines, secondary
     from src.lms_agents.tools.humanities_export import reading_pages, rubric_criteria, rubric_lines, rubric_title
@@ -443,6 +444,14 @@ def form_plan(row: dict) -> dict:
     asked = graded = manual = 0
     work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
     from_file = work_order.get("source") == "teacher_file"       # a quiz read from the teacher's own file (Phase 162)
+    if row.get("output_template_id") == "quiz_test" and not from_file and content.get("scaffolds"):
+        # Use only the student-facing text. A frame supports a scored question, never adds one.
+        before, after = _boxes(content["scaffolds"], teacher=False)
+        for box in before + after:
+            text = plain_math("\n".join(box["lines"] + box["items"] + box["steps"]))
+            for start in range(0, len(text), TEXT_LIMIT):
+                items.append({"title": _one_line(box["title"])[:300], "textItem": {},
+                              "description": text[start:start + TEXT_LIMIT]})
     last_section = ""
     for q in content.get("questions") or []:
         if not isinstance(q, dict):
@@ -461,7 +470,12 @@ def form_plan(row: dict) -> dict:
         points = _points(entry.get("points", 1))
         stem = str(q.get("question_text") or q.get("text") or "").strip()
         kind = str(q.get("question_type") or "")
-        matching = _match_parts(q) if not entry.get("analytic_rubric") else None
+        rules = scoring_rules(q)
+        strict = rules["case_sensitive"] or rules["punctuation_sensitive"]
+        performance = teacher_scored(q)
+        written = bool(entry.get("analytic_rubric") or entry.get("review_criteria") or performance
+                       or (entry.get("question") or q).get("criteria"))
+        matching = _match_parts(q) if not written else None
         if matching:
             # A matching exercise stays one question, numbered as the teacher's file numbers it (Phase 201): its
             # directions once, then a pick for each part (8a, 8b, 8c) that marks itself from the key's own line.
@@ -506,12 +520,20 @@ def form_plan(row: dict) -> dict:
             # A matching exercise a Form cannot hold a part at a time is one answer to write, with its list as
             # a picture: the teacher marks it, and its key line ("a. …; b. …") is never what a student must type.
             kind = "open_response"
-        options = _choices(q)
-        if options is None and kind != "open_response" and not entry.get("analytic_rubric"):
+        # The prose normalizer drops signs, operators and punctuation. Keep distinct
+        # printed choices such as -4 and 4 or x + 4 and x - 4, even without TeX.
+        choice_task = kind in ("multiple_choice", "multi_select")
+        options = None if written else _choices(q, exact=strict or choice_task)
+        if options and choice_task and len({_norm(o) for o in options}) < len(options):
+            strict = True
+        if options is None and kind != "open_response" and not written:
             # A sheet's writer has no field for choices and writes them into the question. They are the Form's
             # choices when the key names one of them; otherwise the question stays one to write an answer to.
-            found = _stem_choices(stem)
-            if found and _key_choice(found[1], answer):
+            found = _stem_choices(stem, exact=strict or choice_task)
+            if found and choice_task and len({_norm(o) for o in found[1]}) < len(found[1]):
+                strict = True
+            if found and (kind == "multi_select" or (_named_choice(found[1], answer, _one_line) if strict
+                                                     else _key_choice(found[1], answer))):
                 stem, options = found
             elif _norm(answer) in ("true", "false"):      # true or false is a pick, never a word to spell
                 options = ["True", "False"]
@@ -539,15 +561,22 @@ def form_plan(row: dict) -> dict:
         elif rest:
             item["description"] = rest
         # A question answered from the word bank picks its entry, when the key names one and nothing more.
-        banked = _bank_entry(bank, answer) if bank and not options and kind != "open_response" else None
+        banked = _bank_entry(bank, answer) if bank and not options and kind != "open_response" and not strict else None
         right = None
         if options and not duplicate_labels:
-            right = _named_choice(options, answer, _math_choice) if math_options else _choice_answer(options, answer)
-        if entry.get("analytic_rubric"):
+            if strict:
+                right = _named_choice(options, plain_math(answer), _one_line)
+            else:
+                right = _named_choice(options, answer, _math_choice) if math_options else _choice_answer(options, answer)
+        if written:
+            if performance:
+                item["description"] = "\n".join(filter(None, (item.get("description"),
+                    "Show your work to your teacher. You can leave the response box blank.")))
             question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
             manual += 1
         elif options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key
-            rights = _choice_answers(options, answer, _math_choice if math_options else _norm) if not duplicate_labels else None
+            normalize = _one_line if strict else _math_choice if math_options else _norm
+            rights = _choice_answers(options, answer, normalize) if not duplicate_labels else None
             question = {"required": True, "choiceQuestion": {"type": "CHECKBOX", "options": [{"value": o} for o in options]}}
             if rights:
                 question["grading"] = {"pointValue": points, "correctAnswers": {"answers": [{"value": r} for r in rights]}}
@@ -568,17 +597,16 @@ def form_plan(row: dict) -> dict:
                                            "options": [{"value": choice} for choice in choices]},
                         "grading": {"pointValue": points, "correctAnswers": {"answers": [{"value": banked}]}}}
             graded += 1
-        elif kind != "open_response" and entry.get("symbolic_answer"):
-            # Forms compares literal strings and cannot recognize equivalent typed expressions.
+        elif kind != "open_response" and (entry.get("symbolic_answer") or strict or rules.get("required_form")
+                                          or rules["require_units"]):
+            # A Form cannot enforce all notation, letter case or unit rules on a typed answer.
             question = {"required": True, "textQuestion": {"paragraph": False}, "grading": {"pointValue": points}}
             manual += 1
         elif kind != "open_response" and answer and len(answer) <= SHORT_ANSWER and "\n" not in answer \
                 and len(answer.split()) <= SHORT_WORDS and not LONG_ANSWER_WORDS.search(stem):
-            # A key the teacher fixed keeps only the fixed answer: the old alternatives were for the old one.
-            fixed = str(number) in (row.get("key_corrections") or {})
-            accepted = [answer] + ([] if fixed else [
+            accepted = [answer] + [
                 _one_line(a) for a in entry.get("acceptable_alternatives") or []
-                if _one_line(a) and len(str(a)) <= SHORT_ANSWER])
+                if _one_line(a) and len(str(a)) <= SHORT_ANSWER]
             question = {"required": True, "textQuestion": {"paragraph": False},
                         "grading": {"pointValue": points,
                                     "correctAnswers": {"answers": [{"value": a} for a in dict.fromkeys(accepted)]}}}

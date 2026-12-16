@@ -396,6 +396,8 @@ def attach_worksheet_as_assignment(
                 Json(content_json) if content_json is not None else None,
                 Json({
                     "work_order_id": work_order_id or f"SHELF-{activity_id}",
+                    **({"assessment_plan": {"purpose": "unit_test" if row["activity_type"] == "unit_test" else "quiz"}}
+                       if row.get("activity_type") in ("unit_test", "worksheet_quiz") else {}),
                     "output_template_id": "worksheet",
                     "output_format": "html",
                     "design_theme": "retro_earth",

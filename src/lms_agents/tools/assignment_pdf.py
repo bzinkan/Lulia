@@ -62,6 +62,14 @@ def html_for(row: dict, variant: str, *, redraw_grids: bool = True) -> str:
         return ""
     key = "answer_key_html" if normalize_variant(variant) == "teacher" else "student_html"
     html = fp.get(key) or ""
+    if (key == "answer_key_html" and row.get("output_template_id") == "quiz_test"
+            and row.get("key_corrections") and row.get("content_json")):
+        from src.lms_agents.tools.answer_rules import grading_key
+        from src.lms_agents.crews.assignment_crew import render_python_view
+        from src.lms_agents.tools.assessment_flow import without_old_explanations
+        return render_python_view("quiz_test", without_old_explanations(row["content_json"], row["key_corrections"]),
+                                  {"answer_key": grading_key(row, source=True)}, row.get("design_theme"),
+                                  True, row.get("work_order"))
     if html and row.get("output_template_id") == "slide_deck":
         from src.lms_agents.tools.slide_html_builder import current_student_deck_preview
         return current_student_deck_preview(row, html, teacher=normalize_variant(variant) == "teacher")
@@ -125,6 +133,11 @@ def ensure_pdf(
         raise PdfUnavailable("This assignment has no rendered copy yet.")
     version = row.get("version") or 1
     key = pdf_key(assignment_id, version, variant)
+    if normalize_variant(variant) == "teacher" and row.get("key_corrections"):
+        import hashlib
+        import json
+        digest = hashlib.sha256(json.dumps(row["key_corrections"], sort_keys=True).encode()).hexdigest()[:16]
+        key = key.removesuffix(".pdf") + f".{digest}.pdf"
     if row.get("output_template_id") == "slide_deck" and 'data-reading-version="2"' in html:
         key = key.removesuffix(".pdf") + ".slides2.pdf"
     elif 'data-source-layout="2"' in html:

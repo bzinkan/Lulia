@@ -43,7 +43,7 @@ def _assignment(assignment_id: str, teacher_id: str) -> dict:
     with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             "SELECT assignment_id::text, teacher_id::text, status, title, version, output_template_id, design_theme, "
-            "content_json, work_order, answer_key, key_corrections FROM assignments WHERE assignment_id = %s::uuid",
+            "content_json, work_order, answer_key, key_corrections, qa_report FROM assignments WHERE assignment_id = %s::uuid",
             (assignment_id,),
         )
         row = cur.fetchone()
@@ -51,6 +51,9 @@ def _assignment(assignment_id: str, teacher_id: str) -> dict:
         raise HTTPException(404, detail={"code": "not_found", "message": "Material not found."})
     if str(row.get("status") or "complete") not in READY:
         raise HTTPException(409, detail={"code": "not_ready", "message": "Wait until the material is ready."})
+    from src.lms_agents.tools.trust import assessment_hold
+    if reason := assessment_hold(row):
+        raise _unavailable(reason)
     return dict(row)
 
 

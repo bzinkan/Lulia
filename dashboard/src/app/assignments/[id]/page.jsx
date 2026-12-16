@@ -27,6 +27,9 @@ import ExportMenu from '@/components/exports/ExportMenu';
 import GoogleButtons from '@/components/exports/GoogleButtons';
 import VideoWorksheetSource, { VideoAnswerKey } from '@/components/create/VideoWorksheetSource';
 import { keyTermsChips } from '@/lib/keyTerms.mjs';
+import { assessmentLabel } from '@/lib/assessmentPlan.mjs';
+import { assessmentReview, applyKeyCheck } from '@/lib/assessmentReview.mjs';
+import AssessmentReview from '@/components/create/AssessmentReview';
 
 // One-tap refines. Each is a plain message to POST /assignments/{id}/refine;
 // the backend reads the intent (template switch, accommodation, count) itself.
@@ -72,7 +75,9 @@ export default function AssignmentDetail() {
   const slidesMaterial = isStudentSlides(assignment);
   const template = assignment?.output_template_id;
   const templateName = template?.replace(/_/g, ' ');
-  const materialLabel = teacher?.workspace_environment === 'high_school'
+  const review = assessmentReview(assignment);
+  const { blocked } = review;
+  const materialLabel = review.plan ? assessmentLabel(review.plan.purpose) : teacher?.workspace_environment === 'high_school'
     ? studioMaterialLabel(kindOf(template, null, assignment?.work_order?.job), templateName, template)
     : templateName;
   useEffect(() => {
@@ -126,16 +131,22 @@ export default function AssignmentDetail() {
   }, [ownSheet, params.id]);
 
   useEffect(() => {
+    let live = true;
+    let timer;
     async function load() {
       try {
         const data = await apiFetch(`/api/v1/assignments/${params.id}`);
+        if (!live) return;
         setAssignment(data);
+        if (data.status === 'generating') timer = setTimeout(load, 3500);
       } catch (e) {
-        setError(plainError(e, "Lulia couldn't open this sheet. Try again in a moment."));
+        if (live) setError(plainError(e, "Lulia couldn't open this sheet. Try again in a moment."));
       } finally {
-        setLoading(false);
+        if (live) setLoading(false);
       }
     }
+    setLoading(true);
+    setError(null);
     if (params.id) load();
     // A refine navigates here with its summary stashed for one read.
     try {
@@ -145,7 +156,13 @@ export default function AssignmentDetail() {
         window.sessionStorage.removeItem(REFINE_NOTICE_KEY(params.id));
       }
     } catch { /* storage unavailable */ }
+    return () => { live = false; clearTimeout(timer); };
   }, [params.id]);
+
+  async function checkKey(id) {
+    const response = await apiFetch(`/api/v1/assignments/${id}/check-key`, { method: 'POST' });
+    setAssignment(current => applyKeyCheck(current, id, response));
+  }
 
   const reload = useCallback(() => {
     apiFetch(`/api/v1/assignments/${params.id}`).then(setAssignment).catch(() => {});
@@ -268,6 +285,7 @@ export default function AssignmentDetail() {
   const qaReport = assignment.qa_report || {};
   const studentHtml = assignment.student_html || '';
   const keyHtml = assignment.answer_key_html || '';
+  const qaOkay = qaReport.approved && !review.needsReview && !qaReport.edit?.changed?.length && !qaReport.edit?.added?.length;
   const canEdit = !!assignment.editor?.can_edit;
   const showingSlides = tab === 'slides';
   const html = tab === 'teacher' ? keyHtml : showingSlides ? (slidesPreview?.html || '') : studentHtml;
@@ -291,7 +309,7 @@ export default function AssignmentDetail() {
 
   return (
     <div>
-      {printing && (
+      {!blocked && printing && (
         <PrintDialog
           assignmentId={params.id}
           title={assignment.title}
@@ -338,7 +356,7 @@ export default function AssignmentDetail() {
           <VideoWorksheetSource video={assignment.work_order?.browser_material?.video} printable={!isDeck && !generating && !failed} />
         </div>
         <div className="flex flex-wrap gap-2">
-          <UseInClass key={assignment.assignment_id} material={assignment} />
+          {!blocked && <UseInClass key={assignment.assignment_id} material={assignment} />}
           {!ownSheet && <div className="flex rounded-lg overflow-hidden border border-gray-300">
             {slidesMaterial && assignment.status === 'complete' && (
               <button type="button" onClick={() => setTab('slides')} className={toggle(showingSlides)}>
@@ -358,7 +376,7 @@ export default function AssignmentDetail() {
               <Pencil className="w-4 h-4" /> Edit
             </button>
           )}
-          {!ownSheet && assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
+          {!blocked && !ownSheet && assignment.status === 'complete' && assignment.teacher_id === teacher?.teacher_id && (
             <ClassroomDraftButton assignmentId={assignment.assignment_id}
               preferredClassId={assignment.used_class_ids?.includes(printClassId) ? printClassId : undefined} classroom={classroom} title={assignment.title} />
           )}
@@ -367,14 +385,14 @@ export default function AssignmentDetail() {
               <Sparkles className="w-4 h-4" /> Refresh fraction layout
             </button>
           )}
-          {!ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
+          {!blocked && !ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
             <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
               initiallyOpen={studentSlidesRequested && !isDeck && tab === 'student'}
               studentSlidesOnly={!isDeck && !isKeyTerms && ((studentSlidesRequested && tab === 'student') || showingSlides)}
               keyTerms={isKeyTerms}
               label={isDeck ? 'Export teaching slides' : isKeyTerms ? 'Export key terms' : (studentSlidesRequested && tab === 'student') || showingSlides ? 'Export student slides' : 'Export worksheet'} className={btn} />
           )}
-          <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent()} className={btn}>
+          <button type="button" disabled={blocked || !hasStudentCopy || !!busy} onClick={() => printStudent()} className={btn}>
             {busy === 'student' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
             Print
           </button>
@@ -382,13 +400,13 @@ export default function AssignmentDetail() {
             {busy === 'teacher-download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
             {isKeyTerms ? 'Teacher PDF' : 'PDF with key'}
           </button>}
-          <button type="button" disabled={!hasStudentCopy || !!busy} onClick={() => printStudent({ download: true })} className={btn}>
+          <button type="button" disabled={blocked || !hasStudentCopy || !!busy} onClick={() => printStudent({ download: true })} className={btn}>
             {busy === 'student-download' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
             Student PDF
           </button>
           {!ownSheet && <button
             type="button"
-            disabled={!html}
+            disabled={blocked || !html}
             onClick={() => downloadHtml(showingSlides ? stripMarks(html) : html, `${safeTitle} - ${tab === 'teacher' ? 'Answer Key' : showingSlides ? 'Student slides' : 'Student'}.html`)}
             className={btn}
           >
@@ -398,9 +416,14 @@ export default function AssignmentDetail() {
         </div>
       </div>
 
+      {review.isAssessment && assignment.status === 'complete' && (
+        <AssessmentReview key={assignment.assignment_id} assignment={assignment} review={review} returnSearch={back.search}
+          disabled={!!busy || editing || refining || !!printing || !!refineText.trim()}
+          onCheckKey={teacher?.teacher_id && assignment.teacher_id === teacher.teacher_id ? checkKey : null} />
+      )}
       {/* Google in plain sight here too (Phase 200): a teacher who asked for a Google Form looks for it on the
           sheet's own page, and the Export menu hides it. A Form already made answers with its link. */}
-      {!ownSheet && assignment.status === 'complete' && assignment.content_json && assignment.output_template_id !== 'label_diagram'
+      {!blocked && !ownSheet && assignment.status === 'complete' && assignment.content_json && assignment.output_template_id !== 'label_diagram'
         && assignment.teacher_id === teacher?.teacher_id && (
         <GoogleButtons assignmentId={assignment.assignment_id}
           templateId={slidesMaterial ? 'student_slides' : assignment.output_template_id} label="Save to" className="mb-4" />
@@ -515,7 +538,7 @@ export default function AssignmentDetail() {
       <div className={`${editing ? 'lg:order-1 lg:sticky lg:top-4' : 'mb-6'} bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden`}>
         {generating && (
           <div className="p-10 text-center text-gray-500 text-sm flex items-center justify-center gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Still generating. This page updates when you reload.
+            <Loader2 className="w-4 h-4 animate-spin" /> Still generating. This page updates automatically.
           </div>
         )}
         {failed && (
@@ -580,19 +603,19 @@ export default function AssignmentDetail() {
           </div>
         </div>
 
-        <div className={`rounded-xl border shadow-sm p-4 ${qaReport.approved ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
+        <div className={`rounded-xl border shadow-sm p-4 ${qaOkay ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
           <div className="flex items-center gap-2 mb-2">
-            {qaReport.approved
+            {qaOkay
               ? <CheckCircle className="w-4 h-4 text-emerald-600" />
               : <AlertCircle className="w-4 h-4 text-amber-600" />}
-            <span className={`text-sm font-medium ${qaReport.approved ? 'text-emerald-700' : 'text-amber-700'}`}>
+            <span className={`text-sm font-medium ${qaOkay ? 'text-emerald-700' : 'text-amber-700'}`}>
               QA Score: {qaReport.score || 0}/100
             </span>
           </div>
           {qaReport.readability?.review && <p>Review the reading level. The original prose has an estimated Flesch–Kincaid grade of {qaReport.readability.grade_estimate}.</p>}
-          <p className={`text-xs ${qaReport.approved ? 'text-emerald-600' : 'text-amber-600'}`}>
-            {qaReport.edit?.changed?.length || qaReport.edit?.added?.length ? 'You edited this sheet after it was checked'
-              : qaReport.approved ? 'Content approved' : 'Content passed with notes'}
+          <p className={`text-xs ${qaOkay ? 'text-emerald-600' : 'text-amber-700'}`}>
+            {review.needsReview ? 'Needs review' : qaReport.edit?.changed?.length || qaReport.edit?.added?.length ? 'You edited this sheet after it was checked'
+              : qaOkay ? 'Content approved' : 'Needs review'}
           </p>
         </div>
 

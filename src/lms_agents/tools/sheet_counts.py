@@ -33,6 +33,15 @@ _ABOUT_COUNT = re.compile(
     r"\b(?:questions?|problems?|items?|exercises?|shorter|shorten|longer|lengthen|fewer|how many)\b", re.I)
 
 
+def max_requested(template: str) -> int:
+    """A teacher's explicit assessment can be longer than a practice sheet."""
+    return 50 if template == "quiz_test" else MOST
+
+
+def requested_bounds(template: str) -> tuple[int, int]:
+    return (1, max_requested(template)) if template == "quiz_test" else BOUNDS.get(template, (0, 0))
+
+
 def whole(value: Any) -> Optional[int]:
     """A whole number above zero, or None: "10" is 10; "10-12", 0, True and None are not counts."""
     if isinstance(value, bool):
@@ -101,7 +110,8 @@ def settle(order: dict, counts: dict | None) -> dict:
         return {**order, "question_count": 0}
     config = dict(order.get("config") or {})
     asked = whole(config.get("question_count")) if config.get("count_from") == "teacher" else None
-    count = min(asked, MOST) if asked else count_for(str(order.get("output_template_id") or "worksheet"), counts)
+    template = str(order.get("output_template_id") or "worksheet")
+    count = min(asked, max_requested(template)) if asked else count_for(template, counts)
     if not asked:
         config.pop("count_from", None)
     config["question_count"] = order["question_count"] = count
@@ -118,7 +128,7 @@ def for_order(order: dict, template: str, counts: dict | None, grade: Any = None
     count = whole(config.get("question_count")) or whole(order.get("question_count"))
     asked = config.get("count_from") == "teacher" or bool(order.get("confirmed"))
     if count and (asked or count >= FEWEST_UNASKED):
-        return min(count, MOST)
+        return min(count, max_requested(template))
     return count_for(template, counts if counts is not None else clean_counts(None, grade, subject))
 
 

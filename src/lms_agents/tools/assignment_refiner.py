@@ -49,7 +49,7 @@ from src.lms_agents.crews.assignment_crew import (
 )
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.math_notation import unreadable_fields
-from src.lms_agents.tools import reader_text, student_support
+from src.lms_agents.tools import quiz_key, reader_text, student_support
 from src.lms_agents.tools.template_renderer import (
     GLOSSARY_TEMPLATES,
     LAYOUT_TEMPLATES,
@@ -596,6 +596,12 @@ def build_prompt(
         {"type": "text", "text": _REFINE_RULES + "\n" + _constraints_block(constraints, grade, subject)},
     ]
     sections = [f"TEACHER'S REQUEST:\n{intent.message or '(no message)'}"]
+    if intent.template_id == "quiz_test" and work_order.get("assessment_plan"):
+        from src.lms_agents.tools.assessment_plan import writer_block
+        sections.append(writer_block(work_order) + """
+Apply these rules only to changed or added questions. Preserve the teacher's existing answers and scoring
+unless the request changes them. Keep the original point values. Rewrite explanations, scoring criteria and
+choice diagnostics to match any changed answers. An explicit new question count takes precedence here.""")
     if work_order.get("student_support"):
         sections.append(student_support.writer_block(work_order) +
                         " Keep the existing introduction unless the request changes it.")
@@ -1001,7 +1007,7 @@ def study_guide_checks(content: dict) -> list[str]:
 # Answer key: rebuild deterministically, check only what changed
 # ---------------------------------------------------------------------------
 def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict, diff: Diff,
-                   *, same_answer: set[int] | None = None) -> dict:
+                   *, same_answer: set[int] | None = None, quiz: bool = False) -> dict:
     """Carry the original key items for untouched questions (renumbered), write
     fresh items for changed/added ones, drop removed ones, recompute the total.
     ``same_answer`` names changed questions whose answer cannot have changed (only
@@ -1030,12 +1036,47 @@ def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict
                 "points": (prior or {}).get("points", 1) or 1,
                 "scoring_notes": (prior or {}).get("scoring_notes", "") if prior else "",
             }
+            if quiz:
+                item["scoring_notes"] = ""
+                if prior is None:
+                    item["points"] = q.get("points", 1)
         items.append(item)
     rubric = {k: v for k, v in old_rubric.items() if k not in ("answer_key", "total_points", "raw_response")}
     rubric["answer_key"] = items
     from src.lms_agents.tools.humanities_work import update_key
     update_key(new_content, rubric)
     return _recompute_total_points(rubric)
+
+
+def _quiz_changes(old_by_num, new_content, diff, same_answer) -> list[str]:
+    """Keep scoring on layout changes and require a fresh guide if a model changes the answer."""
+    errors = []
+    for question in new_content["questions"]:
+        n = question["question_number"]
+        if n not in diff.touched:
+            continue
+        old = old_by_num.get(n, {}) if n in diff.changed else {}
+        if n in same_answer:
+            visual = question.get("visual")
+            question.clear()
+            question.update(deepcopy(old), visual=visual)
+            continue
+        for field in ("skill", "standard_code", "question_type", "reasoning", "points"):
+            if field in old:
+                question.setdefault(field, old[field])
+        if old.get("question_type") == question.get("question_type") and old.get("response_mode"):
+            question.setdefault("response_mode", old["response_mode"])
+        new_answer = question.get("answer") != old.get("answer")
+        for field in quiz_key.ANSWER_DETAILS:
+            if field != "criteria" and question.get(field) == old.get(field):
+                question.pop(field, None)
+        if old.get("criteria") and not new_answer:
+            question.setdefault("criteria", deepcopy(old["criteria"]))
+        elif new_answer and old.get("criteria") and question.get("criteria") == old["criteria"]:
+            errors.append(f"Question {n} needs fresh scoring criteria matching its new answer.")
+        if (old.get("criteria") or question.get("question_type") in ("open_response", "performance")) and not question.get("criteria"):
+            errors.append(f"Question {n} needs scoring criteria that add up to its points.")
+    return errors
 
 
 def check_changed_answers(client, questions: list[dict], grade: str, subject: str, video_sources=None, *,
@@ -1281,6 +1322,9 @@ def refine_assignment(
         raise RefineUnavailable("These are slides. Say what to change on them.")
     if (source.get("output_template_id") or "") == "teacher_guide":      # changed by the job that writes it (Phase 119)
         raise RefineUnavailable("Open the teacher guide and say what to change there.")
+    corrected = quiz_key.corrected_copy(source)
+    corrected_key = corrected is not source
+    source = corrected
     content = source.get("content_json")
     if not isinstance(content, dict) or not content.get("questions"):
         raise RefineUnavailable(
@@ -1295,6 +1339,11 @@ def refine_assignment(
         message, current_template, len(content.get("questions") or []),
         target_template=target_template, profile_id=profile_id, question_count=question_count,
     )
+    planned = intent.template_id == "quiz_test" and bool(work_order.get("assessment_plan"))
+    if planned and (intent.question_count or 0) > 50:
+        raise RefineUnavailable("A planned assessment can have up to 50 questions.")
+    if intent.template_id != "quiz_test":
+        work_order.pop("assessment_plan", None)
     if not intent.message and not intent.switches_template and not intent.profile_id and not intent.question_count:
         raise ValueError("Say what to change (or pick a template / accommodation).")
 
@@ -1332,7 +1381,8 @@ def refine_assignment(
                 revision_notes=notes or None, picture_notes=picture_notes,
             )
             try:
-                text = _call_claude(client, used_model, system_blocks, user, max_tokens=8192)
+                text = _call_claude(client, used_model, system_blocks, user,
+                                    max_tokens=max(8192, 440 * (intent.question_count or len(content["questions"]))) if planned else 8192)
             except Exception as exc:  # noqa: BLE001
                 if reader_roster is not None:
                     raise RefineFailed("I couldn’t edit this reading. Please try again.") from None
@@ -1375,6 +1425,9 @@ def refine_assignment(
                     if q["question_number"] in diff.changed and _layout_only(old_by_num.get(q["question_number"]), q)
                 }
                 changed_answers = touched - same_answer
+                if planned:
+                    errors.extend(_quiz_changes(old_by_num, new_content, diff, same_answer))
+            if not errors:
                 key_check = check_changed_answers(
                     client, [q for q in new_content["questions"] if q["question_number"] in changed_answers],
                     grade, subject, video_sources=video_sources,
@@ -1387,7 +1440,12 @@ def refine_assignment(
                         + (f"; the checker gets {p.get('suggested_answer')!r}" if p.get("suggested_answer") else "")
                     )
             if not errors:
-                rubric = rebuild_rubric(source.get("answer_key"), content, new_content, diff, same_answer=same_answer)
+                rubric = rebuild_rubric(source.get("answer_key"), content, new_content, diff,
+                                        same_answer=same_answer, quiz=planned)
+                if planned:
+                    errors.extend(quiz_key.key_issues(new_content, rubric))
+                    if len(new_content["questions"]) > 50 or rubric["total_points"] > 500:
+                        errors.append("Keep this assessment within 50 questions and 500 points.")
                 # rebuild_rubric carries citations only for unchanged answers. Every
                 # changed answer needs a fresh citation from the independent checker.
                 verified = {}
@@ -1469,6 +1527,10 @@ def refine_assignment(
                    for field in ("title", "instructions", "word_bank", "passage", "scaffolds", "student_intro"))
     if drawing_report:
         qa_report["drawings"] = drawing_report
+    resize = bool(intent.question_count or intent.adds_questions or
+                  re.search(r"\b(?:remove|drop|cut|delete|shorten|fewer|shorter)\b", intent.message, re.I))
+    quiz_key.review_edit(new_work_order, new_content, rubric, qa_report, resize=resize,
+                         changed=bool(changed_answers or diff.removed or new_text or corrected_key))
     new_id = crew._store_assignment(
         new_work_order, new_content, rubric, qa_report, views,
         generated=bool(set(diff.touched) - same_answer or new_text),
@@ -1590,6 +1652,9 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
         raise RefineUnavailable("A teacher guide keeps its look.")
     if (source.get("output_template_id") or "") == "label_diagram":   # Label the Diagram (Phase 49): a live page, never printed
         raise RefineUnavailable("This is an online activity, not a printed sheet, so it has no look to change.")
+    corrected = quiz_key.corrected_copy(source)
+    corrected_key = corrected is not source
+    source = corrected
     content = source.get("content_json")
     terms = (source.get("output_template_id") or "") == "key_terms"     # words, not questions (Phase 184)
     if not isinstance(content, dict) or not (content.get("groups") if terms else content.get("questions")):
@@ -1626,6 +1691,8 @@ def change_look(source: dict, teacher_id: str, look: str) -> dict:
     if refresh and source.get("assigned_date"):
         new_work_order["_assigned_date"] = str(source["assigned_date"])
     qa_report = dict(source.get("qa_report") or {}) if isinstance(source.get("qa_report"), dict) else {}
+    if corrected_key:
+        quiz_key.review_revision(new_work_order, content, rubric, qa_report, changed=True)
     new_id = crew._store_assignment(
         new_work_order, content, rubric, qa_report, views,
         version=version + 1, source_assignment_id=source_id, pack_id=source.get("pack_id"),
@@ -1651,6 +1718,9 @@ def as_student_slides(source: dict, teacher_id: str, *, student_support: str | N
         raise RefineUnavailable("Only a finished sheet can become slides students fill in.")
     if template_id in ("slide_deck", "label_diagram", "teacher_guide", "own_sheet"):
         raise RefineUnavailable("Slides students fill in are made from a sheet or a topic.")
+    corrected = quiz_key.corrected_copy(source)
+    corrected_key = corrected is not source
+    source = corrected
     content = source.get("content_json")
     if not isinstance(content, dict) or not content.get("questions"):
         raise RefineUnavailable("This sheet is a fixed copy with no stored questions, so it cannot become slides.")
@@ -1694,6 +1764,8 @@ def as_student_slides(source: dict, teacher_id: str, *, student_support: str | N
         new_work_order["_assigned_date"] = str(source["assigned_date"])
     qa_report = dict(source.get("qa_report") or {}) if isinstance(source.get("qa_report"), dict) else {}
     corrections = source.get("key_corrections")
+    if corrected_key:
+        quiz_key.review_revision(new_work_order, content, rubric, qa_report, changed=True)
     new_id = crew._store_assignment(
         new_work_order, content, rubric, qa_report, views, version=version + 1, source_assignment_id=source_id,
         pack_id=source.get("pack_id"), generated=generated, **({"key_corrections": corrections} if corrections else {}),

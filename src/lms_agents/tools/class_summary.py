@@ -8,6 +8,7 @@ import re
 from src.lms_agents.tools import answer_matcher, answer_rules, gradebook
 from src.lms_agents.tools.class_materials import kind_of
 from src.lms_agents.tools.grade_review import CREDIT_LINE, review_state
+from src.lms_agents.tools.quiz_key import scoring_rules, selected_positions
 
 CREDIT_PERCENT = 100 * Decimal(str(CREDIT_LINE))
 MIN_PAPERS = 5
@@ -40,9 +41,85 @@ def _paper_order(paper):
     return paper["name"].casefold(), paper["submission_id"]
 
 
+def _choice_evidence(item, rows):
+    """Show a possible explanation only for repeated, identifiable wrong choices.
+    The label comes from the authored question, never from a student's response.
+    """
+    from src.lms_agents.tools.assessment_quality import _choices
+
+    question = item["question"]
+    notes = question.get("misconceptions")
+    if question.get("question_type") not in ("multiple_choice", "multi_select") or not isinstance(notes, list):
+        return []
+    options = _choices(question)
+    if len(notes) != len(options) or not all(options) or len(set(options)) != len(options):
+        return []
+    key = selected_positions(question, item["correct_answer"])
+    if not key or any(notes[i] for i in key):
+        return []
+    counts = Counter()
+    for row in rows:
+        if row["points_earned"] >= row["points_possible"]:
+            continue
+        picked = selected_positions(question, row["student_response"])
+        if picked:
+            counts.update(picked - key)
+    return [{"choice": chr(65 + i), "students": count, "possible_reason": notes[i].strip()}
+            for i, count in counts.most_common() if count >= MIN_SAME and count >= MIN_SHARE * len(rows)
+            and isinstance(notes[i], str) and notes[i].strip()]
+
+
+def review_priority(questions):
+    """Use the same evidence threshold on the class card and on a single skill's follow-up."""
+    eligible = []
+    for q in questions:
+        if q["old_key"] or q["marked"] < MIN_PAPERS or q["marked"] - q["right"] < MIN_SAME:
+            continue
+        shared = next((answer for answer in q["answers"] if answer["shared"]), None)
+        if shared or q["needs_look"] or q.get("choice_evidence"):
+            eligible.append((q, shared))
+    return max(eligible, key=lambda pair: (pair[1]["students"] if pair[1] else 0,
+                                         pair[0]["possible"] - pair[0]["earned"], -pair[0]["n"]), default=None)
+
+
+def _skill_results(items, questions, grades):
+    """Weight by actual available points. An unmarked question contributes neither a zero nor a paper."""
+    groups = {}
+    for result in questions:
+        n = result["n"]
+        q = items[n]["question"]
+        skill = q.get("skill")
+        code = q.get("standard_code")
+        skill = " ".join(skill.split()) if isinstance(skill, str) else ""
+        code = code.strip() if isinstance(code, str) else ""
+        if not result["marked"] or not (skill or code):
+            continue
+        group = groups.setdefault((skill.casefold(), code), {"name": skill or code, "code": code, "items": []})
+        group["items"].append(result)
+    out = []
+    for group in groups.values():
+        selected = group.pop("items")
+        numbers = [q["n"] for q in selected]
+        marks = [row for n in numbers for row in grades[n]]
+        papers = len({row["submission_id"] for row in marks})
+        earned = sum(row["points_earned"] for row in marks)
+        possible = sum(row["points_possible"] for row in marks)
+        old = sum(q["old_key"] for q in selected)
+        priority = review_priority(selected) if not old else None
+        out.append({**group, "questions": numbers, "papers": papers, "marked": len(marks),
+                    "earned": float(earned), "possible": float(possible),
+                    "percent": float(round(100 * earned / possible, 1)),
+                    "needs_look": 100 * earned < CREDIT_PERCENT * possible,
+                    "limited": len(numbers) < 2 or papers < MIN_PAPERS,
+                    "old_key": old, "follow_up": priority[0]["n"] if priority else None})
+    return sorted(out, key=lambda group: (group["percent"], group["questions"][0]))
+
+
 def _question(item, rows, counted):
     n, key = item["question_number"], item["correct_answer"]
     question = item["question"]
+    rules = scoring_rules(question)
+    literal = bool(item.get("symbolic_answer") or rules["case_sensitive"] or rules["punctuation_sensitive"])
     rubric = item.get("analytic_rubric") or {}
     result = {
         "n": n, "text": question.get("question_text") or f"Question {n}",
@@ -78,10 +155,12 @@ def _question(item, rows, counted):
             bucket = "blank" if blank else "wrong"
         result[bucket] += 1
         if not (rubric or blank or score_only):
-            group = _answer_group(wrote, bool(item.get("symbolic_answer")))
+            group = _answer_group(wrote, literal)
             groups[group].append((wrote, paper))
 
     result["papers"].sort(key=_paper_order)
+    if not result["old_key"] and len(rows) >= MIN_PAPERS:
+        result["choice_evidence"] = _choice_evidence(item, rows)
     result["needs_look"] = result["possible"] > 0 and 100 * result["earned"] < CREDIT_PERCENT * result["possible"]
     result["earned"], result["possible"] = float(result["earned"]), float(result["possible"])
     for criterion in rubric.get("criteria", []):
@@ -141,6 +220,7 @@ def build(cur, teacher_id, assignment_id, class_id):
     cur.execute(
         """SELECT a.title, a.questions, a.answer_key, a.content_json, a.key_corrections, a.output_template_id,
                   a.work_order->>'delivery' AS delivery, a.work_order->>'sheet_job' AS job,
+                  a.work_order->'assessment_plan'->>'purpose' AS purpose,
                   a.work_order ? 'class_game_id' AS game
              FROM assignments a JOIN classes c ON c.teacher_id = a.teacher_id
             WHERE a.teacher_id = %s::uuid AND a.assignment_id = %s::uuid AND c.class_id = %s::uuid""",
@@ -215,8 +295,10 @@ def build(cur, teacher_id, assignment_id, class_id):
     return {
         "assignment_id": assignment_id, "class_id": class_id, "title": assignment["title"],
         "kind": kind_of(assignment["output_template_id"], assignment["delivery"], assignment["job"], assignment["game"]),
+        "purpose": assignment.get("purpose") if assignment["output_template_id"] == "quiz_test" else None,
         "waiting": waiting, "left_out": len(newest) - len(kept), "counted": len(totals),
         "average": float(round(sum(percentages) / len(percentages), 1)) if percentages else None,
         "credit_line_percent": float(CREDIT_PERCENT), "under": under,
         "questions": questions, "patterns": patterns, "to_name": len(patterns),
+        "skills": _skill_results(items, questions, grades),
     }
