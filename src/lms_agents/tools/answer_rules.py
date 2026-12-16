@@ -27,7 +27,7 @@ from math import gcd
 from typing import Any, Optional
 
 from src.lms_agents.tools.math_notation import has_math, plain_fields, plain_math
-from src.lms_agents.tools.quiz_key import criteria_for, scoring_rules, selected_positions, teacher_scored
+from src.lms_agents.tools.quiz_key import ambiguous_selection, criteria_for, scoring_rules, selected_positions, teacher_scored
 
 READ_SURE = 0.7                 # below this the reader is not sure what the page says
 
@@ -721,6 +721,9 @@ def score_answer(question: dict, key_item: dict, response: Any, confidence: Opti
     if key_item.get("analytic_rubric"):
         # This score waits for the teacher's criterion selections, including an apparently blank response.
         return {"share": 0.0, "decided_by": "none", "needs_review": True, "reason": "Score the writing rubric."}
+    if ambiguous_selection(question or {}, response):
+        return {"share": 0.0, "decided_by": "none", "needs_review": True,
+                "reason": "A letter could refer to two choices. Check the original response and enter the mark."}
     if key_item.get("review_criteria"):
         return {"share": 0.0, "decided_by": "none", "needs_review": True,
                 "reason": "The key changed. Review the scoring criteria and enter the mark."}

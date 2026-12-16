@@ -76,6 +76,9 @@ def _review_choices(q, label, answer, positions, issues, advice):
         return
     if len(set(options)) != len(options):
         issues.append(f"{label} repeats a choice.")
+    from src.lms_agents.tools.quiz_key import ambiguous_labels
+    if ambiguous_labels(options):
+        issues.append(f"{label} uses an answer that could mean another choice's letter. Spell out the options.")
     rules = q.get("scoring_rules") if isinstance(q.get("scoring_rules"), dict) else {}
     numbers = []
     for option in options:

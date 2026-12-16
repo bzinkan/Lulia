@@ -45,6 +45,23 @@ def teacher_scored(question: dict) -> bool:
                for field in ("question_type", "response_mode"))
 
 
+def ambiguous_labels(options: list[str]) -> set[str]:
+    """A single letter can denote the printed option or a different option's position."""
+    return {text.upper() for i, text in enumerate(options)
+            if re.fullmatch(r"[a-zA-Z]", text)
+            and (position := ord(text.upper()) - 65) < len(options) and position != i}
+
+
+def ambiguous_selection(question: dict, response) -> bool:
+    from src.lms_agents.tools.assessment_quality import _choices
+
+    if question.get("question_type") not in ("multiple_choice", "multi_select"):
+        return False
+    labels = ambiguous_labels(_choices(question))
+    return bool(labels and any(part.strip().upper() in labels
+                               for part in re.split(r"[;,\n]|\s+and\s+", str(response), flags=re.I)))
+
+
 def selected_positions(question: dict, response) -> set[int] | None:
     """Map printed letters or option text to the same positions used in assessment QA.
     A partial reading of a multi-select answer is never a complete selection.

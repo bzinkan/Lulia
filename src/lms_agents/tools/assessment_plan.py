@@ -405,6 +405,7 @@ Label every question in the JSON with:
   or required_form set to decimal, fraction, simplest, percent, mixed or improper. Never infer these from the subject alone.
 For choice questions, print options once, via visual.type picture_choice with options and words:true for printed words,
 or newline-separated A. B. C. options in question_text after a question mark when the visual is used for evidence.
+Avoid bare option letters that could mean another position (use Note C or District A).
 Use the exact choice text as the answer. For multi_select ask to select all and list all correct choices as a
 single semicolon-separated string.
 Make each wrong option reflect a DIFFERENT plausible student error. Include misconceptions, a teacher-only

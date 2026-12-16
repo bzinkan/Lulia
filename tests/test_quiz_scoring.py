@@ -68,6 +68,20 @@ def test_grade_one_quiz_keeps_assessment_type_and_separates_scoring_criteria():
         assert ("Capital A • 1 pt" in page) == teacher
 
 
+def test_ambiguous_letter_choice_waits_for_a_teacher():
+    from src.lms_agents.tools.assessment_quality import assess
+    from src.lms_agents.tools.assessment_plan import make_plan
+
+    row = row_for("Which note?", "C", question_type="multiple_choice",
+                  visual={"type": "picture_choice", "words": True, "options": ["C", "D", "F"]})
+    plan = make_plan({"topic": "Tonic", "question_count": 1, "assessment_plan": {"purpose": "quiz"}})
+    report = assess(row["content_json"], plan, row["answer_key"])
+    assert any("another choice's letter" in issue for issue in report["issues"])
+    assert mark(row, "C")["needs_review"] and mark(row, "C")["decided_by"] == "none"
+    assert mark(row, "A")["share"] == 1
+    assert mark(row, "F")["share"] == 0
+
+
 def test_item_overrides_and_old_tolerant_grading():
     assert mark(row_for("What star?", "The Sun"), "sun.")["share"] == 1
     assert mark(row_for("Write the contraction.", "it's"), "it’s")["share"] == 1
