@@ -17,6 +17,37 @@ export function filesToChoose(papers) {
   return [...new Set((papers || []).filter((p) => p.status === 'needs_file').flatMap((p) => p.file_ids || []))];
 }
 
+// New means a turn-in since the last review. Classroom's "late" flag says whether the due date passed.
+// Keep the usual grading and Drive rules, but never include a started, reclaimed or returned copy here.
+export function newSubmissions(papers = []) {
+  const pending = [];
+  const rest = [];
+  for (const row of papers) {
+    if (row.new_submission === 'new' || row.new_submission === 'resubmitted') pending.push(row);
+    else rest.push(row);
+  }
+  const current = pending.filter((p) => p.turned_in && !p.returned);
+  return {
+    rows: pending.length ? [...pending, ...rest] : papers,
+    toGrade: gradable(current),
+    files: filesToChoose(current),
+    resubmitted: pending.filter((p) => p.new_submission === 'resubmitted').length,
+  };
+}
+
+/** What the class list and the assignment say about the same checks, in the teacher's local time. */
+export function watchSummary(watch, now = Date.now()) {
+  if (!watch) return { active: false, status: '', checked: '' };
+  const date = { month: 'short', day: 'numeric' };
+  const active = Date.parse(watch.until) > now;
+  const status = active ? `Checking until ${new Date(watch.until).toLocaleDateString(undefined, date)}`
+    : watch.until ? 'Checks ended' : 'Checks stopped';
+  const checked = watch.last_checked ? `Last checked ${new Date(watch.last_checked).toLocaleString(undefined, {
+    ...date, hour: 'numeric', minute: '2-digit',
+  })}` : '';
+  return { active, status, checked };
+}
+
 /** Drafts with nothing flagged, which can be approved together. */
 export function approvable(papers) {
   return (papers || []).map((p) => p.paper).filter((paper) => paper?.review_state === 'ready').map((paper) => paper.submission_id);

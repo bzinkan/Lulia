@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="December 9, 2026"
+      updated="December 16, 2026"
       intro="Lulia Lesson Lab helps teachers plan, make, print, scan and grade classwork. This page explains what we collect to do that, who helps us run it, and what you can do about it. We do not sell personal information, and we do not show ads."
     >
       <LegalSection title="What we collect">
@@ -41,7 +41,8 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="When you grade work from Google Classroom">
-        <p>Lulia reads student work from Google Classroom only when you open Grade from Classroom, and only for assignments that give each student a copy of Google Slides or hold a Google Forms quiz. It sees who is in the course and who turned the assignment in, and it opens the copies you choose in Google&apos;s file chooser. For a quiz it reads the Form&apos;s responses, from a Form Lulia made or one you chose.</p>
+        <p>Lulia reads student answers from Google Classroom only when you open Grade from Classroom, and only for assignments that give each student a copy of Google Slides or hold a Google Forms quiz. It sees who is in the course and who turned the assignment in, and it opens the copies you choose in Google&apos;s file chooser. For a quiz it reads the Form&apos;s responses, from a Form Lulia made or one you chose.</p>
+        <p>You can turn on alerts for a class in Grade from Classroom. For 30 days after you grade an assignment, Lulia checks Classroom hourly for new submissions and resubmissions. It keeps track of submission status, including when work was turned in and whether it was late, to show alerts on Today and Grades. These checks do not open student files, read answers or change grades. For quizzes, alerts depend on Classroom recording a turn-in. You can stop or extend checks for an assignment or turn alerts off for the class.</p>
         <p>For slides or a Form you made yourself, Lulia also opens the file you choose and drafts the answers it needs from the file&apos;s own words, with the names on your class lists replaced by tokens; you check that key before anything is graded.</p>
         <p>The name and email address on a response are used to find the student it is from. They do not go to an AI service, and Lulia keeps only a one-way code of them, so it knows the same student on your next quiz. On slides, Lulia reads the answers students typed and does not read the cover, or any box for a name. Most answers are checked by code. An answer that needs judgment is sent to an AI service with the names on your class lists replaced by tokens. Lulia keeps the answers and the grade with the paper you review, and a link to the copy or response. It does not keep the copy or the student&apos;s Google account ID.</p>
         <p>Scores go to Google Classroom only when you send them, as draft grades that students see after you return the work.</p>

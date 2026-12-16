@@ -17,6 +17,7 @@ import UpcomingCard from '@/components/dashboard/UpcomingCard';
 import ReadyMadeThisWeek from '@/components/dashboard/ReadyMadeThisWeek';
 import { MorningNote } from '@/components/lulia/LuliaToday';
 import { useLulia } from '@/components/lulia/LuliaContext';
+import ClassroomAlerts from '@/components/grading/ClassroomAlerts';
 
 export default function DashboardPage() {
   const { data, loading } = useDashboardHome();
@@ -36,6 +37,7 @@ export default function DashboardPage() {
     <div className={`${styles.page} space-y-6 max-w-[1400px] mx-auto`}>
       <TodayLesson key={activeClassId || 'none'} />
       <MorningNote />
+      <ClassroomAlerts alerts={lulia?.today?.classroom_alerts} />
       {!lulia?.today && lulia?.failed && <HeroBanner data={data} loading={loading} />}
       <QuickActions />
 

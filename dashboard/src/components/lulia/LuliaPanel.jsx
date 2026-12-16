@@ -1,5 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { classroomHeading, classroomPending } from '@/lib/classroomAlerts.mjs';
 import { usePathname } from 'next/navigation';
 import { Loader2, Send, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -157,13 +159,15 @@ export default function LuliaPanel() {
 
   if (!lulia) return null;
   const items = lulia.today?.items || [];
+  const pending = classroomPending(lulia.today?.classroom_alerts);
+  const total = items.length + pending;
 
   if (!open) {
     return (
       <button
         type="button"
         onClick={() => toggle(true)}
-        aria-label={`Open Lulia. ${waitingLine(items.length)}.`}
+        aria-label={`Open Lulia. ${waitingLine(total)}.`}
         className="lulia-launch action-primary fixed right-0 bottom-24 z-40 flex items-center gap-1.5 pl-3 pr-2.5 min-h-[44px] rounded-l-xl text-[13px] font-extrabold shadow-lg"
       >
         <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" className="shrink-0">
@@ -175,7 +179,7 @@ export default function LuliaPanel() {
           </g>
         </svg>
         Lulia
-        {items.length > 0 && <span className="min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center text-[11.5px]" style={{ background: 'white', color: '#8F3D2B' }}>{items.length}</span>}
+        {total > 0 && <span className="min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center text-[11.5px]" style={{ background: 'white', color: '#8F3D2B' }}>{total}</span>}
       </button>
     );
   }
@@ -189,7 +193,7 @@ export default function LuliaPanel() {
       <header className="flex items-center gap-2 px-4 py-3" style={{ borderBottom: '1px solid var(--border)', background: 'var(--warm-card)' }}>
         <div className="flex-1 min-w-0">
           <h2 className="font-serif text-[22px] leading-none" style={{ color: 'var(--text-dark)' }}>Lulia</h2>
-          <p className="text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>{waitingLine(items.length)}</p>
+          <p className="text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>{waitingLine(total)}</p>
         </div>
         <button type="button" aria-label="Close Lulia" onClick={() => toggle(false)} className="w-11 h-11 flex items-center justify-center rounded-xl" style={{ color: 'var(--text-mid)' }}>
           <X className="w-5 h-5" />
@@ -207,7 +211,13 @@ export default function LuliaPanel() {
           <p className="text-[13.5px] font-semibold px-1" style={{ color: 'var(--text-mid)' }}>Your list is on this page.</p>
         )}
         {!besideList && items.map((item) => <ItemCard key={item.item_id} item={item} compact />)}
-        {lulia.today && items.length === 0 && (
+        {pending > 0 && (
+          <Link href="/grades" onClick={() => { if (!docked) toggle(false); }}
+            className="block px-1 text-sm font-bold underline text-[var(--coral-dark)]">
+            {classroomHeading(pending)}
+          </Link>
+        )}
+        {lulia.today && total === 0 && (
           <p className="text-[13.5px] font-semibold px-1" style={{ color: 'var(--text-mid)' }}>You are caught up{activeClass ? ` in ${activeClass.name}` : ''}. Lulia will speak up when something changes.</p>
         )}
         {!besideList && <LaterList items={lulia.today?.later} />}

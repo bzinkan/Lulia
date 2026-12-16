@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from src.lms_agents.tools import google_integration_sync as sync
-from src.lms_agents.tools import form_answers, own_slides, slide_answers, student_slides
+from src.lms_agents.tools import classroom_watch, form_answers, own_slides, slide_answers, student_slides
 from src.lms_agents.tools.google_exports import FORMS
 from src.lms_agents.tools.google_integration_sync import CLASSROOM, DRIVE, SyncError, _q, api_for, transaction
 
@@ -84,7 +84,8 @@ def _context(teacher_id: str, class_id: str) -> dict:
     if not provider_enabled("classroom") or not provider_enabled("drive"):
         raise SyncError("disabled", "Grading from Google Classroom is unavailable.", 404)
     with transaction() as cur:
-        cur.execute("SELECT name FROM classes WHERE class_id=%s::uuid AND teacher_id=%s", (class_id, teacher_id))
+        cur.execute("SELECT name, classroom_watch_enabled FROM classes WHERE class_id=%s::uuid AND teacher_id=%s",
+                    (class_id, teacher_id))
         cls = cur.fetchone()
         if not cls:
             raise SyncError("class_not_found", "Class not found.", 404)
@@ -144,7 +145,8 @@ def _context(teacher_id: str, class_id: str) -> dict:
         reuses: dict[str, set] = {}
         for row in cur.fetchall():
             reuses.setdefault(row["assignment_id"], set()).add(row["class_id"])
-    return {"class_name": cls["name"], "revision": classroom["revision"], "same_drive": same_drive,
+    return {"class_name": cls["name"], "watch_enabled": cls["classroom_watch_enabled"],
+            "revision": classroom["revision"], "same_drive": same_drive,
             "courses": courses, "linked": linked, "files": files, "forms": forms, "unlinked": unlinked, "reuses": reuses}
 
 
@@ -280,7 +282,7 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
     first, with counts: the ones Lulia made, and the teacher's own (which wait for a setup until it is done)."""
     ctx = await asyncio.to_thread(_context, teacher_id, class_id)
     out = {"class_name": ctx["class_name"], "drive_ready": ctx["same_drive"], "linked": bool(ctx["courses"]),
-           "slides_made": bool(ctx["files"] or ctx["forms"]), "work": []}
+           "slides_made": bool(ctx["files"] or ctx["forms"]), "work": [], "watch_enabled": ctx["watch_enabled"]}
     if not ctx["courses"]:
         return out
     api = await _classroom(teacher_id, ctx)
@@ -317,11 +319,15 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
 
     async def states(item):
         course_id, row, _ = item
+        # A shared homeroom needs the teacher's roster match to seed a previously graded assignment.
+        history = ",late,submissionHistory(stateHistory(state,stateTimestamp))" if (
+            ctx["watch_enabled"] and course_id in rosters) else ""
         return await api.pages(_submissions_url(course_id, str(row["id"])), "studentSubmissions", {
-            "pageSize": 100, "fields": "nextPageToken,studentSubmissions(id,userId,state)"})
+            "pageSize": 100, "fields": f"nextPageToken,studentSubmissions(id,userId,state{history})"})
 
     counted = await _each(found, states)
     graded = await asyncio.to_thread(_graded_counts, teacher_id, class_id)
+    scoped = {}
     sent = await _responses_sent(teacher_id, ctx, [sheet for _, _, sheet in found])
     for (course_id, row, sheet), submissions in zip(found, counted):
         form = _is_form(sheet, row)
@@ -330,6 +336,8 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
             roster = rosters.get(course_id)
             submissions = [s for s in submissions if str(s.get("userId")) in roster or
                            str(s.get("id")) in done.get("ids", [])] if roster is not None else None
+            if ctx["watch_enabled"] and submissions is not None:
+                scoped[course_id, str(row["id"])] = (sheet["assignment_id"], submissions)
         out["work"].append({
             "course_id": course_id, "course": ctx["courses"][course_id], "coursework_id": str(row["id"]),
             "title": str(row.get("title") or (sheet or {}).get("title") or ("Google Forms quiz" if form else "Student slides"))[:300],
@@ -344,6 +352,10 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
             "started": None if submissions is None else 0 if form else sum(s.get("state") in STARTED for s in submissions),
             "graded": int(done.get("graded") or 0), "approved": int(done.get("approved") or 0),
         })
+    if ctx["watch_enabled"]:
+        watches = await asyncio.to_thread(classroom_watch.listed, teacher_id, class_id, scoped)
+        for item in out["work"]:
+            item["watch"] = watches.get((item["course_id"], item["coursework_id"]))
     return out
 
 
@@ -382,6 +394,10 @@ def _graded_counts(teacher_id: str, class_id: str) -> dict:
 # ---------------------------------------------------------------------------
 def _submissions_url(course_id: str, coursework_id: str) -> str:
     return f"{CLASSROOM}/courses/{_q(course_id)}/courseWork/{_q(coursework_id)}/studentSubmissions"
+
+
+def _submission_fields(ctx):
+    return SUBMISSION_FIELDS + (",submissionHistory(stateHistory(state,stateTimestamp))" if ctx["watch_enabled"] else "")
 
 
 async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id: str, *, setup: bool = False,
@@ -563,7 +579,7 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
     form = sheet.get("kind") == FORM
     people = await _people(api, course_id)
     submissions = await api.pages(_submissions_url(course_id, coursework_id), "studentSubmissions", {
-        "pageSize": 100, "fields": f"nextPageToken,studentSubmissions({SUBMISSION_FIELDS})"})
+        "pageSize": 100, "fields": f"nextPageToken,studentSubmissions({_submission_fields(ctx)})"})
     matched, stored, blank = await asyncio.gather(
         asyncio.to_thread(_match, teacher_id, class_id, people),
         asyncio.to_thread(_stored, teacher_id, class_id, course_id, coursework_id),
@@ -620,10 +636,19 @@ async def work_detail(teacher_id: str, class_id: str, course_id: str, coursework
     if view and _unplaced(view):
         seen = {student_id: turned_in or None for student_id, turned_in in seen.items()}
     await asyncio.to_thread(_record_turn_ins, class_id, sheet["assignment_id"], seen, whole=True)
+    title = str(work.get("title") or sheet["title"] or ("Google Forms quiz" if form else "Student slides"))[:300]
+    watch, pending = None, {}
+    if ctx["watch_enabled"]:
+        watch, pending = await asyncio.to_thread(
+            classroom_watch.detail, teacher_id, class_id, course_id, coursework_id, sheet["assignment_id"], title,
+            [s for s in submissions if s.get("id")], shared=_shared_roster(ctx, sheet, course_id),
+        )
+    for item in rows:
+        item["new_submission"] = pending.get(item["id"], {}).get("pending")
     points = work.get("maxPoints")
     return {
         "course_id": course_id, "course": ctx["courses"][course_id], "coursework_id": coursework_id,
-        "title": str(work.get("title") or sheet["title"] or ("Google Forms quiz" if form else "Student slides"))[:300],
+        "title": title, "watch_enabled": ctx["watch_enabled"], "watch": watch,
         "url": _classroom_url(work.get("alternateLink"), course_id), "due": _due(work), "kind": FORM if form else "slides",
         "form": view,
         "assignment_id": sheet["assignment_id"], "class_name": ctx["class_name"], "papers": rows,
@@ -964,7 +989,7 @@ def _fingerprint(read: slide_answers.Answers, key: Any = None) -> str:
 
 def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, read: slide_answers.Answers, *,
                      match: Optional[dict], name: str, file: dict, modified: str, key: Any = None,
-                     form: Optional[dict] = None) -> dict:
+                     watch_submission: Optional[dict] = None, form: Optional[dict] = None) -> dict:
     """Grade one copy and put it in the place of the student's earlier draft of it. SYNC: run it on a thread.
     ``form`` is what only a Form's response has: ``{marks, only, who, notes}`` (``_read_response``)."""
     from src.lms_agents.crews.grading_crew import delete_submission, grade_typed_copy
@@ -991,6 +1016,8 @@ def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, r
                                 (student_id, match["label"], claim["submission_id"]))
                 cur.execute("UPDATE classroom_papers SET file_modified=%s, file_url=%s, grading_until=NULL, graded_at=NOW() "
                             "WHERE paper_id=%s::uuid", (modified, file["url"], claim["paper_id"]))
+                if watch_submission:
+                    classroom_watch.graded(cur, teacher_id, class_id, claim["paper_id"], watch_submission, sheet["title"])
                 return {"status": "unchanged", "submission_id": claim["submission_id"]}
     # A student the teacher already named keeps that name.
     if earlier and earlier["student_id"]:
@@ -1025,6 +1052,8 @@ def _grade_and_store(teacher_id: str, class_id: str, sheet: dict, claim: dict, r
                       note=%s, graded_at=NOW(), grading_until=NULL WHERE paper_id=%s::uuid""",
             (result["submission_id"], print_hash, modified, file["url"], " ".join(notes) or None, claim["paper_id"]),
         )
+        if watch_submission:
+            classroom_watch.graded(cur, teacher_id, class_id, claim["paper_id"], watch_submission, sheet["title"])
         lulia_watchers.touch(cur, teacher_id)
     return {"status": "graded", "submission_id": result["submission_id"], "flagged": len(result["flagged_questions"])}
 
@@ -1088,6 +1117,7 @@ async def _grade_response(ctx: dict, api, teacher_id: str, class_id: str, course
         done = await asyncio.to_thread(
             _grade_and_store, teacher_id, class_id, sheet, claim, got["read"], match=matched.get(user_id),
             name=people.get(user_id, ""), file=got["file"], modified=got["modified"], key=got["key"], form=got["form"],
+            watch_submission=submission if ctx["watch_enabled"] else None,
         )
     except BaseException:
         await asyncio.shield(asyncio.to_thread(_release, claim["paper_id"]))
@@ -1101,14 +1131,19 @@ async def _graded(done: dict, teacher_id: str, class_id: str, course_id: str, co
 
 
 async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework_id: str, google_submission_id: str,
-                      response_id: Optional[str] = None) -> dict:
+                      response_id: Optional[str] = None, *, only_new: bool = False) -> dict:
     """Read and grade one student's copy, turned in or not. Nothing counts until the teacher approves it. A copy
     that was not turned in and has nothing typed in it is not graded (``status`` "blank"): the student stays
     not turned in. A Form's response is graded the same way; ``response_id`` is one the teacher said is this
     student's."""
     ctx, api, work, sheet = await _target(teacher_id, class_id, course_id, coursework_id, require_roster=True)
     submission = await api.json("GET", f"{_submissions_url(course_id, coursework_id)}/{_q(google_submission_id)}",
-                                params={"fields": SUBMISSION_FIELDS})
+                                params={"fields": _submission_fields(ctx)})
+    if only_new:
+        await asyncio.to_thread(classroom_watch.require_pending, teacher_id, class_id, course_id,
+                                coursework_id, sheet["assignment_id"], submission)
+    if ctx["watch_enabled"]:
+        sheet = {**sheet, "title": str(work.get("title") or sheet.get("title") or "Classroom assignment")[:300]}
     if sheet.get("kind") == FORM:
         return await _grade_response(ctx, api, teacher_id, class_id, course_id, coursework_id, submission, sheet,
                                      google_submission_id, response_id)
@@ -1161,6 +1196,7 @@ async def grade_paper(teacher_id: str, class_id: str, course_id: str, coursework
         done = await asyncio.to_thread(
             _grade_and_store, teacher_id, class_id, sheet, claim, read, match=match, name=people.get(user_id, ""),
             file=file, modified=modified, key=key,
+            watch_submission=submission if ctx["watch_enabled"] else None,
         )
     except BaseException:
         await asyncio.shield(asyncio.to_thread(_release, claim["paper_id"]))
