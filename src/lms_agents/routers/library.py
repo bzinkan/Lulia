@@ -9,6 +9,7 @@ from src.lms_agents.routers.class_folder import _class_or_404, get_db
 from src.lms_agents.tools import storage
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.class_materials import kind_of, label_of
+from src.lms_agents.tools.library_units import UnitIndex, class_units
 
 router = APIRouter(prefix="/library/work", tags=["Content Library"])
 log = logging.getLogger(__name__)
@@ -30,9 +31,14 @@ def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_te
                 raise HTTPException(404, "Studio period not found.")
         if class_id:
             _class_or_404(cur, str(class_id), teacher_id)
+        folders = UnitIndex(class_units(cur, teacher_id, str(class_id)) if class_id else [])
         scope = {"teacher": teacher_id, "class": str(class_id) if class_id else None}
         cur.execute(
             """SELECT a.assignment_id AS id, a.title, a.status, a.created_at, a.version,
+                      a.source_assignment_id, a.plan_id, a.assigned_date, a.standards_ids, a.work_order->>'topic' AS topic,
+                      a.work_order#>>'{textbook_lesson,key}' AS book_key,
+                      a.work_order#>>'{textbook_lesson,title}' AS book_title,
+                      a.work_order#>>'{key_terms,name}' AS terms,
                       a.output_template_id AS template, a.work_order->>'delivery' AS delivery,
                       a.work_order->>'sheet_job' AS job, a.work_order ? 'class_game_id' AS game,
                       a.file_paths->>'activity_url' AS activity_url,
@@ -54,8 +60,28 @@ def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_te
                         AND sc.teacher_id = %(teacher)s::uuid AND sc.class_id = %(class)s::uuid))""",
             scope,
         )
+        assignments = cur.fetchall()
+        cur.execute(
+            """SELECT plan_id AS id, COALESCE(NULLIF(plan_data->>'title', ''), 'Lesson plan') AS title,
+                      plan_data#>>'{focus,unit_id}' AS focus_id, plan_data#>>'{focus,unit_name}' AS focus_name,
+                      jsonb_path_query_array(plan_data, '$.daily_plans[*].pacing_lesson') AS lessons,
+                      duration_type, status, week_start_date, created_at
+                 FROM lesson_plans WHERE teacher_id = %(teacher)s::uuid AND status <> 'discarded'
+                  AND class_id IS NOT DISTINCT FROM %(class)s::uuid""",
+            scope,
+        )
+        plans = cur.fetchall()
+        cur.execute(
+            """SELECT game_id AS id, title, status, created_at AT TIME ZONE 'UTC' AS created_at,
+                      source->'assignment_ids' AS sheets, source->>'assignment_id' AS assignment_id, source->>'topic' AS topic
+                 FROM class_games WHERE teacher_id = %(teacher)s::uuid
+                  AND class_id = %(class)s::uuid AND status IN ('ready', 'writing')""",
+            scope,
+        )
+        games = cur.fetchall()
+        filed = folders.file_work(assignments, plans, games) if folders.units else {}
         items = []
-        for row in cur.fetchall():
+        for row in assignments:
             kind = kind_of(row["template"], row["delivery"], row["job"], row["game"])
             category = {"slides": "slides", "student_slides": "slides", "activity": "activities"}.get(kind, "print")
             items.append({
@@ -64,25 +90,17 @@ def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_te
                 "label": label_of(kind, row["template"]), "activity_url": row["activity_url"],
                 "has_student_work": row["has_student_work"],
             })
-        cur.execute(
-            """SELECT plan_id AS id, COALESCE(NULLIF(plan_data->>'title', ''), 'Lesson plan') AS title,
-                      duration_type, status, week_start_date, created_at
-                 FROM lesson_plans WHERE teacher_id = %(teacher)s::uuid AND status <> 'discarded'
-                  AND class_id IS NOT DISTINCT FROM %(class)s::uuid""",
-            scope,
-        )
-        items.extend({**row, "type": "plan", "category": "plans",
+        items.extend({"id": row["id"], "title": row["title"], "status": row["status"], "created_at": row["created_at"],
+                      "week_start_date": row["week_start_date"], "duration_type": row["duration_type"],
+                      "type": "plan", "category": "plans",
                       "label": "Weekly plan" if row["duration_type"] == "week" else "Lesson plan"}
-                     for row in cur.fetchall())
-        cur.execute(
-            """SELECT game_id AS id, title, status, created_at AT TIME ZONE 'UTC' AS created_at
-                 FROM class_games WHERE teacher_id = %(teacher)s::uuid
-                  AND class_id = %(class)s::uuid AND status IN ('ready', 'writing')""",
-            scope,
-        )
-        items.extend({**row, "type": "game", "category": "games", "label": "Class game"} for row in cur.fetchall())
+                     for row in plans)
+        items.extend({"id": row["id"], "title": row["title"], "status": row["status"], "created_at": row["created_at"],
+                      "type": "game", "category": "games", "label": "Class game"} for row in games)
+    for item in items:
+        item["unit_id"] = filed.get(item["id"])
     items.sort(key=lambda row: (str(row["created_at"] or ""), str(row["id"])), reverse=True)
-    return {"items": items}
+    return {"items": items, "units": folders.units}
 
 
 @router.delete("/plans/{plan_id}")

@@ -11,10 +11,8 @@ from tests.test_print_for_class import _sql
 from tests.test_scan_batches import _new_assignment
 
 
-def test_library_reads_existing_work_and_removes_the_same_records(monkeypatch):
+def _classes():
     owner, other, classroom, second, foreign = [str(uuid4()) for _ in range(5)]
-    current_teacher = owner
-    monkeypatch.setitem(app.dependency_overrides, auth.require_teacher, lambda: current_teacher)
     conn = get_connection()
     try:
         with conn.cursor() as cur:
@@ -27,6 +25,72 @@ def test_library_reads_existing_work_and_removes_the_same_records(monkeypatch):
         conn.commit()
     finally:
         conn.close()
+    return owner, other, classroom, second, foreign
+
+
+def test_library_files_existing_and_new_work_in_the_active_class_only(monkeypatch):
+    owner, _, classroom, second, foreign = _classes()
+    monkeypatch.setitem(app.dependency_overrides, auth.require_teacher, lambda: owner)
+    client = TestClient(app)
+    route = "/api/v1/library/work"
+
+    def library(class_id):
+        response = client.get(route, params={"class_id": class_id})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    quiz = _new_assignment(owner, classroom, template="quiz")
+    _sql("UPDATE assignments SET title = 'Coordinate Planes Quiz' WHERE assignment_id = %s", quiz)
+    assert library(classroom)["items"][0]["unit_id"] is None
+
+    earlier, current, lesson, plan, calendar, other_unit = [str(uuid4()) for _ in range(6)]
+    pacing = {"lulia_source": {"made": True}, "units": [
+        {"id": earlier, "name": "Ratios", "lessons": [
+            {"id": str(uuid4()), "title": "Unit rates", "status": "completed"}]},
+        {"id": current, "name": "Module 11: Coordinate Plane", "lessons": [
+            {"id": lesson, "title": "Graph polygons", "status": "pending"}]},
+        {"id": str(uuid4()), "name": "Old plan", "lessons": [
+            {"id": str(uuid4()), "title": "Archived", "archived": True}]},
+    ]}
+    _sql("INSERT INTO class_pacing_maps (class_id, revision, map_data) VALUES (%s, 1, %s)", classroom, Json(pacing))
+    _sql("INSERT INTO class_year_plans (class_id, teacher_id, units) VALUES (%s, %s, %s)", classroom, owner,
+         Json([{"key": str(uuid4()), "name": "Coordinate Plane", "map_unit_id": current, "calendar_id": calendar,
+                "written": True}]))
+    _sql("INSERT INTO curriculum_calendar (calendar_id, class_id, unit_name) VALUES (%s, %s, 'Coordinate Plane'), "
+         "(%s, %s, 'Coordinate Planes'), (%s, %s, 'Private unit')", calendar, classroom, other_unit, second,
+         str(uuid4()), foreign)
+    _sql("INSERT INTO assignment_reuses (assignment_id, class_id) VALUES (%s, %s)", quiz, second)
+    _sql("INSERT INTO lesson_plans (plan_id, class_id, teacher_id, duration_type, status, plan_data) "
+         "VALUES (%s, %s, %s, 'week', 'complete', %s)", plan, classroom, owner,
+         Json({"daily_plans": [{"pacing_lesson": {"date": "2026-12-07", "lesson_id": lesson}}]}))
+    deck = _new_assignment(owner, classroom, template="slide_deck")
+    _sql("UPDATE assignments SET plan_id = %s, assigned_date = '2026-12-07' WHERE assignment_id = %s", plan, deck)
+    unrelated = _new_assignment(owner, classroom)
+    result = library(classroom)
+    assert result["units"] == [{"id": earlier, "title": "Ratios", "current": False},
+                               {"id": current, "title": "Module 11: Coordinate Plane", "current": True}]
+    assert {row["id"]: row["unit_id"] for row in result["items"]} == {
+        quiz: current, plan: current, deck: current, unrelated: None}
+    assert all("lessons" not in item and "topic" not in item for item in result["items"])
+    assert library(second)["items"][0]["unit_id"] == other_unit
+    assert client.get(route).json()["units"] == []
+    assert client.get(route, params={"class_id": foreign}).status_code in (403, 404)
+
+    # A teacher's explicit curriculum position wins over the first pending lesson.
+    chosen = str(uuid4())
+    _sql("INSERT INTO curriculum_calendar (calendar_id, class_id, unit_name) VALUES (%s, %s, 'Ratios')",
+         chosen, classroom)
+    _sql("INSERT INTO class_intelligence (class_id, has_curriculum, current_calendar_id, position_source) "
+         "VALUES (%s, true, %s, 'manual_override') ON CONFLICT (class_id) DO UPDATE "
+         "SET current_calendar_id = EXCLUDED.current_calendar_id, position_source = 'manual_override'",
+         classroom, chosen)
+    assert [u["id"] for u in library(classroom)["units"] if u["current"]] == [earlier]
+
+
+def test_library_reads_existing_work_and_removes_the_same_records(monkeypatch):
+    owner, other, classroom, second, foreign = _classes()
+    current_teacher = owner
+    monkeypatch.setitem(app.dependency_overrides, auth.require_teacher, lambda: current_teacher)
 
     aid = _new_assignment(owner, classroom)
     unfiled = _new_assignment(owner, None)

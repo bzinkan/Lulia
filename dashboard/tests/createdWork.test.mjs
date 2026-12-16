@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PAGE_SIZE, moreLabel, workSections } from '../src/lib/createdWork.mjs';
+import { PAGE_SIZE, moreLabel, unitFolders, workSections } from '../src/lib/createdWork.mjs';
 
 // Newest first, as GET /library/work returns them.
 const item = (n, category, more) => ({
@@ -46,4 +46,41 @@ test('the type menu and the search narrow the sections', () => {
 
 test('an empty list has no sections', () => {
   assert.deepEqual(workSections([]), { matching: 0, sections: [] });
+});
+
+const units = [
+  { id: 'u1', title: 'Ratios', current: false },
+  { id: 'u2', title: 'The Coordinate Plane', current: true },
+  { id: 'u3', title: 'Area', current: false },
+];
+
+test('the current folder comes first and each item is counted once, including work without a matching unit', () => {
+  const items = [...slides.map(s => ({ ...s, unit_id: 'u2' })), { ...plan, unit_id: 'u1' },
+    { ...sheets[0], unit_id: null }, { ...sheets[1], unit_id: 'removed' }];
+  const { folders, work } = unitFolders(units, items);
+  assert.deepEqual(folders.map(f => [f.id, f.count]), [['u2', 15], ['u1', 1], ['u3', 0], ['unassigned', 2]]);
+  assert.equal(workSections(work, { folder: folders[0] }).sections[0].hidden, 3);
+  assert.equal(workSections(work, { folder: folders[2] }).matching, 0);
+  assert.equal(workSections(work, { folder: folders[3] }).matching, 2);
+  assert.deepEqual(unitFolders(units, items.slice(0, -2)).folders.map(f => f.id), ['u2', 'u1', 'u3']);
+  assert.equal(units[0].id, 'u1');
+});
+
+test('search spans units at the root and stays inside a selected folder, even when a filter empties it', () => {
+  const items = [{ ...slides[0], unit_id: 'u1' }, { ...slides[1], unit_id: 'u2' }, sheets[0]];
+  const { folders, work } = unitFolders(units, items, 'slides');
+  assert.deepEqual(folders.map(f => f.count), [1, 1, 0, 0]);
+  assert.equal(workSections(work, { search: 'student slides' }).matching, 2);
+  assert.equal(workSections(work, { search: 'coordinate PLANE' }).matching, 1);
+  assert.equal(workSections(work, { folder: folders[0], search: 'slides' }).matching, 1);
+  assert.equal(workSections(work, { folder: folders[3], category: 'slides' }).matching, 0);
+});
+
+test('recently created keeps server order across material types and paginates the combined list', () => {
+  const items = [plan, sheets[0], ...slides];
+  const recent = workSections(items, { recent: true });
+  assert.deepEqual(recent.sections.map(s => s.id), ['recent']);
+  assert.deepEqual(recent.sections[0].entries, items.slice(0, PAGE_SIZE));
+  assert.equal(recent.sections[0].hidden, items.length - PAGE_SIZE);
+  assert.deepEqual(workSections(items, { recent: true, shown: { recent: 24 } }).sections[0].entries, items);
 });

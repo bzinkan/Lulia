@@ -112,8 +112,11 @@ export function backLink(search) {
   }
   if (from === 'library') {
     const viewedClass = CLASS_ID.test(classId) ? classId : null;
-    const search = new URLSearchParams({ from, ...(viewedClass && { class: viewedClass }) });
-    return { from, classId: viewedClass, href: '/library', label: 'Back to the Library', search: `?${search}` };
+    const unit = params.get('unit');
+    const inFolder = viewedClass && (unit === 'unassigned' || CLASS_ID.test(unit || ''));
+    const search = new URLSearchParams({ from, ...(viewedClass && { class: viewedClass }), ...(inFolder && { unit }) });
+    const href = inFolder ? `/library?unit=${unit}` : '/library';
+    return { from, classId: viewedClass, href, label: 'Back to the Library', search: `?${search}` };
   }
   if (from === 'today') {
     return { from, classId: null, href: '/dashboard', label: 'Back to Today', search: fromToday() };

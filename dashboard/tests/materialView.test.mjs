@@ -75,3 +75,16 @@ test('a reprinted sheet opened from the Library keeps the class that opened it',
   assert.equal(view.classId, id);
   assert.equal(new URLSearchParams(view.search).get('class'), id);
 });
+
+test('an assignment and its revisions return to the same Library unit, with no arbitrary redirects', () => {
+  const id = '22222222-2222-4222-8222-222222222222';
+  const unit = '11111111-1111-4111-8111-111111111111';
+  const source = `?from=library&class=${id}&unit=`;
+  for (const folder of [unit, 'unassigned']) {
+    const view = backLink(source + folder);
+    assert.equal(view.href, `/library?unit=${folder}`);
+    assert.equal(backLink(view.search).href, view.href);
+  }
+  assert.equal(backLink(source + 'other%26view%3Dall').href, '/library');
+  assert.equal(backLink(`?from=library&unit=${unit}`).href, '/library');
+});

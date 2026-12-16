@@ -17,7 +17,7 @@
   border-bottom: 1px solid var(--border);
 }
 .intro { flex: 1; min-width: 0; }
-.intro h1, .workHead h2, .groupHead h3 {
+.intro h1, .workHead h2, .groupHead h3, .folderHead h3 {
   font-family: var(--font-display), Georgia, serif;
   color: var(--text-dark);
   font-weight: 400;
@@ -38,12 +38,45 @@
 .work { margin-bottom: 2rem; }
 .workHead, .groupHead { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .65rem 1rem; }
 .workHead h2 { font-size: clamp(29px, 2.9vw, 39px); line-height: 1.08; }
-.filters { display: flex; flex-wrap: wrap; gap: .6rem; }
+.toolbar { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: .8rem 1.25rem; }
+.views {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .15rem;
+  padding: .2rem; border-radius: 11px; border: 1px solid var(--control-border); background: var(--cream);
+}
+.views a {
+  padding: .6rem 1rem; border-radius: 8px; font-size: .87rem; font-weight: 650;
+  line-height: 1.3; color: var(--text-mid); text-align: center;
+}
+.views a:hover { background: var(--selection-bg); }
+.views a[aria-current] { background: var(--cabinet-peacock); color: var(--warm-card); }
+.filters { display: flex; flex-wrap: wrap; gap: .6rem; flex: 1 1 30rem; max-width: 42rem; }
 .filters input, .filters select {
   background: var(--warm-card); color: var(--text-dark); border: 1px solid var(--control-border); min-height: 42px;
   border-radius: 8px; padding: .5rem .85rem; font-size: .9rem; min-width: 0; max-width: 100%;
 }
-.filters input { width: min(100%, 27rem); }
+.filters input { flex: 1 1 12rem; }
+.filters input::placeholder { color: var(--text-muted); }
+.filters select { flex: 0 1 16rem; }
+.hint { font-size: .875rem; color: var(--text-mid); }
+.folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap: .8rem; }
+.folder {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1rem;
+  min-height: 6rem; height: 100%; padding: 1rem 1.1rem;
+  border: 1px solid var(--control-border); border-radius: 14px; background: var(--warm-card);
+}
+.folder[data-current] { border-color: var(--sage); background: #f0f6ed; }
+.folder:hover { border-color: var(--action-terracotta); background: var(--cream); }
+.folder svg { color: var(--text-mid); }
+.folder strong { display: block; font-size: 1rem; line-height: 1.3; font-weight: 650; overflow-wrap: anywhere; }
+.folderInfo { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; color: var(--text-mid); margin-top: .35rem; font-size: .8rem; }
+.folderInfo span { border-radius: 5px; font-size: .75rem; font-weight: 700; padding: .12rem .5rem; color: var(--cabinet-peacock); background: var(--wash-sage); }
+.emptyFolders summary { cursor: pointer; color: var(--text-mid); font-size: .875rem; font-weight: 600; padding: .35rem 0; }
+.emptyFolders[open] summary { margin-bottom: .65rem; }
+.folderHead { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; }
+.folderHead a { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; color: var(--action-terracotta); font-weight: 650; }
+.folderHead a:hover { text-decoration: underline; }
+.folderHead h3 { font-size: 1.95rem; line-height: 1.15; overflow-wrap: anywhere; }
+.unitLabel { font-size: .75rem; color: var(--cabinet-peacock); margin-top: .25rem; font-weight: 600; overflow-wrap: anywhere; }
 .groups { display: grid; gap: 1.25rem; }
 .group { min-width: 0; }
 .groupHead { border-bottom: 1px solid var(--border); padding-bottom: .45rem; margin-bottom: .65rem; }
@@ -90,6 +123,12 @@
   .shelfLayout { grid-template-columns:minmax(0,1fr); }
 }
 @container field-library (max-width: 560px) {
+  .views, .filters select { width: 100%; }
+  .views a { flex: 1 1 auto; padding: .65rem .24rem; font-size: .8rem; }
+  .filters select { flex: 1 1 14rem; }
+  .folder { gap: .75rem; padding: .9rem; min-height: 5.5rem; }
+  .folder img { width: 40px; }
+  .folderHead { align-items: flex-start; flex-direction: column; }
   .header { align-items:flex-start; flex-direction:column; gap:.9rem; padding:4px 0 15px; margin-bottom:18px; }
   .records { display:flex; flex-wrap:wrap; max-width:100%; gap:8px 20px; padding:0; border:0; }
   .records div { display:flex; align-items:baseline; gap:.45em; }
