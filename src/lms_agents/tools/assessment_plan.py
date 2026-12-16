@@ -314,7 +314,8 @@ _EVIDENCE = {
     "social": "Use a dated source, map or supplied economic data where relevant. Ask students to compare evidence, "
               "context, causation or perspective. Accept alternative supported conclusions. Never invent a quotation.",
     "computing": "Trace a small program in the course language, predict its output, or supply a test input exposing "
-                 "a logic error. Score correct behavior and explanation independently. Accept equivalent algorithms.",
+                 "a logic error. Check each visited index, its character or value and the exact final output. "
+                 "Score correct behavior and explanation independently. Accept equivalent algorithms.",
     "languages": "Use messages and exchanges at this course's target proficiency in the target language. Separate "
                  "communication from the specific language feature. Supply the script for any listening task.",
     "arts": "Ask for an observation about a supplied visual, a sketch, or a deliberate revision. Score observable "
@@ -377,7 +378,8 @@ def brief_block(order):
         + _GOAL.get(plan.get("purpose"), _GOAL["quiz"]) + "\n" + json.dumps(fields, ensure_ascii=False)
         + "\n" + _AGE[band] + " " + _EVIDENCE[subject] + course_note
         + "\nKeep the actual grade and learning goal when adapting access. Respect only the authorized supports. "
-          "Never teach the assessed answer in directions, hints, a worked example, or a word bank. No new unit "
+          "Distinguish recognition from performance. If a skill requires creating, investigating, writing or performing, "
+          "include evidence of that action when the selected formats allow it. Never teach the assessed answer in directions, hints, a worked example, or a word bank. No new unit "
           "content, unverified standards or assumed prior lessons. Keep reasoning appropriate to the stated skill.\n"
     )
 
@@ -391,6 +393,11 @@ Write the assessment title with its purpose. Fit the time available, including r
 Use exactly the planned questions and points per skill. Each question has one primary skill. Honor each explicit
 format count. A nonempty formats list restricts the allowed formats. Otherwise choose a suitable mix. Empty lists
 leave the choice to you. Respect an explicit request for one format or fluency. Vary item contexts and task demands.
+Avoid copying tasks disguised as application. For each short answer, require students to use a rule, observation,
+calculation or inference unless retrieval, transcription or locating a detail is the actual goal. Include all inputs,
+initial conditions and referenced text. Do not depend on underlining, highlighting or figures that will not print.
+Ask for each piece of evidence the scoring criteria require. If a student can satisfy the prompt and lose a point,
+revise it. Test every distractor against every condition, including ties, boundary cases and equivalent answers.
 Label every question in the JSON with:
 - skill: copy the exact name from skills. standard_code: its code if supplied, otherwise only a verified match.
 - question_type: multiple_choice | multi_select | short_answer | open_response | performance.
@@ -423,5 +430,9 @@ For this assessment use each question's exact number and integer points. Indepen
 For choices, use the exact printed answer text. List every correct answer on a multi-select.
 Keep alternatives consistent with scoring_rules. For each constructed or performance response include an exemplar,
 acceptable variations, and concrete partial-credit scoring_notes following the question's criteria point by point.
-Check that the item and skill points add up to the plan. Do not invent bonus points or renumber questions.
+Recompute the answer from the task before comparing with the writer's answer. Trace any loops one iteration
+at a time and compare the exact output, including letter case and order. Confirm that the teacher explanation
+actually leads to the keyed result. Give literal alternate answers in acceptable_alternatives and put descriptive
+guidance about valid reasoning in scoring_notes. Check that the item and skill points add up to the plan.
+Do not invent bonus points or renumber questions.
 """

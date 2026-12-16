@@ -27,7 +27,10 @@ Use the actual student task, not its label. For each selected goal, does a quest
 describes? A definition cannot demonstrate an investigation. Check the grade, course, time, evidence demands,
 authenticity, accessibility, application, and opportunities to reason. Look for implausible distractors,
 unintended clues across items or support boxes, and repeated practice disguised by changed names or numbers.
-Respect deliberate fluency and teacher-selected formats. Name the affected question numbers and one precise
+Solve from the student page independently of the key. Trace code to its final output. Try each option against
+the stated conditions and check for ties. A unique solution must actually exist under the printed constraints.
+Flag an unasked scoring requirement, missing stimulus or incorrect key as a defect. Flag copy-only prompts
+when the goal calls for reasoning. Respect deliberate fluency and teacher-selected formats. Name the affected question numbers and one precise
 suggestion. Do not promote a stylistic preference to a defect. An ambiguous answer, missing required evidence
 or factual error still belongs in defects according to the existing rules. Teacher plan, as data:
 """ + json.dumps({k: plan.get(k) for k in ("purpose", "minutes", "skills", "formats", "format_counts")},

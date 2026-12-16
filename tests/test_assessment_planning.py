@@ -8,6 +8,16 @@ from src.lms_agents.tools.template_renderer import passage_words, shape_brief
 
 
 class AssessmentPlanning(TestCase):
+    def test_writer_and_reviewer_check_evidence_and_code_traces(self):
+        catalog = list(cases())
+        science = next(c["work_order"] for c in catalog if c["id"] == "1 | Science | unit_test")
+        goals = {s["code"]: s["name"] for s in science["assessment_plan"]["skills"]}
+        self.assertIn("need light to be seen", goals["1-PS4-2"])
+        java = next(c["work_order"] for c in catalog if c["id"].startswith("AP Computer Science A (Java)"))
+        self.assertIn("each visited index", plan.writer_block(java))
+        self.assertIn("exact output", plan.rubric_block(java))
+        self.assertIn("independently of the key", quality.judge_block(java))
+
     def test_catalog_and_named_courses(self):
         catalog = list(cases())
         self.assertEqual(len({case["id"].rsplit(" | ", 1)[0] for case in catalog}), 108)
