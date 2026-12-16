@@ -36,6 +36,14 @@ def test_general_pilot_and_out_of_range_counts_still_follow_the_grade_pack(sourc
     assert crew.cap_question_count(order)["question_count"] == 8
 
 
+def test_settled_assessment_count_only_overrides_the_grade_cap_on_an_ordinary_assessment():
+    order = dict(BASE, question_count=12, assessment_plan={"purpose": "unit_test", "question_count": 12})
+    assert crew.cap_question_count(dict(order))["question_count"] == 12
+    bad_source = dict(order, **PDF, question_count=13, assessment_plan={"question_count": 13})
+    assert crew.cap_question_count(bad_source)["question_count"] == 8
+    assert crew.cap_question_count(dict(order, question_count=51, assessment_plan={"question_count": 51}))["question_count"] == 8
+
+
 def test_large_checked_quiz_has_room_for_fifty_answers_and_references(monkeypatch):
     monkeypatch.setattr(generation_history, "query_history", lambda *args, **kwargs: [])
     prompts = []

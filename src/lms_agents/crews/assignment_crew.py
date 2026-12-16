@@ -970,7 +970,11 @@ def cap_question_count(work_order: dict) -> dict:
         asked = int(work_order.get("question_count") or 0)
     except (TypeError, ValueError):
         asked = 0
-    if work_order.get("output_template_id") != "quiz_test" and cap and asked > cap and not _source_sheet_count(work_order):
+    # A settled assessment count spans pages. Unplanned sheets and sources outside
+    # their own approved range still use the grade pack's limit.
+    planned = (assessment_flow.ordinary(work_order) and 1 <= asked <= 50
+               and (work_order.get("assessment_plan") or {}).get("question_count") == asked)
+    if not planned and cap and asked > cap and not _source_sheet_count(work_order):
         log.info(f"[AssignmentCrew] {asked} questions asked for; the pack's ceiling for this grade is {cap}")
         work_order["question_count"] = cap
     work_order["difficulty_distribution"] = _normalize_difficulty(
@@ -3888,8 +3892,6 @@ def _store_assignment(
     were patched from). The rendered HTML is persisted in ``file_paths`` so the
     polling GET can return it. ``pack_id`` overrides the brief's ``_pack_id``.
     """
-    if generated and work_order.get("output_template_id") == "quiz_test":
-        rubric_output = quiz_key.canonical_key(content_output, rubric_output)
     if content_output.get("humanities_activity") or work_order.get("humanities_activity") or content_output.get("sources"):
         from src.lms_agents.tools.humanities_sources import read_sources
         selected = work_order.get("humanities_sources") or []
@@ -3938,6 +3940,10 @@ def _store_assignment(
         checked = ((qa_output.get("checks") or {}).get("video_evidence") or {}).get("pass")
         if _video_evidence_failed(qa_output) or (reference.get("sources") is not None and checked is not True):
             raise ValueError("The activity has a blocking issue with its video evidence or answers.")
+    # Source fidelity and coverage give a more specific repair when both checks fail.
+    # All generated assessments still need a complete key before opening the transaction.
+    if generated and work_order.get("output_template_id") == "quiz_test":
+        rubric_output = quiz_key.canonical_key(content_output, rubric_output)
     conn = connection if connection is not None else get_connection()
     cur = conn.cursor()
     is_update = assignment_id is not None
