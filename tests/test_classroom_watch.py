@@ -80,6 +80,7 @@ def test_late_and_resubmitted_work_end_to_end(room, no_judge):
     assert google.exported == files and google.patched == []
     today = _today(room)
     assert today["classroom_watching"]
+    assert "You have 2 new Classroom submissions to review." in today["note"]["lines"]
     assert today["classroom_alerts"] == [dict(course_id=room["course"], coursework_id="work1",
                                                title="Plant cells slides", pending=2, late=1, resubmitted=1)]
     assert _today({**room, "class_id": _new_class(room["teacher"])})["classroom_alerts"] == []

@@ -113,6 +113,11 @@ try {
   pending = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await alerts.getByText('Resubmitted late').waitFor();
+  const panel = page.locator('aside[aria-label="Lulia"]');
+  if (await panel.isVisible()) {
+    await panel.getByRole('link', { name: '1 new Classroom submission' }).waitFor();
+    assert.doesNotMatch(await panel.textContent(), /Nothing is waiting|You are caught up/);
+  }
   await capture('dashboard');
   const grades = page.locator('#teacher-sidebar a[href="/grades"]');
   assert.match(await grades.textContent(), /1 new Classroom submission/);

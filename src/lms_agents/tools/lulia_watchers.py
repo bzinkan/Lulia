@@ -548,7 +548,12 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
             class_name = classes[0]["name"] if classes else None
         school_today = bool(get_school_days(teacher_id, today, today)[0]["is_school_day"])
         lessons = lessons_on(cur, teacher_id, classes, today) if school_today else []
-        return {"today": today.isoformat(), "note": build_note(moment, school_today, lessons, items, class_name),
+        note_items = items
+        if alerts:
+            count = sum(alert["pending"] for alert in alerts)
+            line = f"You have {plural(count, 'new Classroom submission')} to review."
+            note_items = [{"note_line": line}, *items]
+        return {"today": today.isoformat(), "note": build_note(moment, school_today, lessons, note_items, class_name),
                 "items": items, "later": later, "elsewhere": elsewhere, "waiting": marks,
                 "classroom_watching": watching, "classroom_alerts": alerts}
     finally:
