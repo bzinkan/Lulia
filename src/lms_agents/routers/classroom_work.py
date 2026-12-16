@@ -1,14 +1,14 @@
 """Grading student slides and Google Forms quizzes done on Google Classroom (Phase 126)."""
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, Field
 
 from src.lms_agents.routers.google_integration_sync import Teacher, service_errors
-from src.lms_agents.tools import classroom_work
+from src.lms_agents.tools import classroom_watch, classroom_work
 
 router = APIRouter(prefix="/integrations/google/classroom/work", tags=["Optional Google Integrations"])
 GoogleId = Annotated[str, Path(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]
@@ -18,7 +18,17 @@ class ForClass(BaseModel):
     class_id: UUID
 
 
+class WatchClass(ForClass):
+    enabled: bool
+
+
+class WatchAssignment(ForClass):
+    action: Literal["start", "stop", "extend", "dismiss"]
+    version: UUID | None = None
+
+
 class GradeOne(ForClass):
+    only_new: bool = False
     # A Form's response the teacher said is this student's, when the name on it did not say.
     response_id: str | None = Field(default=None, min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")
 
@@ -66,6 +76,18 @@ async def opened_files(body: FileIds, teacher_id: Teacher):
         return await classroom_work.opened_files(teacher_id, body.file_ids)
 
 
+@router.put("/watch")
+def watch_class(body: WatchClass, teacher_id: Teacher):
+    with service_errors():
+        return classroom_watch.set_enabled(teacher_id, str(body.class_id), body.enabled)
+
+
+@router.put("/{course_id}/{coursework_id}/watch")
+def watch_assignment(course_id: GoogleId, coursework_id: GoogleId, body: WatchAssignment, teacher_id: Teacher):
+    with service_errors():
+        return classroom_watch.change(teacher_id, str(body.class_id), course_id, coursework_id, body.action, body.version)
+
+
 @router.get("/student-copy")
 async def student_copy(teacher_id: Teacher, class_id: UUID = Query(), assignment_id: UUID = Query(),
                        student_id: UUID = Query()):
@@ -109,7 +131,7 @@ async def grade_paper(course_id: GoogleId, coursework_id: GoogleId, submission: 
     """Grade one student's copy or response as a draft. The page asks for them one after another."""
     with service_errors():
         return await classroom_work.grade_paper(teacher_id, str(body.class_id), course_id, coursework_id, submission,
-                                                response_id=body.response_id)
+                                                response_id=body.response_id, only_new=body.only_new)
 
 
 @router.post("/{course_id}/{coursework_id}/scores")

@@ -20,9 +20,10 @@ import { connectAndReturn, googleJson, googleRequest, loadGoogleProviders, pickG
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import {
   MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, isForm, notTurnedInCopy, notTurnedInLine,
-  openedNote, readKeys, rowState, scoresSummary, unsent,
+  newSubmissions, openedNote, readKeys, rowState, scoresSummary, unsent,
   workKey, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
+import { ClassWatch, WatchStatus, submissionCount } from './WorkWatch';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 14 };
 const heading = { color: 'var(--text-dark)' };
@@ -73,24 +74,68 @@ function Connect({ text, label, onPress, busy, product = 'classroom' }) {
   );
 }
 
-function WorkList({ data, onOpen, onGradeSeveral }) {
+function WorkList({ classId, onOpen, onGradeSeveral }) {
+  const [data, setData] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const lulia = useLulia();
   const [picking, setPicking] = useState(false);
   const [chosen, setChosen] = useState(() => new Set());
-  if (!data.linked) {
-    return (
+  const url = `/classroom/work?class_id=${encodeURIComponent(classId)}`;
+  useEffect(() => {
+    let current = true;
+    googleRequest(url)
+      .then((d) => { if (current) setData(d); })
+      .catch((e) => { if (current) setError(integrationError(e)); });
+    return () => { current = false; };
+  }, [url]);
+
+  async function changeWatch(enabled) {
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await googleJson('/classroom/work/watch', 'PUT', { class_id: classId, enabled });
+      setData((d) => ({ ...d, watch_enabled: saved.watch_enabled }));
+      lulia?.refresh?.();
+      // Turning on checks also covers recently graded assignments. Keep the batch selection intact.
+      if (saved.watch_enabled) setData(await googleRequest(url));
+    } catch (e) {
+      setError(integrationError(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!data) {
+    return error ? <Note tone="bad">{error.message}</Note> : (
+      <p className="py-12 flex items-center justify-center gap-2 text-[14px]" style={{ color: 'var(--text-mid)' }}>
+        <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Looking in Google Classroom…
+      </p>
+    );
+  }
+  const controls = (
+    <>
+      {(data.linked || data.watch_enabled) && <ClassWatch data={data} saving={saving} disabled={saving} onChange={changeWatch} />}
+      {error && <Note tone="bad">{error.message}</Note>}
+    </>
+  );
+  if (!data.linked) return (
+    <>
+      {controls}
       <Note>
         No Google Classroom course is linked to {data.class_name}. <Link href="/settings" className="underline font-bold" style={{ color: 'var(--coral)' }}>Link your courses in Settings</Link>.
       </Note>
-    );
-  }
-  if (!data.work.length) {
-    return (
+    </>
+  );
+  if (!data.work.length) return (
+    <>
+      {controls}
       <Note>
         No assignment in this class&apos;s Classroom courses has work Lulia can grade yet. Lulia grades Google Forms quizzes,
         and Google Slides assigned with &ldquo;Make a copy for each student&rdquo;: its own and yours.
       </Note>
-    );
-  }
+    </>
+  );
   const all = choosable(data.work).map(workKey);
   const everyOne = all.length > 0 && all.every((key) => chosen.has(key));
   const toggle = (key) => setChosen((prev) => {
@@ -101,6 +146,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
   const go = () => onGradeSeveral(data.work.map(workKey).filter((key) => chosen.has(key)).slice(0, MAX_SEVERAL));
   return (
     <>
+      {controls}
       {data.work.length > 1 && (
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <p className="flex-1 text-[13px]" style={{ color: 'var(--text-mid)' }}>
@@ -134,6 +180,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
               <span className="flex-1 min-w-[200px]">
                 <span className="block text-[15px] font-bold" style={heading}>{item.title}</span>
                 <span className="block text-[12.5px]" style={{ color: 'var(--text-light)' }}>{item.course}{item.due ? ` · due ${day(item.due)}` : ''}</span>
+                {data.watch_enabled && <WatchStatus watch={item.watch} />}
               </span>
               <span className="text-[13px] text-right" style={{ color: 'var(--text-mid)' }}>
                 {item.total == null ? (isForm(item) ? 'Open to see the responses' : 'Open to see the copies') : <><b style={heading}>{item.turned_in}</b> of {item.total} turned in{openedNote(item)}</>}
@@ -151,7 +198,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
                   {inside}
                 </label>
               ) : (
-                <button type="button" onClick={() => onOpen(item)} className="w-full text-left p-4 flex flex-wrap items-center gap-3" style={card}>
+                <button type="button" disabled={saving} onClick={() => onOpen(item)} className="w-full text-left p-4 flex flex-wrap items-center gap-3" style={card}>
                   {inside}
                 </button>
               )}
@@ -164,7 +211,7 @@ function WorkList({ data, onOpen, onGradeSeveral }) {
           <p className="flex-1 text-[13px]" style={heading}>
             {chosen.size ? <><b>{chosen.size}</b> chosen. Your own slides and Forms are set up first, then everything is graded together.</> : 'Nothing chosen yet.'}
           </p>
-          <button type="button" className={primary} disabled={!chosen.size} onClick={go}>
+          <button type="button" className={primary} disabled={!chosen.size || saving} onClick={go}>
             <CheckCircle className="w-4 h-4" aria-hidden /> Grade the {chosen.size || ''} chosen
           </button>
         </div>
@@ -206,12 +253,49 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     if (live.current) setBusy('');
   }
 
-  const reload = () => run('reload', async () => { setResults({}); await load(); });
+  const reload = () => run('reload', async () => {
+    setResults({});
+    await load();
+    lulia?.refresh?.();
+  });
 
-  const choose = () => run('choose', async () => {
+  const enableWatch = (enabled) => run('watch', async () => {
+    const saved = await googleJson('/classroom/work/watch', 'PUT', { class_id: classId, enabled });
+    if (!live.current) return;
+    setDetail((d) => ({ ...d, watch_enabled: saved.watch_enabled }));
+    lulia?.refresh?.();
+    await load();
+  });
+
+  const changeWatch = (action) => run(action, async () => {
+    // A later submission must not be dismissed by a teacher reviewing an older list.
+    const body = { class_id: classId, action };
+    if (action === 'dismiss') body.version = detail.watch.version;
+    let saved;
+    try {
+      saved = await googleJson(`${path}/watch`, 'PUT', body);
+    } catch (e) {
+      if (e.status === 409 && live.current) {
+        await load();
+        lulia?.refresh?.();
+      }
+      throw e;
+    }
+    if (!live.current) return;
+    // A poll may have changed who is pending during an extension. Never pair a newer
+    // review version with older rows. Stopping or dismissing needs no further file access.
+    if (saved.watch?.pending) await load();
+    else setDetail((d) => ({
+      ...d, watch: saved.watch, papers: d.papers.map((row) => ({ ...row, new_submission: null })),
+    }));
+    if (action === 'dismiss') setNotice('Marked as reviewed. Grades stayed the same.');
+    lulia?.refresh?.();
+  });
+
+  const choose = (fileIds) => run('choose', async () => {
     let picked;
     try {
-      picked = await pickGoogleFiles(filesToChoose(detail.papers), isForm(detail) ? 'Select the Form, then press Select' : COPIES_HEADING);
+      picked = await pickGoogleFiles(fileIds, isForm(detail) ? 'Select the Form, then press Select' : COPIES_HEADING);
     } catch (e) {
       const told = integrationError(e);
       if (live.current) setError({ code: told.code, message: e?.status ? told.message : 'Google’s chooser did not open. Try again.' });
@@ -219,21 +303,22 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     }
     if (!picked.length) return;
     const after = await load();
-    const left = filesToChoose(after.papers).length;
+    const left = filesToChoose(after.papers).filter((id) => fileIds.includes(id)).length;
     if (isForm(after)) {
       if (live.current && left) setError({ code: 'needs_file', message: 'Lulia still cannot open this Form. Use the Google account that has it, then choose it again.' });
       return;
     }
-    if (live.current) setNotice(left ? `${left} ${left === 1 ? 'copy is' : 'copies are'} still to choose.` : 'Lulia can open every copy.');
+    if (live.current) setNotice(left ? `${left} ${left === 1 ? 'copy is' : 'copies are'} still to choose.` : 'Lulia can open the selected work.');
   });
 
-  const grade = () => run('grade', async () => {
-    const list = gradable(detail.papers);
+  const grade = (list, onlyNew = false) => run(onlyNew ? 'gradeNew' : 'grade', async () => {
     stop.current = false;
     setResults({});
     setProgress({ done: 0, total: list.length });
+    // A student can take a copy back between this page loading and the teacher pressing Grade.
+    const body = onlyNew ? { class_id: classId, only_new: true } : { class_id: classId };
     const out = await gradeEach(list, {
-      grade: (row) => googleJson(`${path}/papers/${encodeURIComponent(row.id)}/grade`, 'POST', { class_id: classId }),
+      grade: (row) => googleJson(`${path}/papers/${encodeURIComponent(row.id)}/grade`, 'POST', body),
       readError: integrationError,
       stopped: () => stop.current,
       report: (id, result) => {
@@ -314,12 +399,16 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
   const form = isForm(detail);
   const files = filesToChoose(papers);
   const toGrade = gradable(papers);
+  const pending = detail.watch?.pending || 0;
+  const recent = newSubmissions(papers);
+  const grading = progress ? `Grading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : '';
   const ready = approvable(papers);
   const toSend = unsent(papers, detail.max_points);
   const unmatched = papers.filter((p) => !p.student_id && !['not_turned_in', 'blank', 'no_response'].includes(p.status)).length;
   return (
     <>
       {back}
+      {!detail.watch_enabled && <ClassWatch data={detail} saving={busy === 'watch'} disabled={!!busy} onChange={enableWatch} />}
       <div className="p-5 mb-4" style={card}>
         <div className="flex flex-wrap items-start gap-3">
           <div className="flex-1 min-w-[240px]">
@@ -343,24 +432,64 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
           </div>
         </div>
 
-        {files.length > 0 && (
+        {detail.watch_enabled && (detail.watch || papers.some((p) => p.paper)) && (
+          <WatchStatus watch={detail.watch} disabled={!!busy} onChange={changeWatch} />
+        )}
+        {pending > 0 && (
+          <section className="mt-4 rounded-xl px-3.5 py-3" style={{ background: 'rgba(78,140,150,0.12)' }}>
+            <h3 className="font-bold text-[14px]" style={heading}>
+              {submissionCount(pending)}
+              {recent.resubmitted > 0 && <span className="font-normal"> · {recent.resubmitted} resubmitted</span>}
+            </h3>
+            <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
+              New work appears first below. Marking it as reviewed clears these alerts without changing grades.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {recent.files.length > 0 && (
+                <button type="button" disabled={!!busy} className={primary} onClick={() => choose(recent.files)}>
+                  {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="drive" size={18} onColor />}
+                  Choose {form ? 'the Form' : recent.files.length === 1 ? 'the new copy' : `${recent.files.length} new copies`}
+                </button>
+              )}
+              {recent.toGrade.length > 0 && (
+                <button type="button" disabled={!!busy} className={primary} onClick={() => grade(recent.toGrade, true)}>
+                  {busy === 'gradeNew' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <CheckCircle className="w-4 h-4" aria-hidden />}
+                  {busy === 'gradeNew' && grading ? grading : `Grade ${submissionCount(recent.toGrade.length)}`}
+                </button>
+              )}
+              {detail.watch.version && (
+                <button type="button" disabled={!!busy} className={second} style={secondStyle} onClick={() => changeWatch('dismiss')}>
+                  {busy === 'dismiss' && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}
+                  Mark as reviewed
+                </button>
+              )}
+            </div>
+            {recent.files.length > 0 && (
+              <p className="text-[12.5px] mt-2" style={{ color: 'var(--text-mid)' }}>
+                Select {form ? 'the Form' : recent.files.length === 1 ? 'the copy' : 'the new copies'} in Google Drive to let Lulia open {recent.files.length === 1 ? 'it' : 'them'}. {chooserTip(recent.files.length)}
+              </p>
+            )}
+          </section>
+        )}
+
+        {files.length > (pending ? recent.files.length : 0) && (
           <div className="mt-4 rounded-xl px-3.5 py-3 flex flex-wrap items-center gap-3" style={{ background: 'var(--amber-bg)' }}>
             <p className="flex-1 min-w-[240px] text-[13px]" style={heading}>
               {form ? <><b>Lulia cannot open this Form.</b> Google lets Lulia read a Form&apos;s responses only for a Form Lulia made or you chose. The chooser opens on just this one: select it, then press Select.</>
                 : <><b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s copy only after you choose it. The chooser opens on just these files: select them all, then press Select. {chooserTip(files.length)}</>}
             </p>
-            <button type="button" className={primary} disabled={!!busy} onClick={choose}>
-              {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="drive" size={18} onColor />}
-              Choose the {form ? 'Form' : files.length === 1 ? 'copy' : 'copies'}
+            <button type="button" className={pending ? second : primary} style={pending ? secondStyle : undefined} disabled={!!busy} onClick={() => choose(files)}>
+              {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="drive" size={18} onColor={!pending} />}
+              Choose {pending && files.length > 1 ? `all ${files.length} copies` : form ? 'the Form' : files.length === 1 ? 'the copy' : 'the copies'}
             </button>
           </div>
         )}
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          {toGrade.length > 0 && (
-            <button type="button" className={primary} disabled={!!busy} onClick={grade}>
+          {toGrade.length > (pending ? recent.toGrade.length : 0) && (
+            <button type="button" className={pending ? second : primary} style={pending ? secondStyle : undefined} disabled={!!busy} onClick={() => grade(toGrade)}>
               {busy === 'grade' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <CheckCircle className="w-4 h-4" aria-hidden />}
-              {progress ? `Grading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : `Grade ${toGrade.length} ${toGrade.length === 1 ? 'paper' : 'papers'}`}
+              {busy === 'grade' && grading ? grading : `Grade ${pending && toGrade.length > 1 ? 'all ' : ''}${toGrade.length} ${toGrade.length === 1 ? 'paper' : 'papers'}`}
             </button>
           )}
           {progress && <button type="button" className={second} style={secondStyle} onClick={() => { stop.current = true; }}>Stop</button>}
@@ -414,12 +543,15 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
             </tr>
           </thead>
           <tbody>
-            {papers.map((row) => {
+            {recent.rows.map((row) => {
               const state = rowState(row, results[row.id], detail.kind);
               return (
                 <tr key={row.id} style={{ borderBottom: '1px solid var(--border)' }}>
                   <td className="px-4 py-2.5 text-[13px] font-semibold" style={heading}>
                     {row.name}
+                    {row.new_submission && <span className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-bold" style={TONES.teal}>
+                      {row.new_submission === 'resubmitted' ? 'Resubmitted' : 'New'}
+                    </span>}
                     {row.late && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Late</span>}
                     {!form && notTurnedInCopy(row) && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Not turned in</span>}
                     {row.typed && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>Typed “{row.typed}” on the Form</span>}
@@ -452,7 +584,6 @@ function ClassroomGradingInner() {
   const router = useRouter();
   const { activeClassId } = useClassContext();
   const [providers, setProviders] = useState(null);
-  const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [connecting, setConnecting] = useState(false);
   const courseId = params.get('course');
@@ -471,7 +602,6 @@ function ClassroomGradingInner() {
 
   const classroom = providers?.classroom;
   const drive = providers?.drive;
-  const connected = Boolean(classroom?.connected && drive?.connected);
 
   // Another class was picked: its assignments, never the ones the page was showing.
   const shown = useRef(activeClassId);
@@ -479,16 +609,6 @@ function ClassroomGradingInner() {
     if (shown.current && activeClassId && shown.current !== activeClassId && open) router.replace('/grades/classroom');
     shown.current = activeClassId;
   }, [activeClassId, open, router]);
-
-  useEffect(() => {
-    if (!connected || !activeClassId || open) return undefined;
-    let current = true;
-    setData(null); setError(null);
-    googleRequest(`/classroom/work?class_id=${encodeURIComponent(activeClassId)}`)
-      .then((d) => { if (current) setData(d); })
-      .catch((e) => { if (current) setError(integrationError(e)); });
-    return () => { current = false; };
-  }, [connected, activeClassId, open]);
 
   async function allow(provider, options = {}) {
     setConnecting(true);
@@ -508,15 +628,8 @@ function ClassroomGradingInner() {
     body = <GradeSeveral key={activeClassId} classId={activeClassId} keys={several} onBack={toList}
       onOpen={(item) => toWork(item, several)} onKeys={(keys) => toSeveral(keys, true)} onAllow={allow} />;
   } else if (error) body = <Note tone="bad">{error.message}</Note>;
-  else if (!data) {
-    body = (
-      <p className="py-12 flex items-center justify-center gap-2 text-[14px]" style={{ color: 'var(--text-mid)' }}>
-        <Loader2 className="w-5 h-5 animate-spin" aria-hidden /> Looking in Google Classroom…
-      </p>
-    );
-  } else {
-    body = <WorkList data={data} onOpen={(item) => toWork(item)} onGradeSeveral={(keys) => toSeveral(keys)} />;
-  }
+  else if (!activeClassId) body = <Note>Choose a class to see its assignments.</Note>;
+  else body = <WorkList key={activeClassId} classId={activeClassId} onOpen={(item) => toWork(item)} onGradeSeveral={(keys) => toSeveral(keys)} />;
 
   return (
     <div className="max-w-[1000px] mx-auto">

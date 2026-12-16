@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  approvable, classroomScore, filesToChoose, gradable, gradeEach, gradedSummary, rowState, scoresSummary, stopsTheRest, unsent, workSummary,
+  approvable, classroomScore, filesToChoose, gradable, gradeEach, gradedSummary, newSubmissions, rowState, scoresSummary, stopsTheRest,
+  unsent, watchSummary, workSummary,
 } from '../src/lib/classroomGrading.mjs';
 
 const paper = (id, review_state, extra = {}) => ({ submission_id: id, review_state, earned: 3, possible: 4, percentage: 75, sent: null, ...extra });
@@ -17,6 +18,47 @@ test('only copies Lulia can open and has not graded as they stand are graded', (
   assert.deepEqual(approvable(rows), ['s']);
   assert.equal(workSummary(rows), '6 of 7 turned in · 2 graded · 1 approved');
   assert.deepEqual(gradable(undefined), []);
+});
+
+test('new submissions come first and grade separately from older late copies and started work', () => {
+  const rows = [
+    row('old', 'ready', { late: true, turned_in: true }),
+    row('new', 'ready', { new_submission: 'new', turned_in: true, late: false }),
+    row('started', 'ready', { turned_in: false }),
+    row('again', 'changed', { new_submission: 'resubmitted', turned_in: true, paper: paper('s', 'approved') }),
+    row('same', 'graded', { new_submission: 'resubmitted', turned_in: true, paper: paper('t', 'approved') }),
+    row('reclaimed', 'ready', { new_submission: 'new', turned_in: false }),
+    row('returned', 'key_changed', { new_submission: 'new', turned_in: true, returned: true }),
+  ];
+  const recent = newSubmissions(rows);
+  assert.deepEqual(recent.rows.map((r) => r.id), ['new', 'again', 'same', 'reclaimed', 'returned', 'old', 'started']);
+  assert.deepEqual(recent.toGrade.map((r) => r.id), ['new', 'again']);
+  assert.equal(recent.resubmitted, 2);
+  assert.equal(rows[0].id, 'old');
+  assert.deepEqual(newSubmissions([rows[0], rows[2]]).toGrade, []);
+});
+
+test('choosing new work asks only for unopened files for the current turn-ins', () => {
+  const rows = [
+    row('old', 'needs_file', { turned_in: true, file_ids: ['old'] }),
+    row('new', 'needs_file', { turned_in: true, new_submission: 'new', file_ids: ['form'] }),
+    row('again', 'needs_file', { turned_in: true, new_submission: 'resubmitted', file_ids: ['form'] }),
+    row('missing', 'no_response', { turned_in: true, new_submission: 'new' }),
+  ];
+  assert.deepEqual(newSubmissions(rows).files, ['form']);
+  assert.deepEqual(newSubmissions(rows).toGrade, []);
+  assert.deepEqual(filesToChoose(rows), ['old', 'form']);
+});
+
+test('an active check can be extended, while an expired or stopped check can be restarted', () => {
+  const watch = { until: '2026-12-28T12:00:00Z', last_checked: '2026-12-14T10:36:00Z' };
+  const now = Date.parse('2026-12-14T10:40:00Z');
+  assert.equal(watchSummary(watch, now).active, true);
+  assert.match(watchSummary(watch, now).checked, /^Last checked /);
+  assert.equal(watchSummary(watch, Date.parse(watch.until)).active, false);
+  assert.equal(watchSummary(watch, Date.parse(watch.until)).status, 'Checks ended');
+  assert.deepEqual(watchSummary({ until: null }, now), { active: false, status: 'Checks stopped', checked: '' });
+  assert.deepEqual(watchSummary(null, now), { active: false, status: '', checked: '' });
 });
 
 test('a row says what its student did and what is left to do', () => {

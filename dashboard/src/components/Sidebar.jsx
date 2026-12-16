@@ -48,8 +48,8 @@ export default function Sidebar() {
   const [open, setOpen] = useState(false);
   const mode = useProductMode();
   const worksheetLibraryOn = useWorksheetLibraryEnabled();
-  // What waits in the open class (Phase 167): papers to review beside Grades, an unapproved preview beside Next Week.
-  const waiting = useLulia()?.today?.waiting || null;
+  // Only the open class's pending work belongs on its menu.
+  const today = useLulia()?.today;
 
   // Don't show sidebar on admin pages
   if (pathname?.startsWith('/admin')) return null;
@@ -134,7 +134,7 @@ export default function Sidebar() {
             {items.map((item) => {
               const matches = item.match || [item.href];
               const isActive = matches.includes(activeHref);
-              const mark = menuMark(item.href, waiting);
+              const mark = menuMark(item.href, today?.waiting, today?.classroom_alerts);
 
               return (
                 <Link

@@ -12,6 +12,7 @@ from src.lms_agents.inngest.functions.cron_stale_games import cleanup_stale_game
 from src.lms_agents.inngest.functions.cron_analytics_rollup import analytics_rollup
 
 from src.lms_agents.inngest.functions.cron_google_integration_sync import google_integration_sync_cron
+from src.lms_agents.inngest.functions.cron_classroom_watch import classroom_watch_cron
 from src.lms_agents.inngest.functions.cron_scan_cleanup import scan_cleanup
 
 all_functions = [
@@ -28,5 +29,6 @@ all_functions = [
     cleanup_stale_games,
     analytics_rollup,
     google_integration_sync_cron,
+    classroom_watch_cron,
     scan_cleanup,
 ]

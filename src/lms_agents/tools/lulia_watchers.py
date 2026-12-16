@@ -529,9 +529,13 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         later = [item_view(r) for r in rows if r["status"] == "snoozed"]
         classes = _classes(cur, teacher_id)
         elsewhere, class_name, marks = [], None, None
+        watching, alerts = False, []
         if class_id:
             try:
+                from src.lms_agents.tools import classroom_watch
+
                 marks = waiting_counts(cur, teacher_id, class_id, today)
+                watching, alerts = classroom_watch.alerts(cur, teacher_id, class_id)
             except Exception:          # the menu's marks are never worth losing the note for
                 conn.rollback()
                 log.warning("lulia: the menu's marks could not be counted", exc_info=True)
@@ -545,6 +549,7 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         school_today = bool(get_school_days(teacher_id, today, today)[0]["is_school_day"])
         lessons = lessons_on(cur, teacher_id, classes, today) if school_today else []
         return {"today": today.isoformat(), "note": build_note(moment, school_today, lessons, items, class_name),
-                "items": items, "later": later, "elsewhere": elsewhere, "waiting": marks}
+                "items": items, "later": later, "elsewhere": elsewhere, "waiting": marks,
+                "classroom_watching": watching, "classroom_alerts": alerts}
     finally:
         cur.close()

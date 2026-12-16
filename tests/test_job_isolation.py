@@ -250,3 +250,74 @@ def test_google_refresh_rechecks_opt_in_and_restores_context(isolated, accounts,
     assert len(checked) == 2
     assert discovered == [{a, b}, set()]
     assert _visible_teachers() == []
+
+
+def test_classroom_watch_rechecks_access_and_isolates_status_checks(records, monkeypatch):
+    from src.lms_agents.tools import classroom_poll, google_connections
+
+    a, b, admin, events = records
+    assignment = events["material"]["assignment_id"]
+    revision = str(uuid4())
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE classes SET classroom_watch_enabled=true WHERE teacher_id=%s", (a,))
+        cur.execute("""INSERT INTO google_integration_connections
+                       (teacher_id,provider,google_subject,email,encrypted_tokens,granted_scopes,revision,daily_enabled)
+                       VALUES (%s,'classroom','fixture','fixture@example.test','fixture','{}',%s,false)""",
+                    (a, revision))
+        cur.execute("""INSERT INTO google_integration_sources(id,teacher_id,provider,class_id,external_id,name,url)
+                       VALUES (gen_random_uuid(),%s,'classroom',%s,'course','Math','https://classroom.google.com')""",
+                    (a, a))
+        cur.execute("""INSERT INTO classroom_watches
+                       (teacher_id,class_id,course_id,coursework_id,assignment_id,title,since_at,until_at)
+                       VALUES (%s,%s,'course','work',%s,'Math',now(),now()+interval '30 days')""", (a, a, assignment))
+
+    with db.teacher_scope(b), closing(db.get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM security.classroom_watch_teachers()")
+        assert cur.fetchall() == []
+        cur.execute("UPDATE classroom_watches SET snapshot='{}' WHERE teacher_id=%s", (a,))
+        assert cur.rowcount == 0
+
+    discovery = classroom_poll.candidates
+    discovered, checked = [], []
+
+    def candidates():
+        assert db._principal.get() == ("google_refresh", "")
+        with closing(db.get_connection()) as conn, conn, conn.cursor() as cur:
+            cur.execute("SELECT snapshot FROM classroom_watches")
+            assert cur.fetchall() == []
+        discovered.append(set(discovery()) & {a, b})
+        # Replay a saved list even after the job has run or permission was withdrawn.
+        return [b, a]
+
+    async def api_for(teacher_id, provider, *, expected_revision):
+        assert await asyncio.to_thread(_visible_teachers) == [a]
+        checked.append((teacher_id, provider, str(expected_revision)))
+        return SimpleNamespace(pages=AsyncMock(return_value=[]))
+
+    monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: provider == "classroom")
+    monkeypatch.setattr(classroom_poll, "candidates", candidates)
+    monkeypatch.setattr(classroom_poll, "api_for", api_for)
+    job = jobs.classroom_watch_cron
+    assert job in jobs.all_functions
+    with db.teacher_scope(b):
+        assert asyncio.run(job._handler(context({}))) == {"checked": 1, "failed": 0}
+        assert _visible_teachers() == [b]
+    assert asyncio.run(job._handler(context({}))) == {"checked": 0, "failed": 0}
+
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE classroom_watches SET attempted_at=now()-interval '2 hours' WHERE teacher_id=%s", (a,))
+        cur.execute("UPDATE classes SET classroom_watch_enabled=false WHERE teacher_id=%s", (a,))
+    assert verified_owner("classroom_watch", {"teacher_id": a}) is None
+    asyncio.run(job._handler(context({})))
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE classes SET classroom_watch_enabled=true WHERE teacher_id=%s", (a,))
+        cur.execute("UPDATE google_integration_connections SET status='reconnect' WHERE teacher_id=%s", (a,))
+    assert verified_owner("classroom_watch", {"teacher_id": a}) is None
+    asyncio.run(job._handler(context({})))
+    with admin, admin.cursor() as cur:
+        cur.execute("UPDATE google_integration_connections SET status='connected' WHERE teacher_id=%s", (a,))
+        cur.execute("DELETE FROM google_integration_sources WHERE teacher_id=%s", (a,))
+    asyncio.run(job._handler(context({})))
+    assert discovered == [{a}, set(), set(), set(), set()]
+    assert checked == [(a, "classroom", revision)]
+    assert _visible_teachers() == []

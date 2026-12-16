@@ -9,6 +9,8 @@ import { questionReviewHref } from '@/lib/sameAnswer.mjs';
 import { plainError } from '@/lib/plainError.mjs';
 import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { useClassContext } from '@/components/ClassContext';
+import { useLulia } from '@/components/lulia/LuliaContext';
+import ClassroomAlerts from '@/components/grading/ClassroomAlerts';
 import Gradebook from '@/components/gradebook/Gradebook';
 import ClassSummary from '@/components/grading/ClassSummary';
 import { gradesView } from '@/lib/gradebook.mjs';
@@ -40,6 +42,8 @@ function GradesInner() {
   const params = useSearchParams();
   const router = useRouter();
   const { activeClassId, classes } = useClassContext();
+  const lulia = useLulia();
+  const classroomAlerts = lulia?.today?.classroom_alerts;
   const activeClass = (classes || []).find(c => c.class_id === activeClassId);
   const tab = TAB_OF[params.get('filter')] || 'review';
   const view = gradesView(params);
@@ -109,6 +113,7 @@ function GradesInner() {
     try {
       const r = await apiFetch('/api/v1/submissions/approve', { method: 'POST', body: JSON.stringify({ submission_ids: ids }) });
       const left = r.skipped?.length ? ` ${r.skipped.length} still need${r.skipped.length === 1 ? 's' : ''} you.` : '';
+      lulia?.refresh();
       setNotice({ text: `${sheet.title}: ${plural(r.approved.length, 'paper')} approved.${left}` });
       await load();
     } catch (e) { setNotice({ bad: true, text: plainError(e, "Lulia couldn't approve those papers. They are as they were.") }); }
@@ -171,6 +176,8 @@ function GradesInner() {
           )}
         </div>
       </div>
+
+      <ClassroomAlerts alerts={classroomAlerts} />
 
       {/* Gradebook | Review */}
       <div className="fn-work-tabs flex gap-1.5 mb-4" role="tablist" style={{ borderBottom: '1px solid var(--border)' }}>
@@ -246,11 +253,11 @@ function GradesInner() {
           style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <CheckCircle className="w-12 h-12 mx-auto mb-3" style={{ color: 'var(--sage)', opacity: 0.4 }} />
           <h3 className="font-serif text-[18px] mb-1" style={{ color: 'var(--text-dark)' }}>
-            {tab === 'review' ? 'All caught up!' : 'No papers yet'}
+            {tab === 'review' ? (classroomAlerts?.length ? 'No drafts to approve' : 'All caught up!') : 'No papers yet'}
           </h3>
           <p className="text-[13px] mb-4" style={{ color: 'var(--text-mid)' }}>
             {tab === 'review'
-              ? 'Nothing is waiting for you here.'
+              ? (classroomAlerts?.length ? 'See the new Classroom work above.' : 'Nothing is waiting for you here.')
               : 'Scan a stack to get started.'}
           </p>
           <div className="flex flex-wrap justify-center gap-2">
