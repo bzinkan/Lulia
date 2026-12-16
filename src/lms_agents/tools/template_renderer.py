@@ -1467,8 +1467,10 @@ def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = F
         tail = '<div class="answer-line"></div>'
     else:
         tail = '<div class="answer-lines-multi">' + '<div class="line"></div>' * int(lines) + "</div>"
+    # In a trace or poem, indentation and line breaks are part of the question.
+    preserve = ' style="white-space:pre-wrap"' if show_points and "\n" in str(text) else ""
     return (f'<div class="question"><div><span class="qnum">{num}</span>'
-            f'<span class="question-text">{text}</span>{badges}</div>{visual_html}{tail}</div>')
+            f'<span class="question-text"{preserve}>{text}</span>{badges}</div>{visual_html}{tail}</div>')
 
 
 def _focus_items(codes, glossary: dict, *, review: bool = False) -> str:

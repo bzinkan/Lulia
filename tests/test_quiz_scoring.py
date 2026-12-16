@@ -106,6 +106,19 @@ def test_listening_cue_reaches_only_teacher_copies():
     assert mark(row, "Higher")["needs_review"]
 
 
+def test_unit_test_heading_and_multiline_prompts_on_both_copies():
+    from src.lms_agents.tools.template_renderer import render_template
+
+    row = row_for("What is printed?\nfor i in [2]:\n    print(i)", "2", question_type="short_answer")
+    for title in ("Loops", "Loops Unit Test"):
+        content = {**row["content_json"], "title": title, "assessment_purpose": "unit_test"}
+        for teacher in (False, True):
+            html = render_template("quiz_test", content, answer_key=teacher,
+                                   meta={"grade": "5", "subject": "Science", "topic": "Loops"})
+            assert html.split("<body", 1)[1].lower().count("unit test") == 1
+            assert 'white-space:pre-wrap">What is printed?\nfor i in [2]:\n    print(i)' in html
+
+
 def test_item_overrides_and_old_tolerant_grading():
     assert mark(row_for("What star?", "The Sun"), "sun.")["share"] == 1
     assert mark(row_for("Write the contraction.", "it's"), "it’s")["share"] == 1
