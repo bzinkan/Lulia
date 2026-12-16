@@ -639,6 +639,9 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
     if not has_key(key_text):
         return _undecided(True, "This question has no key answer.")
     question_text = str(question.get("question_text") or "")
+    # tidy() already normalizes the response's dash, minus and fraction slash.
+    # Apply the same substitutions to the key before comparing mixed words and math.
+    key_text = key_text.translate(_PLAIN_MARKS)
     if (_norm(read) == _norm(key_text) and not (second_ask(question_text, key_text) and _bare(read))
             and not (read != key_text and parse_number(key_text) and parse_number(read))):
         return _decided(1.0, f'Read "{read}", which matches the key.')
@@ -647,7 +650,7 @@ def _decide(question: dict, key_item: dict, key_text: str, read: str) -> dict:
     ask = second_ask(question_text, key_text)
     if ask:
         return _two_things(question_text, key_text, alternatives, read, ask)
-    if any(_norm(read) == _norm(a) and not (read != a and parse_number(a) and parse_number(read))
+    if any(_norm(read) == _norm(a.translate(_PLAIN_MARKS)) and not (read != a and parse_number(a) and parse_number(read))
            for a in alternatives):
         return _decided(1.0, f'Read "{read}", an answer the key also accepts.')
 

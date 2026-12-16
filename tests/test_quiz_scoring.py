@@ -82,6 +82,30 @@ def test_ambiguous_letter_choice_waits_for_a_teacher():
     assert mark(row, "F")["share"] == 0
 
 
+@pytest.mark.parametrize("key,typed,wrong", [
+    ("e − 1", "e - 1", "e + 1"), ("Ages 18–29", "Ages 18-29", "Ages 18-39"),
+])
+def test_mixed_text_and_math_uses_the_same_dash_rules_on_both_sides(key, typed, wrong):
+    row = row_for("Give the result.", key, question_type="short_answer")
+    assert mark(row, key)["share"] == mark(row, typed)["share"] == 1
+    assert mark(row, wrong)["share"] != 1
+
+
+def test_listening_cue_reaches_only_teacher_copies():
+    from src.lms_agents.crews.assignment_crew import render_python_view
+    from src.lms_agents.tools.assignment_docx import sheet_parts
+
+    cue = "Sing middle C then E."
+    row = row_for("Did the second note go higher or lower?", "Higher", question_type="short_answer",
+                  response_mode="oral", teacher_cue=cue)
+    for teacher in (False, True):
+        html = render_python_view("quiz_test", row["content_json"], row["answer_key"], None, teacher, {})
+        assert (cue in html) == teacher
+        assert (cue in str(sheet_parts(row, 'teacher' if teacher else 'student'))) == teacher
+    assert cue not in str(form_plan(row))
+    assert mark(row, "Higher")["needs_review"]
+
+
 def test_item_overrides_and_old_tolerant_grading():
     assert mark(row_for("What star?", "The Sun"), "sun.")["share"] == 1
     assert mark(row_for("Write the contraction.", "it's"), "it’s")["share"] == 1

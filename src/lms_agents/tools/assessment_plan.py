@@ -408,6 +408,8 @@ Label every question in the JSON with:
   {"criterion":"observable evidence","points":1} entries summing to points. Give an example answer and accepted
   variations. Reserve performance for observable teacher-scored demonstrations, oral work and physical products.
   Include response_mode draw, model or oral where applicable, with adequate space and concrete directions.
+  Put any required demonstration, listening script or pitch pattern for the teacher in teacher_cue. Supply the
+  full cue, including any required timing or notes. Only ask for actions that the criteria actually assess.
 - When the target requires it, supply scoring_rules with case_sensitive, punctuation_sensitive or require_units true,
   or required_form set to decimal, fraction, simplest, percent, mixed or improper. Never infer these from the subject alone.
 For choice questions, print options once, via visual.type picture_choice with options and words:true for printed words,

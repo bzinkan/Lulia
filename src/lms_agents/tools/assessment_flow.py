@@ -216,6 +216,9 @@ def key_notes(question, entry):
     """Plain text that belongs on the teacher copy and in the reviewer's view of the key."""
     from src.lms_agents.tools.answer_rules import accepted_alternatives
     notes = []
+    cue = question.get("teacher_cue")
+    if isinstance(cue, str) and cue.strip():
+        notes.append("Teacher cue — " + cue.strip())
     alternatives = entry.get("acceptable_alternatives")
     if isinstance(alternatives, list):
         valid = accepted_alternatives(question, str(entry.get("correct_answer") or ""), alternatives)

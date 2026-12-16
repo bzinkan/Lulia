@@ -1181,6 +1181,19 @@ _ACCOMMODATION_PROFILE_MAP = {
 }
 
 
+def _prepare_week_assessment(order: dict, day: dict, shape: dict, source: dict) -> bool:
+    """Settle the fallback plan and decide whether this assessment needs new questions."""
+    from src.lms_agents.tools.assessment_flow import for_day
+
+    for_day(order, day, shape, source)
+    # Even an ordinary shelf-eligible quiz now has a plan for use if no match is found.
+    # A confirmed legacy order alone does not mean the teacher customized the quiz.
+    config = source.get("config") or {}
+    return bool(shape.get("assessment_plan") or config.get("teacher_changed") or
+                config.get("count_from") == "teacher" or
+                (order.get("assessment_plan") or {}).get("purpose") in ("exam", "unit_test"))
+
+
 def _build_plan_work_orders(
     plan_id: str, plan_data: dict, class_id: str, teacher_id: str,
     plan_subject: str, plan_grade: str,
@@ -1309,10 +1322,8 @@ def _build_plan_work_orders(
                                   refinement_config={"question_count": count})
                 fresh = True
             if effective_template == "quiz_test":
-                from src.lms_agents.tools.assessment_flow import for_day
-                for_day(work_order, dp, plan_data.get("day_shape") or {}, wo)
-                fresh = fresh or bool((plan_data.get("day_shape") or {}).get("assessment_plan")) or (
-                    (work_order.get("assessment_plan") or {}).get("purpose") in ("exam", "unit_test"))
+                needs_new_quiz = _prepare_week_assessment(work_order, dp, plan_data.get("day_shape") or {}, wo)
+                fresh = fresh or needs_new_quiz
                 if work_order.get("output_template_id") == "quiz_test":
                     template = "quiz_test"
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
@@ -2024,11 +2035,11 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                                   refinement_config={"question_count": work_order["question_count"]})
                 if not work_order.get("topic"):
                     work_order["topic"] = dp.get("topic") or dp.get("title") or ""
+            needs_new_quiz = False
             if effective_template == "quiz_test":
-                from src.lms_agents.tools.assessment_flow import for_day
                 work_order["topic"] = dp.get("topic") or dp.get("title") or ""
-                for_day(work_order, dp, plan_data.get("day_shape") or {}, wo)
-            if not generation_enabled() and not source_fields and not work_order.get("assessment_plan"):
+                needs_new_quiz = _prepare_week_assessment(work_order, dp, plan_data.get("day_shape") or {}, wo)
+            if not generation_enabled() and not source_fields and not needs_new_quiz:
                 library_entry = _attach_library_material(work_order, day, plan_id)
                 if library_entry.get("assignment_id"):
                     assignment_ids.append(library_entry)
