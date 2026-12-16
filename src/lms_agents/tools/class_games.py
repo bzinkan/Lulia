@@ -8,13 +8,15 @@ A game is one set of questions and one of the games on the shelf (`GAMES`):
 
 - ``board``: a quiz board the teacher runs from their own laptop. They read each question out, teams answer on
   whiteboards or paper, and the teacher taps which teams got it.
+- ``clock``: the class works together on the teacher's questions for five minutes.
+- ``four``: partners solve questions to claim spaces on a printed board.
 - ``bingo``: a different card for every student and a sheet for the teacher to call from.
 - ``loop``: loop cards. Every card holds the answer to another card's question, so the questions go round the room
   and end where they began.
 - ``room``: around the room. The same loop on the walls: a pair answers a card, then walks to the card with that
   answer at the top.
 
-Only the board uses a screen, and it is the teacher's. No game uses a student device or a student's name.
+Only the teacher uses a screen. No game uses a student device or a student's name.
 
 The questions come from the class's own finished sheets and their keys (`answer_rules.grading_key`, so a teacher's key
 fix travels) or from the word lists on those sheets (`sheet_words`: hear the meaning, find the word), which cost
@@ -43,13 +45,12 @@ from src.lms_agents.tools.math_notation import plain_math
 from src.lms_agents.tools.answer_rules import grading_key, has_key, parse_number, second_ask
 
 WAYS = ("laptop", "paper")
-# The games on the shelf (Phase 157). Each is played one way: the quiz board on the teacher's laptop, the rest on paper.
-GAMES = ("board", "bingo", "loop", "room")
-GAME_WAY = {"board": "laptop", "bingo": "paper", "loop": "paper", "room": "paper"}
+GAME_WAY = {"board": "laptop", "clock": "laptop", "bingo": "paper", "loop": "paper", "room": "paper", "four": "paper"}
+GAMES = tuple(GAME_WAY)
 GAME_OF_WAY = {"laptop": "board", "paper": "bingo"}     # a Phase 152 row or request names only its way
-NEEDS = {"bingo": "Bingo needs", "loop": "Loop cards need", "room": "Around the room needs"}
-SAID = {"board": "a game needs", "bingo": "bingo needs", "loop": "loop cards need", "room": "around the room needs"}
-SOURCES = ("sheets", "words", "fresh")
+NEEDS = {"bingo": "Bingo needs", "loop": "Loop cards need", "room": "Around the room needs", "four": "Four in a Row needs"}
+SAID = {"board": "a game needs", "clock": "Beat the Clock needs", **{k: v.lower() for k, v in NEEDS.items()}}
+SOURCES = ("sheets", "words", "fresh", "missed", "reuse")
 
 # A teacher's own uploaded worksheet is never drawn as something of Lulia's (decision 37), so it is not a source.
 SHEET_KINDS = tuple(kind for kind in print_shelf.PRINTABLE if kind != "own_sheet")
@@ -63,6 +64,9 @@ BINGO_ANSWER_CHARS = 26     # what a bingo square holds
 MIN_LAPTOP = 4
 DEFAULT_LAPTOP = 12
 MOST_LAPTOP = 30
+CLOCK_MS = 5 * 60 * 1000
+MOST_CLOCK = 12
+MOST_FOUR = 16
 MOST_CALLS = 30             # questions on a bingo calling sheet
 FRESH_BINGO = 16            # asked of the writer for bingo: a 4 by 4 card when every one fits
 MOST_CARDS = 60
@@ -73,7 +77,7 @@ DEFAULT_LOOP = 16
 FRESH_LOOP = (12, 20)       # asked of the writer for loop cards: a card a student, within these
 MOST_ROOM = 12              # wall cards: a pair gets round them in one class
 MOST_STRIPS = 60            # recording strips for around the room
-BEST = {"bingo": 16, "loop": DEFAULT_LOOP, "room": MOST_ROOM}      # what a top-up fills a paper game to
+BEST = {"bingo": FRESH_BINGO, "loop": DEFAULT_LOOP, "room": MOST_ROOM, "four": MOST_FOUR}
 MIN_TOPUP = 4               # a top-up is a sheet of its own, so it is never one question
 MOST_TOPUP = 20
 TOPUP_SPARE = 2             # asked of the writer beyond that: a written question can repeat a kept one or need the page
@@ -380,12 +384,27 @@ def most_for(game: str, answers: int, roster: int = 0) -> int:
     """The most questions a paper game uses of the answers it could."""
     if game == "loop":
         return loop_size(answers, roster)
+    if game == "four":
+        return MOST_FOUR
     return MOST_ROOM if game == "room" else MOST_CALLS
 
 
+def laptop_count(game: str, count: Optional[int]) -> int:
+    """A clock round defaults to four questions. A requested short round stays short even after a top-up."""
+    if game == "clock":
+        return min(max(int(count or MIN_LAPTOP), MIN_LAPTOP), MOST_CLOCK)
+    return min(max(int(count or DEFAULT_LAPTOP), MIN_LAPTOP), MOST_LAPTOP)
+
+
 def usable(pool: list[dict], game: str) -> list[dict]:
-    """The questions of a pool this game can use: any for the board, one for each different short answer on paper."""
-    return pool if game == "board" else distinct_answers(pool)
+    """Deduplicate before counting or choosing. A repeated prompt must never give a second answer."""
+    paper = GAME_WAY[game] == "paper"
+    prompts = {}
+    for q in pool:
+        if not paper or bingo_fit(q):
+            prompts.setdefault(q["text"].casefold(), q)
+    questions = list(prompts.values())
+    return distinct_answers(questions) if paper else questions
 
 
 def build(pool: list[dict], game: str, count: Optional[int], seed: str, *, roster: int = 0,
@@ -394,25 +413,24 @@ def build(pool: list[dict], game: str, count: Optional[int], seed: str, *, roste
     teacher ticked, when there are too few. ``game`` may be a Phase 152 way."""
     game = GAME_OF_WAY.get(game, game)
     more = "Tick another sheet" if what == "sheets" else "Tick more words"
-    if game != "board":
-        squares = distinct_answers(pool)
-        if len(squares) < MIN_CARDS:
+    fit = usable(pool, game)
+    if GAME_WAY[game] == "paper":
+        if len(fit) < MIN_CARDS:
             raise GameProblem(
                 f"{NEEDS[game]} at least {MIN_CARDS} questions with different short answers, and these {what} have "
-                f"{len(squares)}. {more}, play it on your laptop, or let Lulia write the questions.")
-        return with_points(choose(squares, most_for(game, len(squares), roster), seed))
-    if len(pool) < MIN_LAPTOP:
+                f"{len(fit)}. {more}, play it on your laptop, or let Lulia write the questions.")
+        return with_points(choose(fit, most_for(game, len(fit), roster), seed))
+    if len(fit) < MIN_LAPTOP:
         raise GameProblem(
-            f"A game needs at least {MIN_LAPTOP} questions that can be read aloud, and these {what} have {len(pool)}. "
+            f"A game needs at least {MIN_LAPTOP} questions that can be read aloud, and these {what} have {len(fit)}. "
             f"{more}, or let Lulia write the questions.")
-    wanted = min(max(int(count or DEFAULT_LAPTOP), MIN_LAPTOP), MOST_LAPTOP)
-    return with_points(choose(pool, wanted, seed))
+    return with_points(choose(fit, laptop_count(game, count), seed))
 
 
 def topup_count(game: str, have: int, count: Optional[int] = None) -> int:
     """How many questions a top-up asks the writer for, or 0 when the game is as full as a top-up makes it.
     (`topUp` in lib/classGames.mjs says the same number on the page: change both or neither.)"""
-    target = min(max(int(count or DEFAULT_LAPTOP), MIN_LAPTOP), MOST_TOPUP) if game == "board" else BEST[game]
+    target = min(laptop_count(game, count), MOST_TOPUP) if GAME_WAY[game] == "laptop" else BEST[game]
     if have >= target:
         return 0
     return min(max(target - have, MIN_TOPUP), MOST_TOPUP)
@@ -480,10 +498,31 @@ def room_cards(game_id: str, questions: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 # The score a laptop game keeps
 # ---------------------------------------------------------------------------
-def clean_state(raw: Any, questions: list[dict]) -> dict:
-    """The teams and the log of taps, held to this game's own questions (`cleanState` in lib/classGames.mjs)."""
+def clean_clock(raw: dict, questions: list[dict]) -> dict:
+    """A paused clock and a prefix of this round's questions. No student or team data can be saved."""
+    remaining = raw.get("remaining_ms")
+    if type(remaining) is not int:
+        remaining = CLOCK_MS
+    remaining = min(CLOCK_MS, max(0, remaining))
+    log = []
+    entries = raw.get("log")
+    for entry in entries[:LOG_LIMIT] if isinstance(entries, list) else []:
+        if len(log) == len(questions):
+            break
+        qid = questions[len(log)]["id"]
+        if isinstance(entry, dict) and entry.get("q") == qid and isinstance(entry.get("correct"), bool):
+            log.append({"q": qid, "correct": entry["correct"]})
+    revealed = remaining > 0 and len(log) < len(questions) and raw.get("revealed") is True
+    return {"remaining_ms": remaining, "log": log, "revealed": revealed}
+
+
+def clean_state(raw: Any, questions: list[dict], game: str = "board") -> dict:
+    """A paused clock or the teams and log of taps, held to this game's own questions."""
     raw = raw if isinstance(raw, dict) else {}
-    teams = [" ".join(str(t).split())[:TEAM_NAME] for t in raw.get("teams") or [] if isinstance(t, str)][:MAX_TEAMS]
+    if game == "clock":
+        return clean_clock(raw, questions)
+    names = raw.get("teams") if isinstance(raw.get("teams"), list) else []
+    teams = [" ".join(t.split())[:TEAM_NAME] for t in names if isinstance(t, str)][:MAX_TEAMS]
     while len(teams) < MIN_TEAMS:
         teams.append(f"Team {len(teams) + 1}")
     points = {q["id"]: q["points"] for q in questions}
@@ -509,21 +548,46 @@ def clean_state(raw: Any, questions: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 # What a class has to play from
 # ---------------------------------------------------------------------------
-def class_sheets(cur, teacher_id: str, class_id: str) -> tuple[list[dict], int]:
+def class_sheets(cur, teacher_id: str, class_id: str, *, today: Optional[date] = None,
+                 include_terms: bool = False) -> tuple[list[dict], int]:
     """(the class's finished sheets, newest first; how many students it has). A sheet is this class's when it is
     filed in it or was printed for it. One filed nowhere is in no class, so it is not offered here."""
-    shelf = print_shelf.for_class(cur, str(teacher_id), str(class_id))
-    out = []
+    from src.lms_agents.tools.lulia_drafts import local_today
+
+    day = (today or local_today(cur, teacher_id)).isoformat()
+    shelf = print_shelf.for_class(cur, str(teacher_id), str(class_id), include_key_terms=include_terms)
+    out, terms = [], []
     for lesson in shelf["lessons"]:
+        # A creation timestamp can already be tomorrow in UTC. Only a scheduled date makes work upcoming.
+        made = lesson["made"]
+        if not lesson["day"] and made and made > day:
+            made = day
         for sheet in lesson["sheets"]:
-            if sheet["kind"] not in SHEET_KINDS:
+            key_terms = include_terms and sheet["kind"] == "key_terms"
+            if sheet["kind"] not in SHEET_KINDS and not key_terms:
                 continue
             if sheet.get("class_id") != str(class_id) and not sheet.get("printed_at"):
                 continue
-            out.append({"assignment_id": sheet["assignment_id"], "title": sheet["title"], "label": sheet["label"],
-                        "topic": lesson["title"], "day": lesson["day"], "made": lesson["made"]})
-    out.sort(key=lambda s: (s["day"] or s["made"] or "", s["made"] or ""), reverse=True)
-    return out[:MOST_SHEETS], int(shelf["roster"])
+            target = terms if key_terms else out
+            target.append({"assignment_id": sheet["assignment_id"], "title": sheet["title"], "label": sheet["label"],
+                           "topic": lesson["title"], "day": lesson["day"], "made": made,
+                           "upcoming": (lesson["day"] or "") > day, "key_terms": key_terms})
+    # Preserve the same question pool whether or not terms were requested. Put scheduled work behind prior
+    # work before deduplicating vocabulary, so tomorrow's list cannot steal a word from today's lesson.
+    def order(s):
+        return (not s["upcoming"], s["day"] or s["made"] or "", s["made"] or "")
+
+    def recent(items):
+        items.sort(key=order, reverse=True)
+        # Keep the closest upcoming sheets available for an explicit choice even in a long-running class.
+        upcoming = [s for s in reversed(items) if s["upcoming"]]
+        prior = [s for s in items if not s["upcoming"]]
+        take = min(len(prior), MOST_SHEETS - min(8, len(upcoming)))
+        return prior[:take] + upcoming[:MOST_SHEETS - take]
+
+    sheets = recent(out) + recent(terms)
+    sheets.sort(key=order, reverse=True)
+    return sheets, int(shelf["roster"])
 
 
 def _sheet_rows(cur, teacher_id: str, ids: list[str]) -> dict[str, dict]:
@@ -539,28 +603,42 @@ def _sheet_rows(cur, teacher_id: str, ids: list[str]) -> dict[str, dict]:
     return {row["assignment_id"]: dict(row) for row in cur.fetchall()}
 
 
-def suggested(sheets: list[dict], today: date, has: str = "ready") -> list[str]:
-    """The sheets ticked when the page opens: what the class has been doing. Those dated or made in the last two
-    weeks (or dated up to a week ahead, the week already built) that have a question to play; else the three newest
-    that do. ``has`` "words": the same choice among the sheets with words."""
-    first, last = (today - timedelta(days=RECENT_DAYS)).isoformat(), (today + timedelta(days=7)).isoformat()
-    ready = [s for s in sheets if s.get(has)]
-    recent = [s for s in ready if first <= (s["day"] or s["made"] or "") <= last]
-    return [s["assignment_id"] for s in (recent or ready[:3])][:8]
+def suggested(sheets: list[dict], today: date, has: str = "ready", lesson: Optional[dict] = None) -> list[str]:
+    """Choose one recent topic, preferring material for today's lesson. Never preselect future material."""
+    first, last = (today - timedelta(days=RECENT_DAYS)).isoformat(), today.isoformat()
+    def when(s):
+        return s.get("day") or s.get("made") or ""
+
+    ready = [s for s in sheets if s.get(has) and not s.get("upcoming") and when(s) <= last]
+    if not ready:
+        return []
+    ready.sort(key=when, reverse=True)
+    recent = [s for s in ready if first <= when(s)]
+    pool = recent or [s for s in ready if when(s) == when(ready[0])]
+    names = set()
+    if lesson and lesson.get("date") == last:
+        names = {lesson[k].casefold() for k in ("topic", "title") if lesson.get(k)}
+    def topic(s):
+        return (s.get("topic") or s.get("title") or s["assignment_id"]).casefold()
+
+    chosen = next((topic(s) for s in pool if topic(s) in names), topic(pool[0]))
+    return [s["assignment_id"] for s in pool if topic(s) == chosen][:8]
 
 
 def class_words(sheets: list[dict], rows: dict[str, dict]) -> list[tuple[dict, list[dict]]]:
     """[(sheet, its words as questions)] for the sheets that have any, newest first. A word is listed once, under
     the newest sheet that has it, and never more than ``MOST_WORDS`` in all."""
-    out, seen, total = [], set(), 0
+    out, seen, meanings, total = [], set(), set(), 0
     for sheet in sheets:
         row = rows.get(sheet["assignment_id"])
         words = []
         for word in sheet_words(row) if row else []:
             same = _answer_key(word["answer"])
-            if same in seen or total >= MOST_WORDS:
+            meaning = word["text"].casefold()
+            if same in seen or meaning in meanings or total >= MOST_WORDS:
                 continue
             seen.add(same)
+            meanings.add(meaning)
             total += 1
             words.append(word)
         if words:
@@ -569,7 +647,7 @@ def class_words(sheets: list[dict], rows: dict[str, dict]) -> list[tuple[dict, l
 
 
 def teaching(conn, cur, teacher_id: str, class_id: str, today: date) -> Optional[dict]:
-    """What the class is on, for the topic box: its next lesson, else its current unit. {title, topic, date, from}.
+    """What the class is on, for the topic box: today's lesson, else its current unit. {title, topic, date, from}.
 
     ``title`` is shown to the teacher. ``topic`` is what the box starts with, and it is "" unless the words may be
     given to a writer: a Drive lesson's words need a class list to hide names, and words a student's name was found
@@ -577,11 +655,11 @@ def teaching(conn, cur, teacher_id: str, class_id: str, today: date) -> Optional
     page still opens."""
     try:
         from src.lms_agents.tools import today_lesson
-        lesson = today_lesson.next_lesson(cur, str(teacher_id), str(class_id), today)
+        sent = today_lesson.for_create(cur, str(teacher_id), str(class_id), today)
+        lesson = (sent or {}).get("shown")
         if lesson and lesson.get("title") and lesson["title"] != "Lesson":
-            sent = today_lesson.for_create(cur, str(teacher_id), str(class_id), date.fromisoformat(str(lesson["date"])[:10]))
-            return {"title": lesson["title"], "topic": str((sent or {}).get("topic") or "")[:200],
-                    "date": str(lesson["date"])[:10], "from": "lesson"}
+            return {"title": lesson["title"], "topic": str(sent.get("topic") or "")[:200],
+                    "date": today.isoformat(), "from": "lesson"}
     except Exception:  # noqa: BLE001 - a bonus, never a blocker
         conn.rollback()
     try:
@@ -600,26 +678,40 @@ def teaching(conn, cur, teacher_id: str, class_id: str, today: date) -> Optional
 def options(conn, cur, teacher_id: str, class_id: str, today: date) -> dict:
     """What the Games page offers for a class: its sheets with how many of their questions a game can use, which are
     ticked to begin with, what the class is on, and how many students it has (for the bingo cards)."""
-    sheets, roster = class_sheets(cur, teacher_id, class_id)
-    rows = _sheet_rows(cur, teacher_id, [s["assignment_id"] for s in sheets])
+    from src.lms_agents.tools import game_review
+
+    materials, roster = class_sheets(cur, teacher_id, class_id, today=today, include_terms=True)
+    sheets = [s for s in materials if not s["key_terms"]]
+    rows = _sheet_rows(cur, teacher_id, [s["assignment_id"] for s in materials])
+    # Opaque tokens, scoped to this response. The picker can count the union across any subset of sheets,
+    # using exactly the same number equivalences and prompt order as usable(), without receiving answer keys.
+    prompts, answers = {}, {}
     for sheet in sheets:
         fit, why = sheet_read(rows[sheet["assignment_id"]]) if sheet["assignment_id"] in rows else ([], WHY_NOT["empty"])
+        prompt_ids = [prompts.setdefault(q["text"].casefold(), len(prompts)) for q in fit]
+        pairs = [(token, answers.setdefault(_answer_key(q["answer"]), len(answers)))
+                 for token, q in zip(prompt_ids, fit) if bingo_fit(q)]
+        sheet["question_keys"] = prompt_ids
+        sheet["paper_keys"] = pairs
         sheet["ready"] = len(fit)
-        sheet["squares"] = len(distinct_answers(fit))
+        sheet["squares"] = len({answer for _, answer in pairs})
         sheet["why"] = None if fit else why
-    lists = class_words(sheets, rows)
+    lists = class_words(materials, rows)
     counts = {sheet["assignment_id"]: len(words) for sheet, words in lists}
-    for sheet in sheets:
+    for sheet in materials:
         sheet["words"] = counts.get(sheet["assignment_id"], 0)
-    ticked, with_words = suggested(sheets, today), suggested(sheets, today, "words")
+    current = teaching(conn, cur, teacher_id, class_id, today)
+    ticked = suggested(sheets, today, lesson=current)
+    with_words = suggested(materials, today, "words", current)
     for sheet in sheets:
         sheet["suggested"] = sheet["assignment_id"] in ticked
     word_lists = [{"assignment_id": sheet["assignment_id"], "title": sheet["title"], "day": sheet["day"] or sheet["made"],
+                   "key_terms": sheet["key_terms"], "upcoming": sheet["upcoming"], "topic": sheet["topic"],
                    "suggested": sheet["assignment_id"] in with_words,
                    "words": [{"id": w["id"], "word": w["answer"], "meaning": w["text"]} for w in words]}
                   for sheet, words in lists]
-    return {"sheets": sheets, "word_lists": word_lists, "roster": roster,
-            "teaching": teaching(conn, cur, teacher_id, class_id, today)}
+    return {"sheets": sheets, "word_lists": word_lists, "roster": roster, "teaching": current,
+            "missed": game_review.missed_summary(cur, teacher_id, class_id, sheets, rows)}
 
 
 def pool_from(cur, teacher_id: str, class_id: str, assignment_ids: list[str]) -> tuple[list[dict], list[dict]]:
@@ -639,7 +731,7 @@ def pool_from(cur, teacher_id: str, class_id: str, assignment_ids: list[str]) ->
 
 def words_from(cur, teacher_id: str, class_id: str, word_ids: list[str]) -> tuple[list[dict], list[dict]]:
     """(the chosen words as questions, the sheets they are on). Every id must be a word of this class's sheets."""
-    sheets, _ = class_sheets(cur, teacher_id, class_id)
+    sheets, _ = class_sheets(cur, teacher_id, class_id, include_terms=True)
     rows = _sheet_rows(cur, teacher_id, [s["assignment_id"] for s in sheets])
     by_id = {word["id"]: (word, sheet) for sheet, words in class_words(sheets, rows) for word in words}
     wanted = list(dict.fromkeys(str(i) for i in word_ids))
@@ -704,6 +796,7 @@ def view(row: dict, *, full: bool = False, stage: Optional[str] = None) -> dict:
     questions = _json(row.get("questions"), [])
     source = _json(row.get("source"), {})
     made = row.get("created_at")
+    updated = row.get("updated_at")
     kept = source.get("kept")
     out = {
         "game_id": row["game_id"], "class_id": row["class_id"], "title": row.get("title") or "Class game",
@@ -715,12 +808,27 @@ def view(row: dict, *, full: bool = False, stage: Optional[str] = None) -> dict:
         "kept": len(kept) if isinstance(kept, list) else int(kept or 0), "topup": int(source.get("topup") or 0),
         "note": source.get("note"),
         "created_at": made.isoformat() if isinstance(made, datetime) else made,
+        "updated_at": updated.isoformat() if isinstance(updated, datetime) else updated,
     }
-    if out["game"] == "bingo" and row["status"] == "ready":
-        out["bingo"] = bingo_plan({"questions": questions})
+    state = clean_state(_json(row.get("state"), {}), questions, out["game"]) if row["way"] == "laptop" else None
+    if row["status"] == "ready":
+        out["squares"] = len(usable(questions, "bingo"))
+        if out["game"] == "bingo":
+            out["bingo"] = bingo_plan({"questions": questions})
+        if state is not None:
+            out["remaining"] = len(questions) - sum("q" in entry for entry in state["log"])
+            out["started"] = bool(state["log"])
+            out["finished"] = out["remaining"] == 0
+            if out["game"] == "clock":
+                out["remaining_ms"] = state["remaining_ms"]
+                out["started"] |= state["remaining_ms"] < CLOCK_MS or state["revealed"]
+                out["finished"] |= state["remaining_ms"] == 0
+            else:
+                out["teams"] = len(state["teams"])
     if full:
         out["questions"] = questions
-        out["state"] = clean_state(_json(row.get("state"), {}), questions) if row["way"] == "laptop" else None
+        out["state"] = state
+        out["can_swap"] = bool(source.get("spares"))
         out["stage"] = stage
     return out
 
@@ -728,7 +836,7 @@ def view(row: dict, *, full: bool = False, stage: Optional[str] = None) -> dict:
 def list_games(cur, teacher_id: str, class_id: str) -> list[dict]:
     cur.execute(
         f"SELECT {COLUMNS} FROM class_games WHERE teacher_id = %s::uuid AND class_id = %s::uuid "
-        "ORDER BY created_at DESC LIMIT 60",
+        "ORDER BY updated_at DESC, created_at DESC LIMIT 60",
         (str(teacher_id), str(class_id)),
     )
     return [view(dict(row)) for row in cur.fetchall()]
@@ -759,24 +867,23 @@ def insert(cur, *, game_id: str, teacher_id: str, class_id: str, title: str, gam
     return dict(cur.fetchone())
 
 
-def finished(game: str, kept: list[dict], written: Optional[list[dict]], *, roster: int = 0) -> tuple:
+def finished(game: str, kept: list[dict], written: Optional[list[dict]], *, roster: int = 0,
+             count: Optional[int] = None) -> tuple:
     """(status, error, questions, note) for a game whose sheet is done. ``written``: the sheet's fit questions, or
     None when the sheet failed. ``kept``: the teacher's own questions a top-up keeps; they come first and are never
     dropped for a written one."""
-    seen = {q["text"].casefold() for q in kept}
-    merged = kept + [q for q in written or [] if q["text"].casefold() not in seen]
-    if game == "board":
-        fit, need = merged[:MOST_LAPTOP], MIN_LAPTOP
+    merged = usable(kept + (written or []), game)
+    if GAME_WAY[game] == "laptop":
+        fit, need = merged[:laptop_count(game, count)], MIN_LAPTOP
     else:
-        squares = distinct_answers(merged)
-        fit, need = squares[:most_for(game, len(squares), roster)], MIN_CARDS
+        fit, need = merged[:most_for(game, len(merged), roster)], MIN_CARDS
     if written is None and not kept:
         return "failed", FAILED, [], None
     if len(fit) >= need:
         return "ready", None, with_points(fit), TOPUP_KEPT.format(n=len(fit)) if written is None else None
     if kept:
         return "failed", TOPUP_SHORT.format(n=len(fit), needs=SAID[game], need=need), [], None
-    if game == "board":
+    if GAME_WAY[game] == "laptop":
         return "failed", TOO_FEW_LAPTOP.format(n=len(fit), need=need), [], None
     return "failed", TOO_FEW_PAPER.format(n=len(fit), needs=SAID[game], need=need), [], None
 
@@ -806,7 +913,10 @@ def settle(cur, row: dict) -> tuple[dict, Optional[str]]:
     if game == "loop":
         cur.execute("SELECT COUNT(*) AS n FROM students WHERE class_id = %s::uuid AND active", (row["class_id"],))
         roster = int((cur.fetchone() or {}).get("n") or 0)
-    status, error, questions, note = finished(game, kept, written, roster=roster)
+    status, error, questions, note = finished(game, kept, written, roster=roster, count=source.get("count"))
+    if status == "ready" and written:
+        from src.lms_agents.tools import game_review
+        source["spares"] = game_review.spares(usable(kept + written, game), questions)
     if "kept" in source:                # the questions are the game's now: the source keeps only how many were kept
         source["kept"] = len(kept)
     if note:
@@ -822,7 +932,7 @@ def settle(cur, row: dict) -> tuple[dict, Optional[str]]:
 def save_state(cur, row: dict, raw: Any) -> dict:
     if row["way"] != "laptop" or row["status"] != "ready":
         raise GameProblem("This game keeps no score.")
-    state = clean_state(raw, _json(row.get("questions"), []))
+    state = clean_state(raw, _json(row.get("questions"), []), game_of(row))
     cur.execute(
         f"UPDATE class_games SET state = %s::jsonb, updated_at = NOW() WHERE game_id = %s::uuid RETURNING {COLUMNS}",
         (json.dumps(state), row["game_id"]),
@@ -839,7 +949,9 @@ def remove_question(cur, row: dict, question_id: str) -> dict:
     if len(kept) == len(questions):
         raise LookupError("Question not found")
     game = game_of(row)
-    if game != "board":
+    if game == "clock" and view(row)["started"]:
+        raise GameProblem("Start a new round before changing the questions.")
+    if GAME_WAY[game] == "paper":
         if len(distinct_answers(kept)) < MIN_CARDS:
             raise GameProblem(f"{NEEDS[game]} at least {MIN_CARDS} questions, so this one stays. Make a new game to change more.")
     elif len(kept) < MIN_LAPTOP:
@@ -867,11 +979,13 @@ def fresh_count(game: str, count: Optional[int] = None, roster: int = 0) -> int:
     """How many questions the writer is asked for when Lulia writes a whole game."""
     if game == "bingo":
         return FRESH_BINGO
+    if game == "four":
+        return MOST_FOUR
     if game == "loop":
         return min(max(roster or DEFAULT_LOOP, FRESH_LOOP[0]), FRESH_LOOP[1])
     if game == "room":
         return MOST_ROOM
-    return min(max(int(count or DEFAULT_LAPTOP), MIN_LAPTOP), 20)
+    return min(laptop_count(game, count), MOST_TOPUP)
 
 
 def fresh_order(cur, teacher_id: str, cls: dict, state_code: Optional[str], game: str, said: str,

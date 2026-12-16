@@ -4,7 +4,7 @@ import {
   GAMES, MAX_TEAMS, adjust, award, bingoLine, bingoSize, boardRows, canMake, cardCount, clampCards, cleanState, doneIds,
   freshCount, gameLine, gameName, gameOf, lastMove, leaders, left, loopCards, loopShare, playAgain, readyFrom, renameTeam,
   resultLine, roomCards, scores, setTeamCount, sheetReady, shortDay, shownGames, stageWords, startState, stripCount,
-  teamLabel, topUp, totalWith, undo, wayLabel,
+  teamLabel, topUp, totalWith, undo, wayLabel, partnerBoardCount, COUNTS,
 } from '../src/lib/classGames.mjs';
 import { shownTopic } from '../src/lib/materialView.mjs';
 
@@ -131,12 +131,12 @@ const SHEETS = [
   { assignment_id: 'c', ready: 0, squares: 0 },
 ];
 
-test('the shelf has four games, and a filter leaves the ones it names', () => {
-  assert.deepEqual(GAMES.map((g) => g.id), ['board', 'bingo', 'loop', 'room']);
-  assert.deepEqual(shownGames('paper').map((g) => g.id), ['bingo', 'loop', 'room']);
-  assert.deepEqual(shownGames('laptop').map((g) => g.id), ['board']);
+test('the shelf has two laptop and four printable games', () => {
+  assert.deepEqual(GAMES.map((g) => g.id), ['board', 'clock', 'bingo', 'loop', 'room', 'four']);
+  assert.deepEqual(shownGames('paper').map((g) => g.id), ['bingo', 'loop', 'room', 'four']);
+  assert.deepEqual(shownGames('laptop').map((g) => g.id), ['board', 'clock']);
   assert.deepEqual(shownGames('moving').map((g) => g.id), ['room']);
-  assert.equal(shownGames('all').length, 4);
+  assert.equal(shownGames('all').length, 6);
   for (const g of GAMES) assert.ok(g.steps.length === 3 && g.line && g.tags.length && g.prints && g.need >= 4, g.id);
   // A game from before the shelf names only how it was played.
   assert.equal(gameOf({ way: 'paper' }), 'bingo');
@@ -144,6 +144,38 @@ test('the shelf has four games, and a filter leaves the ones it names', () => {
   assert.equal(gameOf('laptop'), 'board');
   assert.equal(gameOf('chess'), 'board');
   assert.equal(gameName({ game: 'loop' }), 'Loop cards');
+});
+
+test('equivalent answers from two sheets cannot falsely enable paper games', () => {
+  const sheets = [
+    { assignment_id: 'a', ready: 4, squares: 4, question_keys: [0, 1, 2, 3], paper_keys: [[0, 0], [1, 1], [2, 2], [3, 3]] },
+    { assignment_id: 'b', ready: 5, squares: 5, question_keys: [0, 4, 5, 6, 7], paper_keys: [[0, 8], [4, 3], [5, 4], [6, 5], [7, 6]] },
+  ];
+  const picked = ['a', 'b'];
+  for (const game of ['bingo', 'four', 'loop', 'room']) {
+    assert.equal(readyFrom(sheets, picked, game), 7);
+    assert.equal(canMake({ game, source: 'sheets', sheets, picked }).ok, false);
+  }
+  for (const game of ['clock', 'board']) assert.equal(readyFrom(sheets, picked, game), 8);
+});
+
+test('short rounds, cooperative clock and partner board sizes match the API', () => {
+  assert.equal(COUNTS[0], 4);
+  assert.equal(totalWith('board', 3, true, 4), 4);
+  assert.equal(totalWith('clock', 12, false), 4);
+  assert.equal(topUp('clock', 1), 4);
+  assert.equal(freshCount('clock', 20), 12);
+  assert.equal(totalWith('four', 15, true), 16);
+  assert.deepEqual([0, 1, 22, 25, 130].map(partnerBoardCount), [15, 1, 11, 13, 60]);
+});
+
+test('class review and reused sets count only the prompts the new format can use', () => {
+  for (const source of ['missed', 'reuse']) {
+    const review = { count: 9, squares: 6 };
+    assert.equal(canMake({ source, game: 'four', review }).ok, false);
+    assert.equal(canMake({ source, game: 'clock', review }).ok, true);
+    assert.equal(canMake({ source, game: 'board' }).ok, false);
+  }
 });
 
 test('what the ticked sheets offer is counted for the game that is picked', () => {

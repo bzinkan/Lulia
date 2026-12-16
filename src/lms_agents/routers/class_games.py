@@ -7,7 +7,6 @@ of another teacher reads as not found. No route here reads a student's name or w
 from __future__ import annotations
 
 import logging
-from datetime import date
 from typing import Any, Optional
 from uuid import UUID, uuid4
 
@@ -17,10 +16,11 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from src.lms_agents.routers.class_folder import _class_or_404, get_db
-from src.lms_agents.tools import class_game_pages, class_games
+from src.lms_agents.tools import class_game_pages, class_games, game_review
 from src.lms_agents.tools import private_files
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.lulia_drafts import local_today
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/class-games", tags=["Class games"])
@@ -35,6 +35,7 @@ class GameIn(BaseModel):
     source: str = Field(..., max_length=20)
     assignment_ids: list[UUID] = Field(default_factory=list, max_length=class_games.MOST_SHEETS)
     word_ids: list[str] = Field(default_factory=list, max_length=class_games.MOST_WORDS)
+    reuse_id: Optional[UUID] = None
     topic: Optional[str] = Field(None, max_length=400)
     count: Optional[int] = Field(None, ge=1, le=60)
     topup: bool = False                                     # keep the class's own and let Lulia write the rest
@@ -72,7 +73,7 @@ def class_games_page(class_id: UUID, teacher_id: str = Depends(require_teacher),
             class_games.settle(cur, dict(row))
         conn.commit()
         games = class_games.list_games(cur, teacher_id, str(class_id))
-        options = class_games.options(conn, cur, teacher_id, str(class_id), date.today())
+        options = class_games.options(conn, cur, teacher_id, str(class_id), local_today(cur, teacher_id))
         conn.commit()
     finally:
         cur.close()
@@ -113,14 +114,26 @@ def _from_class(teacher_id: str, class_id: str, body: GameIn, game: str) -> dict
         if body.source == "sheets":
             pool, sheets = class_games.pool_from(cur, teacher_id, class_id, [str(i) for i in body.assignment_ids])
             title, what = class_games.title_from(sheets), "sheets"
+        elif body.source == "missed":
+            pool = game_review.missed_from(cur, teacher_id, class_id)
+            title, what, sheets = "Review what we missed", "questions", []
+        elif body.source == "reuse":
+            pool, title = game_review.reuse_from(cur, teacher_id, class_id, str(body.reuse_id or ""))
+            what, sheets = "questions", []
         else:
             pool, sheets = class_games.words_from(cur, teacher_id, class_id, body.word_ids)
             title, what = f"Words: {class_games.title_from(sheets)}", "words"
         source = {"from": body.source, "assignment_ids": [s["assignment_id"] for s in sheets]}
         kept = class_games.usable(pool, game)
+        if body.source in ("missed", "reuse"):
+            if body.topup:
+                raise class_games.GameProblem("Choose sheets or words to have Lulia write extra questions.")
+            if len(kept) < (class_games.MIN_LAPTOP if class_games.GAME_WAY[game] == "laptop" else class_games.MIN_CARDS):
+                raise class_games.GameProblem("Too few questions for this game. Choose another game or source.")
         more = class_games.topup_count(game, len(kept), body.count) if body.topup else 0
         if not more:
             questions = class_games.build(pool, game, body.count, game_id, roster=roster, what=what)
+            source["spares"] = game_review.spares(kept, questions)
             row = class_games.insert(cur, game_id=game_id, teacher_id=teacher_id, class_id=class_id, title=title,
                                      game=game, status="ready", source=source, questions=questions)
             conn.commit()
@@ -203,6 +216,8 @@ async def make_game(class_id: UUID, body: GameIn, teacher_id: str = Depends(requ
         log.error("[class-games] could not start a game's questions for class %s: %s", class_id, exc)
         raise HTTPException(status_code=503, detail=NOT_NOW)
     source["assignment_id"] = assignment_id
+    if class_games.GAME_WAY[game] == "laptop":
+        source["count"] = class_games.laptop_count(game, body.count)
     return await run_in_threadpool(_store_writing, teacher_id, str(class_id), game, game_id, title, source)
 
 
@@ -242,6 +257,24 @@ def save_state(game_id: UUID, body: StateIn, teacher_id: str = Depends(require_t
     return {"game_id": row["game_id"], "state": class_games.view(row, full=True)["state"]}
 
 
+@router.post("/{game_id}/questions/{question_id}/swap")
+def swap_question(game_id: UUID, question_id: str, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Swap one unplayed question using only the material selected for this game."""
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        row = game_review.swap(cur, _game(cur, teacher_id, str(game_id), lock=True), question_id)
+        conn.commit()
+    except class_games.GameProblem as exc:
+        conn.rollback()
+        raise HTTPException(status_code=409, detail=str(exc))
+    except LookupError:
+        conn.rollback()
+        raise HTTPException(status_code=404, detail="Question not found")
+    finally:
+        cur.close()
+    return class_games.view(row, full=True)
+
+
 @router.delete("/{game_id}/questions/{question_id}")
 def take_out(game_id: UUID, question_id: str, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """Take one question out of a game. The sheet it came from is not changed."""
@@ -275,7 +308,7 @@ def print_cards(game_id: UUID, body: PrintIn, teacher_id: str = Depends(require_
     finally:
         cur.close()
     kind = class_games.game_of(row)
-    if kind == "board" or row["status"] != "ready":
+    if row["way"] != "paper" or row["status"] != "ready":
         raise HTTPException(status_code=409, detail="This game has no cards to print.")
     game = class_games.view(row, full=True)
     name = cls.get("name") or ""
@@ -285,7 +318,9 @@ def print_cards(game_id: UUID, body: PrintIn, teacher_id: str = Depends(require_
         key = f"games/{row['game_id']}/loop-{class_games.fingerprint(game, cards, layout)}.pdf"
     else:
         most = class_games.MOST_STRIPS if kind == "room" else class_games.MOST_CARDS
-        cards = min(max(int(body.cards or cls.get("roster") or 30), 1), most)
+        students = int(cls.get("roster") or 30)
+        default = (students + 1) // 2 if kind == "four" else students
+        cards = min(max(int(body.cards or default), 1), most)
         key = f"games/{row['game_id']}/{kind}-{cards}-{class_games.fingerprint(game, cards, layout)}.pdf"
     bucket = assignment_pdf.bucket_name()
     try:
@@ -294,6 +329,8 @@ def print_cards(game_id: UUID, body: PrintIn, teacher_id: str = Depends(require_
                 html = class_game_pages.loop_html(game, class_name=name)
             elif kind == "room":
                 html = class_game_pages.room_html(game, cards, class_name=name)
+            elif kind == "four":
+                html = class_game_pages.four_html(game, cards, class_name=name)
             else:
                 html = class_game_pages.bingo_html(game, cards, class_name=name)
             storage.put_bytes(bucket, key, assignment_pdf.html_to_pdf_bytes(html), content_type="application/pdf")

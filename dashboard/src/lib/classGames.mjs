@@ -23,7 +23,7 @@ export const GAMES = [
   {
     id: 'board', way: 'laptop', name: 'Quiz board', need: 4, unit: 'question',
     line: 'You read each question out. Teams answer on whiteboards, and you tap who got it.',
-    tags: ['Teams', 'About 20 min'],
+    tags: ['Teams · No print', '5–20 min'],
     steps: [
       'Split the class into teams.',
       'Tap a tile and read the question out. Teams write on whiteboards or scrap paper.',
@@ -32,9 +32,20 @@ export const GAMES = [
     prints: 'Nothing to print. It opens on your screen only.',
   },
   {
+    id: 'clock', way: 'laptop', name: 'Beat the Clock', need: 4, unit: 'question', needs: 'Beat the Clock needs',
+    line: 'The class tries to reach one goal together in five minutes.',
+    tags: ['Class · No print', '5 min'],
+    steps: [
+      'Read each question aloud. Everyone works it out, then the class agrees on one answer.',
+      'Reveal the answer and mark it correct or pass. Pause the clock for a discussion.',
+      'Get three out of four right before time runs out. With more questions, aim for the same share.',
+    ],
+    prints: 'Your laptop and a way for everyone to work out an answer. Nothing to print.',
+  },
+  {
     id: 'bingo', way: 'paper', name: 'Bingo', need: 8, best: 16, unit: 'bingo square', needs: 'Bingo needs',
     line: 'A different card for every student, and a sheet for you to call from.',
-    tags: ['Whole class', 'About 15 min'],
+    tags: ['Print cards', '15 min'],
     steps: [
       'Give every student a card. Each card is different.',
       'Read a question out and tick it on your sheet. Students cover the answer if they have it.',
@@ -45,7 +56,7 @@ export const GAMES = [
   {
     id: 'loop', way: 'paper', name: 'Loop cards', need: 8, best: 16, unit: 'card', needs: 'Loop cards need',
     line: 'Every student holds a card. Each answer calls the next question, round the room, against the clock.',
-    tags: ['Whole class', '5 to 10 min'],
+    tags: ['Print & cut', '5–10 min'],
     steps: [
       'Hand out every card. The student with the star reads their question out.',
       'Whoever holds the answer says “I have …”, then reads their own question out.',
@@ -56,13 +67,24 @@ export const GAMES = [
   {
     id: 'room', way: 'paper', name: 'Around the room', need: 8, best: 12, unit: 'card', needs: 'Around the room needs', moving: true,
     line: 'Cards on the walls. Each answer sends a pair to their next card, so it checks itself.',
-    tags: ['Pairs', 'Out of their seats', 'About 20 min'],
+    tags: ['Pairs · Post cards', '20 min'],
     steps: [
       'Tape the cards around the room in any order. Pairs start at any card.',
       'They answer the card’s question, then find the card with that answer at the top. That card has their next question.',
       'Back at their first card, they are done. An answer that is on no card is wrong, so they try again.',
     ],
     prints: 'Your key with the order of letters, the wall cards two to a page, and recording strips four to a page.',
+  },
+  {
+    id: 'four', way: 'paper', name: 'Four in a Row', need: 8, best: 16, unit: 'question', needs: 'Four in a Row needs',
+    line: 'Partners solve questions to claim squares on a board.',
+    tags: ['Pairs · Print', '15 min'],
+    steps: [
+      'Give each pair a board and the matching questions. One partner plays X, the other O.',
+      'Pick an empty square. Both partners solve its numbered question and compare. A correct answer claims just that square.',
+      'Take turns until one partner has four across, down or diagonally. Use your key to settle disagreements.',
+    ],
+    prints: 'A teacher key and a board with questions for each pair. Some numbers repeat with fewer than 16 questions.',
   },
 ];
 
@@ -234,16 +256,22 @@ export function clampCards(value) {
   return Math.min(Math.max(n, 1), 60);
 }
 
+export function partnerBoardCount(studentCount) {
+  return studentCount > 0 ? clampCards(Math.ceil(studentCount / 2)) : 15;
+}
+
 // ---------------------------------------------------------------------------
 // The words of the Games page
 // ---------------------------------------------------------------------------
 export const SOURCES = [
-  { id: 'sheets', label: 'Sheets we’ve done', line: 'Ready right away, from the questions and answer keys this class already has.' },
-  { id: 'words', label: 'Words we’ve learned', line: 'Ready right away, from the word lists on this class’s sheets. Students hear the meaning and find the word.' },
-  { id: 'fresh', label: 'Lulia writes the questions', line: 'About a minute. Type the topic or a standard; they are checked like any sheet.' },
+  { id: 'sheets', label: 'Class sheets' },
+  { id: 'words', label: 'Words & key terms' },
+  { id: 'missed', label: 'Review what we missed' },
+  { id: 'reuse', label: 'Saved questions' },
+  { id: 'fresh', label: 'New topic' },
 ];
 
-export const COUNTS = [8, 12, 16, 20];
+export const COUNTS = [4, 8, 12, 16, 20];
 export const DEFAULT_COUNT = 12;
 export const MIN_QUESTIONS = 4;
 export const MIN_SQUARES = 8;
@@ -259,13 +287,24 @@ export function counted(n, noun) {
 
 /** What a sheet gives this game: questions to read aloud for the board, different short answers for a paper game. */
 function gives(sheet, game) {
-  return Number(gameOf(game) === 'board' ? sheet?.ready : sheet?.squares) || 0;
+  return Number(gameInfo(game).way === 'laptop' ? sheet?.ready : sheet?.squares) || 0;
 }
 
 /** How many of the ticked sheets' questions this game can use. */
 export function readyFrom(sheets = [], picked = [], game = 'board') {
-  const chosen = new Set(picked);
-  return sheets.filter((s) => chosen.has(s.assignment_id)).reduce((sum, s) => sum + gives(s, game), 0);
+  // The API supplies opaque equivalence classes so that numeric spelling and units use the
+  // same rules as the printable game. Keep the order submitted to the server for conflicting keys.
+  const byId = new Map(sheets.map(s => [s.assignment_id, s]));
+  const chosen = [...new Set(picked)].map(id => byId.get(id)).filter(Boolean);
+  const paper = gameInfo(game).way === 'paper';
+  const field = paper ? 'paper_keys' : 'question_keys';
+  if (chosen.some(s => !Array.isArray(s[field]))) return chosen.reduce((sum, s) => sum + gives(s, game), 0);
+  if (!paper) return new Set(chosen.flatMap(s => s.question_keys)).size;
+  const prompts = new Map();
+  for (const s of chosen) {
+    for (const [question, answer] of s.paper_keys) if (!prompts.has(question)) prompts.set(question, answer);
+  }
+  return new Set(prompts.values()).size;
 }
 
 /** What a sheet offers a game, in a few words; when it offers nothing, why. */
@@ -280,18 +319,20 @@ export function sheetReady(sheet, game = 'board') {
  * How many questions a top-up asks Lulia for, or 0 when the game is as full as a top-up makes it.
  * (`topup_count` in tools/class_games.py says how many are written: change both or neither.)
  */
-export function topUp(game, have, count = DEFAULT_COUNT) {
+export function topUp(game, have, count) {
   const g = gameInfo(game);
-  const target = g.id === 'board'
-    ? Math.min(Math.max(Number(count) || DEFAULT_COUNT, MIN_QUESTIONS), MOST_TOPUP)
+  const target = g.way === 'laptop'
+    ? freshCount(game, count)
     : g.best;
   if (have >= target) return 0;
   return Math.min(Math.max(target - have, MIN_TOPUP), MOST_TOPUP);
 }
 
 /** How many a game has when it is made: its own, and a top-up's with them. */
-export function totalWith(game, have, topup, count = DEFAULT_COUNT) {
-  return topup ? have + topUp(game, have, count) : have;
+export function totalWith(game, have, topup, count) {
+  const total = topup ? have + topUp(game, have, count) : have;
+  if (gameInfo(game).way === 'laptop') return Math.min(total, freshCount(game, count));
+  return Math.min(total, { room: MOST_ROOM, four: 16 }[gameOf(game)] || 30);
 }
 
 /** What this game is short of, in a sentence: "These sheets have 7 bingo squares. Bingo needs 8." */
@@ -303,7 +344,15 @@ export function shortOf(game, have, source = 'sheets') {
 }
 
 /** { ok, why }: whether Make can be pressed, and the sentence under it when it cannot. */
-export function canMake({ source, game = 'board', sheets = [], picked = [], words = 0, topic = '', topup = false } = {}) {
+export function canMake({ source, game = 'board', sheets = [], picked = [], words = 0, topic = '', topup = false, review } = {}) {
+  if (source === 'reuse' || source === 'missed') {
+    if (source === 'reuse' && !review) return { ok: false, why: 'Choose a saved game.' };
+    const g = gameInfo(game);
+    const n = Number(g.way === 'paper' ? review?.squares : review?.count) || 0;
+    const unit = g.way === 'paper' ? 'different short answer' : 'question';
+    return n >= g.need ? { ok: true, why: '' }
+      : { ok: false, why: `${counted(n, unit)} available. ${g.name} needs ${g.need}.` };
+  }
   if (source === 'fresh') {
     return String(topic).trim().length >= 3 ? { ok: true, why: '' } : { ok: false, why: 'Type what the game is about.' };
   }
@@ -339,9 +388,10 @@ export function loopShare(cards, students = 0) {
 }
 
 /** How many questions Lulia writes for a whole game (`fresh_count` in tools/class_games.py). */
-export function freshCount(game, count = DEFAULT_COUNT, students = 0) {
+export function freshCount(game, count, students = 0) {
   const id = gameOf(game);
-  if (id === 'bingo') return 16;
+  if (id === 'bingo' || id === 'four') return 16;
+  if (id === 'clock') return Math.min(Math.max(Number(count) || MIN_QUESTIONS, MIN_QUESTIONS), 12);
   if (id === 'loop') return Math.min(Math.max(Number(students) || 16, 12), 20);
   if (id === 'room') return MOST_ROOM;
   return Math.min(Math.max(Number(count) || DEFAULT_COUNT, MIN_QUESTIONS), 20);
@@ -367,6 +417,8 @@ export function stageWords(stage) {
 
 /** Where a game's questions came from, in a few words. */
 function fromWords(game) {
+  if (game.from === 'reuse') return 'from a saved game';
+  if (game.from === 'missed') return 'from approved class work';
   if (game.from === 'fresh') return 'written by Lulia';
   const own = game.from === 'words' ? 'from this class’s words' : game.sheets > 1 ? `from ${game.sheets} sheets` : 'from 1 sheet';
   return game.topup > 0 && game.kept >= 0 && !game.note ? `${own}, and more Lulia wrote` : own;

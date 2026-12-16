@@ -9,9 +9,9 @@ const CORAL = '#B24E39';
 const MUSTARD = '#DAB04E';
 const SAGE = '#6BA08A';
 
-function Frame({ children }) {
+function Frame({ children, tint }) {
   return (
-    <svg viewBox="0 0 200 92" aria-hidden="true" className="block w-full rounded-[10px]" style={{ background: '#FBF3E8', height: 92 }}>
+    <svg viewBox="0 0 200 92" aria-hidden="true" className="block w-full rounded-[10px]" style={{ background: tint, height: 76 }}>
       {children}
     </svg>
   );
@@ -21,14 +21,15 @@ function BoardThumb() {
   const labels = ['100', '200', '300'];
   const done = new Set(['0-0', '0-1', '1-3']);
   return (
-    <Frame>
+    <Frame tint="#DBEDE9">
       {labels.map((label, r) => [0, 1, 2, 3, 4].map((c) => {
         const used = done.has(`${r}-${c}`);
         const x = 13 + c * 36;
         const y = 11 + r * 25;
         return (
           <g key={`${r}-${c}`}>
-            <rect x={x} y={y} width="30" height="19" rx="4" fill={used ? '#E7DFD3' : TEAL} />
+            <rect x={x} y={y} width="30" height="19" rx="4" fill={used ? '#FFFCF6' : TEAL} />
+            {used && <path d={`M${x + 10},${y + 10} l4,4 6,-9`} stroke={TEAL} strokeWidth={2} fill="none" />}
             {!used && <text x={x + 15} y={y + 13.5} fontSize="9" fontWeight="800" fill="#fff" textAnchor="middle">{label}</text>}
           </g>
         );
@@ -40,7 +41,7 @@ function BoardThumb() {
 function BingoThumb() {
   const covered = new Set(['0-1', '1-1', '2-1', '3-1', '2-3', '0-2']);
   return (
-    <Frame>
+    <Frame tint="#F7E9CF">
       <rect x="62" y="8" width="76" height="76" fill="#fff" stroke={INK} strokeWidth="2" />
       {[0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((c) => {
         const x = 62 + c * 19;
@@ -60,7 +61,7 @@ function BingoThumb() {
 
 function LoopThumb() {
   return (
-    <Frame>
+    <Frame tint="#E3EEDC">
       <ellipse cx="100" cy="46" rx="66" ry="27" fill="none" stroke={CORAL} strokeWidth="2" strokeDasharray="4 4" />
       {[0, 1, 2, 3, 4, 5].map((i) => {
         const a = ((-90 + i * 60) * Math.PI) / 180;
@@ -83,7 +84,7 @@ function LoopThumb() {
 function RoomThumb() {
   const cards = [[44, 6], [92, 6], [140, 6], [172, 38], [140, 74], [92, 74], [44, 74], [16, 38]];
   return (
-    <Frame>
+    <Frame tint="#F7E0D3">
       <rect x="22" y="12" width="156" height="68" rx="4" fill="#fff" stroke={INK} strokeWidth="2" />
       <polyline points="50,22 146,66 98,22 50,66 146,22" fill="none" stroke={CORAL} strokeWidth="2" strokeDasharray="3 4" />
       {cards.map(([x, y]) => <rect key={`${x}-${y}`} x={x} y={y} width="14" height="12" rx="2" fill={MUSTARD} stroke={INK} strokeWidth="1.2" />)}
@@ -93,7 +94,33 @@ function RoomThumb() {
   );
 }
 
-const THUMBS = { board: BoardThumb, bingo: BingoThumb, loop: LoopThumb, room: RoomThumb };
+function ClockThumb() {
+  return (
+    <Frame tint="#FAE0D9">
+      <g stroke={INK} strokeWidth="2.5" strokeLinecap="round">
+        <path d="M100 16V8m-7 0h14m14 17 8-8m-4-4 8 8" fill="none" />
+        <circle cx="100" cy="50" r="33" fill={CORAL} />
+        <circle cx="100" cy="50" r="27" fill="#FFFCF2" strokeWidth="1.5" />
+        <path d="M100 26a24 24 0 0 1 24 24H100Z" stroke="none" fill={MUSTARD} />
+        <path d="M100 33v17l14 8M95 50h10" fill="none" />
+        <path d="M54 32h7M43 47h14M52 62h8" stroke={CORAL} />
+      </g>
+    </Frame>
+  );
+}
+
+function FourThumb() {
+  return (
+    <Frame tint="#E2EBEF">
+      <rect x="60" y="6" width="80" height="80" rx="5" fill="#FFFCF6" stroke={TEAL} strokeWidth="2" />
+      <path d="M80 6v80m20 0V6m20 0v80M60 26h80m0 20H60m0 20h80" stroke={TEAL} />
+      {[0, 1, 2, 3].map(i => <path key={i} d={`M${65+i*20} ${11+i*20}l10 10m0-10-10 10`} stroke={CORAL} strokeWidth="3" />)}
+      {[[90, 16], [70, 56], [130, 36]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="6" fill="none" stroke={TEAL} strokeWidth="3" />)}
+    </Frame>
+  );
+}
+
+const THUMBS = { board: BoardThumb, clock: ClockThumb, bingo: BingoThumb, loop: LoopThumb, room: RoomThumb, four: FourThumb };
 
 /** The small drawing on a game's card. */
 export function GameThumb({ id }) {
@@ -234,6 +261,24 @@ export function GamePreview({ id, words = null }) {
   const own = Array.isArray(words) && words.length >= 8 ? words.slice(0, 8).map((w) => ({ q: w.meaning, a: w.word })) : null;
   const asWords = Array.isArray(words);
   const items = own || (asWords ? WORDS : QUESTIONS);
+  if (id === 'clock') return (
+    <div className="text-center bg-white rounded-xl p-4 space-y-2">
+      <b className="text-[26px] tabular-nums" style={{ color: TEAL }}>03:15</b>
+      <p className="font-bold text-sm">2 right · Goal of 3</p>
+      <p className="text-[15px]">{items[0].q}</p>
+    </div>
+  );
+  if (id === 'four') return (
+    <div className="flex items-center gap-3 flex-wrap" style={paper}>
+      <div aria-hidden="true" className="grid grid-cols-4 text-center text-xs font-bold">
+        {[3, 7, 1, 'O', 'X', 4, 8, 6, 2, 1, 'X', 3, 5, 'O', 4, 8].map((n, i) => (
+          <span key={i} className="w-8 h-8 grid place-items-center border border-stone-400 bg-white"
+            style={{ color: n === 'X' ? CORAL : n === 'O' ? TEAL : INK }}>{n}</span>
+        ))}
+      </div>
+      <p className="text-[13px] flex-1 min-w-[120px]"><b>Square 1</b><br />{items[0].q}</p>
+    </div>
+  );
   if (id === 'loop') return <LoopExample items={items} words={asWords} />;
   if (id === 'room') return <RoomExample items={items} words={asWords} />;
   if (id === 'bingo') return <BingoExample items={items} />;

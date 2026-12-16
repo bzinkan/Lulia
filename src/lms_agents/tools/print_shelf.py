@@ -54,14 +54,16 @@ def _when(value: Any) -> Optional[str]:
     return None
 
 
-def shelf(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers: dict[str, tuple[int, int]]) -> list[dict]:
+def shelf(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers: dict[str, tuple[int, int]],
+          include_key_terms: bool = False) -> list[dict]:
     """Lessons from a teacher's assignment rows. Pure.
 
     ``rows``: every one of the teacher's assignments, with ``assignment_id``, ``source_assignment_id``, ``title``,
     ``output_template_id``, ``status``, ``class_id``, ``assigned_date``, ``version`` and ``created_at``. ``printed``:
     ``{assignment_id: first printed}`` for this class; ``papers``: ``{assignment_id: (papers, approved)}``.
     A sheet is listed when it is finished, printable, and filed in this class, printed for it, or in no class and
-    printed for none (the same rule as ``GET /assignments/mine``). ``printed`` may also hold sheets printed for another
+    printed for none (the same rule as ``GET /assignments/mine``). Games opts into key terms for vocabulary only,
+    leaving printable lists unchanged. ``printed`` may also hold sheets printed for another
     class, as ``{"other": True}``: those are not this class's unless they are filed in it.
     """
     by_id = {str(r["assignment_id"]): r for r in rows}
@@ -98,7 +100,9 @@ def shelf(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers: d
     handed_in: dict[tuple[str, str, bool], tuple[int, int]] = {}
     for row in rows:
         kind = row.get("output_template_id") or ""
-        if kind not in PRINTABLE or row.get("status") not in ("complete", "ready") or not (row.get("reused_here") or here(row)):
+        if kind not in PRINTABLE and not (include_key_terms and kind == "key_terms"):
+            continue
+        if row.get("status") not in ("complete", "ready") or not (row.get("reused_here") or here(row)):
             continue
         reused = bool(row.get("reused_here"))
         key = (str(row["assignment_id"] if reused else root(row)["assignment_id"]), kind, reused)
@@ -123,7 +127,8 @@ def shelf(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers: d
         count, approved = handed_in.get((root_id, kind, reused), (0, 0))
         mark = first_print.get((root_id, kind, reused))
         lesson["sheets"].append({
-            "assignment_id": aid, "kind": kind, "label": KIND[kind], "title": row.get("title") or topic,
+            "assignment_id": aid, "kind": kind, "label": "Key terms" if kind == "key_terms" else KIND[kind],
+            "title": row.get("title") or topic,
             "class_id": class_id if reused else row.get("class_id"),
             "version": int(row.get("version") or 1), "versions": versions[(root_id, kind, reused)],
             "printed_at": _when(mark),
@@ -140,7 +145,7 @@ def shelf(rows: list[dict], *, class_id: str, printed: dict[str, Any], papers: d
     return out
 
 
-def for_class(cur, teacher_id: str, class_id: str) -> dict:
+def for_class(cur, teacher_id: str, class_id: str, *, include_key_terms: bool = False) -> dict:
     """``{"lessons": [...], "roster": n}`` for one class of this teacher. ``cur`` returns dict rows."""
     from src.lms_agents.tools.assignment_reuse import material_rows
     rows = material_rows(cur, teacher_id, class_id)
@@ -169,4 +174,5 @@ def for_class(cur, teacher_id: str, class_id: str) -> dict:
     papers = {r["assignment_id"]: (int(r["n"]), int(r["approved"])) for r in cur.fetchall()}
     cur.execute("SELECT COUNT(*) AS n FROM students WHERE class_id = %s::uuid AND active", (class_id,))
     roster = int(cur.fetchone()["n"])
-    return {"lessons": shelf(rows, class_id=class_id, printed=printed, papers=papers), "roster": roster}
+    return {"lessons": shelf(rows, class_id=class_id, printed=printed, papers=papers, include_key_terms=include_key_terms),
+            "roster": roster}

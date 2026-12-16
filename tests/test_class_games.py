@@ -673,7 +673,8 @@ def test_the_page_lists_the_classes_words_and_says_why_a_sheet_gives_nothing(lab
     assert [g["assignment_id"] for g in lists] == [lab["parts"], lab["theory"]], "newest first, only sheets with words"
     assert [w["word"] for w in lists[0]["words"]] == [w for w, _ in WORDS] and lists[0]["title"] == "Cell Parts and Their Jobs"
     assert [w["word"] for w in lists[1]["words"]] == ["microscope", "unicellular", "multicellular"], "a word is listed once"
-    assert lists[0]["words"][0]["meaning"] == WORDS[0][1] and all(g["suggested"] for g in lists)
+    assert lists[0]["words"][0]["meaning"] == WORDS[0][1]
+    assert [g["suggested"] for g in lists] == [True, False], "review starts with one lesson"
     assert "mineral" not in json.dumps(body), "another class's words are not offered"
 
 
@@ -815,4 +816,147 @@ def test_a_row_an_older_api_wrote_reads_by_its_way_and_the_column_is_in_the_migr
     assert 'down_revision = "0062_class_games"' in migration and "ADD COLUMN IF NOT EXISTS game" in migration
     assert "NOT NULL" not in migration.split('"""')[2], "an older API never names the column"
     init = open("scripts/init.sql", encoding="utf-8").read()
-    assert "game VARCHAR(20) CHECK (game IN ('board', 'bingo', 'loop', 'room'))" in init
+    check = "CHECK (game IN ('board', 'bingo', 'loop', 'room', 'clock', 'four'))"
+    assert "game VARCHAR(20) " + check in init
+    migration = open("alembic/versions/20261216_0079_class_game_formats.py", encoding="utf-8").read()
+    assert check in migration and 'down_revision = "0078_google_handoff"' in migration
+
+
+def test_review_matches_todays_topic_or_the_last_topic_and_never_next_weeks():
+    today = date(2026, 12, 16)
+    def material(key, topic, offset):
+        return {"assignment_id": key, "topic": topic, "day": (today + timedelta(days=offset)).isoformat(),
+                "ready": 4, "words": 4}
+
+    future = material("later", "Fractions", 2)
+    items = [future, material("ticket", "Fractions", -1), material("work", "Fractions", -2),
+             material("numbers", "Decimals", 0), material("old", "Decimals", -34)]
+    assert cg.suggested(items, today) == ["numbers"]
+    assert cg.suggested(items, today, lesson={"title": "Fractions", "date": today.isoformat()}) == ["ticket", "work"]
+    assert cg.suggested([future], today) == cg.suggested([future], today, "words") == []
+    assert cg.suggested([future, items[-1]], today) == ["old"]
+
+
+def test_unscheduled_sheet_after_utc_midnight_is_available_today(monkeypatch):
+    today = date(2026, 12, 16)
+    sheet = {"kind": "worksheet", "assignment_id": "a", "class_id": "c", "label": "Worksheet", "title": "Sums"}
+    lesson = {"title": "Sums", "day": None, "made": "2026-12-17", "sheets": [sheet]}
+    monkeypatch.setattr(cg.print_shelf, "for_class", lambda *a, **kw: {"lessons": [lesson], "roster": 12})
+    sheets, _ = cg.class_sheets(None, "t", "c", today=today)
+    assert not sheets[0]["upcoming"]
+    assert cg.suggested([{**sheets[0], "ready": 4}], today) == ["a"]
+
+
+def test_count_distinct_prompts_before_enforcing_minimum():
+    pool = _pool("a", 3)
+    repeated = {**pool[0], "id": "b-1", "sheet": "b", "answer": "7"}
+    for kind in ("clock", "board"):
+        with pytest.raises(cg.GameProblem, match="have 3"):
+            cg.build(pool + [repeated], kind, 4, "g")
+        assert len(cg.finished(kind, pool, _pool("extra", 6, start=4), count=4)[2]) == 4
+    for kind in ("four", "bingo", "loop", "room"):
+        with pytest.raises(cg.GameProblem, match="have 7"):
+            cg.build(_pool("a", 7) + [repeated], kind, None, "g")
+    assert cg.fresh_count("clock") == 4 and cg.fresh_count("clock", 20) == 12
+    assert cg.fresh_count("four") == 16 and cg.topup_count("four", 8) == 8
+    assert len(cg.build(_pool("s", 30), "four", None, "g")) == 16
+
+
+def test_clock_holds_only_valid_decisions_in_order_and_no_more_than_five_minutes():
+    qs = _pool("a", 4)
+    raw = {"teams": ["Red", "Blue"], "deadline": 10, "remaining_ms": 888888, "revealed": True,
+           "log": [{"q": "other", "correct": True}, {"q": "a-2", "correct": True},
+                   {"q": "a-1", "correct": 1}, {"q": "a-1", "correct": False, "student": "L"},
+                   {"q": "a-1", "correct": True}, {"q": "a-2", "correct": True}, "junk"]}
+    clean = cg.clean_state(raw, qs, "clock")
+    assert clean == {"remaining_ms": 300000, "revealed": True,
+                     "log": [{"q": "a-1", "correct": False}, {"q": "a-2", "correct": True}]}
+    assert cg.clean_state({**raw, "remaining_ms": -1}, qs, "clock") == {**clean, "remaining_ms": 0, "revealed": False}
+    assert cg.clean_state({"remaining_ms": False}, qs, "clock")["remaining_ms"] == 300000
+
+
+def test_preselected_material_and_exact_counts_across_sheets_and_key_terms():
+    t = _register("gamespick")
+    room = _class(t, "Fractions", "6", "Mathematics")
+    other = _class(t, "Science", "6", "Science")
+    today = date.today()
+    a = _sheet(t["teacher_id"], room, "Fractions", [("What is one half?", "1/2")] + _sums(3), day=today)
+    b = _sheet(t["teacher_id"], room, "Exit ticket: Fractions", [("What is 50% as a decimal?", "0.5")]
+               + _sums(3, start=4), template="exit_ticket", day=today)
+    tomorrow = _sheet(t["teacher_id"], room, "Ratios", _sums(8, start=30), day=today + timedelta(days=1))
+    terms = _sheet(t["teacher_id"], room, "Vocabulary", [], template="key_terms", day=today)
+    _vocabulary(terms, WORDS[:8])
+    _vocabulary(tomorrow, [WORDS[0], WORDS[8]])
+    body = _page(t, room).json()
+    by = {s["assignment_id"]: s for s in body["sheets"]}
+    assert set(by) == {a, b, tomorrow} and by[tomorrow]["upcoming"] and not by[tomorrow]["suggested"]
+    assert by[a]["suggested"] and by[b]["suggested"] and by[a]["squares"] == by[b]["squares"] == 4
+    assert len(set(by[a]["question_keys"] + by[b]["question_keys"])) == 8
+    assert len({ans for _, ans in by[a]["paper_keys"] + by[b]["paper_keys"]}) == 7
+    assert "have 7" in _make(t, room, game="bingo", source="sheets", assignment_ids=[a, b]).json()["detail"]
+    assert _make(t, room, game="board", source="sheets", assignment_ids=[a, b], count=8).json()["count"] == 8
+    assert _make(t, room, game="four", source="sheets", assignment_ids=[tomorrow]).json()["count"] == 8
+
+    current, future = body["word_lists"]
+    assert current["key_terms"] and current["suggested"] and current["assignment_id"] == terms
+    assert future["upcoming"] and not future["suggested"]
+    assert [w["word"] for w in future["words"]] == [WORDS[8][0]], "a future duplicate never displaces today's term"
+    ids = [w["id"] for w in current["words"]]
+    assert _make(t, room, game="four", source="words", word_ids=ids).json()["count"] == 8
+    assert _make(t, other, game="four", source="words", word_ids=ids).status_code == 422
+    assert _make(t, room, game="board", source="sheets", assignment_ids=[terms]).status_code == 422
+
+
+def test_clock_recovers_a_paused_game_and_does_not_accept_print_or_change_after_start(school):
+    t = school["a"]
+    created = _make(t, school["math6"], game="clock", source="sheets", assignment_ids=[school["fractions"]])
+    assert created.status_code == 200, created.text
+    game = created.json()
+    assert (game["way"], game["count"], game["started"], game["finished"]) == ("laptop", 4, False, False)
+    assert game["state"] == {"remaining_ms": 300000, "log": [], "revealed": False}
+    url = f"{API}/api/v1/class-games/{game['game_id']}"
+    state = {"remaining_ms": 204132, "log": [{"q": game["questions"][0]["id"], "correct": True}], "revealed": True}
+    saved = httpx.put(f"{url}/state", headers=_auth(t), json={"state": {**state, "running": True}}, timeout=15)
+    assert saved.json()["state"] == _game(t, game["game_id"]).json()["state"] == state
+    summary = _page(t, school["math6"]).json()["games"][0]
+    assert summary["game_id"] == game["game_id"] and summary["started"] and not summary["finished"]
+    assert summary["remaining"] == 3 and summary["remaining_ms"] == 204132 and "state" not in summary
+    assert httpx.post(f"{url}/print", headers=_auth(t), json={}, timeout=15).status_code == 409
+    assert httpx.delete(f"{url}/questions/{game['questions'][1]['id']}", headers=_auth(t), timeout=15).status_code == 409
+    httpx.put(f"{url}/state", headers=_auth(t), json={"state": {**state, "remaining_ms": 0}}, timeout=15).raise_for_status()
+    expired = _game(t, game["game_id"]).json()
+    assert expired["finished"] and expired["remaining_ms"] == 0 and not expired["state"]["revealed"]
+
+
+def test_four_in_a_row_prints_one_board_per_pair_and_a_teacher_key(school):
+    import fitz
+
+    t = school["a"]
+    game = _make(t, school["math6"], game="four", source="sheets", assignment_ids=[school["ratios"]]).json()
+    assert game["way"] == "paper" and game["count"] == 16 and game["state"] is None
+    url = f"{API}/api/v1/class-games/{game['game_id']}/print"
+    assert httpx.post(url, headers=_auth(school["b"]), json={}, timeout=15).status_code == 404
+    printed = httpx.post(url, headers=_auth(t), json={}, timeout=120)
+    assert printed.status_code == 200, printed.text
+    assert printed.json()["cards"] == 2, "two partner boards for a class of three"
+    pdf = httpx.get(printed.json()["pdf_url"], headers=_auth(t), timeout=30)
+    with fitz.open(stream=pdf.content, filetype="pdf") as doc:
+        key, one, two = (page.get_text().lower() for page in doc)
+    assert "teacher key" in key and "board 1" in one and "board 2" in two
+    assert "teacher key" not in one and "teacher key" not in two and "zebediah" not in key + one + two
+
+
+def test_five_minute_rounds_cap_generated_questions_and_keep_replacements():
+    t = _register("gamequick")
+    room = _class(t, "Math", "6", "Mathematics")
+    original = _sheet(t["teacher_id"], room, "Adding", _sums(2))
+    for kind, source in [("clock", {"source": "fresh", "topic": "Adding whole numbers"}),
+                         ("board", {"source": "sheets", "assignment_ids": [original], "topup": True})]:
+        made = _make(t, room, game=kind, count=4, **source)
+        assert made.status_code == 200, made.text
+        waiting = made.json()
+        _finish(waiting["sheet_id"], _sums(6, start=8))
+        ready = _game(t, waiting["game_id"]).json()
+        assert ready["count"] == 4 and ready["can_swap"]
+        if kind == "board":
+            assert sum(q["sheet"] == original for q in ready["questions"]) == 2

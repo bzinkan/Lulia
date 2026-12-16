@@ -12,6 +12,7 @@ so it survives a copier; nothing here names a student or has a line for a name.
   follow each other.
 - Around the room (`room_html`): the order of letters for the teacher, then the wall cards two to a page in the
   order of the alphabet, then recording strips four to a page.
+- Four in a Row (`four_html`): the teacher's answer key, then a numbered board and questions for each pair.
 
 Everything printed is plain text put through ``escape``: a question's stored words are never trusted as markup.
 """
@@ -181,9 +182,9 @@ def _size(text: str, mid: int, long: int) -> str:
     return " long" if len(text) > long else " mid" if len(text) > mid else ""
 
 
-def _document(title: str, body: str) -> str:
+def _document(title: str, body: str, extra_css: str = "") -> str:
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
-            f'<title>{escape(title)}</title><style>{_CSS}{_MORE_CSS}</style></head><body>{body}</body></html>')
+            f'<title>{escape(title)}</title><style>{_CSS}{_MORE_CSS}{extra_css}</style></head><body>{body}</body></html>')
 
 
 def _answers_or_problem(game: dict) -> None:
@@ -290,3 +291,104 @@ def room_html(game: dict, strips: int, class_name: str = "") -> str:
     for first in range(0, strips, 4):
         strip_pages.append(f'<section class="page"><div class="strips">{strip * min(4, strips - first)}</div></section>')
     return _document(title, key + "".join(wall_pages) + "".join(strip_pages))
+
+
+# ---------------------------------------------------------------------------
+# Four in a Row
+# ---------------------------------------------------------------------------
+_FOUR_CSS = """
+.page { overflow-wrap: anywhere; }
+.kicker { display: flex; justify-content: space-between; gap: 18px; }
+.kicker strong { flex: none; }
+h1 { margin: 4px 0 12px; }
+.play { display: flex; align-items: center; gap: 28px; break-inside: avoid; margin: 0 0 13px; }
+.board { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(4, 1fr);
+  width: 3.25in; height: 3.25in; border: 2px solid; }
+.board span { border: 1px solid; padding: 3px 6px; font-size: 15px; font-weight: 700; }
+.rules { font-size: 15px; }
+.rules h2 { margin: 0 0 6px; font-size: 19px; }
+.rules ol { padding-left: 20px; margin: 0; }
+.rules li { margin-bottom: 9px; padding-left: 3px; }
+.rules li::marker { font-weight: 700; }
+.win { display: flex; align-items: center; gap: 12px; border-top: 1px solid; padding-top: 9px; }
+.example { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid; }
+.example span { width: 15px; height: 15px; border: 0.5px solid; text-align: center; font: bold 11px/14px Arial; }
+.how { font-size: 14px; }
+/* The question headers repeat if unusually long prompts need another sheet. */
+table.calls { table-layout: fixed; font-size: 14px; }
+table.calls th { font-size: 11px; }
+table.calls th:first-child { width: 36px; }
+table.calls th.answer { width: 26%; text-align: right; }
+table.calls td { padding: 5px 6px; }
+table.calls td.a { text-align: right; }
+table.calls.spaced { font-size: 16px; }
+table.calls.spaced td { padding: 8px 6px; }
+table.calls tbody tr:nth-last-child(-n+3) { break-before: avoid; }
+"""
+
+
+def _four_grid(rng: random.Random, count: int) -> tuple[int, ...]:
+    """Give each prompt a square before repeating any. Pair each top square with one two rows down and
+    one column over, so a repeated number never occurs twice on a winning line."""
+    numbers = rng.sample(range(1, count + 1), count)
+    cells = [0] * 16
+    for i, top in enumerate(rng.sample(range(8), 8)):
+        bottom = 8 + (top ^ 1)  # adjacent columns 0/1 or 2/3
+        cells[top] = numbers[i]
+        cells[bottom] = numbers[i + 8] if i + 8 < count else numbers[i]
+    return tuple(cells)
+
+
+def four_html(game: dict, cards: int, class_name: str = "") -> str:
+    """One key for the teacher and one board per pair. Question numbers stay the same on every board."""
+    questions = class_games.distinct_answers(game.get("questions") or [])
+    if not class_games.MIN_CARDS <= len(questions) <= class_games.MOST_FOUR:
+        raise class_games.GameProblem("Four in a Row needs 8 to 16 questions with different short answers.")
+    title = game.get("title") or "Class game"
+    cards = min(max(int(cards or 1), 1), class_games.MOST_CARDS)
+    heading = f'<h1>{escape(title)}</h1>'
+    key_rows, rows = [], []
+    for i, question in enumerate(questions, start=1):
+        lead = "<strong>Which word means this?</strong> " if question.get("kind") == "word" else ""
+        row = f'<tr><td class="n">{i}</td><td>{lead}{escape(question["text"])}</td>'
+        key_rows.append(f'{row}<td class="a">{escape(question["answer"])}</td></tr>')
+        rows.append(f"{row}</tr>")
+    spacious = len(rows) <= 11 and sum(len(q["text"]) for q in questions) < 900
+    table = f'<table class="calls{" spaced" if spacious else ""}"><thead><tr><th>#</th>'
+    key = (
+        '<section class="page"><div class="kicker"><strong>Four in a Row · Teacher key</strong>'
+        f'<span>{escape(class_name)}</span></div>{heading}'
+        '<div class="how"><strong>How to play</strong><ol>'
+        '<li>Give each pair a board and scratch paper. One partner plays X and the other plays O.</li>'
+        '<li>Players take turns choosing one empty square. Both solve its numbered question independently. '
+        'Use the key to settle disagreements. Question numbers match on every board.</li>'
+        '<li>Only the player taking the turn may mark that square, and only for a correct answer. '
+        'Four marks in a straight line win. A full board with no winner is a tie.</li>'
+        '</ol></div>'
+        f'{table}<th>Question</th><th class="answer">Answer</th></tr></thead>'
+        f'<tbody>{"".join(key_rows)}</tbody></table></section>')
+    pages = [key]
+    example = "".join(f"<span>{mark}</span>" for mark in ("X..O" ".X.." "O.X." "..OX").replace(".", " "))
+    rng = random.Random(f"four:{game['game_id']}")
+    seen = set()
+    for number in range(1, cards + 1):
+        grid = _four_grid(rng, len(questions))
+        while grid in seen:  # At least 8! arrangements for a maximum of 60 boards.
+            grid = _four_grid(rng, len(questions))
+        seen.add(grid)
+        cells = "".join(f"<span>{n}</span>" for n in grid)
+        pages.append(
+            '<section class="page"><div class="kicker"><strong>Four in a Row</strong>'
+            f'<span>Board {number}</span></div>{heading}'
+            f'<div class="play"><div class="board">{cells}</div>'
+            '<div class="rules"><h2>Choose X or O. Take turns.</h2><ol>'
+            '<li>Pick one empty square. Find its question by number.</li>'
+            '<li>Work it out separately, then compare answers. Ask your teacher if you disagree.</li>'
+            '<li>If you got it right on your turn, mark just the square you chose. '
+            'If you missed it, leave the square empty.</li></ol>'
+            f'<div class="win"><div class="example">{example}</div>'
+            '<div><strong>Win with four</strong> across, down or diagonally. '
+            'A full board with no line is a tie.</div></div></div></div>'
+            f'{table}<th>Board {number} · Questions</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></section>')
+    return _document(title, "".join(pages), _FOUR_CSS)
