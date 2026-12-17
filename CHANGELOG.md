@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Full-length tests and quizzes** (2026-12-17). Requests such as “including two explanations” keep the normal grade-level length. Easier versions preserve the response format and leave the reasoning to students. Review flags repeated number swaps and checks answer keys on direct greatest and least number questions. Grading preserves leading decimal points and mathematical grouping, requires the whole list of roots and sends conflicting choice letters and text to the teacher.
+
 - **Quizzes, unit tests and cumulative exams** (2026-12-16). Teachers can plan questions, points, time, formats and skills in Create and Week Plan. The review shows which questions cover each goal, which need hand scoring and what to fix before sharing. Teachers can edit criteria, recheck the key or make another version. The gradebook distinguishes quizzes and tests across delivery formats and keeps teacher category choices. Approved class results show points and question counts by skill, common wrong choices and follow-up activities. See the [assessment guide](docs/ASSESSMENTS.md) for limits and verification.
 
 - **Late work alerts** (2026-12-16). In Grades → Grade from Classroom, turn alerts on once for a class. Lulia checks hourly for new submissions and resubmissions for 30 days after grading, including assignments graded recently. Today and Grades link directly to the work. Teachers can grade just the new copies, mark alerts reviewed, extend checks or stop them. Scheduled checks read Classroom turn-in status only. A quiz response needs a Classroom turn-in to trigger an alert. Migration 0080 adds the private watch records.

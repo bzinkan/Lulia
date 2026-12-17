@@ -3,7 +3,7 @@ from copy import deepcopy
 from unittest import TestCase
 
 from scripts.assessment_benchmark import cases, check_cases
-from src.lms_agents.tools import assessment_plan as plan, assessment_quality as quality
+from src.lms_agents.tools import assessment_flow, assessment_plan as plan, assessment_quality as quality, sheet_level
 from src.lms_agents.tools.template_renderer import passage_words, shape_brief
 
 
@@ -121,6 +121,39 @@ class AssessmentPlanning(TestCase):
         self.assertEqual(out["question_count"], 10)
         self.assertEqual(out["format_counts"], {"multiple_choice": 8, "open_response": 2})
 
+    def test_including_a_format_preserves_the_full_length(self):
+        for grade, purpose, count in (("K", "quiz", 5), ("4", "unit test", 12),
+                                      ("6", "unit test", 16), ("12", "exam", 30)):
+            order = {"grade_level": grade, "output_template_id": "quiz_test",
+                     "original_prompt": f"A {purpose} on patterns including two explanations"}
+            assessment_flow.settle(order)
+            self.assertEqual(order["question_count"], count)
+            self.assertEqual(order["assessment_plan"]["format_counts"], {"open_response": 2})
+            self.assertEqual(sum(order["difficulty_distribution"].values()), count)
+            snapshot = deepcopy(order)
+            assessment_flow.settle(order)
+            self.assertEqual(order, snapshot)
+        for words, length in (("unit test with at least 2 short answers", 16),
+                              ("unit test including 18 multiple choice", 18),
+                              ("12-question unit test including 2 explanations", 12),
+                              ("quiz with 5 multiple choice", 5),
+                              ("quiz with 5 multiple choice including one on factors", 5)):
+            self.assertEqual(plan.make_plan({"grade_level": 6, "original_prompt": words})["question_count"],
+                             length, words)
+
+    def test_easier_assessment_preserves_independent_work(self):
+        order = {"output_template_id": "quiz_test", "grade_level": "6", "topic": "Ratios",
+                 "assessment_plan": {"purpose": "unit_test", "level": "easier", "formats": ["short_answer"]}}
+        assessment_flow.settle(order)
+        self.assertEqual(order["difficulty_distribution"]["hard"], 0)
+        self.assertEqual(order["assessment_plan"]["format_counts"], {"short_answer": 16})
+        directions = sheet_level.writer_block(order)
+        self.assertIn("response formats", directions)
+        self.assertNotIn("word bank", directions)
+        self.assertNotIn("worked_example", directions)
+        self.assertIn("worked_example", sheet_level.writer_block({"output_template_id": "worksheet", "level": "easier"}))
+        self.assertIn("harder thinking", plan.writer_block(order))
+
     def test_quiz_and_unit_reading_demands(self):
         self.assertEqual(passage_words("Grade 1"), "50-90")
         self.assertEqual(passage_words("Grades 6 to 8"), "500-800")
@@ -180,15 +213,44 @@ class AssessmentEvidence(TestCase):
         self.assertEqual(result["issues"], [])
         self.assertIn("equivalent", result["advisories"][0])
 
+    def test_numeric_order_checks_the_effective_key_only_on_direct_comparisons(self):
+        item = self.content["questions"][0]
+        item.update(question_text="Which number is greatest?", answer="0.507",
+                    visual={"type": "picture_choice", "words": True, "options": ["0.507", "0.57", "0.075"]})
+        self.assertIn("wrong number", quality.assess(self.content, self.plan)["issues"][0])
+        key = {"answer_key": [{"question_number": 1, "correct_answer": "0.57", "points": 1}]}
+        self.assertEqual(quality.assess(self.content, self.plan, key)["issues"], [])
+        item.pop("visual")
+        item.update(question_text="Which value is the least? A. −1/4 B. −30% C. .01", answer="A")
+        self.assertIn("wrong number", quality.assess(self.content, self.plan)["issues"][0])
+        item["answer"] = "B"
+        self.assertEqual(quality.assess(self.content, self.plan)["issues"], [])
+        for prompt, answer in (("Which number is greatest below 5? A. 4 B. 5 C. 6", "4"),
+                               ("Which value is greatest? A. 1 m B. 3 cm C. 4 mm", "1 m"),
+                               ("Which number is greatest? A. 3 B. x C. 4", "3")):
+            item.update(question_text=prompt, answer=answer)
+            self.assertEqual(quality.assess(self.content, self.plan)["issues"], [])
+
     def test_pattern_is_not_a_blocker(self):
         q = self.content["questions"][0]
         questions = [{**q, "question_number": n, "question_text": f"What is the sum of {n} + 1?",
-                      "visual": {"type": "picture_choice", "options": [str(n), str(n + 1), str(n + 2)]},
+                      "visual": {"type": "picture_choice", "words": True,
+                                 "options": [str(n), str(n + 1), str(n + 2)]},
                       "answer": str(n + 1), "reasoning": "recall"} for n in range(1, 6)]
         expected = plan.make_plan({"topic": "Add", "question_count": 5, "assessment_plan": {"formats": ["multiple_choice"]}})
         report = quality.assess({"questions": questions}, expected)
         self.assertEqual(report["issues"], [])
         self.assertTrue(any("position" in a for a in report["advisories"]))
+        self.assertEqual(sum("closely repeats" in a for a in report["advisories"]), 1)
+        for q in questions:
+            q["visual"]["words"] = False
+        art = quality.assess({"questions": questions}, expected)
+        self.assertFalse(any("closely repeats" in a for a in art["advisories"]))
+        for q in questions:
+            q["visual"]["words"] = True
+            q["teacher_cue"] = f"Read set {q['question_number']} aloud."
+        spoken = quality.assess({"questions": questions}, expected)
+        self.assertFalse(any("closely repeats" in a for a in spoken["advisories"]))
 
     def test_missing_evidence_and_criteria(self):
         item = self.content["questions"][1]

@@ -106,10 +106,10 @@ def tidy(value: Any) -> str:
 
 
 def _norm(text: Any) -> str:
-    """Words for comparing: no case, quotes, punctuation or leading article."""
+    """Compare prose loosely, preserving decimal points and mathematical grouping."""
     value = re.sub("[\"'`“”‘’]", "", str(text or "").lower())
-    value = re.sub(r"[,;:!?()\[\]]", " ", value)
-    value = " ".join(value.split()).strip(" .")
+    punctuation = r"[,;:!?]" if re.search(r"[\d+*/^_=±×÷<>≤≥−-]", value) else r"[,;:!?()\[\]]"
+    value = " ".join(re.sub(punctuation, " ", value).split()).rstrip(" .")
     return re.sub(r"^(?:the|a|an)\s+", "", value)
 
 
@@ -120,7 +120,9 @@ def key_numbers(key_text: Any) -> list[tuple[str, "Number"]]:
     if whole is not None:
         return [(tidy(key_text), whole)]
     out = []
-    for part in re.split(r"\s+or\s+|\s*=\s*|;\s*|,\s+", tidy(key_text)):
+    # Commas and semicolons can separate *required* values, such as every
+    # root of an equation. A single member cannot stand for the whole list.
+    for part in re.split(r"\s+or\s+|\s*=\s*", tidy(key_text)):
         part = part.strip()
         number = parse_number(part)
         if number is None:
@@ -377,7 +379,7 @@ def answers_in(value: Any) -> tuple[list[Number], bool]:
     found: list[Number] = []
     unfinished = False
     for chunk in _CHUNK_RE.split(tidy(value)):
-        chunk = (chunk or "").strip(" .!?")
+        chunk = (chunk or "").strip().rstrip(" .!?")  # keep the point in a leading decimal
         if not chunk:
             continue
         if "=" in chunk and not re.match(r"^[a-z]\s*=\s*\S+$", chunk, re.I):
@@ -726,7 +728,7 @@ def score_answer(question: dict, key_item: dict, response: Any, confidence: Opti
         return {"share": 0.0, "decided_by": "none", "needs_review": True, "reason": "Score the writing rubric."}
     if ambiguous_selection(question or {}, response):
         return {"share": 0.0, "decided_by": "none", "needs_review": True,
-                "reason": "A letter could refer to two choices. Check the original response and enter the mark."}
+                "reason": "The response could refer to two choices. Check the original response and enter the mark."}
     if key_item.get("review_criteria"):
         return {"share": 0.0, "decided_by": "none", "needs_review": True,
                 "reason": "The key changed. Review the scoring criteria and enter the mark."}
