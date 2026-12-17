@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Gradebook** (2026-12-17). Teachers can close grade details with the X in the top-right corner. If a score has unsaved changes, Lulia asks before discarding them.
+
 - **Google Forms alerts** (2026-12-17). In Grades → Grade from Classroom, turn on late work alerts for a class and choose **Check Google Forms directly for this class**. Lulia checks graded quizzes hourly for new or edited responses, even when students skip Mark as done. Today and Grades show the alerts. Opening a shared quiz matches responses to the class, and the teacher can grade just the new work. Scheduled checks read only response IDs and submission times from Forms. Migration 0081 leaves existing classes on their current settings.
 
 - **Full-length tests and quizzes** (2026-12-17). Requests such as “including two explanations” keep the normal grade-level length. Easier versions preserve the response format and leave the reasoning to students. Review flags repeated number swaps and checks answer keys on direct greatest and least number questions. Grading preserves leading decimal points and mathematical grouping, requires the whole list of roots and sends conflicting choice letters and text to the teacher.
