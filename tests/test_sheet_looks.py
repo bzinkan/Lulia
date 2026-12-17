@@ -56,6 +56,15 @@ HELPS = {
 # ---------------------------------------------------------------------------
 # 1. The grade decides
 # ---------------------------------------------------------------------------
+@pytest.mark.parametrize("grade,expected", [
+    ("K-2", "cut_paper"), ("Grades K–2", "cut_paper"), ("Grades 3 to 5", "workbook"),
+    ("6-8", "field_notes"), ("9-12", "academic"), ("K-12", None),
+])
+def test_catalog_ranges_get_age_appropriate_type(grade, expected):
+    assert looks.look_for({"grade": grade}, "retro_earth") == expected
+    assert looks.look_for({"grade": grade}, "playful_primary") is None
+
+
 def test_band_and_look_selection(monkeypatch):
     assert [looks.band_of(g) for g in ("K", "kindergarten", "1", "2", "Grade 3", "5", "6", "", None)] == \
         ["k2", "k2", "k2", "k2", "g35", "g35", None, None, None]

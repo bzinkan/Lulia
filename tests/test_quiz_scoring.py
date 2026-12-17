@@ -204,6 +204,19 @@ def test_forms_preserve_case_sensitive_choices_and_embedded_multiple_picks():
     assert mark(row, "2; unknown")["needs_review"]
 
 
+@pytest.mark.parametrize("answer", ["true", "false", "True", "False!"])
+def test_form_keeps_literal_boolean_spelling_and_points(answer):
+    row = row_for("Copy the output exactly.", answer, points=2, question_type="short_answer",
+                  scoring_rules={"case_sensitive": True, "punctuation_sensitive": True})
+    plan = form_plan(row)
+    question = plan["items"][-1]["questionItem"]["question"]
+    assert question["textQuestion"] == {"paragraph": False}
+    assert question["grading"] == {"pointValue": 2}
+    assert plan["manual"] == 1 and plan["graded"] == 0
+    assert mark(row, answer)["share"] == 1
+    assert mark(row, answer.swapcase())["share"] == 0
+
+
 def test_leading_decimal_point_is_not_sentence_punctuation():
     assert mark(row_for("Find half of one.", ".5"), "5")["share"] == 0
     assert mark(row_for("Find five.", "5"), ".5")["share"] == 0
