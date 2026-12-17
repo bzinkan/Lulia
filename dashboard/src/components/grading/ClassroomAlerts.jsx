@@ -15,7 +15,7 @@ function AssignmentLinks({ alerts }) {
             <Link href={href} prefetch={false}
               className="group flex min-h-11 items-center gap-3 py-2 text-sm text-[var(--text-dark)]">
               <span className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-baseline sm:gap-4">
-                <strong className="[overflow-wrap:anywhere]">{alert.title || 'Classroom assignment'}</strong>
+                <strong className="[overflow-wrap:anywhere]">{alert.title || (alert.source === 'forms' ? 'Google Forms quiz' : 'Classroom assignment')}</strong>
                 <span className="text-[13px] text-[var(--text-mid)]">{classroomAlertLine(alert)}</span>
               </span>
               <span className="flex items-center gap-1 font-bold group-hover:underline">
@@ -38,7 +38,7 @@ export default function ClassroomAlerts({ alerts }) {
       className="rounded-card border border-[var(--border)] bg-[var(--warm-card)] px-4 pt-3 pb-1 mb-4">
       <h2 id="new-classroom-work" aria-live="polite"
         className="flex items-center gap-2 font-serif text-[20px] text-[var(--text-dark)]">
-        <GoogleIcon product="classroom" size={22} /> {classroomHeading(total)}
+        <GoogleIcon product={alerts.every(a => a.source === 'forms') ? 'forms' : 'classroom'} size={22} /> {classroomHeading(alerts)}
       </h2>
       <AssignmentLinks alerts={alerts.slice(0, 3)} />
       {alerts.length > 3 && (

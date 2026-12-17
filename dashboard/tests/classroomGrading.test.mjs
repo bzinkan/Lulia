@@ -38,6 +38,21 @@ test('new submissions come first and grade separately from older late copies and
   assert.deepEqual(newSubmissions([rows[0], rows[2]]).toGrade, []);
 });
 
+test('direct Forms alerts grade matched responses without a Classroom turn-in, even after a return', () => {
+  const rows = [
+    row('first', 'ready', { turned_in: false, new_submission: 'new' }),
+    row('again', 'changed', { turned_in: true, returned: true, new_submission: 'resubmitted', paper: paper('s', 'approved') }),
+    row('old', 'ready', { turned_in: true }),
+    row('no', 'no_response', { turned_in: true, new_submission: 'new' }),
+    row('same', 'graded', { turned_in: true, new_submission: 'new' }),
+  ];
+  const direct = { kind: 'form', watch: { source: 'forms', shared: true }, form: { loose: [{ response_id: 'unknown' }] } };
+  assert.deepEqual(newSubmissions(rows, direct).toGrade.map(p => p.id), ['first', 'again']);
+  assert.deepEqual(newSubmissions(rows, { ...direct, kind: 'slides' }).toGrade, []);
+  assert.deepEqual(newSubmissions(rows, { ...direct, watch: {} }).toGrade, []);
+  assert.deepEqual(newSubmissions(rows, { ...direct, watch: null }).toGrade, []);
+});
+
 test('choosing new work asks only for unopened files for the current turn-ins', () => {
   const rows = [
     row('old', 'needs_file', { turned_in: true, file_ids: ['old'] }),
@@ -54,6 +69,7 @@ test('an active check can be extended, while an expired or stopped check can be 
   const watch = { until: '2026-12-28T12:00:00Z', last_checked: '2026-12-14T10:36:00Z' };
   const now = Date.parse('2026-12-14T10:40:00Z');
   assert.equal(watchSummary(watch, now).active, true);
+  assert.match(watchSummary({ ...watch, source: 'forms' }, now).status, /^Checking Forms until /);
   assert.match(watchSummary(watch, now).checked, /^Last checked /);
   assert.equal(watchSummary(watch, Date.parse(watch.until)).active, false);
   assert.equal(watchSummary(watch, Date.parse(watch.until)).status, 'Checks ended');

@@ -13,7 +13,19 @@ test('a late resubmission is one new item and both details are visible', () => {
   assert.equal(classroomAlertLine({ ...first, late: 0, resubmitted: 0 }), 'Turned in');
   assert.equal(classroomAlertLine(second), '3 submissions · 2 late · 2 resubmitted');
   assert.equal(classroomPending([first, second]), 4);
-  assert.equal(classroomHeading(4), '4 new Classroom submissions');
+  assert.equal(classroomHeading([first, second]), '4 new Classroom submissions');
+});
+
+test('quiz alerts count responses, including on a shared quiz, separately from Classroom turn-ins', () => {
+  const response = { ...first, source: 'forms', shared: true };
+  const quiz = { ...response, pending: 2, shared: false };
+  assert.equal(classroomHeading([response]), '1 new quiz response');
+  assert.equal(classroomAlertLine(response), '1 response · 1 resubmitted · Shared quiz · May include responses from other classes');
+  assert.equal(classroomAlertLine(quiz), '2 responses · 1 resubmitted');
+  assert.equal(classroomHeading([first, quiz]), '1 new Classroom submission and 2 new quiz responses');
+  assert.deepEqual(menuMark('/grades', { papers: 2 }, [response, quiz]), {
+    text: '5', label: '2 papers to review and 3 new quiz responses',
+  });
 });
 
 test('the Grades mark names new work and drafts separately and leaves other marks alone', () => {

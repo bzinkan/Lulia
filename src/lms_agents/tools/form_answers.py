@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
@@ -253,6 +254,21 @@ class Response:
     raw: dict
 
 
+def response_time(sent: Any) -> str:
+    """Sortable UTC timestamp. Google can return zero, three, six or nine fractional digits."""
+    if not isinstance(sent, str) or not sent:
+        return ""
+    try:
+        stamp = datetime.fromisoformat(sent.replace("Z", "+00:00"))
+        if not stamp.tzinfo:
+            return ""
+        stamp = stamp.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return ""
+    fraction = re.search(r"\.(\d+)", sent)
+    return stamp.strftime("%Y-%m-%dT%H:%M:%S.") + (fraction[1] if fraction else "").ljust(9, "0")[:9]
+
+
 def read_responses(rows: list[dict], questions: list[Question]) -> list[Response]:
     """Every response, newest first."""
     asked: dict[str, str] = {}
@@ -272,7 +288,7 @@ def read_responses(rows: list[dict], questions: list[Question]) -> list[Response
         email = str(raw.get("respondentEmail") or (typed_email[0] if typed_email else ""))
         out.append(Response(id=str(raw["responseId"]), sent=str(raw.get("lastSubmittedTime") or raw.get("createTime") or ""),
                             name=name[:120], email=email.strip().lower()[:200], raw=raw))
-    return sorted(out, key=lambda r: r.sent, reverse=True)
+    return sorted(out, key=lambda r: response_time(r.sent), reverse=True)
 
 
 def who_keys(teacher_id: str, class_id: str, response: Response) -> dict[str, str]:

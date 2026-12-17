@@ -321,3 +321,88 @@ def test_classroom_watch_rechecks_access_and_isolates_status_checks(records, mon
     assert discovered == [{a}, set(), set(), set(), set()]
     assert checked == [(a, "classroom", revision)]
     assert _visible_teachers() == []
+
+
+def test_form_watch_checks_drive_ownership_and_rejects_stale_results(records, monkeypatch):
+    from datetime import datetime, timezone
+    from src.lms_agents.tools import classroom_poll, classroom_watch, google_connections
+    from src.lms_agents.tools.google_integration_sync import transaction
+
+    a, b, admin, events = records
+    assignment = events["video"]["assignment_id"]
+    submission, drive, replacement = (str(uuid4()) for _ in range(3))
+    with admin, admin.cursor() as cur:
+        # Both teachers have authorized the same Google account. A job can only use its owner's grant.
+        cur.execute("""INSERT INTO google_integration_connections
+                       (teacher_id,provider,google_subject,email,encrypted_tokens,granted_scopes,revision)
+                       VALUES (%s,'classroom','same','a@example.test','fixture','{}',gen_random_uuid()),
+                              (%s,'drive','same','a@example.test','fixture','{}',%s),
+                              (%s,'drive','same','a@example.test','fixture','{}',gen_random_uuid())""",
+                    (a, a, drive, b))
+        cur.execute("""INSERT INTO google_integration_sources(id,teacher_id,provider,class_id,external_id,name,url)
+                       VALUES (gen_random_uuid(),%s,'classroom',%s,'course','Math','https://classroom.google.com')""",
+                    (a, a))
+        cur.execute("""INSERT INTO submissions(submission_id,assignment_id,class_id,status)
+                       VALUES (%s,%s,%s,'graded')""", (submission, assignment, a))
+        cur.execute("""INSERT INTO classroom_papers(teacher_id,class_id,assignment_id,course_id,coursework_id,
+                       google_submission_id,person_key,file_url,submission_id,graded_at)
+                       VALUES (%s,%s,%s,'course','quiz','sub','fixture',
+                               'https://docs.google.com/forms/d/selected-form/edit#response=first',
+                               %s,now()-interval '1 day')""", (a, a, assignment, submission))
+    try:
+        monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: True)
+        rows = [{"responseId": "new-response", "lastSubmittedTime": datetime.now(timezone.utc).isoformat()}]
+        api = AsyncMock(return_value=SimpleNamespace(pages=AsyncMock(return_value=rows)))
+        monkeypatch.setattr(classroom_poll, "api_for", api)
+        with db.teacher_scope(a):
+            classroom_watch.set_enabled(a, a, True)
+            [regular] = classroom_watch.due(a)
+            assert not regular["form_id"] and not regular["drive_revision"]
+            classroom_watch.set_enabled(a, a, True, forms_enabled=True)
+            [original] = classroom_watch.due(a)
+            assert original["form_id"] == "selected-form" and original["drive_revision"] == drive
+
+            with admin, admin.cursor() as cur:
+                cur.execute("UPDATE google_integration_connections SET revision=%s WHERE teacher_id=%s "
+                            "AND provider='drive'", (replacement, a))
+            assert not classroom_watch.record_poll(a, original, rows)
+            [current] = classroom_watch.due(a)
+            assert current["drive_revision"] == replacement
+
+            with admin, admin.cursor() as cur:
+                cur.execute("UPDATE google_integration_connections SET google_subject='other' WHERE teacher_id=%s "
+                            "AND provider='drive'", (a,))
+            assert not classroom_watch.record_poll(a, current, rows)
+            [mismatch] = classroom_watch.due(a)
+            assert mismatch["form_id"] == "selected-form" and mismatch["drive_revision"] is None
+            assert asyncio.run(classroom_poll.poll_teacher(a)) == {"checked": 0, "failed": 1}
+            api.assert_not_awaited()
+
+            with admin, admin.cursor() as cur:
+                cur.execute("UPDATE google_integration_connections SET google_subject='same' WHERE teacher_id=%s "
+                            "AND provider='drive'", (a,))
+                cur.execute("UPDATE classroom_watches SET attempted_at=NULL WHERE teacher_id=%s", (a,))
+            assert asyncio.run(classroom_poll.poll_teacher(a)) == {"checked": 1, "failed": 0}
+            api.assert_awaited_once_with(a, "drive", expected_revision=replacement)
+            assert classroom_watch.listed(a, a)[("course", "quiz")]["pending"] == 1
+
+        with admin, admin.cursor() as cur:
+            cur.execute("UPDATE classroom_watches SET attempted_at=NULL WHERE teacher_id=%s", (a,))
+        with db.teacher_scope(a):
+            [in_flight] = classroom_watch.due(a)
+        with db.teacher_scope(b), transaction() as cur:
+            assert classroom_watch.due(a) == []
+            assert classroom_watch.listed(a, a) == {}
+            assert classroom_watch.alerts(cur, a, a) == (False, [])
+            assert not classroom_watch.record_poll(a, in_flight, [])
+        with db.teacher_scope(a):
+            classroom_watch.set_enabled(a, a, True, forms_enabled=False)
+            assert not classroom_watch.record_poll(a, in_flight, rows)
+            [regular] = classroom_watch.due(a)
+            assert not regular["form_id"] and not regular["drive_revision"]
+            assert classroom_watch.listed(a, a)[("course", "quiz")]["pending"] == 0
+            classroom_watch.set_enabled(a, a, True, forms_enabled=True)
+            assert not classroom_watch.record_poll(a, in_flight, rows)
+    finally:
+        with admin, admin.cursor() as cur:
+            cur.execute("DELETE FROM submissions WHERE submission_id=%s", (submission,))

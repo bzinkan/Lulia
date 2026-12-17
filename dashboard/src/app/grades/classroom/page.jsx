@@ -74,6 +74,13 @@ function Connect({ text, label, onPress, busy, product = 'classroom' }) {
   );
 }
 
+// Turning on Classroom alone never opts this class into direct quiz checks.
+function saveClassWatch(classId, enabled, formsEnabled = false) {
+  return googleJson('/classroom/work/watch', 'PUT', {
+    class_id: classId, enabled, forms_enabled: enabled && formsEnabled,
+  });
+}
+
 function WorkList({ classId, onOpen, onGradeSeveral }) {
   const [data, setData] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -90,12 +97,12 @@ function WorkList({ classId, onOpen, onGradeSeveral }) {
     return () => { current = false; };
   }, [url]);
 
-  async function changeWatch(enabled) {
+  async function changeWatch(enabled, formsEnabled) {
     setSaving(true);
     setError(null);
     try {
-      const saved = await googleJson('/classroom/work/watch', 'PUT', { class_id: classId, enabled });
-      setData((d) => ({ ...d, watch_enabled: saved.watch_enabled }));
+      const saved = await saveClassWatch(classId, enabled, formsEnabled);
+      setData((d) => ({ ...d, ...saved, work: d.work.map(item => ({ ...item, watch: null })) }));
       lulia?.refresh?.();
       // Turning on checks also covers recently graded assignments. Keep the batch selection intact.
       if (saved.watch_enabled) setData(await googleRequest(url));
@@ -259,12 +266,15 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     lulia?.refresh?.();
   });
 
-  const enableWatch = (enabled) => run('watch', async () => {
-    const saved = await googleJson('/classroom/work/watch', 'PUT', { class_id: classId, enabled });
+  const changeClassWatch = (enabled, formsEnabled) => run('watch', async () => {
+    const saved = await saveClassWatch(classId, enabled, formsEnabled);
     if (!live.current) return;
-    setDetail((d) => ({ ...d, watch_enabled: saved.watch_enabled }));
+    // A change of source invalidates the previous review version and row markers.
+    setDetail((d) => ({
+      ...d, ...saved, watch: null, papers: d.papers.map(row => ({ ...row, new_submission: null })),
+    }));
     lulia?.refresh?.();
-    await load();
+    if (saved.watch_enabled) await load();
   });
 
   const changeWatch = (action) => run(action, async () => {
@@ -400,7 +410,8 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
   const files = filesToChoose(papers);
   const toGrade = gradable(papers);
   const pending = detail.watch?.pending || 0;
-  const recent = newSubmissions(papers);
+  const direct = form && detail.watch?.source === 'forms';
+  const recent = newSubmissions(papers, detail);
   const grading = progress ? `Grading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : '';
   const ready = approvable(papers);
   const toSend = unsent(papers, detail.max_points);
@@ -408,7 +419,9 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
   return (
     <>
       {back}
-      {!detail.watch_enabled && <ClassWatch data={detail} saving={busy === 'watch'} disabled={!!busy} onChange={enableWatch} />}
+      {(!detail.watch_enabled || form) && (
+        <ClassWatch data={detail} saving={busy === 'watch'} disabled={!!busy} onChange={changeClassWatch} />
+      )}
       <div className="p-5 mb-4" style={card}>
         <div className="flex flex-wrap items-start gap-3">
           <div className="flex-1 min-w-[240px]">
@@ -438,11 +451,17 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
         {pending > 0 && (
           <section className="mt-4 rounded-xl px-3.5 py-3" style={{ background: 'rgba(78,140,150,0.12)' }}>
             <h3 className="font-bold text-[14px]" style={heading}>
-              {submissionCount(pending)}
+              {submissionCount(pending, detail.watch)}
               {recent.resubmitted > 0 && <span className="font-normal"> · {recent.resubmitted} resubmitted</span>}
             </h3>
             <p className="text-[13px] mt-1" style={{ color: 'var(--text-mid)' }}>
-              New work appears first below. Marking it as reviewed clears these alerts without changing grades.
+              {direct && detail.watch.shared && 'This shared quiz may include responses from other classes. '}
+              {direct && detail.form?.loose?.length > 0 && <>
+                Match unplaced responses to students below.{' '}
+                {recent.toGrade.length > 0 && 'You can grade matched responses now. '}
+              </>}
+              {!direct && 'New work appears first below. '}
+              Marking as reviewed clears these alerts without changing grades.
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {recent.files.length > 0 && (
@@ -454,7 +473,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
               {recent.toGrade.length > 0 && (
                 <button type="button" disabled={!!busy} className={primary} onClick={() => grade(recent.toGrade, true)}>
                   {busy === 'gradeNew' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <CheckCircle className="w-4 h-4" aria-hidden />}
-                  {busy === 'gradeNew' && grading ? grading : `Grade ${submissionCount(recent.toGrade.length)}`}
+                  {busy === 'gradeNew' && grading ? grading : `Grade ${submissionCount(recent.toGrade.length, detail.watch)}`}
                 </button>
               )}
               {detail.watch.version && (
@@ -552,7 +571,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
                     {row.new_submission && <span className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-bold" style={TONES.teal}>
                       {row.new_submission === 'resubmitted' ? 'Resubmitted' : 'New'}
                     </span>}
-                    {row.late && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Late</span>}
+                    {row.late && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>{direct ? 'Late in Classroom' : 'Late'}</span>}
                     {!form && notTurnedInCopy(row) && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Not turned in</span>}
                     {row.typed && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>Typed “{row.typed}” on the Form</span>}
                     {row.sent_times > 1 && !row.paper?.note && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>Sent {row.sent_times} times: Lulia grades the newest</span>}

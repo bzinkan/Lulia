@@ -17,15 +17,35 @@ const assignment = { title: 'Cell Structure Slides', course: 'Science Lab', cour
   kind: 'slides', total: 2, turned_in: 1, graded: 1, approved: 1, assignment_id: randomUUID() };
 const work = '/integrations/google/classroom/work';
 const detail = work + '/22/33';
+const quiz = { ...assignment, title: 'Cells Quiz', kind: 'form', coursework_id: '44', assignment_id: randomUUID(),
+  total: 4, turned_in: 0, responses: 4 };
+const quizPath = work + '/22/44';
 const cors = { 'access-control-allow-origin': app.origin, 'access-control-allow-credentials': 'true',
   'access-control-allow-headers': 'content-type,x-lulia-client,x-lulia-csrf,x-lulia-browser-task',
   'access-control-allow-methods': 'GET,POST,PUT,OPTIONS', 'access-control-expose-headers': 'x-lulia-csrf',
   'x-lulia-csrf': 'fixture-binding' };
 const errors = [], edits = [];
 let enabled = false, pending = false, stopped = false, graded = false;
+let direct = false, failed = true;
+const ungraded = new Set(['initial', 'returned', 'unplaced']);
+const settings = () => ({ watch_enabled: enabled, forms_watch_enabled: direct });
 const paper = { submission_id: randomUUID(), review_state: 'approved', earned: 9, possible: 10 };
 const watchState = () => enabled ? { pending: Number(pending), version: 'opaque', failed: false,
   until: stopped ? null : new Date(Date.now() + 86400000).toISOString(), last_checked: null } : null;
+const quizWatch = () => direct ? { ...watchState(), source: 'forms', shared: true, failed, pending: ungraded.size } : null;
+
+function quizDetail() {
+  const loose = ungraded.has('unplaced') ? [{ response_id: 'r1', name: 'Sam' }] : [];
+  const matched = ['initial', 'returned', 'unplaced'].map(id => {
+    const open = ungraded.has(id), again = id === 'returned', placed = id !== 'unplaced';
+    return { id, name: id, student_id: id, returned: again, turned_in: false,
+      status: !open ? 'graded' : !placed ? 'no_response' : again ? 'changed' : 'ready',
+      new_submission: direct && open && placed ? (again ? 'resubmitted' : 'new') : null,
+      paper: again || !open ? paper : null };
+  });
+  return { ...quiz, watch: quizWatch(), form: { opened: true, loose, elsewhere: [] },
+    papers: [...matched, { id: 'older', student_id: 'old', name: 'Earlier', status: 'ready', turned_in: true }] };
+}
 
 async function intercept(route) {
   const request = route.request(), url = new URL(request.url());
@@ -38,9 +58,20 @@ async function intercept(route) {
     const body = request.postDataJSON();
     assert.equal(body.class_id, science);
     if (method === 'PUT' && path === work + '/watch') {
+      assert.equal(typeof body.forms_enabled, 'boolean');
+      if (!enabled || !body.enabled) assert.equal(body.forms_enabled, false, 'Classroom alone cannot grant Forms consent');
+      edits.push(enabled === body.enabled ? (body.forms_enabled ? 'forms-on' : 'forms-off') : (body.enabled ? 'on' : 'off'));
       enabled = body.enabled;
-      edits.push(enabled ? 'on' : 'off');
-      return send({ watch_enabled: enabled });
+      direct = body.forms_enabled;
+      return send(settings());
+    }
+    if (method === 'POST' && path.startsWith(quizPath + '/papers/')) {
+      const target = path.split('/').at(-2);
+      assert.equal(direct, true);
+      if (target === 'unplaced') assert.equal(body.response_id, 'r1');
+      else assert.equal(body.only_new, true);
+      assert.ok(ungraded.delete(target), 'Do not grade unrelated or already graded responses');
+      return send({ status: 'graded' });
     }
     if (method === 'PUT' && path === detail + '/watch') {
       edits.push(body.action);
@@ -67,7 +98,10 @@ async function intercept(route) {
     items: [], later: [], elsewhere: [], note: { headline: 'Today', lines: [] },
     waiting: { papers: Number(graded && id === science) },
     classroom_watching: enabled && id === science,
-    classroom_alerts: enabled && id === science && pending ? [{ ...assignment, pending: 1, late: 1, resubmitted: 1 }] : [],
+    classroom_alerts: enabled && id === science ? [
+      ...(pending ? [{ ...assignment, pending: 1, late: 1, resubmitted: 1 }] : []),
+      ...(direct && ungraded.size ? [{ ...quiz, ...quizWatch(), resubmitted: Number(ungraded.has('returned')) }] : []),
+    ] : [],
   });
   if (path === '/submissions') return send({ submissions: [] });
   if (path.startsWith('/gradebook/classes/')) return send({
@@ -77,11 +111,12 @@ async function intercept(route) {
     const provider = { enabled: true, connected: true };
     return send({ providers: { classroom: provider, drive: provider } });
   }
-  if (path === work || path === detail) {
+  if (path === work || path === detail || path === quizPath) {
     assert.equal(id, science);
     const watch = watchState();
-    const common = { watch_enabled: enabled, class_name: 'Science Lab' };
-    if (path === work) return send({ ...common, linked: true, work: [{ ...assignment, watch }] });
+    const common = { ...settings(), class_name: 'Science Lab' };
+    if (path === work) return send({ ...common, linked: true, work: [{ ...assignment, watch }, { ...quiz, watch: quizWatch() }] });
+    if (path === quizPath) return send({ ...common, ...quizDetail() });
     return send({ ...common, ...assignment, watch, max_points: 10, papers: [
       { id: 'other', student_id: 'a', status: 'ready', turned_in: false, name: 'Still writing' },
       { id: 'new', student_id: 'b', name: 'Student B', late: true, returned: false, turned_in: true,
@@ -101,12 +136,14 @@ try {
   const go = path => page.goto(new URL(path, app).href, { waitUntil: 'domcontentloaded' });
   const press = name => page.getByRole('button', { name, exact: true }).click();
   const alerts = page.getByRole('region', { name: '1 new Classroom submission' });
+  const formsOption = page.getByRole('checkbox', { name: 'Check Google Forms directly for this class' });
   const capture = async name => {
     if (process.env.SMOKE_SCREENSHOTS) await page.screenshot({ path: process.env.SMOKE_SCREENSHOTS + '/' + name + '.png' });
   };
   await go('/grades/classroom');
   await press('Turn on for this class');
   await page.getByRole('button', { name: 'Turn off for this class' }).waitFor();
+  assert.equal(await formsOption.isChecked(), false);
   await go('/dashboard');
   await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
   assert.equal(await alerts.count(), 0);
@@ -153,11 +190,43 @@ try {
   await grades.getByText(/1 paper to review/).waitFor({ state: 'attached' });
   assert.doesNotMatch(await grades.textContent(), /Classroom submission/);
   await go('/grades/classroom');
+  assert.equal(await formsOption.isChecked(), false);
+  await formsOption.click();
+  await page.getByText(/Open quiz to check Drive access/).waitFor();
+  assert.equal(await formsOption.isChecked(), true);
+  await capture('direct-forms');
+  await go('/dashboard');
+  const responses = page.getByRole('region', { name: '3 new quiz responses' });
+  await responses.getByText(/Shared quiz · May include responses from other classes/).waitFor();
+  assert.match(await grades.textContent(), /3 new quiz responses/);
+  await responses.getByRole('link', { name: /Cells Quiz/ }).click();
+  await page.getByText(/confirm access in Google Drive/).waitFor();
+  failed = false;
+  await press('Check again');
+  await page.getByText(/confirm access in Google Drive/).waitFor({ state: 'hidden' });
+  await page.getByText(/This shared quiz may include responses from other classes/).waitFor();
+  await page.getByText(/You can grade matched responses now/).waitFor();
+  await capture('shared-quiz');
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (await panel.isVisible()) await press('Close Lulia');
+  await capture('shared-quiz-phone');
+  await press('Grade 2 new responses');
+  await page.getByText('2 papers graded.', { exact: true }).waitFor();
+  assert.deepEqual([...ungraded], ['unplaced']);
+  await page.getByText(/You can grade matched responses now/).waitFor({ state: 'hidden' });
+  await page.getByText(/Match unplaced responses to students below/).waitFor();
+  await page.getByRole('combobox', { name: 'Student for Sam' }).selectOption('unplaced');
+  await press('Grade as theirs');
+  await page.getByText(/Graded as unplaced/).waitFor();
+  assert.equal(ungraded.size, 0);
+  await formsOption.click();
+  await page.locator('#direct-form-alerts:enabled:not(:checked)').waitFor();
+  assert.ok(enabled && !direct, 'Turning off direct checks keeps Classroom alerts on');
   await press('Turn off for this class');
   await page.getByRole('button', { name: 'Turn on for this class' }).waitFor();
-  assert.deepEqual(edits, ['on', 'dismiss', 'stop', 'start', 'extend', 'grade', 'off']);
+  assert.deepEqual(edits, ['on', 'dismiss', 'stop', 'start', 'extend', 'grade', 'forms-on', 'forms-off', 'off']);
   assert.deepEqual(errors, []);
-  console.log('Classroom alerts passed on Today, Grades and Grade from Classroom, including mobile and class changes.');
+  console.log('Classroom and direct Forms alerts passed on Today, Grades and Grade from Classroom, including mobile and class changes.');
 } finally {
   await browser.close();
 }

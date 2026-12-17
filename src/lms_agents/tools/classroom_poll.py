@@ -1,4 +1,4 @@
-"""Check watched Classroom assignments using submission status alone.
+"""Check watched Classroom assignments and Forms using submission status alone.
 
 The teacher-facing work detail also opens files and reads quiz responses. Never
 use it here. Only the watch store sees the results of a background check.
@@ -7,13 +7,15 @@ import asyncio
 import logging
 
 from src.lms_agents.tools import classroom_watch, google_connections
-from src.lms_agents.tools.classroom_work import _submissions_url
+from src.lms_agents.tools.classroom_work import _responses, _submissions_url
 from src.lms_agents.tools.db import bind_google_scheduler
+from src.lms_agents.tools.form_answers import response_time
 from src.lms_agents.tools.google_integration_sync import SyncError, api_for, transaction
 
 log = logging.getLogger(__name__)
 
 FIELDS = "nextPageToken,studentSubmissions(id,state,late,submissionHistory(stateHistory(state,stateTimestamp)))"
+FORM_FIELDS = ("responseId", "createTime", "lastSubmittedTime")
 MAX_WATCHES = 10
 
 
@@ -27,19 +29,51 @@ def candidates() -> list[str]:
         return [row["teacher_id"] for row in cur.fetchall()]
 
 
+async def _form_statuses(api, form_id: str) -> list[dict]:
+    """A partial result must not erase alerts. Keep Google's original timestamp precision."""
+    try:
+        rows = await _responses(api, form_id, ",".join(FORM_FIELDS))
+    except TypeError:  # Invalid response list, e.g. a null page.
+        raise SyncError("incomplete", "Google Forms returned incomplete response status.") from None
+
+    found = {}
+    for row in rows:
+        key = row.get("responseId") if isinstance(row, dict) else None
+        if not isinstance(key, str) or not key.strip():
+            raise SyncError("incomplete", "Google Forms returned an incomplete response id.")
+        # A teacher opening the quiz can see answers. The watch stores only submission metadata.
+        status = {name: row[name] for name in FORM_FIELDS if name in row}
+        created = status.get("createTime", status.get("lastSubmittedTime"))
+        submitted = status.get("lastSubmittedTime", created)
+        start, end = response_time(created), response_time(submitted)
+        if not start or not end or end < start:
+            raise SyncError("incomplete", "Google Forms returned an invalid submission time.")
+        if key in found and found[key] != status:
+            raise SyncError("incomplete", "Google Forms returned conflicting response status.")
+        found[key] = status
+    return list(found.values())
+
+
 async def _statuses(teacher_id: str, watch: dict) -> list[dict]:
     # Classroom treats "-" as every assignment in the course.
     if not watch["coursework_id"] or watch["coursework_id"] == "-":
         raise SyncError("invalid_work", "A single Classroom assignment is required.")
-    api = await api_for(teacher_id, "classroom", expected_revision=watch["revision"])
+    form_id = watch.get("form_id")
+    if form_id:
+        if not watch.get("drive_revision") or not google_connections.provider_enabled("drive"):
+            raise SyncError("drive_required", "Reconnect Google Drive to check this Form.")
+        api = await api_for(teacher_id, "drive", expected_revision=watch["drive_revision"])
+    else:
+        api = await api_for(teacher_id, "classroom", expected_revision=watch["revision"])
 
     async def current():
-        # Check before each page, including after a token refresh or an unlink.
-        due = await asyncio.to_thread(classroom_watch.due, teacher_id)
-        return any(row["watch_id"] == watch["watch_id"] and row["version"] == watch["version"]
-                   and row["revision"] == watch["revision"] for row in due)
+        # Recheck the watch, file selection and both connection revisions before each page.
+        return watch in await asyncio.to_thread(classroom_watch.due, teacher_id)
 
     api.check_current = current
+    if form_id:
+        return await _form_statuses(api, form_id)
+
     rows = await api.pages(_submissions_url(watch["course_id"], watch["coursework_id"]),
                            "studentSubmissions", {"pageSize": 100, "fields": FIELDS})
     if any(not isinstance(row, dict) or not row.get("id") or not row.get("state") for row in rows):

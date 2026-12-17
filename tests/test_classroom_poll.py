@@ -1,4 +1,4 @@
-"""The scheduled path may fetch only Classroom submission metadata."""
+"""The scheduled path may fetch only Classroom and Google Forms submission metadata."""
 import asyncio
 from functools import partial
 from unittest.mock import AsyncMock
@@ -80,3 +80,95 @@ def test_poll_skips_disabled_integration_and_bounds_per_teacher_work(scheduled, 
     assert asyncio.run(poll.poll_teacher("teacher")) == {"checked": 0, "failed": poll.MAX_WATCHES}
     assert api.await_count == poll.MAX_WATCHES - 1  # never request the Classroom wildcard
     assert recorded == [(w["coursework_id"], None) for w in watches[:poll.MAX_WATCHES]]
+
+
+@pytest.fixture
+def scheduled_form(scheduled, monkeypatch):
+    watches, recorded, api = scheduled
+    monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: provider in {"classroom", "drive"})
+    watches.append(dict(watch("quiz"), form_id="editor-id", drive_revision="drive-1"))
+    return watches, recorded, api
+
+
+def test_form_poll_uses_drive_and_keeps_only_response_ids_and_times(scheduled_form, monkeypatch, caplog):
+    _, recorded, api = scheduled_form
+    created = "2026-12-16T19:00:00Z"
+    first = {"responseId": "r1", "createTime": created, "lastSubmittedTime": "2026-12-17T09:00:00.123456789Z"}
+    second = {"responseId": "r2", "lastSubmittedTime": created}
+    calls = []
+
+    def respond(request):
+        assert request.method == "GET"
+        assert str(request.url).split("?")[0] == "https://forms.googleapis.com/v1/forms/editor-id/responses"
+        params = dict(request.url.params)
+        token = params.pop("pageToken", None)
+        assert params == {"pageSize": "5000", "fields": "nextPageToken,responses(responseId,createTime,lastSubmittedTime)"}
+        calls.append(token)
+        if token:
+            return httpx.Response(200, json={"responses": [first, second]})
+        # Even a provider sending fields outside our mask cannot put them in the snapshot.
+        extra = dict(first, answers={"q": "private answer"}, respondentEmail="private email", totalScore=80)
+        return httpx.Response(200, json={"responses": [extra], "nextPageToken": "next"})
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(respond)))
+    assert asyncio.run(poll.poll_teacher("teacher")) == {"checked": 1, "failed": 0}
+    assert calls == [None, "next"]
+    assert recorded == [("quiz", [first, second])]
+    api.assert_awaited_once_with("teacher", "drive", expected_revision="drive-1")
+    assert "private" not in caplog.text
+
+
+@pytest.mark.parametrize("change", [
+    {"form_id": "another-form"}, {"form_id": None}, {"drive_revision": "drive-2"}, {"revision": "classroom-2"},
+])
+def test_form_poll_rechecks_both_accounts_and_the_selected_form_on_each_page(scheduled_form, monkeypatch, change):
+    watches, recorded, _ = scheduled_form
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.params.get("pageToken"))
+        watches[0] = dict(watches[0], **change)
+        return httpx.Response(200, json={"responses": [], "nextPageToken": "next"})
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(respond)))
+    assert asyncio.run(poll.poll_teacher("teacher")) == {"checked": 0, "failed": 0}
+    assert calls == [None] and recorded == []
+
+
+@pytest.mark.parametrize("disabled", [True, False])
+def test_drive_unavailable_does_not_request_classroom_instead(scheduled_form, monkeypatch, disabled):
+    watches, recorded, api = scheduled_form
+    if disabled:
+        monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: provider == "classroom")
+    else:
+        watches[0]["drive_revision"] = None
+    assert asyncio.run(poll.poll_teacher("teacher")) == {"checked": 0, "failed": 1}
+    api.assert_not_awaited()
+    assert recorded == [("quiz", None)]
+
+
+@pytest.mark.parametrize("bad", [
+    None, {"responseId": "r2"}, {"responseId": " ", "createTime": "2026-12-17T12:00:00Z"},
+    {"responseId": "r2", "lastSubmittedTime": "private"},
+    {"responseId": "r2", "lastSubmittedTime": "2026-12-17T12:00:00"},  # no timezone
+    {"responseId": "r2", "createTime": "2026-12-17T12:00:00.000000002Z",
+     "lastSubmittedTime": "2026-12-17T12:00:00.000000001Z"},
+    {"responseId": "r2", "createTime": "2026-12-17T12:00:00Z", "lastSubmittedTime": "2026-12-16T12:00:00Z"},
+    {"responseId": "r1", "createTime": "2026-12-18T00:00:00Z"},  # conflicting duplicate across pages
+    403, 429,
+])
+def test_form_poll_discards_partial_results_on_bad_second_page(scheduled_form, monkeypatch, caplog, bad):
+    _, recorded, _ = scheduled_form
+    good = {"responseId": "r1", "createTime": "2026-12-16T19:00:00Z"}
+
+    def respond(request):
+        if not request.url.params.get("pageToken"):
+            return httpx.Response(200, json={"responses": [good], "nextPageToken": "next"})
+        if isinstance(bad, int):
+            return httpx.Response(bad, json={"error": {"message": "private"}})
+        return httpx.Response(200, json={"responses": [bad]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(respond)))
+    assert asyncio.run(poll.poll_teacher("teacher")) == {"checked": 0, "failed": 1}
+    assert recorded == [("quiz", None)]
+    assert "private" not in caplog.text

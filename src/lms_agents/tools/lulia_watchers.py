@@ -551,7 +551,9 @@ def today_view(conn, teacher_id: str, tz: Optional[str] = None, now: Optional[da
         note_items = items
         if alerts:
             count = sum(alert["pending"] for alert in alerts)
-            line = f"You have {plural(count, 'new Classroom submission')} to review."
+            forms = sum(alert["pending"] for alert in alerts if alert.get("source") == "forms")
+            what = "new Google Forms response" if forms == count else "new submission" if forms else "new Classroom submission"
+            line = f"You have {plural(count, what)} to review."
             note_items = [{"note_line": line}, *items]
         return {"today": today.isoformat(), "note": build_note(moment, school_today, lessons, note_items, class_name),
                 "items": items, "later": later, "elsewhere": elsewhere, "waiting": marks,

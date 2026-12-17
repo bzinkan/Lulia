@@ -20,6 +20,7 @@ class ForClass(BaseModel):
 
 class WatchClass(ForClass):
     enabled: bool
+    forms_enabled: bool | None = None
 
 
 class WatchAssignment(ForClass):
@@ -79,7 +80,7 @@ async def opened_files(body: FileIds, teacher_id: Teacher):
 @router.put("/watch")
 def watch_class(body: WatchClass, teacher_id: Teacher):
     with service_errors():
-        return classroom_watch.set_enabled(teacher_id, str(body.class_id), body.enabled)
+        return classroom_watch.set_enabled(teacher_id, str(body.class_id), body.enabled, body.forms_enabled)
 
 
 @router.put("/{course_id}/{coursework_id}/watch")
