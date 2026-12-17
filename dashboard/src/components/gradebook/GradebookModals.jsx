@@ -75,8 +75,8 @@ function placeAt(rect, width = 320) {
   return { top: rect.bottom + 6, left };
 }
 
-/** `unsaved`: something typed here is not saved, so a click outside or Escape asks first. */
-function Floating({ rect, onClose, children, width = 320, unsaved = false, what = '' }) {
+/** Ask before closing if the teacher has unsaved changes. */
+function Floating({ rect, onClose, children, closeLabel, width = 320, unsaved = false, what = '' }) {
   const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what });
   useEffect(() => {
     function onKey(e) { if (e.key === 'Escape') requestClose(); }
@@ -88,6 +88,12 @@ function Floating({ rect, onClose, children, width = 320, unsaved = false, what 
       <div className="fixed inset-0 z-40" onClick={requestClose} />
       <div className="fixed z-50 rounded-2xl px-4 py-3.5" role="dialog"
         style={{ ...placeAt(rect, width), width, background: 'white', border: '1px solid var(--border)', boxShadow: '0 12px 36px rgba(60,40,20,.18)' }}>
+        {closeLabel && (
+          <button type="button" onClick={requestClose} aria-label={closeLabel}
+            className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-lg text-[var(--text-mid)] hover:bg-[var(--cream)] hover:text-[var(--coral)]">
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
         {children}
         {guard}
       </div>
@@ -224,8 +230,9 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   );
 
   return (
-    <Floating rect={rect} onClose={onClose} unsaved={!saving && scoreStep(points, cell) !== 'next'} what="the score you typed">
-      <h4 className="text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{student.name} · {column.title}</h4>
+    <Floating rect={rect} onClose={onClose} closeLabel="Close grade details"
+      unsaved={!saving && scoreStep(points, cell) !== 'next'} what="the score you typed">
+      <h4 className="pr-8 break-words text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{student.name} · {column.title}</h4>
       <p className="text-[12px] mt-0.5 mb-2" style={{ color: 'var(--text-mid)' }}>
         {cell?.earned != null && ['approved', 'ready', 'needs_you'].includes(state) ? `${cellText(cell, column).replace('/', ' of ')} · ` : ''}{words}
       </p>
