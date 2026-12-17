@@ -177,7 +177,7 @@ function GradesInner() {
         </div>
       </div>
 
-      <ClassroomAlerts alerts={classroomAlerts} />
+      <ClassroomAlerts key={activeClassId} classId={activeClassId} />
 
       {/* Gradebook | Review */}
       <div className="fn-work-tabs flex gap-1.5 mb-4" role="tablist" style={{ borderBottom: '1px solid var(--border)' }}>

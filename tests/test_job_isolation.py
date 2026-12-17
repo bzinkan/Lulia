@@ -441,7 +441,13 @@ def test_automatic_slides_watch_requires_the_owners_current_drive_consent(record
     assert not discovered()
     with db.teacher_scope(b), pytest.raises(SyncError, match="Class not found"):
         classroom_watch.consent(a, a)
+    with db.teacher_scope(a), transaction() as cur:
+        [notice] = classroom_watch.alerts(cur, a, a)[1]
+        assert notice["consent_required"]
+    with db.teacher_scope(b), pytest.raises(SyncError, match="Class not found"):
+        classroom_watch.dismiss(a, a, [notice["version"]])
     with db.teacher_scope(a):
+        assert classroom_watch.dismiss(a, a, [notice["version"]]) == {"dismissed": 1, "changed": 0}
         assert not classroom_watch.due(a)
         assert classroom_watch.consent(a, a)["slides_watch_enabled"]
         [watch] = classroom_watch.due(a)

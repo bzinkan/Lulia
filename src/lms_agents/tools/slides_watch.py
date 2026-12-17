@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 
 from psycopg2.extras import Json
 
@@ -99,30 +100,51 @@ async def inspect_copies(teacher, watch, classroom, drive, submissions):
     return 0, failed
 
 
-def observe(sub, item, before, paper):
-    """Combine a turn-in and an answer change into one reviewable item per student."""
-    for field in ("student", "metadata", "answers", "reviewed", "needs_access"):
-        if field in before:
-            item[field] = before[field]
-    if "local_student" in sub:
-        item["student"] = sub["local_student"]
+def _access(sub, item):
+    """Keep the picker available and scope a muted reminder to the same attachments."""
     if sub.get("no_attachment") or item["state"] == "NEW":
-        for field in ("metadata", "answers", "needs_access"):
+        for field in ("metadata", "answers", "needs_access", "access_files", "access_dismissed_at"):
             item.pop(field, None)
+        return
+    if item.get("pending"):
+        # A fresh turn-in can need the same file grant as a dismissed reminder.
+        item.pop("access_dismissed_at", None)
     if "needs_access" in sub:
         if sub["needs_access"]:
             item["needs_access"] = True
         else:
             item.pop("needs_access", None)
-    if "slide_check" in sub:
-        check = sub["slide_check"]
-        if check is None:
-            item["needs_access"] = True
-        else:
-            item.pop("needs_access", None)
-            item.update(metadata=check["metadata"], answers=check["answers"])
-            if check.get("content_hash") and check["content_hash"] == paper.get("content_hash"):
-                item["reviewed"] = check["answers"]
+    if "slide_check" in sub and sub["slide_check"] is None:
+        item["needs_access"] = True
+    if item.get("needs_access") or item.get("access_dismissed_at"):
+        # A metadata-only listing omits attachments. It cannot prove a file changed.
+        files = sorted(copy["id"] for copy in work._copies(sub))
+        if files:
+            key = hashlib.sha256(",".join(files).encode()).hexdigest()
+            if item.get("access_files", key) != key:
+                for field in ("access_dismissed_at", "metadata", "answers"):
+                    item.pop(field, None)
+            item["access_files"] = key
+
+
+def observe(sub, item, before, paper):
+    """Combine a turn-in and an answer change into one reviewable item per student."""
+    for field in ("student", "metadata", "answers", "reviewed", "needs_access",
+                  "access_files", "access_dismissed_at"):
+        if field in before:
+            item[field] = before[field]
+    if "local_student" in sub:
+        item["student"] = sub["local_student"]
+    _access(sub, item)
+    check = sub.get("slide_check")
+    if check:
+        dismissed = item.pop("access_dismissed_at", None)
+        item.pop("needs_access", None)
+        item.pop("access_files", None)
+        item.update(metadata=check["metadata"], answers=check["answers"])
+        if ((check.get("content_hash") and check["content_hash"] == paper.get("content_hash"))
+                or (dismissed and check.get("predates_dismissal"))):
+            item["reviewed"] = check["answers"]
 
     answers = item.get("answers")
     if item["state"] == "TURNED_IN":

@@ -93,6 +93,7 @@ def test_late_and_resubmitted_work_end_to_end(room, no_judge):
     assert today["classroom_watching"]
     assert "You have 2 new Classroom submissions to review." in today["note"]["lines"]
     assert today["classroom_alerts"] == [dict(course_id=room["course"], coursework_id="work1",
+                                               version=_detail(room)["watch"]["version"],
                                                source="slides", automatic=True, direct=0, needs_access=0, consent_required=True,
                                                title="Plant cells slides", pending=2, late=1, resubmitted=1)]
     assert _today({**room, "class_id": _new_class(room["teacher"])})["classroom_alerts"] == []
@@ -251,3 +252,17 @@ def test_slow_read_cannot_rewind_a_more_recent_resubmission():
     older = {"state": "RETURNED", "submissionHistory": [first]}
     assert watch._observe(older, active, since) == active
     assert watch._observe(older, active, None) == active
+
+
+def test_dismissed_historyless_turn_in_does_not_reappear_when_google_fills_in_history():
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=1)
+    sub = {"state": "TURNED_IN"}
+    item = watch._observe(sub, {"state": "CREATED"}, since)
+    reviewed = watch._reviewed({"slides_auto": False, "snapshot": {"sub": item}})["sub"]
+    quiet = watch._observe(sub, reviewed, since)
+    history = [_turn(now - timedelta(minutes=1))]
+    later = watch._observe({**sub, "submissionHistory": history}, quiet, since)
+    assert not later.get("pending")
+    history.append(_turn(now + timedelta(minutes=1)))
+    assert watch._observe({**sub, "submissionHistory": history}, later, since)["pending"] == "resubmitted"

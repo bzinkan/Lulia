@@ -37,7 +37,7 @@ export default function DashboardPage() {
     <div className={`${styles.page} space-y-6 max-w-[1400px] mx-auto`}>
       <TodayLesson key={activeClassId || 'none'} />
       <MorningNote />
-      <ClassroomAlerts alerts={lulia?.today?.classroom_alerts} />
+      <ClassroomAlerts key={activeClassId} classId={activeClassId} />
       {!lulia?.today && lulia?.failed && <HeroBanner data={data} loading={loading} />}
       <QuickActions />
 

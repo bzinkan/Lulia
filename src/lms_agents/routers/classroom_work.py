@@ -28,6 +28,10 @@ class WatchAssignment(ForClass):
     version: UUID | None = None
 
 
+class DismissAlerts(ForClass):
+    versions: list[UUID] = Field(min_length=1)
+
+
 class GradeOne(ForClass):
     only_new: bool = False
     # A Form's response the teacher said is this student's, when the name on it did not say.
@@ -82,6 +86,13 @@ def slides_consent(body: ForClass, teacher_id: Teacher):
     """Acknowledge the automatic Slides checks disclosure for the connected Drive account."""
     with service_errors():
         return classroom_watch.consent(teacher_id, str(body.class_id))
+
+
+@router.put("/dismiss")
+def dismiss_alerts(body: DismissAlerts, teacher_id: Teacher):
+    """Dismiss only the notices the teacher saw, including collapsed assignments."""
+    with service_errors():
+        return classroom_watch.dismiss(teacher_id, str(body.class_id), body.versions)
 
 
 @router.put("/watch")
