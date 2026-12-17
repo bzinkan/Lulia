@@ -96,7 +96,18 @@ def apply(work_order: dict, level: Any) -> dict:
 
 def writer_block(work_order: Optional[dict]) -> str:
     """What whoever writes a sheet is told about the level. Nothing for a class that is on grade."""
-    text = _WRITER.get(str((work_order or {}).get("level") or ""))
+    order = work_order or {}
+    level = str(order.get("level") or "")
+    # Practice scaffolds can change a test from recall to recognition, or show
+    # the very method being scored. Keep the teacher's chosen assessment format.
+    if level == EASIER and order.get("output_template_id") == "quiz_test" and order.get("assessment_plan"):
+        return (
+            "\nTHIS CLASS'S LEVEL: EASIER. Keep the same grade, assessed skill and response formats. "
+            "Use short directions, familiar contexts and manageable numbers. Separate incidental steps. "
+            "Keep the reasoning students need to demonstrate. Only use authorized supports and keep them "
+            "free of answers and methods students must supply independently. Never print the word Easier."
+        )
+    text = _WRITER.get(level)
     return f"\n{text}" if text else ""
 
 

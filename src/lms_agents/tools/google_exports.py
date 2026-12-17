@@ -535,7 +535,9 @@ def form_plan(row: dict) -> dict:
             if found and (kind == "multi_select" or (_named_choice(found[1], answer, _one_line) if strict
                                                      else _key_choice(found[1], answer))):
                 stem, options = found
-            elif _norm(answer) in ("true", "false"):      # true or false is a pick, never a word to spell
+            # A literal such as JavaScript's lowercase true must stay typed. Generating
+            # "True" instead changes what the student can enter and drops the point value.
+            elif not strict and _norm(answer) in ("true", "false"):
                 options = ["True", "False"]
         math_options = any(has_math(option) for option in options or [])
         stem = question_lines(stem, options, form=True)

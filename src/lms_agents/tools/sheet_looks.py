@@ -96,7 +96,12 @@ def look_band(grade) -> str | None:
     the secondary grades (Brian, 2026-11-26: "all should look somewhat different
     according to age level"). These are look bands only: slide sizes still follow
     the deck's own band (6-8, 9-12)."""
-    band = band_of(grade)
+    from src.lms_agents.tools.grade_levels import grade_label
+
+    # The catalog also supplies combined ranges. Preserve individual grade
+    # choices (especially 6 and 9) when a teacher selects one specific grade.
+    ranges = {"K-2": "k2", "3-5": "g35", "6-8": "g79", "9-12": "g1012"}
+    band = ranges.get(grade_label(grade)) or band_of(grade)
     if band:
         return band
     n = _grade_number(grade)

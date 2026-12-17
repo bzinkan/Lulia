@@ -204,9 +204,50 @@ def test_forms_preserve_case_sensitive_choices_and_embedded_multiple_picks():
     assert mark(row, "2; unknown")["needs_review"]
 
 
+@pytest.mark.parametrize("answer", ["true", "false", "True", "False!"])
+def test_form_keeps_literal_boolean_spelling_and_points(answer):
+    row = row_for("Copy the output exactly.", answer, points=2, question_type="short_answer",
+                  scoring_rules={"case_sensitive": True, "punctuation_sensitive": True})
+    plan = form_plan(row)
+    question = plan["items"][-1]["questionItem"]["question"]
+    assert question["textQuestion"] == {"paragraph": False}
+    assert question["grading"] == {"pointValue": 2}
+    assert plan["manual"] == 1 and plan["graded"] == 0
+    assert mark(row, answer)["share"] == 1
+    assert mark(row, answer.swapcase())["share"] == 0
+
+
 def test_leading_decimal_point_is_not_sentence_punctuation():
     assert mark(row_for("Find half of one.", ".5"), "5")["share"] == 0
     assert mark(row_for("Find five.", "5"), ".5")["share"] == 0
+
+
+@pytest.mark.parametrize("wrong", ["A. blue", "B. red", "A. Blue.", "A; B", "red and blue"])
+def test_contradictory_single_choice_waits_for_a_teacher(wrong):
+    row = row_for("Pick a warm color.", "red", question_type="multiple_choice",
+                  options=["red", "blue", "green"])
+    verdict = mark(row, wrong)
+    assert verdict["decided_by"] == "none" and verdict["needs_review"]
+    assert mark(row, "A. red")["share"] == 1
+    assert mark(row, "A. I ruled out blue")["share"] == 1
+
+
+@pytest.mark.parametrize("key", ["2, 3", "2; 3"])
+def test_one_root_does_not_earn_credit_for_a_list(key):
+    row = row_for("Give both roots in increasing order.", key, question_type="short_answer")
+    assert mark(row, key)["share"] == 1
+    assert mark(row, "2")["share"] is None and mark(row, "3")["share"] is None
+    assert mark(row_for("Any one root?", "2 or 3"), "3")["share"] == 1
+
+
+@pytest.mark.parametrize("key,wrong", [
+    ("2 * (x + 1)", "2 * x + 1"), ("[1, 2]", "(1, 2)"), ("5", "(.5)"), ("5", "First, .5"),
+])
+def test_grouping_and_leading_decimals_survive_plain_text_grading(key, wrong):
+    row = row_for("Give the result.", key, question_type="short_answer")
+    assert mark(row, key)["share"] == 1
+    assert mark(row, wrong)["share"] != 1
+    assert mark(row_for("Compute.", ".5"), "First, .5")["share"] == 1
 
 
 def test_single_key_is_ordered_with_a_computed_total():

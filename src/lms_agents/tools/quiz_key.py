@@ -53,13 +53,37 @@ def ambiguous_labels(options: list[str]) -> set[str]:
 
 
 def ambiguous_selection(question: dict, response) -> bool:
-    from src.lms_agents.tools.assessment_quality import _choices
+    from src.lms_agents.tools.assessment_quality import _choices, _selection
 
     if question.get("question_type") not in ("multiple_choice", "multi_select"):
         return False
-    labels = ambiguous_labels(_choices(question))
-    return bool(labels and any(part.strip().upper() in labels
-                               for part in re.split(r"[;,\n]|\s+and\s+", str(response), flags=re.I)))
+    options = _choices(question)
+    labels = ambiguous_labels(options)
+    text = " ".join(str(response).split())
+    if text in options:
+        return text.upper() in labels
+    parts = re.split(r"[;,\n]|\s+and\s+", str(response), flags=re.I)
+    if labels and any(part.strip().upper() in labels for part in parts):
+        return True
+    if question.get("question_type") == "multiple_choice":
+        # "B. blue" is contradictory when blue is A. A letter followed by
+        # unrelated working still marks the circled letter as before.
+        labelled = re.fullmatch(r"\(?([A-Za-z])\)?[.):;,]\s*(.+)", text)
+        if labelled:
+            index = ord(labelled[1].upper()) - 65
+            named = _selection(options, labelled[2])
+            if named is None:
+                words = [option.casefold().rstrip(".!?") for option in options]
+                said = labelled[2].casefold().rstrip(".!?")
+                if said and words.count(said) == 1:
+                    named = words.index(said)
+            if named is not None and named != index:
+                return True
+        if len(parts) > 1:
+            picks = {_selection(options, part) for part in parts}
+            if None not in picks and len(picks) > 1:
+                return True
+    return False
 
 
 def selected_positions(question: dict, response) -> set[int] | None:

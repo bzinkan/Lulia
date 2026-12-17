@@ -29,6 +29,9 @@ authenticity, accessibility, application, and opportunities to reason. Look for 
 unintended clues across items or support boxes, and repeated practice disguised by changed names or numbers.
 Solve from the student page independently of the key. Trace code to its final output. Try each option against
 the stated conditions and check for ties. A unique solution must actually exist under the printed constraints.
+Compare the result with the exact option text, rationale and each accepted alternative. Flag contradictions,
+including an alternative in a form forbidden by the prompt. Check that an explanation is still correct after
+the choices are shuffled. Recalculate decimal comparisons, signs, totals and differences using the given data.
 Flag an unasked scoring requirement, missing stimulus or incorrect key as a defect. Flag copy-only prompts
 when the goal calls for reasoning. Respect deliberate fluency and teacher-selected formats. Name the affected question numbers and one precise
 suggestion. Do not promote a stylistic preference to a defect. An ambiguous answer, missing required evidence
@@ -69,6 +72,22 @@ def _selection(options, answer):
     return None
 
 
+def _check_extreme(q, label, numbers, selected, issues):
+    """Only direct ordering questions. A condition or a different unit can change the result."""
+    text = q.get("question_text")
+    split = lettered_choices(text)
+    stem = _text(split[0] if split else text)
+    match = re.fullmatch(
+        r"which (?:of (?:these|the following) )?(?:numbers?|values?|fractions?|decimals?|one) "
+        r"is (?:the )?(greatest|largest|least|smallest)\s*\??", stem, re.I)
+    if not match or q.get("teacher_cue") or len({unit for _, unit in numbers}) != 1:
+        return
+    values = [value for value, _ in numbers]
+    compare = max if match[1].lower() in ("greatest", "largest") else min
+    if values[selected] != compare(values):
+        issues.append(f"{label} keys the wrong number. Check which choice is {match[1].lower()}.")
+
+
 def _review_choices(q, label, answer, positions, issues, advice):
     options = _choices(q)
     if len(options) < 2:
@@ -105,6 +124,8 @@ def _review_choices(q, label, answer, positions, issues, advice):
         issues.append(f"{label} needs an unambiguous key matching the printed choices. Separate multiple answers with semicolons.")
     elif single:
         positions.append((label, picked[0]))
+        if len(numbers) == len(options) and not rules.get("required_form"):
+            _check_extreme(q, label, numbers, picked[0], issues)
     reasons = q.get("misconceptions")
     if not isinstance(reasons, list) or len(reasons) != len(options):
         advice.append(f"{label} needs an explanation of what each wrong choice might mean.")
@@ -199,11 +220,18 @@ def assess(content: dict, plan: dict, rubric: dict | None = None) -> dict:
         if q.get("question_type") in ("multiple_choice", "multi_select") and re.search(
                 r"\b(?:explain (?:your|why you)|show your (?:work|reasoning)|justify your)\b", stem):
             advice.append(f"{label} asks for a written reason as well as a choice. Check how both will be scored.")
-        if not q.get("visual") and stem:
+        visual = q.get("visual")
+        # Text options are stored as a visual too. Include number swaps in
+        # standalone stems, while allowing distinct pictures or listening cues
+        # to reuse a direction. One reminder per repeated pattern is enough.
+        text_choices = (isinstance(visual, dict) and visual.get("type") in ("picture_choice", "picture_options")
+                        and visual.get("words") and not (passage or content.get("sources") or content.get("figures"))
+                        and re.search(r"\b\d+\b", stem))
+        if (not visual or text_choices) and not q.get("teacher_cue") and len(stem.split()) >= 5:
             signature = re.sub(r"\b\d+(?:[./]\d+)?\b", "#", stem)
-            if signature in patterns and len(stem.split()) >= 5:
+            if patterns.get(signature):
                 advice.append(f"{label} closely repeats {patterns[signature]}. Check that repeated practice is intended.")
-            patterns[signature] = label
+            patterns[signature] = None if signature in patterns else label
         stems[label] = stem
         phrase = _text(answer).casefold().strip(".")
         if len(phrase) >= 15 and len(phrase.split()) >= 3:

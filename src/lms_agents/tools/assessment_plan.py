@@ -222,9 +222,14 @@ def make_plan(work_order: dict, curriculum: dict | None = None) -> dict:
                          "", words, flags=re.I)
     points = raw.get("total_points") or _amount(total_words, r"points?|pts?")
     count = raw.get("question_count") or _amount(words, r"questions?|items?|problems?")
-    if count is None and mix and not raw.get("format_counts") and not re.search(
-            r"\b(?:include|including|at least|of them|with at least)\b", words, re.I):
-        count = sum(mix.values())
+    # "With five multiple choice" specifies the whole mix. "Including two
+    # explanations" reserves two places within an otherwise full assessment.
+    partial_mix = False
+    if count is None and mix and not raw.get("format_counts"):
+        qualifier = re.search(r"\b(?:includes?|including|at least|of them)\b", words, re.I)
+        partial_mix = bool(qualifier and _mix(words[qualifier.end():])[1])
+        if not partial_mix:
+            count = sum(mix.values())
     if count is None and work_order.get("assessment_count_explicit", True):
         count = work_order.get("question_count")
     try:
@@ -246,8 +251,12 @@ def make_plan(work_order: dict, curriculum: dict | None = None) -> dict:
         default = _COUNTS[purpose][age]
         if points:
             default = min(default, points)
-        count = (requested_count if all(s.get("question_count") for s in skills) else
-                 explicit_mix or max(default, sum(s.get("question_count", 1) for s in skills)))
+        if all(s.get("question_count") for s in skills):
+            count = requested_count
+        elif explicit_mix and not partial_mix:
+            count = explicit_mix
+        else:
+            count = max(default, explicit_mix, sum(s.get("question_count", 1) for s in skills))
     if explicit_mix > count or (formats and set(mix) == set(formats) and explicit_mix != count):
         raise ValueError("Adjust the question formats to match the number of questions.")
     if formats:
@@ -393,6 +402,9 @@ Write the assessment title with its purpose. Fit the time available, including r
 Use exactly the planned questions and points per skill. Each question has one primary skill. Honor each explicit
 format count. A nonempty formats list restricts the allowed formats. Otherwise choose a suitable mix. Empty lists
 leave the choice to you. Respect an explicit request for one format or fluency. Vary item contexts and task demands.
+Start with an accessible check. For a longer assessment, spread the harder thinking across the selected skills
+where possible. Vary the decisions students must make across scenarios. Keep vocabulary and reading
+demands at the selected grade and proficiency even when the reasoning is challenging.
 Avoid copying tasks disguised as application. For each short answer, require students to use a rule, observation,
 calculation or inference unless retrieval, transcription or locating a detail is the actual goal. Include all inputs,
 initial conditions and referenced text. Do not depend on underlining, highlighting or figures that will not print.
@@ -420,6 +432,11 @@ single semicolon-separated string.
 Make each wrong option reflect a DIFFERENT plausible student error. Include misconceptions, a teacher-only
 array in choice order with a short diagnostic hypothesis for each wrong option and "" at correct options.
 Check equivalent choices, grammatical clues, implausible answers, answer length, and predictable positions.
+Refer to the content of an option in the explanation so shuffling cannot change the meaning. Give a literal
+alternative only if it meets every requested constraint, including symbols, units, precision and answer form.
+For a reading assessment, separate prose paragraphs with blank lines. The template numbers them automatically.
+Ask for evidence and interpretation in a reading task. A calculation using numbers in the passage is not
+evidence of textual analysis. In advanced courses, test transfer and limits of the argument in context.
 Include every required stimulus. Keep scoring, explanations, skill labels and diagnostic notes off the student page.
 """
 
