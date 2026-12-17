@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classroomAlertHref, classroomAlertLine, classroomHeading, classroomPending } from '../src/lib/classroomAlerts.mjs';
+import { classroomAlertHref, classroomAlertLine, classroomHeading, classroomPending, classroomWaiting } from '../src/lib/classroomAlerts.mjs';
 import { menuMark } from '../src/lib/menuMarks.mjs';
 
 const first = { course_id: 'a', coursework_id: '1', pending: 1, late: 1, resubmitted: 1 };
@@ -37,6 +37,31 @@ test('the Grades mark names new work and drafts separately and leaves other mark
   assert.equal(menuMark('/grades', null), null);
   assert.equal(menuMark('/next-week', { draft_week: true }, [first]).text, 'Draft');
   assert.equal(menuMark('/dashboard', {}, [first]), null);
+});
+
+test('Slides answer alerts do not claim a turn-in, and mixed assignments count each copy once', () => {
+  const slides = { ...second, source: 'slides', direct: 2, late: 1, resubmitted: 1 };
+  assert.equal(classroomAlertLine(slides), 'Resubmitted late · 2 copies with all answer boxes filled in');
+  assert.equal(classroomHeading([slides]), '1 new Classroom submission and 2 Slides copies with new answers');
+  const typed = { ...slides, direct: 1, pending: 1, late: 0, resubmitted: 0 };
+  assert.equal(classroomHeading([typed]), '1 Slides copy with new answers');
+  assert.doesNotMatch(classroomAlertLine(typed), /turned in|submission/i);
+  assert.equal(menuMark('/grades', { papers: 2 }, [slides]).text, '5');
+});
+
+test('blocked checks are actionable without counting them as student work', () => {
+  const blocked = { ...first, source: 'slides', pending: 0, needs_access: 4 };
+  const consent = { source: 'slides', consent_required: true, pending: 0, needs_access: 0 };
+  assert.equal(classroomPending([blocked, consent]), 0);
+  assert.equal(classroomWaiting([blocked]), 1);
+  assert.equal(classroomAlertLine(blocked), 'Google Drive access needed for 4 copies');
+  assert.equal(classroomHeading([consent]), 'Review Slides permissions');
+  assert.equal(classroomAlertHref(consent), '/grades/classroom');
+  assert.equal(classroomAlertHref({ ...first, consent_required: true }), '/grades/classroom?course=a&work=1');
+  assert.equal(classroomAlertHref(blocked), '/grades/classroom?course=a&work=1');
+  assert.deepEqual(menuMark('/grades', {}, [blocked]), { text: '1', label: 'Google Drive access needed' });
+  assert.equal(classroomWaiting([{ ...blocked, pending: 1 }]), 1);
+  assert.equal(classroomAlertLine({ ...blocked, pending: 1 }), 'Resubmitted late · Google Drive access needed for 4 copies');
 });
 
 test('the link opens just the assignment and carries no student details', () => {

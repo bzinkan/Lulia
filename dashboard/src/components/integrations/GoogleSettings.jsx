@@ -1,6 +1,7 @@
 'use client';
 
 import GoogleIcon from '@/components/GoogleIcon';
+import Link from 'next/link';
 import { googleProductForUrl } from '@/lib/googleProducts.mjs';
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileText, Folder, RefreshCw } from 'lucide-react';
@@ -479,6 +480,15 @@ export default function GoogleSettings() {
     <section className="mb-6 rounded-card border border-gray-200 bg-white p-6" aria-labelledby="integrations-heading">
       <h2 id="integrations-heading" className="font-serif text-xl text-gray-900">Google</h2>
       <p className="mt-1 text-sm text-gray-500">Google asks for Drive and Classroom permissions separately. Manage your connected accounts here.</p>
+      {providers?.classroom?.enabled && providers?.drive?.enabled && (
+        <div className="mt-3 rounded-xl bg-[var(--warm-card)] p-3 text-sm text-[var(--text-mid)]">
+          <h3 className="font-semibold text-[var(--text-dark)]">Automatic Slides checks</h3>
+          <p className="mt-1">Once you agree, Lulia checks graded Slides assignments hourly across all linked classes while connected. This includes older assignments.
+            It checks Classroom turn-ins and reads answer boxes in copies you choose in Google Drive, even before students turn them in.
+            Checks use no AI and never grade work. Daily sync settings below are separate.</p>
+          <Link href="/grades/classroom" className="mt-1 inline-block font-semibold underline">Review Slides checks and quiz alerts</Link>
+        </div>
+      )}
       {notice && <p role="status" className="mt-3 text-sm text-gray-700">{notice}</p>}
       {backTo && <a href={backTo.path} className="mt-2 inline-block text-sm font-semibold underline">{backTo.label}</a>}
       {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}

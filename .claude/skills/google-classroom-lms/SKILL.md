@@ -16,18 +16,15 @@ description: "Use this skill whenever working with Google Classroom API, Google 
 | Forms API | Create auto-grading quizzes (content by Gemini) |
 | Gemini API | Generate Slides content, Forms content, and selected interactive/media experiments |
 
-## OAuth 2.0 Scopes
+## OAuth and scheduled Classroom checks
 
-```python
-SCOPES = [
-    "https://www.googleapis.com/auth/classroom.coursework.students",
-    "https://www.googleapis.com/auth/classroom.courses.readonly",
-    "https://www.googleapis.com/auth/classroom.rosters.readonly",
-    "https://www.googleapis.com/auth/drive.file",
-    "https://www.googleapis.com/auth/calendar.events",
-    "https://www.googleapis.com/auth/forms.body",
-]
-```
+Use `tools/google_connections.py` for the current scopes. Classroom and Drive have separate OAuth clients. Classroom starts with read access to courses and coursework. Request roster access or permission to create coursework only for the corresponding teacher action. Drive uses `drive.file` for selected files and files Lulia created, including Forms. Do not request broader Drive, Forms or email access for alerts.
+
+Follow [decisions 62 and 105](../../../CLAUDE.md#classroom-submission-alerts) and the [connection guide](../../../docs/OPTIONAL_INTEGRATIONS.md#grading-and-alerts-in-google-classroom).
+
+- After explicit agreement on the matching Drive connection, check all graded, linked Slides assignments hourly without a 30-day cutoff. Only open student copies the teacher chose in Drive. Use `slides_check.read_copy` for both grading and checks. A completed copy needs typed final answers in every graded box. Keep only status and one-way comparison keys from scheduled reads.
+- Keep Google Forms alerts optional per class and limited to 30 days after grading unless extended. Direct Forms checks require a separate choice and read only response IDs and submission times.
+- Check ownership, linked class, account, consent and watch freshness in teacher scope. Keep names, email addresses and student work out of job payloads and logs. Scheduled checks never use a model, grade work or send scores. Preserve teacher review and the distinction between **Answers found** and **Turned in**.
 
 ## Pushing Interactive Activities to Classroom
 
@@ -88,7 +85,7 @@ def sync_to_google_calendar(credentials, plan, calendar_id="primary"):
 
 ## Key Rules
 
-1. OAuth tokens encrypted AES-256 — never in plaintext
+1. Use the shared Google connection helpers to encrypt OAuth tokens. Never log credentials.
 2. STUDENT_COPY share mode for Slides assignments
 3. Gemini for Slides/Forms content generation — Claude for everything else
 4. Video/media experiments are not launch-default until explicitly confirmed

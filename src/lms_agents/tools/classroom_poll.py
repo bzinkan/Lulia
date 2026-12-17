@@ -1,4 +1,4 @@
-"""Check watched Classroom assignments and Forms using submission status alone.
+"""Check Classroom turn-ins, authorized Slides answer boxes and optional Forms metadata.
 
 The teacher-facing work detail also opens files and reads quiz responses. Never
 use it here. Only the watch store sees the results of a background check.
@@ -14,8 +14,10 @@ from src.lms_agents.tools.google_integration_sync import SyncError, api_for, tra
 
 log = logging.getLogger(__name__)
 
-FIELDS = "nextPageToken,studentSubmissions(id,state,late,submissionHistory(stateHistory(state,stateTimestamp)))"
+_STATUS = "id,state,late,submissionHistory(stateHistory(state,stateTimestamp))"
+FIELDS = f"nextPageToken,studentSubmissions({_STATUS})"
 FORM_FIELDS = ("responseId", "createTime", "lastSubmittedTime")
+SLIDE_FIELDS = f"nextPageToken,studentSubmissions({_STATUS},assignmentSubmission(attachments(driveFile(id,alternateLink))))"
 MAX_WATCHES = 10
 
 
@@ -54,7 +56,7 @@ async def _form_statuses(api, form_id: str) -> list[dict]:
     return list(found.values())
 
 
-async def _statuses(teacher_id: str, watch: dict) -> list[dict]:
+async def _statuses(teacher_id: str, watch: dict) -> list[dict] | tuple[list[dict], int, bool]:
     # Classroom treats "-" as every assignment in the course.
     if not watch["coursework_id"] or watch["coursework_id"] == "-":
         raise SyncError("invalid_work", "A single Classroom assignment is required.")
@@ -74,10 +76,23 @@ async def _statuses(teacher_id: str, watch: dict) -> list[dict]:
     if form_id:
         return await _form_statuses(api, form_id)
 
+    direct = watch.get("slides_direct") and google_connections.provider_enabled("drive")
     rows = await api.pages(_submissions_url(watch["course_id"], watch["coursework_id"]),
-                           "studentSubmissions", {"pageSize": 100, "fields": FIELDS})
+                           "studentSubmissions", {"pageSize": 100, "fields": SLIDE_FIELDS if direct else FIELDS})
     if any(not isinstance(row, dict) or not row.get("id") or not row.get("state") for row in rows):
         raise SyncError("incomplete", "Classroom returned incomplete submission status.")
+    if direct:
+        from src.lms_agents.tools import classroom_work, slides_watch
+        try:
+            drive = await api_for(teacher_id, "drive", expected_revision=watch["drive_revision"])
+            drive.check_current = current
+            drive.max_bytes = classroom_work.MAX_COPY_BYTES
+            cursor, failed = await slides_watch.inspect_copies(teacher_id, watch, api, drive, rows)
+        except (SyncError, google_connections.GoogleConnectionError) as exc:
+            if exc.code == "stale":
+                raise
+            cursor, failed = 0, True
+        return rows, cursor, failed
     return rows
 
 
@@ -93,7 +108,7 @@ async def poll_teacher(teacher_id: str) -> dict:
         if loop.time() >= deadline:
             break
         try:
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(32 if watch.get("slides_direct") else 15):
                 submissions = await _statuses(teacher_id, watch)
         except (SyncError, google_connections.GoogleConnectionError, TimeoutError) as exc:
             if getattr(exc, "code", None) == "stale":
@@ -101,5 +116,6 @@ async def poll_teacher(teacher_id: str) -> dict:
             submissions = None
             log.info("Classroom status check failed (%s)", getattr(exc, "code", "timeout"))
         if await asyncio.to_thread(classroom_watch.record_poll, teacher_id, watch, submissions):
-            counts["failed" if submissions is None else "checked"] += 1
+            failed = submissions is None or (isinstance(submissions, tuple) and submissions[2])
+            counts["failed" if failed else "checked"] += 1
     return counts

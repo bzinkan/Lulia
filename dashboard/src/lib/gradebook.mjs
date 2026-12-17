@@ -40,8 +40,70 @@ export function cellText(cell, column, mode = 'points') {
     case 'excused': return 'Ex';
     case 'missing': return 'Missing';
     case 'turned_in': return 'Turned in';
+    case 'slides_ready': return 'Answers found';
     default: return '–';
   }
+}
+
+// A live Classroom lookup may supersede an automatic mark. It never replaces a
+// teacher's score, excuse or Missing decision, or a paper that's waiting for review.
+export function automaticClassroomCell(cell) {
+  return !cell?.submission_id && !cell?.set_aside && !cell?.file_url &&
+    (['empty', 'turned_in', 'slides_ready'].includes(cell?.state) || (cell?.state === 'missing' && cell.auto === true));
+}
+
+function classroomState(copy) {
+  if (!copy || copy.failed || copy.loading) return null;
+  if (copy.kind === 'form' && copy.status === 'unplaced') return 'empty';
+  if (!['found', 'no_copy'].includes(copy.status) || typeof copy.turned_in !== 'boolean') return null;
+  if (copy.turned_in || copy.returned || (copy.kind === 'form' && copy.status === 'found')) return 'turned_in';
+  return copy.kind === 'slides' && copy.slides_complete ? 'slides_ready' : 'missing';
+}
+
+/** Show only one current Classroom status, even while checking a previously Missing paper. */
+export function classroomCopyNote(copy, automatic) {
+  if (!copy || copy.loading) return 'Checking Classroom…';
+  if (copy.status === 'not_in_course') return 'Lulia did not find this student in the Classroom course.';
+  const state = classroomState(copy);
+  if (!state) return 'Lulia couldn’t check Classroom. Try again in a moment.';
+  if (state === 'empty') return 'Some Form responses are unmatched. Check them on Grade from Classroom.';
+  if (state === 'slides_ready') return 'Answers found in Slides. Not turned in on Classroom.';
+  if (state === 'missing') {
+    if (copy.kind === 'form') return 'No response to the Form yet.';
+    if (copy.status === 'no_copy') return 'Not turned in on Classroom. No copy is available yet.';
+    return 'Not turned in on Classroom yet. Grade from Classroom can still grade their copy.';
+  }
+  if (copy.kind === 'form' && copy.status === 'found') {
+    return automatic ? 'Their response is in, not graded yet.' : 'Their Form response is in.';
+  }
+  const label = copy.returned ? 'Returned on Classroom' : 'Turned in on Classroom';
+  if (copy.status === 'no_copy') {
+    return copy.kind === 'form' ? `${label}. No Form response matches this name.` : `${label}. No copy is attached.`;
+  }
+  if (copy.returned || !automatic) return `${label}.`;
+  return 'Turned in on Classroom, not graded yet.';
+}
+
+/** Keep the open cell and Missing counts together while the gradebook stays mounted.
+ * Match the server's visibility rules: hidden assignments and former students don't
+ * count in the class Missing summary. Grade calculations stay on the server. */
+export function reconcileClassroomCopy(book, { classId, studentId, key, assignmentId }, copy) {
+  const state = classroomState(copy);
+  if (!state || book?.class?.class_id !== classId) return book;
+  const column = book.columns.find(c => c.key === key);
+  const student = book.students.find(s => s.student_id === studentId);
+  const cell = student?.cells[key];
+  if (!column?.classroom || column.assignment_id !== assignmentId || !automaticClassroomCell(cell) || cell.state === state) return book;
+
+  const cells = { ...student.cells, [key]: state === 'missing' ? { state, auto: true } : { state } };
+  const missing = book.columns.filter(c => !c.hidden && cells[c.key]?.state === 'missing').map(c => c.key);
+  const students = book.students.map(s => s === student ? { ...s, cells, missing } : s);
+  const toGrade = students.filter(s => ['turned_in', 'slides_ready'].includes(s.cells[key]?.state)).length;
+  const columns = book.columns.map(c => c === column ? { ...c, to_grade: toGrade } : c);
+  const behind = students.filter(s => !s.former && s.missing.length);
+  const summary = { ...book.summary, missing: behind.reduce((total, s) => total + s.missing.length, 0),
+    missing_students: behind.map(s => s.name) };
+  return { ...book, students, columns, summary };
 }
 
 /** The score of a paper the teacher set aside, as "11/18", or ''. */

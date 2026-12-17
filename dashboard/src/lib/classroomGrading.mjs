@@ -7,6 +7,8 @@ const GRADABLE = new Set(['ready', 'changed', 'key_changed']);
 /** Whether an assignment, its detail or a setup is a Google Forms quiz. */
 export const isForm = (thing) => thing?.kind === 'form';
 
+export const SLIDES_CHOOSER_NOTE = 'With your agreement, hourly Slides checks also read answer boxes in the copies you choose. These checks use no AI and never grade work.';
+
 /** The papers Lulia can grade now: opened (turned in or not), and not graded as they stand (or graded with an older key). */
 export function gradable(papers) {
   return (papers || []).filter((p) => GRADABLE.has(p.status));
@@ -17,8 +19,8 @@ export function filesToChoose(papers) {
   return [...new Set((papers || []).filter((p) => p.status === 'needs_file').flatMap((p) => p.file_ids || []))];
 }
 
-// A matched Forms response can arrive without a Classroom turn-in, even after the
-// teacher returned a grade. Classroom alerts for slides still require a current turn-in.
+// Only verified answer changes or matched Forms responses can bypass the Classroom
+// turn-in check. Merely opening a copy or starting to type is not a new submission.
 export function newSubmissions(papers = [], detail) {
   const pending = [];
   const rest = [];
@@ -26,13 +28,14 @@ export function newSubmissions(papers = [], detail) {
     if (row.new_submission === 'new' || row.new_submission === 'resubmitted') pending.push(row);
     else rest.push(row);
   }
-  const direct = isForm(detail) && detail.watch?.source === 'forms';
-  const current = direct ? pending : pending.filter((p) => p.turned_in && !p.returned);
+  const forms = isForm(detail) && detail.watch?.source === 'forms';
+  const slides = detail?.kind === 'slides' && detail.watch?.source === 'slides';
+  const current = pending.filter((p) => forms || (slides && p.direct_submission) || (p.turned_in && !p.returned));
   return {
     rows: pending.length ? [...pending, ...rest] : papers,
     toGrade: gradable(current),
     files: filesToChoose(current),
-    resubmitted: pending.filter((p) => p.new_submission === 'resubmitted').length,
+    resubmitted: pending.filter((p) => !p.direct_submission && p.new_submission === 'resubmitted').length,
   };
 }
 
@@ -40,9 +43,11 @@ export function newSubmissions(papers = [], detail) {
 export function watchSummary(watch, now = Date.now()) {
   if (!watch) return { active: false, status: '', checked: '' };
   const date = { month: 'short', day: 'numeric' };
-  const active = Date.parse(watch.until) > now;
+  const active = !watch.consent_required && (watch.automatic || Date.parse(watch.until) > now);
   const source = watch.source === 'forms' ? ' Forms' : '';
-  const status = active ? `Checking${source} until ${new Date(watch.until).toLocaleDateString(undefined, date)}`
+  const status = watch.consent_required ? 'Waiting for permission to check answers'
+    : watch.automatic ? 'Checking hourly'
+    : active ? `Checking${source} until ${new Date(watch.until).toLocaleDateString(undefined, date)}`
     : watch.until ? 'Checks ended' : 'Checks stopped';
   const checked = watch.last_checked ? `Last checked ${new Date(watch.last_checked).toLocaleString(undefined, {
     ...date, hour: 'numeric', minute: '2-digit',
@@ -97,6 +102,8 @@ const FORM_STATES = {
 export function rowState(row, result, kind) {
   if (result?.state === 'grading') return { text: 'Grading…', tone: 'teal' };
   if (result?.state === 'failed') return { text: result.why, tone: 'red' };
+  if (row.status === 'needs_file' && kind === 'slides') return { text: 'Choose this copy', tone: 'amber' };
+  if (row.direct_submission && row.status === 'changed') return { text: 'Changed since graded', tone: 'amber' };
   if (row.status === 'changed') return { text: turnedIn(row) ? 'Turned in again' : 'Changed since graded', tone: 'amber' };
   if (row.status === 'key_changed') return { text: 'Key changed', tone: 'amber' };
   if (row.paper) return STATES[row.paper.review_state] || STATES.needs_you;
@@ -128,8 +135,8 @@ export function notTurnedInLine(papers) {
   if (!rows.length) return '';
   const blank = rows.filter((p) => p.status === 'blank').length;
   const line = rows.length === 1
-    ? 'One student did not turn it in but has a copy. Lulia grades the copy as it is now.'
-    : `${rows.length} students did not turn it in but have a copy. Lulia grades each copy as it is now.`;
+    ? 'One student has a copy but has not turned it in.'
+    : `${rows.length} students have copies but have not turned them in.`;
   if (!blank) return line;
   return `${line} ${blank === 1
     ? 'One copy has nothing typed, so it is not graded and that student stays not turned in.'

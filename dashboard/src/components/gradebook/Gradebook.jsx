@@ -4,7 +4,7 @@
 // teacher approves it in Review. The teacher's own scores, excuses and missing marks
 // are kept here. No model call: the page only reads and shows.
 import ExportPopover from '@/components/exports/ExportPopover';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, Download, Eye, FileSpreadsheet, FileUp, Loader2, Pencil, Plus } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -14,7 +14,7 @@ import ClassFiles from '@/components/exports/ClassFiles';
 import ReaderInstallLink from '@/components/bookmarks/ReaderInstallLink';
 import PrintDialog from '@/components/PrintDialog';
 import {
-  CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, shortDate,
+  CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, reconcileClassroomCopy, shortDate,
 } from '@/lib/gradebook.mjs';
 import { AddGradeModal, CellPopover, ColumnMenu, SettingsModal, TermsModal } from './GradebookModals';
 import SchoolSendModal from './SchoolSend';
@@ -46,6 +46,7 @@ function cellStyle(cell, column, selected) {
     case 'ready': return { ...base, ...ring, color: 'var(--text-light)', fontStyle: 'italic', border: '1.5px dashed #D9CBB8', background: 'white' };
     case 'needs_you': return { ...base, ...ring, color: '#B7791F', border: '1.5px solid #B7791F', background: '#FFF7E6' };
     case 'missing': return { ...base, ...ring, color: '#C2412D', background: '#F8E1DA', fontSize: 11.5, fontWeight: 800 };
+    case 'slides_ready':
     case 'turned_in': return { ...base, ...ring, color: 'var(--text-mid)', border: '1.5px dashed #D9CBB8', background: 'white', fontSize: 11.5, fontWeight: 700 };
     case 'excused': return { ...base, ...ring, color: 'var(--text-light)', background: '#F3EEE6', fontSize: 11.5, fontWeight: 800 };
     case 'approved':
@@ -156,7 +157,7 @@ function AssignmentGrid({ data, columns, students, mode, selected, onCell, onCol
                   <span className="block text-[11px] font-extrabold mt-1" style={{ color: 'var(--text-mid)' }}>
                     {c.hidden ? 'Hidden' : !c.counts ? 'Doesn’t count'
                       : c.average != null ? `${Math.round(c.average)}% average` : c.waiting ? 'Waiting for you'
-                        : c.to_grade ? `${c.to_grade} turned in to grade` : '–'}
+                        : c.to_grade ? `${c.to_grade} to grade` : '–'}
                   </span>
                 </button>
               </th>
@@ -266,28 +267,37 @@ export default function Gradebook({ classId, className, onReview }) {
   const [toast, setToast] = useState(null);
   const [printFor, setPrintFor] = useState(null);     // a copy of one sheet for one student (Phase 151)
 
-  const load = useCallback(async () => {
+  const request = useRef(0);
+  const load = useCallback(async ({ quiet = false } = {}) => {
     if (!classId) return;
-    setLoading(true); setError(null);
+    const id = ++request.current;
+    if (!quiet) { setLoading(true); setError(null); }
     try {
-      setData(await apiFetch(`/api/v1/gradebook/classes/${classId}${termId ? `?term_id=${termId}` : ''}`));
+      const result = await apiFetch(`/api/v1/gradebook/classes/${classId}${termId ? `?term_id=${termId}` : ''}`);
+      if (id === request.current) setData(result);
     } catch {
-      setError('The gradebook could not be loaded. Try again in a moment.');
+      if (id !== request.current) return;
+      if (quiet) setToast('Couldn’t refresh averages. Reopen Grades to check them.');
+      else setError('The gradebook could not be loaded. Try again in a moment.');
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
   }, [classId, termId]);
 
   useEffect(() => { setData(null); setPop(null); setStudentId(null); setPrintFor(null); }, [classId]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    return () => { request.current += 1; };
+  }, [load]);
   useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
 
   const columns = useMemo(() => (data ? data.columns.filter((c) => showHidden || !c.hidden) : []), [data, showHidden]);
   const hiddenCount = data ? data.columns.filter((c) => c.hidden).length : 0;
   const students = useMemo(() => {
     if (!data) return [];
-    return onlyMissing ? data.students.filter((s) => s.missing.length) : data.students;
-  }, [data, onlyMissing]);
+    // Keep a newly resolved row in place until the teacher leaves the open score box.
+    return onlyMissing ? data.students.filter((s) => s.missing.length || s.student_id === pop?.studentId) : data.students;
+  }, [data, onlyMissing, pop?.studentId]);
 
   if (!classId) {
     return <div className="rounded-card p-10 text-center text-[13.5px]" style={{ ...card, color: 'var(--text-mid)' }}>
@@ -304,6 +314,16 @@ export default function Gradebook({ classId, className, onReview }) {
   const popStudent = pop ? data.students.find((s) => s.student_id === pop.studentId) : null;
   const popColumn = pop ? data.columns.find((c) => c.key === pop.key) : null;
 
+  function onCopy(copy) {
+    const target = { classId, studentId: pop.studentId, key: pop.key, assignmentId: popColumn.assignment_id };
+    const next = reconcileClassroomCopy(data, target, copy);
+    if (next === data) return;
+    setData(current => current === data ? next : reconcileClassroomCopy(current, target, copy));
+    // If Missing counts as zero, the server must recalculate weighted averages.
+    // Leave the popover mounted and keep the teacher's input if the refresh fails.
+    if (settings.missing_counts_zero) load({ quiet: true });
+  }
+
   function openCell(s, c, rect) { setColMenu(null); setPop({ studentId: s.student_id, key: c.key, rect }); }
   const popIndex = pop ? students.findIndex((s) => s.student_id === pop.studentId) : -1;
   // The next student's own cell, brought into view, so the popover sits on it all the way down the class.
@@ -318,7 +338,10 @@ export default function Gradebook({ classId, className, onReview }) {
     const next = students[popIndex + 1];
     if (!next) { setPop(null); return; }
     const shifted = pop.rect ? { ...pop.rect, top: pop.rect.top + 37, bottom: pop.rect.bottom + 37, left: pop.rect.left } : null;
-    setPop({ studentId: next.student_id, key: pop.key, rect: cellRect(next.student_id, pop.key) || shifted });
+    // A resolved row drops out of the Missing filter when we leave it. Its
+    // successor will occupy this row's position after React updates the table.
+    const anchor = onlyMissing && !popStudent.missing.length ? pop.studentId : next.student_id;
+    setPop({ studentId: next.student_id, key: pop.key, rect: cellRect(anchor, pop.key) || shifted });
   }
 
   return (
@@ -401,7 +424,7 @@ export default function Gradebook({ classId, className, onReview }) {
             className="font-extrabold" style={{ color: 'var(--coral)' }}>{onlyMissing ? 'Show everyone' : 'Show only them'} ›</button>
             {' · '}<button type="button" onClick={() => setExportOpen(true)} className="font-extrabold" style={{ color: 'var(--coral)' }}>
               Get the list ›</button></>
-            : 'Every scanned sheet came back.'}
+            : 'No missing work.'}
         </Card>
         <Card label="Under 70%" value={`${summary.under.length} ${summary.under.length === 1 ? 'student' : 'students'}`}>
           {weakest ? `Weakest: ${weakest.code} (${Math.round(weakest.percent)}%)` : summary.under.length ? names(summary.under) : 'Nobody yet.'}
@@ -468,8 +491,8 @@ export default function Gradebook({ classId, className, onReview }) {
           style={{ background: 'var(--text-dark)' }}>{toast}</div>
       )}
 
-      {pop && popStudent && popColumn && (
-        <CellPopover key={`${pop.studentId}|${pop.key}`} classId={classId} student={popStudent} column={popColumn}
+      {pop && popStudent && popColumn && data.class?.class_id === classId && (
+        <CellPopover key={`${classId}|${termValue}|${pop.studentId}|${pop.key}`} classId={classId} onCopy={onCopy} student={popStudent} column={popColumn}
           cell={popStudent.cells[popColumn.key]} hasNext={popIndex >= 0 && popIndex < students.length - 1}
           rect={pop.rect} onClose={() => setPop(null)} onSaved={load} onNext={nextCell} onToast={setToast}
           onPrint={(s, c) => setPrintFor({ studentId: s.student_id, assignmentId: c.assignment_id, title: c.title })} />

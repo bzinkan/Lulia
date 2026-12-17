@@ -42,19 +42,28 @@ def _due(room):
         return watch.due(teacher)
 
 
-def _poll(room, google):
-    """Use the actual poller with a stand-in for Google's studentSubmissions endpoint only."""
+def _legacy_slides(room):
+    # Simulate the metadata-only watch preserved by migration 0082 while consent is pending.
+    _sql("UPDATE classroom_watches SET until_at=now()+interval '10 days' WHERE teacher_id=%s AND slides_auto",
+         room["teacher"]["teacher_id"])
+
+
+def _poll(room, google, *, slides=False, failed=False):
+    """Use the actual poller with a stand-in for the eligible Google APIs."""
     teacher = room["teacher"]["teacher_id"]
+    providers = []
 
     async def api_for(owner, provider, *, expected_revision):
-        assert owner == teacher and provider == "classroom" and expected_revision
+        assert owner == teacher and expected_revision
+        providers.append(provider)
         return google
 
     room["monkeypatch"].setattr(classroom_poll, "api_for", api_for)
     assert _due(room)
     with teacher_scope(teacher):
-        assert asyncio.run(classroom_poll.poll_teacher(teacher)) == {"checked": 1, "failed": 0}
+        assert asyncio.run(classroom_poll.poll_teacher(teacher)) == {"checked": int(not failed), "failed": int(failed)}
         assert not watch.due(teacher)
+    assert providers == (["classroom", "drive"] if slides else ["classroom"])
 
 
 def test_late_and_resubmitted_work_end_to_end(room, no_judge):
@@ -69,6 +78,8 @@ def test_late_and_resubmitted_work_end_to_end(room, no_judge):
     _enable(room)
     assert _detail(room)["watch"] is None and not _due(room)
     original = _approve(room, "sub1")
+    assert not _due(room)  # Quiz alerts alone cannot enable new background reads of Slides.
+    _legacy_slides(room)
     assert _detail(room)["watch"]["pending"] == 0
     fresh = _turn(datetime.now(timezone.utc))
     google.students[0].update(events=[old, fresh], modified="t2", data=_copy(_row(), {1: "nucleus", 2: "3"}))
@@ -82,6 +93,7 @@ def test_late_and_resubmitted_work_end_to_end(room, no_judge):
     assert today["classroom_watching"]
     assert "You have 2 new Classroom submissions to review." in today["note"]["lines"]
     assert today["classroom_alerts"] == [dict(course_id=room["course"], coursework_id="work1",
+                                               source="slides", automatic=True, direct=0, needs_access=0, consent_required=True,
                                                title="Plant cells slides", pending=2, late=1, resubmitted=1)]
     assert _today({**room, "class_id": _new_class(room["teacher"])})["classroom_alerts"] == []
     data = room["client"].get(BASE, params={"class_id": room["class_id"]}).json()
@@ -90,7 +102,7 @@ def test_late_and_resubmitted_work_end_to_end(room, no_judge):
     assert [p["new_submission"] for p in detail["papers"]] == ["resubmitted", "new", None]
     assert detail["watch"]["pending"] == 2
     stored = _sql("SELECT snapshot::text FROM classroom_watches WHERE course_id=%s", room["course"])[0][0]
-    assert not any(word in stored for word in ("Ava", "user1", "copy1", "pointsEarned", "answers"))
+    assert not any(word in stored for word in ("Ava", "user1", "copy1", "pointsEarned", "chloroplast", "Hooke"))
     assert _grade_new(room, "sub3").status_code == 409
     google.students[1]["state"] = "RECLAIMED_BY_STUDENT"
     assert _grade_new(room, "sub2").status_code == 409
@@ -103,7 +115,7 @@ def test_late_and_resubmitted_work_end_to_end(room, no_judge):
     assert changed["submission_id"] != original and changed["review_state"] == "needs_you"
     assert _sql("SELECT approved_at IS NOT NULL FROM submissions WHERE submission_id=%s", original)[0][0]
     _poll(room, google)
-    assert not _today(room)["classroom_alerts"] and not google.patched
+    assert _today(room)["classroom_alerts"][0]["pending"] == 0 and not google.patched
 
 
 def test_history_unavailable_dismiss_and_retract(room):
@@ -111,6 +123,7 @@ def test_history_unavailable_dismiss_and_retract(room):
     _enable(room)
     _detail(room)
     _grade(room, "sub1")
+    _legacy_slides(room)
     google.students[1]["state"] = "TURNED_IN"
     _poll(room, google)
     first = _detail(room)
@@ -120,7 +133,7 @@ def test_history_unavailable_dismiss_and_retract(room):
     with teacher_scope(room["teacher"]["teacher_id"]):
         assert not watch.record_poll(room["teacher"]["teacher_id"], stale, [google.submission(google.students[1])])
     _poll(room, google)
-    assert not _today(room)["classroom_alerts"]
+    assert _today(room)["classroom_alerts"][0]["pending"] == 0
     google.students[1]["state"] = "RECLAIMED_BY_STUDENT"
     _poll(room, google)
     google.students[1]["state"] = "TURNED_IN"
@@ -128,11 +141,13 @@ def test_history_unavailable_dismiss_and_retract(room):
     assert _today(room)["classroom_alerts"][0]["resubmitted"] == 1
     google.students[1]["state"] = "RETURNED"
     _poll(room, google)
-    assert not _today(room)["classroom_alerts"]
+    assert _today(room)["classroom_alerts"][0]["pending"] == 0
 
 
-def test_opt_in_after_grading_limits_retries_and_revocation(room):
-    google = _post_slides(room, [_kid(1, "Ava Stone", _full()), _kid(2, "Ben Cole", _full(), state="CREATED")])
+def test_quiz_opt_in_after_grading_limits_retries_and_revocation(room):
+    from tests.test_classroom_forms import _lulia_form, ALL_RIGHT, CLASS
+
+    google = _lulia_form(room, responses=[("r1", "Ava Stone", ALL_RIGHT)], students=[dict(s) for s in CLASS])
     teacher = room["teacher"]["teacher_id"]
     _grade(room, "sub1")
     assert not _due(room)
@@ -210,11 +225,12 @@ def test_backfill_for_a_shared_course_uses_only_the_matched_class(room):
     assert room["client"].post(f"/api/v1/assignments/{google.assignment_id}/use-in-class",
                                json={"class_id": second}).status_code == 200
     assert _grade(room, "sub1").status_code == 200
-    _enable(room)
-    # The assignment list already reads a shared course's roster when the teacher turns checks on.
+    assert room["client"].put(f"{BASE}/slides-consent", json={"class_id": room["class_id"]}).status_code == 200
+    # The assignment list already reads a shared course's roster to match each class.
     assert room["client"].get(BASE, params={"class_id": room["class_id"]}).json()["work"][0]["total"] == 2
     google.students[1]["state"] = google.students[2]["state"] = "TURNED_IN"
-    _poll(room, google)
+    _poll(room, google, slides=True)
+    assert "copy2xx" in google.exported and "copy4xx" not in google.exported
     assert _today(room)["classroom_alerts"][0]["pending"] == 1
     assert "sub4" not in _sql("SELECT snapshot FROM classroom_watches WHERE course_id=%s", room["course"])[0][0]
 

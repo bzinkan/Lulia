@@ -1,14 +1,15 @@
 'use client';
 import GoogleIcon from '@/components/GoogleIcon';
 import { googleProductForUrl } from '@/lib/googleProducts.mjs';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useChangedSince, useCloseGuard } from '@/components/CloseGuard';
 import { hasEntries } from '@/lib/closeGuard.mjs';
 import Link from 'next/link';
 import { ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import {
-  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, cellText, columnType, copyScores, googleFileName, markedLine, scoreStep, shortDate, teacherMarkWords,
+  CATEGORY_LABELS, CATEGORY_ORDER, asideScore, automaticClassroomCell, cellText, classroomCopyNote,
+  columnType, copyScores, googleFileName, markedLine, scoreStep, shortDate, teacherMarkWords,
 } from '@/lib/gradebook.mjs';
 import { allowedGoogleUrl } from '@/lib/integrationHandoff.mjs';
 import { summaryAddress } from '@/lib/classSummary.mjs';
@@ -108,11 +109,12 @@ const STATE_WORDS = {
   typed: 'You typed this score.',
   excused: 'Excused. It does not count.',
   turned_in: 'Turned in on Classroom, not graded yet. Grade it from Classroom.',
+  slides_ready: 'Answers found in Slides. Not turned in on Classroom.',
   empty: 'Nothing yet.',
 };
 
 /** One cell: what a paper's marks say, or a score to type, an excuse, a missing mark. */
-export function CellPopover({ classId, student, column, cell, rect, onClose, onSaved, onNext, onToast, onPrint, hasNext = true }) {
+export function CellPopover({ classId, student, column, cell, rect, onClose, onCopy, onSaved, onNext, onToast, onPrint, hasNext = true }) {
   const [review, setReview] = useState(null);
   const [reviewFailed, setReviewFailed] = useState(false);
   const [points, setPoints] = useState(cell?.state === 'typed' ? String(cell.earned ?? '') : '');
@@ -143,14 +145,19 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
     return () => { live = false; };
   }, [paperId, student.student_id, column.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Read the current gradebook when the lookup finishes without restarting it on
+  // every edit. The effect cleanup discards a late answer for a previous student.
+  const copyArrived = useEffectEvent((result) => {
+    setCopy(result);
+    onCopy(result);
+  });
   useEffect(() => {
     setCopy(null);
     if (!askClassroom) return undefined;
     let live = true;
-    setCopy({ loading: true });
     const query = new URLSearchParams({ class_id: classId, assignment_id: column.assignment_id, student_id: student.student_id });
     apiFetch(`/api/v1/integrations/google/classroom/work/student-copy?${query}`)
-      .then((r) => { if (live) setCopy(r); })
+      .then((r) => { if (live) copyArrived(r); })
       .catch(() => { if (live) setCopy({ failed: true }); });
     return () => { live = false; };
   }, [askClassroom, classId, column.assignment_id, student.student_id]);
@@ -189,7 +196,9 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
   }
 
   const state = cell?.state || 'empty';
-  const words = teacherMarkWords(cell, column) ?? STATE_WORDS[state];
+  const automatic = askClassroom && automaticClassroomCell(cell);
+  const copyNote = askClassroom ? classroomCopyNote(copy, automatic) : null;
+  const words = automatic ? copyNote : teacherMarkWords(cell, column) ?? STATE_WORDS[state];
   // A paper Lulia graded that the teacher typed over or marked missing (Phase 149): clearing counts it again.
   const setAside = ['typed', 'missing'].includes(state) ? cell.set_aside : null;
   const marked = (review?.grades || []).filter((g) => Number(g.points_earned ?? 0) < Number(g.points_possible ?? 0));
@@ -206,16 +215,6 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
       <GoogleIcon product="classroom" size={16} /> Open in Classroom <ExternalLink className="w-3 h-3" aria-hidden />
     </a>
   ) : null;
-  const copyNote = !askClassroom || !copy ? null
-    : copy.loading ? 'Finding their copy in Classroom…'
-      : copy.failed ? 'Classroom did not answer, so there is no link to their copy.'
-        : copy.status === 'not_in_course' ? 'Lulia did not find this student in the Classroom course.'
-          : copy.kind === 'form' ? (copy.status === 'found' ? 'Their response is in, not graded yet.'
-            : copy.status === 'unplaced' ? 'No response with this name yet, and Lulia cannot place every response. Check them on Grade from Classroom.'
-              : copy.turned_in ? 'Turned in on Classroom, but the Form has no response with this name.' : 'No response to the Form yet.')
-          : copy.status === 'no_copy' ? 'Classroom has no copy for this student yet.'
-            : copy.turned_in ? 'Turned in on Classroom, not graded yet.'
-              : 'Not turned in on Classroom yet. Grade from Classroom can still grade their copy.';
   const moveOn = hasNext ? 'Next' : 'Done';
   const saveLabel = scoreStep(points, cell) === 'next' ? moveOn : 'Save';
   const scoreForm = (placeholder) => (
@@ -236,7 +235,7 @@ export function CellPopover({ classId, student, column, cell, rect, onClose, onS
       <p className="text-[12px] mt-0.5 mb-2" style={{ color: 'var(--text-mid)' }}>
         {cell?.earned != null && ['approved', 'ready', 'needs_you'].includes(state) ? `${cellText(cell, column).replace('/', ' of ')} · ` : ''}{words}
       </p>
-      {copyNote && <p className="text-[11.5px] -mt-1 mb-2" style={{ color: 'var(--text-light)' }}>{copyNote}</p>}
+      {!automatic && copyNote && <p className="text-[11.5px] -mt-1 mb-2" style={{ color: 'var(--text-light)' }}>{copyNote}</p>}
       {paperId ? (
         <>
           {review?.trouble?.lost > 0 && <TroubleNote trouble={review.trouble} />}

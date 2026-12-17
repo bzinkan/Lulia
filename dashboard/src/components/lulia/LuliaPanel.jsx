@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { classroomHeading, classroomPending } from '@/lib/classroomAlerts.mjs';
+import { classroomHeading, classroomWaiting } from '@/lib/classroomAlerts.mjs';
 import { usePathname } from 'next/navigation';
 import { Loader2, Send, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -159,7 +159,7 @@ export default function LuliaPanel() {
 
   if (!lulia) return null;
   const items = lulia.today?.items || [];
-  const pending = classroomPending(lulia.today?.classroom_alerts);
+  const pending = classroomWaiting(lulia.today?.classroom_alerts);
   const total = items.length + pending;
 
   if (!open) {

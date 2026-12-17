@@ -507,7 +507,11 @@ async def add_source(teacher_id: str, provider: str, class_id: str, external_id:
              course_label(item) if provider == "classroom" else item["name"], item["url"],
              item.get("mime_type") == DRIVE_FOLDER),
         )
-        return source_row(cur.fetchone())
+        result = source_row(cur.fetchone())
+        if provider == "classroom":
+            from src.lms_agents.tools.slides_watch import restore_link
+            restore_link(cur, teacher_id, class_id, item["id"])
+        return result
 
 
 async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
@@ -550,6 +554,7 @@ async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
     with transaction() as cur:
         assert_connection(cur, teacher_id, "classroom", state["revision"])
         owned(cur, lock=True)
+        from src.lms_agents.tools.slides_watch import restore_link
         for course_id, class_ids in wanted.items():
             course = active[course_id]
             cur.execute(
@@ -566,6 +571,7 @@ async def link_courses(teacher_id: str, links: list[dict]) -> list[dict]:
                        SET name=EXCLUDED.name,url=EXCLUDED.url,directly_selected=TRUE""",
                     (str(uuid4()), teacher_id, class_id, course_id, course_label(course), course["url"]),
                 )
+                restore_link(cur, teacher_id, class_id, course_id)
         from src.lms_agents.tools.lulia_watchers import touch
         touch(cur, teacher_id)   # a linked course changes what Lulia's list can offer
         cur.execute(

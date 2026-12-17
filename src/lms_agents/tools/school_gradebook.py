@@ -258,6 +258,8 @@ def column_rows(data: dict, column_key: str, links: list[dict]) -> list[dict]:
                     else "Not turned in on Classroom" if classroom else "No paper scanned")
         elif state == "turned_in":
             note = "Turned in, not graded yet"
+        elif state == "slides_ready":
+            note = "Answers found in Slides, not turned in"
         elif state in ("draft", "ready", "needs_you"):
             note = "Waiting for your approval"
         else:

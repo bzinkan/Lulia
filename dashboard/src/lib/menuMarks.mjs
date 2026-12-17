@@ -1,12 +1,12 @@
 // The small marks beside a menu entry (Phase 167): what is waiting in the class that is open, never a running total.
 // `waiting` is what GET /lulia/today counts for the open class: { papers, draft_week }.
-import { classroomHeading, classroomPending } from './classroomAlerts.mjs';
+import { classroomHeading, classroomWaiting } from './classroomAlerts.mjs';
 
 /** The mark for a menu entry, or null: `text` is what shows and `label` is what it means, in words. */
 export function menuMark(href, waiting, classroomAlerts) {
   if (href === '/grades') {
     const papers = Number(waiting?.papers) || 0;
-    const pending = classroomPending(classroomAlerts);
+    const pending = classroomWaiting(classroomAlerts);
     const count = papers + pending;
     if (!count) return null;
     const labels = [];
