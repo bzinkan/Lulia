@@ -11,7 +11,7 @@ export function menuMark(href, waiting, classroomAlerts) {
     if (!count) return null;
     const labels = [];
     if (papers) labels.push(`${papers} ${papers === 1 ? 'paper' : 'papers'} to review`);
-    if (pending) labels.push(classroomHeading(pending));
+    if (pending) labels.push(classroomHeading(classroomAlerts));
     return { text: count > 99 ? '99+' : String(count), label: labels.join(' and ') };
   }
   if (href === '/next-week' && waiting?.draft_week) {

@@ -214,7 +214,7 @@ export default function LuliaPanel() {
         {pending > 0 && (
           <Link href="/grades" onClick={() => { if (!docked) toggle(false); }}
             className="block px-1 text-sm font-bold underline text-[var(--coral-dark)]">
-            {classroomHeading(pending)}
+            {classroomHeading(lulia.today.classroom_alerts)}
           </Link>
         )}
         {lulia.today && total === 0 && (
