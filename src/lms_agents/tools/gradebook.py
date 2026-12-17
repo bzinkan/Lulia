@@ -11,10 +11,11 @@ column the teacher added (a lab, an IXL score). A cell says what is known:
   missing    no paper came back for a sheet whose stack was scanned, not turned in on Google Classroom, or
              the teacher said so
   turned_in  turned in on Google Classroom, and Lulia has not graded the copy yet (Phase 159)
+  slides_ready  answers found in Slides without a Classroom turn-in
   empty      nothing yet
 
-A sheet graded from Classroom is graded a few copies at a time, so a student with no paper is missing there only
-when Classroom said, the last time Lulia asked it, that the student had not turned it in (`classroom_turn_ins`).
+A sheet graded from Classroom is graded a few copies at a time. Mark an ungraded student missing automatically
+only when Classroom reports no turn-in and the last check found no completed Slides copy (`classroom_turn_ins`).
 
 A score the teacher types, or a missing mark, sets aside the paper that was in when it was
 made (Phase 149: a blank copy turned in, a grade the teacher decides on their own); a paper
@@ -133,9 +134,9 @@ def _utc(value: Optional[datetime]) -> Optional[datetime]:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
-def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict], turned_in: Optional[bool] = None) -> dict:
-    """One student's cell. ``turned_in``: whether Classroom last said the student turned the sheet in (None when
-    Lulia has not asked), for a sheet graded from Classroom."""
+def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict], turned_in: bool | str | None = None) -> dict:
+    """Classroom can report a turn-in, an unsubmitted copy or an unknown status.
+    A verified, complete copy without a turn-in gets its own slides_ready status."""
     if mark and mark.get("status") == "excused":
         return {"state": "excused"}
     if paper:
@@ -165,6 +166,8 @@ def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict], turned_i
     if mark and mark.get("status") == "missing":
         return {"state": "missing", "auto": False, **note}
     if column.get("kind") == "sheet" and column.get("classroom"):
+        if turned_in == "slides_ready":
+            return {"state": "slides_ready"}
         # Graded a few copies at a time: only Classroom knows who has not turned it in (Phase 159).
         if turned_in is True:
             return {"state": "turned_in"}
@@ -301,7 +304,8 @@ def build(columns: list[dict], roster: list[dict], papers: dict, marks: dict, se
         out_columns.append({**{k: v for k, v in column.items() if k != "turned_in"}, "counts": counts(column, settings),
                             "average": round(sum(shares) / len(shares), 1) if shares else None,
                             "waiting": sum(1 for s in students if s["cells"][column["key"]]["state"] in ("draft", "needs_you")),
-                            "to_grade": sum(1 for s in students if s["cells"][column["key"]]["state"] == "turned_in")})
+                            "to_grade": sum(1 for s in students if s["cells"][column["key"]]["state"] in
+                                            ("turned_in", "slides_ready"))})
     marked = [s["overall"] for s in students if s["overall"] is not None and not s["former"]]
     missing_cells = [(s, key) for s in students if not s["former"] for key in s["missing"]]
     return {
@@ -446,14 +450,15 @@ def load(conn, teacher_id: str, class_id: str, term: Optional[dict]) -> dict:
         )
         mark_rows = _rows(cur)
         cur.execute(
-            """SELECT t.assignment_id::text, t.student_id::text, t.turned_in
+            """SELECT t.assignment_id::text, t.student_id::text, t.turned_in, t.slides_ready
                FROM classroom_turn_ins t JOIN assignments a ON a.assignment_id = t.assignment_id
                WHERE t.class_id = %(c)s::uuid AND a.teacher_id = %(t)s::uuid""",
             args,
         )
-        turn_ins: dict[str, dict[str, bool]] = {}
+        turn_ins: dict[str, dict[str, bool | str]] = {}
         for r in _rows(cur):
-            turn_ins.setdefault(r["assignment_id"], {})[r["student_id"]] = bool(r["turned_in"])
+            turn_ins.setdefault(r["assignment_id"], {})[r["student_id"]] = (
+                "slides_ready" if r["slides_ready"] and not r["turned_in"] else bool(r["turned_in"]))
         settings = settings_for(cur, class_id)
     finally:
         cur.close()

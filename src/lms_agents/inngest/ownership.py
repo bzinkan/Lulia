@@ -31,11 +31,14 @@ def _eligible(cur, kind, data, teacher):
                     (teacher, data["provider"]))
         return bool(cur.fetchone())
     if kind == "classroom_watch":
-        # Watching graded work is a per-class choice, separate from the daily Google summary.
+        # Slides are automatic, independent of quiz alerts and the daily Google summary.
         cur.execute("""SELECT 1 FROM google_integration_connections g
                        JOIN classes c ON c.teacher_id=g.teacher_id
                        WHERE g.teacher_id=%s AND g.provider='classroom' AND g.status='connected'
-                         AND c.classroom_watch_enabled LIMIT 1""", (teacher,))
+                         AND c.archived_at IS NULL AND (c.classroom_watch_enabled OR EXISTS (
+                           SELECT 1 FROM classroom_watches w WHERE w.teacher_id=g.teacher_id
+                             AND w.class_id=c.class_id AND w.slides_auto AND w.since_at IS NOT NULL))
+                       LIMIT 1""", (teacher,))
         return bool(cur.fetchone())
 
     work = data["work_order"] if kind == "material" else data

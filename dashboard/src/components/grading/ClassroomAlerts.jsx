@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import GoogleIcon from '@/components/GoogleIcon';
-import { classroomAlertHref, classroomAlertLine, classroomHeading, classroomPending } from '@/lib/classroomAlerts.mjs';
+import { classroomAlertHref, classroomAlertLine, classroomHeading, classroomWaiting } from '@/lib/classroomAlerts.mjs';
 
 function AssignmentLinks({ alerts }) {
   return (
@@ -11,12 +11,13 @@ function AssignmentLinks({ alerts }) {
       {alerts.map(alert => {
         const href = classroomAlertHref(alert);
         return (
-          <li key={href}>
+          <li key={`${alert.course_id}.${alert.coursework_id}`}>
             <Link href={href} prefetch={false}
               className="group flex min-h-11 items-center gap-3 py-2 text-sm text-[var(--text-dark)]">
               <span className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-baseline sm:gap-4">
                 <strong className="[overflow-wrap:anywhere]">{alert.title || (alert.source === 'forms' ? 'Google Forms quiz' : 'Classroom assignment')}</strong>
-                <span className="text-[13px] text-[var(--text-mid)]">{classroomAlertLine(alert)}</span>
+                <span className={alert.needs_access || alert.consent_required
+                  ? 'text-[13px] font-semibold text-[var(--warm-brown)]' : 'text-[13px] text-[var(--text-mid)]'}>{classroomAlertLine(alert)}</span>
               </span>
               <span className="flex items-center gap-1 font-bold group-hover:underline">
                 Review <ArrowRight size={16} aria-hidden />
@@ -31,7 +32,7 @@ function AssignmentLinks({ alerts }) {
 
 /** Work that has arrived since grading, separate from drafts awaiting approval. */
 export default function ClassroomAlerts({ alerts }) {
-  const total = classroomPending(alerts);
+  const total = classroomWaiting(alerts);
   if (!total) return null;
   return (
     <section aria-labelledby="new-classroom-work"

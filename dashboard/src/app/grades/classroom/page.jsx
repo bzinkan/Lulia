@@ -19,11 +19,11 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 import { connectAndReturn, googleJson, googleRequest, loadGoogleProviders, pickGoogleFiles } from '@/lib/googleIntegrations';
 import { allowedGoogleUrl, integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  MAX_SEVERAL, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, isForm, notTurnedInCopy, notTurnedInLine,
+  MAX_SEVERAL, SLIDES_CHOOSER_NOTE, approvable, choosable, chooserTip, filesToChoose, gradable, gradeEach, gradedSummary, isForm, notTurnedInCopy, notTurnedInLine,
   newSubmissions, openedNote, readKeys, rowState, scoresSummary, unsent,
   workKey, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
-import { ClassWatch, WatchStatus, submissionCount } from './WorkWatch';
+import { QuizWatch, SlidesChecks, WatchStatus, submissionCount } from './WorkWatch';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 14 };
 const heading = { color: 'var(--text-dark)' };
@@ -74,7 +74,11 @@ function Connect({ text, label, onPress, busy, product = 'classroom' }) {
   );
 }
 
-// Turning on Classroom alone never opts this class into direct quiz checks.
+function acceptSlidesChecks(classId) {
+  return googleJson('/classroom/work/slides-consent', 'PUT', { class_id: classId });
+}
+
+// Turning on Classroom quiz alerts never opts this class into direct Forms checks.
 function saveClassWatch(classId, enabled, formsEnabled = false) {
   return googleJson('/classroom/work/watch', 'PUT', {
     class_id: classId, enabled, forms_enabled: enabled && formsEnabled,
@@ -97,15 +101,16 @@ function WorkList({ classId, onOpen, onGradeSeveral }) {
     return () => { current = false; };
   }, [url]);
 
-  async function changeWatch(enabled, formsEnabled) {
+  async function saveAlerts(save, kind) {
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveClassWatch(classId, enabled, formsEnabled);
-      setData((d) => ({ ...d, ...saved, work: d.work.map(item => ({ ...item, watch: null })) }));
+      const saved = await save();
+      // Keep unaffected assignments visible, even if the list reload fails.
+      setData((d) => ({ ...d, ...saved, work: d.work.map(item =>
+        item.kind === kind ? { ...item, watch: null } : item) }));
       lulia?.refresh?.();
-      // Turning on checks also covers recently graded assignments. Keep the batch selection intact.
-      if (saved.watch_enabled) setData(await googleRequest(url));
+      if (kind === 'slides' || saved.watch_enabled) setData(await googleRequest(url));
     } catch (e) {
       setError(integrationError(e));
     } finally {
@@ -122,7 +127,10 @@ function WorkList({ classId, onOpen, onGradeSeveral }) {
   }
   const controls = (
     <>
-      {(data.linked || data.watch_enabled) && <ClassWatch data={data} saving={saving} disabled={saving} onChange={changeWatch} />}
+      {data.linked && <SlidesChecks data={data} disabled={saving}
+        onAccept={() => saveAlerts(() => acceptSlidesChecks(classId), 'slides')} />}
+      {(data.linked || data.watch_enabled) && <QuizWatch data={data} saving={saving} disabled={saving}
+        onChange={(enabled, forms) => saveAlerts(() => saveClassWatch(classId, enabled, forms), 'form')} />}
       {error && <Note tone="bad">{error.message}</Note>}
     </>
   );
@@ -187,7 +195,7 @@ function WorkList({ classId, onOpen, onGradeSeveral }) {
               <span className="flex-1 min-w-[200px]">
                 <span className="block text-[15px] font-bold" style={heading}>{item.title}</span>
                 <span className="block text-[12.5px]" style={{ color: 'var(--text-light)' }}>{item.course}{item.due ? ` · due ${day(item.due)}` : ''}</span>
-                {data.watch_enabled && <WatchStatus watch={item.watch} />}
+                <WatchStatus watch={item.watch} consentRequired={data.slides_consent_required} />
               </span>
               <span className="text-[13px] text-right" style={{ color: 'var(--text-mid)' }}>
                 {item.total == null ? (isForm(item) ? 'Open to see the responses' : 'Open to see the copies') : <><b style={heading}>{item.turned_in}</b> of {item.total} turned in{openedNote(item)}</>}
@@ -266,6 +274,14 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     lulia?.refresh?.();
   });
 
+  const acceptSlides = () => run('consent', async () => {
+    const saved = await acceptSlidesChecks(classId);
+    if (!live.current) return;
+    setDetail((d) => ({ ...d, ...saved }));
+    lulia?.refresh?.();
+    await load();
+  });
+
   const changeClassWatch = (enabled, formsEnabled) => run('watch', async () => {
     const saved = await saveClassWatch(classId, enabled, formsEnabled);
     if (!live.current) return;
@@ -296,7 +312,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     // review version with older rows. Stopping or dismissing needs no further file access.
     if (saved.watch?.pending) await load();
     else setDetail((d) => ({
-      ...d, watch: saved.watch, papers: d.papers.map((row) => ({ ...row, new_submission: null })),
+      ...d, watch: saved.watch, papers: d.papers.map((row) => ({ ...row, new_submission: null, direct_submission: false })),
     }));
     if (action === 'dismiss') setNotice('Marked as reviewed. Grades stayed the same.');
     lulia?.refresh?.();
@@ -313,6 +329,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
     }
     if (!picked.length) return;
     const after = await load();
+    lulia?.refresh?.();
     const left = filesToChoose(after.papers).filter((id) => fileIds.includes(id)).length;
     if (isForm(after)) {
       if (live.current && left) setError({ code: 'needs_file', message: 'Lulia still cannot open this Form. Use the Google account that has it, then choose it again.' });
@@ -419,9 +436,9 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
   return (
     <>
       {back}
-      {(!detail.watch_enabled || form) && (
-        <ClassWatch data={detail} saving={busy === 'watch'} disabled={!!busy} onChange={changeClassWatch} />
-      )}
+      {form
+        ? <QuizWatch data={detail} saving={busy === 'watch'} disabled={!!busy} onChange={changeClassWatch} />
+        : <SlidesChecks data={detail} disabled={!!busy} onAccept={acceptSlides} />}
       <div className="p-5 mb-4" style={card}>
         <div className="flex flex-wrap items-start gap-3">
           <div className="flex-1 min-w-[240px]">
@@ -445,8 +462,9 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
           </div>
         </div>
 
-        {detail.watch_enabled && (detail.watch || papers.some((p) => p.paper)) && (
-          <WatchStatus watch={detail.watch} disabled={!!busy} onChange={changeWatch} />
+        {(detail.watch || (form && detail.watch_enabled && papers.some((p) => p.paper))) && (
+          <WatchStatus watch={detail.watch} disabled={!!busy} onChange={changeWatch} quiz={form}
+            consentRequired={detail.slides_consent_required} />
         )}
         {pending > 0 && (
           <section className="mt-4 rounded-xl px-3.5 py-3" style={{ background: 'rgba(78,140,150,0.12)' }}>
@@ -460,6 +478,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
                 Match unplaced responses to students below.{' '}
                 {recent.toGrade.length > 0 && 'You can grade matched responses now. '}
               </>}
+              {detail.watch.direct > 0 && 'Copies marked “Answers filled in” have an answer for every question. Students may still be editing. '}
               {!direct && 'New work appears first below. '}
               Marking as reviewed clears these alerts without changing grades.
             </p>
@@ -486,6 +505,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
             {recent.files.length > 0 && (
               <p className="text-[12.5px] mt-2" style={{ color: 'var(--text-mid)' }}>
                 Select {form ? 'the Form' : recent.files.length === 1 ? 'the copy' : 'the new copies'} in Google Drive to let Lulia open {recent.files.length === 1 ? 'it' : 'them'}. {chooserTip(recent.files.length)}
+                {!form && <span className="block mt-1">{SLIDES_CHOOSER_NOTE}</span>}
               </p>
             )}
           </section>
@@ -496,6 +516,7 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
             <p className="flex-1 min-w-[240px] text-[13px]" style={heading}>
               {form ? <><b>Lulia cannot open this Form.</b> Google lets Lulia read a Form&apos;s responses only for a Form Lulia made or you chose. The chooser opens on just this one: select it, then press Select.</>
                 : <><b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s copy only after you choose it. The chooser opens on just these files: select them all, then press Select. {chooserTip(files.length)}</>}
+              {!form && <span className="block mt-1">{SLIDES_CHOOSER_NOTE}</span>}
             </p>
             <button type="button" className={pending ? second : primary} style={pending ? secondStyle : undefined} disabled={!!busy} onClick={() => choose(files)}>
               {busy === 'choose' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="drive" size={18} onColor={!pending} />}
@@ -569,9 +590,9 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
                   <td className="px-4 py-2.5 text-[13px] font-semibold" style={heading}>
                     {row.name}
                     {row.new_submission && <span className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-bold" style={TONES.teal}>
-                      {row.new_submission === 'resubmitted' ? 'Resubmitted' : 'New'}
+                      {row.direct_submission ? 'Answers filled in' : row.new_submission === 'resubmitted' ? 'Resubmitted' : 'New'}
                     </span>}
-                    {row.late && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>{direct ? 'Late in Classroom' : 'Late'}</span>}
+                    {row.late && !row.direct_submission && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>{direct ? 'Late in Classroom' : 'Late'}</span>}
                     {!form && notTurnedInCopy(row) && <span className="ml-2 text-[11px] font-bold" style={{ color: 'var(--amber)' }}>Not turned in</span>}
                     {row.typed && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>Typed “{row.typed}” on the Form</span>}
                     {row.sent_times > 1 && !row.paper?.note && <span className="block text-[12px] font-normal" style={{ color: 'var(--text-mid)' }}>Sent {row.sent_times} times: Lulia grades the newest</span>}
@@ -657,7 +678,7 @@ function ClassroomGradingInner() {
       </Link>
       <h1 className="flex items-center gap-2 font-serif text-[26px]" style={heading}><GoogleIcon product="classroom" size={32} /> Grade from Classroom</h1>
       <p className="text-[14px] mb-4" style={{ color: 'var(--text-mid)' }}>
-        Slides and Google Forms quizzes your class did on Google Classroom, Lulia&apos;s and your own. Lulia grades every student&apos;s work, turned in or not, and nothing counts until you approve it.
+        You can grade Slides and Google Forms quizzes even before students turn them in. You review and approve the grades.
       </p>
       {body}
     </div>

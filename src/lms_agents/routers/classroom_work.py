@@ -77,6 +77,13 @@ async def opened_files(body: FileIds, teacher_id: Teacher):
         return await classroom_work.opened_files(teacher_id, body.file_ids)
 
 
+@router.put("/slides-consent")
+def slides_consent(body: ForClass, teacher_id: Teacher):
+    """Acknowledge the automatic Slides checks disclosure for the connected Drive account."""
+    with service_errors():
+        return classroom_watch.consent(teacher_id, str(body.class_id))
+
+
 @router.put("/watch")
 def watch_class(body: WatchClass, teacher_id: Teacher):
     with service_errors():

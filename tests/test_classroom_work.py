@@ -1010,6 +1010,7 @@ def test_the_gradebook_links_each_students_own_copy(room):
     r = ask(2)
     assert r.status_code == 200, r.text
     assert r.json() == {"url": "https://docs.google.com/presentation/d/copy2xx/edit", "turned_in": False,
+                        "returned": False, "slides_complete": False,
                         "classroom_url": "https://classroom.google.com/c/1/a/2", "status": "found", "kind": "slides"}
     assert ask(3).json()["turned_in"] is True
     assert ask(2, str(uuid.uuid4())).status_code == 404               # a sheet never graded from Classroom
@@ -1051,7 +1052,7 @@ def test_only_a_student_who_did_not_turn_it_in_is_missing(room):
     # What is kept is Lulia's own student id and a yes or no: no name, no Google id.
     kept = _sql("""SELECT column_name FROM information_schema.columns WHERE table_name = 'classroom_turn_ins'
                    ORDER BY ordinal_position""")
-    assert [r[0] for r in kept] == ["assignment_id", "class_id", "student_id", "turned_in", "seen_at"]
+    assert [r[0] for r in kept] == ["assignment_id", "class_id", "student_id", "turned_in", "seen_at", "slides_ready"]
 
 
 def test_looking_up_one_students_copy_records_whether_they_turned_it_in(room):

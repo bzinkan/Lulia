@@ -406,3 +406,86 @@ def test_form_watch_checks_drive_ownership_and_rejects_stale_results(records, mo
     finally:
         with admin, admin.cursor() as cur:
             cur.execute("DELETE FROM submissions WHERE submission_id=%s", (submission,))
+
+
+def test_automatic_slides_watch_requires_the_owners_current_drive_consent(records, monkeypatch):
+    from src.lms_agents.tools import classroom_poll, classroom_watch, google_connections, slides_watch
+    from src.lms_agents.tools.google_integration_sync import SyncError, transaction
+
+    a, b, admin, events = records
+    assignment = events["video"]["assignment_id"]
+    classroom, drive, replacement = (str(uuid4()) for _ in range(3))
+    monkeypatch.setattr(google_connections, "provider_enabled", lambda provider: True)
+    with admin, admin.cursor() as cur:
+        # Neither class has quiz alerts on. Only the other teacher has accepted Drive checks.
+        cur.execute("""INSERT INTO google_integration_connections
+                       (teacher_id,provider,google_subject,email,encrypted_tokens,granted_scopes,revision,slides_consent_at)
+                       VALUES (%s,'classroom','same','a@example.test','fixture','{}',%s,NULL),
+                              (%s,'drive','same','a@example.test','fixture','{}',%s,NULL),
+                              (%s,'drive','same','a@example.test','fixture','{}',gen_random_uuid(),now())""",
+                    (a, classroom, a, drive, b))
+        cur.execute("""INSERT INTO google_integration_sources(id,teacher_id,provider,class_id,external_id,name,url)
+                       VALUES (gen_random_uuid(),%s,'classroom',%s,'course','Math','https://classroom.google.com')""",
+                    (a, a))
+        cur.execute("""INSERT INTO classroom_watches
+                       (teacher_id,class_id,course_id,coursework_id,assignment_id,title,since_at,until_at,slides_auto)
+                       VALUES (%s,%s,'course','slides',%s,'Math',now(),NULL,true)""", (a, a, assignment))
+
+    def scheduler():
+        db.set_maintenance_context("google_refresh")
+        return set(classroom_poll.candidates()) & {a, b}
+
+    def discovered():
+        return asyncio.run(asyncio.to_thread(scheduler))
+
+    assert not discovered()
+    with db.teacher_scope(b), pytest.raises(SyncError, match="Class not found"):
+        classroom_watch.consent(a, a)
+    with db.teacher_scope(a):
+        assert not classroom_watch.due(a)
+        assert classroom_watch.consent(a, a)["slides_watch_enabled"]
+        [watch] = classroom_watch.due(a)
+        assert watch["slides_direct"] and watch["revision"] == classroom and watch["drive_revision"] == drive
+        assert watch["assignment_id"] == assignment and watch["class_id"] == a
+    assert verified_owner("classroom_watch", {"teacher_id": a}) == a
+    assert verified_owner("classroom_watch", {"teacher_id": b}) is None
+
+    completed = {"id": "copy", "state": "CREATED", "slide_check": {"metadata": "version", "answers": "digest"}}
+    with db.teacher_scope(a):
+        assert discovered() == {a}
+        assert classroom_watch.record_poll(a, watch, ([completed], 1, False))
+        assert slides_watch.completed(a, a, "course", "slides", completed)
+        [continuation] = classroom_watch.due(a)
+        assert continuation["slides_cursor"] == 1
+    with db.teacher_scope(b), transaction() as cur:
+        assert discovered() == {a} and _visible_teachers() == [b]
+        assert not classroom_watch.due(a)
+        assert not slides_watch.completed(a, a, "course", "slides", completed)
+        assert classroom_watch.alerts(cur, a, a) == (False, [])
+        assert not classroom_watch.record_poll(a, continuation, ([], 0, False))
+
+    with db.teacher_scope(a):
+        with admin, admin.cursor() as cur:
+            cur.execute("UPDATE google_integration_connections SET revision=%s WHERE teacher_id=%s AND provider='drive'",
+                        (replacement, a))
+        assert not classroom_watch.record_poll(a, continuation, ([], 0, False))
+        [current] = classroom_watch.due(a)
+        assert current["drive_revision"] == replacement
+        for subject, status, consent in (("other", "connected", True), ("same", "reconnect", True),
+                                         ("same", "connected", False)):
+            with admin, admin.cursor() as cur:
+                cur.execute("""UPDATE google_integration_connections SET google_subject=%s,status=%s,
+                               slides_consent_at=CASE WHEN %s THEN now() END WHERE teacher_id=%s AND provider='drive'""",
+                            (subject, status, consent, a))
+            assert not discovered() and not classroom_watch.due(a)
+            assert not classroom_watch.record_poll(a, current, ([], 0, False))
+        assert slides_watch.completed(a, a, "course", "slides", completed)
+        classroom_watch.consent(a, a)
+        assert not classroom_watch.record_poll(a, current, ([], 0, False))
+        [resumed] = classroom_watch.due(a)
+        with admin, admin.cursor() as cur:
+            cur.execute("UPDATE teachers SET account_status='suspended' WHERE teacher_id=%s", (a,))
+        assert verified_owner("classroom_watch", {"teacher_id": a}) is None
+        assert not discovered() and not classroom_watch.due(a)
+        assert not classroom_watch.record_poll(a, resumed, ([], 0, False))
+    assert _visible_teachers() == []

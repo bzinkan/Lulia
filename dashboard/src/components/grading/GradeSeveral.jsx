@@ -12,7 +12,7 @@ import { useLulia } from '@/components/lulia/LuliaContext';
 import { googleJson, googleRequest, pickGoogleFiles, pickGoogleForms } from '@/lib/googleIntegrations';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 import {
-  chooserTip, gradeEach, gradedSummary, inParts, isForm, setupFiles, setupForms, setupOutcome, setupRuns, severalApprovable, severalFiles,
+  SLIDES_CHOOSER_NOTE, chooserTip, gradeEach, gradedSummary, inParts, isForm, setupFiles, setupForms, setupOutcome, setupRuns, severalApprovable, severalFiles,
   severalLine, severalNotTurnedInLine, severalRows, severalStages, splitKey, workKey,
 } from '@/lib/classroomGrading.mjs';
 
@@ -431,6 +431,7 @@ export default function GradeSeveral({ classId, keys, onBack, onOpen, onKeys, on
               <b>Lulia cannot open {files.length === 1 ? 'one copy' : `${files.length} copies`} yet.</b> Google lets Lulia open a student&apos;s
               copy only after you choose it. The chooser opens on just these files{files.length > PART ? `, ${PART} at a time` : ''}:
               select them all, then press Select. {chooserTip(Math.min(files.length, PART))}
+              <span className="block mt-1">{SLIDES_CHOOSER_NOTE}</span>
             </p>
             <button type="button" className={primary} disabled={!!busy} onClick={chooseCopies}>
               {busy === 'copies' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <GoogleIcon product="drive" size={18} onColor />}

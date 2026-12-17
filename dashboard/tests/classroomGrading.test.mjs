@@ -53,6 +53,35 @@ test('direct Forms alerts grade matched responses without a Classroom turn-in, e
   assert.deepEqual(newSubmissions(rows, { ...direct, watch: null }).toGrade, []);
 });
 
+test('verified Slides answers can be graded before a turn-in or after a return, separately from unfinished copies', () => {
+  const rows = [
+    row('typed', 'ready', { turned_in: false, direct_submission: true, new_submission: 'new' }),
+    row('edited', 'changed', { turned_in: false, returned: true, direct_submission: true, new_submission: 'resubmitted' }),
+    row('unchanged', 'graded', { turned_in: false, direct_submission: true, new_submission: 'new' }),
+    row('partial', 'ready', { turned_in: false }),
+    row('reclaimed', 'changed', { turned_in: false, new_submission: 'new' }),
+    row('turned-in', 'ready', { turned_in: true, new_submission: 'resubmitted' }),
+    row('blocked', 'needs_file', { turned_in: false, file_ids: ['x'], paper: paper('p', 'approved') }),
+  ];
+  const detail = { kind: 'slides', watch_enabled: false, watch: { source: 'slides', automatic: true } };
+  const recent = newSubmissions(rows, detail);
+  assert.deepEqual(recent.toGrade.map(r => r.id), ['typed', 'edited', 'turned-in']);
+  assert.equal(recent.resubmitted, 1);
+  assert.deepEqual(recent.files, []);
+  assert.deepEqual(filesToChoose(rows), ['x']);
+  assert.equal(rowState(rows.at(-1), null, 'slides').text, 'Choose this copy');
+  assert.equal(rowState(rows[1], null, 'slides').text, 'Changed since graded');
+  assert.deepEqual(newSubmissions(rows, { ...detail, watch: {} }).toGrade.map(r => r.id), ['turned-in']);
+});
+
+test('automatic Slides checks have no end date even when Drive access is needed', () => {
+  const watch = { source: 'slides', automatic: true, until: null, needs_access: 1 };
+  assert.deepEqual(watchSummary(watch), { active: true, status: 'Checking hourly', checked: '' });
+  assert.deepEqual(watchSummary({ ...watch, consent_required: true }), {
+    active: false, status: 'Waiting for permission to check answers', checked: '',
+  });
+});
+
 test('choosing new work asks only for unopened files for the current turn-ins', () => {
   const rows = [
     row('old', 'needs_file', { turned_in: true, file_ids: ['old'] }),
@@ -108,9 +137,9 @@ test('a copy not turned in is graded too, and the page says which students did n
   assert.equal(rowState(rows[3]).text, 'Not turned in');
   assert.equal(rowState(rows[4]).text, 'Changed since graded');
   assert.deepEqual(rows.filter(notTurnedInCopy).map((r) => r.id), ['b', 'c', 'e', 'f']);
-  assert.equal(notTurnedInLine(rows), '4 students did not turn it in but have a copy. Lulia grades each copy as it is now. '
+  assert.equal(notTurnedInLine(rows), '4 students have copies but have not turned them in. '
     + 'One copy has nothing typed, so it is not graded and that student stays not turned in.');
-  assert.equal(notTurnedInLine([rows[1]]), 'One student did not turn it in but has a copy. Lulia grades the copy as it is now.');
+  assert.equal(notTurnedInLine([rows[1]]), 'One student has a copy but has not turned it in.');
   assert.equal(notTurnedInLine(rows.slice(0, 1)), '');
   assert.deepEqual(choosable([{ coursework_id: 'a', turned_in: 0, started: 2 }, { coursework_id: 'b', turned_in: 0, started: 0 }])
     .map((i) => i.coursework_id), ['a']);

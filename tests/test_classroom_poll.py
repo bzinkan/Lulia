@@ -1,4 +1,4 @@
-"""The scheduled path may fetch only Classroom and Google Forms submission metadata."""
+"""Classroom status and Forms checks stay metadata-only without a direct Slides grant."""
 import asyncio
 from functools import partial
 from unittest.mock import AsyncMock

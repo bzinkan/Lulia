@@ -25,17 +25,35 @@ Link active Classroom courses to Lulia classes with **Link your courses**: every
 
 Test with pilot coursework and synthetic scores before broadening the Google rollout. Confirm that revoking one connection removes its cached sources and stops future checks while the other connection continues.
 
-## Grading student slides turned in on Classroom
+## Grading and alerts in Google Classroom
 
-**Grades → Grade from Classroom** (Phase 126) needs both connections with the same Google account and the class-list permission. It finds assignments whose attachment is a Slides file Lulia made, with a copy for each student. Google lets Lulia open a student's copy only after the teacher selects it, so the page opens Google's chooser on exactly the turned-in copies. Each copy is read and graded on its own request, three at a time, and leaving the page only leaves the rest for later. Approved scores go back as draft grades (`courseWork.studentSubmissions.patch`, `draftGrade` only), which Google allows only for assignments the same Google project created.
+Connect Classroom and Drive with the same Google account, grant class-list access and link your courses. In **Grades → Grade from Classroom**, choose the class and assignment. Lulia can grade Slides assignments shared with **Make a copy for each student**, including copies students started but have not turned in.
 
-Slides the teacher made (Phase 143) are listed too, and set up once: the chooser opens on the file the class was given (the coursework's own attachment, often titled "[Template] ..."), Lulia finds the boxes and drafts a key, and the teacher saves it. Their scores cannot be sent back to Classroom, because Google allows it only for coursework the same Google project created.
+### Automatic Slides checks
 
-Google Forms quizzes (Phase 205) are in the same list. A Form Lulia made is read and graded at once. A Form the teacher made is set up once: they choose it in Google's chooser, and Lulia takes its questions and answer key from the Form for the teacher to check. Responses are read with the Forms API under the same `drive.file` permission, so the consent screen does not change; `forms.googleapis.com` must be on in the Drive OAuth project, as it already is for making Forms. Responses are matched by the name students type on the Form. One that fits nobody, or two students, waits for the teacher.
+1. Review **Automatic Slides checks** and select **Agree and continue**. This covers all linked classes on the connected Drive account. Lulia checks every Slides assignment graded through Lulia about once an hour, including assignments graded more than 30 days ago.
+2. Choose the students’ copies in Google Drive when prompted. Google grants access to individual files through `drive.file`. If a new copy needs access, open the assignment and choose it. Classroom can still report turn-ins and resubmissions while a copy needs access.
+3. Open alerts on **Today** or **Grades**. You can grade just the new work or select **Mark as reviewed** to clear the alert without changing scores. A student may still be editing a copy marked **Answers filled in**.
 
-Check with one real Form on the live site: that the assignment is in the list (Classroom decides what address it gives for a Form), that the responses come in, and that **Open response** opens the right one.
+For teacher-made Slides, first choose the template the class received, check the proposed answer boxes and save the key. For both kinds of Slides, Lulia checks for typed answers in every graded final answer box. A blank, an untouched prompt, work shown only in the steps, a drawing or typing outside the answer box cannot complete that question. Lulia can flag a new or changed set of answers even when a student skips **Turn in**. Formatting changes alone do not trigger a new answer alert.
 
-Check these with pilot students before relying on it: that a chosen copy opens, that a copy's `userId` is the one in the course's student list, and that a real exported copy reads the same as the file it came from.
+The gradebook shows **Answers found** for a matched student with a complete, unsubmitted copy and **Turned in** for a Classroom submission. Both count as work to grade. A teacher’s mark or an existing paper takes precedence. Neither status creates a score.
+
+Automatic Slides checks continue while connected and linked. Unlink a course or disconnect Google in **Settings → Google** to stop direct checks. **Check daily** and quiz alerts have separate controls. Any existing Classroom turn-in alerts can continue while you decide whether to allow direct Slides checks.
+
+### Optional Google Forms quiz alerts
+
+A Form Lulia made is ready to grade. For your own Form, select it in Google Drive and check its key first. The Drive project must have the Forms API enabled. The same `drive.file` permission covers the Form.
+
+Select **Turn on quiz alerts** for the class to check Classroom hourly for 30 days after grading a quiz. This includes the remaining time for quizzes graded in the past 30 days. You can stop or extend checks for a quiz, or turn off quiz alerts for the class.
+
+Select **Check Google Forms directly for this class** to detect new or edited responses even if students skip **Mark as done**. Scheduled Forms checks read only response IDs and submission times. A shared quiz may have responses from several classes. Open the quiz to match names and review responses that Lulia cannot place. Turning off direct Forms checks restores Classroom turn-in alerts for the quiz.
+
+### Review and verification
+
+Scheduled checks use no AI and never grade work or send scores. The Slides check keeps one-way comparison keys and status, without storing the copies or answer text. When you choose to grade, Lulia creates drafts for review. You can send approved scores back as draft grades (`courseWork.studentSubmissions.patch`, `draftGrade` only) for assignments created by the same Google project.
+
+For a pilot, use synthetic student work. Verify that a chosen copy opens, the Classroom submission matches the correct roster entry and a real exported copy reads like its template. Fill the last answer without turning in the copy, then confirm the alert and gradebook status after the next check. Confirm that a formatting change alone leaves a reviewed copy quiet. For a quiz, verify the assignment appears, responses arrive and **Open response** opens the right one.
 
 ## On the live site
 

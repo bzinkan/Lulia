@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  asideScore, cellText, columnType, copyScores, googleFileName, gradesView, isLow, markedLine, overallTone, scoreStep, teacherMarkWords,
+  asideScore, automaticClassroomCell, cellText, classroomCopyNote, columnType, copyScores, googleFileName, gradesView, isLow, markedLine, overallTone, reconcileClassroomCopy, scoreStep, teacherMarkWords,
   weakestStandards,
 } from '../src/lib/gradebook.mjs';
 
@@ -109,4 +109,101 @@ test('Grades opens on the gradebook unless the address asks for Review', () => {
   assert.equal(at('?filter=nonsense'), 'gradebook');
   assert.equal(at('?view=gradebook&filter=review'), 'gradebook');
   assert.equal(gradesView(null), 'gradebook');
+});
+
+const target = { classId: 'class', studentId: 'one', assignmentId: 'q', key: quiz.key };
+const copy = { kind: 'slides', status: 'found', turned_in: true };
+function classroomBook(cell = { state: 'missing', auto: true }) {
+  const missing = cell.state === 'missing' ? [quiz.key] : [];
+  return {
+    class: { class_id: 'class' },
+    columns: [{ ...quiz, classroom: true, assignment_id: 'q', to_grade: 0 }, { ...added, hidden: true }],
+    students: [
+      { student_id: 'one', name: 'A', missing, cells: { [quiz.key]: cell, [added.key]: { state: 'missing' } } },
+      { student_id: 'two', name: 'B', missing: [quiz.key], cells: { [quiz.key]: { state: 'missing', auto: false } } },
+      { student_id: 'past', name: 'C', former: true, missing: [quiz.key], cells: { [quiz.key]: { state: 'missing', auto: true } } },
+    ],
+    summary: { missing: missing.length + 1, missing_students: missing.length ? ['A', 'B'] : ['B'], waiting: { ready: 2 } },
+  };
+}
+
+test('opening a late paper removes its automatic Missing, with the same row and class counts as the server', () => {
+  const book = classroomBook();
+  const current = reconcileClassroomCopy(book, target, copy);
+  assert.deepEqual(current.students[0].cells[quiz.key], { state: 'turned_in' });
+  assert.deepEqual(current.students[0].missing, []);
+  assert.deepEqual(current.summary, { missing: 1, missing_students: ['B'], waiting: { ready: 2 } });
+  assert.equal(current.columns[0].to_grade, 1);
+  assert.equal(current.students[1], book.students[1]);
+  assert.deepEqual(book, classroomBook());
+  assert.equal(reconcileClassroomCopy(current, target, copy), current);
+  const back = reconcileClassroomCopy(current, target, { ...copy, turned_in: false });
+  assert.deepEqual(back, book);
+});
+
+test('answers in an unsubmitted deck count as work to grade, without claiming a turn-in or recording a score', () => {
+  const found = { ...copy, turned_in: false, slides_complete: true };
+  const book = reconcileClassroomCopy(classroomBook(), target, found);
+  assert.deepEqual(book.students[0].cells[quiz.key], { state: 'slides_ready' });
+  assert.equal(cellText(book.students[0].cells[quiz.key], quiz), 'Answers found');
+  assert.equal(book.columns[0].to_grade, 1);
+  assert.equal(book.summary.missing, 1);
+  assert.equal(classroomCopyNote(found, true), 'Answers found in Slides. Not turned in on Classroom.');
+  assert.equal(copyScores(book.students, quiz).trim(), '');
+  const submitted = reconcileClassroomCopy(book, target, { ...found, turned_in: true });
+  assert.equal(submitted.columns[0].to_grade, 1);
+  assert.deepEqual(submitted.students[0].cells[quiz.key], { state: 'turned_in' });
+});
+
+test('returned and no-attachment submissions are distinct from an absent submission', () => {
+  const returned = { ...copy, returned: true };
+  assert.equal(classroomCopyNote(returned, true), 'Returned on Classroom.');
+  assert.equal(classroomCopyNote(copy, true), 'Turned in on Classroom, not graded yet.');
+  assert.equal(classroomCopyNote(copy, false), 'Turned in on Classroom.');
+  assert.match(classroomCopyNote({ ...copy, turned_in: false }, true), /^Not turned in/);
+  const noFile = { ...copy, status: 'no_copy' };
+  assert.match(classroomCopyNote(noFile, true), /^Turned in on Classroom\. No copy/);
+  const received = reconcileClassroomCopy(classroomBook(), target, noFile);
+  assert.equal(received.students[0].cells[quiz.key].state, 'turned_in');
+  const absent = reconcileClassroomCopy(received, target, { ...noFile, turned_in: false });
+  assert.deepEqual(absent.students[0].cells[quiz.key], { state: 'missing', auto: true });
+});
+
+test('an unmatched Form response clears automatic Missing without claiming a match', () => {
+  const form = { ...copy, kind: 'form', status: 'unplaced', turned_in: false };
+  const uncertain = reconcileClassroomCopy(classroomBook(), target, form);
+  assert.deepEqual(uncertain.students[0].cells[quiz.key], { state: 'empty' });
+  assert.equal(uncertain.summary.missing, 1);
+  assert.equal(uncertain.columns[0].to_grade, 0);
+  assert.match(classroomCopyNote(form, true), /unmatched/);
+  assert.match(classroomCopyNote({ ...form, status: 'no_copy' }, true), /^No response/);
+  const found = { ...form, status: 'found', turned_in: true };
+  assert.match(classroomCopyNote(found, true), /^Their response is in/);
+  assert.equal(reconcileClassroomCopy(uncertain, target, found).students[0].cells[quiz.key].state, 'turned_in');
+  assert.match(classroomCopyNote({ ...found, status: 'no_copy' }, true), /No Form response matches/);
+});
+
+test('pending, failed, uncertain and stale lookups cannot change a gradebook', () => {
+  const book = classroomBook();
+  for (const answer of [null, { loading: true }, { failed: true }, { status: 'not_in_course', turned_in: false },
+    { kind: 'slides', status: 'found' }]) {
+    assert.equal(reconcileClassroomCopy(book, target, answer), book);
+    assert.doesNotMatch(classroomCopyNote(answer, true), /turned in|missing/i);
+  }
+  for (const field of Object.keys(target)) {
+    assert.equal(reconcileClassroomCopy(book, { ...target, [field]: 'different' }, copy), book);
+  }
+  book.columns[0].classroom = false;
+  assert.equal(reconcileClassroomCopy(book, target, copy), book);
+});
+
+test('the teacher’s decisions, saved copies, drafts and approved papers are never replaced by Classroom status', () => {
+  for (const cell of [{ state: 'typed', earned: 0 }, { state: 'missing', auto: false }, { state: 'excused' },
+    { state: 'missing', auto: false, set_aside: { submission_id: 'prior' } },
+    { state: 'empty', file_url: 'stored' }, { state: 'needs_you' }, { state: 'ready', submission_id: 'draft' },
+    { state: 'approved', submission_id: 'paper', earned: 9 }]) {
+    const book = classroomBook(cell);
+    assert.equal(automaticClassroomCell(cell), false);
+    assert.equal(reconcileClassroomCopy(book, target, copy), book);
+  }
 });

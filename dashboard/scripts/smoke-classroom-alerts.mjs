@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { runGradebookSmoke } from './smoke-gradebook-copy.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const app = new URL(process.argv[2] || 'http://localhost:3000');
@@ -27,12 +28,18 @@ const cors = { 'access-control-allow-origin': app.origin, 'access-control-allow-
 const errors = [], edits = [];
 let enabled = false, pending = false, stopped = false, graded = false;
 let direct = false, failed = true;
+let consent = true, blocked = true, slidesFailed = true;
+const answers = new Set();
 const ungraded = new Set(['initial', 'returned', 'unplaced']);
 const settings = () => ({ watch_enabled: enabled, forms_watch_enabled: direct });
+const slidesSettings = () => ({ slides_watch_enabled: true, slides_consent_required: consent });
 const paper = { submission_id: randomUUID(), review_state: 'approved', earned: 9, possible: 10 };
-const watchState = () => enabled ? { pending: Number(pending), version: 'opaque', failed: false,
-  until: stopped ? null : new Date(Date.now() + 86400000).toISOString(), last_checked: null } : null;
-const quizWatch = () => direct ? { ...watchState(), source: 'forms', shared: true, failed, pending: ungraded.size } : null;
+const watchState = () => ({ source: 'slides', automatic: true, until: null, last_checked: null,
+  pending: Number(pending) + answers.size, direct: answers.size, late: Number(pending), resubmitted: Number(pending),
+  needs_access: Number(!consent && blocked), failed: !consent && slidesFailed, version: 'opaque' });
+const quizWatch = () => enabled ? { version: 'quiz', pending: 0, last_checked: null,
+  until: stopped ? null : new Date(Date.now() + 86400000).toISOString(),
+  ...(direct && { source: 'forms', shared: true, failed, pending: ungraded.size }) } : null;
 
 function quizDetail() {
   const loose = ungraded.has('unplaced') ? [{ response_id: 'r1', name: 'Sam' }] : [];
@@ -57,6 +64,13 @@ async function intercept(route) {
   if (method !== 'GET') {
     const body = request.postDataJSON();
     assert.equal(body.class_id, science);
+    if (method === 'PUT' && path === work + '/slides-consent') {
+      assert.deepEqual(body, { class_id: science });
+      assert.equal(consent, true, 'Permission should only be requested once');
+      consent = false;
+      edits.push('agree');
+      return send(slidesSettings());
+    }
     if (method === 'PUT' && path === work + '/watch') {
       assert.equal(typeof body.forms_enabled, 'boolean');
       if (!enabled || !body.enabled) assert.equal(body.forms_enabled, false, 'Classroom alone cannot grant Forms consent');
@@ -74,19 +88,26 @@ async function intercept(route) {
       return send({ status: 'graded' });
     }
     if (method === 'PUT' && path === detail + '/watch') {
+      assert.equal(body.action, 'dismiss', 'Automatic Slides checks cannot be stopped or extended');
       edits.push(body.action);
-      if (body.action === 'dismiss') {
-        assert.equal(body.version, 'opaque');
-        pending = false;
-      }
-      stopped = body.action === 'stop';
+      assert.equal(body.version, 'opaque');
+      pending = false;
       return send({ watch_enabled: enabled, watch: watchState() });
     }
-    assert.equal(path, detail + '/papers/new/grade', 'Only grade the new work');
+    if (method === 'PUT' && path === quizPath + '/watch') {
+      edits.push(body.action);
+      stopped = body.action === 'stop';
+      return send({ watch_enabled: enabled, watch: quizWatch() });
+    }
+    assert.ok(path.startsWith(detail + '/papers/'));
     assert.equal(method, 'POST');
     assert.equal(body.only_new, true);
-    edits.push('grade');
-    pending = false;
+    const target = path.split('/').at(-2);
+    if (target === 'new') {
+      assert.ok(pending);
+      pending = false;
+    } else assert.ok(answers.delete(target), 'Grade only new work, not partial or unchanged copies');
+    edits.push('grade-' + target);
     graded = true;
     return send({ status: 'graded' });
   }
@@ -97,9 +118,9 @@ async function intercept(route) {
   if (path === '/lulia/today') return send({
     items: [], later: [], elsewhere: [], note: { headline: 'Today', lines: [] },
     waiting: { papers: Number(graded && id === science) },
-    classroom_watching: enabled && id === science,
-    classroom_alerts: enabled && id === science ? [
-      ...(pending ? [{ ...assignment, pending: 1, late: 1, resubmitted: 1 }] : []),
+    classroom_watching: !consent && id === science,
+    classroom_alerts: id === science ? [
+      ...(consent || blocked || pending || answers.size ? [{ ...assignment, ...watchState(), consent_required: consent }] : []),
       ...(direct && ungraded.size ? [{ ...quiz, ...quizWatch(), resubmitted: Number(ungraded.has('returned')) }] : []),
     ] : [],
   });
@@ -114,13 +135,16 @@ async function intercept(route) {
   if (path === work || path === detail || path === quizPath) {
     assert.equal(id, science);
     const watch = watchState();
-    const common = { ...settings(), class_name: 'Science Lab' };
+    const common = { ...settings(), ...slidesSettings(), class_name: 'Science Lab' };
     if (path === work) return send({ ...common, linked: true, work: [{ ...assignment, watch }, { ...quiz, watch: quizWatch() }] });
     if (path === quizPath) return send({ ...common, ...quizDetail() });
     return send({ ...common, ...assignment, watch, max_points: 10, papers: [
-      { id: 'other', student_id: 'a', status: 'ready', turned_in: false, name: 'Still writing' },
+      { id: 'other', student_id: 'a', status: blocked ? 'needs_file' : 'ready', file_ids: ['copy'], turned_in: false, name: 'Still writing' },
       { id: 'new', student_id: 'b', name: 'Student B', late: true, returned: false, turned_in: true,
         status: pending ? 'changed' : 'graded', new_submission: pending ? 'resubmitted' : null, paper },
+      ...['typed', 'edited'].map(id => ({ id, student_id: id, name: id, returned: id === 'edited',
+        turned_in: false, direct_submission: answers.has(id), status: !answers.has(id) ? 'graded' : id === 'edited' ? 'changed' : 'ready',
+        new_submission: answers.has(id) ? (id === 'edited' ? 'resubmitted' : 'new') : null })),
     ] });
   }
   return send({});
@@ -140,10 +164,48 @@ try {
   const capture = async name => {
     if (process.env.SMOKE_SCREENSHOTS) await page.screenshot({ path: process.env.SMOKE_SCREENSHOTS + '/' + name + '.png' });
   };
-  await go('/grades/classroom');
-  await press('Turn on for this class');
-  await page.getByRole('button', { name: 'Turn off for this class' }).waitFor();
-  assert.equal(await formsOption.isChecked(), false);
+  await go('/privacy');
+  await page.getByText(/older assignments, regardless of when you graded them/).waitFor();
+  await go('/settings');
+  await page.getByRole('link', { name: 'Review Slides checks and quiz alerts' }).waitFor();
+  await page.getByText(/Daily sync settings below are separate/).waitFor();
+  await page.getByText(/includes older assignments/).waitFor();
+  await go('/grades/classroom?course=22&work=33');
+  await page.getByRole('button', { name: 'Agree and continue' }).waitFor();
+  await page.getByText('Waiting for permission to check answers').waitFor();
+  assert.equal(await page.getByText('Checking hourly').count(), 0);
+  await go('/dashboard');
+  const permission = page.getByRole('region', { name: 'Review Slides permissions' });
+  await permission.getByRole('link', { name: /Cell Structure Slides/ }).click();
+  await page.getByRole('heading', { name: 'Review automatic Slides checks' }).waitFor();
+  await page.getByText(/includes older assignments/).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'privacy policy', exact: true }).first().getAttribute('href'), '/privacy');
+  assert.deepEqual(edits, []);
+  await capture('slides-consent');
+  await press('Agree and continue');
+  await page.getByRole('heading', { name: 'Automatic Slides checks', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Turn on quiz alerts' }).waitFor();
+  await page.getByRole('button', { name: /Cell Structure Slides.*Google Drive access needed/ }).waitFor();
+  const retry = page.getByText(/couldn’t check some copies and will try again automatically/);
+  await retry.waitFor();
+  await go('/dashboard');
+  const access = page.getByRole('region', { name: 'Google Drive access needed', exact: true });
+  await access.getByText('Google Drive access needed for 1 copy').waitFor();
+  assert.doesNotMatch(await access.textContent(), /turned in|answer boxes filled|new Classroom submission/i);
+  await go('/grades');
+  await access.getByRole('link', { name: /Cell Structure Slides/ }).click();
+  await page.getByText(/Google Drive access needed for 1 copy/).waitFor();
+  await retry.waitFor();
+  assert.equal(await page.getByText(/couldn’t check Classroom/).count(), 0);
+  await page.getByRole('button', { name: 'Choose the copy' }).waitFor();
+  await page.getByText(/hourly Slides checks also read answer boxes/).waitFor();
+  assert.equal(await page.getByRole('button', { name: /30 days|Stop checking|Agree and continue/ }).count(), 0);
+  await capture('slides-blocked');
+  blocked = false;
+  slidesFailed = false;
+  await press('Check again');
+  await retry.waitFor({ state: 'hidden' });
+  await page.getByText(/Google Drive access needed for 1 copy/).waitFor({ state: 'hidden' });
   await go('/dashboard');
   await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
   assert.equal(await alerts.count(), 0);
@@ -176,10 +238,7 @@ try {
   await capture('work-phone');
   await press('Mark as reviewed');
   await page.getByText(/Marked as reviewed/).waitFor();
-  assert.deepEqual(edits, ['on', 'dismiss']);
-  await press('Stop checking');
-  await press('Check for 30 days');
-  await press('Extend 30 days');
+  assert.deepEqual(edits, ['agree', 'dismiss']);
   pending = true;
   await press('Check again');
   await page.setViewportSize({ width: 1536, height: 950 });
@@ -189,7 +248,21 @@ try {
   await page.getByText('1 paper graded.', { exact: true }).waitFor();
   await grades.getByText(/1 paper to review/).waitFor({ state: 'attached' });
   assert.doesNotMatch(await grades.textContent(), /Classroom submission/);
+  answers.add('typed');
+  answers.add('edited');
+  await go('/dashboard');
+  const copies = page.getByRole('region', { name: '2 Slides copies with new answers' });
+  await copies.getByRole('link', { name: /Cell Structure Slides/ }).click();
+  await page.getByText(/Students may still be editing/).waitFor();
+  assert.equal(await page.getByText('Answers filled in', { exact: true }).count(), 2);
+  assert.equal(await page.getByText('Not turned in', { exact: true }).count(), 3);
+  await capture('slides-answers');
+  await press('Grade 2 copies with new work');
+  await page.getByText('2 papers graded.', { exact: true }).waitFor();
+  assert.equal(answers.size, 0);
   await go('/grades/classroom');
+  await press('Turn on quiz alerts');
+  await page.getByRole('button', { name: 'Turn off quiz alerts' }).waitFor();
   assert.equal(await formsOption.isChecked(), false);
   await formsOption.click();
   await page.getByText(/Open quiz to check Drive access/).waitFor();
@@ -221,12 +294,18 @@ try {
   assert.equal(ungraded.size, 0);
   await formsOption.click();
   await page.locator('#direct-form-alerts:enabled:not(:checked)').waitFor();
-  assert.ok(enabled && !direct, 'Turning off direct checks keeps Classroom alerts on');
-  await press('Turn off for this class');
-  await page.getByRole('button', { name: 'Turn on for this class' }).waitFor();
-  assert.deepEqual(edits, ['on', 'dismiss', 'stop', 'start', 'extend', 'grade', 'forms-on', 'forms-off', 'off']);
+  assert.ok(enabled && !direct, 'Turning off direct checks keeps Classroom quiz alerts on');
+  await press('Stop checking');
+  await press('Check for 30 days');
+  await press('Extend 30 days');
+  await press('Turn off quiz alerts');
+  await page.getByRole('button', { name: 'Turn on quiz alerts' }).waitFor();
+  await go('/grades/classroom');
+  await page.getByRole('button', { name: /Cell Structure Slides.*Checking hourly/ }).waitFor();
+  assert.deepEqual(edits, ['agree', 'dismiss', 'grade-new', 'grade-typed', 'grade-edited', 'on', 'forms-on', 'forms-off', 'stop', 'start', 'extend', 'off']);
+  await runGradebookSmoke({ page, science, go, cors });
   assert.deepEqual(errors, []);
-  console.log('Classroom and direct Forms alerts passed on Today, Grades and Grade from Classroom, including mobile and class changes.');
+  console.log('Classroom, automatic Slides and opt-in Forms checks passed on Today, Grades and Grade from Classroom, including mobile and class changes.');
 } finally {
   await browser.close();
 }
