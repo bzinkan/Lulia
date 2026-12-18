@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { runGradebookSmoke } from './smoke-gradebook-copy.mjs';
+import { runDismissalSmoke } from './smoke-classroom-dismissals.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const app = new URL(process.argv[2] || 'http://localhost:3000');
@@ -303,6 +304,7 @@ try {
   await go('/grades/classroom');
   await page.getByRole('button', { name: /Cell Structure Slides.*Checking hourly/ }).waitFor();
   assert.deepEqual(edits, ['agree', 'dismiss', 'grade-new', 'grade-typed', 'grade-edited', 'on', 'forms-on', 'forms-off', 'stop', 'start', 'extend', 'off']);
+  await runDismissalSmoke({ page, science, math, go, cors, capture });
   await runGradebookSmoke({ page, science, go, cors });
   assert.deepEqual(errors, []);
   console.log('Classroom, automatic Slides and opt-in Forms checks passed on Today, Grades and Grade from Classroom, including mobile and class changes.');

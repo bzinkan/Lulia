@@ -35,6 +35,10 @@ Connect Classroom and Drive with the same Google account, grant class-list acces
 2. Choose the students’ copies in Google Drive when prompted. Google grants access to individual files through `drive.file`. If a new copy needs access, open the assignment and choose it. Classroom can still report turn-ins and resubmissions while a copy needs access.
 3. Open alerts on **Today** or **Grades**. You can grade just the new work or select **Mark as reviewed** to clear the alert without changing scores. A student may still be editing a copy marked **Answers filled in**.
 
+To clear old reminders, select **×** beside one assignment or **Dismiss all** for the current class. This includes assignments under **more assignments**. If new work arrives during dismissal, Lulia keeps the changed alert visible. Dismissing leaves grades and scheduled checks unchanged.
+
+You can dismiss Google Drive access reminders without granting access. The assignment page still lists the copies you can choose. Lulia can alert you again for a new file or turn-in. When a previously blocked copy first opens, Lulia skips old answers if Google confirms the file was last edited before dismissal. If Google supplies no edit time, Lulia reports a complete copy so you can review it.
+
 For teacher-made Slides, first choose the template the class received, check the proposed answer boxes and save the key. For both kinds of Slides, Lulia checks for typed answers in every graded final answer box. A blank, an untouched prompt, work shown only in the steps, a drawing or typing outside the answer box cannot complete that question. Lulia can flag a new or changed set of answers even when a student skips **Turn in**. Formatting changes alone do not trigger a new answer alert.
 
 The gradebook shows **Answers found** for a matched student with a complete, unsubmitted copy and **Turned in** for a Classroom submission. Both count as work to grade. A teacher’s mark or an existing paper takes precedence. Neither status creates a score.

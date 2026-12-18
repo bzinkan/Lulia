@@ -115,7 +115,15 @@ async def check_copy(drive, submission: dict, sheet: dict, row: dict, work: dict
     if version and previous and previous.get("metadata") == version:
         return {"metadata": version, "answers": previous.get("answers")}
     # A damaged, unsupported or oversized copy needs a retry, not another Picker grant.
-    read, _ = await read_copy(drive, sheet, row, work, files, opened, template_lock=template_lock)
+    read, selected = await read_copy(drive, sheet, row, work, files, opened, template_lock=template_lock)
     key = row.get("answer_key") if sheet.get("own") else None
-    return {"metadata": version, "answers": fingerprint(read, submission["id"]),
-            "content_hash": classroom_work._fingerprint(read, key)}
+    result = {"metadata": version, "answers": fingerprint(read, submission["id"]),
+              "content_hash": classroom_work._fingerprint(read, key)}
+    dismissed = classroom_work._moment((previous or {}).get("access_dismissed_at"))
+    if dismissed:
+        # First readable version after a blocked copy. Only suppress answers known to
+        # predate dismissal. Neither the modification time nor the ID goes in the watch.
+        found = next(info for copy, info in opened if copy["id"] == selected["id"])
+        modified = classroom_work._moment(found.get("modifiedTime"))
+        result["predates_dismissal"] = bool(modified and modified <= dismissed)
+    return result

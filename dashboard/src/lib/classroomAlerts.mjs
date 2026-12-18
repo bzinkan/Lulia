@@ -55,3 +55,16 @@ export function classroomAlertHref({ course_id, coursework_id, consent_required,
   if (!course_id || !coursework_id || (consent_required && !pending && !needs_access)) return '/grades/classroom';
   return `/grades/classroom?course=${encodeURIComponent(course_id)}&work=${encodeURIComponent(coursework_id)}`;
 }
+
+// Send exactly the versions the teacher saw, including any collapsed assignments.
+// Never send a blanket class dismissal or retry with newer versions.
+export function classroomDismissal(classId, alerts) {
+  if (!classId || !alerts?.length || alerts.some(alert => !alert.version)) return null;
+  return { class_id: classId, versions: alerts.map(alert => alert.version) };
+}
+
+export function dismissalNotice(changed) {
+  if (!changed) return '';
+  const reason = changed === 1 ? 'One alert changed or was already cleared.' : `${changed} alerts changed or were already cleared.`;
+  return `${reason} Newer alerts stay on the list.`;
+}
