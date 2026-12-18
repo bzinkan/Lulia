@@ -84,6 +84,25 @@ export function reviewedFillPlan(raw, page, decisions = {}) {
   return { fromClass, title, possible, matched, ready, replacements, unchanged, skips };
 }
 
+export function validateSelected(snapshot, current, selected, now) {
+  const stop = { writes: [], error: 'The page changed or the review expired. Preview grades again.' };
+  const {raw, page, decisions, expires, review} = snapshot;
+  if (now >= expires || !current.manual || !selected.size || page.stamp !== current.stamp) return stop;
+  const latest = reviewedFillPlan(raw, current, decisions);
+  if (latest.error) return stop;
+  const writes = [];
+  for (const choice of selected) {
+    const {index, name, before, score} = choice;
+    const group = before === '' ? 'ready' : 'replacements';
+    if (!review[group].includes(choice) || !latest[group].some(row =>
+      row.index === index && row.name === name && row.before === before && row.score === score)) return stop;
+    const box = current.rows[index]?.box;
+    if (!box?.isConnected || box !== page.rows[index].box || box.value !== before) return stop;
+    writes.push({box, name, before, score});
+  }
+  return {writes,error:null};
+}
+
 function reviewedFill(plan) {
   const doc = document;
   const table = doc.querySelector('table#tblAssignmentGrades');
@@ -410,29 +429,31 @@ function reviewedFill(plan) {
       const confirm = button(body, 'lf-confirm', 'Apply selected scores', () => {
         clearTimeout(expiry);
         confirm.disabled = true;
-        const current = inspect();
-        let count = 0;
-        if (Date.now() >= expires || page.stamp !== current.stamp || !current.manual) {
-          body.textContent = 'The assignment changed or the review expired. Nothing was filled. Open Reader again.';
-          return;
+        const snapshot = {raw, page, decisions, expires, review};
+        const {writes, error} = validateSelected(snapshot, inspect(), selected, Date.now());
+        if (error) return paste(error);
+        const changed = [];
+        let replaced = 0;
+        for (const {box, name, before, score} of writes) {
+          try {
+            if (!box.isConnected || box.value !== before || !table.contains(box)) break;
+            box.value = score;
+            if (box.value !== score) break;
+            changed.push(name);
+            if (before !== '') replaced++;
+            box.style.background = '#fff0cb';
+          } catch { break; }
         }
-        const fresh = plan(raw, current, decisions);
-        if (review.replacements.some(row => selected.has(row))) {
-          body.textContent = 'Existing grades are protected until the review is complete.';
-          return;
+        body.replaceChildren();
+        if (changed.length !== writes.length) {
+          add(body,'strong','Stopped because OptionC did not accept a score. Check every entry before saving.');
+          add(body,'p','Verified changes · ' + (changed.join(', ') || 'None'));
+        } else {
+          add(body,'strong','Filled ' + (changed.length - replaced) + ' · Replaced ' + replaced);
         }
-        for (const { index, score } of selected) {
-          const box = page.rows[index].box;
-          if (!fresh.ready?.some(row => row.index === index && row.score === score) ||
-              current.rows[index].box !== box || !table.contains(box) || box.value !== '' || !visible(box)) continue;
-          box.value = score;
-          if (box.value !== score) continue;
-          box.style.background = '#fff0cb';
-          count++;
-        }
-        body.textContent = 'Filled ' + count + ' boxes. Skipped ' + (review.ready.length + review.skips.length - count) +
-          '. Check the highlighted scores and press Save Grades in OptionC yourself.';
+        add(body,'p','These changes are unsaved. Check the highlighted scores, then click Save Grades in OptionC.');
         cancel.textContent = 'Close';
+        cancel.focus();
       });
       update();
       back();
@@ -444,5 +465,6 @@ function reviewedFill(plan) {
   paste();
 }
 
-export const READER_FILL_SOURCE =  'function readerFill(){' + compareFillTarget.toString() +
-  'return (' + reviewedFill.toString() + ')(' + reviewedFillPlan.toString() + ');}';
+export const READER_FILL_SOURCE = 'function readerFill(){' +
+  [compareFillTarget, reviewedFillPlan, validateSelected, reviewedFill].map(fn => fn.toString()).join(' ') +
+  'return reviewedFill(reviewedFillPlan);}';

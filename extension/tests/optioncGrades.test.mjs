@@ -175,3 +175,22 @@ test('Only unique editable numeric differences become choices, including zero in
   assert.equal(allFilled.ready.length,0);
   assert.equal(allFilled.replacements[0].before,'9');
 });
+
+test('Preflight rejects expired, stale or unapproved replacements before touching any box', async () => {
+  const {validateSelected} = await import('../../dashboard/src/lib/readerGradeFill.mjs');
+  const box = {isConnected:true,value:'7'};
+  const page = {...target,stamp:'A',rows:[{name:'Bell, Lee',editable:true,box,before:'7'}]};
+  const decisions = {classConfirmed:true,assignmentConfirmed:true};
+  const review = reviewedFillPlan(scores,page,decisions);
+  const snapshot = {page,raw:scores,decisions,review,expires:1000};
+  const selected = new Set(review.replacements);
+  assert.equal(validateSelected(snapshot,page,selected,999).writes.length,1);
+  assert.equal(validateSelected(snapshot,page,selected,1000).writes.length,0);
+  assert.equal(validateSelected(snapshot,page,new Set([{...review.replacements[0]}]),500).writes.length,0);
+  assert.equal(validateSelected(snapshot,{...page,stamp:'B'},selected,500).writes.length,0);
+  for (const change of [{before:'5'},{editable:false},{box:{...box}},{name:'Other'}]) {
+    const current = {...page,rows:[{...page.rows[0],...change}]};
+    assert.equal(validateSelected(snapshot,current,selected,500).writes.length,0);
+  }
+  assert.equal(box.value,'7');
+});

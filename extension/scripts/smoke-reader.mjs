@@ -558,15 +558,53 @@ try {
     document.querySelector('input.points').closest('td').dataset.status = 'excused';
   });
   await entry.locator('.lf-confirm').click();
-  assert.deepEqual(await marks(), ['0','7','9']);
+  assert.deepEqual(await marks(), ['0','7',''], 'Never partially apply a stale selection');
   assert.deepEqual(await entry.evaluate(()=>window.edited),[], 'No synthetic save handlers fired');
   await entry.locator('.lf-close').click();
+  await entry.evaluate(() => {document.querySelectorAll('input.points')[2].value='9';});
   await previewFill();
   assert.equal(await entry.locator('.lf-confirm').isDisabled(),true);
   assert.equal(await entry.locator('.lf-replace').count(),1);
   assert.deepEqual(await marks(), ['0','7','9']);
   assert.equal(await entry.evaluate(()=>window.saves),0);
   if (process.argv[3]) await entry.screenshot({path:resolve(process.argv[3])});
+  await entry.locator('.lf-replace').check();
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(),['0','6','9'],'Can update an existing grade with no empty boxes');
+  assert.equal(await entry.evaluate(()=>window.saves),0);
+  await entry.locator('.lf-close').click();
+
+  for (const mutation of ['score','flag','rerender','total','save','student','navigate']) {
+    await entry.goto(optionc+'/fill');
+    await previewFill();
+    await entry.locator('.lf-replace').check();
+    await entry.evaluate(change => {
+      const box = document.querySelectorAll('.points')[1];
+      if (change==='score') box.value='5';
+      if (change==='flag') box.parentElement.insertAdjacentHTML('beforeend','<input type="checkbox" checked>');
+      if (change==='rerender') box.replaceWith(box.cloneNode());
+      if (change==='total') document.querySelector('table').previousElementSibling.textContent='Assignment Total Points: 12';
+      if (change==='save') document.querySelector('main button').disabled=true;
+      if (change==='student') box.closest('tr').cells[0].textContent='Another Student';
+      if (change==='navigate') history.pushState({},'','/fill?change');
+    },mutation);
+    await entry.locator('.lf-confirm').click();
+    assert.deepEqual(await marks(), ['', mutation==='score'?'5':'7', ''],mutation+' invalidates all selections');
+    assert.equal(await entry.evaluate(()=>window.saves),0);
+  }
+
+  await entry.goto(optionc+'/fill');
+  await previewFill();
+  await entry.locator('.lf-replace').check();
+  await entry.locator('.lf-new').first().uncheck();
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(),['','6','9']);
+  assert.match(await entry.locator('#lulia-fill').innerText(), /unsaved/i);
+  assert.deepEqual(await entry.evaluate(()=>window.edited),[]);
+  assert.equal(await entry.evaluate(()=>window.saves),0);
+  await entry.locator('main button').click();
+  assert.equal(await entry.evaluate(()=>window.saves),1);
+
 
   // The current assignment page puts the class and term in one heading,
   // and prefixes the selected assignment with its date.
