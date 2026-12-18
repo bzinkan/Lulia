@@ -57,26 +57,31 @@ export function reviewedFillPlan(raw, page, decisions = {}) {
     return { id, name, score, extra };
   });
   let matched = 0;
-  const ready = [], skips = [];
+  const ready = [], replacements = [], unchanged = [], skips = [];
+  const valid = value => /^\d+(?:\.\d+)?$/.test(value) && Number(value) <= page.possible;
   for (const { id, name, score, extra } of entries) {
     const matches = page.rows.map((row, i) => key(row.name) === id ? i : -1).filter(i => i >= 0);
     const index = matches[0];
     const row = page.rows[index];
     if (id && row && !duplicate.has(id) && matches.length === 1) matched++;
     let reason;
-    if (!id || extra !== undefined || !/^\d+(?:\.\d+)?$/.test(score) || Number(score) > page.possible) reason = 'Check score';
+    if (!id || extra !== undefined || !valid(score)) reason = 'Check score';
     else if (duplicate.has(id) || matches.length > 1) reason = 'Duplicate';
     else if (!row) reason = 'No match';
-    else if (row.before !== '') reason = 'Existing grade';
-    else if (!row.editable) reason = 'Locked or exempt';
-    if (reason) skips.push({ name, reason });
-    else ready.push({ name, score, index });
+    else if (!row.editable) reason = row.reason || 'Locked or exempt';
+    else if (row.before !== '' && !valid(row.before)) reason = 'Check existing grade';
+    if (reason) {
+      skips.push({ name, reason });
+      continue;
+    }
+    const group = row.before === '' ? ready : Number(row.before) === Number(score) ? unchanged : replacements;
+    group.push({ name, score, before:row.before, index });
   }
   if (!matched) return { error: 'No students matched uniquely. Check the class and student names before trying again.' };
   const pending = (comparison.classState !== 'exact' || decisions.askClass) && !decisions.classConfirmed ? 'class'
     : comparison.assignmentState !== 'exact' && !decisions.assignmentConfirmed ? 'assignment' : null;
   if (pending) return { error: 'Check the ' + pending + ' in OptionC.', pending, matched, fromClass, title, possible };
-  return { fromClass, title, possible, matched, ready, skips };
+  return { fromClass, title, possible, matched, ready, replacements, unchanged, skips };
 }
 
 function reviewedFill(plan) {
@@ -227,7 +232,10 @@ function reviewedFill(plan) {
       const editable = boxes.length === 1 && visible(box) && !box.matches(':disabled,[readonly],[aria-readonly=true],[aria-disabled=true],[onchange],[oninput],[onblur]') &&
         ['text','number'].includes(box.type) && !tr.querySelector('input[type=checkbox]:checked,input[type=radio]:checked') &&
         !/\b(?:excused|exempt|excluded|missing|locked|ex)\b/i.test(status) && !/change all/i.test(name);
-      return { box, name, before: box?.value, editable };
+      const checked = tr.querySelector('input[type=checkbox]:checked,input[type=radio]:checked');
+      const flag = checked && table.querySelector('thead tr:last-child')?.cells[checked.closest('td')?.cellIndex]?.innerText.trim();
+      const reason = ({E:'Excused',L:'Late',M:'Missing',H:'Hidden'})[flag];
+      return { box, name, before: box?.value, editable, reason };
     });
     const one = selector => {
       const nodes = shown(selector);
@@ -350,14 +358,56 @@ function reviewedFill(plan) {
         back();
         return;
       }
-      add(body, 'strong', review.ready.length + ' to fill · ' + review.skips.length + ' skipped');
-      const list = add(body, 'ul', '');
-      list.style.cssText = 'padding-left:18px;max-height:40vh;overflow:auto';
-      for (const row of review.ready) add(list, 'li', row.name + ' · ' + row.score + ' / ' + review.possible);
-      for (const row of review.skips) add(list, 'li', row.name + ' · ' + row.reason);
-      if (!review.ready.length) { back(); return; }
-      add(body, 'p', 'Check the class, assignment and scores. You will save the grades yourself.');
-      const confirm = button(body, 'lf-confirm', 'Fill empty points boxes', () => {
+      const selected = new Set(review.ready);
+      const list = add(body, 'div', '');
+      list.style.cssText = 'overflow-y:auto;max-height:min(38vh,330px);margin:10px 0;overscroll-behavior:contain';
+      list.tabIndex = 0;
+      list.setAttribute('aria-label','Student scores');
+      const counts = add(body,'strong','');
+      counts.className = 'lf-count';
+      counts.setAttribute('role','status');
+      const update = () => {
+        const fills = review.ready.filter(row => selected.has(row)).length;
+        const edits = selected.size - fills;
+        counts.textContent = fills + ' new · ' + edits + ' replacement' + (edits === 1 ? '' : 's') +
+          ' · ' + review.skips.length + ' skipped';
+        confirm.disabled = !selected.size;
+        confirm.style.opacity = confirm.disabled ? '0.55' : '1';
+      };
+      const group = (title, rows, kind) => {
+        if (!rows.length) return;
+        const heading = add(list,'strong',title + ' (' + rows.length + ')');
+        heading.style.cssText = 'display:block;background:#e4f0e6;padding:7px;border-radius:6px;font-size:14px';
+        for (const row of rows) {
+          const line = add(list,kind ? 'label' : 'div','');
+          line.style.cssText = 'display:flex;gap:8px;align-items:center;padding:9px 5px;border-bottom:1px solid #e7e1d3';
+          if (kind) {
+            const choice = add(line,'input','');
+            choice.type = 'checkbox';
+            choice.className = 'lf-' + kind;
+            choice.checked = selected.has(row);
+            choice.style.cssText = 'accent-color:#103e3c;flex:none;width:18px;height:18px';
+            choice.onclick = event => {
+              if (!event.isTrusted) { event.preventDefault(); return; }
+              if (choice.checked) selected.add(row);
+              else selected.delete(row);
+              update();
+            };
+            line.style.cursor = 'pointer';
+          }
+          add(line,'span',row.name).style.flex = '1';
+          const detail = row.reason || (kind ? (row.before || 'Blank') + ' → ' + row.score : row.before);
+          add(line,'strong',detail).style.cssText = 'max-width:50%;font-variant-numeric:tabular-nums;text-align:right';
+        }
+      };
+      add(body,'div','OptionC → Lulia score. Choose each existing grade you want to replace.').style.fontSize = '14px';
+      body.insertBefore(body.lastChild,list);
+      group('Existing grades',review.replacements,'replace');
+      group('New grades',review.ready,'new');
+      group('Already the same',review.unchanged);
+      group('Skipped',review.skips);
+      add(body,'div','Check the form before you save in OptionC.').style.fontSize = '14px';
+      const confirm = button(body, 'lf-confirm', 'Apply selected scores', () => {
         clearTimeout(expiry);
         confirm.disabled = true;
         const current = inspect();
@@ -367,7 +417,11 @@ function reviewedFill(plan) {
           return;
         }
         const fresh = plan(raw, current, decisions);
-        for (const { index, score } of review.ready) {
+        if (review.replacements.some(row => selected.has(row))) {
+          body.textContent = 'Existing grades are protected until the review is complete.';
+          return;
+        }
+        for (const { index, score } of selected) {
           const box = page.rows[index].box;
           if (!fresh.ready?.some(row => row.index === index && row.score === score) ||
               current.rows[index].box !== box || !table.contains(box) || box.value !== '' || !visible(box)) continue;
@@ -380,7 +434,8 @@ function reviewedFill(plan) {
           '. Check the highlighted scores and press Save Grades in OptionC yourself.';
         cancel.textContent = 'Close';
       });
-        back();
+      update();
+      back();
     };
     render();
   };

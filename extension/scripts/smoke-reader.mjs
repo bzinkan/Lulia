@@ -538,6 +538,12 @@ try {
   }
   const marks = () => entry.locator('input.points').evaluateAll(inputs => inputs.map(x => x.value));
   await previewFill();
+  assert.equal(await entry.locator('.lf-replace:checked').count(),0);
+  assert.equal(await entry.locator('.lf-new:checked').count(),2);
+  await entry.locator('.lf-replace').check();
+  assert.match(await entry.locator('.lf-count').innerText(), /2 new · 1 replacement/);
+  await entry.locator('.lf-new').first().uncheck();
+  assert.deepEqual(await marks(), ['', '7', '']);
   await entry.locator('.lf-close').click();
   assert.deepEqual(await marks(), ['', '7', '']);
   await previewFill();
@@ -556,7 +562,8 @@ try {
   assert.deepEqual(await entry.evaluate(()=>window.edited),[], 'No synthetic save handlers fired');
   await entry.locator('.lf-close').click();
   await previewFill();
-  assert.equal(await entry.locator('.lf-confirm').count(), 0);
+  assert.equal(await entry.locator('.lf-confirm').isDisabled(),true);
+  assert.equal(await entry.locator('.lf-replace').count(),1);
   assert.deepEqual(await marks(), ['0','7','9']);
   assert.equal(await entry.evaluate(()=>window.saves),0);
   if (process.argv[3]) await entry.screenshot({path:resolve(process.argv[3])});

@@ -82,7 +82,7 @@ test('a discovered OptionC navigation link is scoped to its observation, documen
 
 import { reviewedFillPlan } from '../../dashboard/src/lib/readerGradeFill.mjs';
 
-test('Reader offers only unique empty editable matches on an exact, manually saved assignment', () => {
+test('Reader fills only unique empty scores by default and flags numeric replacements for review', () => {
   const copied = 'Lulia scores\tFractions\t10\tGrade 6 Math\tmath\t9\tclass-a\treader-fill\n'
     + 'Maya Flint\t0\nSam Grove\t8\nEve Moss\t6\nBen Reed\t5\nJo North\t4\nChris Green\t5\nPam Ray\t5\nRay, Pam\t2';
   const page = {
@@ -94,7 +94,8 @@ test('Reader offers only unique empty editable matches on an exact, manually sav
   };
   const plan = reviewedFillPlan(copied,page);
   assert.deepEqual(plan.ready.map(row=>[row.name,row.score,row.index]),[['Maya Flint','0',0]]);
-  assert.deepEqual(plan.skips.map(row=>row.reason),['Existing grade','Locked or exempt','Existing grade','Duplicate','No match','Duplicate','Duplicate']);
+  assert.deepEqual(plan.replacements.map(row=>[row.before,row.score]),[['0','8']]);
+  assert.deepEqual(plan.skips.map(row=>row.reason),['Locked or exempt','Check existing grade','Duplicate','No match','Duplicate','Duplicate']);
   for (const delta of [{classes:['Grade 6 Science']},{classes:['Grade 5 Math']},{assignments:['Fractions 2']},
     {possible:0},{possible:20},{manual:false},{assignments:['Fractions','Fractions']},{classes:['Grade 6 Math','Grade 6 Math']}]) assert.ok(reviewedFillPlan(copied,{...page,...delta}).error);
   assert.ok(reviewedFillPlan(copied.replace('reader-fill','reader-paused'), page).error);
@@ -156,4 +157,21 @@ test('Class approval cannot approve an assignment and a second paste starts agai
   assert.match(reviewedFillPlan(scores,{...target,rows:[]},both).error,/student/i);
   assert.equal(reviewedFillPlan(scores,{...target,classes:['Science 6']}).pending,'assignment');
   assert.equal(reviewedFillPlan(scores,{...target,assignments:['Cell lab']},cls).ready.length,1);
+});
+
+test('Only unique editable numeric differences become choices, including zero in either direction', () => {
+  const rows = ['', '8','0','10.0','','7','EX','4','12','1','1','1'].map((before,i) =>
+    ({name:'Student '+i, before, editable:i!==4}));
+  const values = ['9','9','7','10','8','0','2','','8','11','-1','NaN'];
+  const raw = [report,...rows.map(({name},i) => name+'\t'+values[i])].join('\n');
+  const plan = reviewedFillPlan(raw,{...target,rows},{classConfirmed:true,assignmentConfirmed:true});
+  assert.deepEqual(plan.ready.map(r=>r.index),[0]);
+  assert.deepEqual(plan.replacements.map(r=>[r.index,r.before,r.score]),[[1,'8','9'],[2,'0','7'],[5,'7','0']]);
+  assert.deepEqual(plan.unchanged.map(r=>r.index),[3]);
+  assert.deepEqual(plan.skips.map(r=>r.reason),['Locked or exempt','Check existing grade','Check score',
+    'Check existing grade','Check score','Check score','Check score']);
+  const allFilled = reviewedFillPlan(scores, {...target,rows:[{...target.rows[0],before:'9'}]},
+    {classConfirmed:true, assignmentConfirmed:true});
+  assert.equal(allFilled.ready.length,0);
+  assert.equal(allFilled.replacements[0].before,'9');
 });
