@@ -459,7 +459,6 @@ def _base_css(theme: str | None = None) -> str:
       .page.sheet .card-grid.cut-six .card.task-card { min-height: 2.14in; padding: 19px 46px 14px 16px;
           display: flex; flex-direction: column; overflow-wrap: anywhere; border-style: dashed; }
       .page.sheet .card-grid.cut-six .task-card .question-text { font-size: max(11.5pt, var(--accommodation-font-min, 0pt)); line-height: 1.43; }
-      body.look-cut_paper .page.sheet .card-grid.cut-six .task-card .question-text { font-size: max(13.5pt, var(--accommodation-font-min, 0pt)); }
       .page.sheet .card-grid.cut-six .task-card .answer-line { margin-top: auto; height: 25px; flex-shrink: 0; }
       .sheet .rec-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 22px; }
       .sheet .rec-box { display: flex; align-items: flex-end; gap: 8px; }

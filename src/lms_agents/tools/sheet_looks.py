@@ -480,7 +480,8 @@ body.look-cut_paper .sheet .packet-grid .question-text { font-size: max(13.5pt, 
 body.look-cut_paper .sheet .packet-grid .answer-line { margin: auto 0 0; height: 28px; }
 body.look-cut_paper .sheet .card.task-card { border: 3px solid #3b2a1e; border-radius: 18px; }
 body.look-cut_paper .sheet .card.task-card .qnum { top: -3px; right: -3px; left: auto; border-radius: 0 16px 0 18px; }
-body.look-cut_paper .sheet .card.task-card .question-text { font-size: max(13.5pt, var(--accommodation-font-min, 0pt)); }
+body.look-cut_paper .sheet .card.task-card,
+body.look-cut_paper .page.sheet .card-grid.cut-six .task-card .question-text { font-size: max(13.5pt, var(--accommodation-font-min, 0pt)); }
 body.look-cut_paper .sheet .rec-box .qnum { position: static; width: 36px; height: 36px; border-radius: 50%; font-size: 14pt; }
 body.look-cut_paper .sheet .scaffold, body.look-cut_paper .sheet .study-box, body.look-cut_paper .sheet .passage.reading,
 body.look-cut_paper .sheet .word-bank { border: 3px solid #3b2a1e; border-radius: 18px; }
