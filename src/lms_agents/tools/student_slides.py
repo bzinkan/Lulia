@@ -45,6 +45,7 @@ TUTORIAL_LABELS = {"hook": "Think about it", "idea": "Learn", "compare": "Compar
 DARK, SOFT, SURFACE, WHITE, ACCENT_SOFT, LIGHT = "12414B", "DCEDEF", "F1F8F9", "FFFFFF", "FCEDE8", "6FB1BB"
 # The box on a Look closely slide: practice, never read or graded (it has no "Question" label; slide_answers).
 NOTICE_PROMPT = "Type what you notice."
+HAND_IN_PROMPT = "Check your work. Follow your teacher’s directions to turn it in."
 # A line that points at a picture, said of a slide whose picture could not be made, or of two pictures when one was.
 _POINTS_AT = re.compile(r"\b(?:this|that|the|these|those|each|both|two|first|second|other)\s+(?:pictures?|images?|photos?)\b"
                         r"|\b(?:in|on) this\b", re.I)
@@ -515,7 +516,7 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
     done = prs.slides.add_slide(blank)
     _band(done, prs, "")
     _textbox(done, 0.6, 2.2, width, 2.5, [("You're done!", 44, True, INK),
-                                         ("Check each answer, then turn it in on Google Classroom.", 24, False, GREY)],
+                                         (HAND_IN_PROMPT, 24, False, GREY)],
              align="center")
     from src.lms_agents.tools.slide_math import typeset_slide_math
     typeset_slide_math(prs, pictures=pictures)
@@ -773,7 +774,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
         teaching_slide(rubric_title(content) + " — " + rubric["label"], rubric["lines"])
 
     slide(_html_box(0.6, 2.2, width, 2.5, _html_text([
-        ("You're done!", 44, True, INK), ("Check each answer, then turn it in on Google Classroom.", 24, False, GREY),
+        ("You're done!", 44, True, INK), (HAND_IN_PROMPT, 24, False, GREY),
     ]), style="text-align:center"))
 
     total = len(slides)

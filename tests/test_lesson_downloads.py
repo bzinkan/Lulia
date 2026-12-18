@@ -25,6 +25,16 @@ def _data():
             "collection_versions": {"mon": {"worksheet": ["ell_beginner"]}}}
 
 
+def test_package_labels_and_footers_are_readable_without_a_standard():
+    from src.lms_agents.tools import template_renderer, week_exports
+    assert " · " not in template_renderer._print_footer("")
+    assert "borders · " not in template_renderer._print_footer("", cut=True)
+    assert " · <span" in template_renderer._print_footer(template_renderer._code_badges(["6.RP.A.2"]))
+    view = week_exports.week_view({"plan_data": {"daily_plans": [{"day": "mon"}]}}, {},
+                                   [{"day": "mon", "template": "teacher_guide", "title": "Teacher guide: Unit prices"}])
+    assert view["days"][0]["materials"] == ["Teacher guide: Unit prices"]
+
+
 def _insert(cur, order, kind, parent=None):
     aid = str(uuid4())
     key = "Grass" if kind == "vocab_cards" else "PRIVATEKEY"
@@ -139,6 +149,8 @@ def test_every_approved_format_in_real_class_and_private_downloads(built):
     paths, student = _unzip(built.get("/class.zip", revision=status["revision"]))
     assert len(paths) == 11 and all(path.startswith("Class files/") for path in paths)
     assert sum(path.endswith(".pptx") for path in paths) == 2
+    assert "turn it in on Google Classroom" not in student
+    assert "your teacher’s directions" in student
     assert all(mark not in student for mark in (
         "PRIVATE", "CORRECTEDKEY", "SEPARATEVERSION", "ell_beginner", "Answer Key", "answer_key", "ELL —"))
     assert "Which plant" in student and "Grass" in student and "Green" in student

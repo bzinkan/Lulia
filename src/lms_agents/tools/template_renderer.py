@@ -1372,6 +1372,15 @@ def _code_badges(codes) -> str:
     return "".join(f'<span class="standard-badge">{c}</span>' for c in sorted(codes))
 
 
+def _print_footer(badges: str, *, cut=False) -> str:
+    label = "Made with Lulia Lesson Lab"
+    if cut:
+        label += " · Cut along card borders"
+    if badges:
+        label += " · " + badges
+    return f'<div class="footer">{label}</div>'
+
+
 def _pts(q) -> float:
     try:
         return float(q.get("points", 1) if q.get("points", 1) is not None else 1)
@@ -1665,7 +1674,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         blocks = rows
     else:
         blocks = [_with_head(head, block) for head, block in zip(heads, blocks)]
-    footer = f'<div class="footer">Made with Lulia Lesson Lab · {standards_html}</div>'
+    footer = _print_footer(standards_html)
     if blocks and "cer-row" not in scaffolds_bottom:
         questions_html = "".join(blocks[:-1]) + _keep(blocks[-1], scaffolds_bottom, footer)
     else:   # a writing frame is a page-sized block of its own; it keeps the footer
@@ -1751,7 +1760,7 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
              f'<div class="instructions">{note}</div>'
              f'{_passage_html(content)}'
              f'<div class="card-grid card-grid-6{card_style}">{cards}</div>'
-             f'<div class="footer">Made with Lulia Lesson Lab · Cut along card borders · {_code_badges(codes)}</div></div>')
+             f'{_print_footer(_code_badges(codes), cut=True)}</div>')
     if answer_key:
         return _sheet_doc(title, page1, answer_key=True)
 
@@ -1863,7 +1872,7 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
                 f'{_NAMEBAR_SLIM}{instr}{plates}{reading}{qs}</div>')
 
     if answer_key:
-        body = ticket(True) + f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
+        body = ticket(True) + _print_footer(_code_badges(codes))
     elif twice:
         body = ticket(False) + '<div class="cut-line sheet-cut"></div>' + ticket(False)
     else:
@@ -1901,7 +1910,7 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
         block = _q_block(q, answer_key, lines=printed_lines(q), show_points=True, explanation=True)
         blocks.append(_with_head(head, block))
     closing = f'<div class="section-total grand">Total: {_fmt_pts(total)} points</div>' if answer_key else ""
-    closing += f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>'
+    closing += _print_footer(_code_badges(codes))
     body += "".join(blocks[:-1]) + _keep(blocks[-1] if blocks else "", closing) + bottom
     return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
@@ -2121,7 +2130,7 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
     if isinstance(sp, (str, list)) and sp:
         text = "<br>".join(str(s) for s in sp) if isinstance(sp, list) else sp
         closing = f'<div class="study-box"><div class="box-title">Check Yourself</div><div>{text}</div></div>'
-    body += _keep(closing, f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>')
+    body += _keep(closing, _print_footer(_code_badges(codes)))
     return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 
@@ -2179,7 +2188,7 @@ def render_key_terms(content: dict, config: dict, answer_key: bool = False) -> s
         head = (f'<div class="day-head"><div class="day-name">{_html.escape(str(group["title"]))}</div></div>'
                 if group.get("title") and len(groups) > 1 else "")
         body += f'<div class="kt-group">{head}<table class="kt-list">{rows}</table></div>'
-    body += _keep(f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(codes)}</div>')
+    body += _keep(_print_footer(_code_badges(codes)))
     doc = _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=blank and answer_key)
     return doc.replace("</head>", _KEY_TERMS_CSS + "</head>", 1)
 
@@ -2636,7 +2645,7 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
             grand += sub
             body += f'<div class="section-total">{d["label"]}: {_fmt_pts(sub)} points</div>'
         body += f'<div class="section-total grand">Total: {_fmt_pts(grand)} points</div>'
-        body += f'<div class="footer">Made with Lulia Lesson Lab · {_code_badges(all_codes)}</div>'
+        body += _print_footer(_code_badges(all_codes))
         return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=True)
 
     if not days:

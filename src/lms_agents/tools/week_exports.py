@@ -120,8 +120,13 @@ def week_view(plan: dict, class_row: dict | None, materials: list[dict] | None =
                           "standards": _codes(p.get("standards_addressed"))})
         made = [m for m in current if _day_key(m.get("day")) == key]
         if made:
-            mats = [f"{TEMPLATE_NAMES.get(str(m.get('template') or ''), _text(m.get('template')).replace('_', ' ').capitalize() or 'Material')}: "
-                    f"{_text(m.get('title')) or 'untitled'}" for m in made]
+            mats = []
+            for item in made:
+                kind = _text(item.get("template"))
+                label = TEMPLATE_NAMES.get(kind, kind.replace("_", " ").capitalize() or "Material")
+                title = _text(item.get("title")) or "untitled"
+                prefixed = title.casefold().startswith(label.casefold() + ":") or title.casefold() == label.casefold()
+                mats.append(title if prefixed else f"{label}: {title}")
         else:
             mats = [TEMPLATE_NAMES.get(str(wo.get("output_template_id") or ""), "Material") + " (not made yet)"
                     for wo in d.get("work_orders") or [] if isinstance(wo, dict)]
