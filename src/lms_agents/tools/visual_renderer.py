@@ -1289,6 +1289,39 @@ def _render_function_table(v: dict) -> str:
 # Science visuals
 # ---------------------------------------------------------------------------
 
+def table_quantities(v):
+    """One small column of whole counts. Read visible cells only, never proposed counts or answers."""
+    if not isinstance(v, dict) or v.get("type") != "data_table" or v.get("hide_labels"):
+        return None
+    headers, rows = v.get("headers"), v.get("rows")
+    if (not isinstance(headers, list) or not 2 <= len(headers) <= 3
+            or not all(isinstance(h, str) and 0 < len(h) <= 18 for h in headers)
+            or len(set(headers)) != len(headers) or not isinstance(rows, list) or not 2 <= len(rows) <= 4):
+        return None
+    # Closed plural nouns with a single object per bundled picture. A rate, unit, score or date
+    # must never be read as a quantity. Two different pictured columns would imply a comparison.
+    objects = {"pencils", "pens", "notebooks", "apples", "oranges", "cookies", "bananas",
+               "carrots", "strawberries", "cats", "dogs", "rabbits", "birds", "butterflies"}
+    columns = [i for i, h in enumerate(headers) if h.strip().lower() in objects]
+    if len(columns) != 1:
+        return None
+    index = columns[0]
+    counts = []
+    for row in rows:
+        if isinstance(row, dict):
+            row = [row.get(h) for h in headers]
+        if (not isinstance(row, list) or len(row) != len(headers)
+                or any(type(c) not in (str, int, float) or len(str(c)) > 14 for c in row)
+                or not re.fullmatch(r"(?:[1-9]|10)", str(row[index]))):
+            return None
+        counts.append(int(row[index]))
+    word = headers[index].strip().lower()
+    icon = picture_library.picture_svg({"strawberries": "strawberry", "butterflies": "butterfly"}.get(word, word), 22)
+    if icon and sum(counts) <= 24:
+        return index, counts, icon
+    return None
+
+
 def _render_data_table(v: dict) -> str:
     """
     Generic data table for science worksheets.
@@ -1299,28 +1332,44 @@ def _render_data_table(v: dict) -> str:
     if not headers:
         return _render_placeholder({"type": "data_table", "label": "(no headers)"})
 
-    parts = ['<table class="visual-table" style="border-collapse:collapse;font-size:14px;">',
+    art = table_quantities(v) if v.get("picture_counts") is True else None
+    table = ('<table class="visual-table" data-counts style="border-collapse:separate;border-spacing:0;font-size:15px;">'
+             if art else '<table class="visual-table" style="border-collapse:collapse;font-size:14px;">')
+    parts = [table,
              "<thead><tr>"]
     for h in headers:
         parts.append(f'<th>{html.escape(str(h))}</th>')
     parts.append("</tr></thead><tbody>")
 
-    for r in rows:
+    for n, r in enumerate(rows):
         parts.append("<tr>")
-        if isinstance(r, dict):
-            for h in headers:
-                parts.append(f'<td>{html.escape(str(r.get(h, "")))}</td>')
-        else:
-            for cell in r:
-                parts.append(f'<td>{html.escape(str(cell))}</td>')
-            # pad if short
-            for _ in range(len(headers) - len(r)):
-                parts.append("<td></td>")
+        cells = [r.get(h, "") for h in headers] if isinstance(r, dict) else r
+        for i, cell in enumerate(cells):
+            value = html.escape(str(cell))
+            if art and i == art[0]:
+                # The number stays in the table and the Office picture description. Icons
+                # are redundant for screen readers. Ink saver switches to the outline layer.
+                icons = art[2] * art[1][n]
+                columns = max(art[1]) if max(art[1]) <= 6 else 5
+                value = (f'<div style="display:flex;align-items:center;gap:12px"><strong>{value}</strong>'
+                         f'<span class="table-count" aria-hidden="true" style="display:grid;gap:3px;'
+                         f'grid-template-columns:repeat({columns},22px)">{icons}</span></div>')
+            parts.append(f'<td>{value}</td>')
+        for _ in range(len(headers) - len(cells)):
+            parts.append("<td></td>")
         parts.append("</tr>")
     parts.append("</tbody></table>")
 
     return (
         "".join(parts)
+        + ("<style>.table-count .pic-ink{display:none}.table-count .pic-flat{display:inline}"
+           ".table-count>svg{width:22px;height:22px}"
+           ".visual-table[data-counts]{border:1.5px solid currentColor;border-radius:8px;overflow:hidden}"
+           ".visual-table[data-counts] :is(td,th){border:0;padding:9px 15px}"
+           ".visual-table[data-counts] td{border-top:1px solid #94a3ad;font-variant-numeric:tabular-nums}"
+           ".visual-table[data-counts] td:first-child{font-weight:700}"
+           ".visual-table[data-counts] td+td,.visual-table[data-counts] th+th{border-left:1px solid #94a3ad}"
+           "</style>" if art else "")
         + "<style>.visual-table th,.visual-table td{border:2px solid "
         + TEXT
         + ";padding:6px 12px;text-align:center;}"

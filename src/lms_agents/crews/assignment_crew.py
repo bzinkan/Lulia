@@ -2014,6 +2014,10 @@ def run_content_agent(
             )
         if work_order.get("illustrate_worksheet") and not work_order.get("delivery"):
             worksheet_guidance += (
+                '- For a comparison of small groups of familiar objects, such as packs or unit prices, use a '
+                'data_table with one column named for the objects (for example Pencils) and plain whole counts '
+                'in that column. Keep units in the other headings. The renderer can picture the counts. '
+                'Keep the student table free of derived answers.\n'
                 '- Only for a question where a realistic picture supplies useful teaching context, add '
                 'one top-level "instructional_image": {"question_number": 1, "description": "specific visible scene"}. '
                 'Keep that question fully answerable using its text if the image is unavailable. Omit the field '
@@ -2121,6 +2125,15 @@ Respond with ONLY the JSON object."""
     elif not isinstance(result, dict):
         result = {"title": _fallback_title, "raw_content": str(response)}
 
+    # Derive count pictures from the visible table before it goes to the checker.
+    if template_id == "worksheet":
+        from src.lms_agents.tools.visual_renderer import table_quantities
+        for item in result.get("questions") or []:
+            visual = item.get("visual") if isinstance(item, dict) else None
+            if isinstance(visual, dict) and visual.get("type") == "data_table":
+                visual.pop("picture_counts", None)
+                if work_order.get("illustrate_worksheet") and not work_order.get("delivery") and table_quantities(visual):
+                    visual["picture_counts"] = True
     # A second round repairs what the checker named and nothing else.
     if prior_content and isinstance(result, dict) and result.get("questions"):
         result = carry_through(prior_content, result, revision_targets(prior_qa))

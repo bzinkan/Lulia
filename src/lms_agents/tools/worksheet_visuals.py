@@ -95,7 +95,10 @@ def _options(row, q):
     def toggle(field, current, label):
         actions[("remove_" if current else "add_") + field] = ("Remove " if current else "Add ") + label
 
-    if kind in drawings._CLOCK_TYPES:
+    if kind == "data_table" and drawings.table_quantities(v):
+        if not re.search(r"\b(pictures?|icons?|pictographs?|pictograms?|symbols?)\b", task, re.I):
+            toggle("picture_counts", v.get("picture_counts") is True, "pictures for the counts in the table")
+    elif kind in drawings._CLOCK_TYPES:
         if not (isinstance(v.get("clocks"), list) and any("minute_labels" in c for c in drawings._clock_items(v))):
             if not re.search(r"\b(label|write|fill in)\b.{0,18}\b(minutes?|numbers?)\b|minute labels?", task, re.I):
                 toggle("minute_labels", v.get("minute_labels"), "five-minute labels")
@@ -151,9 +154,10 @@ def _options(row, q):
             if not v.get("letters") or v.get("added_letters") is True:
                 toggle("letters", v.get("letters"), "reference letters under " + ("shapes" if shapes else "pictures"))
     elif not v or kind == "specimen_photo":
-        if (order.get("reader_source") or order.get("browser_material") or order.get("humanities_map_id")
-                or re.search(r"\b(count|how many|diagram|label|graph|map|figure|chart|table|measure|scale)\b", task, re.I)):
+        if order.get("reader_source") or order.get("browser_material") or order.get("humanities_map_id"):
             return {}
+        if re.search(r"\b(count|how many|diagram|label|graph|map|figure|chart|table|measure|scale)\b", task, re.I):
+            return layout.pack_space_actions(row, q)
         # Never send the question, key or grade records.
         brief = _brief_for(content, q)
         if brief and lesson_photos.image_enabled():
@@ -165,6 +169,7 @@ def _options(row, q):
             pid = specimen_photos.match(stem)
             if pid and (not brief or specimen_photos.match(brief["description"]) == pid):
                 actions["photo"] = "Use a real photo of " + specimen_photos.get(pid)["name"].lower()
+    actions.update(layout.pack_space_actions(row, q))
     return actions
 
 
@@ -248,6 +253,11 @@ def prepare(row, thread, number, action, review=None, *, package_revision=None):
     target = next(q for q in content["questions"] if q["question_number"] == number)
     if action in ("photo", "illustration"):
         made = _replace_art(row, content, target, action, made, review is not None)
+    elif action.startswith("space_"):
+        settings = target.setdefault("print_layout", {})
+        layout.set_space(settings, action.removeprefix("space_"))
+        if not settings:
+            target.pop("print_layout")
     else:
         v = target["visual"]
         verb, field = action.split("_", 1)
@@ -262,8 +272,16 @@ def prepare(row, thread, number, action, review=None, *, package_revision=None):
             if field == "letters":
                 v["added_letters"] = v[field]
     views = layout.render_copy(row, content)
-    if views["student_html"] == layout.render_copy(row, deepcopy(source))["student_html"]:
+    before = layout.render_copy(row, deepcopy(source))["student_html"]
+    if views["student_html"] == before:
         raise LayoutError("That change would leave the student page the same.")
+    if action.startswith("space_"):
+        # A stylesheet change alone is not evidence the selected writing space actually printed.
+        old, new = q.get("print_layout", {}).get("space"), target.get("print_layout", {}).get("space")
+        for kind in ("lines", "box"):
+            mark = f'<div data-extra-space="{kind}">'
+            if views["student_html"].count(mark) - before.count(mark) != (new == kind) - (old == kind):
+                raise LayoutError("This question cannot show that answer space.")
     rendered = layout.review_id(scope, row, content, views)
     if review is not None:
         if rendered != expected:

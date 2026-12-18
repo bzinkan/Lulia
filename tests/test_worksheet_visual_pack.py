@@ -182,6 +182,74 @@ def test_unit_revises_only_a_local_drawing_and_keeps_other_days_supports(built, 
     assert built.get().json()["support_copies"] == len(data["collection_versions"]) == 4
 
 
+def test_signed_answer_space_preview_and_save_preserve_the_pack_key_and_undo(built, isolated):
+    client = isolated[0][2]
+    url, action = _worksheet(built)
+    source = client.get(url).json()
+    choices = source["editor"]["visual_items"][0]["actions"]
+    assert [a["id"] for a in choices if a["id"].startswith("space_")] == ["space_lines", "space_box"]
+    assert not any(a["uses_ai"] for a in choices if a["id"].startswith("space_"))
+    action["action"] = "space_lines"
+    preview = client.post(url + "/visuals", json=action)
+    assert preview.status_code == 200, preview.text
+    mark = '<div data-extra-space="lines">'
+    assert mark in preview.json()["student_html"] and "three o'clock" not in preview.json()["student_html"]
+    save = {**action, "review": preview.json()["review"]}
+    assert client.post(url + "/visuals", json={**save, "action": "space_box"}).status_code == 409
+    saved = client.post(url + "/visuals", json=save)
+    assert saved.status_code == 200, saved.text
+    new = client.get("/api/v1/assignments/" + saved.json()["assignment_id"]).json()
+    assert new["student_html"] == preview.json()["student_html"]
+    assert new["answer_key"] == source["answer_key"] and "three o'clock" in new["answer_key_html"]
+    assert mark not in new["answer_key_html"] and built.get().json()["ready"]
+    assert client.post(f"/api/v1/next-week/{built.plan}/pack/undo").status_code == 200
+    restored = client.get(url).json()
+    assert restored["editor"]["visual_scope"] == "pack" and restored["student_html"] == source["student_html"]
+
+
+def test_answer_space_restores_the_exact_question_without_changing_other_print_settings():
+    from src.lms_agents.tools import worksheet_visuals as visuals
+    from tests.test_worksheet_visuals import source
+    row = source()
+    assert not any(a["id"].startswith("space_") for item in visuals.items(row) for a in item["actions"])
+    row["plan_id"] = str(uuid4())
+    row["content_json"]["questions"][1]["print_layout"] = {"labels": True}
+    original = deepcopy(row)
+    lined, views, review = visuals.prepare(row, None, 2, "space_lines", package_revision="approved")
+    assert row == original and lined["questions"][0] == original["content_json"]["questions"][0]
+    assert "increases by five minutes" in views["answer_key_html"]
+    assert "increases by five minutes" not in views["student_html"]
+    with pytest.raises(visuals.LayoutError):
+        visuals.prepare(row, None, 2, "space_lines", review, package_revision="different")
+    updated = {**row, "content_json": lined}
+    with pytest.raises(visuals.LayoutError):
+        visuals.prepare(updated, None, 2, "space_lines", package_revision="approved")
+    boxed, shown, _ = visuals.prepare(updated, None, 2, "space_box", package_revision="approved")
+    assert '<div data-extra-space="box">' in shown["student_html"]
+    assert '<div data-extra-space="lines">' not in shown["student_html"]
+    restored, _, _ = visuals.prepare({**row, "content_json": boxed}, None, 2, "space_normal",
+                                     package_revision="approved")
+    assert restored == original["content_json"]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_no_space_options_on_shared_art_or_answers_already_on_the_picture(shared):
+    from src.lms_agents.tools import worksheet_visuals as visuals
+    from tests.test_worksheet_visuals import source
+    row = source()
+    row["plan_id"] = str(uuid4())
+    if shared:
+        row["work_order"]["figures"] = [{"letter": "A"}]
+    else:
+        row["content_json"]["questions"][0]["visual"]["answer_box"] = True
+        row["content_json"]["questions"][1]["options"] = ["A", "B"]
+    assert not any(a["id"].startswith("space_") for item in visuals.items(row, approved_pack=True)
+                   for a in item["actions"])
+    for number in (1, 2):
+        with pytest.raises(visuals.LayoutError):
+            visuals.prepare(row, None, number, "space_lines", package_revision="approved")
+
+
 def test_referenced_figures_and_their_wording_are_out_of_scope():
     from src.lms_agents.tools import worksheet_visuals
     from tests.test_worksheet_visuals import source

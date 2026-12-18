@@ -16,6 +16,44 @@ class LayoutError(ValueError):
     """The requested worksheet change is unavailable."""
 
 
+SPACES = {"lines": "Add ruled lines", "box": "Add a work box", "normal": "Restore normal answer space"}
+
+
+def set_space(settings, value):
+    """Only change the per-item extra space. Keep all required lines and accommodation settings."""
+    if value not in SPACES:
+        raise LayoutError("Choose an available answer space.")
+    if value == "normal":
+        settings.pop("space", None)
+    else:
+        settings["space"] = value
+
+
+def pack_space_actions(row, q):
+    """Offer writing room only on a pack worksheet with a writable, local question."""
+    if not row.get("plan_id"):
+        return {}
+    from src.lms_agents.tools import visual_renderer, week_figures
+    from src.lms_agents.tools.template_renderer import MERMAID_TYPES, answers_on_picture
+
+    content = row["content_json"]
+    order = row.get("work_order") or {}
+    snapshot = order.get("lesson_collection") or {}
+    v = q.get("visual") or {}
+    kind = str(v.get("type") or "").lower()
+    settings = q.get("print_layout", {})
+    if (not isinstance(settings, dict) or settings.get("space", "normal") not in ("normal", "lines", "box")
+            or not str(q.get("question_text") or "").strip()
+            or q.get("options") or q.get("choices") or order.get("delivery") == "student_slides"
+            or content.get("figures") or order.get("figures") or not isinstance(snapshot, dict) or snapshot.get("figures")
+            or week_figures.letter_problems(content)[0]
+            or (v and (kind not in visual_renderer.VISUAL_HANDLERS or kind in MERMAID_TYPES or kind == "file_picture"))
+            or answers_on_picture(q, grade=order.get("grade_level") or row.get("class_grade"))):
+        return {}
+    current = settings.get("space", "normal")
+    return {"space_" + key: title for key, title in SPACES.items() if key != current}
+
+
 def _questions(row, *, approved_pack=False):
     content = row.get("content_json") or {}
     order = row.get("work_order") or {}
@@ -77,7 +115,7 @@ def prepare(row, number, changes):
     q = next(q for q in content["questions"] if q["question_number"] == number)
     options = _item(q, _art_number(content))
     allowed = {"size": options["sizes"], "labels": [True, False] if options["labels_available"] else [],
-               "space": ["normal", "lines", "box"],
+               "space": list(SPACES),
                "art": ["normal", "larger", "compact"] if options["art_available"] else []}
     if not isinstance(q.get("print_layout"), dict):
         q["print_layout"] = {}
@@ -87,7 +125,9 @@ def prepare(row, number, changes):
             raise LayoutError("That adjustment is unavailable for this question.")
         if value == options["settings"][field]:
             continue
-        if field == "size":
+        if field == "space":
+            set_space(layout, value)
+        elif field == "size":
             if value == "normal":
                 q["visual"].pop("size", None)
             else:

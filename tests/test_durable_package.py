@@ -190,6 +190,17 @@ def _offline(monkeypatch, current, prompts):
 
 def test_approved_package_runs_every_worker_with_the_reviewed_data(monkeypatch):
     teacher, group, plan_id = _insert(_data())
+    original_items = _items
+
+    def with_price_table(kind, count):
+        items = original_items(kind, count)
+        if kind == "worksheet":
+            items[0]["visual"] = {"type": "data_table", "headers": ["Pencils", "Cost in cents"],
+                                  "rows": [[i, i * int(q["answer"].split()[0])]
+                                           for i, q in enumerate(items[:2], 3)]}
+        return items
+
+    monkeypatch.setitem(globals(), "_items", with_price_table)
     prompts, current, sent = [], {}, {}
     _offline(monkeypatch, current, prompts)
     jobs = {teacher_guide.EVENT: guide_generation, key_terms.EVENT: key_terms_generation,
@@ -213,7 +224,8 @@ def test_approved_package_runs_every_worker_with_the_reviewed_data(monkeypatch):
     monkeypatch.setattr(inngest_client, "send", send)
     selections = [dict(day="mon", template=k, profiles=["504_extended_time"]) for k in ("worksheet", "student_slides")]
     response = TestClient(app, headers=_auth(teacher)).put(f"/api/v1/next-week/{plan_id}/approve",
-                                                         json={"revision": 1, "collection_versions": selections})
+                                                         json={"revision": 1, "collection_versions": selections,
+                                                               "illustrated_worksheet_days": ["mon"]})
     assert response.status_code == 200, response.text
     result = asyncio.run(plan_approval._handler(_ctx(sent.pop("approval"))))
     assert result["status"] == "complete" and result["final"]["complete"] == 12
@@ -240,6 +252,10 @@ def test_approved_package_runs_every_worker_with_the_reviewed_data(monkeypatch):
     for aid, order, content, key, views, status in rows:
         kind = order.get("delivery") or order["output_template_id"]
         assert status == "complete" and views["answer_key_html"]
+        if kind == "worksheet":
+            assert content["questions"][0]["visual"]["picture_counts"] is True
+            assert 'class="table-count"' in views["student_html"]
+            assert 'class="table-count"' in views["answer_key_html"]
         if kind == "teacher_guide":
             assert not views.get("student_html") and content["guide"]["checked"]
             continue

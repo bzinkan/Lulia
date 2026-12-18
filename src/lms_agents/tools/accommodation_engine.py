@@ -415,6 +415,12 @@ def _verify_support(client, original, modified, mods, instructions, subject, gra
                 q[field] = deepcopy(prior[field])
         if prior.get("visual") and not q.get("visual"):
             raise ValueError("An adapted question lost its illustration.")
+        before, after = prior.get("visual"), q.get("visual")
+        if isinstance(before, dict) and before.get("type") == "data_table" and before.get("picture_counts") is True:
+            from src.lms_agents.tools.visual_renderer import table_quantities
+            if not table_quantities(after):
+                raise ValueError("An adapted question lost its illustrated counts.")
+            after["picture_counts"] = True
         limit = mods.get("reduce_answer_choices")
         if prior.get("options"):
             expected = min(len(prior["options"]), limit) if limit else len(prior["options"])

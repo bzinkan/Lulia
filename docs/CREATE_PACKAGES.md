@@ -30,6 +30,8 @@ Create currently handles one lesson or two to five teaching days in one school w
 
 ## Edit one visual
 
+For illustrated worksheets, Lulia can picture one column of small whole counts in a comparison table. For example, 4 and 6 in a Pencils column produce four and six pencil drawings beside the printed numbers. The table remains readable without the pictures. The renderer uses local art, preserves the numbers in the accessible description and switches to outlines with ink saver. For eligible tables you can add or remove these pictures in **Edit visuals**. In an unused pack, you can also add ruled lines or a work box to an eligible question and restore its original answer space.
+
 From a supported worksheet in Create or the assignment's student view, choose **Edit visuals** and select the question. The choices depend on what can be changed without changing the question. Options include adding or simplifying eligible labels, changing counter pictures, switching to a matching credited specimen photograph or generating a replacement for an eligible illustration. Generating new artwork uses the configured image provider. It is separate from previewing a fixed sample.
 
 Compare the original and the student preview at actual size. Saving keeps the original available. **Save to pack** updates only an eligible, unused worksheet, checks the rest of the package and refreshes its next download. Use Week Plan undo to reverse the swap. A worksheet with linked copies, a shared figure or a used or graded package does not offer that operation. Do not distribute an old ZIP after editing.

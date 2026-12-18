@@ -16,6 +16,36 @@ def source(**fields):
     return row
 
 
+def test_table_pictures_match_the_visible_cells_and_restore_without_changing_data():
+    from src.lms_agents.tools.visual_images import drawing_description
+    table = {"type": "data_table", "headers": ["Pack", "Pencils", "Cost"],
+             "rows": [["A", "4", 160], {"Cost": 210, "Pencils": 6, "Pack": "B", "key": "HIDDEN"}]}
+    row = source(visual=table, question_text="Compare both packs.")
+    changed, views, _ = visuals.prepare(row, None, 1, "add_picture_counts")
+    picture = changed["questions"][0]["visual"]
+    assert picture == {**table, "picture_counts": True}
+    assert drawing_description(picture) == drawing_description(table)
+    for key in ("student_html", "answer_key_html"):
+        rendered = views[key]
+        assert rendered.count('class="pic-ink"') == 10
+        assert rendered.count('class="table-count" aria-hidden="true"') == 2
+        assert "HIDDEN" not in rendered and "160" in rendered and "210" in rendered
+    plain, shown, _ = visuals.prepare({**row, "content_json": changed}, None, 1, "remove_picture_counts")
+    assert shown["student_html"] == visuals.layout.render_copy(row, row["content_json"])["student_html"]
+    assert plain["questions"][0]["visual"]["rows"] == table["rows"]
+
+
+@pytest.mark.parametrize("heading, count", [("Pencils", "3.5"), ("Pencils", ""), ("Pencils", 11),
+                                           ("Dogs", True), ("Pencils", "04"), ("Pencils per box", 3),
+                                           ("Hours", 2), ("Total", 3), ("Pencils", "4 items")])
+def test_do_not_guess_pictures_for_ambiguous_tables(heading, count):
+    table = {"type": "data_table", "headers": ["Pack", heading], "rows": [["A", count], ["B", 6]]}
+    assert not visuals.drawings.table_quantities(table)
+    assert 'class="table-count"' not in visuals.drawings.render_visual({**table, "picture_counts": True})
+    with pytest.raises(visuals.LayoutError):
+        visuals.prepare(source(visual=table), None, 1, "add_picture_counts")
+
+
 def test_clock_does_not_disclose_time_or_change_key():
     row = source()
     before = deepcopy(row)
