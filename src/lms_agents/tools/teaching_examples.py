@@ -14,7 +14,9 @@ import re
 from dataclasses import asdict, dataclass
 from datetime import date
 
-from src.lms_agents.config import reference_arts, reference_communication, reference_discovery, reference_movement
+from src.lms_agents.config import (
+    reference_arts, reference_communication, reference_diagrams, reference_discovery, reference_movement,
+)
 from src.lms_agents.config.reference_visuals import DRAFTS as VISUAL_DRAFTS
 from src.lms_agents.config.teaching_cases import CASES
 from src.lms_agents.tools.assessment_plan import grade_band, subject_family
@@ -58,7 +60,7 @@ class Reference:
     style: str = ""
     weak_response: str = ""
     assessment: str = ""
-    visual: Table | None = None
+    visual: Table | reference_diagrams.Drawing | None = None
     origin: str = "original"
 
 
@@ -147,6 +149,10 @@ def _additional_references():
         family, band = cell.split(".")
         yield f"{cell}.table", Reference(
             "visual", CASES[family, band].formats, (topic,), task, criteria, visual=Table(headers, rows))
+    for key, (topic, task, criteria, model) in reference_diagrams.DRAFTS.items():
+        family, band, _ = key.split(".")
+        yield key, Reference(
+            "visual", CASES[family, band].formats, (topic,), task, criteria, visual=model)
 
 
 _REFERENCES.update(_additional_references())
@@ -163,6 +169,8 @@ def _valid(ref: Reference) -> bool:
     if ref.kind == "exemplar":
         return ref.visual is None
     t = ref.visual
+    if ref.kind == "visual" and not isinstance(t, Table):
+        return reference_diagrams.specification(t) is not None
     return bool(ref.kind == "visual" and isinstance(t, Table) and t.headers and t.rows
                 and all(len(row) == len(t.headers) for row in t.rows)
                 and all(isinstance(text, str) and text.strip() and not re.search(r"[<>]|://|data:", text)
@@ -181,8 +189,18 @@ def review_packet(family: str, band: str, slug: str = "") -> dict:
             raise KeyError(key)
         data = {"id": key, "band": band, "family": family, "method": method,
                 "verification": verification, **asdict(ref)}
-        if ref.visual:
+        if isinstance(ref.visual, Table):
             data["visual"]["type"] = "data_table"
+        elif ref.visual:
+            from src.lms_agents.tools.visual_renderer import render_visual
+            data["visual"], data["drawing_description"] = reference_diagrams.specification(ref.visual)
+            # Bind the specialist's decision to the actual student drawing. Only the
+            # structured model, never markup, can be selected for a future prompt.
+            rendered = render_visual(data["visual"])
+            drawing = re.fullmatch(r'<div class="question-visual">(<svg [^>]+>.*</svg>)</div>', rendered, re.S)
+            if not drawing:
+                raise KeyError(key)
+            data["drawing_svg"] = drawing[1]
     else:
         data = {
             "id": key, "band": band, "family": family,
@@ -289,13 +307,15 @@ def _select(order, *, visual_only=False):
             continue
         if visual_only and kind != "visual":
             continue
+        if kind == "visual" and order.get("visual_type") and order["visual_type"] != packet["visual"]["type"]:
+            continue
         if family == "languages" and not packet.get("course") and not re.search(
                 r"\bspanish\b", f"{subject} {course}", re.I):
             continue
         score = _match(packet, order, normalized, course, codes)
         if score:
             # Only prefer the visual in a tie when this order explicitly asks for one.
-            want_visual = order.get("illustrate_worksheet") is True or order.get("visual_type") == "data_table"
+            want_visual = order.get("illustrate_worksheet") is True or bool(order.get("visual_type"))
             matches.append(((*score, want_visual and kind == "visual"), packet))
     if not matches:
         return None

@@ -224,6 +224,8 @@ def apply_modifications(
         layout["_font_size_min"] = mods.get("font_size_min", 14)
     if mods.get("extra_answer_space"):
         layout["_extra_answer_space"] = True
+    if mods.get("checklist_format"):
+        layout["_checklist_format"] = True
 
     # Formatting-only changes do not require an API request.
     instructions = modification_instructions(profile, grade, structured_visuals=True)
@@ -359,6 +361,8 @@ Respond with ONLY the JSON object."""
         definitions = " • ".join(t["term"] + " — " + t["definition"] for t in terms)
         result["instructions"] = (str(result.get("instructions") or content.get("instructions") or "")
                                   + "\nWord help: " + definitions).strip()
+    # The renderer takes format choices only from the requested profile.
+    result.pop("_checklist_format", None)
     modified = humanities_work.preserve_sources(content, {**content, **result, **layout})
     if content.get("student_support"):
         student_support.omit_extra_scaffolds(modified)

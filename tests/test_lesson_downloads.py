@@ -62,6 +62,19 @@ def test_guide_projection_includes_only_visible_text_and_fits_a_long_table():
             overlap = html.replace("</head>", "<style>table{transform:translateY(-180px)}</style></head>")
             with pytest.raises(lesson_archive.Unavailable, match="board pictures"):
                 lesson_archive._pdf(page, overlap, item)
+            # In a misconception slide the claim is above the table. Its private
+            # explanation and the correct answer must remain in the guide.
+            example = {"wrong": "The first row proves the leaf is alive.",
+                       "why": "PRIVATE explanation", "pictures": [picture]}
+            lead, count = board_print_document({"guide": {"mistake": example}})
+            assert count == 1
+            data = lesson_archive._pdf(page, lead, item)
+            with fitz.open(stream=data, filetype="pdf") as doc:
+                text = doc[0].get_text()
+                assert "Is this right?" in text and "Dead leaf" in text and "PRIVATE" not in text
+            overlap = lead.replace("</head>", "<style>table{transform:translateY(-58px)}</style></head>")
+            with pytest.raises(lesson_archive.Unavailable, match="board pictures"):
+                lesson_archive._pdf(page, overlap, item)
         finally:
             browser.close()
 
@@ -287,6 +300,29 @@ def test_no_partial_downloads_or_unscoped_supports(built, change):
     assert "PRIVATE" not in str(status)
     for audience in ("class", "teacher"):
         assert built.get(f"/{audience}.zip").status_code == 409
+
+
+@pytest.mark.parametrize("report", [
+    {"approved": True, "defects": [{"severity": "blocking", "what": "PRIVATE"}]},
+    {"approved": False, "checks": {"factual_accuracy": {"pass": False, "notes": "PRIVATE"}}},
+    {"approved": False, "checks": {"assessment_revision": {"pass": False}}},
+    {"key_check": {"problems": ["PRIVATE"]}},
+])
+def test_package_stops_for_an_unresolved_non_quiz_review(built, report):
+    built.update("UPDATE assignments SET qa_report=%s WHERE assignment_id=%s", Json(report), built.ids["worksheet"])
+    status = built.get().json()
+    assert not status["ready"] and "PRIVATE" not in str(status)
+    assert built.get("/class.zip").status_code == 409
+
+
+def test_review_copy_and_minor_notes_are_signposted_without_checker_text(built):
+    report = {"approved": False, "checks": {"assessment_revision": {"pass": False}}}
+    built.update("UPDATE assignments SET qa_report=%s WHERE assignment_id=%s", Json(report), built.ids["support"])
+    note = {"approved": True, "defects": [{"severity": "minor", "what": "PRIVATE"}]}
+    built.update("UPDATE assignments SET qa_report=%s WHERE assignment_id=%s", Json(note), built.ids["worksheet"])
+    status = built.get().json()
+    assert status["ready"] and status["support_copies"] == 1
+    assert len(status["review_materials"]) == 1 and "PRIVATE" not in str(status)
 
 
 def test_refresh_race_and_size_guard_cannot_return_stale_data(built, monkeypatch):

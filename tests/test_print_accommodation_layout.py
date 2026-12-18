@@ -36,6 +36,26 @@ def test_format_only_profile_keeps_questions_and_sets_layout_without_a_model(mon
     model_client.assert_not_called()
 
 
+def test_step_boxes_preserve_order_and_stay_out_of_keys(browser):
+    sheet = _sheet(2)
+    sheet["questions"][1]["question_text"] = "Compare.\n1. ☐ Find each sum.\n2. ☐ Explain."
+    sheet["_checklist_format"] = True
+    page = browser.new_page()
+    try:
+        page.route("**/*", lambda route: route.abort())
+        page.emulate_media(media="print")
+        page.set_content(render_template("worksheet", sheet))
+        boxes = page.locator(".question-text .step-box")
+        assert boxes.count() == 3
+        assert boxes.first.bounding_box()["width"] >= 10
+        assert boxes.nth(2).bounding_box()["y"] > boxes.nth(1).bounding_box()["y"]
+        assert "☐" in sheet["questions"][1]["question_text"]
+        page.set_content(render_template("worksheet", sheet, answer_key=True))
+        assert not page.locator(".step-box").count()
+    finally:
+        page.close()
+
+
 @pytest.fixture(scope="module")
 def browser():
     sync_api = pytest.importorskip("playwright.sync_api")

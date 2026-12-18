@@ -323,8 +323,23 @@ def rewriter(work_order: dict, constraints: dict, *, own_questions: bool, client
         user = prompt(content, work_order, f"These are wrong. Fix exactly these and keep everything else:\n{lines}",
                       own_questions=own_questions)
         text = _call_claude(client, DECK_MODEL, system_blocks(constraints, work_order), user, max_tokens=4096)
-        hold = {f["path"] for f in found} if work_order.get("student_support") else None
-        fixed, errors = apply_patch(content, _extract_json(text), own_questions=own_questions, only=hold,
+        packet = bool(work_order.get("package_mode"))
+        hold = {f["path"] for f in found} if packet or work_order.get("student_support") else None
+        patch = _extract_json(text)
+        if packet and isinstance(patch, dict):
+            # The approved plan fixes the sequence. A model can echo a whole deck or
+            # move a changed item to the front. Accept only unambiguous replacements
+            # at the flagged positions, even when the response also includes "keep".
+            for field, kind in (("teach", "teach"), ("questions", "question")):
+                if not isinstance(patch.get(field), list):
+                    continue
+                replacements = {}
+                for item in patch[field]:
+                    n = item.get("from") if isinstance(item, dict) else None
+                    if type(n) is int and "keep" not in item and (kind, n) in hold:
+                        replacements[n] = item if n not in replacements else None
+                patch[field] = [entry for _, entry in sorted(replacements.items()) if entry]
+        fixed, errors = apply_patch(content, patch, own_questions=own_questions, only=hold,
                                     work_order=work_order)
         if errors and not only_soft(errors):
             log.info("[Deck] the fix failed %d checks", len(errors))

@@ -44,6 +44,11 @@ class Material:
     def label(self):
         return f"{week_materials.DAY_NAMES[self.day]} · {week_materials.LABELS[self.template]}"
 
+    @property
+    def needs_review(self):
+        report = self.row.get("qa_report") or {}
+        return bool(self.profile or report.get("approved") is False or report.get("defects"))
+
 
 @dataclass
 class Kit:
@@ -116,6 +121,31 @@ def _reference_day(material, data):
     return material.day
 
 
+def _check_review(material):
+    """A complete job can still contain a blocking defect. Never echo private checker text."""
+    row = material.row
+    report = row.get("qa_report") or {}
+    failed = {k for k, check in (report.get("checks") or {}).items()
+              if isinstance(check, dict) and check.get("pass") is False}
+    problem = Unavailable(f"{material.label} needs review. Open the material and check its flagged items.")
+    if (any(d.get("severity") == "blocking" for d in report.get("defects") or [] if isinstance(d, dict))
+            or (report.get("key_check") or {}).get("problems") or report.get("score") == 0):
+        raise problem
+    if "unreadable_math" in failed:
+        # Re-run this deterministic check with the current renderer. Older versions
+        # misread two currency blanks as one formula. Keep the stored review intact.
+        from src.lms_agents.crews.assignment_crew import _detect_unreadable_math
+        if _detect_unreadable_math(row["content_json"], row["answer_key"], row["output_template_id"]):
+            raise problem
+        if failed == {"unreadable_math"}:
+            return
+    if report.get("approved") is False:
+        # Non-quiz support copies are separate private review drafts by design.
+        if material.profile and failed == {"assessment_revision"} and material.template != "quiz_test":
+            return
+        raise problem
+
+
 def _check(material, owner):
     """Validate the stored mapping before grading_key can fall back to an inline answer."""
     row, kind = material.row, material.template
@@ -136,6 +166,7 @@ def _check(material, owner):
         raise Unavailable(INCOMPLETE)
     if assessment_hold(row):
         raise Unavailable(f"{label} needs review. Open the assessment and check the flagged questions and key.")
+    _check_review(material)
     if kind == "teacher_guide":
         if not (content.get("guide") or {}).get("steps"):
             raise Unavailable(f"{label} needs its teaching steps.")

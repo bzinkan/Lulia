@@ -8,6 +8,7 @@ import json
 import math
 import re
 from copy import deepcopy
+from dataclasses import dataclass
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -173,10 +174,46 @@ def _options(row, q):
     return actions
 
 
-def items(row, *, approved_pack=False):
+def _matching_options(row, q, support):
+    """Intersect independent menus. A matching position or a shared profile is not an item ID."""
+    options = _options(row, q)
+    for copy in support:
+        if not options:
+            return {}
+        adapted = next((item for item in copy["content_json"]["questions"]
+                        if item["question_number"] == q["question_number"]), None)
+        if adapted is None:
+            continue  # The pack check proved this profile retains a reduced subset of the original IDs.
+        if any(k in q and adapted.get(k) != q[k] for k in
+               ("skill", "standard_code", "question_type", "response_mode", "points")):
+            return {}
+        # Allow simplified wording around the same problem and a different print size.
+        # Reject a redrawn problem or a changed stem with no corroborating evidence.
+        visual, other = q.get("visual") or {}, adapted.get("visual") or {}
+        if not isinstance(other, dict):
+            return {}
+        drawing = {k: v for k, v in visual.items() if k != "size"}
+        if drawing != {k: v for k, v in other.items() if k != "size"}:
+            return {}
+        same_text = q.get("question_text") == adapted.get("question_text")
+        if not same_text and (not drawing or q.get("answer") is None or not str(q["answer"]).strip()
+                              or adapted.get("answer") != q["answer"]):
+            return {}
+        own = _options(copy, adapted)
+        options = {k: title for k, title in options.items() if own.get(k) == title}
+        # A checked asset may be reused only for the same subject, description and original question.
+        if ("photo" in options or "illustration" in options) and (
+                not same_text or _brief_for(row["content_json"], q) != _brief_for(copy["content_json"], adapted)
+                or uses_ai(row, q["question_number"], "photo") != uses_ai(copy, q["question_number"], "photo")):
+            options.pop("photo", None)
+            options.pop("illustration", None)
+    return options
+
+
+def items(row, *, approved_pack=False, support=()):
     result = []
     for q in layout._questions(row, approved_pack=approved_pack):
-        if options := _options(row, q):
+        if options := _matching_options(row, q, support):
             result.append({"number": q["question_number"],
                            "actions": [{"id": k, "title": v, "uses_ai": uses_ai(row, q["question_number"], k)}
                                        for k, v in options.items()]})
@@ -229,15 +266,25 @@ def _replace_art(row, content, q, action, made, saving):
     return made
 
 
-def prepare(row, thread, number, action, review=None, *, package_revision=None):
+@dataclass
+class Edition:
+    row: dict
+    number: int | None
+    content: dict
+    views: dict
+    original: str
+
+
+def proposed(row, thread, number, action, review=None, *, package_revision=None, support=()):
     """Authenticate the preview before reading any stored artwork. Invalidate on key, thread or source changes."""
     questions = layout._questions(row, approved_pack=bool(package_revision))
     q = next((q for q in questions if q["question_number"] == number), None)
-    if not q or action not in _options(row, q):
+    if not q or action not in _matching_options(row, q, support):
         raise LayoutError("This change is unavailable for that question. Reopen the visual editor.")
     source = row["content_json"]
     scope = thread or {"thread_id": None, "artifact_ids": [], "updated_at": None}
-    source_id = layout.review_id(scope, row, source, [number, action, row.get("plan_id"), package_revision,
+    linked_ids = [layout.review_id(scope, copy, copy["content_json"], copy.get("design_theme")) for copy in support]
+    source_id = layout.review_id(scope, row, source, [number, action, row.get("plan_id"), package_revision, linked_ids,
                                                        row.get("design_theme"), row.get("class_subject"),
                                                        row.get("class_grade"), row.get("pack_id"), row.get("assigned_date")])
     stale = LayoutError("This preview has changed or expired. Preview the visual again.")
@@ -249,10 +296,35 @@ def prepare(row, thread, number, action, review=None, *, package_revision=None):
             raise stale from None
         if bound != source_id:
             raise stale
+    main, made = _edition(row, number, action, made, saving=review is not None)
+    # Never generate again for a linked copy. Every edition renders its own questions,
+    # accommodations and corrected key. The signature covers every before/after page.
+    editions = [main, *(_edition(copy, number, action, made, saving=True)[0] for copy in support)]
+    rendered = [layout.review_id(scope, e.row, e.content, [e.number, e.original, e.views]) for e in editions]
+    if review is not None:
+        if rendered != expected:
+            raise stale
+        return editions, hashlib.sha256(review.encode()).hexdigest()
+    token = _cipher().encrypt(json.dumps([source_id, made, rendered]).encode()).decode()
+    return editions, token
+
+
+def prepare(row, thread, number, action, review=None, *, package_revision=None):
+    """Single-edition helper for callers without linked support copies."""
+    editions, token = proposed(row, thread, number, action, review, package_revision=package_revision)
+    return editions[0].content, editions[0].views, token
+
+
+def _edition(row, number, action, made, *, saving):
+    source = row["content_json"]
     content = deepcopy(source)
-    target = next(q for q in content["questions"] if q["question_number"] == number)
+    q = next((q for q in source["questions"] if q["question_number"] == number), None)
+    if q is None:
+        views = layout.render_copy(row, content)
+        return Edition(row, None, content, views, views["student_html"]), made
+    target = next(item for item in content["questions"] if item["question_number"] == number)
     if action in ("photo", "illustration"):
-        made = _replace_art(row, content, target, action, made, review is not None)
+        made = _replace_art(row, content, target, action, made, saving)
     elif action.startswith("space_"):
         settings = target.setdefault("print_layout", {})
         layout.set_space(settings, action.removeprefix("space_"))
@@ -282,10 +354,4 @@ def prepare(row, thread, number, action, review=None, *, package_revision=None):
             mark = f'<div data-extra-space="{kind}">'
             if views["student_html"].count(mark) - before.count(mark) != (new == kind) - (old == kind):
                 raise LayoutError("This question cannot show that answer space.")
-    rendered = layout.review_id(scope, row, content, views)
-    if review is not None:
-        if rendered != expected:
-            raise stale
-        return content, views, hashlib.sha256(review.encode()).hexdigest()
-    token = _cipher().encrypt(json.dumps([source_id, made, rendered]).encode()).decode()
-    return content, views, token
+    return Edition(row, number, content, views, before), made

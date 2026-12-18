@@ -34,7 +34,11 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
       if (question) {
         question.style.outline = '2px solid #24827b';
         question.style.outlineOffset = '3px';
-        frame.contentWindow.scrollTo(0, question.getBoundingClientRect().top + frame.contentWindow.scrollY - 24);
+        // Keep the masthead visible when the whole question already fits near the top.
+        const bounds = question.getBoundingClientRect();
+        const top = bounds.top + frame.contentWindow.scrollY;
+        const fits = top + bounds.height + 16 <= frame.clientHeight;
+        frame.contentWindow.scrollTo(0, fits ? 0 : top - 24);
       }
     }
     frame.addEventListener('load', focusItem);

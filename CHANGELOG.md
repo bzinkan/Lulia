@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+- **Linked visual edits and teacher review** (2026-12-18). Review every affected worksheet and shorter copy before one reversible pack edit. Choose shared science diagrams in Week Plan, add writing space, and inspect private first-question samples in Library. Grades explains missing evidence and key changes. The offline collection includes 16 additional diagram drafts.
+
+- **Live package trial** (2026-12-18). Fixed projection checks for claims above diagrams, repairs that could duplicate slides, missing printable checkboxes and currency blanks mistaken for math markup. Read the [scope, results and funding record](docs/K12_FIELD_TRIAL.md#complete-package-repeats).
+
 - **Complete lessons and units** (2026-12-18). Describe a lesson or a two-to-five-day unit in Create. Review the outline, appearance, teaching dates and support copies before approval. Download class files separately from teacher materials and retry an individual failed resource. [Walkthrough and limits](docs/CREATE_PACKAGES.md)
 
-- **Visual editing** (2026-12-18). Compare an eligible worksheet diagram, photo or replacement illustration before saving a revision. Save eligible unused package worksheets back to Week Plan with undo. The offline teaching review tool now includes 50 visual references across 48 subject and grade-band combinations.
+- **Visual editing** (2026-12-18). Compare an eligible worksheet diagram, photo or replacement illustration before saving a revision. Save eligible unused package worksheets back to Week Plan with undo. The offline teaching review tool includes 50 reference tables across 48 subject and grade-band combinations.
 
 - **Teacher-directed export pilots** (2026-12-18). Added restricted Schoology and Teams handoffs with local file checks. Live compatibility testing remains open. [Pilot procedures](docs/ASSESSMENT_EXPORT_PILOT.md)
 

@@ -1005,6 +1005,12 @@ def undo_pack(plan_id: str, teacher_id: str) -> str:
         record = history[-1]
         if _ids(data) != list(record.get("after") or []):
             raise PackProblem("The pack has changed in another way since then, so that change can't be undone here.")
+        if "visual_family" in record:
+            from src.lms_agents.tools import worksheet_visual_pack
+            try:
+                worksheet_visual_pack.guard_undo(cur, plan, record)
+            except worksheet_visual_pack.LayoutError as exc:
+                raise PackProblem(str(exc)) from None
         made = {s["id"]: s for s in _sheets(cur, teacher_id, plan["class_id"], [plan_id])}
         for aid in record.get("created") or []:
             if aid in made and (why := why_kept(made[aid])):

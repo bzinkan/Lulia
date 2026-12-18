@@ -1295,14 +1295,17 @@ def table_quantities(v):
         return None
     headers, rows = v.get("headers"), v.get("rows")
     if (not isinstance(headers, list) or not 2 <= len(headers) <= 3
-            or not all(isinstance(h, str) and 0 < len(h) <= 18 for h in headers)
+            or not all(isinstance(h, str) and (0 < len(h) <= 18 or h.lower() == "butterfly sightings")
+                       for h in headers)
             or len(set(headers)) != len(headers) or not isinstance(rows, list) or not 2 <= len(rows) <= 4):
         return None
     # Closed plural nouns with a single object per bundled picture. A rate, unit, score or date
     # must never be read as a quantity. Two different pictured columns would imply a comparison.
     objects = {"pencils", "pens", "notebooks", "apples", "oranges", "cookies", "bananas",
                "carrots", "strawberries", "cats", "dogs", "rabbits", "birds", "butterflies"}
-    columns = [i for i, h in enumerate(headers) if h.strip().lower() in objects]
+    # Retain the observation unit. A second sighting can be the same individual.
+    sightings = {"butterfly sightings": "butterfly", "bird sightings": "bird"}
+    columns = [i for i, h in enumerate(headers) if h.strip().lower() in objects | sightings.keys()]
     if len(columns) != 1:
         return None
     index = columns[0]
@@ -1316,7 +1319,8 @@ def table_quantities(v):
             return None
         counts.append(int(row[index]))
     word = headers[index].strip().lower()
-    icon = picture_library.picture_svg({"strawberries": "strawberry", "butterflies": "butterfly"}.get(word, word), 22)
+    singular = {"strawberries": "strawberry", "butterflies": "butterfly", **sightings}
+    icon = picture_library.picture_svg(singular.get(word, word), 22)
     if icon and sum(counts) <= 24:
         return index, counts, icon
     return None

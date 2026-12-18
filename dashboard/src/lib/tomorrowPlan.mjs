@@ -4,13 +4,14 @@ import { scopedInsight } from './gradingInsight.mjs';
 // one-question practice link into a recommendation for the whole class.
 export function planningChoices(data) {
   return (data?.skills || []).filter(skill => skill.planning_evidence && skill.needs_look
-    && !skill.limited && !skill.old_key && skill.questions.length >= 2
+    && !skill.limited && !skill.old_key && !skill.evidence_gaps?.length && skill.questions.length >= 2
     && skill.questions.includes(skill.follow_up));
 }
 
 // The server decides whether evidence is current and comparable. Show only
 // complete summaries, and never assume the two assessments had the same roster.
 export function responseComparison(result) {
+  if (result?.gaps?.length) return null;
   const rows = [result?.before, result?.after];
   if (!rows.every(row => row && !row.old_key
     && [row.marked, row.full_credit, row.papers, row.questions].every(Number.isSafeInteger)
@@ -18,6 +19,9 @@ export function responseComparison(result) {
     && row.marked >= Math.max(row.papers, 5 * row.questions) && row.marked <= row.papers * row.questions)) {
     return null;
   }
+  const both = result.complete_on_both;
+  if (both !== undefined && (!Number.isSafeInteger(both) || both < 0
+      || rows.some(row => both > row.papers || both * row.questions + (row.papers - both) > row.marked))) return null;
   return rows.map(row => ({ ...row, percent: Math.round(100 * row.full_credit / row.marked) }));
 }
 

@@ -121,6 +121,7 @@
 .questionLinks a, .skill .action { color: var(--action-terracotta); border: 1px solid var(--border); border-radius: 10px; font-weight: 700; }
 .questionLinks a { padding: 5px 9px; min-width: 30px; text-align: center; }
 .skill a:hover { background: var(--warm-card); text-decoration: underline; }
+.paperChecks { display: grid; gap: 6px; justify-items: start; }
 .choice { grid-column: 1 / -1; margin-top: 4px; font-size: 13px; color: var(--text-mid); }
 .question:target, .compact:target { scroll-margin-top: 100px; background: #fff1db; border-radius: 10px; }
 @media (min-width: 760px) {
@@ -131,6 +132,6 @@
 }
 @media (max-width: 700px) {
   .question, .compact { grid-template-columns: 25px minmax(0,1fr); }
-  .question > .disclosure, .compact > .disclosure { grid-column: 2; }
+  .paperChecks { grid-column: 2; }
   .number { width: 25px; height: 25px; }
 }

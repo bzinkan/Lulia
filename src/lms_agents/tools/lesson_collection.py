@@ -256,6 +256,11 @@ def guidance(order):
     parts = [visual["access"], visual["instruction"], _METHOD[visual["method"]],
              "If a visual teaches the objective, place it beside its task and explain what to interpret or complete. "
              "Make it legible in grayscale. Never reference absent assets or reveal an assessed answer."]
+    if order.get("illustrate_worksheet") and not order.get("delivery"):
+        parts.append("Use the structured visual field for a table or picture model. The renderer draws it, "
+                     "numbers each question and adds any checklist. Do not repeat the table in question text "
+                     "or draw with emoji, pipes or checkbox characters. Keep observation units such as "
+                     "butterfly sightings distinct from counts of individuals.")
     if direction := _DIRECTIONS.get(order.get("collection_item")):
         parts.append(direction)
     if shared := reference(order):

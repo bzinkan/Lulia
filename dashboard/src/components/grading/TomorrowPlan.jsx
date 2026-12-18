@@ -4,18 +4,38 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
-import { skillActions } from '@/lib/assessmentResults.mjs';
-import { summaryAddress } from '@/lib/classSummary.mjs';
+import { evidenceMessage, skillActions } from '@/lib/assessmentResults.mjs';
+import { amount, summaryAddress } from '@/lib/classSummary.mjs';
 import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
 import { planningChoices, tomorrowPreview, responseComparison } from '@/lib/tomorrowPlan.mjs';
 import styles from './ClassSummary.module.css';
 
-function Comparison({ result }) {
+function EvidenceGaps({ result, assignmentId }) {
+  if (!result.gaps?.length) {
+    return <p className={styles.detail}>Both assessments need the same skill and standard, with at least two questions and five approved papers per question.</p>;
+  }
+  return (
+    <div>
+      <strong>Before comparing results</strong>
+      <ul className={styles.detail}>
+        {result.gaps.map((gap, index) => (
+          <li key={index}>
+            <b>{gap.side === 'before' ? 'Original assessment' : 'Exit ticket'}</b> · {evidenceMessage(gap)}
+            {gap.side === 'after' && gap.n > 0 &&
+              <> <a className={styles.origin} href={`#result-${assignmentId}-${gap.n}`}>See question {gap.n}</a></>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Comparison({ result, assignmentId }) {
   if (!result) return null;
   const rows = responseComparison(result);
   return (
     <section className={styles.plan} aria-label="Follow-up results">
-      <h4>Following up on {result.skill}</h4>
+      <h4>{result.skill ? 'Following up on ' + result.skill : 'Follow-up results'}</h4>
       <Link className={styles.origin} href={summaryAddress(result.assignment_id)}>Original results · Question {result.question_number}</Link>
       {rows ? <>
         <dl className={styles.comparison}>
@@ -33,8 +53,11 @@ function Comparison({ result }) {
             </div>
           ))}
         </dl>
-        <p className={styles.detail}>Each bar counts responses. The students and questions may differ between assessments.</p>
-      </> : <p className={styles.detail}>To compare, both assessments need the same skill label and at least two questions with five approved papers each, scored with the current key.</p>}
+        <p className={styles.detail}>
+          {result.complete_on_both != null && <><b>{amount(result.complete_on_both, 'student')}</b> had scores on every compared question in both assessments.{' '}</>}
+          Each bar counts responses. Different questions or students can affect the percentages.
+        </p>
+      </> : <EvidenceGaps result={result} assignmentId={assignmentId} />}
     </section>
   );
 }
@@ -115,7 +138,7 @@ export default function TomorrowPlan({ data }) {
   const skill = eligible.find(s => s.follow_up === selected) || eligible[0];
   return (
     <>
-      <Comparison result={data.followup_comparison} />
+      <Comparison result={data.followup_comparison} assignmentId={data.assignment_id} />
       {!skill && !data.followup_comparison && data.skills?.some(s => s.needs_look) &&
         <p className={styles.detail}>Review these scores before planning for the class. A suggestion needs a repeated difficulty and at least two questions on the same skill, each with five approved papers scored against the current key.</p>}
       {skill && <section className={styles.plan} aria-label="Plan tomorrow">

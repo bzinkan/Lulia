@@ -36,7 +36,13 @@ For illustrated worksheets, Lulia can picture one column of small whole counts i
 
 From a supported worksheet in Create or the assignment's student view, choose **Edit visuals** and select the question. The choices depend on what can be changed without changing the question. Options include adding or simplifying eligible labels, changing counter pictures, switching to a matching credited specimen photograph or generating a replacement for an eligible illustration. Generating new artwork uses the configured image provider. It is separate from previewing a fixed sample.
 
-Compare the original and the student preview at actual size. Saving keeps the original available. **Save to pack** updates only an eligible, unused worksheet, checks the rest of the package and refreshes its next download. Use Week Plan undo to reverse the swap. A worksheet with linked copies, a shared figure or a used or graded package does not offer that operation. Do not distribute an old ZIP after editing.
+Use **Before**, **After** or **Compare** to inspect the original and the proposed student page. **Actual size** enlarges the drawing. For a linked worksheet, open each copy and choose **Mark reviewed**. Lulia matches the original question even on a reordered worksheet. A shorter copy that omits the question stays unchanged and still needs review. A conflicting drawing or a stale preview stops the save.
+
+**Save to pack** writes all reviewed versions together. The original remains available. Download a fresh ZIP after a change. In Week Plan, choose **Undo last change** to restore the earlier set before use. Changes to previously used or graded work remain locked. The preview and save never change an answer or publish to a class.
+
+## Choose shared diagrams before approval
+
+In a supported science outline, open the shared diagram controls. Leave the automatic choice in place, turn diagrams off or choose up to two library diagrams and the lessons where each should appear. Choose line art for screens too if needed. The list identifies which lesson materials use each diagram, including review warm-ups that follow an earlier lesson. Check your selection again after revising a day. These choices become part of the approved revision. To protect existing materials, shared diagrams cannot be swapped after generation.
 
 ## Verification
 

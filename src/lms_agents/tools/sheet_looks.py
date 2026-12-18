@@ -635,6 +635,12 @@ body.look-field_notes .sheet .packet-grid .question { border: 1px solid #BDBDBD;
 body.look-field_notes .sheet .packet-grid .question-visual, body.look-field_notes .sheet .packet-grid .answer-line { margin-left: 0; }
 body.look-field_notes .sheet .packet-grid .answer-line { margin-top: auto; }
 body.look-field_notes .sheet .packet-grid .closing-cell > div:first-child { display: block; }
+body.look-field_notes .sheet.packet-key .question,
+body.look-field_notes .sheet.packet-key .question:last-of-type { padding: 6px 0; }
+body.look-field_notes .sheet.packet-key .question-visual { margin-top: 4px; margin-bottom: 3px; }
+body.look-field_notes .sheet.packet-key .question-visual :is(th, td) { padding: 4px 8px; }
+body.look-field_notes .sheet.packet-key .key-answer { margin-top: 3px; }
+body.look-field_notes .sheet.packet-key .day-head { padding: 6px 10px; }
 body.look-field_notes .sheet .card.task-card { border: 1.4px solid #151515; border-radius: 6px; }
 body.look-field_notes .sheet .card.task-card .question-text { font-size: max(10pt, var(--accommodation-font-min, 0pt)); }
 body.look-field_notes .sheet .card.task-card .answer-line, body.look-field_notes .sheet .card.task-card .key-answer { margin-left: 0; }

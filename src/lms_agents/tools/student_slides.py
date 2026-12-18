@@ -50,6 +50,8 @@ HAND_IN_PROMPT = "Check your work. Follow your teacher’s directions to turn it
 _POINTS_AT = re.compile(r"\b(?:this|that|the|these|those|each|both|two|first|second|other)\s+(?:pictures?|images?|photos?)\b"
                         r"|\b(?:in|on) this\b", re.I)
 _POINTS_AT_TWO = re.compile(r"\b(?:these|those|each|both|two|first|second|other)\s+(?:pictures?|images?|photos?)\b", re.I)
+_LOOK_FIRST = re.compile(
+    r"^(?:notice|look at|observe|point to) (?:the|these|those) [^.!?\d]{1,100}[.!] +(?=[A-Z])", re.I)
 
 
 # Told to the writer after the Topic, so every question can be answered by typing. Never shown to a teacher
@@ -255,6 +257,10 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
         kind = item.get("kind") if item.get("kind") in TUTORIAL_LABELS else "idea"
         # Each line keeps its place in the stored slide, so a word typed on the preview goes back to it (Phase 186).
         lines = [(n, line) for n, line in enumerate(item.get("lines") or []) if isinstance(line, str)]
+        if item.get("pictures") and len(shown) < len(item["pictures"]):
+            # A painting can be referenced indirectly ("Notice the wrappers. Each pack
+            # gets one row."). Keep the independent explanation and its original edit key.
+            lines = [(n, _LOOK_FIRST.sub("", line, count=1)) for n, line in lines]
         if not shown:
             # A slide whose picture could not be made never talks about it; a hook or a last look is only its picture.
             if kind in ("hook", "look"):
@@ -264,7 +270,9 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
                 continue
         if kind == "compare" and len(shown) < 2:
             kind = "idea"
-            lines = [(n, line) for n, line in lines if not _POINTS_AT_TWO.search(line)] or lines[:1]
+            lines = [(n, line) for n, line in lines if not _POINTS_AT_TWO.search(line)]
+            if not lines:
+                continue
         shown = shown[:2 if kind == "compare" else 1]
         captions, photos = captions[:len(shown)], photos[:len(shown)]
         page = _tutorial_layout(kind, item["title"], [line for _, line in lines], shown, with_picture)

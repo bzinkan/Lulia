@@ -126,6 +126,9 @@ def test_key_changed_while_model_was_working(room):
     assert summary["to_name"] == 1
     assert summary["patterns"][0]["example"]["key"] == "1/4"
     assert summary["patterns"][0]["label"] is None
+    held = LabelsClient()
+    _name(scope, held)
+    assert not held.calls
 
 
 def test_simultaneous_opens_share_call(room):

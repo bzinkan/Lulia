@@ -175,15 +175,21 @@ def review_id(thread, row, content, views):
     return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def store_copy(conn, thread, row, content, views, *, visual_review=None):
+def store_copy(conn, thread, row, content, views, *, visual_review=None, linked_parent=None):
     """Insert a new worksheet on the caller's transaction, without publishing or committing it."""
     from src.lms_agents.crews import assignment_crew as crew
     from src.lms_agents.tools.assignment_refiner import _work_order_from_row
 
-    source_id = str(row["assignment_id"])
+    # A pack support copy belongs to the newly reviewed class sheet. The previous
+    # copy stays paired with its original parent for one-step undo.
+    source_id = str(linked_parent or row["assignment_id"])
     version = int(row.get("version") or 1) + 1
     order = _work_order_from_row(row)
     kind = "VISUAL" if visual_review else "LAYOUT"
+    if linked_parent:
+        if not (visual_review and order.get("plan_id") and order.get("week_version_profile")):
+            raise LayoutError("This copy needs its reviewed class worksheet.")
+        kind = f"ACCOM-{order['week_version_profile']}"
     order.update(work_order_id=f"{kind}-{source_id[:8]}-{uuid4().hex[:6]}", source_assignment_id=source_id,
                  design_theme=row.get("design_theme") or order["design_theme"], output_template_id="worksheet",
                  standards_ids=row.get("standards_ids") or [],

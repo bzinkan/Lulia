@@ -87,6 +87,21 @@ def takes(template_id: Any) -> bool:
     return str(template_id or "") in TAKES
 
 
+def previous_review(mode, day, previous):
+    """A unit warm-up reviews the preceding lesson when both days belong to this package."""
+    topic = (day.get("warm_up_review") or {}).get("topic")
+    if (mode in ("lesson", "unit") and previous and topic
+            and all((d.get("package_request") or {}).get("mode") == mode for d in (previous, day))
+            and topic == (previous.get("topic") or previous.get("title"))):
+        return previous
+    return None
+
+
+def prints_diagram(template, variant=None):
+    return ((takes(template) or template in ("student_slides", "challenge", "fluency"))
+            and (not variant or takes(variant) or variant in ("student_slides", "challenge", "fluency")))
+
+
 def _kind(order: dict) -> str:
     if (order.get("delivery") or order.get("output_template_id")) == "student_slides":
         return "student_slides"
@@ -577,14 +592,21 @@ def ensure_for_plan(plan_id: str, *, client=None, image_client=None) -> dict:
 def items_of(plan_data: Any) -> list[dict]:
     block = plan_data.get(FIELD) if isinstance(plan_data, dict) else None
     items = block.get("items") if isinstance(block, dict) else None
-    return [f for f in items or [] if _usable(f)]
+    usable = [f for f in items or [] if _usable(f)]
+    if isinstance(block, dict) and block.get("source") == "library" and len(usable) != len(items or []):
+        raise ValueError("A shared diagram is unavailable. Review the lesson before building.")
+    return usable
 
 
 def _usable(f: Any) -> bool:
     from src.lms_agents.tools import science_drawings as sd
     from src.lms_agents.tools import specimen_photos
-    return (isinstance(f, dict) and str(f.get("letter") or "") in LETTERS and bool(f.get("caption"))
-            and (specimen_photos.is_id(f.get("photo")) if f.get("photo") else bool(sd._KEY.match(str(f.get("key") or "")))))
+    if not isinstance(f, dict) or f.get("letter") not in tuple(LETTERS) or not f.get("caption"):
+        return False
+    if f.get("diagram"):
+        from src.lms_agents.tools.week_diagrams import uri
+        return not f.get("photo") and bool(uri(f))
+    return specimen_photos.is_id(f.get("photo")) if f.get("photo") else bool(sd._KEY.match(str(f.get("key") or "")))
 
 
 def is_photo(f: Any) -> bool:
@@ -594,7 +616,7 @@ def is_photo(f: Any) -> bool:
 def for_day(plan_data: Any, day: Any) -> list[dict]:
     """The figures a day's materials print, in letter order, as a work order carries them."""
     day = day_key(day)
-    return [{k: f[k] for k in ("letter", "caption", "show", "job", "key", "photo", "w", "h", "of") if k in f}
+    return [{k: f[k] for k in ("letter", "caption", "show", "job", "key", "photo", "w", "h", "of", "diagram", "display") if k in f}
             for f in items_of(plan_data) if day in (f.get("days") or [])]
 
 
@@ -610,7 +632,7 @@ def attach(content: Any, work_order: Optional[dict]) -> Any:
     """The content with its work order's figures on it (code's copy, never the writer's). Unchanged without any."""
     figures = [f for f in (work_order or {}).get(FIELD) or [] if _usable(f)]
     if isinstance(content, dict) and figures:
-        content[FIELD] = [{k: f[k] for k in ("letter", "caption", "show", "key", "photo", "w", "h", "of") if k in f}
+        content[FIELD] = [{k: f[k] for k in ("letter", "caption", "show", "key", "photo", "w", "h", "of", "diagram", "display") if k in f}
                           for f in figures]
     return content
 
@@ -761,6 +783,9 @@ def plates_html(figures: list[dict], *, size: str = "sheet", note: bool = True, 
             credit = specimen_photos.credit(f["photo"])
             if not credit:
                 continue
+        elif f.get("diagram"):
+            from src.lms_agents.tools.week_diagrams import uri
+            colour_uri, ink = uri(f), uri(f, ink=True)
         else:
             colour_uri = sd.picture_uri(f["key"])
             ink = sd.picture_uri(f["key"], ink=True) or colour_uri
@@ -823,12 +848,22 @@ def _side_by_side(shown: list[dict], *, ink: bool = False) -> str:
             credit = specimen_photos.credit(f["photo"]) if is_photo(f) else ""
             if is_photo(f):
                 raw = specimen_photos.raw(f["photo"], ink=ink) if credit else b""
+            elif f.get("diagram"):
+                from src.lms_agents.tools.week_diagrams import uri
+                data = uri(f, ink=ink)
+                raw = base64.b64decode(data.split(",", 1)[1]) if data else b""
             else:
                 raw = sd._read(f["key"])
                 raw = sd._ink(raw) if raw and ink else raw
             if raw:
                 with Image.open(io.BytesIO(raw)) as im:
-                    im = im.convert("RGB")
+                    if f.get("diagram"):
+                        # The line drawing uses a transparent background. Flatten onto paper for JPEG exports.
+                        layer = im.convert("RGBA")
+                        im = Image.new("RGB", layer.size, "white")
+                        im.paste(layer, mask=layer.getchannel("A"))
+                    else:
+                        im = im.convert("RGB")
                     im.thumbnail((640, 460))
                     pictures.append((f, im.copy(), credit))
         if not pictures:

@@ -46,6 +46,19 @@ def test_do_not_guess_pictures_for_ambiguous_tables(heading, count):
         visuals.prepare(source(visual=table), None, 1, "add_picture_counts")
 
 
+def test_observation_table_keeps_sightings_distinct_from_population():
+    from src.lms_agents.tools.lesson_collection import guidance
+    table = {"type": "data_table", "headers": ["Day", "Butterfly sightings"], "picture_counts": True,
+             "rows": [["Monday", 3], ["Tuesday", 5], ["Wednesday", 4]]}
+    html = visuals.drawings.render_visual(table)
+    assert "Butterfly sightings" in html
+    assert [cell.count('class="pic-ink"') for cell in html.split("<tr>")[2:]] == [3, 5, 4]
+    for label in ("Sightings", "Birds per hour", "Butterfly sightings per hour", "Butterfly population"):
+        assert not visuals.drawings.table_quantities({**table, "headers": ["Day", label]})
+    assert not visuals.drawings.table_quantities({**table, "headers": ["Bird sightings", "Butterfly sightings"]})
+    assert "structured visual field" in guidance({"subject": "Science", "grade_level": "3", "illustrate_worksheet": True})
+
+
 def test_clock_does_not_disclose_time_or_change_key():
     row = source()
     before = deepcopy(row)
@@ -191,6 +204,38 @@ def test_paid_preview_never_repeats_on_save_or_silently_swaps_generated_for_phot
     assert len(calls) == 2
 
 
+def test_linked_illustration_is_checked_once_and_review_covers_every_render(monkeypatch):
+    row = source(visual=None, question_text="Describe the outline of cheek cells.")
+    row["plan_id"] = str(uuid4())
+    row["work_order"]["subject"] = "Science"
+    row["content_json"].update(instructional_image={"question_number": 1, "description": "Cheek cells under a microscope."},
+                               worksheet_artwork="/9j/AAAA")
+    linked = deepcopy(row)
+    linked["assignment_id"] = str(uuid4())
+    linked["content_json"]["instructions"] = "Start with the edge."
+    linked["work_order"]["week_version_profile"] = "ell_beginner"
+    group = {"package_revision": "current", "support": [linked]}
+    calls = []
+    def paint(shows, **kwargs):
+        calls.append(shows)
+        return {shows[0]: {"key": lesson_photos.store_key("test"), "w": 300, "h": 200}}
+    monkeypatch.setattr(lesson_photos, "image_enabled", lambda: True)
+    monkeypatch.setattr(lesson_photos, "paint", paint)
+    monkeypatch.setattr(lesson_photos, "art", lambda _: "/9j/CCCC")
+    editions, token = visuals.proposed(row, None, 1, "illustration", **group)
+    assert len(editions) == 2 and all("/9j/CCCC" in ed.views["student_html"] for ed in editions)
+    assert "Start with the edge." in editions[1].views["student_html"]
+    assert "Start with the edge." not in editions[0].views["student_html"]
+    assert visuals.proposed(row, None, 1, "illustration", token, **group)[0] == editions
+    linked["key_corrections"] = {"2": "five more minutes"}
+    with pytest.raises(visuals.LayoutError):
+        visuals.proposed(row, None, 1, "illustration", token, **group)
+    linked["content_json"]["instructional_image"]["description"] = "A different specimen under the microscope."
+    with pytest.raises(visuals.LayoutError):
+        visuals.proposed(row, None, 1, "illustration", **group)
+    assert len(calls) == 1 and "Start with" not in calls[0][0]
+
+
 def test_library_only_cannot_paint_even_on_unmatched_check(monkeypatch):
     monkeypatch.setattr(lesson_photos, "make", lambda *a, **kw: pytest.fail("an illustration was substituted"))
     monkeypatch.setattr(lesson_photos, "library_photo", lambda *a, **kw: None)
@@ -247,8 +292,9 @@ def test_private_preview_and_assignment_and_create_save():
     preview = owner.post(url, json=body)
     assert preview.status_code == 200, preview.text
     proposal = preview.json()
-    assert set(proposal) == {"review", "student_html"}
-    assert "3:00" not in proposal["student_html"]
+    assert set(proposal) == {"review", "student_html", "original_student_html", "support_previews"}
+    assert not proposal["support_previews"] and proposal["original_student_html"] != proposal["student_html"]
+    assert all("3:00" not in proposal[field] for field in ("student_html", "original_student_html"))
     commit = {**body, "review": proposal["review"]}
     assert owner.post(url, json={**commit, "thread_id": thread}).status_code == 409
     saved = owner.post(url, json=commit)

@@ -93,7 +93,7 @@ def test_pack_visual_revises_only_one_slot_and_export_then_undo(built, isolated,
     assert client.get(url).json()["editor"]["visual_scope"] == "pack"
 
 
-def test_reject_support_issued_graded_and_reused(built, isolated, accounts):
+def test_reject_mismatched_support_issued_graded_and_reused(built, isolated, accounts):
     client = isolated[0][2]
     url, action = _worksheet(built, linked=True)
     assert not client.get(url).json()["editor"].get("visual_items")
@@ -260,3 +260,199 @@ def test_referenced_figures_and_their_wording_are_out_of_scope():
         worksheet_visuals.prepare(row, None, 1, "add_minute_labels", package_revision="approved")
     with pytest.raises(worksheet_visuals.LayoutError):
         worksheet_visuals.prepare(row, None, 1, "add_minute_labels")
+
+
+PROFILES = ["ell_beginner", "iep_reading_reduced"]
+
+
+def _family(built, accounts):
+    """The same problem has a simpler stem on a second page and is omitted from a third."""
+    url, action = _worksheet(built, linked=True)
+    parent, english, reduced = built.ids["worksheet"], built.ids["support"], str(uuid4())
+    data = deepcopy(built.data)
+    data["collection_versions"]["mon"]["worksheet"] = PROFILES
+    built.update("UPDATE lesson_plans SET plan_data=%s WHERE plan_id=%s", Json(data), built.plan)
+    built.update("""INSERT INTO assignments (assignment_id, teacher_id, class_id, plan_id, work_order_id, work_order,
+                       title, output_template_id, output_format, status, source_assignment_id, file_paths, qa_report)
+                     SELECT %s, teacher_id, class_id, plan_id, 'ACCOM-iep_reading_reduced', work_order,
+                            title, output_template_id, output_format, status, source_assignment_id, file_paths, qa_report
+                     FROM assignments WHERE assignment_id=%s""", reduced, english)
+    first = {"question_number": 1, "question_text": "What time does this clock show?", "points": 1,
+             "answer": "3:00", "visual": {"type": "clock", "time": "3:00"}}
+    second = {"question_number": 2, "question_text": "How many minutes are there in one hour?",
+              "points": 1, "answer": "60"}
+    easier = {**first, "question_text": "What time is it?", "visual": {**first["visual"], "size": "large"}}
+    for aid, questions, directions, correction in (
+        (parent, [first, second], "Tell time.", {"1": "three o'clock"}),
+        (english, [second, easier], "Start with the short hand.", {"1": "three exactly"}),
+        (reduced, [second], "Write your answer.", {"2": "sixty minutes"}),
+    ):
+        work, work_id = _read(accounts, "SELECT work_order,work_order_id FROM assignments WHERE assignment_id=%s", aid)[0]
+        work.update(work_order_id=work_id, question_count=len(questions), design_theme="retro_earth")
+        if aid == parent:
+            work.update(week_versions=True, accommodation_versions=PROFILES)
+        elif aid == reduced:
+            work.update(week_version_profile="iep_reading_reduced")
+        content = {"title": "Clock practice", "questions": questions, "instructions": directions}
+        key = {"answer_key": [{"question_number": q["question_number"], "correct_answer": q["answer"],
+                                "points": 1} for q in questions]}
+        built.update("""UPDATE assignments SET title='Clock practice', work_order=%s, content_json=%s, questions=%s,
+                        answer_key=%s, key_corrections=%s, version=1, design_theme='retro_earth'
+                        WHERE assignment_id=%s""", Json(work), Json(content), Json(questions), Json(key), Json(correction), aid)
+    return url, action, [parent, english, reduced]
+
+
+def test_linked_preview_changes_only_retained_items_and_undo_restores_entire_family(built, isolated, accounts):
+    client = isolated[0][2]
+    url, action, ids = _family(built, accounts)
+    editor = client.get(url).json()["editor"]
+    assert editor["visual_scope"] == "pack" and editor["visual_support_count"] == 2
+    assert built.other.post(url + "/visuals", json=action).status_code == 404
+    for child in ids[1:]:
+        endpoint = "/api/v1/assignments/" + child
+        assert not client.get(endpoint).json()["editor"].get("visual_items")
+        assert client.post(endpoint + "/visuals", json=action).status_code == 409
+    states = "SELECT content_json,answer_key,key_corrections,qa_report,xmin::text FROM assignments WHERE assignment_id=%s"
+    originals = [_read(accounts, states, aid)[0] for aid in ids]
+    before = built.get().json()
+    result = client.post(url + "/visuals", json=action)
+    assert result.status_code == 200, result.text
+    preview = result.json()
+    english, reduced = preview["support_previews"]
+    assert english["status"] == "changed" and english["number"] == 1
+    assert ">55</text>" in english["student_html"] and ">55</text>" not in english["original_student_html"]
+    assert "Start with the short hand." in english["student_html"]
+    assert reduced["status"] == "skipped" and reduced["number"] is None and "omits question 1" in reduced["reason"]
+    assert reduced["student_html"] == reduced["original_student_html"] and ">55</text>" not in reduced["student_html"]
+    assert [e["profile"] for e in preview["support_previews"]] == PROFILES
+    for page in (preview, english, reduced):
+        for field in ("original_student_html", "student_html"):
+            assert all(private not in page[field] for private in (
+                "three o'clock", "three exactly", "sixty minutes", english["label"], reduced["label"], *PROFILES))
+    save = {**action, "review": preview["review"], "reviewed_profiles": PROFILES}
+    for incomplete in ([], PROFILES[:1], [PROFILES[0]] * 2, ["ell_beginner", "504_extended_time"]):
+        assert client.post(url + "/visuals", json={**save, "reviewed_profiles": incomplete}).status_code == 409
+    saved = client.post(url + "/visuals", json=save)
+    assert saved.status_code == 200, saved.text
+    new = saved.json()["assignment_id"]
+    assert client.post(url + "/visuals", json=save).status_code == 409
+    rows = _read(accounts, """SELECT assignment_id::text, work_order, file_paths FROM assignments
+                             WHERE source_assignment_id=%s ORDER BY work_order->>'week_version_profile'""", new)
+    assert len(rows) == 2
+    for index, (aid, order, views) in enumerate(rows, start=1):
+        assert order["source_assignment_id"] == new and order["week_version_profile"] == PROFILES[index - 1]
+        assert views["student_html"] == preview["support_previews"][index - 1]["student_html"]
+        assert ("three exactly" if index == 1 else "sixty minutes") in views["answer_key_html"]
+        stored = _read(accounts, states, aid)[0]
+        assert stored[1:4] == originals[index][1:4]
+        expected = deepcopy(originals[index][0])
+        if index == 1:
+            expected["questions"][1]["visual"]["minute_labels"] = True
+        assert stored[0] == expected
+    assert [_read(accounts, states, aid)[0] for aid in ids] == originals
+    current = built.get().json()
+    assert current["ready"] and current["support_copies"] == 2 and current["revision"] != before["revision"]
+    assert client.get("/api/v1/assignments/" + new).json()["editor"]["visual_support_count"] == 2
+    assert client.post(f"/api/v1/next-week/{built.plan}/pack/undo").status_code == 200
+    assert built.get().json()["ready"] and client.get(url).json()["editor"]["visual_support_count"] == 2
+    from src.lms_agents.tools.week_replace import RETIRED
+    assert _read(accounts, "SELECT status FROM assignments WHERE assignment_id=ANY(%s::uuid[])",
+                 [new, rows[0][0], rows[1][0]]) == [(RETIRED,)] * 3
+
+
+def test_linked_copy_use_or_key_change_blocks_save_and_partial_writes_roll_back(built, isolated, accounts, monkeypatch):
+    from src.lms_agents.tools import worksheet_layout as layout
+    client = isolated[0][2]
+    url, action, ids = _family(built, accounts)
+    visual = url + "/visuals"
+    preview = client.post(visual, json=action).json()
+    save = {**action, "review": preview["review"], "reviewed_profiles": PROFILES}
+    built.update("UPDATE assignments SET key_corrections=%s WHERE assignment_id=%s", Json({"2": "60 minutes"}), ids[2])
+    assert client.post(visual, json=save).status_code == 409
+    preview = client.post(visual, json=action).json()
+    save["review"] = preview["review"]
+    built.update("INSERT INTO assignment_events(assignment_id, teacher_id, kind) VALUES (%s,%s,'send')", ids[1], built.owner)
+    try:
+        assert client.post(visual, json=save).status_code == 409
+        assert not client.get(url).json()["editor"].get("visual_items")
+    finally:
+        built.update("DELETE FROM assignment_events WHERE assignment_id=%s", ids[1])
+    original, calls = layout.store_copy, []
+    def reject_last(*args, **kwargs):
+        calls.append(kwargs.get("linked_parent"))
+        if len(calls) == 3:
+            raise layout.LayoutError("Cannot prepare the final copy.")
+        return original(*args, **kwargs)
+    monkeypatch.setattr(layout, "store_copy", reject_last)
+    before = built.get().json()["revision"]
+    assert client.post(visual, json=save).status_code == 409
+    assert len(calls) == 3 and built.get().json()["revision"] == before
+    assert not _read(accounts, "SELECT 1 FROM assignments WHERE plan_id=%s AND work_order ? 'visual_review'", built.plan)
+
+
+def test_linked_version_cannot_substitute_another_clock_or_manufacture_an_omission(built, isolated, accounts):
+    client = isolated[0][2]
+    url, action, ids = _family(built, accounts)
+    assert client.get(url).json()["editor"]["visual_support_count"] == 2
+    built.update("""UPDATE assignments SET content_json=jsonb_set(content_json, '{questions,1,visual,time}', '"8:00"')
+                    WHERE assignment_id=%s""", ids[1])
+    assert client.post(url + "/visuals", json=action).status_code == 409
+    built.update("""UPDATE assignments SET content_json=content_json #- '{questions,1}',
+                    answer_key=answer_key #- '{answer_key,1}' WHERE assignment_id=%s""", ids[1])
+    assert client.post(url + "/visuals", json=action).status_code == 409
+    assert not client.get(url).json()["editor"].get("visual_items")
+
+
+def test_linked_answer_space_uses_item_id_and_protects_both_generations_on_undo(built, isolated, accounts):
+    client = isolated[0][2]
+    url, action, ids = _family(built, accounts)
+    action.update(number=2, action="space_box")
+    result = client.post(url + "/visuals", json=action)
+    assert result.status_code == 200, result.text
+    preview = result.json()
+    mark = '<div data-extra-space="box">'
+    for item in (preview, *preview["support_previews"]):
+        assert mark not in item["original_student_html"] and item["student_html"].count(mark) == 1
+    assert all(p["number"] == 2 and p["status"] == "changed" for p in preview["support_previews"])
+    save = {**action, "review": preview["review"], "reviewed_profiles": PROFILES}
+    # Reuse outside this plan after preview is a real use, even without a generation status change.
+    for aid in (ids[0], ids[2]):
+        built.update("INSERT INTO assignment_reuses (assignment_id,class_id) VALUES (%s,%s)", aid, built.group)
+        try:
+            assert client.post(url + "/visuals", json=save).status_code == 409
+        finally:
+            built.update("DELETE FROM assignment_reuses WHERE assignment_id=%s", aid)
+    saved = client.post(url + "/visuals", json=save)
+    assert saved.status_code == 200, saved.text
+    new = saved.json()["assignment_id"]
+    rows = _read(accounts, """SELECT assignment_id::text, questions, file_paths FROM assignments
+                             WHERE source_assignment_id=%s OR assignment_id=%s""", new, new)
+    assert len(rows) == 3
+    for aid, questions, views in rows:
+        assert mark not in views["answer_key_html"]
+        assert [q["question_number"] for q in questions if q.get("print_layout") == {"space": "box"}] == [2]
+    undo = f"/api/v1/next-week/{built.plan}/pack/undo"
+    for aid in [*ids, *(row[0] for row in rows)]:
+        built.update("INSERT INTO assignment_reuses (assignment_id,class_id) VALUES (%s,%s)", aid, built.group)
+        try:
+            assert client.post(undo).status_code == 409
+        finally:
+            built.update("DELETE FROM assignment_reuses WHERE assignment_id=%s", aid)
+    assert client.post(undo).status_code == 200
+    assert client.get(url).json()["editor"]["visual_support_count"] == 2
+
+
+@pytest.mark.parametrize("prior", [True, False])
+def test_visual_undo_refuses_a_revised_support_key_on_either_generation(built, isolated, accounts, prior):
+    client = isolated[0][2]
+    url, action, ids = _family(built, accounts)
+    preview = client.post(url + "/visuals", json=action).json()
+    saved = client.post(url + "/visuals", json={**action, "review": preview["review"], "reviewed_profiles": PROFILES})
+    new = saved.json()["assignment_id"]
+    target = ids[1] if prior else _read(accounts, """SELECT assignment_id::text FROM assignments
+        WHERE source_assignment_id=%s AND work_order->>'week_version_profile'='ell_beginner'""", new)[0][0]
+    built.update("UPDATE assignments SET key_corrections=%s WHERE assignment_id=%s", Json({"1": "3 o'clock"}), target)
+    before = built.get().json()["revision"]
+    assert client.post(f"/api/v1/next-week/{built.plan}/pack/undo").status_code == 409
+    assert built.get().json()["revision"] == before
+    assert client.get("/api/v1/assignments/" + new).json()["editor"]["visual_support_count"] == 2

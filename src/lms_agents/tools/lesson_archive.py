@@ -58,6 +58,7 @@ def summary(kit: Kit):
             "teaching_slides": sum(item.material.template == "slide_deck" for item in items),
             "response_slides": sum(item.material.template == "student_slides" for item in items),
             "support_copies": sum(bool(m.profile) for m in kit.materials),
+            "review_materials": list(dict.fromkeys(m.label for m in kit.materials if m.needs_review and not m.profile)),
             "guides": sum(m.template == "teacher_guide" for m in kit.materials),
             "keys": sum(f.teacher and f.material.template != "teacher_guide" for f in files(kit, True))}
 
@@ -103,12 +104,16 @@ def _pdf(page, html: str, item: File):
                     """slides => slides.some(s => {
                       const r = s.getBoundingClientRect();
                       const title = s.querySelector(':scope > h1')?.getBoundingClientRect();
-                      const line = s.querySelector(':scope > .line')?.getBoundingClientRect();
+                      // A misconception precedes its drawing. A worked result follows it.
+                      const line = s.querySelector(':scope > .line');
+                      const bounds = line?.getBoundingClientRect();
+                      const first = line?.classList.contains('first');
                       return Array.from(s.querySelectorAll('h1, p, img, table, .question-visual, .mid > *')).some(el => {
                         const b = el.getBoundingClientRect();
                         const inMiddle = el.closest('.mid');
                         return b.width && b.height && ((inMiddle && title && b.top < title.bottom-1) ||
-                               (inMiddle && line && b.bottom > line.top+1) || b.x < r.x-1 || b.y < r.y-1 ||
+                               (inMiddle && bounds && (first ? b.top < bounds.bottom-1 : b.bottom > bounds.top+1)) ||
+                               b.x < r.x-1 || b.y < r.y-1 ||
                                b.bottom > r.bottom+1 || b.right > r.right+1);
                       });
                     })""")):
@@ -136,9 +141,12 @@ def _private_index(kit: Kit):
     if any(m.template == "teacher_guide" for m in kit.materials):
         lines += ["", "When a guide calls for board pictures, open its Board pictures PDF in Guides.",
                   "Project one page at a time. Keep the guide itself private."]
+    reviews = [m for m in kit.materials if m.needs_review and not m.profile]
+    if reviews:
+        lines += ["", "Double-check these materials before use", *[m.label for m in reviews]]
     extras = [m for m in kit.materials if m.profile]
     if extras:
-        lines += ["", "Give separate copies individually. Match each version to the same folder in Keys.", ""]
+        lines += ["", "Review each separate copy and its matching key before giving it out individually.", ""]
         for index, m in enumerate(extras, 1):
             lines.append(f"Version {index:02d}  •  {m.label}  •  {DEFAULT_PROFILES[m.profile]['name']}")
     return "\r\n".join(lines).encode("utf-8")

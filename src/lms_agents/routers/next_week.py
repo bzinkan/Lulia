@@ -37,6 +37,7 @@ from src.lms_agents.tools.plan_reviser import (
 )
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.package_request import PackageRequest, check_available
+from src.lms_agents.tools import week_diagrams
 from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
 from src.lms_agents.tools.week_focus import MAX_NOTE_CHARS, FocusProblem, clean_note, focus_options, resolve_focus
 
@@ -300,6 +301,7 @@ class WeekVersionRequest(BaseModel):
 
 
 class NextWeekApproveRequest(BaseModel):
+    shared_diagrams: week_diagrams.SharedDiagrams | None = None
     print_look: PrintLook | None = None
     revision: int | None = Field(default=None, ge=0)
     collection_versions: list[WeekVersionRequest] | None = Field(default=None, max_length=40)
@@ -310,6 +312,8 @@ class NextWeekApproveRequest(BaseModel):
 
     @model_validator(mode="after")
     def requires_preview(self):
+        if self.shared_diagrams is not None and (self.revision is None or self.sync_to_classroom):
+            raise ValueError("Review the current preview and its diagrams before building. Share after review.")
         if (self.collection_versions is not None or self.print_look is not None) and self.revision is None:
             raise ValueError("Review the current preview before choosing support copies.")
         return self
@@ -1311,6 +1315,34 @@ def undo_next_week(plan_id: UUID, teacher_id: str = Depends(require_teacher)):
         return JSONResponse({"error": str(exc)}, status_code=409)
 
 
+@router.get("/{plan_id}/shared-diagrams")
+def preview_shared_diagrams(plan_id: UUID, class_id: UUID, revision: int = Query(ge=0),
+                            teacher_id: str = Depends(require_teacher)):
+    """Read the exact preview under review. The selection is saved only by approval."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT p.status, p.approved_at, p.plan_data, c.subject, c.grade_level,
+                                  EXISTS(SELECT 1 FROM assignments a WHERE a.plan_id=p.plan_id)
+                           FROM lesson_plans p JOIN classes c ON c.class_id=p.class_id AND c.teacher_id=p.teacher_id
+                           WHERE p.plan_id=%s AND p.teacher_id=%s AND p.class_id=%s AND c.archived_at IS NULL""",
+                        (str(plan_id), teacher_id, str(class_id)))
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    data = row[2] or {}
+    if (row[0] != "suggested" or row[1] or row[5] or data.get("figures")
+            or int(data.get("revision") or 0) != revision or data.get("subject") != row[3]
+            or str(data.get("grade_level")) != str(row[4])):
+        raise HTTPException(status_code=409, detail="Reload the current class preview to choose diagrams.")
+    try:
+        return JSONResponse(week_diagrams.options(data), headers={"Cache-Control": "private, no-store"})
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.put("/{plan_id}/approve")
 async def approve_next_week(
     plan_id: UUID,
@@ -1351,6 +1383,8 @@ async def approve_next_week(
             options["expected_revision"] = req.revision
         if req.collection_versions is not None:
             options["collection_versions"] = [r.model_dump() for r in req.collection_versions]
+        if req.shared_diagrams is not None:
+            options["shared_diagrams"] = req.shared_diagrams
         if req.print_look is not None:
             options["print_look"] = req.print_look
         await start_plan_generation(str(plan_id), req.sync_to_classroom, teacher_id=teacher_id, **options)

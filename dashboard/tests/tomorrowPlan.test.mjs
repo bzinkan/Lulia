@@ -49,3 +49,17 @@ test('charts use each assessment’s response count without implying matched stu
     assert.equal(responseComparison({ before, after: { ...after, ...change } }), null);
   }
 });
+
+test('a coverage conflict suppresses the chart and blocks a stale planning snapshot', () => {
+  const before = { papers: 6, questions: 2, full_credit: 5, marked: 11 };
+  const after = { papers: 7, questions: 2, full_credit: 10, marked: 14 };
+  const gaps = [{ side: 'before', reason: 'old_key', n: 1, count: 1 }];
+  assert.equal(responseComparison({ before, after, gaps }), null);
+  assert.deepEqual(planningChoices({ skills: [{ ...skill, evidence_gaps: gaps }] }), []);
+  for (const complete_on_both of [0, 5]) {
+    assert.deepEqual(responseComparison({ before, after, complete_on_both }).map(r => r.percent), [45, 71]);
+  }
+  for (const complete_on_both of [6, -1, null, 2.5, '3']) {
+    assert.equal(responseComparison({ before, after, complete_on_both }), null);
+  }
+});

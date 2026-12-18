@@ -8,6 +8,8 @@ import { practiceChoices } from '@/lib/practicePreferences.mjs';
 import { extras, supportProfiles, versionTargets, versionPayload } from '@/lib/lessonCollection.mjs';
 import { packageDefaults, reschedulePackage } from '@/lib/packageRequest.mjs';
 import PackageAppearance from '@/components/next-week/PackageAppearance';
+import SharedDiagrams from '@/components/next-week/SharedDiagrams';
+import { diagramApproval, diagramScope } from '@/lib/weekDiagrams.mjs';
 import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -342,6 +344,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const standardsAsked = useRef(new Set());
   const [illustratedDays, setIllustratedDays] = useState([]);
   const [versionChoices, setVersionChoices] = useState({});
+  const [diagramDraft, setDiagramDraft] = useState(null);
   const [boardDay, setBoardDay] = useState(null);
   const [slides, setSlides] = useState({});
   // A week already built, and starting it over (Phase 111)
@@ -523,6 +526,13 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const shareable = generatedAssignments.filter(item => !item.release_blocked && !['slide_deck', 'teacher_guide'].includes(item.template));
   const targets = versionTargets(dailyPlans, plan);
   const selectedVersions = versionPayload(targets, versionChoices);
+  const diagramScopeId = diagramScope(plan, activeClassId);
+  const canPickDiagrams = Boolean(!pack && plan?.plan_id && !plan?.reader_lesson_date
+    && !Object.keys(plan.humanities_days || {}).length && !plan.figures
+    && /scien|biolog|chemis|physic|earth|life|ecolog|geolog|astronom|anatom|environment/i.test(activeClass?.subject || '')
+    && dailyPlans.some(day => day.work_orders?.some(o =>
+      ['worksheet', 'warm_up', 'quiz_test', 'student_slides', 'teacher_guide', 'exit_ticket', 'fluency', 'challenge'].includes(o.output_template_id))));
+  const diagrams = canPickDiagrams ? diagramApproval(diagramDraft, diagramScopeId, activeClassId) : {};
   const copyCount = selectedVersions.reduce((total, item) => total + item.profiles.length, 0);
   const focusUnits = focus?.units || [];
   const chosenUnit = focusUnits.find(u => u.unit_id === unitId) || null;
@@ -687,6 +697,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     setScheduleFeedback(null);
     setIllustratedDays([]);
     setVersionChoices({});
+    setDiagramDraft(null);
     setPackageLook('');
     setEditSchedule(null);
     planRef.current = null;
@@ -1166,13 +1177,14 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   }
 
   async function approve() {
-    if (!plan?.plan_id || revising || approving || (packageMode && pack && !restartEmpty) || (!pack && copyCount > 40)) return;
+    if (!plan?.plan_id || revising || approving || diagrams.problem || (packageMode && pack && !restartEmpty) || (!pack && copyCount > 40)) return;
     setApproving(true); setError(null);
     try {
       await apiFetch(`/api/v1/next-week/${plan.plan_id}/approve`, {
         method: 'PUT',
         body: JSON.stringify({ sync_to_classroom: false, replace_built: Boolean(replaced),
           ...(restartEmpty && { revision: plan.revision ?? 0 }),
+          ...(diagrams.payload && { shared_diagrams: diagrams.payload }),
           ...(!pack ? { revision: plan.revision ?? 0, collection_versions: selectedVersions,
             ...((packageLook || packageMode) && { print_look: packageLook || savedShape.print_look || printLook }),
             illustrated_worksheet_days: illustratedDays.filter(id => dailyPlans.some(d => d.day === id
@@ -1707,7 +1719,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 fileBase={`${activeClass?.name || 'Class'} - week of ${weekDate}`}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50"
                 style={{ background: 'var(--warm-card)', color: 'var(--text-dark)', border: '1px solid var(--control-border)' }} />
-              {(!packageMode || !pack || restartEmpty) && <button onClick={approve} disabled={planningBusy || pack?.status === 'complete' || (!pack && copyCount > 40)}
+              {(!packageMode || !pack || restartEmpty) && <button onClick={approve} disabled={Boolean(diagrams.problem) || planningBusy || pack?.status === 'complete' || (!pack && copyCount > 40)}
                 className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
                 {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
                 {restartEmpty ? 'Retry approved package' : replaced ? 'Approve & replace' : 'Approve & build'}
@@ -1762,6 +1774,11 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 </label>
               ))}
             </fieldset>
+          )}
+          {canRevise && canPickDiagrams && (
+            <SharedDiagrams key={diagramScopeId} plan={plan} classId={activeClassId} draft={diagramDraft}
+              scope={diagramScopeId} change={setDiagramDraft} problem={diagrams.problem}
+              names={DAY_LABELS} disabled={planningBusy} />
           )}
           {canRevise && <SupportChoices targets={targets} choices={versionChoices} change={setVersionChoices}
             disabled={planningBusy} names={DAY_LABELS} templateLabel={templateLabel} />}

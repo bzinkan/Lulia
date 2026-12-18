@@ -2,11 +2,11 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.routers.class_folder import _class_or_404, get_db
-from src.lms_agents.tools import storage
+from src.lms_agents.tools import library_previews, storage
 from src.lms_agents.tools.assignment_reuse import PRINT_COPY_SQL
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.class_materials import kind_of, label_of
@@ -16,27 +16,45 @@ router = APIRouter(prefix="/library/work", tags=["Content Library"])
 log = logging.getLogger(__name__)
 
 
+def _scope_available(cur, class_id, teacher_id):
+    cur.execute("""SELECT c.course_id, c.archived_at FROM teachers t
+                   LEFT JOIN classes c ON c.teacher_id = t.teacher_id AND c.class_id = %s::uuid
+                   WHERE t.teacher_id = %s AND t.workspace_environment = 'high_school'""",
+                (str(class_id) if class_id else None, teacher_id))
+    studio = cur.fetchone()
+    if studio is not None:
+        if not class_id:
+            return False
+        if not studio["course_id"] or studio["archived_at"]:
+            raise HTTPException(404, "Studio period not found.")
+    if class_id:
+        _class_or_404(cur, str(class_id), teacher_id)
+    return True
+
+
+@router.get("/previews")
+def preview_work(response: Response, ids: list[UUID] = Query(min_length=1, max_length=library_previews.BATCH),
+                 class_id: UUID | None = None, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Private, in-view samples only. A missing or out-of-scope assignment gives no identifying response."""
+    response.headers["Cache-Control"] = "private, no-store"
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        if not _scope_available(cur, class_id, teacher_id):
+            return {"items": []}
+        return {"items": library_previews.samples(cur, teacher_id, class_id, ids)}
+
+
 @router.get("")
 def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     """The active class's saved work, or the teacher's work with no class yet."""
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute("""SELECT c.course_id, c.archived_at FROM teachers t
-                       LEFT JOIN classes c ON c.teacher_id = t.teacher_id AND c.class_id = %s::uuid
-                       WHERE t.teacher_id = %s AND t.workspace_environment = 'high_school'""",
-                    (str(class_id) if class_id else None, teacher_id))
-        studio = cur.fetchone()
-        if studio is not None:
-            if not class_id:
-                return {"items": []}
-            if not studio["course_id"] or studio["archived_at"]:
-                raise HTTPException(404, "Studio period not found.")
-        if class_id:
-            _class_or_404(cur, str(class_id), teacher_id)
+        if not _scope_available(cur, class_id, teacher_id):
+            return {"items": []}
         folders = UnitIndex(class_units(cur, teacher_id, str(class_id)) if class_id else [])
         scope = {"teacher": teacher_id, "class": str(class_id) if class_id else None}
         cur.execute(
             """SELECT a.assignment_id AS id, a.title, a.status, a.created_at, a.version,
                       """ + PRINT_COPY_SQL + """ AS print_copy,
+                      """ + library_previews.CANDIDATE + """ AS preview_candidate,
                       a.source_assignment_id, a.plan_id, a.assigned_date, a.standards_ids, a.work_order->>'topic' AS topic,
                       a.work_order#>>'{textbook_lesson,key}' AS book_key,
                       a.work_order#>>'{textbook_lesson,title}' AS book_title,
@@ -94,6 +112,7 @@ def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_te
                 "version": row["version"], "type": "assignment", "category": category,
                 "label": label, "activity_url": row["activity_url"],
                 "has_student_work": row["has_student_work"],
+                "preview_candidate": bool(row["preview_candidate"] and not row["print_copy"] and not row["game"]),
             })
         items.extend({"id": row["id"], "title": row["title"], "status": row["status"], "created_at": row["created_at"],
                       "week_start_date": row["week_start_date"], "duration_type": row["duration_type"],

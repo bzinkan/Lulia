@@ -35,7 +35,7 @@ def get_db():
 
 async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *, teacher_id: str,
                                 illustrated_worksheet_days=None, expected_revision: int | None = None,
-                                collection_versions=None, print_look=None) -> None:
+                                collection_versions=None, print_look=None, shared_diagrams=None) -> None:
     """Flip a plan to 'generating' and hand it to the durable plan_approval
     workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
     so the two product surfaces cannot drift. Recheck plan and class ownership
@@ -107,6 +107,24 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
         plan_humanities.validate_plan({**data, "grade_level": grade, "subject": subject},
                                       enabled=plan_humanities.permitted(before[0], grade, subject))
         selections = {"illustrated_worksheet_days": illustrated_worksheet_days} if illustrated_worksheet_days is not None else {}
+        if shared_diagrams is not None:
+            from src.lms_agents.tools import week_diagrams
+            if (expected_revision is None or before[1] != "suggested" or before[2] or sync_to_classroom
+                    or str(shared_diagrams.class_id) != before[6]):
+                raise HTTPException(status_code=409, detail="Choose diagrams in the current class preview.")
+            # The plan is locked above. Recheck class ownership and any existing material before saving the choice.
+            cur.execute("""SELECT subject, grade_level FROM classes WHERE teacher_id=%s AND class_id=%s
+                           AND archived_at IS NULL FOR SHARE""", (teacher_id, before[6]))
+            cls = cur.fetchone()
+            if not cls or cls[0] != data.get("subject") or str(cls[1]) != str(data.get("grade_level")):
+                raise HTTPException(status_code=409, detail="The class changed. Review the preview again.")
+            cur.execute("SELECT 1 FROM assignments WHERE plan_id=%s LIMIT 1", (plan_id,))
+            if cur.fetchone():
+                raise HTTPException(status_code=409, detail="This plan already has materials. Its diagrams are locked.")
+            try:
+                selections["figures"] = week_diagrams.checked(data, shared_diagrams.items)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
         if print_look is not None:
             from src.lms_agents.tools.sheet_looks import PRINT_LOOKS
             if expected_revision is None or not shape.get("by_lesson") or print_look not in ("retro_earth", *PRINT_LOOKS):

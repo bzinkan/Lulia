@@ -40,6 +40,26 @@ The first checker set left some teacher-only boundaries and questions implicit. 
 
 Two automated readers blinded to model labels inspected the same 20 drafts. Both preferred 6.3 Astra for L10 (science chart and Forms guidance) and 6.2 Astra for L22 (parallel unit prices) and L29 (French listening). They split between the two Astra versions for L01 (beginning sounds) and between Sol and 6.2 Astra on the double number line. One response drew only a single line. Another turned a listening check into letter recognition. These observations are preliminary and require independent teacher review. No inference about sales, retention or classroom outcomes follows.
 
+## Complete package repeats
+
+On December 18 the development project matched the linked organization and the two active subscription grants had $473.04 available before these runs. The same ledger retained the $27.7838 previously reserved. The follow-up exercised the earlier unit-price and butterfly scenarios as complete materials. It used the repeated trials and checker allocation for paired writing and review, and the visual allocation for visual planning and layout. All 77 new requests used OpenAI Responses, standard service, low reasoning, no SDK retries and no tool access. A local test transport reserved at twice the uncached text rates using serialized input bytes plus framing and the output limit, before forwarding the test service's instructions and text. Mock identities and the database remained in isolated Docker stacks. No image generation was billed.
+
+| Stage | Cap | Cumulative maximum reserved | Estimated token usage in USD |
+|---|---:|---:|---:|
+| Calibration | $10 | $0.2190 | $0.0009 |
+| Original writing and planning | $25 | $23.9468 | $2.7770 |
+| Visual reasoning | $20 | $1.6784 | $0.2214 |
+| Repeated trials and checker qualification | $45 | $43.4444 | $6.2115 |
+| **Total** | **$100** | **$69.2887** | **$9.2109** |
+
+The two repeats added an estimated $6.1973. The trial still has $30.7113 of unreserved capacity split across the original stages. The repeated-trials stage alone has $1.5556 left. Keep the original ledger and recheck project and grant before additional calls. An estimate includes incomplete responses with reported usage. It cannot reconcile the organization's invoice or control other projects.
+
+**Grade 7 unit prices** used 62 completed calls. A fictional teacher requested a one-day package comparing 12 markers for $18 with 16 for $20. The test client exercised the preview and approval routes. The actual worker handlers ran in process with automatic event delivery simulated and generated illustrations disabled. Astra 6.2 wrote the lesson, tasks, rubrics and support copy. Sol checked questions, adaptations and teaching resources. One early vocabulary card confused an exact fraction of a cent with rounding. A revision cleared that issue. Reviewers should still check the worked example and guided notes, skill headings and warm-up wording. The package produced 12 materials, 11 public files and 27 files in the private kit, including one separate worksheet.
+
+**Grade 3 garden observations** used 15 calls. Astra 6.3 planned a three-row observation table and revised the illustrated worksheets. Astra 6.2 produced five daily records and the shared materials. The first Sol review reached its output limit and was discarded. The six subsequent component checks returned no issues after the task was clarified. A local adapter supplied the reviewed content and formatted scaffolds to the actual workers. It provided fixture responses at the per-job model boundaries, including the per-job quality reports. Timing, slide wording, a discussion question and observation language were edited locally. This tests a structured generation strategy and actual file creation separately from the full online generation path. The unit produced 36 materials, 31 public files and 83 files in the private kit, including five support worksheets.
+
+**What the files revealed**. An intentionally incorrect claim on a board slide was above the diagram. The ZIP verifier assumed it must follow the diagram and blocked the teacher archive. A full response during a partial deck correction could also add unrequested slides. The fixes preserve the approved sequence and check overlap in either direction. The print review exposed currency blanks parsed as math, clipped organizers, repeated example numbering and missing checkboxes. Checked copies were re-exported locally from saved data. The delivered examples are fictional review drafts. No teacher quality score, independent classroom validation, live LMS acceptance or publishing is implied.
+
 ### Repeatable offline checks
 
 - Run `python -m scripts.assessment_benchmark --all-strands --delivery` to regenerate the 216 original and 481 additional catalog cases. The local run checked 5,889 synthetic delivery items including student and key separation, points and grading. The four live planning runs requested a short assessable action per case in 44 batches each. The row counts and numbering matched all 697 cases per model. This is a narrower task than writing 697 complete assessments.

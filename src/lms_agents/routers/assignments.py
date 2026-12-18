@@ -618,11 +618,15 @@ async def get_assignment(
             and not (d.get("file_paths") or {}).get("original_file")):
         from src.lms_agents.tools import worksheet_visuals
         try:
-            options = await asyncio.to_thread(worksheet_visuals.items, d, approved_pack=bool(d.get("plan_id")))
-            if options and d.get("plan_id"):
+            support = []
+            if d.get("plan_id"):
                 from src.lms_agents.tools import worksheet_visual_pack
-                await asyncio.to_thread(worksheet_visual_pack.check, conn, d, listing=True)
+                _, support = await asyncio.to_thread(worksheet_visual_pack.check, conn, d, listing=True)
+            options = await asyncio.to_thread(worksheet_visuals.items, d, approved_pack=bool(d.get("plan_id")),
+                                              support=support)
+            if options and d.get("plan_id"):
                 d["editor"]["visual_scope"] = "pack"
+                d["editor"]["visual_support_count"] = len(support)
             d["editor"]["visual_items"] = options
         except worksheet_visuals.LayoutError:
             pass  # A fixed worksheet can still be read.
@@ -956,6 +960,7 @@ class VisualChange(BaseModel):
     action: str = Field(pattern=r"^[a-z_]+$", max_length=40)
     confirm_ai: bool = Field(default=False, strict=True)
     review: str | None = Field(default=None, min_length=1, max_length=2048)
+    reviewed_profiles: list[str] = Field(default_factory=list, max_length=5)
 
 
 def _visual_source(conn, teacher_id, assignment_id, req):
@@ -992,25 +997,31 @@ def change_visual(request: Request, assignment_id: UUID, req: VisualChange,
     from src.lms_agents.tools import worksheet_layout, worksheet_visuals, worksheet_visual_pack
     thread, row = _visual_source(conn, teacher_id, assignment_id, req)
     try:
-        revision = worksheet_visual_pack.check(conn, row, saving=req.review is not None) if req.plan_id else None
+        revision, support = (worksheet_visual_pack.check(conn, row, saving=req.review is not None)
+                             if req.plan_id else (None, []))
+        expected = [copy["work_order"]["week_version_profile"] for copy in support] if req.review else []
+        if sorted(req.reviewed_profiles) != sorted(expected):
+            raise worksheet_layout.LayoutError("Review the class page and every linked support copy before saving.")
         if req.review is None:
             if not req.confirm_ai and worksheet_visuals.uses_ai(row, req.number, req.action):
                 raise HTTPException(409, "Confirm the AI image preview in the visual editor first.")
             # No open read transaction during an optional image check.
             conn.rollback()
-        content, views, token = worksheet_visuals.prepare(row, thread, req.number, req.action, req.review,
-                                                          package_revision=revision)
+        editions, token = worksheet_visuals.proposed(row, thread, req.number, req.action, req.review,
+                                                     package_revision=revision, support=support)
+        main, linked = editions[0], editions[1:]
         if req.review is None:
-            return {"student_html": views["student_html"], "review": token}
+            return {"student_html": main.views["student_html"], "original_student_html": main.original,
+                    "support_previews": [worksheet_visual_pack.preview(e, req.number) for e in linked], "review": token}
         if req.plan_id:
-            return worksheet_visual_pack.save(conn, row, req.number, content, views, token)
+            return worksheet_visual_pack.save(conn, row, req.number, main.content, main.views, token, linked)
         if not thread:
             with conn.cursor() as cur:
                 cur.execute("""SELECT 1 FROM assignments WHERE source_assignment_id=%s AND teacher_id=%s
                                AND work_order->>'visual_review'=%s LIMIT 1""", (str(assignment_id), teacher_id, token))
                 if cur.fetchone():
                     raise HTTPException(409, "You already saved this preview. Open the new version.")
-        return worksheet_layout.save(conn, thread, row, req.number, content, views, visual_review=token)
+        return worksheet_layout.save(conn, thread, row, req.number, main.content, main.views, visual_review=token)
     except worksheet_layout.LayoutError as exc:
         conn.rollback()
         raise HTTPException(409, str(exc)) from None

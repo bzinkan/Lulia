@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <title>Lulia · Teaching example review</title>
 <style>
 *{box-sizing:border-box}
@@ -22,7 +22,7 @@ h3,label,summary{font-weight:700;font-size:14px}
 h3{color:var(--red);margin:15px 0 6px}
 p{margin:.4em 0 .9em}
 main>p,aside>p,small,footer,#step{color:var(--hint)}
-.filters{display:grid;grid-template-columns:1.6fr repeat(2,1fr) 1.25fr;gap:12px;margin:24px 0 16px}
+.filters{display:grid;grid-template-columns:1.5fr .8fr 1.25fr 1.2fr 1.1fr;gap:12px;margin:24px 0 16px}
 select,button,textarea,.file{font:inherit;color:inherit;border-radius:9px;min-height:44px;border:1px solid #91a89d;background:white;padding:8px 11px;max-width:100%}
 button,.file,summary{cursor:pointer;font-size:14px;font-weight:650}
 select,textarea{display:block;font-weight:450;width:100%;margin-top:5px}
@@ -40,6 +40,12 @@ article,aside{background:#fffdfa;border:1px solid var(--edge);border-radius:16px
 table{border-collapse:collapse;width:100%;margin-bottom:12px;font-size:15px}
 th,td{border:1px solid #abb9b3;text-align:left;padding:9px}
 th{background:#e1eee6}
+#image img{display:block;max-width:100%;height:auto;margin:0 auto}
+#image.mono{filter:grayscale(1)}
+#figureTools{margin-top:14px;color:var(--hint)}
+#figureTools input{vertical-align:middle;width:19px;height:19px;margin:0 6px 0 0;accent-color:#18493d}
+#description{font-size:14px;margin-top:8px}
+#description:empty{display:none}
 details{border-top:1px solid var(--edge);padding-top:16px;margin:16px 0}
 summary{font-size:16px}
 nav{justify-content:space-between;margin-top:22px}
@@ -62,6 +68,7 @@ footer{padding:20px 0 48px}
 <label>Subject<select id="family"></select></label>
 <label>Grades<select id="band"></select></label>
 <label>Collection<select id="kind"></select></label>
+<label>Visual type<select id="drawing"></select></label>
 <label>Review status<select id="status"><option value="">All items</option><option value="todo">Needs review</option><option value="done">With notes</option></select></label>
 </section>
 <div class="layout">
@@ -70,6 +77,8 @@ footer{padding:20px 0 48px}
 <div class="bar"><span id="tag"></span><small id="index"></small></div>
 <h2 id="title"></h2>
 <p id="task"></p><div id="image"></div>
+<div id="figureTools" hidden><label><input type="checkbox" id="mono">Check in grayscale</label>
+<p id="description"></p></div>
 <details id="reveal"><summary>Check the solution and teaching notes</summary>
 <h3>Success criteria</h3><p id="criteria"></p>
 <div id="weak"><h3>Example of a misconception</h3><p id="response"></p><h3>Correction</h3><p id="assessment"></p></div>
@@ -105,7 +114,8 @@ const labels = {
     computing:'Computer science',languages:'World languages',music:'Music',arts:'Visual arts',drama:'Drama',
     pe:'Physical education',health:'Health',business:'Business and careers'},
   band:{k2:'K–2',g35:'3–5',g68:'6–8',g912:'9–12'},
-  kind:{exemplar:'Exemplar',failure:'Annotated failure',visual:'Visual reference'}
+  kind:{exemplar:'Exemplar',failure:'Annotated failure',visual:'Visual reference'},
+  drawing:{clock:'Clock',fraction_bar:'Fraction bars',fraction_circle:'Fraction circles',number_line:'Number line',data_table:'Table'}
 };
 const notes = new Map();
 const kind = item => item.kind || 'exemplar';
@@ -134,7 +144,14 @@ function show(i) {
   text('formats',d.formats.map(f => f.replaceAll('_',' ')).join(' · '));
   text('identity',d.id+' · '+d.content_sha256);
   el('image').replaceChildren();
-  if(d.visual?.headers){
+  el('figureTools').hidden=kind(d)!=='visual';
+  text('description',d.drawing_description ? 'Image description · '+d.drawing_description : '');
+  if(d.drawing_svg){
+    const figure=document.createElement('img');
+    figure.alt=d.drawing_description;
+    figure.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.drawing_svg);
+    el('image').append(figure);
+  }else if(d.visual?.headers){
     const table=document.createElement('table');
     table.setAttribute('aria-label','Reference data');
     for(const [j,row] of [d.visual.headers,...d.visual.rows].entries()){
@@ -158,15 +175,19 @@ function filter(){
   active=drafts.filter(d => (!el('family').value || d.family===el('family').value)
     && (!el('band').value || d.band===el('band').value)
     && (!el('kind').value || kind(d)===el('kind').value)
+    && (!el('drawing').value || d.visual?.type===el('drawing').value)
     && (!el('status').value || Boolean(complete(notes.get(d.id)))===(el('status').value==='done')));
   show(0);
 }
 for(const [id,choices] of Object.entries(labels)){
-  el(id).append(new Option('All '+({family:'subjects',band:'grades',kind:'collections'})[id],''));
+  el(id).append(new Option('All '+({family:'subjects',band:'grades',kind:'collections',drawing:'types'})[id],''));
   for(const [key,name] of Object.entries(choices))el(id).append(new Option(name,key));
   el(id).onchange=filter;
 }
 el('status').onchange=filter;
+el('drawing').onchange=()=>{ if(el('drawing').value)el('kind').value='visual'; filter(); };
+el('kind').onchange=()=>{ if(el('kind').value!=='visual')el('drawing').value=''; filter(); };
+el('mono').onchange=()=>el('image').classList.toggle('mono',el('mono').checked);
 function move(dir){
   const index=active.indexOf(current);
   const next=active[(index+dir+active.length)%active.length];

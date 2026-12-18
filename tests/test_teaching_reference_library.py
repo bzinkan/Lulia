@@ -7,6 +7,7 @@ import json
 import pytest
 
 from src.lms_agents.config.teaching_cases import CASES
+from src.lms_agents.config import reference_diagrams as diagrams
 from src.lms_agents.tools import teaching_examples as lib
 from src.lms_agents.tools.visual_renderer import render_visual
 
@@ -93,7 +94,7 @@ def test_approved_visual_is_renderable_and_digest_covers_every_cell():
 def test_offline_coverage_counts_distinct_approved_entries_and_shortfalls_by_cell():
     report = lib.coverage()
     assert len(report["cells"]) == 48 and report["remaining"] == 384
-    assert report["cells"]["math.g68"]["awaiting_review"] == {"exemplar": 5, "failure": 3, "visual": 2}
+    assert report["cells"]["math.g68"]["awaiting_review"] == {"exemplar": 5, "failure": 3, "visual": 4}
     assert report["cells"]["math.g68"]["needed"] == {"exemplar": 5, "failure": 3}
     for key in ["math.g68", *[key for key in lib._REFERENCES if key.startswith("math.g68.")]]:
         approve(key)
@@ -166,7 +167,7 @@ def test_each_cell_has_five_distinct_exemplar_and_three_diagnostic_drafts():
             assert task not in seen and item["content_sha256"] not in digests
             seen.add(task)
             digests.add(item["content_sha256"])
-    assert len(seen) == 434 and report["remaining"] == 384
+    assert len(seen) == 434 + len(diagrams.DRAFTS) and report["remaining"] == 384
 
 
 def test_every_subject_and_band_has_an_original_renderable_table_with_a_separate_key():
@@ -175,7 +176,7 @@ def test_every_subject_and_band_has_an_original_renderable_table_with_a_separate
     from src.lms_agents.config.reference_visuals import DRAFTS
 
     assert set(DRAFTS) == {f"{family}.{band}" for family, band in CASES}
-    visual_ids = {key for key, ref in lib._REFERENCES.items() if ref.kind == "visual"}
+    visual_ids = {key for key, ref in lib._REFERENCES.items() if isinstance(ref.visual, lib.Table)}
     assert visual_ids == {"math.g68.refill", "science.g35.shade"} | {f"{cell}.table" for cell in DRAFTS}
     distinct = set()
     for key in sorted(visual_ids):
@@ -200,3 +201,97 @@ def test_every_subject_and_band_has_an_original_renderable_table_with_a_separate
     approve("math.g68.flow")
     target = {**ORDER, "topic": DRAFTS["math.g68"][0], "visual_type": "data_table", "reviewed": True}
     assert not lib.reviewed_example(target) and not lib.reviewed_visual(target)
+
+
+def _figure(key):
+    from xml.etree import ElementTree
+
+    packet = lib.review_packet(*key.split("."))
+    assert not packet["reviewed"] and packet["kind"] == "visual"
+    assert packet["drawing_description"] and packet["origin"] == "original"
+    markup = render_visual(json.loads(json.dumps(packet["visual"])))
+    assert markup == '<div class="question-visual">' + packet["drawing_svg"] + '</div>'
+    assert packet["criteria"] not in markup and packet["criteria"] not in packet["drawing_description"]
+    svg = ElementTree.fromstring(packet["drawing_svg"])
+    for node in svg.iter():
+        node.tag = node.tag.split("}")[-1]
+        assert node.tag in {"svg", "text", "rect", "path", "circle", "line", "polygon"}
+        assert not any(k.startswith("on") or "href" in k or "url(" in v for k, v in node.attrib.items())
+    return svg
+
+
+def test_student_clocks_show_correct_distinct_hands_without_a_printed_time():
+    from math import atan2, degrees, hypot
+    for key, (hour, minute) in {"math.k2.hour": (8, 0), "math.k2.half": (2, 30),
+                                "math.g35.elapsed": (10, 45)}.items():
+        svg = _figure(key)
+        assert [n.text for n in svg.findall("text")] == [str(n) for n in range(1, 13)]
+        ring = svg.find("circle")
+        hands = []
+        for head in svg.findall("polygon"):
+            x, y = map(float, head.get("points").split()[0].split(","))
+            dx, dy = x - float(ring.get("cx")), y - float(ring.get("cy"))
+            hands.append((hypot(dx, dy), degrees(atan2(dx, -dy)) % 360))
+        short, long = sorted(hands)
+        assert short[0] < long[0]
+        assert short[1] == pytest.approx(hour * 30 + minute / 2, abs=.15)
+        assert long[1] == pytest.approx(minute * 6, abs=.15)
+        assert f"{hour}:{minute:02}" not in lib.review_packet(*key.split("."))["drawing_description"]
+
+
+def test_number_lines_use_the_stated_scale_and_leave_intermediate_values_for_the_student():
+    for key, (_, _, _, model) in diagrams.DRAFTS.items():
+        if not isinstance(model, diagrams.NumberLine):
+            continue
+        svg = _figure(key)
+        assert [t.text for t in svg.findall("text")] == [str(model.left), str(model.right)]
+        ticks = [float(line.get("x1")) for line in svg.findall("line") if line.get("x1") == line.get("x2")]
+        assert len(ticks) == 1 + (model.right - model.left) // model.step
+        for i, tick in enumerate(ticks):
+            assert tick == pytest.approx(ticks[0] + i * (ticks[-1] - ticks[0]) / (len(ticks) - 1), abs=.06)
+        dots = [float(c.get("cx")) for c in svg.findall("circle")]
+        assert dots == [ticks[(value - model.left) // model.step] for value in model.dots]
+
+
+def test_fraction_models_keep_equal_wholes_and_exact_part_counts():
+    for key, (_, _, _, model) in diagrams.DRAFTS.items():
+        if not isinstance(model, diagrams.Fractions):
+            continue
+        svg = _figure(key)
+        bars = model.shape == "bar"
+        divisions = svg.findall("rect" if bars else "path")
+        assert not svg.findall("text")
+        sizes = []
+        for shaded, total in model.portions:
+            group, divisions = divisions[:total], divisions[total:]
+            assert len(group) == total
+            assert ["--t-primary," in n.get("fill") for n in group] == [i < shaded for i in range(total)]
+            if bars:
+                assert len({n.get("width") for n in group}) == 1
+                sizes.append(sum(float(n.get("width")) for n in group))
+            else:
+                radii = {p.get("d").split(" A")[1].split()[0] for p in group}
+                assert len(radii) == 1
+                sizes.append(float(radii.pop().split(",")[0]))
+        assert not divisions and max(sizes) - min(sizes) < .5
+
+
+def test_closed_diagram_schema_and_fingerprints_keep_unchecked_models_out_of_prompts():
+    keys = set(diagrams.DRAFTS)
+    assert len(keys) == 16 and {key.split(".")[1] for key in keys} == {"k2", "g35", "g68", "g912"}
+    assert keys == {key for key, ref in lib._REFERENCES.items() if ref.kind == "visual"
+                    and not isinstance(ref.visual, lib.Table)}
+    assert len({lib.review_packet(*key.split("."))["drawing_svg"] for key in keys}) == len(keys)
+    approve("math.g68.refill")  # An unrelated synthetic review must never authorize a drawing.
+    order = {**ORDER, "topic": "distance between signed numbers", "visual_type": "number_line"}
+    assert not lib.reviewed_visual(order) and not lib.reviewed_example(order)
+    key = "math.g68.signed"
+    original = lib._REFERENCES[key]
+    for bad in (diagrams.Clock(13, 30), diagrams.Clock(1, True), diagrams.Clock(2, 61),
+                diagrams.NumberLine(0, 10, 0, (1,)), diagrams.NumberLine(-10, 10, 2, (3,)),
+                diagrams.NumberLine(0, 12, 1, (1, 1)), diagrams.NumberLine(0, 10, 3, (3,)),
+                diagrams.Fractions("circle", ((2, 0),)), diagrams.Fractions("bar", ((5, 4),)),
+                diagrams.Fractions("image", ((1, 4),)), {"type": "clock", "reveal": True}):
+        lib._REFERENCES[key] = replace(original, visual=bad)
+        with pytest.raises(KeyError):
+            lib.review_packet(*key.split("."))

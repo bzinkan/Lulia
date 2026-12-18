@@ -53,6 +53,9 @@ def naming_items(summary, labels, roster):
             continue
         example = pattern["example"]
         q = by_number[example["n"]]
+        if q.get("checks"):
+            # Hold any diagnosis until the teacher resolves the scoring conflict.
+            continue
         items.append({"id": pattern["id"], "question": roster.hide(q["text"])[:1200],
                       "drawing": bool(q["has_drawing"]), "key": roster.hide(example["key"])[:600],
                       "answer": roster.hide(example["wrote"])[:900]})

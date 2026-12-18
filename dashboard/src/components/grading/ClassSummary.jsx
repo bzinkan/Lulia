@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { amount, leadSentence, orderedQuestions, questionList, waitingSentence } from '@/lib/classSummary.mjs';
-import { skillActions, skillAdvice } from '@/lib/assessmentResults.mjs';
+import { evidenceMessage, skillActions, skillAdvice } from '@/lib/assessmentResults.mjs';
 import { assessmentLabel } from '@/lib/assessmentPlan.mjs';
 import { kindLabel } from '@/lib/materialKinds.mjs';
 import { makeHref } from '@/lib/makeChoices.mjs';
@@ -16,11 +16,12 @@ const RESULTS = [
   ['scored_only_zero', 'zero points, answer unavailable'],
 ];
 
-function PaperLinks({ papers, question }) {
+function PaperLinks({ papers, question, review = false }) {
   if (!papers?.length) return null;
   return (
     <details className={styles.disclosure}>
-      <summary>See {papers.length === 1 ? 'the paper' : `the ${papers.length} papers`}</summary>
+      <summary>{review ? 'Review ' + amount(papers.length, 'affected paper') :
+        papers.length === 1 ? 'See the paper' : `See the ${papers.length} papers`}</summary>
       <ul>{papers.map((p) => (
         <li key={p.submission_id}>
           <Link href={`/grades/${encodeURIComponent(p.submission_id)}#q-${p.n ?? question}`}>{p.name}</Link>
@@ -76,6 +77,8 @@ function SkillResults({ data }) {
 }
 
 function Question({ question: q, compact, assignmentId }) {
+  const reviewIds = new Set(q.check_papers?.map(p => p.submission_id));
+  const missed = q.papers.filter(p => !reviewIds.has(p.submission_id));
   const oldKey = q.old_key > 0 && (
     <p className={styles.keyNote}>{amount(q.old_key, 'approved paper')} {q.old_key === 1 ? 'was' : 'were'} marked with the old key.
       {' '}Reopen {q.old_key === 1 ? 'it' : 'them'} to mark {q.old_key === 1 ? 'it' : 'them'} again.</p>
@@ -98,7 +101,7 @@ function Question({ question: q, compact, assignmentId }) {
             {q.others > 0 && <span>{amount(q.others, 'other answer')}</span>}
           </div>
         )}
-        {!compact && q.answers.some((a) => a.label) && <p className={styles.detail}>
+        {!compact && !q.checks?.length && q.answers.some((a) => a.label) && <p className={styles.detail}>
           <span className={styles.reading}>Lulia&apos;s reading</span>{' '}
           {q.answers.filter((a) => a.label).map((a) => `“${a.wrote}” — ${a.label}`).join(' · ')}
         </p>}
@@ -116,9 +119,15 @@ function Question({ question: q, compact, assignmentId }) {
             <span className={styles.reading}>Possible explanation</span> {choice.possible_reason}
           </p>
         ))}
-        {oldKey}
+        {q.checks?.length ? q.checks.map(check =>
+          <p className={styles.keyNote} key={check.reason}>{evidenceMessage(check)}</p>) : oldKey}
       </div>
-      {(!compact || q.old_key > 0) && <PaperLinks papers={q.papers} question={q.n} />}
+      {(reviewIds.size > 0 || ((!compact || q.old_key > 0) && missed.length > 0)) && (
+        <div className={styles.paperChecks}>
+          <PaperLinks papers={q.check_papers} question={q.n} review />
+          <PaperLinks papers={missed} question={q.n} />
+        </div>
+      )}
     </article>
   );
 }
@@ -151,7 +160,10 @@ function Pattern({ pattern, assignmentId, classId }) {
 function SummaryBody({ data, standalone, renderWaiting }) {
   const { look, rest } = orderedQuestions(data.questions);
   const waiting = waitingSentence(data.counted, data.waiting);
+  const needsCheck = new Set(data.questions.filter(q => q.checks?.length).map(q => q.n));
+  const patterns = data.patterns.filter(p => !p.questions.some(n => needsCheck.has(n)));
   const showNote = data.questions.some((q) => q.marked > 0) && !look.length && !data.patterns.length
+    && !needsCheck.size && !data.followup_comparison?.gaps?.length
     && !data.skills?.some((s) => s.limited || s.old_key || s.follow_up);
   return (
     <>
@@ -176,9 +188,9 @@ function SummaryBody({ data, standalone, renderWaiting }) {
       <SkillResults data={data} />
       <TomorrowPlan key={`${data.class_id}:${data.assignment_id}`} data={data} />
       {showNote && <p className={styles.good}>Nothing here needs going over.</p>}
-      {data.patterns.length > 0 && <section className={styles.block}>
+      {patterns.length > 0 && <section className={styles.block}>
         <h4>What to go over</h4>
-        {data.patterns.map((p) => <Pattern key={p.id}
+        {patterns.map((p) => <Pattern key={p.id}
           pattern={p} assignmentId={data.assignment_id} classId={data.class_id} />)}
       </section>}
       {data.questions.length > 0 && <>

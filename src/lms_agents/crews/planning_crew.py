@@ -1328,9 +1328,7 @@ def _build_plan_work_orders(
         package = mode in ("lesson", "unit") and (dp.get("package_request") or {}).get("mode") == mode
         # A unit's review can use the preceding lesson's references, never
         # pictures and examples the class has not encountered yet.
-        review_topic = (dp.get("warm_up_review") or {}).get("topic")
-        prior = (previous if package and previous and review_topic
-                 and review_topic == (previous.get("topic") or previous.get("title")) else None)
+        prior = week_figures.previous_review(mode, dp, previous)
         previous = dp if package else None
         for i, wo in enumerate(dp.get("work_orders", [])):
             template = wo.get("output_template_id", "worksheet")
@@ -1418,7 +1416,9 @@ def _build_plan_work_orders(
             material_figures = day_figures
             if package and template == "warm_up" and prior:
                 material_figures = week_figures.for_day(plan_data, prior["day"])
-            if material_figures and week_figures.takes(effective_template):
+            if (material_figures and week_figures.takes(effective_template)
+                    and (not any(f.get("diagram") for f in material_figures)
+                         or week_figures.prints_diagram(template, variant))):
                 work_order[week_figures.FIELD] = material_figures
             # The day's step and question of the week's story: its question is the material's title (Phase 176).
             if (story := week_story.for_day(dp)) and week_story.takes(effective_template) and template != "warm_up":

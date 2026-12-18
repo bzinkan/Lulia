@@ -73,6 +73,15 @@ function Downloads({ planId, classId }) {
         {checking ? 'Checking materials and answer keys…' : info?.message ||
           (busy ? 'Preparing your ZIP. Keep this page open.' : contents && 'Review each file before sharing. No files will be posted.')}
       </p>
+      {contents && (info.support_copies > 0 || info.review_materials?.length > 0) && (
+        <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
+          <strong>Check before sharing</strong>
+          {info.support_copies > 0 && <p>Review each separate copy and its matching answer key in the private kit.</p>}
+          {info.review_materials?.length > 0 && <ul className="list-disc pl-5">
+            {info.review_materials.map(label => <li key={label}>{label}</li>)}
+          </ul>}
+        </div>
+      )}
       {error && <p role="alert" className="mt-2 text-sm text-red-800">{error}</p>}
       {contents && (
         <div className="mt-3 grid gap-4 md:grid-cols-2">

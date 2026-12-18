@@ -418,7 +418,22 @@ def html_math(text: str) -> str:
 # LaTeX the page would print as it is: a command outside \( \), an unmatched marker, or
 # TeX between dollar signs. A price ("$5 and $6") has no command, script or brace in it.
 _STRAY = re.compile(r"\\(?:[A-Za-z]+|[()\[\]])")
-_DOLLAR_TEX = re.compile(r"\$[^$\n]{0,80}?(?:\\[A-Za-z]|[\^_{}])[^$\n]{0,80}?\$")
+# Leave the closing dollar available to start another span, e.g. "$___ then $2^3$".
+_DOLLAR_TEX = re.compile(r"(?=(\$[^$\n]{0,80}?(?:\\[A-Za-z]|[\^_{}])[^$\n]{0,80}?\$))")
+_PRICE = re.compile(r"\$[ \t]*[+−-]?(?:\d|\.\d|_{2,}(?!\w))")
+_RESPONSE_BLANK = re.compile(r"(?<![\w\\])_{2,}(?!\w)")
+
+
+def _dollar_math(text):
+    for match in _DOLLAR_TEX.finditer(text):
+        source = match[1]
+        # A response line between two literal prices is not a subscript.
+        # Only ignore standalone blanks. Real commands, braces, powers and
+        # subscripts in the same passage must still stop the page.
+        if ("__" in source and _PRICE.match(source) and _PRICE.match(text, match.end(1) - 1)
+                and not _DOLLAR_TEX.match(_RESPONSE_BLANK.sub(" ", source))):
+            continue
+        yield _show(source)
 
 
 def _show(text: str) -> str:
@@ -441,7 +456,7 @@ def unreadable_math(text) -> list[str]:
     outside.append(text[kept:])
     rest = " ".join(outside)
     found += [m[0] for m in _STRAY.finditer(rest)]
-    found += [_show(m[0]) for m in _DOLLAR_TEX.finditer(rest)]
+    found.extend(_dollar_math(rest))
     # Outside a span a tab or a line break before "an" is prose; a form feed or a backspace never is.
     found += ["\\" + _LOST[m[1]] + m[2] for m in _LOST_RE.finditer(rest) if m[1] in "\x0c\x08"]
     return list(dict.fromkeys(found))
