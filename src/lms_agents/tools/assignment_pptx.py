@@ -59,7 +59,7 @@ def slides_export_variant(row: dict, variant: str) -> str:
     from src.lms_agents.tools.humanities_export import revised_export
     from src.lms_agents.tools.math_notation import contains_math
     from src.lms_agents.tools.visual_images import structured_drawings
-    edition = variant + ("-drawing2" if structured_drawings(row) else "")
+    edition = variant + ("-drawing3" if structured_drawings(row) else "")
     math_work = variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row))
     if math_work:
         edition += practice.MATH_DRIVE_SUFFIX
@@ -367,15 +367,18 @@ def add_math_work(slide, layout: practice.MathWork, *, legacy: bool = False) -> 
                 bar.line.fill.background()
 
 
-def _place_picture(slide, picture, x, y, w, h) -> None:
+def _place_picture(slide, picture, x, y, w, h, *, visual=None) -> None:
     import io
     from pptx.util import Inches
     if picture is None:
         return
     scale = min(w / picture.width_in, h / picture.height_in, 2.2)
     pw, ph = picture.width_in * scale, picture.height_in * scale
-    slide.shapes.add_picture(io.BytesIO(picture.png), Inches(x + (w - pw) / 2), Inches(y + (h - ph) / 2),
-                             Inches(pw), Inches(ph))
+    from src.lms_agents.tools.visual_images import drawing_description
+    from src.lms_agents.tools.deck_assembler import set_picture_description
+    shape = slide.shapes.add_picture(io.BytesIO(picture.png), Inches(x + (w - pw) / 2), Inches(y + (h - ph) / 2),
+                                     Inches(pw), Inches(ph))
+    set_picture_description(shape, drawing_description(visual))
 
 
 def _place_art(slide, art: str, x: float, y: float, w: float, h: float, caption: str = "", *, top: bool = False,
@@ -589,7 +592,7 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
             _textbox(slide, margin + 0.4, 1.6, width - 0.8, 4.8,
                      [(s["text"], _size_for(s["text"], ((90, 40), (180, 32), (999, 26))), True, INK)], align="center", anchor="middle")
         if picture:
-            _place_picture(slide, picture, *media)
+            _place_picture(slide, picture, *media, visual=s.get("visual"))
         elif art:
             _place_art(slide, art, *media, s.get("artwork_caption") or painted_caption(work_order, s.get("image_description", "")))
         if teacher and s["notes"]:
@@ -612,7 +615,7 @@ def _board_pictures(assignment_id: str, row: dict, *, download_name: str | None,
     if not content.get("guide"):
         raise PptxUnavailable("This guide has no board pictures yet.")
     version = row.get("version") or 1
-    key = pptx_key(assignment_id, version, "teacher").replace("teacher.pptx", "board.pptx")
+    key = pptx_key(assignment_id, version, "teacher").replace("teacher.pptx", "board-v2.pptx")
     bucket, slide_count = bucket_name(), None
     cached = (not force) and storage.exists(bucket, key)
     if not cached:
@@ -652,8 +655,8 @@ def ensure_pptx(
     if not encoded_art(row.get("content_json")):
         key = key.removesuffix(".pptx") + ".house-cover.pptx"
     export_variant = slides_export_variant(row, variant)
-    if "-drawing2" in export_variant:
-        key = key.removesuffix(".pptx") + ".drawing2.pptx"
+    if "-drawing3" in export_variant:
+        key = key.removesuffix(".pptx") + ".drawing3.pptx"
     if practice.MATH_DRIVE_SUFFIX in export_variant:
         key = key.removesuffix(".pptx") + ".math2.pptx"
     if "-evidence" in export_variant:

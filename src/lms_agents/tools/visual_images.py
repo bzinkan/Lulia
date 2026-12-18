@@ -22,6 +22,43 @@ SCALE = 2                # screenshots at twice the CSS size, so a printed pictu
 DEFAULT_WIDTH_PX = 624   # 6.5 in: a Letter page's text width in Word
 
 
+def drawing_description(visual: dict | None) -> str:
+    """Transcribe only fields shown by the drawing. Never include prompts, keys or hidden labels."""
+    if not isinstance(visual, dict) or visual.get("hide_labels"):
+        return ""
+
+    def label(value) -> str:
+        if not isinstance(value, (str, float, int)):
+            return "blank"
+        return " ".join(str(value).split()) or "blank"
+
+    kind = visual.get("type")
+    if kind in ("data_table", "function_table"):
+        headers = visual.get("headers") or []
+        keys = headers
+        if kind == "function_table":
+            headers = [visual.get("x_label", "x"), visual.get("y_label", "y")]
+            keys = ["x", "y"]
+        if not headers:
+            return ""
+        lines = ["Table. " + " | ".join(map(label, headers))]
+        for row in visual.get("rows") or []:
+            if isinstance(row, dict):
+                cells = [row.get(k, "") for k in keys]
+            elif isinstance(row, (list, tuple)):
+                cells = list(row[:2] if kind == "function_table" else row)
+                cells.extend([""] * (len(headers) - len(cells)))
+            else:
+                return ""
+            lines.append(" | ".join(map(label, cells)))
+        return "\n".join(lines)
+    if kind == "bar_model" and visual.get("parts"):
+        parts = [label(p.get("label")) for p in visual["parts"] if isinstance(p, dict)]
+        total = " Total " + label(visual["total"]) + "." if visual.get("total") else ""
+        return "Bar model, left to right. " + " | ".join(parts) + "." + total
+    return ""
+
+
 def has_placeholder(html: str) -> bool:
     """The visual renderer can return an error box in place of a drawing. Ignore CSS rules."""
     return bool(re.search(r"""<div\s+class=["']visual-placeholder(?:["']|\s)""", html, re.I))

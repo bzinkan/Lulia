@@ -32,6 +32,7 @@ from src.lms_agents.tools.assignment_pptx import (
 log = logging.getLogger(__name__)
 
 LAYOUT = 1                 # raise when the layout changes, so cached files are built again
+DRAWING_LAYOUT_OFFSET = 202  # was 200. Reserve final digits 3, 4, 7, 8 and stay within three hex digits.
 WRITING_LAYOUT_OFFSET = 400   # distinct from drawing, equations, secondary and source editions
 LESSON_LAYOUT_OFFSET = 10
 ARTWORK_LAYOUT_OFFSET = 20
@@ -148,7 +149,7 @@ def _layout(row: dict) -> int:
     layout = LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
     from src.lms_agents.tools.visual_images import structured_drawings
     if structured_drawings(row):
-        layout += 200
+        layout += DRAWING_LAYOUT_OFFSET
     from src.lms_agents.tools.sheet_text import secondary
     if secondary((row.get("work_order") or {}).get("grade_level")):
         layout += 1000
@@ -499,7 +500,7 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
             prompt, size, media = plan.prompt, plan.size, plan.art
         _textbox(slide, *prompt, [(text, size, False, INK)])
         if picture:
-            _place_picture(slide, picture, *media)
+            _place_picture(slide, picture, *media, visual=q.get("visual"))
         elif scene:
             _place_art(slide, scene, *media, artwork_caption(order, (content.get("instructional_image") or {}).get("description", "")))
         if math_work:

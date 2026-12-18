@@ -375,7 +375,7 @@ def _add_box(doc, box: dict, size: int, teacher: bool) -> None:
     doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
 
-def _picture(container, picture, max_width_in: float, indent: float = 0.3, *, keep: bool = False) -> None:
+def _picture(container, picture, max_width_in: float, indent: float = 0.3, *, keep: bool = False, visual=None) -> None:
     """``keep`` holds the drawing on the page of what follows it in the same question
     (the answer, or a write-on line). Never across questions: a chain of kept
     paragraphs pushes a whole sheet off its first page."""
@@ -386,7 +386,10 @@ def _picture(container, picture, max_width_in: float, indent: float = 0.3, *, ke
     p = container.add_paragraph()
     p.paragraph_format.left_indent = Inches(indent)
     p.paragraph_format.keep_with_next = keep
-    p.add_run().add_picture(io.BytesIO(picture.png), width=Inches(width))
+    from src.lms_agents.tools.visual_images import drawing_description
+    image = p.add_run().add_picture(io.BytesIO(picture.png), width=Inches(width))
+    if description := drawing_description(visual):
+        image._inline.docPr.set("descr", description)
 
 
 def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, max_width_in: float,
@@ -403,7 +406,7 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
         points = float(q["points"])
         _run(p, f"  ({points:g} pt{'s' if points != 1 else ''})", size=size - 2, color=GREY)
     _picture(container, pictures.get(q.get("picture")), max_width_in, indent,
-             keep=teacher or q["write_lines"] > 0)
+             keep=teacher or q["write_lines"] > 0, visual=q.get("visual"))
     if q.get("generated_image"):
         import base64
         image = container.add_paragraph()
@@ -635,7 +638,7 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     from src.lms_agents.tools.visual_images import structured_drawings
     suffix = ".secondary" if secondary(_work_order(row).get("grade_level")) else ""
     if structured_drawings(row):
-        suffix += ".drawing2"
+        suffix += ".drawing3"
     if row.get("output_template_id") == "quiz_test":
         suffix += ".assessment2"
     from src.lms_agents.tools.math_notation import contains_math
