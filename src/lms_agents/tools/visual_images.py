@@ -59,7 +59,7 @@ def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str, str]:
     base = looks.base_theme(theme or "retro_earth")
     look = looks.look_for(meta, base)
     current = look or base
-    token = looks.activate(meta, "retro_earth" if look else base)
+    token = looks.activate(meta, base)
     try:
         css = tr._base_css(current) + looks.css()
         body = "sheet-body" + looks.body_class()

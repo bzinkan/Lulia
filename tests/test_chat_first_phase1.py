@@ -274,6 +274,66 @@ def test_refine_changes_only_the_named_questions(stored, monkeypatch):
     assert "<svg" in out["student_html"] and "Answer Key" in out["answer_key_html"] and "3/4" in out["answer_key_html"]
 
 
+def test_support_reduction_keeps_retained_ids_through_review_and_key(stored, monkeypatch):
+    from types import SimpleNamespace
+    from src.lms_agents.tools import accommodation_engine
+
+    source = _row(_content(4))
+    original = source["content_json"]
+    for n, q in enumerate(original["questions"], 1):
+        q.update(points=n, skill=f"skill {n}")
+        source["answer_key"]["answer_key"][n - 1]["points"] = n
+    source["answer_key"]["total_points"] = 10
+    adapted = copy.deepcopy(original)
+    adapted["questions"] = adapted["questions"][1::2]
+    adapted["questions"][0].update(question_text="Which is nearer to one, 5/6 or 7/8?", points=1,
+                                   standard_code="4.NF.A.1", skill="wrong")
+    fake = ScriptedClaude([adapted], [_all_ok(adapted["questions"][:1])])
+    monkeypatch.setattr(refiner, "_call_claude", fake)
+    monkeypatch.setattr(accommodation_engine, "get_profile", lambda *_: {
+        "modifications": {"reduce_questions_pct": 50, "simplify_language": True}})
+    reviewed = []
+
+    def check(**kwargs):
+        reviewed.extend(json.loads(kwargs["messages"][0]["content"])["adapted"]["questions"])
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(
+            {"supports_ok": True, "verified_numbers": [2, 4]}))])
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=check))
+    out = refiner.refine_assignment(source, TEACHER_ID, "Apply supports", profile_id="support", client=client)
+    assert out["applied"] and out["changed_questions"] == [2] and out["removed_questions"] == [1, 3]
+    _, _, saved, rubric, _ = _inserted(stored)
+    assert reviewed == saved["questions"]
+    assert [(q["question_number"], q["skill"], q["standard_code"], q["points"]) for q in reviewed] == [
+        (2, "skill 2", "4.NF.A.2", 2), (4, "skill 4", "4.NF.A.1", 4)]
+    assert [(q["question_number"], q["points"]) for q in rubric["answer_key"]] == [(2, 2), (4, 4)]
+    assert rubric["total_points"] == 6
+    assert saved["questions"][1]["visual"] == original["questions"][3]["visual"]
+
+
+def test_support_uses_source_number_for_matching_stems_and_reduced_choices():
+    old = _content(3)
+    old["questions"][0]["options"] = ["3/4", "2/3", "1/2"]
+    old["questions"][2] = dict(old["questions"][0], question_number=3, skill="different skill")
+    old["questions"][1]["options"] = ["5/6", "7/8", "1/2"]
+    new = {"questions": [old["questions"][0], dict(old["questions"][1], options=["5/6", "7/8"])]}
+    intent = refiner.parse_intent("Apply supports", "worksheet", 3, profile_id="support")
+    saved, diff, errors = refiner.normalize_and_check(old, new, intent)
+    assert not errors and diff.changed == [2] and diff.removed == [3]
+    assert saved["questions"] == new["questions"]
+    key = refiner.rebuild_rubric(_rubric(old), old, saved, diff, preserve_numbers=True)
+    assert key["answer_key"][0]["points"] == 2 and key["answer_key"][0]["scoring_notes"] == "show work"
+
+
+@pytest.mark.parametrize("numbers", [(1, 2), (2, 2), (None, 4)])
+def test_support_reduction_rejects_renumbered_or_ambiguous_questions(numbers):
+    old = _content(4)
+    new = {"questions": [dict(q, question_number=n) for q, n in zip(old["questions"][1::2], numbers)]}
+    intent = refiner.parse_intent("Apply supports", "worksheet", 4, profile_id="support")
+    _, _, errors = refiner.normalize_and_check(old, new, intent)
+    assert errors and "number" in str(errors)
+
+
 def test_refine_rejects_changes_to_questions_the_teacher_did_not_name(stored, monkeypatch):
     content = _content(6)
     sloppy = copy.deepcopy(content)

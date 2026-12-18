@@ -1721,6 +1721,7 @@ async def run_turn(
                 reply = _message("lulia", f"{code_note or ''} What is the topic?".strip(), kind="clarify")
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
+            previous_topic = ctx.get("topic")
             ctx["topic"] = topic
             if (ctx.get("lesson") or {}).get("topic") != topic:
                 ctx.pop("lesson", None)                 # another topic is not that HMH lesson any more
@@ -1740,6 +1741,10 @@ async def run_turn(
                 named = pic["template"]                 # a quiz shown is a quiz made, unless the words say otherwise
             if not named and ctx.get("template_id") in MAKE_TEMPLATES and action not in FROM_ACTIONS:
                 named = ctx["template_id"]              # slides made before are not what the next topic is for
+            # A typed request changes the context before practice_count sees it. Only
+            # carry a pending count into another request for that same topic and format.
+            if previous_topic != topic or ctx.get("template_id") != (named or "worksheet"):
+                ctx.pop("question_count", None)
             ctx["template_id"] = named or "worksheet"
             if not terms:
                 ctx.pop("key_terms_said", None)
@@ -1885,6 +1890,7 @@ async def run_turn(
             codes = ctx["codes"] if "codes" in ctx else match_codes(cur, topic, ctx, teacher_id)
             ctx["codes"] = codes
             note = ctx.get("codes_note")
+            print_look = (cls or {}).get("print_look")
             payload = {
                 "work_order_id": f"CREATE-{thread['thread_id'][:8]}-{uuid4().hex[:6]}",
                 "class_id": thread.get("class_id"),
@@ -1892,7 +1898,7 @@ async def run_turn(
                 "teacher_id": teacher_id,
                 "output_template_id": (ctx.get("slides_sheet") or "worksheet") if slides == create_slides.STUDENT else tid,
                 "output_format": "html",
-                "design_theme": "retro_earth",
+                "design_theme": print_look if print_look in TEACHER_LOOKS else "retro_earth",
                 "standards_ids": [c["code"] for c in codes],
                 # Matched to the topic here, not picked by the teacher: the crew
                 # treats them as serving the topic (and an empty list as "none
@@ -2011,9 +2017,6 @@ async def run_turn(
                 payload["prepared"] = True
             if browser_material is not None:
                 payload["browser_material"] = browser_material
-                print_look = (cls or {}).get("print_look")
-                if print_look in TEACHER_LOOKS:
-                    payload["design_theme"] = print_look
             if shaped_like:
                 reference = shape_reference(cur, teacher_id, shaped_like)
                 if reference:

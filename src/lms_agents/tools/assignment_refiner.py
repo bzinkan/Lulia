@@ -475,7 +475,7 @@ You receive the assignment's content JSON and the request. Return the FULL conte
 RULES
 1. Change only what the request requires. Copy every other question through unchanged: the same question_number, question_text, solution_work, answer, difficulty, standard_code, explanation and visual, character for character. Never re-roll or rephrase a question the request did not name.
 2. Keep title, instructions, word_bank, passage and scaffolds unless the request is about them. "Add a word bank" fills word_bank; "add a worked example" or "add a self-check" fills scaffolds. A SHAPE section below (packet, study guide) counts as the request being about the title, instructions, scaffolds and standards_glossary it names.
-3. question_number runs 1..N in order. If you add or remove questions, renumber the rest and keep their text unchanged.
+3. For a support profile, keep original question_number values even after removals, and number extensions above the original maximum. For ordinary edits, renumber 1..N in order.
 4. Every question has question_text, answer and difficulty (easy | medium | hard) and a standard_code taken from the original. For quantitative items solution_work must lead to answer.
 5. Never write bracketed image text such as [Image: ten frame] in question_text. Attach a `visual` object from the schema above instead, or omit it. A question that tells the student to look at a model, picture, number line, array or diagram must carry a visual.
 6. When a visual stays relevant to an edited question, keep or adapt it; when the numbers change, change the visual to match, and never let it give the answer away.
@@ -540,7 +540,7 @@ def _structural_block(intent: RefineIntent) -> str:
             parts.append(
                 f"COUNT: the result must have exactly {intent.question_count} questions. Remove the least essential "
                 f"items (keep a mix of difficulties and every standard that appears), keep the survivors' text "
-                "unchanged, renumber 1..N."
+                "unchanged and follow rule 3 for numbering."
             )
         else:
             parts.append(
@@ -569,9 +569,12 @@ def _accommodation_block(intent: RefineIntent, teacher_id: str | None, grade: st
     if not profile:
         raise RefineUnavailable("Choose an available support profile for this class.")
     lines = modification_instructions(profile, grade, structured_visuals=True)
-    if not lines:
-        return ""
+    if pct := (profile.get("modifications") or {}).get("reduce_questions_pct"):
+        from math import ceil
+        kept = max(1, ceil(intent.current_count * (100 - pct) / 100))
+        lines.append(f"Keep exactly {kept} of the original questions.")
     return (
+        "Support profile: keep each original question_number even if there are gaps. "
         "Apply these supports. Preserve the original title and never identify an accommodation on a student copy.\n" + "\n".join(f"- {line}" for line in lines)
     )
 
@@ -726,13 +729,25 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     fallback_code = max(set(codes), key=codes.count) if codes else None
 
     clean: list[dict] = []
+    retained_numbers: set[int] = set()
     for i, q in enumerate(questions):
         if not isinstance(q, dict):
             errors.append(f"question {i + 1} is not an object")
             continue
         q = dict(q)
         original_number = q.get("question_number")
-        q["question_number"] = i + 1  # numbering is positional; fix silently
+        if intent.profile_id:
+            # The support reviewer and key use source IDs. Removing Q1 must not
+            # transfer its score, skill or required drawing to Q2.
+            if type(original_number) is not int or original_number <= 0 or original_number in retained_numbers:
+                errors.append("Keep unique original question numbers for this support profile.")
+                continue
+            retained_numbers.add(original_number)
+            prior = old_by_num.get(original_number, {})
+            if "standard_code" in prior:
+                q["standard_code"] = prior["standard_code"]
+        else:
+            q["question_number"] = i + 1  # ordinary edits use positional numbering
         text = str(q.get("question_text") or "").strip()
         if not text:
             errors.append(f"question {i + 1} has empty question_text")
@@ -784,11 +799,25 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     # adds ("solution_work": "") or a reworded explanation never changes a stored
     # question the teacher did not ask about. Only the question_number may differ.
     old_by_sig = {_sig(q): q for q in old_questions}
+    support_diff = Diff()
     for i, q in enumerate(clean):
+        n = q["question_number"]
         original = old_by_sig.get(_sig(q))
+        if intent.profile_id:
+            prior = old_by_num.get(n)
+            if prior is None or _sig(prior) != _sig(q):
+                if original is not None:
+                    errors.append(f"Question {n} was renumbered. Keep its original question_number.")
+                (support_diff.changed if prior else support_diff.added).append(n)
+                continue
+            if prior.get("options") != q.get("options"):
+                support_diff.changed.append(n)
+                continue
+            original = prior
+            support_diff.unchanged += 1
         if original is not None:
             restored = deepcopy(original)
-            restored["question_number"] = i + 1
+            restored["question_number"] = n
             clean[i] = restored
     content["questions"] = clean
     catalog = (work_order or {}).get("catalog_standards") or []
@@ -815,7 +844,11 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     for violation in _detect_bracketed_visuals(content):
         errors.append(f"bracketed image text is not allowed: {violation}")
 
-    diff = diff_questions(old_questions, clean)
+    if intent.profile_id:
+        support_diff.removed = [n for n in old_by_num if n not in retained_numbers]
+        diff = support_diff
+    else:
+        diff = diff_questions(old_questions, clean)
     touched = set(diff.touched)
     changed_content = {"questions": [q for q in clean if q["question_number"] in touched]}
     errors.extend(_detect_missing_visuals(changed_content))
@@ -884,7 +917,8 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     rubric = content.get("analytic_rubric")
     if rubric and old_questions:
         old_target = (old_by_num.get(rubric.get("question_number")) or {})
-        remaining = next((q for q in content["questions"] if _sig(q) == _sig(old_target)), None)
+        remaining = None if intent.profile_id else next(
+            (q for q in content["questions"] if _sig(q) == _sig(old_target)), None)
         if remaining is None and rubric.get("question_number") not in diff.removed:
             remaining = next((q for q in content["questions"] if q["question_number"] == rubric.get("question_number")), None)
         if remaining:
@@ -1010,7 +1044,8 @@ def study_guide_checks(content: dict) -> list[str]:
 # Answer key: rebuild deterministically, check only what changed
 # ---------------------------------------------------------------------------
 def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict, diff: Diff,
-                   *, same_answer: set[int] | None = None, quiz: bool = False) -> dict:
+                   *, same_answer: set[int] | None = None, quiz: bool = False,
+                   preserve_numbers: bool = False) -> dict:
     """Carry the original key items for untouched questions (renumbered), write
     fresh items for changed/added ones, drop removed ones, recompute the total.
     ``same_answer`` names changed questions whose answer cannot have changed (only
@@ -1024,7 +1059,7 @@ def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict
     items = []
     for q in new_content.get("questions", []):
         n = int(q["question_number"])
-        old_num = old_num_by_sig.get(_sig(q))
+        old_num = n if preserve_numbers else old_num_by_sig.get(_sig(q))
         if n not in touched and old_num is not None and old_num in old_items:
             item = dict(old_items[old_num])
             item["question_number"] = n
@@ -1036,7 +1071,7 @@ def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict
                 "question_number": n,
                 "correct_answer": q.get("answer"),
                 "acceptable_alternatives": [],
-                "points": (prior or {}).get("points", 1) or 1,
+                "points": (prior or {}).get("points", q.get("points") if preserve_numbers else 1) or 1,
                 "scoring_notes": (prior or {}).get("scoring_notes", "") if prior else "",
             }
             if quiz:
@@ -1448,6 +1483,7 @@ def refine_assignment(
                 same_answer = {
                     q["question_number"] for q in new_content["questions"]
                     if q["question_number"] in diff.changed and _layout_only(old_by_num.get(q["question_number"]), q)
+                    and (not support_profile or old_by_num[q["question_number"]].get("options") == q.get("options"))
                 }
                 changed_answers = touched - same_answer
                 if planned:
@@ -1466,7 +1502,7 @@ def refine_assignment(
                     )
             if not errors:
                 rubric = rebuild_rubric(source.get("answer_key"), content, new_content, diff,
-                                        same_answer=same_answer, quiz=planned)
+                                        same_answer=same_answer, quiz=planned, preserve_numbers=bool(support_profile))
                 if planned:
                     errors.extend(quiz_key.key_issues(new_content, rubric))
                     if len(new_content["questions"]) > 50 or rubric["total_points"] > 500:

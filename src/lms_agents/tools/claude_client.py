@@ -34,7 +34,10 @@ def get_client(api_key: str | None = None, provider: str | None = None, **kwargs
     return OpenAIMessagesClient(api_key=api_key or llm_api_key(), **kwargs)
 
 
-def response_text(resp: Any) -> str:
-    """Join answer text, excluding reasoning and tool calls."""
+def response_text(resp: Any, *, allow_truncated: bool = False) -> str:
+    """Return only usable answers. A partial JSON object can look like a verdict."""
+    stop = getattr(resp, "stop_reason", None)
+    if stop not in (None, "end_turn", "tool_use") and not (allow_truncated and stop == "max_tokens"):
+        return ""
     return "".join(block.text for block in (getattr(resp, "content", None) or [])
                    if getattr(block, "type", None) == "text" and getattr(block, "text", None))

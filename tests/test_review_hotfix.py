@@ -64,16 +64,19 @@ def test_rejected_class_does_not_create_or_dispatch_assignment(teaching_data, mo
         assert cur.fetchone()[0] == 0
 
 
-def test_generate_accommodation_keeps_template_and_theme(teaching_data, monkeypatch):
+@pytest.mark.parametrize("saved_content", [False, True])
+def test_generate_accommodation_keeps_template_and_theme(teaching_data, monkeypatch, saved_content):
     owner, _, class_id = teaching_data
     original_id = str(uuid4())
     questions = [{"question_number": 1, "question_text": "Determine the sum.", "answer": "7"}]
     with closing(get_connection()) as conn, conn, conn.cursor() as cur:
         cur.execute(
             """INSERT INTO assignments (assignment_id, class_id, teacher_id, title, output_template_id,
-                                        output_format, design_theme, questions, status)
-               VALUES (%s, %s, %s, 'Addition', 'exit_ticket', 'html', 'modern_clean', %s, 'complete')""",
-            (original_id, class_id, owner, Json(questions)),
+                                        output_format, design_theme, questions, content_json, status)
+               VALUES (%s, %s, %s, 'Addition', 'exit_ticket', 'html', 'modern_clean', %s, %s, 'complete')""",
+            (original_id, class_id, owner,
+             Json([{**questions[0], "question_text": "Stale question."}] if saved_content else questions),
+             Json({"questions": questions}) if saved_content else None),
         )
 
     adapted = {"title": "Addition", "questions": [{**questions[0], "question_text": "Add the numbers."}]}
@@ -102,6 +105,8 @@ def test_generate_accommodation_keeps_template_and_theme(teaching_data, monkeypa
     assert response.status_code == 200, response.text
     assert model.call_count == 2
     writer, checker = (call.kwargs for call in model.call_args_list)
+    assert "Determine the sum." in writer["messages"][0]["content"]
+    assert "Stale question." not in writer["messages"][0]["content"]
     assert writer["model"] != checker["model"]
     assert [ctx["agent"] for ctx in contexts] == ["accommodation", "accommodation_review"]
     assert all(str(ctx["teacher_id"]) == owner and str(ctx["assignment_id"]) == original_id for ctx in contexts)

@@ -162,7 +162,7 @@ async def generate_accommodated(
     if not isinstance(questions, list) or not questions or not all(isinstance(item, dict) for item in questions):
         return JSONResponse({"error": "This assignment has no editable questions."}, status_code=409)
     content["questions"] = questions
-    model_content = {**model_content, "questions": model_content["questions"] or questions}
+    model_content = {**model_content, "questions": questions}
     work_order = original.get("work_order") or {}
 
     results = []

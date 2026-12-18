@@ -759,7 +759,7 @@ def generate_brief(
                 system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 messages=[{"role": "user", "content": user}],
             )
-        text = response_text(resp)
+        text = response_text(resp, allow_truncated=True)
         if getattr(resp, "stop_reason", None) == "max_tokens":
             log.warning("[PedagogyDirector] Brief hit max_tokens; JSON is probably truncated")
     except Exception as e:

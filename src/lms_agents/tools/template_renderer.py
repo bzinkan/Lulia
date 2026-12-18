@@ -2953,6 +2953,7 @@ def render_template(
                                    theme, content.get("title"))
     else:
         look = looks.look_for(meta, theme) if template_id in SHEET_FAMILY else None
+    requested_theme = theme
     theme = look or theme
 
     renderer = RENDERERS.get(template_id)
@@ -2972,7 +2973,7 @@ def render_template(
     with using_theme(theme):
         warm(content, theme)
         token = looks.activate(_with_story(meta, content) if template_id in SHEET_FAMILY else None,
-                               theme if not look else "retro_earth")
+                               requested_theme)
         try:
             with subject_themes.wearing(worn):
                 doc = renderer(content, config, answer_key)

@@ -65,9 +65,9 @@ format_agent:
     Render approved content through the selected Output Template at TpT quality.
     Distribute to Classroom, print queue, or storage.
   backstory: >
-    Multi-model: Gemini for Google Slides/Forms, Claude for PDF/React/video.
-    Applies design themes. Output indistinguishable from $5-$15 TpT product.
-  llm: gemini-3.5-flash-lite  # Overridden per output format
+    Python templates render worksheets and answer keys by default. Gemini is optional
+    for eligible worksheet layouts and supports Google Slides and Forms with OpenAI fallback.
+  llm: null  # The selected output renderer controls model use.
   tools:
     - template_library
     - gemini_slides
@@ -80,8 +80,8 @@ format_agent:
 ocr_agent:
   role: "OCR Processing Specialist"
   goal: "Process scanned student work into structured text with confidence scores."
-  backstory: "Handles clear print to messy handwriting with confidence-based routing."
-  llm: null  # Uses Tesseract + OpenCV, no LLM
+  backstory: "OpenAI vision transcribes answers as written. Separate grading rules evaluate the answers."
+  llm: gpt-6.1-terra  # OPENAI_OCR_MODEL overrides the routine tier.
 
 match_agent:
   role: "Assignment Matcher"

@@ -65,9 +65,12 @@ A fictional Grade 4 number-line exercise was printed to PDF through Chromium and
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | PDF student page | 17 | 18 | 13 | 15 | 9 | 9 | 8 | 89 |
 | Editable Word key | 15 | 18 | 13 | 15 | 9 | 7 | 8 | 85 |
-| Student PowerPoint | 15 | 16 | 11 | 13 | 8 | 8 | 8 | 79 |
+| Student PowerPoint, first pass | 15 | 16 | 11 | 13 | 8 | 8 | 8 | 79 |
+| Student PowerPoint, revised | 15 | 18 | 13 | 14 | 9 | 8 | 8 | 85 |
 
-The PowerPoint number labels need more space on a projector and the generic three-step response is heavy for a two-number identification task. Keep this deck out of marketing. Test actual projection distance, paper copies, keyboard access, high zoom and Google round trips before broad use.
+In the original student deck the scale was small and the directions were generic. The revised practice slides give the diagram more than half the width and ask students to check the scale, read marks or describe the gap. The two revised PowerPoint practice slides were opened and rendered again. Labels stayed visible and answers stayed on the teacher copy. The scores are a design review, pending teacher feedback. Keep the deck out of marketing. Test actual projection distance, paper copies, keyboard access, high zoom and Google round trips before broad use.
+
+For a reproducible print check, run `python -m scripts.check_classroom_layouts --render` with Playwright Chromium installed, or add `--chromium PATH` to select a local browser. The 480 checks covered 12 subjects × four grade bands × five looks including the default × student and teacher copies. They checked layout selection, key separation, ink-saving mode, loaded images and horizontal overflow on simple fixtures. They do not certify pagination, mathematical correctness or contrast on a physical photocopy.
 
 ## Remaining release gates
 

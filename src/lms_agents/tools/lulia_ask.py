@@ -441,6 +441,10 @@ def ask(teacher_id: str, question: str, page: Optional[str] = None, client=None)
             _give_call(teacher_id, today)
             answer = TROUBLE
             break
+        if getattr(response, "stop_reason", None) not in (None, "end_turn", "tool_use"):
+            # Keep the daily cap on returned calls, including refusals and token limits.
+            answer = TROUBLE
+            break
         blocks = list(response.content or [])
         calls = [b for b in blocks if getattr(b, "type", "") == "tool_use"]
         if not calls or last:

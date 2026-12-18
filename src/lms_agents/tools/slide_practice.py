@@ -40,6 +40,9 @@ _SUBTRACT = re.compile(r"\b(?:subtract(?:ing|ion)?|difference|how much is left)\
 _MULTIPLY = re.compile(r"\b(?:multipl(?:y|ying|ication)|product)\b|\d\s*[×*]\s*\d", re.I)
 _DIVIDE = re.compile(r"\b(?:divid(?:e|ing)|division|quotient)\b|\d\s*÷\s*\d", re.I)
 _DENOMINATOR = re.compile(r"\d+\s*[/⁄]\s*(\d+)")
+_MARK_DISTANCE = re.compile(
+    r"\b(?:how far apart|distance between)\b[^.?!]{0,32}\b(?:marks|tick marks|marked values)\b", re.I,
+)
 _MEASURE = re.compile(r"\b(?:area|perimeter|volume|circumference|length|distance|measurements?)\b", re.I)
 _EQUATION = re.compile(r"\bsolve\b[^.?!]{0,45}\b(?:for\s+[a-z]\b|equations?)|\blinear equations?\b", re.I)
 _COMPARE = re.compile(
@@ -194,6 +197,9 @@ def uses_math_work(content: dict, work_order: dict) -> bool:
 def math_prompt_width(width: float, text: str, picture: bool) -> float:
     if not picture:
         return width
+    # Short number-line questions need the horizontal space for readable ticks on a projector.
+    if len(text) <= 65 and (_MARK_DISTANCE.search(text) or re.search(r"\bnumber[ -]line\b", text, re.I)):
+        return width * 0.40
     return width * (0.67 if len(text) > 160 else 0.55)
 
 
@@ -220,6 +226,11 @@ def math_steps(question: str, topic: str = "", *, grade: str = "") -> tuple[str,
         return ("Draw or write what you know.", "Show the next step with pictures or numbers.",
                 "Count again or use your picture to check.")
 
+    if re.search(r"\b(?:which|what) two (?:numbers|values) are (?:marked|shown|labeled) on (?:the|this) number line\b",
+                 question, re.I):
+        return ("Find the value of one interval.", "Read the mark on the left.", "Read the mark on the right.")
+    if _MARK_DISTANCE.search(question):
+        return ("Check the scale.", "Show how you found the gap.", "Check the distance and its unit.")
     if _COMPARE.search(question):
         return ("Write the values you need to compare.", "Show how you compared them.",
                 "Record what your comparison tells you.")

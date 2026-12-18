@@ -227,6 +227,44 @@ def test_a_topic_is_made_right_away_with_the_ready_made_sheets_as_a_note(world):
     assert not again["message"].get("cards") and not again["message"].get("actions")
 
 
+def test_fresh_topic_and_followup_honor_saved_class_preferences(world):
+    world["cls"].update(print_look="academic", level="challenge",
+                        question_counts={"worksheet": 12, "exit_ticket": 3})
+    topic = turn(message="comparing fractions", class_id=CLASS_ID)
+    turn(thread_id=topic["thread_id"], action="make", template_id="exit_ticket")
+    (_, worksheet), (_, ticket) = world["enqueued"]
+    for order, count in ((worksheet, 12), (ticket, 3)):
+        assert "browser_material" not in order
+        assert order["question_count"] == count
+        assert order["level"] == "challenge"
+        assert order["difficulty_distribution"] == orch.sheet_level.split("challenge", count)
+        assert order["design_theme"] == "academic"
+
+
+@pytest.mark.parametrize("request_text, template, count", [
+    ("make an exit ticket on comparing fractions", "exit_ticket", 3),
+    ("make a worksheet on equivalent decimals", "worksheet", 12),
+])
+def test_typing_a_new_topic_or_format_does_not_carry_over_the_last_count(world, request_text, template, count):
+    world["cls"]["question_counts"] = {"worksheet": 12, "exit_ticket": 3}
+    first = turn(message="comparing fractions", class_id=CLASS_ID, question_count=8)
+    turn(thread_id=first["thread_id"], message=request_text)
+    (_, worksheet), (_, followup) = world["enqueued"]
+    assert worksheet["question_count"] == 8
+    assert followup["output_template_id"] == template
+    assert followup["question_count"] == count
+
+
+def test_explicit_count_overrides_class_default_and_unknown_look_falls_back(world):
+    world["cls"].update(print_look="unavailable", level="easier", question_counts={"worksheet": 12})
+    turn(message="comparing fractions", class_id=CLASS_ID, question_count=6)
+    (_, order), = world["enqueued"]
+    assert order["question_count"] == 6
+    assert order["level"] == "easier"
+    assert order["difficulty_distribution"] == orch.sheet_level.split("easier", 6)
+    assert order["design_theme"] == "retro_earth"
+
+
 def test_no_note_when_nothing_ready_made_matches(world):
     world["cards"] = []
     assert not turn(message="comparing fractions", class_id=CLASS_ID)["message"].get("cards")

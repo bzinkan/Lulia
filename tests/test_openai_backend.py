@@ -5,6 +5,9 @@ canned response, so these tests check the translation both ways without a key.
 """
 from __future__ import annotations
 
+from datetime import date
+from types import SimpleNamespace
+
 import pytest
 
 from src.lms_agents.tools import openai_backend as ob
@@ -154,6 +157,74 @@ def test_truncated_reply_reports_max_tokens():
     msgs = _messages([_text_reply("{\"questions\": [", status="incomplete", reason="max_output_tokens")])
     resp = msgs.create(model="claude-haiku-5-5", max_tokens=100, messages=[{"role": "user", "content": "x"}])
     assert resp.stop_reason == "max_tokens"
+    assert response_text(resp) == ""
+    assert response_text(resp, allow_truncated=True) == '{"questions": ['
+
+
+@pytest.mark.parametrize("status, reason, item_status, outcome", [
+    ("failed", None, "completed", "failed"),
+    ("cancelled", None, "completed", "failed"),
+    ("incomplete", "max_output_tokens", "completed", "failed"),
+    ("incomplete", "content_filter", "completed", "rejected"),
+    ("incomplete", None, "completed", "failed"),
+    ("completed", None, "incomplete", "failed"),
+    ("completed", "refusal", "completed", "rejected"),
+])
+def test_unsuccessful_response_charges_usage_but_never_runs_tools(monkeypatch, status, reason, item_status, outcome):
+    from src.lms_agents.tools import llm_usage, lulia_ask
+
+    rows = []
+    monkeypatch.setenv("LLM_USAGE_RECORD", "1")
+    monkeypatch.setattr(llm_usage, "_insert", rows.append)
+    monkeypatch.setattr(lulia_ask, "_context", lambda _: (lulia_ask.Roster([]), date(2026, 12, 18)))
+    monkeypatch.setattr(lulia_ask, "load_history", lambda _: (None, []))
+    monkeypatch.setattr(lulia_ask, "_take_call", lambda *_: True)
+    monkeypatch.setattr(lulia_ask, "_give_call", lambda *_: pytest.fail("refunded a returned call"))
+    monkeypatch.setattr(lulia_ask.feature_flags, "browser_assistant_enabled", lambda _: False)
+    monkeypatch.setattr(lulia_ask, "run_tool", lambda *_: pytest.fail("unsafe tool dispatch"))
+    monkeypatch.setattr(lulia_ask, "_save_history", lambda *_: pytest.fail("saved partial answer"))
+    reply = _text_reply("A partial answer", status=status, reason=reason)
+    if reason == "refusal":
+        reply["output"][1]["content"].append({"type": "refusal", "refusal": "Declined"})
+    reply["output"].append({"type": "function_call", "status": item_status, "call_id": "call_1",
+                            "name": "waiting_list", "arguments": "{}"})
+    assert not any(b.type == "tool_use" for b in ob.to_message(reply, "gpt-6-luna").content)
+    client = SimpleNamespace(messages=_messages([reply]))
+    assert lulia_ask.ask("fictional", "What is waiting?", client=client)["answer"] == lulia_ask.TROUBLE
+    row, = rows
+    assert row["outcome"] == outcome and row["measured"] and row["cost_usd"] > 0
+    assert row["cache_read_tokens"] == 1024 and row["output_tokens"] == 50 and row["reasoning_tokens"] == 10
+
+
+def test_truncated_valid_json_cannot_pass_as_a_qa_verdict(monkeypatch):
+    from src.lms_agents.crews.assignment_crew import _call_claude
+    from src.lms_agents.tools import llm_usage
+
+    rows = []
+    monkeypatch.setenv("LLM_USAGE_RECORD", "1")
+    monkeypatch.setattr(llm_usage, "_insert", rows.append)
+    reply = _text_reply('{"approved": true}', status="incomplete", reason="max_output_tokens")
+    client = SimpleNamespace(messages=_messages([reply]))
+    with llm_usage.usage_context(agent="qa"):
+        assert _call_claude(client, "gpt-6.2-sol", "Check", "Review") == ""
+    row, = rows
+    assert row["outcome"] == "failed" and row["operation"] == "verification" and row["measured"]
+
+
+def test_malformed_argument_discards_entire_batch_and_missing_usage_is_unknown(monkeypatch):
+    from src.lms_agents.tools import llm_usage
+
+    rows = []
+    monkeypatch.setenv("LLM_USAGE_RECORD", "1")
+    monkeypatch.setattr(llm_usage, "_insert", rows.append)
+    reply = {"status": "completed", "output": [
+        {"type": "function_call", "call_id": "call_1", "name": "waiting_list", "arguments": "{}"},
+        {"type": "function_call", "call_id": "call_2", "name": "find_sheets", "arguments": '{"query":'},
+    ]}
+    result = _messages([reply]).create(model="gpt-6-luna", messages=[])
+    assert result.stop_reason == "failed" and not result.content
+    row, = rows
+    assert row["outcome"] == "failed" and not row["measured"]
 
 
 def test_tools_round_trip_as_tool_use_blocks():

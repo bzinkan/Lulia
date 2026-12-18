@@ -327,8 +327,11 @@ def to_message(resp: Any, model: str) -> Message:
     """An Anthropic-shaped :class:`Message` from a Responses API response."""
     content: list = []
     refused = False
+    invalid_output = False
     for item in _get(resp, "output", None) or []:
         kind = _get(item, "type")
+        if kind in ("message", "function_call") and _get(item, "status") not in (None, "completed"):
+            invalid_output = True
         if kind == "message":
             for part in _get(item, "content", None) or []:
                 ptype = _get(part, "type")
@@ -338,11 +341,13 @@ def to_message(resp: Any, model: str) -> Message:
                     refused = True
                     content.append(TextBlock(text=_get(part, "refusal") or ""))
         elif kind == "function_call":
-            raw = _get(item, "arguments") or "{}"
             try:
-                args = json.loads(raw)
+                args = json.loads(_get(item, "arguments"))
             except (TypeError, ValueError):
-                args = {"_raw": raw}
+                args = None
+            if not isinstance(args, dict):
+                invalid_output = True
+                continue
             content.append(ToolUseBlock(id=_get(item, "call_id") or _get(item, "id") or "", name=_get(item, "name") or "", input=args))
         # "reasoning" items carry no answer text: skipped.
 
@@ -361,15 +366,26 @@ def to_message(resp: Any, model: str) -> Message:
         reasoning_tokens=_int(_get(_get(usage_obj, "output_tokens_details", None), "reasoning_tokens")),
     )
 
-    if any(isinstance(b, ToolUseBlock) for b in content):
-        stop = "tool_use"
-    elif refused:
+    # A call can appear before a refusal or an interrupted item. Never dispatch
+    # even the earlier calls in that batch. Keep the usage for every outcome.
+    status = _get(resp, "status")
+    reason = _get(_get(resp, "incomplete_details"), "reason")
+    if status not in ("completed", "incomplete") or _get(resp, "error"):
+        stop = "failed"
+    elif refused or (status == "incomplete" and reason == "content_filter"):
         stop = "refusal"
-    elif _get(resp, "status") == "incomplete":
-        reason = _get(_get(resp, "incomplete_details", None), "reason")
-        stop = "max_tokens" if reason == "max_output_tokens" else "refusal" if reason == "content_filter" else "end_turn"
+    elif status == "incomplete":
+        stop = "max_tokens" if reason == "max_output_tokens" else "failed"
+    elif invalid_output:
+        stop = "failed"
+    elif any(isinstance(b, ToolUseBlock) for b in content):
+        stop = "tool_use"
     else:
         stop = "end_turn"
+    if stop == "max_tokens":
+        content = [block for block in content if isinstance(block, TextBlock)]
+    elif stop in ("failed", "refusal"):
+        content = []
     return Message(id=_get(resp, "id") or "", model=_get(resp, "model") or model, content=content, stop_reason=stop, usage=usage)
 
 
@@ -442,8 +458,10 @@ class _OpenAIMessages:
         message = to_message(resp, params["model"])
         try:
             from src.lms_agents.tools.llm_usage import record, reported_token_counts
+            outcome = {"end_turn": "completed", "tool_use": "completed", "refusal": "rejected"}.get(
+                message.stop_reason, "failed")
             record(message, params["model"], ms=int((time.perf_counter() - t0) * 1000),
-                   retries=attempt, outcome="rejected" if message.stop_reason == "refusal" else "completed",
+                   retries=attempt, outcome=outcome,
                    usage_reported=(reported_token_counts(_get(resp, "usage"))
                                    and message.usage.cache_creation_12h_input_tokens <= message.usage.cache_creation_input_tokens
                                    and message.usage.cache_read_input_tokens + message.usage.cache_creation_input_tokens
