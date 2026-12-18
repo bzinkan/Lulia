@@ -34,7 +34,7 @@ from src.lms_agents.tools.standards_match import STATE_NAMES
 
 log = logging.getLogger(__name__)
 
-SONNET = os.getenv("OPENAI_CURRICULUM_MODEL") or model_for("routine")
+SONNET = model_for("curriculum")
 MAX_UNITS = 10
 MAX_UNIT_WEEKS = 18
 

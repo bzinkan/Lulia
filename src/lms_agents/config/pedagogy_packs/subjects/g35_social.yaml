@@ -21,7 +21,7 @@
 id: g35_social
 extends: g35
 subject: social_studies
-llm: gpt-6.1-terra
+llm: gpt-6.2-astra
 
 # ---------------------------------------------------------------------------
 # Core Pedagogical Stance

@@ -62,6 +62,63 @@ def _extract_json(text: str) -> Optional[dict]:
     return result if isinstance(result, dict) else None
 
 
+def _outline_roster(teacher_id):
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        return load_roster(cur, teacher_id)
+    finally:
+        cur.close()
+        conn.close()
+
+
+def set_lesson_outline(plan_id: str, teacher_id: str, day: str, req) -> dict:
+    """Edit one proposed lesson locally, before any approved build or generation."""
+    from src.lms_agents.tools import day_shape, lesson_collection
+
+    data = _load_plan(plan_id, teacher_id)["plan_data"]
+    revision = int(data.get("revision") or 0)
+    if revision != req.revision:
+        raise PlanProblem("This preview changed. Reload it before editing.")
+    if (not (data.get("day_shape") or {}).get("by_lesson") or data.get("reader_lesson_date")
+            or day in (data.get("humanities_days") or {})):
+        raise PlanProblem("Use the original planning options to edit this lesson.")
+    days = data.get("daily_plans") or []
+    updated = copy.deepcopy(days)
+    lesson = next((d for d in updated if _day_key(d.get("day")) == day), None)
+    if not lesson:
+        raise PlanProblem("That day is no longer in the preview.")
+    roster = _outline_roster(teacher_id)
+
+    def clean(value, size=180):
+        text = " ".join(value.split())
+        if (lesson_collection._field(text, size) != text or roster.hide(text) != text
+                or re.search(r"</?[A-Za-z][^>]*>|\b\d{3}[- .]\d{3}[- .]\d{4}\b", text)):
+            raise PlanProblem("Use short, plain text without student names, contact details, links or markup.")
+        return text
+
+    objectives = [clean(s) for s in req.objectives]
+    if not all(objectives):
+        raise PlanProblem("Give the lesson a learning objective.")
+    if (lesson.get("pacing_lesson") or {}).get("i_can") and objectives != day_shape.learning_objectives(lesson):
+        raise PlanProblem("The learning objective is set by the textbook lesson.")
+    if objectives != lesson.get("learning_objectives"):
+        # Keep the formal plan and paced work-order topic in line with the board.
+        lesson["objective"] = " ".join(objectives)
+    lesson["learning_objectives"] = objectives
+    lesson["lesson_connections"] = {
+        "terms": [clean(s) for s in req.terms if s.strip()],
+        **{key: clean(getattr(req, key)) for key in ("example", "visual", "fact", "source", "evidence")},
+    }
+    lesson_collection.apply_additions(lesson, req.additions)
+    if updated == days:
+        return _result(plan_id, data, False, "The outline is unchanged.", [])
+    updates = {"daily_plans": updated, "revision": revision + 1,
+               "undo": [*(data.get("undo") or []), days][-MAX_UNDO:]}
+    _save(plan_id, teacher_id, revision, updates)
+    return _result(plan_id, {**data, **updates}, True, "Updated the lesson outline.", [day])
+
+
 def _day_key(day: Any) -> str:
     return str(day or "").strip().lower()[:3]
 
@@ -140,7 +197,7 @@ def _checked_work_orders(raw: Any, original: list[dict], count_asked: bool = Fal
             config.pop("count_from", None)
         was = config.get("question_count", base.get("question_count"))
         if isinstance(item.get("config"), dict):
-            config.update({k: v for k, v in item["config"].items() if k not in ("question_count", "count_from")})
+            config.update({k: v for k, v in item["config"].items() if k not in ("question_count", "count_from", "collection_item")})
         asked_config = item.get("config") if isinstance(item.get("config"), dict) else {}
         count = sheet_counts.whole(item.get("question_count")) or sheet_counts.whole(asked_config.get("question_count"))
         if count_asked and count and count <= sheet_counts.max_requested(base.get("output_template_id")) and count != was:
@@ -194,6 +251,15 @@ def apply_changes(days: list[dict], changes: Any, focus: dict, allowed_days: set
         # A lesson that became another lesson once kept the old one's "I can" lines on the board.
         if objectives := _checked_objectives(raw.get("learning_objectives")):
             new_day["learning_objectives"] = objectives
+        # A new topic must not inherit a previous lesson's facts, visuals or scoring criteria.
+        if original.get("lesson_connections") and new_day["topic"].casefold() != str(
+                original.get("topic") or original.get("title") or "").casefold():
+            new_day["lesson_connections"] = {}
+            if objectives:
+                new_day["objective"] = " ".join(objectives)
+            elif new_day["topic"]:
+                new_day["objective"] = new_day["topic"]
+                new_day["learning_objectives"] = []
         new_day["work_orders"] = _checked_work_orders(raw.get("work_orders"), original.get("work_orders") or [], count_asked)
         held = week_story.revised(hold_days_to_focus([new_day], focus)[0], raw, original)
         if _comparable(held) == _comparable(original):

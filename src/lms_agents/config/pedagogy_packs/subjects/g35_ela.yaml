@@ -22,7 +22,7 @@
 id: g35_ela
 extends: g35
 subject: ela
-llm: gpt-6.1-terra
+llm: gpt-6.2-astra
 
 # ---------------------------------------------------------------------------
 # Content Progression — what's in scope per grade

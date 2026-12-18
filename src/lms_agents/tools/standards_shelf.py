@@ -115,7 +115,8 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
         conn.close()
     units = [{"unit_id": unit["unit_id"], "name": unit["name"], "strand": unit["strand"],
               "standards": [_view(s, cover) for s in unit["standards"]]} for unit in loaded["units"]]
-    review = coverage_for(state, grade, loaded.get("subject") or subject, standards, course=loaded.get("course_name"))
+    review = coverage_for(state, grade, loaded.get("subject") or subject, standards,
+                          course=loaded.get("course_name"), conflicts=loaded.get("conflicting_codes"))
     return {**base, "coverage": review, "available_tier": loaded.get("available_tier"), "is_fallback": loaded["is_fallback"], "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
 
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { standardMatches } from '@/lib/courseStandards.mjs';
+import StandardsCoverage from '@/components/StandardsCoverage';
 import CourseStandards from '@/components/curriculum/CourseStandards';
 
 const GRADES = ['K', '1', '2', '3', '4', '5', '6', '7', '8'];
@@ -19,7 +20,7 @@ export default function StudioStandardPicker({ section, stateCode, selected, onS
   const course = mode === 'course';
   const subject = section.course_subject || section.subject;
   const params = new URLSearchParams({ grade, subject, state_code: stateCode || '',
-    tier: 'state', search: query.trim(), limit: String(PAGE), offset: String(offset) });
+    tier: 'state', curriculum_view: 'true', search: query.trim(), limit: String(PAGE), offset: String(offset) });
   const path = course
     ? `/api/v1/classes/${section.class_id}/course-standards`
     : `/api/v1/standards?${params}`;
@@ -72,6 +73,7 @@ export default function StudioStandardPicker({ section, stateCode, selected, onS
           onChange={e => { setQuery(e.target.value); setOffset(0); }} /></label>}
         <button type="button" className="cw-button" onClick={() => setExpanded(false)}>Close list</button>
       </div>
+      {!course && <StandardsCoverage review={response?.data?.coverage} />}
       {course && response?.data?.is_fallback && <p>{response.data.note}</p>}
       {!available ? <p role="status">Choose a state in <Link href="/settings" className="underline">Settings</Link> to browse K–8 state standards.</p>
         : !response ? <p role="status">Loading standards…</p>

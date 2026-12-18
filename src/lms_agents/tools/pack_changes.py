@@ -332,7 +332,10 @@ def _take_out(cur, plan: dict, data: dict, change: dict, retired: dict) -> str:
         day, index = spots[at]
         plan_day = data["daily_plans"][day]
         gone = plan_day["work_orders"].pop(index)
-        _note_asked(plan_day, week_materials.kind_of(gone), "drop")
+        if item := (gone.get("config") or {}).get("collection_item"):
+            plan_day["collection_additions"] = [k for k in plan_day.get("collection_additions", []) if k != item]
+        else:
+            _note_asked(plan_day, week_materials.kind_of(gone), "drop")
     for key in ("materials", "assignments"):
         rows = (data.get("generation_progress") or {}).get(key)
         if isinstance(rows, list):

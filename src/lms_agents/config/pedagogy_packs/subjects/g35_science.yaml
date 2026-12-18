@@ -21,7 +21,7 @@
 id: g35_science
 extends: g35
 subject: science
-llm: gpt-6.1-terra
+llm: gpt-6.2-astra
 
 # ---------------------------------------------------------------------------
 # Core Pedagogical Stance

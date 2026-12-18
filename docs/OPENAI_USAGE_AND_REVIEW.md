@@ -9,12 +9,14 @@ The [role settings](../src/lms_agents/tools/model_roles.py) are server-side cont
 | Work | Default | Setting |
 | --- | --- | --- |
 | Intent and fast extraction | GPT-6 Luna | `OPENAI_INTENT_MODEL` and `OPENAI_EXTRACTION_MODEL`, otherwise the fast tier |
-| New worksheets and normal planning | GPT-6.1 Terra | `OPENAI_WRITER_MODEL` and `OPENAI_PLANNING_MODEL` |
-| Teaching brief, visual planning and larger edits | GPT-6.1 Terra | `OPENAI_PEDAGOGY_MODEL`, `OPENAI_VISUAL_PLANNING_MODEL` and `OPENAI_REPAIR_MODEL` |
-| Small edits and rubric drafts | GPT-6 Luna | `OPENAI_REFINE_MODEL` and `OPENAI_RUBRIC_MODEL` |
-| Independent worksheet QA and edited answer checks | GPT-6.2 Sol | `OPENAI_QA_MODEL` |
-| Generated teaching illustrations and edits | GPT Image 2.6 Sunburst | Shared `IMAGE` constant |
-| Candidate for difficult writing or visual planning | GPT-6.3 Astra | Requires an explicit role change after project access and comparison are confirmed |
+| Lesson plans, pedagogy, worksheets, questions, accommodations, interactive material and edits | GPT-6.2 Astra | OPENAI_WRITER_MODEL with optional task overrides |
+| Advanced visual planning, diagram placement and image descriptions | GPT-6.3 Astra | OPENAI_VISUAL_PLANNING_MODEL |
+| Rubrics and instructional revisions | GPT-6.2 Astra | OPENAI_RUBRIC_MODEL and OPENAI_REFINE_MODEL |
+| Independent review of worksheets, keys, new activity drafts, generated Google content and library illustrations | GPT-6.2 Sol | OPENAI_QA_MODEL |
+| Generated teaching illustrations and edits | GPT Image 2.6 Sunburst | Shared IMAGE constant |
+| OCR and comparison baseline | GPT-6.1 Terra | OPENAI_OCR_MODEL and OPENAI_MAIN_MODEL |
+
+These are the owner's selections for development. The historical trial measured a smaller sample. Preserve its results as recorded. No route should automatically spend grant funds to test access or silently substitute a reviewer on failure.
 
 The fast tier uses `OPENAI_FAST_MODEL`. The routine tier reads `OPENAI_ROUTINE_MODEL` or `OPENAI_MAIN_MODEL`. Naming a model in `OPENAI_ADVANCED_MODEL` or `OPENAI_COMPLEX_MODEL` alone does not promote it. The shared role resolver requires known prices and rejects a reviewer that matches a production writer, repair, planning or rubric model, including dated aliases. If an author role moves to Sol, configure a different qualified checker before rollout. A separate model can still make the same mistake. Retain deterministic checks, render review and teacher approval. Existing specialized services such as embeddings and video processing have their own provider configuration.
 
@@ -37,6 +39,7 @@ The [case library](../src/lms_agents/config/teaching_cases.py) includes a task, 
 Inspect one candidate offline from the repository root.
 
 ```sh
+python -B -m src.lms_agents.tools.teaching_examples --coverage
 python -B -m src.lms_agents.tools.teaching_examples math g68
 ```
 

@@ -1,21 +1,24 @@
-"""Server-side OpenAI routing. Candidate tiers require an explicit deployment choice."""
+"""Server-side OpenAI routing. Separate instruction, visual reasoning, independent checking and extraction."""
 from __future__ import annotations
 
 import os
 import re
 
 FAST = "gpt-6-luna"
-ROUTINE = "gpt-6.1-terra"
+ROUTINE = "gpt-6.1-terra"  # Retain for OCR, imports and matched baseline trials.
+EDUCATION = "gpt-6.2-astra"
 COMPLEX = "gpt-6.2-sol"
 ADVANCED = "gpt-6.3-astra"
 IMAGE = "gpt-image-2.6-sunburst"
 
-_BASE = {"fast": FAST, "routine": ROUTINE, "complex": COMPLEX, "advanced": ADVANCED}
+_BASE = {"education": EDUCATION, "fast": FAST, "routine": ROUTINE, "complex": COMPLEX, "advanced": ADVANCED}
 # QA has its own pin. Changing the writer or planning tier never changes the checker.
 _DEFAULTS = {
-    "writer": "routine", "planning": "routine", "pedagogy": "routine", "repair": "routine",
-    "visual_planning": "routine", "grading": "fast", "ocr": "routine", "refine": "fast",
-    "rubric": "fast", "intent": "fast", "extraction": "fast", "qa": "complex",
+    "writer": "education", "planning": "writer", "pedagogy": "writer", "repair": "writer",
+    "visual_planning": "advanced", "grading": "fast", "ocr": "routine", "refine": "writer",
+    "rubric": "writer", "intent": "fast", "extraction": "fast", "qa": "complex",
+    "design": "writer", "curriculum": "writer", "interactive": "writer",
+    "ai_fill": "writer", "video": "writer", "lulia_ask": "writer",
 }
 
 
@@ -49,7 +52,7 @@ def _base_id(model: str) -> str:
 def model_for(role: str) -> str:
     """Keep production authors and checkers separate even for dated snapshots."""
     value = _configured(role)
-    if role in ("routine", "writer", "repair", "refine", "visual_planning", "planning", "pedagogy", "rubric"):
+    if role in ("routine", "writer", "education", "advanced", "visual_planning") or _DEFAULTS.get(role) == "writer":
         if _base_id(value) == _base_id(_configured("qa")):
             raise ValueError(f"OPENAI_QA_MODEL must differ from the {role} model")
     return value

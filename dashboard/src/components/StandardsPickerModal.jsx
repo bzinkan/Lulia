@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { X, Search, Loader2, ChevronDown, ChevronRight } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useCloseGuard } from '@/components/CloseGuard';
+import StandardsCoverage from '@/components/StandardsCoverage';
 import { changedFrom } from '@/lib/closeGuard.mjs';
 
 /**
@@ -21,6 +22,7 @@ import { changedFrom } from '@/lib/closeGuard.mjs';
 export default function StandardsPickerModal({
   subject, gradeLevel, stateCode, initialSelected = [], onConfirm, onClose,
 }) {
+  const [coverage, setCoverage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [standards, setStandards] = useState([]);
   const [selected, setSelected] = useState(new Set(initialSelected));
@@ -28,18 +30,24 @@ export default function StandardsPickerModal({
   const [expandedDomains, setExpandedDomains] = useState(new Set());
 
   useEffect(() => {
+    const controller = new AbortController();
+    setCoverage(null);
     setLoading(true);
     const params = new URLSearchParams();
     if (subject) params.set('subject', subject);
     if (gradeLevel) params.set('grade', gradeLevel);
     if (stateCode) params.set('state_code', stateCode);
+    params.set('tier', stateCode ? 'state' : 'national');
+    if (stateCode && gradeLevel && subject) params.set('curriculum_view', 'true');
     params.set('limit', '500');
 
-    apiFetch(`/api/v1/standards?${params.toString()}`)
+    apiFetch(`/api/v1/standards?${params.toString()}`, { signal: controller.signal })
       .then(data => {
+        if (controller.signal.aborted) return;
+        setCoverage(data.coverage || (!stateCode && data.total ? { status: 'national_fallback' } : null));
         // Filter out domain-level entries that don't have real descriptions
         // (imported as [0] codes with just the domain name as description)
-        const filtered = (data.standards || []).filter(s => {
+        const filtered = data.coverage ? data.standards : (data.standards || []).filter(s => {
           const desc = s.description || '';
           const domain = s.domain || '';
           // Keep standards where description is more than just the domain name
@@ -53,8 +61,9 @@ export default function StandardsPickerModal({
         const domains = [...new Set(filtered.map(s => s.domain).filter(Boolean))];
         setExpandedDomains(new Set(domains.slice(0, 3)));
       })
-      .catch(() => setStandards([]))
-      .finally(() => setLoading(false));
+      .catch(() => { if (!controller.signal.aborted) setStandards([]); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, [subject, gradeLevel, stateCode]);
 
   // Group standards by domain
@@ -144,6 +153,7 @@ export default function StandardsPickerModal({
               <X className="w-5 h-5" />
             </button>
           </div>
+          <div className="mb-3"><StandardsCoverage review={coverage} /></div>
           {/* Search bar */}
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: 'var(--text-light)' }} />

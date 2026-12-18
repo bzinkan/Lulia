@@ -10,8 +10,9 @@ from pathlib import Path
 import sys
 
 from src.lms_agents.tools.curriculum_units import clean_standards, grade_fits
-from src.lms_agents.tools.standards_coverage import coverage_for, reviews
-from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS, code_key
+from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, reviews
+from src.lms_agents.tools.standards_sources import REFERENCE, comparison
+from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS
 
 
 GRADES = ("K", *(str(n) for n in range(1, 13)))
@@ -46,17 +47,8 @@ def catalog_rows(conn, candidate):
 
 def _analyze(state, grade, subject, rows, receipts):
     cleaned = clean_standards(rows, subject)
-    result = coverage_for(state, grade, subject, cleaned, receipts=receipts)
-    # Inspect duplicate identities before the cleaner chooses a representative.
-    kept = {code_key(row["code"]) for row in cleaned}
-    variants = defaultdict(set)
-    for row in rows:
-        key = code_key(row["code"])
-        if key in kept:
-            variants[key].add((row["framework_id"], " ".join((row.get("description") or "").split())))
-    conflicting = sorted(k for k, meanings in variants.items() if len(meanings) > 1)
-    if conflicting:
-        result.update(status="ambiguous", conflicting_codes=conflicting)
+    result = coverage_for(state, grade, subject, cleaned, receipts=receipts,
+                          conflicts=conflicting_codes(cleaned, rows))
     ids = {s["standard_id"] for s in cleaned}
     result["missing_embeddings"] = sum(1 for r in rows if str(r["standard_id"]) in ids and not r.get("embedded"))
     result["frameworks"] = sorted(set(r["framework_id"] for r in cleaned if r["framework_id"]))
@@ -102,10 +94,24 @@ def inventory(rows, receipts=None):
                 row = observed.get((state, grade, subject), {})
                 if not row.get("count"):
                     row = observed.get((None, grade, subject), {}) or row
-                cells.append({"state": state, "grade": grade, "subject": subject,
-                              "status": "unavailable", "count": 0, **row, "key": f"{state}/{grade}/{subject}"})
+                cell = {"state": state, "grade": grade, "subject": subject,
+                        "status": "unavailable", "count": 0, **row, "key": f"{state}/{grade}/{subject}"}
+                if (state, grade, subject) in REFERENCE and "publication" not in cell:
+                    # A national fallback is useful but supplies no state codes.
+                    cell["publication"] = comparison(state, grade, subject, ())
+                cells.append(cell)
     return {"total": len(cells), "summary": dict(Counter(r["status"] for r in cells)),
             "cells": cells, "other_subjects_or_course_labels": other}
+
+
+def publication_report(result):
+    cells = [row for row in result["cells"] if "publication" in row]
+    complete = [r for r in cells if r["status"] in ("verified", "unverified")
+                and not r["publication"]["missing"] and not r["publication"]["unexpected"]
+                and r["count"] == r["publication"]["expected"]]
+    return {"indexed_grade_subjects": len(cells), "unindexed_grade_subjects": result["total"] - len(cells),
+            "matching_code_lists": len(complete), "verified_catalogs": sum(r["status"] == "verified" for r in cells),
+            "cells": cells}
 
 
 def main(argv=None):
@@ -115,6 +121,8 @@ def main(argv=None):
     inputs.add_argument("--fixture", type=Path, help="public catalog JSON rows for local verification")
     parser.add_argument("--candidate", help="inspect only this inactive state framework UUID with --database")
     parser.add_argument("--reviews", type=Path, help="preview proposed edition receipts without installing them")
+    parser.add_argument("--publications", action="store_true",
+                        help="show grade-level comparisons to pinned official publications only")
     parser.add_argument("--summary", action="store_true", help="print summary totals only")
     parser.add_argument("--require-verified", action="store_true", help="fail if any core cell lacks a valid state review")
     args = parser.parse_args(argv)
@@ -126,7 +134,10 @@ def main(argv=None):
     result = inventory(rows, receipts)
     if args.candidate and not any(r["count"] for r in result["cells"]):
         parser.error("No usable core standards found for that inactive framework.")
-    print(json.dumps({k: result[k] for k in ("total", "summary")} if args.summary else result, sort_keys=True))
+    report = publication_report(result) if args.publications else result
+    if args.summary:
+        report = {k: v for k, v in report.items() if k not in {"cells", "other_subjects_or_course_labels"}}
+    print(json.dumps(report, sort_keys=True))
     return int(args.require_verified and result["summary"].get("verified", 0) != result["total"])
 
 

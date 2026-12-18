@@ -2,7 +2,9 @@
 
 For an offline review packet run
     python -B -m src.lms_agents.tools.teaching_examples math g68
-The command only prints an original task, its assessment, and its version digest.
+Append a slug such as flow for an additional packet, or pass --coverage alone
+for the reviewed inventory, draft IDs and shortfall in every cell. No files are read
+from teachers, evaluation sets or model outputs.
 """
 from __future__ import annotations
 
@@ -34,15 +36,135 @@ class Review:
 _HUMAN_REVIEWS: dict[str, Review] = {}
 
 
-def review_packet(family: str, band: str) -> dict:
-    """Expose a draft for offline human review only. Includes the method it must teach."""
+@dataclass(frozen=True)
+class Table:
+    """An inline data_table for the existing renderer, with no paths, URLs or answer overlays."""
+    headers: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
+class Reference:
+    kind: str
+    formats: tuple[str, ...]
+    topics: tuple[str, ...]
+    task: str
+    criteria: str
+    course: str = ""
+    objective: str = ""
+    standards: tuple[str, ...] = ()
+    style: str = ""
+    weak_response: str = ""
+    assessment: str = ""
+    visual: Table | None = None
+    origin: str = "original"
+
+
+# Source-controlled drafts only. IDs are family.band.slug. A failure diagnoses a
+# distinct task and never competes for a generation slot, even after review.
+_REFERENCES = {
+    "math.g68.flow": Reference(
+        "exemplar", ("worksheet", "exit_ticket"), ("water flow", "unit rates"),
+        "A steady tap fills 9 liters in 6 minutes. Write its rate in liters per minute. "
+        "How much would it deliver in the next 4 minutes? Show how the units guide both operations.",
+        "9 liters divided by 6 minutes gives 1.5 liters per minute. Four more minutes supply 6 liters. "
+        "Accept a ratio table or scaling from 3 liters in 2 minutes."),
+    "math.g68.scale": Reference(
+        "exemplar", ("worksheet", "student_slides"), ("scale drawing", "map scale"),
+        "On a park map, 2 cm stands for 150 m. A trail goes 3 cm east and then 5 cm north on the map. "
+        "How far does a visitor walk along the trail? Explain which lengths you used.",
+        "The walked route is 8 map centimeters, four groups of 2 cm. This represents 600 m. "
+        "The straight distance between the endpoints would answer a different question.",
+        standards=("7.G.A.1",)),
+    "math.g68.balance": Reference(
+        "exemplar", ("worksheet", "quiz_test"), ("linear equations", "distributive property"),
+        "Two identical bags each contain x counters and 3 extra counters. Together they balance 22 counters. "
+        "Represent the balance and solve it in two ways.",
+        "2(x + 3) = 22. Halve both sides to obtain x + 3 = 11, or distribute and subtract 6 to obtain 2x = 16. "
+        "Both give x = 8. Check by rebuilding two groups of 11.", course="Pre-Algebra"),
+    "math.g68.spread": Reference(
+        "exemplar", ("teacher_guide", "worksheet"), ("mean absolute deviation", "data spread"),
+        "Two fictional crews record packing times in minutes. A has 4, 5, 6 and B has 2, 5, 8. "
+        "Which crew is more consistent? Compare both the means and the mean absolute deviations.",
+        "Both means are 5 minutes. The absolute deviations total 2 for A and 6 for B. "
+        "The mean deviations are two thirds of a minute and 2 minutes, so A varies less.",
+        objective="compare variability"),
+    "math.g68.reversed": Reference(
+        "failure", ("worksheet",), ("unit rates", "speed"),
+        "A cart travels 18 meters in 3 seconds at a steady speed. Find its speed in meters per second.",
+        "18 m divided by 3 s gives 6 m/s.",
+        weak_response="3 divided by 18 gives one sixth of a meter per second.",
+        assessment="The reciprocal is seconds per meter. Have the learner put units on both numbers before "
+        "dividing, then multiply the proposed speed by 3 seconds and compare with 18 meters."),
+    "math.g68.percent": Reference(
+        "failure", ("worksheet", "exit_ticket"), ("percent change",),
+        "A club grows from 16 members to 20. What is the percent increase?",
+        "The increase is 4 members. Divide by the original 16 to obtain 25 percent.",
+        weak_response="Four out of twenty is twenty percent.",
+        assessment="The student found the fraction of current members who are new. Label a bar of 16 as the "
+        "original 100 percent and place four more beside it. Ask how many such groups fill the original bar."),
+    "math.g68.offset": Reference(
+        "failure", ("student_slides", "worksheet"), ("proportional relationships",),
+        "A bike rental costs $4 to start plus $2 per hour. Is the total proportional to hours rented?",
+        "No. One hour costs $6, while two cost $8. Doubling the hours does not double the total.",
+        weak_response="Yes, because each hour adds the same amount.",
+        assessment="A constant increase establishes linear growth. Ask the learner to double the first total, "
+        "check it against the second, then repeat after subtracting the fixed fee."),
+    "math.g68.refill": Reference(
+        "visual", ("worksheet", "student_slides"), ("refill station", "water consumption"),
+        "The table gives water added at a refill station over time. Use two rows to test for a constant "
+        "rate, then check the remaining row. Describe what a one-minute row would contain.",
+        "Each amount divided by its corresponding time gives 1.5 liters per minute. "
+        "The one-minute row would show 1.5 liters.",
+        visual=Table(("Minutes", "Liters added"), (("2", "3"), ("4", "6"), ("6", "9")))),
+    "science.g35.shade": Reference(
+        "visual", ("worksheet", "teacher_guide"), ("shade and temperature", "surface temperature"),
+        "Two identical tiles began at the same temperature. One was shaded and one was sunny. "
+        "Use the fictional observations to describe how each tile changed. Suggest a repeat trial.",
+        "The sunny tile warmed by 9 degrees Celsius and the shaded tile by 2. Repeat with the tiles "
+        "swapped while holding the duration and starting temperatures fixed.",
+        style="workbook", visual=Table(("Tile", "Start (°C)", "After 10 min (°C)"),
+                                     (("Sunny", "20", "29"), ("Shaded", "20", "22")))),
+}
+
+
+def _valid(ref: Reference) -> bool:
+    if (not isinstance(ref, Reference) or ref.origin != "original" or not ref.task.strip()
+            or not ref.criteria.strip() or not ref.formats or not ref.topics):
+        return False
+    if ref.kind == "failure":
+        return bool(ref.weak_response.strip() and ref.assessment.strip() and ref.visual is None)
+    if ref.weak_response or ref.assessment:
+        return False
+    if ref.kind == "exemplar":
+        return ref.visual is None
+    t = ref.visual
+    return bool(ref.kind == "visual" and isinstance(t, Table) and t.headers and t.rows
+                and all(len(row) == len(t.headers) for row in t.rows)
+                and all(isinstance(text, str) and text.strip() and not re.search(r"[<>]|://|data:", text)
+                        for row in (t.headers, *t.rows) for text in row))
+
+
+def review_packet(family: str, band: str, slug: str = "") -> dict:
+    """Preserve the exact IDs and digest inputs of the original dual-purpose packets."""
     case = CASES[family, band]
     method, visual, _, verification, examples = _METHODS[family]
-    data = {
-        "id": f"{family}.{band}", "band": band, "family": family,
-        "anchor": examples[_BANDS.index(band)], "method": method,
-        "visual": visual, "verification": verification, **asdict(case),
-    }
+    key = f"{family}.{band}"
+    if slug:
+        key += "." + slug
+        ref = _REFERENCES.get(key)
+        if not re.fullmatch(r"[a-z0-9_-]+", slug) or not _valid(ref):
+            raise KeyError(key)
+        data = {"id": key, "band": band, "family": family, "method": method,
+                "verification": verification, **asdict(ref)}
+        if ref.visual:
+            data["visual"]["type"] = "data_table"
+    else:
+        data = {
+            "id": key, "band": band, "family": family,
+            "anchor": examples[_BANDS.index(band)], "method": method,
+            "visual": visual, "verification": verification, **asdict(case),
+        }
     raw = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     data["content_sha256"] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     data["reviewed"] = _approved(data)
@@ -62,41 +184,127 @@ def _words(text: str) -> str:
     return " " + " ".join(re.findall(r"\w+", text.casefold())) + " "
 
 
-def reviewed_example(order: dict) -> dict | None:
-    """Fail closed on ambiguous context, unsupported formats or unreviewed content."""
+def _packets(family, band):
+    if (family, band) not in CASES:
+        return
+    yield review_packet(family, band)
+    prefix = f"{family}.{band}."
+    for key, ref in _REFERENCES.items():
+        if key.startswith(prefix) and _valid(ref) and re.fullmatch(r"[a-z0-9_-]+", key[len(prefix):]):
+            yield review_packet(family, band, key[len(prefix):])
+
+
+def coverage() -> dict:
+    """Count a task once across the library. A legacy annotated exemplar fills one exemplar slot."""
+    targets = {"exemplar": 5, "failure": 3}
+    cells, seen = {}, set()
+    for family, band in CASES:
+        approved = {"exemplar": 0, "failure": 0, "visual": 0}
+        awaiting = dict(approved)
+        drafts, duplicates = [], []
+        for packet in _packets(family, band):
+            task = " ".join(packet["task"].casefold().split())
+            kind = packet.get("kind", "exemplar")
+            if not packet["reviewed"]:
+                awaiting[kind] += 1
+                drafts.append(packet["id"])
+            elif task in seen:
+                duplicates.append(packet["id"])
+            else:
+                approved[kind] += 1
+                seen.add(task)
+        cells[f"{family}.{band}"] = {
+            "approved": approved, "awaiting_review": awaiting, "drafts": drafts, "duplicates": duplicates,
+            "needed": {kind: max(0, count - approved[kind]) for kind, count in targets.items()},
+        }
+    return {"target": sum(targets.values()) * len(cells),
+            "remaining": sum(sum(c["needed"].values()) for c in cells.values()), "cells": cells}
+
+
+def _match(packet, order, topic, course, codes):
+    """All declared constraints are required. Prefer the most specific relevant pattern."""
+    phrases = [p for p in map(_words, packet["topics"]) if p.strip() and p in topic]
+    if not phrases:
+        return None
+    objective = order.get("objective") or order.get("learning_objective") or ""
+    style = order.get("design_theme") or order.get("style") or ""
+    tags = ((packet.get("course"), course), (packet.get("objective"), objective), (packet.get("style"), style))
+    if any(wanted and (not isinstance(got, str) or _words(wanted) != _words(got)) for wanted, got in tags):
+        return None
+    required = packet.get("standards") or ()
+    if required and not codes.intersection(code.casefold() for code in required):
+        return None
+    # Several matching concepts outrank one broad tag. Count shared words once.
+    return (sum(bool(value) for value, _ in tags) + bool(required),
+            len(set(" ".join(phrases).split())), max(map(len, phrases)))
+
+
+def _select(order, *, visual_only=False):
     if not _HUMAN_REVIEWS or any(order.get(key) for key in (
-            "reader_source", "browser_material", "shape_reference", "no_standards")):
+            "reader_source", "browser_material", "shape_reference", "no_standards", "humanities_sources",
+            "private", "holdout", "source_assignment_content")):
         return None
     label = grade_label(order.get("grade_level"))
-    if not label or not re.fullmatch(r"K|[1-9]|1[012]", label):
+    topic = order.get("topic")
+    if not label or not re.fullmatch(r"K|[1-9]|1[012]", label) or not isinstance(topic, str) or not topic.strip():
         return None
-    family = subject_family(order.get("subject"), order.get("course_name"))
-    if family == "languages" and not re.search(
-            r"\bspanish\b", f'{order.get("subject")} {order.get("course_name")}', re.I):
+    course = order.get("course_name") or ""
+    subject = order.get("subject") or ""
+    family = subject_family(subject, course)
+    if any(subject_family(value) not in ("generalist", family) for value in (subject, course)):
         return None
-    band = grade_band(label)
-    case = CASES.get((family, band))
     template = ("student_slides" if order.get("delivery") == "student_slides"
                 else order.get("output_template_id"))
-    if not case or template not in case.formats:
-        return None
-    topic = order.get("topic")
-    if not isinstance(topic, str) or not topic.strip():
-        return None
+    standards = order.get("standards_ids")
+    codes = {s.strip().casefold() for s in standards if isinstance(s, str)} if isinstance(standards, (list, tuple)) else set()
+    matches = []
     normalized = _words(topic)
-    if not any(_words(phrase) in normalized for phrase in case.topics):
+    for packet in _packets(family, grade_band(label)):
+        kind = packet.get("kind", "exemplar")
+        if not packet["reviewed"] or kind == "failure" or template not in packet["formats"]:
+            continue
+        if visual_only and kind != "visual":
+            continue
+        if family == "languages" and not packet.get("course") and not re.search(
+                r"\bspanish\b", f"{subject} {course}", re.I):
+            continue
+        score = _match(packet, order, normalized, course, codes)
+        if score:
+            # Only prefer the visual in a tie when this order explicitly asks for one.
+            want_visual = order.get("illustrate_worksheet") is True or order.get("visual_type") == "data_table"
+            matches.append(((*score, want_visual and kind == "visual"), packet))
+    if not matches:
         return None
-    packet = review_packet(family, band)
-    if not packet["reviewed"]:
-        return None
-    # Do not give a generator the weak student answer, author identity or review notes.
-    return {key: packet[key] for key in ("id", "task", "criteria", "assessment")}
+    packet = max(matches, key=lambda m: m[0])[1]
+    # Only reviewed task and success criteria. Diagnoses sometimes quote a wrong response.
+    result = {key: packet[key] for key in ("id", "task", "criteria")}
+    if packet.get("kind") == "visual":
+        result["visual"] = packet["visual"]
+    return result
+
+
+def reviewed_example(order: dict) -> dict | None:
+    return _select(order)
+
+
+def reviewed_visual(order: dict) -> dict | None:
+    return _select(order, visual_only=True)
 
 
 if __name__ == "__main__":
     import argparse
-    parser = argparse.ArgumentParser(description="Inspect one original teaching example for review.")
-    parser.add_argument("family", choices=sorted(_METHODS))
-    parser.add_argument("band", choices=_BANDS)
+    parser = argparse.ArgumentParser(description="Inspect original teaching drafts or measure review coverage.")
+    parser.add_argument("family", nargs="?", choices=sorted(_METHODS))
+    parser.add_argument("band", nargs="?", choices=_BANDS)
+    parser.add_argument("slug", nargs="?")
+    parser.add_argument("--coverage", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(review_packet(args.family, args.band), indent=2, ensure_ascii=False))
+    if args.coverage and args.family:
+        parser.error("Use --coverage alone.")
+    if not args.coverage and not args.band:
+        parser.error("Supply a subject family and grade band or --coverage.")
+    try:
+        report = coverage() if args.coverage else review_packet(args.family, args.band, args.slug or "")
+    except KeyError:
+        parser.error("Unknown teaching packet.")
+    print(json.dumps(report, indent=2, ensure_ascii=False))

@@ -24,7 +24,7 @@
 id: g68_social
 extends: g68
 subject: social_studies
-llm: gpt-6.1-terra
+llm: gpt-6.2-astra
 
 # ---------------------------------------------------------------------------
 # Core Pedagogical Stance

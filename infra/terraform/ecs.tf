@@ -32,25 +32,26 @@ locals {
     S3_BUCKET_TEMPLATES    = local.buckets.templates
     S3_BUCKET_ACTIVITIES   = local.buckets.activities
 
-    WORKSHEET_LIBRARY_BUCKET   = "lulia-worksheets"
-    INNGEST_BASE_URL           = "http://inngest.${aws_service_discovery_private_dns_namespace.main.name}:8288"
-    INNGEST_SERVE_ORIGIN       = "http://api.${aws_service_discovery_private_dns_namespace.main.name}:8000" # where the job runner calls the API (Phase 120)
-    LULIA_PRODUCT_MODE         = "launch"
-    LULIA_MATERIAL_SOURCE      = "library"
-    LULIA_BILLING_ENABLED      = "0"
-    LULIA_CREDIT_PACKS_ENABLED = "0"
-    STRIPE_MODE                = "live"
-    SIGNUPS_OPEN               = "true"
-    PASSWORD_SIGNIN_ENABLED    = var.password_signin ? "true" : "false"
-    EMAIL_BACKEND              = "sendgrid"
-    EMAIL_FROM                 = local.email_from
-    WORKSHEET_RENDERER         = "python"
-    OPENAI_MAIN_MODEL          = "gpt-6.1-terra"
-    OPENAI_FAST_MODEL          = "gpt-6-luna"
-    OPENAI_QA_MODEL            = "gpt-6.2-sol"
-    OPENAI_COMPLEX_MODEL       = "gpt-6.2-sol"
-    OPENAI_ADVANCED_MODEL      = "gpt-6.3-astra"
-    OPENAI_ALLOWANCE_USD       = "500"
+    WORKSHEET_LIBRARY_BUCKET     = "lulia-worksheets"
+    INNGEST_BASE_URL             = "http://inngest.${aws_service_discovery_private_dns_namespace.main.name}:8288"
+    INNGEST_SERVE_ORIGIN         = "http://api.${aws_service_discovery_private_dns_namespace.main.name}:8000" # where the job runner calls the API (Phase 120)
+    LULIA_PRODUCT_MODE           = "launch"
+    LULIA_MATERIAL_SOURCE        = "library"
+    LULIA_BILLING_ENABLED        = "0"
+    LULIA_CREDIT_PACKS_ENABLED   = "0"
+    STRIPE_MODE                  = "live"
+    SIGNUPS_OPEN                 = "true"
+    PASSWORD_SIGNIN_ENABLED      = var.password_signin ? "true" : "false"
+    EMAIL_BACKEND                = "sendgrid"
+    EMAIL_FROM                   = local.email_from
+    OPENAI_MAIN_MODEL            = "gpt-6.1-terra"
+    OPENAI_FAST_MODEL            = "gpt-6-luna"
+    OPENAI_WRITER_MODEL          = "gpt-6.2-astra"
+    OPENAI_VISUAL_PLANNING_MODEL = "gpt-6.3-astra"
+    OPENAI_QA_MODEL              = "gpt-6.2-sol"
+    OPENAI_COMPLEX_MODEL         = "gpt-6.2-sol"
+    OPENAI_ADVANCED_MODEL        = "gpt-6.3-astra"
+    OPENAI_ALLOWANCE_USD         = "500"
     # The name on a paper with no code, read by Amazon Textract (Phase 189, docs/NAME_READER.md). Off until
     # both variables are true; the API refuses to start with the reader on and the opt-out not confirmed.
     NAME_READER            = var.name_reader ? "textract" : "off"

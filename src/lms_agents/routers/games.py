@@ -176,7 +176,7 @@ async def suggest_categories(
             f"Examples: [\"Fractions\",\"Place Value\",\"Word Problems\",\"Decimals\",\"Measurement\"]"
         )
         resp = client.messages.create(
-            model=model_for("fast"),
+            model=model_for("writer"),
             max_tokens=200,
             messages=[{"role": "user", "content": prompt}],
         )

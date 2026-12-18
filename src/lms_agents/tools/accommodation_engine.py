@@ -24,7 +24,7 @@ from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
-ADAPTATION_MODEL = model_for("fast")
+ADAPTATION_MODEL = model_for("writer")
 
 # ---------------------------------------------------------------------------
 # Default profiles — teachers can customize or create their own

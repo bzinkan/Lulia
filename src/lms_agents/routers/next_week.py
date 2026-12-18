@@ -33,7 +33,7 @@ from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.feature_flags import is_feature_enabled
 from src.lms_agents.tools.launch_limits import DailyCapReached
 from src.lms_agents.tools.plan_reviser import (
-    MAX_MESSAGE_CHARS, PlanProblem, revise_preview, set_day_standards, set_question_counts, undo_preview,
+    MAX_MESSAGE_CHARS, PlanProblem, revise_preview, set_day_standards, set_lesson_outline, set_question_counts, undo_preview,
 )
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
@@ -109,7 +109,24 @@ class PracticeSitesRequest(BaseModel):
     sites: list[PracticeSite] = Field(default_factory=list, max_length=len(practice_sites.CATALOG) + practice_sites.MAX_OWN_SITES)
 
 
+CollectionMaterial = Literal["study_guide", "task_cards", "vocab_cards", "homework_packet"]
+
+
+class LessonOutlineRequest(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    revision: int = Field(ge=0)
+    objectives: list[str] = Field(min_length=1, max_length=2)
+    terms: list[str] = Field(default_factory=list, max_length=6)
+    evidence: str = Field(min_length=1, max_length=180)
+    example: str = Field(default="", max_length=180)
+    visual: str = Field(default="", max_length=180)
+    fact: str = Field(default="", max_length=180)
+    source: str = Field(default="", max_length=180)
+    additions: list[CollectionMaterial] = Field(default_factory=list, max_length=4)
+
+
 class NextWeekPreviewRequest(BaseModel):
+    collection_additions: list[CollectionMaterial] = Field(default_factory=list, max_length=4)
     assessment_plan: AssessmentPlanRequest | None = None
     humanities_selections: list[PlannedSourceActivity] = Field(default_factory=list, max_length=5)
     class_id: str
@@ -269,6 +286,7 @@ class DayStandardsRequest(BaseModel):
 
 
 class NextWeekApproveRequest(BaseModel):
+    revision: int | None = Field(default=None, ge=0)
     sync_to_classroom: bool = False
     illustrated_worksheet_days: list[Literal["mon", "tue", "wed", "thu", "fri"]] | None = Field(default=None, max_length=5)
     replace_built: bool = False           # the teacher was told this takes the place of a week already built (Phase 111)
@@ -857,8 +875,11 @@ def preview_next_week(
         settings = validated_settings(teacher_id, req.class_id, req.assessment_plan) if req.assessment_plan else None
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
+    if req.collection_additions and req.humanities_selections:
+        return JSONResponse({"error": "Choose additional formats on individual days without a source activity."}, status_code=422)
     result = run_planner(
         class_id=req.class_id,
+        **({"collection_additions": req.collection_additions} if req.collection_additions else {}),
         **({"assessment_plan": settings} if settings else {}),
         teacher_id=teacher_id,
         duration_type="week",
@@ -1094,6 +1115,21 @@ async def undo_built_pack(plan_id: UUID, teacher_id: str = Depends(require_teach
     return {"reply": reply, "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
 
 
+@router.put("/{plan_id}/days/{day}/outline")
+@limiter.limit("30/minute")
+def edit_lesson_outline(
+    request: Request, plan_id: UUID, day: Literal["mon", "tue", "wed", "thu", "fri"],
+    req: LessonOutlineRequest, teacher_id: str = Depends(require_teacher),
+):
+    plan = _plan_for_teacher(str(plan_id), teacher_id)
+    if plan.get("class_id"):
+        _class_for_teacher(str(plan["class_id"]), teacher_id)
+    try:
+        return set_lesson_outline(str(plan_id), teacher_id, day, req)
+    except PlanProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+
+
 @router.post("/{plan_id}/revise")
 @limiter.limit("20/minute")
 def revise_next_week(
@@ -1204,6 +1240,8 @@ async def approve_next_week(
         # leaves only once the new one is on its way: an error here puts it back untouched.
         options = ({"illustrated_worksheet_days": list(dict.fromkeys(req.illustrated_worksheet_days))}
                    if req.illustrated_worksheet_days is not None else {})
+        if req.revision is not None:
+            options["expected_revision"] = req.revision
         await start_plan_generation(str(plan_id), req.sync_to_classroom, teacher_id=teacher_id, **options)
         conn.commit()
     except humanities_sources.SourceError as exc:

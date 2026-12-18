@@ -1,6 +1,7 @@
 'use client';
 import styles from './Week.module.css';
 import PlannedHumanities from '@/components/next-week/PlannedHumanities';
+import { CollectionChoices, LessonOutline, SharedDetails } from '@/components/next-week/LessonOutline';
 import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -109,6 +110,9 @@ const TEMPLATE_LABELS = {
   worksheet: 'Worksheet',
   morning_work: 'Morning work',
   homework_packet: 'Homework packet',
+  study_guide: 'Study guide',
+  task_cards: 'Task cards',
+  vocab_cards: 'Vocabulary cards',
   quiz_test: 'Quiz',
   exit_ticket: 'Exit ticket',
   warm_up: 'Warm-up',
@@ -130,6 +134,7 @@ function orderLabel(order, testPlan) {
   const plan = order?.output_template_id === 'quiz_test' && (order.assessment_plan || order.config?.assessment_plan || testPlan);
   const count = Number(order?.config?.question_count || order?.question_count || plan?.question_count);
   const label = plan ? assessmentLabel(plan.purpose) : templateLabel(order?.output_template_id);
+  if (['task_cards', 'vocab_cards'].includes(order?.output_template_id)) return count ? `${label} · ${count} cards` : label;
   return `${label}${count > 0 ? ` · ${count} question${count === 1 ? '' : 's'}` : ''}${plan?.total_points ? ` · ${plan.total_points} points` : ''}`;
 }
 
@@ -279,6 +284,7 @@ function NextWeek() {
 
 function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePilot, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan, changeDay = null }) {
   const [sourceDays, setSourceDays] = useState({});
+  const [collectionExtras, setCollectionExtras] = useState([]);
   const [assessmentDraft, setAssessmentDraft] = useState(null);
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -453,6 +459,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
       setFirstDay(restoredStart);
       if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
       const shape = restored.day_shape || restored.plan_data?.day_shape;
+      setCollectionExtras(shape?.collection_additions || []);
       setAssessmentDraft(shape?.assessment_plan || null);
       const materials = (shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
       if (materials.length) setInclude(materials);
@@ -1052,6 +1059,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           week_start: weekDate,
           days: paced ? target.span.span : previewDayLimit(weekDate, target.dates),
           include: materials,
+          collection_additions: Object.keys(sourceDays).length ? [] : (proposal ? savedShape?.collection_additions : collectionExtras),
           ...(assessmentForWeek ? { assessment_plan: assessmentForWeek } : {}),
           humanities_selections: sourcePilot && supportsHumanities(activeClass) ? plannedDays(target.dates)
             .map(d => sourceDays[d.key]).filter(item => item && !keptKeys.has(item.day)) : [],
@@ -1107,7 +1115,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     try {
       await apiFetch(`/api/v1/next-week/${plan.plan_id}/approve`, {
         method: 'PUT',
-        body: JSON.stringify({ sync_to_classroom: false, illustrated_worksheet_days: illustratedDays, replace_built: Boolean(replaced) }),
+        body: JSON.stringify({ sync_to_classroom: false, illustrated_worksheet_days: illustratedDays,
+          replace_built: Boolean(replaced), ...(!pack ? { revision: plan.revision ?? 0 } : {}) }),
       });
       await poll(plan.plan_id);
     } catch (e) {
@@ -1514,8 +1523,12 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               );
             })}
           </div>
-          <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
-            Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
+          {!plan && !pack && (!Object.keys(sourceDays).length ? (
+            <CollectionChoices selected={collectionExtras} change={setCollectionExtras} disabled={planningBusy} />
+          ) : <p className="mt-3 text-xs">Add optional materials in the preview on days without a source activity.</p>)}
+          <p className="text-xs mt-3 leading-relaxed" style={{ color: 'var(--text-mid)' }}>
+            Download the lesson plan from the preview. Student slides save to Google Slides for Classroom.
+            After approval, make teaching slides from a finished sheet and review answer keys and accommodations separately.
           </p>
           {sourcePilot && supportsHumanities(activeClass) && <PlannedHumanities days={practiceDays} grade={activeClass.grade_level} subject={activeClass.subject}
             busy={planningBusy} selections={sourceDays} onChange={next => { setSourceDays(next); resetPreview(); }} />}
@@ -1645,6 +1658,10 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               ))}
             </fieldset>
           )}
+          {canRevise && savedShape?.by_lesson && (
+            <LessonOutline key={`${plan.plan_id}-${plan.revision || 0}`} days={dailyPlans} plan={plan} names={DAY_LABELS}
+              templateLabel={templateLabel} disabled={planningBusy} saved={applyRevision} />
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
             {dailyPlans.map(day => {
               const changed = changedDays.includes(String(day.day || '').toLowerCase().slice(0, 3));
@@ -1683,21 +1700,6 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                     <p className="text-[12px] mt-1.5 font-semibold" style={{ color: 'var(--teal, #4E8C96)' }}>
                       {day.learning_objectives[0]}
                     </p>
-                  )}
-                  {day.lesson_connections && (
-                    <details className="text-xs mt-2">
-                      <summary className="cursor-pointer font-bold">Shared lesson details</summary>
-                      <dl className="space-y-1 pt-1">
-                        {Object.entries({ terms: 'Key terms', example: 'Model', fact: 'Key idea', source: 'Source',
-                          visual: 'Visual plan', evidence: 'Look for' }).map(([key, label]) => {
-                          const value = day.lesson_connections[key];
-                          const text = Array.isArray(value) ? value.filter(v => typeof v === 'string').join(', ') : value;
-                          return typeof text === 'string' && text.trim() ? (
-                            <div key={key}><dt className="font-semibold">{label}</dt><dd>{text}</dd></div>
-                          ) : null;
-                        })}
-                      </dl>
-                    </details>
                   )}
                   <p className="text-[12px] mt-2 line-clamp-4" style={{ color: 'var(--text-mid)' }}>
                     {(day.procedures || [])[0]?.description || day.objective || 'Standards-aligned lesson sequence'}
@@ -1792,6 +1794,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <SharedDetails day={shownDay} />
             {shownDay.pacing_lesson && (
               <div className="mt-3 rounded-xl px-3 py-2" style={{ background: 'var(--cream)' }}>
                 <PacingLessonReference lesson={shownDay.pacing_lesson} />

@@ -17,6 +17,7 @@ without altering an earlier version. See docs/STANDARDS_REVIEW.md for review.
 import argparse
 import logging
 import os
+import re
 import sys
 import time
 from uuid import uuid4
@@ -89,20 +90,36 @@ def normalize_subject(raw: str) -> str:
     return label
 
 
-def normalize_grade(education_levels: list[str]) -> str | None:
+def _levels(values):
+    # A single label sometimes arrives in place of an array. Iterating "10"
+    # as two levels would silently assign a high-school standard to grades K–1.
+    if isinstance(values, (str, int)):
+        values = [values]
+    return {str(v).strip() for v in values or [] if v is not None and str(v).strip()}
+
+
+def normalize_grade(education_levels: list[str] | int | str | None) -> str | None:
     """Only turn contiguous, explicit K–12 labels into a grade band."""
-    levels = {str(value).strip() for value in education_levels if value is not None and str(value).strip()}
+    levels = _levels(education_levels)
     if not levels:
         return None
     grades = set()
     for value in levels:
-        if value.casefold() in ("k", "kindergarten"):
-            grades.add(0)
-        elif value.isdecimal() and 0 <= int(value) <= 12:
-            grades.add(int(value))
-        else:
-            # Unknown source labels need their own review. Never infer K from 13.
-            return next(iter(levels)) if len(levels) == 1 else "Levels " + ", ".join(sorted(levels))
+        match = re.fullmatch(
+            r"(?:grades?\s*)?(k(?:indergarten)?|\d{1,2})(?:\s*(?:[-–—]|to)\s*(\d{1,2}))?",
+            value, re.IGNORECASE)
+        if not match:
+            if len(levels) == 1 and re.fullmatch(
+                    r"(?:9|10|11|12)-(?:VocationalTraining|HigherEducation|Undergraduate-LowerDivision)", value):
+                return value
+            # Keep unsupported labels visible, without inventing a numeric range.
+            return ("Levels " + ", ".join(sorted(levels)) if len(levels) > 1
+                    else "Level " + value if re.match(r"^\d+[-–—]", value) else value)
+        low = int(match[1]) if match[1].isdigit() else 0
+        high = int(match[2]) if match[2] else low
+        if not 0 <= low <= high <= 12:
+            return "Levels " + ", ".join(sorted(levels))
+        grades.update(range(low, high + 1))
     ordered = sorted(grades)
     labels = [str(n) if n else "K" for n in ordered]
     if len(labels) == 1:
@@ -339,8 +356,7 @@ def import_jurisdiction(
     # Compute grade range from all sets
     all_grades = set()
     for ss in standard_sets:
-        for lvl in ss.get("educationLevels", []):
-            all_grades.add(lvl)
+        all_grades.update(_levels(ss.get("educationLevels")))
     grade_range = normalize_grade(list(all_grades))
 
     framework_id = upsert_framework(

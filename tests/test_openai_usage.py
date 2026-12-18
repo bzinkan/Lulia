@@ -5,7 +5,7 @@ import pytest
 
 from src.lms_agents.tools import image_usage, llm_usage, openai_backend
 from src.lms_agents.tools.admin_metrics import _allowance
-from src.lms_agents.tools.model_roles import ADVANCED, COMPLEX, FAST, IMAGE, ROUTINE, model_for
+from src.lms_agents.tools.model_roles import ADVANCED, COMPLEX, EDUCATION, FAST, IMAGE, ROUTINE, model_for
 
 
 @pytest.fixture
@@ -19,8 +19,8 @@ def rows(monkeypatch):
 def test_routing_roles_and_explicit_checker(monkeypatch):
     for role in ("MAIN", "FAST", "WRITER", "QA", "ROUTINE", "INTENT", "VISUAL_PLANNING"):
         monkeypatch.delenv(f"OPENAI_{role}_MODEL", raising=False)
-    assert model_for("intent") == FAST and model_for("writer") == ROUTINE
-    assert model_for("qa") == COMPLEX and model_for("visual_planning") == ROUTINE
+    assert model_for("intent") == FAST and model_for("writer") == EDUCATION
+    assert model_for("qa") == COMPLEX and model_for("visual_planning") == ADVANCED
     monkeypatch.setenv("OPENAI_WRITER_MODEL", ADVANCED)
     assert model_for("writer") == ADVANCED and model_for("qa") == COMPLEX
     assert openai_backend.default_effort(ADVANCED) == "low"

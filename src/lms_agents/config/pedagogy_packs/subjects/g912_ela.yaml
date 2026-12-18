@@ -24,7 +24,7 @@
 id: g912_ela
 extends: g912
 subject: ela
-llm: gpt-6.1-terra
+llm: gpt-6.2-astra
 
 # ---------------------------------------------------------------------------
 # Course Coverage

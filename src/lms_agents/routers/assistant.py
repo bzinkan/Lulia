@@ -279,11 +279,7 @@ async def generate_from_prompt(
         "has_kb_coverage": True,
     }
 
-    # Interactive activities: Gemini artifact mode. Gemini 2.5 Pro emits a
-    # complete self-contained HTML activity — model picks the best UI for
-    # the topic, and can embed teacher-uploaded images from the library
-    # when semantically relevant. No fixed templates, no Sonnet crew, no
-    # RAG exemplar drift.
+    # Interactive materials use a task-specific author and independent reviewer.
     if req.output_type == "interactive":
         from src.lms_agents.tools.gemini_interactive_generator import generate_interactive_artifact
         try:
@@ -298,15 +294,15 @@ async def generate_from_prompt(
                 standards=explicit_standards,
             )
         except Exception as e:
-            log.exception("Gemini artifact generation failed")
-            return JSONResponse({"error": f"Generation failed: {str(e)}"}, status_code=500)
+            log.warning("Interactive generation failed (%s)", type(e).__name__)
+            return JSONResponse({"error": "The activity could not be generated and verified. Try again."}, status_code=502)
         return {
             "assignment_id": result.get("assignment_id"),
             "interactive": {k: v for k, v in result.items() if k != "assignment_id"},
             "parsed_intent": params,
         }
 
-    # Non-interactive outputs (game, video, worksheet) keep the full Sonnet
+    # Non-interactive outputs (game, video, worksheet) keep the full assignment
     # crew — they benefit from the brief + standards + RAG grounding.
     skip_format = req.output_type in ("interactive", "game")
     try:

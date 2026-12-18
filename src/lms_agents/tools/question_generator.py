@@ -1,5 +1,5 @@
 """
-Haiku MCQ question generator for Live Games custom-topic source.
+Educational MCQ question generator for Live Games custom-topic source.
 
 Takes a free-text prompt + grade + subject + count, returns real MCQ questions
 with genuine distractors (not placeholder "Not X" strings). Used by
@@ -17,7 +17,7 @@ import re
 from typing import Optional
 
 log = logging.getLogger(__name__)
-HAIKU = model_for("fast")
+QUESTION_MODEL = model_for("writer")
 
 
 def generate_questions(
@@ -92,7 +92,7 @@ Rules:
 
     try:
         resp = client.messages.create(
-            model=HAIKU,
+            model=QUESTION_MODEL,
             max_tokens=8192,
             system=system,
             messages=[{"role": "user", "content": user}],

@@ -49,11 +49,16 @@ def for_request(prefs, request: str) -> list[str]:
 def apply(order: dict, prefs, request: str = "") -> None:
     """Attach only validated IDs. Preserve explicit choices, assessments and isolated source jobs."""
     template = order.get("output_template_id")
+    extra = (template in ("study_guide", "task_cards", "vocab_cards", "homework_packet")
+             and order.get("collection_item") == template)
     if (order.get("student_support") == "questions_only" or order.get("no_standards") or order.get("browser_material") or order.get("reader_source")
             or order.get("shape_reference") or order.get("assessment_plan")
-            or template not in ("teacher_guide", "worksheet", "warm_up", "exit_ticket", "student_slides")):
+            or (not extra and template not in ("teacher_guide", "worksheet", "warm_up", "exit_ticket", "student_slides"))):
         return
     supports = for_request(prefs, request or order.get("original_prompt") or order.get("topic"))
+    if extra and template == "vocab_cards":
+        # Definitions and examples are visible on study cards. No assessment prompts.
+        supports = [key for key in supports if key in ("clear_steps", "everyday_context")]
     if "worked_example" in supports and template != "teacher_guide":
         # The existing tutorial path has its own rendering, quality checks and length limit.
         if template == "worksheet" and not order.get("student_support") and order.get("delivery") != "student_slides":

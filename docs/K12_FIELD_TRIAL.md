@@ -15,7 +15,7 @@ See the [visual audit](TEACHER_VISUAL_AUDIT.md), [usage and example review](OPEN
 
 ## What the trial established
 
-Use Terra for the routine baseline and Sol as a separate provisional checker. Keep both Astra versions available for specialist comparison. The four IDs all completed live Responses requests. The first access attempts for 6.3 were denied during the allowlist change. Retries used the same inputs and a new cost reservation. No model automatically replaced another. No student work, teacher uploads or personal data were used as trial inputs.
+Terra served as the comparison baseline. After this trial the owner selected Astra 6.2 for educational content, Astra 6.3 for advanced visual work and Sol for independent review. See the [roadmap status](K12_ROADMAP_STATUS.md) for the subsequent implementation and open gates. The four IDs all completed live Responses requests. The first access attempts for 6.3 were denied during the allowlist change. Retries used the same inputs and a new cost reservation. No model automatically replaced another. No student work, teacher uploads or personal data were used as trial inputs.
 
 | Writer | 32 draft responses | Estimated cost for those drafts | Median response time | First checker set | Explicit checker set |
 |---|---:|---:|---:|---:|---:|
@@ -75,6 +75,6 @@ For a reproducible print check, run `python -m scripts.check_classroom_layouts -
 ## Remaining release gates
 
 - **Content and visuals.** The shared lesson snapshot is versioned within work orders and includes day-level objectives, terms, evidence, source and illustration references. The full 14-format package, asset-level replacement across all destinations, selective rebuild of every dependency, comprehensive rendered-page validation and classroom visual acceptance remain open.
-- **Example library.** Forty-eight original packets await subject specialists. The 384 reviewed resources, separate visual reference collection and review-based search across all courses and standards remain open. No fine-tuning was performed.
-- **Standards and platforms.** The clean test database has no verified coverage receipts. A 2,652-cell inventory there cannot establish production coverage. Confirm public sources and editions on a staging copy before any activation. QTI remains a disabled-by-default pilot. Test with fictional classes on Canvas, Schoology, Moodle and Teams. Real Google, HMH, IXL, OptionC and Reader workflows still require destination checks.
+- **Example library.** Forty-eight original packets and nine further drafts await subject specialists. The 384 reviewed resources, separate visual reference collection and review-based search across all courses and standards remain open. No fine-tuning was performed.
+- **Standards and platforms.** The [source index](STANDARDS_REVIEW.md) compares selected Ohio and Florida publication codes. The clean test database has no verified coverage receipts. A 2,652-cell inventory there cannot establish production coverage. Confirm public sources and editions on a staging copy before any activation. QTI remains a disabled-by-default pilot. Test with fictional classes on Canvas, Schoology, Moodle and Teams. Real Google, HMH, IXL, OptionC and Reader workflows still require destination checks.
 - **Product and delivery.** Complete the remaining screens in the audit, run the balanced teacher pilot and run a powered homepage comparison. No conversion lift is established. Require passing PR checks and main CI, independent authorization and the AWS deployment runbook before rollout.

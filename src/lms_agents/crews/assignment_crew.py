@@ -47,7 +47,7 @@ from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_
 log = logging.getLogger(__name__)
 
 # Keep the routine tier separate from worksheet experiments. Other modules import these aliases.
-SONNET = model_for("routine")
+SONNET = model_for("writer")  # Compatibility name for guides, slides and vocabulary.
 HAIKU = model_for("fast")
 QA_MODEL = model_for("qa")
 # Standards auto-matched from the topic when a work order selects none. Four,
@@ -2918,47 +2918,10 @@ def run_format_agent(
     """
     Render content through the Output Template Library.
 
-    Two renderer backends:
-      - "gemini": Gemini 2.5 Pro produces polished HTML in a single
-        API call — mirrors the gemini.google.com Canvas UI output.
-      - "python" (default since chat-first Phase 0): deterministic template
-        renderer, no LLM call, so a stored sheet re-renders identically and a
-        refine does not reshuffle the page.
-
-    Selected via WORKSHEET_RENDERER env var. Gemini failures fall back to
-    Python so a generation never gets stuck without an HTML document.
+    Keep both student and teacher copies on the deterministic renderer.
     """
-    renderer = os.environ.get("WORKSHEET_RENDERER", "python").lower()
     template_id = work_order.get("output_template_id", "worksheet")
     theme = work_order.get("design_theme", "retro_earth")
-
-    log.info(f"[Format Agent] Rendering {template_id} via {renderer}...")
-
-    from src.lms_agents.tools.fraction_worksheet import uses_fraction_layout
-
-    use_worksheet_layout = (bool(content_output.get("sources") or content_output.get("passage") or content_output.get("analytic_rubric")) or
-                            template_id == "worksheet" and (uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")))
-    if (renderer == "gemini" and not work_order.get("assessment_plan") and not use_worksheet_layout and not work_order.get("student_support")
-            and not work_order.get("reader_source")):
-        try:
-            from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
-            student_html = render_worksheet_html(
-                template_id, content_output, rubric_output,
-                pedagogy_brief=pedagogy_brief, work_order=work_order,
-                answer_key=False, theme=theme,
-            )
-            answer_key_html = render_worksheet_html(
-                template_id, content_output, rubric_output,
-                pedagogy_brief=pedagogy_brief, work_order=work_order,
-                answer_key=True, theme=theme,
-            )
-            log.info(
-                f"[Format Agent] Gemini rendered {template_id}: "
-                f"{len(student_html)} chars student, {len(answer_key_html)} chars key"
-            )
-            return {"student_html": student_html, "answer_key_html": answer_key_html, "renderer": "gemini"}
-        except Exception as e:
-            log.warning("[Format Agent] Gemini renderer failed (%s), falling back to Python template", type(e).__name__)
 
     # Both the worker and synchronous generation print the same effective key.
     student_html = render_python_view(template_id, content_output, rubric_output, theme, False, work_order)
@@ -3261,11 +3224,7 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
     """Render ONE worksheet view — student (answer_key=False) or answer key
     (answer_key=True) — to HTML.
 
-    Split out from render_format so the durable Inngest path can run each Gemini
-    render as its OWN sub-240s step: the two large renders chained inside one step
-    can exceed the ~240s Azure ingress limit. Mirrors run_format_agent's
-    gemini-then-Python-fallback, but for a single view, so a slow/timed-out Gemini
-    call degrades to the deterministic template instead of stranding the step.
+    Separate durable steps share the deterministic template for both views.
     """
     out_key = "answer_key_html" if answer_key else "student_html"
     if skip_format:
@@ -3273,29 +3232,6 @@ def render_format_view(work_order, content_output, rubric_output, pedagogy_brief
 
     template_id = work_order.get("output_template_id", "worksheet")
     theme = work_order.get("design_theme", "retro_earth")
-    brief_text = format_brief_for_prompt(pedagogy_brief) if pedagogy_brief else None
-    renderer = os.environ.get("WORKSHEET_RENDERER", "python").lower()
-
-    from src.lms_agents.tools.fraction_worksheet import uses_fraction_layout
-
-    use_worksheet_layout = (bool(content_output.get("sources") or content_output.get("passage") or content_output.get("analytic_rubric")) or
-                            template_id == "worksheet" and (uses_fraction_layout(content_output) or content_output.get("worksheet_artwork")))
-    if (renderer == "gemini" and not work_order.get("assessment_plan") and not use_worksheet_layout and not work_order.get("student_support")
-            and not work_order.get("reader_source")):
-        try:
-            from src.lms_agents.tools.gemini_worksheet_renderer import render_worksheet_html
-            html = render_worksheet_html(
-                template_id, content_output, rubric_output,
-                pedagogy_brief=brief_text, work_order=work_order,
-                answer_key=answer_key, theme=theme,
-            )
-            log.info(f"[Format Agent] Gemini rendered {template_id} ({out_key}): {len(html)} chars")
-            return {out_key: html, "renderer": "gemini"}
-        except Exception as e:
-            log.warning("[Format Agent] Gemini %s render failed (%s), falling back to Python template",
-                        out_key, type(e).__name__)
-
-    # Python fallback (or explicitly selected via WORKSHEET_RENDERER=python).
     html = render_python_view(template_id, content_output, rubric_output, theme, answer_key=answer_key,
                               work_order=work_order)
     log.info(f"[Format Agent] Python rendered {template_id} ({out_key}): {len(html)} chars")

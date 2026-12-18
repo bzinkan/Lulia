@@ -25,7 +25,7 @@ from src.lms_agents.tools.video_slide_renderer import render_slide
 from src.lms_agents.tools.video_assembler import assemble_video, generate_thumbnail
 
 log = logging.getLogger(__name__)
-SONNET = os.getenv("OPENAI_VIDEO_MODEL") or model_for("routine")
+SONNET = model_for("video")
 
 
 def run_video_script_agent(

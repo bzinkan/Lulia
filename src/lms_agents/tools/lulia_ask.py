@@ -420,7 +420,7 @@ def ask(teacher_id: str, question: str, page: Optional[str] = None, client=None)
                             for m in history[-HISTORY_SENT:] if m.get("role") in ("user", "assistant")]
     messages.append({"role": "user", "content": roster.hide(question)})
     model = client or get_client(api_key=llm_api_key())
-    model_id = os.environ.get("OPENAI_LULIA_ASK_MODEL") or DEFAULT_MODEL
+    model_id = model_for("lulia_ask")
 
     answer: Optional[str] = None
     limited = False

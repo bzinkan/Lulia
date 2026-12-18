@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Lesson planning and review.** Teachers can revise the outline before approving a Week Plan, include four more material types and save per-question worksheet layout changes in Create. Added separate educational, visual and checking models, independent activity review, diagram hit testing and source comparisons for selected Ohio and Florida standards. The [14-phase status](docs/K12_ROADMAP_STATUS.md) lists open work and release gates.
+
 - **K–12 classroom preview.** Added four public lesson collections, teacher-controlled worksheet appearances and class preferences, shared Week Plan teaching details and a Grades follow-up preview. Improved adaptation checks, standards scoping, export checks and the disabled-by-default QTI pilot. Active writing and review now use the shared OpenAI client. See [trial results, limitations and rollout gates](docs/K12_FIELD_TRIAL.md).
 
 - **Reader 1.5.0** (2026-12-17). Reader recognizes the OptionC class list, loaded gradebook and grade entry form. Other reports open with suggested names, assignment and score scale. Review the class and assignments together in Lulia. Switch sources on mixed pages, save an HMH lesson directly and look for the same three books as on the dashboard.

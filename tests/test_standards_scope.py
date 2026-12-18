@@ -134,9 +134,9 @@ def test_all_jurisdictions_and_grades_and_no_extrapolation():
 def test_review_is_bound_to_edition_source_and_exact_content():
     record = dict(source_url="https://education.example.org/standards", edition="2025",
                   reviewer="Fixture Reviewer", reviewed_at="2025-02-15")
-    review = {"OH/1/Math": record}
+    review = {"OH/1/Science": record}
     def status(*rows):
-        return audit._analyze("OH", "1", "Math", rows, review)
+        return audit._analyze("OH", "1", "Science", [dict(r, subject="Science") for r in rows], review)
     first = status(row())
     assert first["status"] == "unverified"
     record["digest"] = first["digest"]
@@ -192,11 +192,11 @@ def test_additive_review_requires_every_loaded_cell_and_never_replaces(monkeypat
     from contextlib import nullcontext
     from scripts import activate_reviewed_standards as rollout
 
-    data = [row(grade_level="1")]
+    data = [row(grade_level="1", subject="Science")]
     receipt = dict(source_url="https://education.example.org/standards", edition="2025",
                    reviewer="Fixture Reviewer", reviewed_at="2025-02-15")
-    receipts = {"OH/1/Math": receipt}
-    receipt["digest"] = audit._analyze("OH", "1", "Math", data, receipts)["digest"]
+    receipts = {"OH/1/Science": receipt}
+    receipt["digest"] = audit._analyze("OH", "1", "Science", data, receipts)["digest"]
     monkeypatch.setattr(audit, "reviews", lambda: receipts)
     monkeypatch.setattr(rollout, "catalog_rows", lambda conn, candidate: iter(data))
 
@@ -214,10 +214,10 @@ def test_additive_review_requires_every_loaded_cell_and_never_replaces(monkeypat
     with pytest.raises(ValueError, match="already exists"):
         run(active=True, apply=True)
     data[0].update(embedded=False)
-    with pytest.raises(ValueError, match="OH/1/Math"):
+    with pytest.raises(ValueError, match="OH/1/Science"):
         run()
     data[0].update(embedded=True, description="Changed since review")
-    with pytest.raises(ValueError, match="OH/1/Math"):
+    with pytest.raises(ValueError, match="OH/1/Science"):
         run()
     data[0].update(subject="Art")
     with pytest.raises(ValueError, match="elective"):

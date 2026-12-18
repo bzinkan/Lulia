@@ -1511,6 +1511,23 @@ def _example_box(example: dict, title: str = "How to") -> str:
 
 
 
+_ITEM_LAYOUT_CSS = """
+<style id="worksheet-item-layout">
+.sheet .question [data-print-labels="strong"] text,
+.sheet .question [data-print-labels="strong"] .visual-label,
+.sheet .question [data-print-labels="strong"] .diagram-word-bank {
+  font-weight: 900 !important;
+}
+.sheet .question [data-print-labels="strong"] .diagram-word-bank,
+.sheet .question [data-print-labels="strong"] .visual-label { font-size: 1.1em; }
+.sheet .question img[data-print-art="larger"] { width: 2.8in; max-width: calc(100% - 32px); }
+.sheet .question img[data-print-art="compact"] { width: 1.15in; }
+.sheet .question [data-extra-space] { clear: both; margin: 8px 0 0 32px; }
+.sheet .question [data-extra-space="box"] { min-height: 1.2in; border: 1.5px solid var(--t-border); }
+.sheet .question [data-extra-space="lines"] .line { min-height: .34in; border-bottom: 1.5px solid var(--t-border); }
+</style>"""
+
+
 def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render a worksheet template."""
     from src.lms_agents.tools import fraction_worksheet as fractions
@@ -1562,12 +1579,18 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         pts_html = f'<span class="points">{pts} pt{"s" if pts > 1 else ""}</span>' if answer_key else ""
 
         visual_html = render_visual(_visual_for(q, answer_key))
+        item = q.get("print_layout") if isinstance(q.get("print_layout"), dict) else {}
+        if visual_html and item.get("labels") is True:
+            # Emphasis only. _visual_for and render_visual still own every hidden label.
+            visual_html = visual_html.replace('class="question-visual"', 'class="question-visual" data-print-labels="strong"', 1)
         if art and str(num) == str(image_request["question_number"]):
             from html import escape
             from src.lms_agents.tools.slide_artwork import artwork_caption
             description = image_request["description"]
             caption = artwork_caption(config.get("work_order_meta") or looks.meta(), description)
-            visual_html += f'<img class="worksheet-artwork" alt="{escape(description)}" src="data:image/jpeg;base64,{art}">'
+            size = item.get("art")
+            attr = f' data-print-art="{size}"' if size in ("larger", "compact") else ""
+            visual_html += f'<img class="worksheet-artwork"{attr} alt="{escape(description)}" src="data:image/jpeg;base64,{art}">'
             if caption:
                 visual_html += f'<small class="artwork-caption">{escape(caption)}</small>'
 
@@ -1585,6 +1608,11 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
             elif not answers_on_picture(q) and (not grid or not re.match(r"\s*(?:graph|plot|draw)\b", text, re.I)
                     or re.search(r"\b(?:write|find|state|choose|identify)\b", text, re.I)):
                 answer_html = fractions.WORK_SPACE if fraction_layout else '<div class="answer-line"></div>'
+            # Extra writing space is additive. Never remove a grid, a required answer line or an accommodation.
+            if item.get("space") == "lines":
+                answer_html += '<div data-extra-space="lines">' + '<div class="line"></div>' * 3 + '</div>'
+            elif item.get("space") == "box":
+                answer_html += '<div data-extra-space="box"></div>'
 
         graph_class = " graph-item" if grid and not (q.get("visual") or {}).get("size") else ""
         # A graph drawn small to print two across keeps boxes a student can count (Phase 183): `grid_floor`.
@@ -1646,6 +1674,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     marker = fractions.LAYOUT_MARKER if fraction_layout else ""
     layout_class = " fraction-sheet" if fraction_layout else ""
     css = fractions.CSS if fraction_layout or art else ""
+    if any(q.get("print_layout") for q in questions):
+        css += _ITEM_LAYOUT_CSS
     if secondary_math:
         room = WORK_SPACES.get(page_layout(content).get("work_space"), WORK_SPACES["medium"])
         grid_height = 184 if answer_key else 198
@@ -2464,22 +2494,22 @@ def render_escape_room(content: dict, config: dict, answer_key: bool = False) ->
 
 def render_vocab_cards(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render tiered vocabulary cards — word, definition, part of speech, example sentence. 8 per page."""
-    title = content.get("title", "Vocabulary Cards")
+    from html import escape
+    title = escape(str(content.get("title") or "Vocabulary Cards"))
     questions = content.get("questions", [])
 
     cards = ""
     for q in questions:
-        word = q.get("question_text", "")
-        definition = q.get("answer", "")
-        explanation = q.get("explanation", "")
-        num = q.get("question_number", "")
+        word, definition, explanation, num = (
+            escape(str(q.get(k) or "")) for k in ("question_text", "answer", "explanation", "question_number")
+        )
         cards += f"""
         <div class="card" style="padding:12px;">
           <div class="card-number">{num}</div>
           <div style="font-family:var(--t-heading-font);font-size:16px;color:var(--t-text);margin-bottom:4px;">{word}</div>
           <div style="font-size:11px;color:var(--t-text-secondary);margin-bottom:6px;"><strong>Definition:</strong> {definition}</div>
           <div style="font-size:11px;color:var(--t-text-muted);font-style:italic;">{explanation}</div>
-          {'<div style="margin-top:6px;height:40px;border:1px dashed var(--t-border);border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:9px;color:var(--t-text-muted);">illustration</div>' if not answer_key else ''}
+          {'<div style="margin-top:6px;height:40px;border:1px dashed var(--t-border);border-radius:6px;font-size:10px;color:var(--t-text-muted);">Sketch an example</div>' if not answer_key else ''}
         </div>"""
 
     ak = " — Answer Key" if answer_key else ""

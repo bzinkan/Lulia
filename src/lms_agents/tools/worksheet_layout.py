@@ -1,0 +1,158 @@
+"""Reviewed, deterministic print changes for one item in a Create worksheet.
+
+Never take drawing data, HTML, answers, asset IDs or question text from a client.
+The settings affect the worksheet renderer only. A save copies the source into
+a new version together with its key corrections and the original QA report.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from copy import deepcopy
+from uuid import uuid4
+
+
+class LayoutError(ValueError):
+    """The requested worksheet change is unavailable."""
+
+
+def _questions(row):
+    content = row.get("content_json") or {}
+    order = row.get("work_order") or {}
+    questions = content.get("questions") if isinstance(content, dict) else None
+    if (row.get("status") != "complete" or row.get("output_template_id") != "worksheet"
+            or order.get("quarantined") or row.get("plan_id") or (row.get("file_paths") or {}).get("source")
+            or not isinstance(questions, list) or not questions or not isinstance(row.get("answer_key"), dict)):
+        raise LayoutError("Open a finished, editable Create worksheet to adjust its print layout.")
+    numbers = [q.get("question_number") for q in questions if isinstance(q, dict)]
+    if (len(numbers) != len(questions) or any(type(n) is not int or n < 1 for n in numbers)
+            or len(set(numbers)) != len(numbers)):
+        raise LayoutError("The question numbers on this worksheet need review.")
+    return questions
+
+
+def _item(q, art_number):
+    from src.lms_agents.tools.template_renderer import MERMAID_TYPES, _visual_for
+    from src.lms_agents.tools.visual_renderer import can_resize, drawing_size, render_visual
+
+    settings = q.get("print_layout") if isinstance(q.get("print_layout"), dict) else {}
+    v = _visual_for(q, False)
+    labels, sizes = False, []
+    if isinstance(v, dict) and v.get("type") not in {*MERMAID_TYPES, "file_picture"}:
+        drawing = render_visual(v)
+        # Only offer emphasis for labels already visible to the student.
+        labels = any(mark in drawing for mark in ("<text ", 'class="visual-label"', 'class="diagram-word-bank"'))
+        if can_resize(v):
+            sizes = ["normal", "large"]
+            if render_visual({**v, "size": "large"}) != render_visual({**v, "size": "full"}):
+                sizes.append("full")
+            elif drawing_size(v) == "full":
+                sizes = ["normal", "full"]
+    return {"number": q["question_number"], "sizes": sizes, "labels_available": labels,
+            "art_available": art_number == q["question_number"],
+            "settings": {"size": drawing_size(v) or "normal", "labels": settings.get("labels") is True,
+                         "space": settings.get("space", "normal"), "art": settings.get("art", "normal")}}
+
+
+def _art_number(content):
+    from src.lms_agents.tools.slide_artwork import WORKSHEET_FIELD, encoded_art, worksheet_image_request
+    brief = worksheet_image_request(content)
+    if brief and encoded_art(content, WORKSHEET_FIELD):
+        return brief["question_number"]
+
+
+def items(row):
+    questions = _questions(row)
+    art = _art_number(row["content_json"])
+    return [_item(q, art) for q in questions]
+
+
+def prepare(row, number, changes):
+    """Apply a closed list of presentation settings to a private copy and render both views."""
+    from src.lms_agents.tools.answer_rules import grading_key
+    from src.lms_agents.tools.assignment_refiner import _work_order_from_row, render_views
+    from src.lms_agents.tools.visual_images import has_placeholder
+
+    original = next((q for q in _questions(row) if q["question_number"] == number), None)
+    if not original:
+        raise LayoutError("Select a question on this worksheet.")
+    content = deepcopy(row["content_json"])
+    q = next(q for q in content["questions"] if q["question_number"] == number)
+    options = _item(q, _art_number(content))
+    allowed = {"size": options["sizes"], "labels": [True, False] if options["labels_available"] else [],
+               "space": ["normal", "lines", "box"],
+               "art": ["normal", "larger", "compact"] if options["art_available"] else []}
+    if not isinstance(q.get("print_layout"), dict):
+        q["print_layout"] = {}
+    layout = q["print_layout"]
+    for field, value in changes.items():
+        if value not in allowed.get(field, []) or (field == "labels" and type(value) is not bool):
+            raise LayoutError("That adjustment is unavailable for this question.")
+        if value == options["settings"][field]:
+            continue
+        if field == "size":
+            if value == "normal":
+                q["visual"].pop("size", None)
+            else:
+                q["visual"]["size"] = value
+        elif value in ("normal", False):
+            layout.pop(field, None)
+        else:
+            layout[field] = value
+    if not layout:
+        q.pop("print_layout", None)
+    if original == q:
+        raise LayoutError("Choose an adjustment before previewing.")
+    order = _work_order_from_row(row)
+    rubric = row["answer_key"]
+    if row.get("key_corrections"):
+        # Keep provenance on the original items. Only a teacher correction wins over its stored answer.
+        stored = {str(item.get("question_number")): item for item in rubric.get("answer_key") or []
+                  if isinstance(item, dict)}
+        rubric = {**rubric, "answer_key": [
+            {**stored.get(str(item["question_number"]), {}), **item}
+            for item in grading_key(row, source=True)
+        ]}
+    views = render_views("worksheet", content, rubric, row.get("design_theme") or order["design_theme"],
+                         work_order=order)
+    for name in ("student_html", "answer_key_html"):
+        if not views[name] or has_placeholder(views[name]):
+            raise LayoutError("A drawing could not be shown. Your original worksheet is unchanged.")
+    return content, views
+
+
+def review_id(thread, row, content, views):
+    """Invalidate review after a thread change, correction, or a different print rendering."""
+    state = [thread["thread_id"], thread["updated_at"], thread["artifact_ids"], row["assignment_id"],
+             row["version"], row["teacher_id"], row.get("class_id"), row["work_order"], row["standards_ids"],
+             row["answer_key"], row["key_corrections"], row["qa_report"], content, views]
+    return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def save(conn, thread, row, number, content, views):
+    """Insert the new worksheet and append it to its Create thread in one transaction."""
+    from src.lms_agents.crews import assignment_crew as crew
+    from src.lms_agents.tools import create_orchestrator as orch
+    from src.lms_agents.tools.assignment_refiner import _work_order_from_row
+
+    source_id = str(row["assignment_id"])
+    version = int(row.get("version") or 1) + 1
+    order = _work_order_from_row(row)
+    order.update(work_order_id=f"LAYOUT-{source_id[:8]}-{uuid4().hex[:6]}", source_assignment_id=source_id,
+                 design_theme=row.get("design_theme") or order["design_theme"], output_template_id="worksheet",
+                 create_thread_id=thread["thread_id"], standards_ids=row.get("standards_ids") or [],
+                 question_count=len(content["questions"]))
+    if row.get("assigned_date"):
+        order["_assigned_date"] = str(row["assigned_date"])
+    new_id = crew._store_assignment(order, content, row["answer_key"], row["qa_report"] or {}, views,
+                                   source_assignment_id=source_id, version=version, connection=conn,
+                                   pack_id=row.get("pack_id"), key_corrections=row.get("key_corrections"))
+    thread["artifact_ids"].append(new_id)
+    thread["context"].update(artifact_id=new_id, template_id="worksheet")
+    reply = orch._message("lulia", f"Adjusted the print layout of question {number} in version {version}. "
+                           "The earlier worksheet and its answers are saved.", kind="look", artifact_id=new_id)
+    thread["messages"].append(reply)
+    from psycopg2.extras import RealDictCursor
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        artifacts = orch.load_artifacts(cur, str(row["teacher_id"]), thread["artifact_ids"])
+    return orch._finish(conn, thread, thread["context"], reply, artifacts)

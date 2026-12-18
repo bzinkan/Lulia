@@ -11,7 +11,7 @@ lesson_planner:
     Expert instructional designer who reads three-tier standards,
     curriculum calendar, analytics, RAG KB coverage, and Template Library.
     Knows labs for science, passages for ELA, manipulatives for math.
-  llm: gpt-6.1-terra
+  llm: gpt-6.2-astra
   memory: true
   max_rpm: 20
 
@@ -26,7 +26,7 @@ curriculum_agent:
   role: "Standards Alignment Specialist"
   goal: "Translate active-tier standards into generation constraints."
   backstory: "Expert across all 3 tiers: Custom, State (50+DC), National."
-  llm: gpt-6.1-terra
+  llm: gpt-6.2-astra
 
 content_agent:
   role: "Content Generator"
@@ -38,20 +38,20 @@ content_agent:
     Adapts output to template needs: 12 Q&A pairs for task cards,
     24 vocab words for Bingo, 1 passage + questions for reading comp.
     Always grounds in RAG KB. Never repeats previous content.
-  llm: gpt-6.1-terra
+  llm: gpt-6.2-astra
   memory: true
 
 video_script_agent:
   role: "Video Scriptwriter"
   goal: "Write single-narrator educational video scripts from RAG KB content."
   backstory: "Scene-by-scene structure with narration, visual descriptions, and on-screen text."
-  llm: gpt-6.1-terra
+  llm: gpt-6.2-astra
 
 rubric_agent:
   role: "Rubric & Answer Key Architect"
   goal: "Create template-appropriate answer keys, rubrics, and scoring guides."
   backstory: "Adapts to format: task card answer cards, Bingo keys, short answer key concepts, essay rubrics."
-  llm: gpt-6-luna
+  llm: gpt-6.2-astra
 
 qa_agent:
   role: "Quality Auditor"

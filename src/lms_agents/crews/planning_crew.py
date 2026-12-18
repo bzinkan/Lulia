@@ -226,6 +226,7 @@ def run_planner(
     expected_dates: list[date] | None = None,
     humanities_selections: list[dict] | None = None,
     reader_class: dict | None = None,
+    collection_additions: list[str] | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -852,6 +853,13 @@ Respond with ONLY the JSON object."""
             except ValueError as exc:
                 return {"error": str(exc)}
     plan_data["day_shape"] = shape
+    # A model response cannot opt a teacher into more jobs.
+    for raw in plan_data.get("daily_plans") or []:
+        if isinstance(raw, dict):
+            raw.pop("collection_additions", None)
+            for order in raw.get("work_orders") or []:
+                if isinstance(order, dict) and isinstance(order.get("config"), dict):
+                    order["config"].pop("collection_item", None)
     if lesson_before and plan_data.get("daily_plans") and isinstance(plan_data["daily_plans"][0], dict):
         plan_data["daily_plans"][0]["lesson_before"] = lesson_before
     plan_data["daily_plans"] = day_shape.settle_days(
@@ -859,6 +867,9 @@ Respond with ONLY the JSON object."""
         counts=shape.get("counts"))
     if assessment_plan:
         day_shape.apply_assessment(plan_data["daily_plans"], assessment_plan)
+    if collection_additions and materials_by_lesson and not reader and not source_days:
+        shape["collection_additions"] = [k for k in lesson_collection.ADDONS if k in collection_additions]
+        lesson_collection.add_to_lessons(plan_data["daily_plans"], shape["collection_additions"])
     # A science week's story: each day's step and question, held by code (Phase 176).
     plan_data["daily_plans"] = week_story.settle(plan_data["daily_plans"], subject)
     for week in plan_data.get("weeks") or []:
@@ -1026,7 +1037,7 @@ def _dispatch_secondary(
             # Get assignment content for slide generation
             conn = _gc()
             cur = conn.cursor(cursor_factory=_RDC)
-            cur.execute("SELECT title, questions, standards_ids FROM assignments WHERE assignment_id = %s", (assignment_id,))
+            cur.execute("SELECT title, questions, standards_ids FROM assignments WHERE assignment_id = %s AND teacher_id = %s", (assignment_id, teacher_id))
             asgn = cur.fetchone()
             cur.close()
             conn.close()
@@ -1046,6 +1057,8 @@ def _dispatch_secondary(
             else:
                 slides_content = generate_slide_content(content, standards)
 
+            if not slides_content:
+                return {"secondary_status": "failed", "secondary_error": "The slides did not pass review. Revise and try again."}
             try:
                 slides_result = create_google_slides(teacher_id, slides_content, asgn["title"])
                 return {
@@ -1059,7 +1072,7 @@ def _dispatch_secondary(
                 return {
                     "secondary_status": "partial",
                     "secondary_type": "slides",
-                    "secondary_note": f"Slide content generated but Google OAuth not connected: {oauth_err}",
+                    "secondary_note": "The slides could not be verified in Google. Check the presentation and your connection.",
                     "slides_content": slides_content[:3],  # First 3 slides as preview
                 }
 
@@ -1069,7 +1082,7 @@ def _dispatch_secondary(
             from psycopg2.extras import RealDictCursor as _RDC
             conn = _gc()
             cur = conn.cursor(cursor_factory=_RDC)
-            cur.execute("SELECT title, questions FROM assignments WHERE assignment_id = %s", (assignment_id,))
+            cur.execute("SELECT title, questions, answer_key FROM assignments WHERE assignment_id = %s AND teacher_id = %s", (assignment_id, teacher_id))
             asgn = cur.fetchone()
             cur.close()
             conn.close()
@@ -1084,6 +1097,7 @@ def _dispatch_secondary(
                     teacher_id=teacher_id,
                     title=asgn["title"],
                     questions=form_questions,
+                    answer_key=None if teacher_questions else asgn.get("answer_key"),
                 )
                 return {
                     "secondary_status": "complete",
@@ -1095,7 +1109,7 @@ def _dispatch_secondary(
                 return {
                     "secondary_status": "partial",
                     "secondary_type": "forms",
-                    "secondary_note": f"Quiz content generated but Google OAuth not connected: {oauth_err}",
+                    "secondary_note": "The quiz could not be verified in Forms. Check question types, scores and your Google connection.",
                 }
 
         else:
@@ -1281,7 +1295,7 @@ def _build_plan_work_orders(
                 work_order["topic"] = dp["topic"]
             if paced:
                 if dp.get("objective"):
-                    work_order["topic"] = f"{dp['topic']}. Learning objective: {dp['objective']}"
+                    work_order["topic"] = f"{dp.get('topic') or dp.get('title') or ''}. Learning objective: {dp['objective']}"
                 # Codes matched from a calendar lesson's words, or taken from another grade, serve the lesson's
                 # topic and never bind it (decision 29, Phase 109); the calendar's, HMH's and the teacher's do.
                 lesson_from = (dp.get("pacing_lesson") or {}).get("standards_from")
@@ -1344,7 +1358,13 @@ def _build_plan_work_orders(
                 fresh = fresh or needs_new_quiz
                 if work_order.get("output_template_id") == "quiz_test":
                     template = "quiz_test"
-            if not source_fields and (collection := lesson_collection.snapshot(dp, work_order)):
+            if not source_fields and template in lesson_collection.ADDONS and wo_config.get("collection_item") == template:
+                work_order["collection_item"] = template
+                class_supports.apply(work_order, plan_data.get("day_shape"))
+                fresh = True
+            # Share figure references across the package, even on formats that cannot embed art.
+            reference = {**work_order, "figures": day_figures} if dp.get("collection_additions") else work_order
+            if not source_fields and (collection := lesson_collection.snapshot(dp, reference)):
                 work_order["lesson_collection"] = collection
                 fresh = True
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
@@ -2053,6 +2073,9 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
             if (not source_fields and not wo_config.get("teacher_changed")
                     and template in ("worksheet", "warm_up", "teacher_guide", "student_slides", "exit_ticket")):
                 class_supports.apply(work_order, plan_data.get("day_shape"))
+            if not source_fields and template in lesson_collection.ADDONS and wo_config.get("collection_item") == template:
+                work_order["collection_item"] = template
+                class_supports.apply(work_order, plan_data.get("day_shape"))
             if not source_fields and (collection := lesson_collection.snapshot(dp, work_order)):
                 work_order["lesson_collection"] = collection
             if source_fields:
@@ -2116,8 +2139,8 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                                 _conn = _gc()
                                 _cur = _conn.cursor(cursor_factory=_RDC)
                                 _cur.execute(
-                                    "SELECT title, questions FROM assignments WHERE assignment_id = %s",
-                                    (assignment_id,),
+                                    "SELECT title, questions FROM assignments WHERE assignment_id = %s AND teacher_id = %s",
+                                    (assignment_id, teacher_id),
                                 )
                                 base_asgn = _cur.fetchone()
                                 _cur.close(); _conn.close()
@@ -2129,7 +2152,7 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                                     try:
                                         form_res = create_quiz_form(
                                             teacher_id=teacher_id,
-                                            title=f"{base_asgn['title']} — {profile['name']}",
+                                            title=base_asgn["title"],
                                             questions=modified.get("questions", []),
                                         )
                                         accommodation_versions.append({
@@ -2144,7 +2167,7 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                                             "accommodation_id": accom_id,
                                             "profile_name": profile["name"],
                                             "status": "partial",
-                                            "note": f"Modified content generated but Forms OAuth not connected: {oe}",
+                                            "note": "The adapted form needs review. Check the questions and your Google connection.",
                                         })
                             else:
                                 # For everything else: Claude regenerates content with modifications
@@ -2153,8 +2176,8 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                                 _conn = _gc()
                                 _cur = _conn.cursor(cursor_factory=_RDC)
                                 _cur.execute(
-                                    "SELECT title, questions FROM assignments WHERE assignment_id = %s",
-                                    (assignment_id,),
+                                    "SELECT title, questions FROM assignments WHERE assignment_id = %s AND teacher_id = %s",
+                                    (assignment_id, teacher_id),
                                 )
                                 base_asgn = _cur.fetchone()
                                 _cur.close(); _conn.close()

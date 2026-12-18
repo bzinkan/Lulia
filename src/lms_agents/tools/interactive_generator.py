@@ -5,8 +5,8 @@ that students access via a link. No build step needed — React loads via CDN.
 Each activity is a single HTML file with embedded content data that runs
 a React component for the selected interaction type.
 """
-from src.lms_agents.tools.model_roles import model_for
-from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
+from html import escape
+from src.lms_agents.tools import educational_author
 import json
 import logging
 import os
@@ -119,47 +119,33 @@ def _synthesize_hotspot_diagram(content: dict) -> dict:
         "subject": subject,
         "parts": answers,
     }
-    log.info(f"[Interactive] Synthesized diagram_visual (subject='{subject}', parts={answers})")
     return out
 
 
-def _ensure_hotspot_diagram(content: dict) -> dict:
-    """
-    If the content carries a top-level `diagram_visual` with type=hotspot_diagram
-    and no image_url yet, generate the image + coordinates now. Cached on
-    subsequent builds via the hotspot_diagrams table (the generator dedupes
-    by subject+parts hash).
-    """
-    dv = content.get("diagram_visual")
-    if not dv or not isinstance(dv, dict):
-        return content
-    if dv.get("type") != "hotspot_diagram":
-        return content
-    if dv.get("image_url"):
-        return content  # already generated
-    subject = dv.get("subject", "")
-    parts = dv.get("parts", [])
-    if not subject or not parts:
-        log.warning("[Interactive] hotspot_diagram missing subject or parts — skipping generation")
-        return content
-    try:
-        from src.lms_agents.tools.hotspot_diagram_generator import generate_hotspot_diagram
-        result = generate_hotspot_diagram(subject, parts)
-        if result.get("error"):
-            log.warning(f"[Interactive] hotspot_diagram generation failed: {result['error']}")
-            return content
-        # Merge into diagram_visual so renderers + React can consume
-        dv.update({
-            "image_url": result["image_url"],
-            "image_width": result.get("image_width", 1024),
-            "image_height": result.get("image_height", 1024),
-            "hotspots": result.get("hotspots", []),
-        })
-        content = dict(content)
-        content["diagram_visual"] = dv
-    except Exception as e:
-        log.error(f"[Interactive] hotspot_diagram pipeline exception: {e}")
-    return content
+def _prepare_targets(content: dict) -> dict:
+    """Use the same checked SVG for display and interaction. Never commission an unused raster."""
+    from src.lms_agents.tools.diagram_targets import validate
+    if "diagram_svg" in content:
+        return validate(content)
+    from src.lms_agents.tools.gemini_interactive_generator import _template_directive
+    source = _synthesize_hotspot_diagram({**content, "_template_id": "hotspot_labeling"})
+    visual = source.get("diagram_visual")
+    if not isinstance(visual, dict) or not isinstance(visual.get("parts"), list) or not visual["parts"]:
+        raise ValueError("Choose a labeled diagram or supply its parts before creating this activity.")
+    labels = visual["parts"]
+    if not all(isinstance(label, str) and label.strip() for label in labels):
+        raise ValueError("Supply a short name for each diagram part.")
+    prompt = _template_directive("hotspot_labeling") + (
+        "\nCreate a diagram for these exact labels. Preserve spelling. Ask about each label once. "
+        "Do not add or remove parts.\n" + json.dumps({"subject": visual.get("subject"), "labels": labels})
+    )
+    draft = validate(educational_author.activity(prompt, diagram=True))
+    parts = draft["diagram_svg"]["parts"]
+    if (sorted(p["label"].strip().casefold() for p in parts) != sorted(s.strip().casefold() for s in labels)
+            or sorted(q["answer_id"] for q in draft["questions"]) != sorted(p["id"] for p in parts)):
+        raise ValueError("The diagram did not cover each requested part exactly once.")
+    return {**draft, "title": content.get("title") or draft.get("title") or "Label the diagram",
+            "standards": content.get("standards", [])}
 
 
 def _clean_content_for_activity(content: dict) -> dict:
@@ -174,17 +160,8 @@ def _clean_content_for_activity(content: dict) -> dict:
       base_ten_blocks, counting_objects, data_table, labeled_diagram,
       letter_box, word_box, handwriting_lines, picture_choice,
       hotspot_diagram, plus any registered additions).
-    - Trigger hotspot_diagram generation if the activity needs one.
     """
     from src.lms_agents.tools.visual_renderer import render_visual
-
-    # If the template is hotspot_labeling and the Content Agent didn't emit
-    # diagram_visual (or it got dropped at persistence), synthesize one from
-    # the question answers before image generation runs.
-    content = _synthesize_hotspot_diagram(content)
-
-    # Generate hotspot diagram + coords if needed (once per unique subject+parts)
-    content = _ensure_hotspot_diagram(content)
 
     questions = content.get("questions", [])
     cleaned = []
@@ -222,18 +199,14 @@ def _build_activity_html(template_id: str, content: dict, activity_id: str, api_
     """
     from src.lms_agents.tools.visual_renderer import get_visual_css
 
-    # Tag the content with its template so the synthesis fallback knows what
-    # shape to fill in. The tag is stripped below before JSON-serializing.
-    content = dict(content)
-    content["_template_id"] = template_id
     content = _clean_content_for_activity(content)
-    content.pop("_template_id", None)
     title = content.get("title", "Activity")
     questions = content.get("questions", [])
     instructions = content.get("instructions", "")
 
     # Serialize content for embedding
-    content_json = json.dumps(content)
+    content_json = json.dumps(content).replace("</", r"<\/")
+    template_json = json.dumps(template_id).replace("</", r"<\/")
     # CSS for structured visuals — uses CSS variable fallbacks so it inherits
     # whatever colors the activity shell defines. Kept separate so the
     # visual_renderer is the single source of truth.
@@ -244,7 +217,7 @@ def _build_activity_html(template_id: str, content: dict, activity_id: str, api_
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{title} — Lulia</title>
+<title>{escape(str(title))} — Lulia</title>
 <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -373,7 +346,7 @@ h2 {{ font-family: 'DM Serif Display', serif; color: #78350F; font-size: 16px; m
 window.LULIA_DATA = {content_json};
 window.LULIA_ACTIVITY_ID = "{activity_id}";
 window.LULIA_API = "{api_url}";
-window.LULIA_TEMPLATE = "{template_id}";
+window.LULIA_TEMPLATE = {template_json};
 </script>
 <script type="text/babel">
 const {{ useState, useEffect }} = React;
@@ -855,6 +828,9 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
                 const opacity = answered && results[q?.question_number] === 'correct' && q?.answer_id === p.id ? 0.9 : (isHover ? 0.85 : 0.75);
                 return (
                   <g key={{p.id}}
+                     role="button" tabIndex={{0}} aria-label={{showHints ? p.label : "Part " + (parts.indexOf(p) + 1)}}
+                     onKeyDown={{e => {{ if (e.key === 'Enter' || e.key === ' ') {{ e.preventDefault(); handlePartClick(p.id); }} }}}}
+                     onFocus={{() => setHoverId(p.id)}} onBlur={{() => setHoverId(null)}}
                      onClick={{() => handlePartClick(p.id)}}
                      onMouseEnter={{() => setHoverId(p.id)}}
                      onMouseLeave={{() => setHoverId(null)}}
@@ -1049,8 +1025,8 @@ def generate_interactive_activity(
     Returns activity_id, access_code, and access_url.
 
     When content_override is provided, skip the DB assignment lookup and use
-    the supplied content directly. Used by the Gemini interactive generator
-    which produces content with diagram_visual in one shot — the assignments
+    the supplied content directly. Used by the interactive author
+    which produces content with diagram_svg in one shot — the assignments
     table has no column for diagram_visual so round-tripping loses it.
     """
     log.info(f"[Interactive] Generating {interactive_template_id} for assignment {assignment_id}")
@@ -1062,12 +1038,13 @@ def generate_interactive_activity(
         conn = get_connection()
         from psycopg2.extras import RealDictCursor
         cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute("SELECT * FROM assignments WHERE assignment_id = %s", (assignment_id,))
+        cur.execute("SELECT * FROM assignments WHERE assignment_id = %s AND teacher_id = %s",
+                    (assignment_id, teacher_id))
         assignment = cur.fetchone()
         cur.close()
         conn.close()
 
-        if not assignment:
+        if not assignment or (class_id and str(assignment.get("class_id")) != str(class_id)):
             return {"error": "Assignment not found"}
 
         content = {
@@ -1089,6 +1066,12 @@ def generate_interactive_activity(
     activity_id = str(uuid4())
     access_code = _generate_access_code()
     api_url = os.environ.get("API_URL", "http://localhost:8000")
+
+    if interactive_template_id == "hotspot_labeling":
+        try:
+            content = _prepare_targets(content)
+        except ValueError as exc:
+            return {"error": str(exc)}
 
     # Build the HTML
     html = _build_activity_html(interactive_template_id, content, activity_id, api_url)
@@ -1169,6 +1152,7 @@ REFINE_INSTRUCTIONS = {
 
 def refine_activity(
     activity_id: str,
+    teacher_id: str,
     instruction_id: str,
     custom_instructions: str | None = None,
 ) -> dict:
@@ -1195,17 +1179,13 @@ def refine_activity(
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT * FROM interactive_activities WHERE activity_id = %s",
-        (activity_id,),
+        "SELECT * FROM interactive_activities WHERE activity_id = %s AND teacher_id = %s",
+        (activity_id, teacher_id),
     )
     original = cur.fetchone()
     cur.close(); conn.close()
     if not original:
         return {"error": "Activity not found"}
-
-    api_key = llm_api_key()
-    if not api_key:
-        return {"error": "OPENAI_API_KEY not set"}
 
     template_id = original["interactive_template_id"]
     if template_id in NOT_REFINABLE:
@@ -1222,21 +1202,14 @@ def refine_activity(
     )
 
     try:
-        client = get_client(api_key=api_key)
-        resp = client.messages.create(
-            model=os.getenv("OPENAI_INTERACTIVE_MODEL") or model_for("routine"),
-            max_tokens=4096,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = (response_text(resp) or "").strip()
-        import re as _re
-        match = _re.search(r"\{[\s\S]*\}", text)
-        if not match:
-            return {"error": "OpenAI did not return valid JSON"}
-        new_content = json.loads(match.group())
+        diagram = template_id == "hotspot_labeling"
+        new_content = educational_author.activity(prompt, diagram=diagram)
+        if diagram:
+            from src.lms_agents.tools.diagram_targets import validate
+            new_content = validate(new_content)
     except Exception as e:
         log.error(f"[Refine] OpenAI call failed: {type(e).__name__}")
-        return {"error": f"Refinement failed: {e}"}
+        return {"error": "This revision could not be verified. The original activity is unchanged."}
 
     # Deploy refined activity as a NEW row + new HTML upload
     new_activity_id = str(uuid4())

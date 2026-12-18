@@ -47,8 +47,18 @@ export function coverageLine(review) {
     case 'unverified': return 'State standards · Edition review pending';
     case 'national_fallback': return 'National standards used for this class';
     case 'custom': return 'Your uploaded standards';
+    case 'ambiguous': return 'Some codes have conflicting editions or wording. Check the source before using them.';
     case 'mixed': return 'This selection uses more than one framework';
     case 'unavailable': return 'No standards selected for this class';
     default: return '';
   }
+}
+
+/** Count state identifiers only. A match is not an endorsement of the wording. */
+export function publicationLine(review) {
+  const source = review?.publication;
+  if (!source || review.status !== 'unverified') return '';
+  const extra = source.unexpected.length;
+  const match = `${source.matched} of ${source.expected} published codes appear in this list.`;
+  return extra ? `${match} ${extra} other ${extra === 1 ? 'code needs' : 'codes need'} review.` : match;
 }

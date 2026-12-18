@@ -170,6 +170,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count", "count_asked", "student_support",
                                                       "no_standards", "art_subject", "slide_image_style", "google_quiz", "level", "textbook_lesson",
                                                       "catalog_standards", "standards_origin", "course_name", "class_name", "period",
+                                                      "lesson_collection", "collection_item", "instructional_supports", "figures",
+                                                      "day_story", "illustrate_worksheet", "picture_notes",
                                                       "humanities_activity", "humanities_sources", "source_set_id", "humanities_map_id")
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
         **({"subject": "General", "standards_origin": "matched"}
@@ -769,7 +771,8 @@ async def revise_assignment(
                 grade = None
             if grade != work_order["grade_level"]:
                 raise HTTPException(409, "Review the video for this class grade before continuing.")
-    if work_order.get("assessment_plan") or work_order.get("reader_source") or (work_order.get("browser_material") or {}).get("video"):
+    if (work_order.get("assessment_plan") or work_order.get("reader_source") or work_order.get("lesson_collection")
+            or work_order.get("collection_item") or (work_order.get("browser_material") or {}).get("video")):
         from src.lms_agents.tools.roster_privacy import load_roster
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             roster = load_roster(cur, teacher_id)

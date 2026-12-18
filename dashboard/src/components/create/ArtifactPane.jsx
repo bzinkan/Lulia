@@ -20,11 +20,13 @@ import ClassroomDraftButton from '@/components/integrations/ClassroomDraftButton
 import { stagesFor } from '@/lib/materialView.mjs';
 import { LEVELS, fileShownFirst } from '@/lib/makeChoices.mjs';
 import ProjectionDeck from '@/components/sheets/ProjectionDeck';
+import WorksheetLayout from './WorksheetLayout';
+import { canAdjustLayout } from '@/lib/worksheetLayout.mjs';
 import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
 
 // The stored sheet is a fixed-width print document. Fit its printed pages only
 // in this screen preview, keeping the document used for printing and scans intact.
-function SheetFrame({ title, html }) {
+function SheetFrame({ title, html, focusNumber }) {
   const ref = useRef(null);
   useEffect(() => {
     const frame = ref.current;
@@ -43,17 +45,30 @@ function SheetFrame({ title, html }) {
       }
       doc.documentElement.style.setProperty('--lulia-preview-scale', String(Math.min(1, available / paper)));
     }
-    frame.addEventListener('load', fit);
+    function focusItem() {
+      fit();
+      if (!focusNumber) return;
+      const doc = frame.contentDocument;
+      const marker = Array.from(doc?.querySelectorAll('.question .qnum') || [])
+        .find(el => el.textContent.trim() === String(focusNumber));
+      const question = marker?.closest('.question');
+      if (question) {
+        question.style.outline = '2px solid #24827b';
+        question.style.outlineOffset = '3px';
+        frame.contentWindow.scrollTo(0, question.getBoundingClientRect().top + frame.contentWindow.scrollY - 24);
+      }
+    }
+    frame.addEventListener('load', focusItem);
     const observer = new ResizeObserver(fit);
     observer.observe(frame);
-    fit();
+    focusItem();
     return () => {
       observer.disconnect();
-      frame.removeEventListener('load', fit);
+      frame.removeEventListener('load', focusItem);
     };
-  }, [html]);
+  }, [html, focusNumber]);
 
-  return <iframe ref={ref} title={title} srcDoc={html} sandbox="allow-same-origin"
+  return <iframe key={focusNumber} ref={ref} title={title} srcDoc={html} sandbox="allow-same-origin"
     className="cw-print-preview block w-full bg-white border-0" />;
 }
 
@@ -244,7 +259,7 @@ function StageStrip({ artifact }) {
  * with Print, PDF, Open, Send to class and the refine chips.
  */
 export default function ArtifactPane({
-  artifact, assignment, classes = [], threadClassId, sending, videoEnabled = false,
+  artifact, assignment, classes = [], threadClassId, threadId, onLayoutSave, sending, videoEnabled = false,
   onRefine, onLook, onRememberLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
   googleTarget = null, googleRun = null, onGoogleRan = null, onMakeSlidesForGoogle = null, fileTarget = null,
   classroom, classroomReturnPath,
@@ -642,6 +657,11 @@ export default function ArtifactPane({
               {chip.text}
             </button>
           ))}
+          {!blocked && tab === 'student' && threadId && onLayoutSave && canAdjustLayout(assignment, threadClassId) && (
+            <WorksheetLayout key={artifactId} assignment={assignment} Frame={SheetFrame}
+              endpoint={'/api/v1/create/threads/' + threadId + '/worksheet-layout/' + artifactId}
+              disabled={sending || !!busy || !!printing} onSave={onLayoutSave} />
+          )}
           {!isDeck && !isGuide && !isActivity && <LookChip key={artifact.assignment_id} onRememberLook={onRememberLook} artifact={artifact} disabled={sending} onLook={onLook} />}
           {!isActivity && restChips.length > 0 && (
             <button type="button" aria-expanded={moreChips} onClick={() => setMoreChips((open) => !open)}

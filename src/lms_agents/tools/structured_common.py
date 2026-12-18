@@ -21,7 +21,6 @@ from src.lms_agents.tools import storage
 
 log = logging.getLogger(__name__)
 
-CONTENT_MODEL = "gemini-3.1-pro-preview"
 
 
 def gemini_client():
@@ -162,20 +161,9 @@ def fetch_grounding_context(
 
 
 def call_gemini_json(prompt: str) -> dict:
-    """Call Gemini for JSON output. Strips markdown fences, extracts the
-    outermost JSON object. Raises ValueError if the response is unusable."""
-    client = gemini_client()
-    resp = client.models.generate_content(
-        model=CONTENT_MODEL,
-        contents=[prompt],
-    )
-    text = (resp.text or "").strip()
-    text = re.sub(r"^```(?:json)?\s*", "", text)
-    text = re.sub(r"```\s*$", "", text)
-    match = re.search(r"\{[\s\S]*\}", text)
-    if not match:
-        raise ValueError(f"Gemini returned no JSON: {text[:300]}")
-    return json.loads(match.group())
+    """Preserve the structured builders' interface with a checked OpenAI draft."""
+    from src.lms_agents.tools.educational_author import activity
+    return activity(prompt)
 
 
 def deploy_structured_activity(

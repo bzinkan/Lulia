@@ -17,7 +17,7 @@ from typing import Any, Iterable, Optional
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_to_int
+from src.lms_agents.tools.grade_levels import grade_label, grade_overlap_sql, grade_to_int
 from src.lms_agents.tools.standards_match import STANDARDS_SUBJECTS, STATE_NAMES, standards_subject, state_is_loaded
 
 _PLACEHOLDER_CODE = re.compile(r"^\[\d+\]$")
@@ -223,7 +223,7 @@ def group_units(standards: list[dict]) -> list[dict]:
 
 def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tuple, *, high_school: bool = False) -> list[dict]:
     grade_col = "translate(trim(s.grade_level), '–—', '--')"
-    grade_sql, grade_params = grade_overlap_sql(grade_col, grade_level)
+    grade_sql, grade_params = grade_overlap_sql(grade_col, grade_label(grade_level) or grade_level)
     if high_school:
         # Any section of a course sees the whole secondary band, including explicitly named HS bands.
         grade_sql = (f"({grade_sql} OR {grade_col} ~ '^(10|11|12)($|-)' "
@@ -304,9 +304,10 @@ def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        standards = clean_standards(
-            _fetch_rows(cur, grade_level, subject, "f.tier = 'state' AND f.state_code = %s", (state_code,)), canonical
-        )
+        from src.lms_agents.tools.standards_coverage import conflicting_codes
+        raw = _fetch_rows(cur, grade_level, subject, "f.tier = 'state' AND f.state_code = %s", (state_code,))
+        standards = clean_standards(raw, canonical)
+        conflicts = conflicting_codes(standards, raw)
         note = None
         is_fallback = False
         if not standards:
@@ -335,6 +336,7 @@ def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
         "subject": canonical,
         "framework_name": standards[0]["framework_name"] if standards else None,
         "is_fallback": is_fallback,
+        "conflicting_codes": conflicts,
         "note": note,
         "full_year_available": 0 < len(standards) <= MAX_FULL_YEAR_STANDARDS,
         "standards": standards,

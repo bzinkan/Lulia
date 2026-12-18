@@ -308,7 +308,7 @@ async def list_components():
 # Content Generation + Export endpoints (Design Studio v2)
 # ---------------------------------------------------------------------------
 
-SONNET = os.getenv("OPENAI_DESIGN_MODEL") or model_for("routine")
+SONNET = model_for("design")
 
 
 class GenerateContentRequest(BaseModel):

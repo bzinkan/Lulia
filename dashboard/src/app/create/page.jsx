@@ -454,6 +454,25 @@ export default function CreatePage() {
     }
   }
 
+  async function saveWorksheetLayout(endpoint, body) {
+    if (operationBusy.current || opening) throw new Error('Wait for the current change to finish.');
+    operationBusy.current = true;
+    const token = selection.current;
+    setSending(true);
+    try {
+      const result = await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(body) });
+      if (selection.current !== token) return;
+      // Drop the old preview and pending export. The new ID loads its own student copy and key.
+      setAssignment(null);
+      setGoogleRun(null);
+      setError(null);
+      takeTurn(result);
+      setRevision(n => n + 1);
+    } finally {
+      if (selection.current === token) { operationBusy.current = false; setSending(false); }
+    }
+  }
+
   function submit(e) {
     e?.preventDefault?.();
     const text = input.trim() || skillTopic;
@@ -881,6 +900,8 @@ export default function CreatePage() {
               assignment={assignment && assignment.assignment_id === artifactId ? assignment : null}
               classes={classes}
               threadClassId={threadClassId}
+              threadId={threadId}
+              onLayoutSave={saveWorksheetLayout}
               sending={busy}
               onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
               onRememberLook={activeClassId && scope === activeClassId ? (look) => apiFetch('/api/v1/next-week/class-settings', {

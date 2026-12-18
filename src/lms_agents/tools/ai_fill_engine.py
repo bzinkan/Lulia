@@ -14,7 +14,7 @@ import re
 
 log = logging.getLogger(__name__)
 
-SONNET = os.getenv("OPENAI_AI_FILL_MODEL") or model_for("routine")
+SONNET = model_for("ai_fill")
 
 # Component types and what AI needs to generate for each
 FILLABLE_TYPES = {

@@ -5,7 +5,7 @@ from datetime import date
 from typing import Annotated, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 import psycopg2
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -34,7 +34,7 @@ def get_db():
 
 
 async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *, teacher_id: str,
-                                illustrated_worksheet_days=None) -> None:
+                                illustrated_worksheet_days=None, expected_revision: int | None = None) -> None:
     """Flip a plan to 'generating' and hand it to the durable plan_approval
     workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
     so the two product surfaces cannot drift. Recheck plan and class ownership
@@ -56,6 +56,10 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
         if not before:
             raise ValueError("No available plan for this account")
         data = before[3] or {}
+        if expected_revision is not None and (
+            before[1] != "suggested" or expected_revision != int(data.get("revision") or 0)
+        ):
+            raise HTTPException(status_code=409, detail="This preview changed. Reload and review it before approval.")
         if day := data.get("reader_lesson_date"):
             with conn.cursor(cursor_factory=RealDictCursor) as guard:
                 check_reader_lesson(guard, teacher_id, before[6], date.fromisoformat(day), str(data["grade_level"]),

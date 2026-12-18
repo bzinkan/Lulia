@@ -6,7 +6,7 @@ from src.lms_agents.tools.worksheet_library import normalize_standard_code
 
 def grade_filter(grade):
     """Include kindergarten-led bands such as K-2 when browsing grade 1 or 2."""
-    return grade_overlap_sql("s.grade_level", grade)
+    return grade_overlap_sql("translate(trim(s.grade_level), '–—', '--')", grade)
 
 
 def selected_row(cur, teacher_id, ctx, standard_id, browse_grade):

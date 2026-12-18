@@ -2,7 +2,7 @@
 // It promised every teacher their state's standards. Lulia holds only some states' lists, so it now says which is true.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverageLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
+import { coverageLine, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
 
 const said = (note) => note.before + note.strong + note.after;
 const LIVE = [{ state_code: 'OH', name: 'Ohio Learning Standards', framework_id: 'f1' }];   // what the live site answers
@@ -55,8 +55,21 @@ test('Settings says the same thing after a state Lulia does not have is saved', 
 test('only an independently reviewed edition is presented as verified', () => {
   assert.equal(coverageLine(undefined), '');
   assert.match(coverageLine({ status: 'unverified' }), /review pending/);
+  assert.match(coverageLine({ status: 'ambiguous' }), /conflicting/);
   assert.match(coverageLine({ status: 'national_fallback' }), /National standards/);
   assert.match(coverageLine({ status: 'custom' }), /uploaded/);
   assert.match(coverageLine({ status: 'unavailable' }), /No standards/);
   assert.equal(coverageLine({ status: 'verified', edition: '2025' }), 'Verified against the 2025 edition');
+});
+
+
+test('a code comparison never claims an edition review or credits national fallback', () => {
+  const publication = { expected: 24, matched: 23, missing: ['7.SP.4'], unexpected: ['7.SP.99'] };
+  assert.equal(publicationLine({ publication, status: 'unverified' }),
+    '23 of 24 published codes appear in this list. 1 other code needs review.');
+  assert.equal(publicationLine({ publication, status: 'national_fallback' }), '');
+  assert.equal(publicationLine({ publication, status: 'custom' }), '');
+  assert.equal(publicationLine({ publication, status: 'unavailable' }), '');
+  assert.doesNotMatch(publicationLine({ publication: { ...publication, matched: 24, unexpected: [] },
+    status: 'unverified' }), /verified/i);
 });

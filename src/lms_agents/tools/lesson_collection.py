@@ -9,6 +9,68 @@ from src.lms_agents.tools.assessment_plan import grade_band, subject_family
 from src.lms_agents.tools.learning_design import design_for
 
 
+ADDONS = {"study_guide": 6, "task_cards": 6, "vocab_cards": 6, "homework_packet": 8}
+_DIRECTIONS = {
+    "study_guide": "Give a brief worked example in the directions, then guided notes with blanks and guided practice. "
+                   "Keep the answers to practice items on the teacher key only.",
+    "task_cards": "Make each card one short, self-contained task. Every card must be usable on its own.",
+    "vocab_cards": "These are study cards, not a test. Use question_text for one term, answer for its short "
+                   "student-friendly definition and explanation for a concrete example. Begin with the lesson terms. "
+                   "All three fields are public on each card. Do not include private information or assessment answers.",
+    "homework_packet": "Give short independent practice for home on this lesson. Group by skill and include all "
+                       "information needed without classroom supplies.",
+}
+
+
+def apply_additions(day, additions):
+    """Reconcile only the optional formats, without replacing a lesson's main worksheet."""
+    from src.lms_agents.tools import sheet_level, week_materials
+
+    original = day.get("work_orders") or []
+    kept = [o for o in original if not (o.get("config") or {}).get("collection_item")]
+    prior = {o.get("output_template_id"): o for o in original if (o.get("config") or {}).get("collection_item")}
+    existing = {o.get("output_template_id") for o in kept}
+    selected = [k for k in ADDONS if k in additions and k not in existing]
+    codes = [str(c) for c in day.get("standards") or [] if c]
+    for template in selected:
+        if template in prior:
+            # Preserve explicit changes and accommodation choices on an existing order.
+            kept.append({**prior[template], "standards_ids": codes})
+            continue
+        order = week_materials.order(template, codes, ADDONS[template])
+        order["difficulty_distribution"] = sheet_level.split(None, ADDONS[template])
+        order["config"].update(collection_item=template, count_from="teacher")
+        kept.append(order)
+    day["work_orders"] = kept
+    if selected:
+        day["collection_additions"] = selected
+    else:
+        day.pop("collection_additions", None)
+
+
+def add_to_lessons(days, additions):
+    """One set per new lesson. A homework packet is for one lesson per week by default."""
+    seen = set()
+    wanted = [k for k in ADDONS if k in additions]
+    if any(o.get("output_template_id") == "homework_packet" and not (o.get("config") or {}).get("collection_item")
+           for d in days for o in d.get("work_orders") or []):
+        wanted = [k for k in wanted if k != "homework_packet"]
+    for day in days:
+        paced = day.get("pacing_lesson") or {}
+        lesson = paced.get("lesson_id")
+        formats = {o.get("output_template_id") for o in day.get("work_orders") or []}
+        # A single-day lesson can combine a worksheet and a quiz. Keep its requested practice.
+        if paced.get("kind") == "assessment" or (not paced and "quiz_test" in formats and "worksheet" not in formats):
+            continue
+        if lesson and (lesson in seen or paced.get("sheet_made")):
+            continue
+        if lesson:
+            seen.add(lesson)
+        if wanted:
+            apply_additions(day, wanted)
+            wanted = [k for k in wanted if k != "homework_packet"]
+
+
 def visual_plan(order):
     family = subject_family(order.get("subject"), order.get("course_name"))
     grade = order.get("grade_level")
@@ -57,13 +119,15 @@ def snapshot(day, order):
     if order.get("output_template_id") == "warm_up":
         return None  # reviews a different lesson
     connections = day.get("lesson_connections")
+    if day.get("collection_additions") and not isinstance(connections, dict):
+        connections = {}
     if not isinstance(connections, dict):
         return None  # preserve old work orders and durable signatures
     core = {"objectives": _list(day.get("learning_objectives"), 3),
             "terms": _list(connections.get("terms")), "evidence": _field(connections.get("evidence")),
             "example": _field(connections.get("example")), "visual": _field(connections.get("visual")),
             "fact": _field(connections.get("fact")), "source": _field(connections.get("source"))}
-    if not core["objectives"] or not any(core[k] for k in ("terms", "example", "evidence")):
+    if not core["objectives"] or not (day.get("collection_additions") or any(core[k] for k in ("terms", "example", "evidence"))):
         return None
     core.update(day=_field(day.get("day")), date=_field(day.get("date")), standards=_list(day.get("standards")),
                 figures=[{k: _field(f.get(k)) for k in ("key", "letter", "caption")} for f in
@@ -79,6 +143,8 @@ def guidance(order):
     parts = [visual["access"], visual["instruction"], _METHOD[visual["method"]],
              "If a visual teaches the objective, place it beside its task and explain what to interpret or complete. "
              "Make it legible in grayscale. Never reference absent assets or reveal an assessed answer."]
+    if direction := _DIRECTIONS.get(order.get("collection_item")):
+        parts.append(direction)
     record = order.get("lesson_collection")
     if isinstance(record, dict) and record.get("version"):
         keep = {k: record[k] for k in ("objectives", "terms", "evidence", "example", "visual", "fact", "source")

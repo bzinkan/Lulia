@@ -91,8 +91,8 @@ export default function PrivacyPage() {
         <p>We share information with these providers only as needed to run the service.</p>
         <LegalList items={[
           'Amazon Web Services provides hosting, databases, file storage, search and speech features. Amazon Textract can read the name line on papers without a Lulia code.',
-          'OpenAI helps write and check materials, read scanned answers, answer questions and suggest comments on report cards and marked papers.',
-          'Google provides sign-in, web fonts and optional connections to Google services. Google AI features include illustrations and help creating slides and form questions with Gemini.',
+          'OpenAI helps write and check materials, create and edit illustrations, describe images selected for indexing, read scanned answers, answer questions and suggest comments on report cards and marked papers.',
+          'Google provides sign-in, web fonts and optional connections to Google services. Gemini can help analyze video sources for lessons.',
           'Stripe would process payments if paid plans begin.',
         ]} />
         <p>We may also disclose information if the law requires it, or to protect the safety of people or the service.</p>

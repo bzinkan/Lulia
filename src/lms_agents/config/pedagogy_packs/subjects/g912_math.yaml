@@ -28,7 +28,7 @@
 id: g912_math
 extends: g912
 subject: math
-llm: gpt-6.1-terra
+llm: gpt-6.2-astra
 
 # ---------------------------------------------------------------------------
 # Course Coverage
