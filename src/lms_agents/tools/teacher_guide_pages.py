@@ -121,8 +121,11 @@ def picture_html(picture: Optional[dict], art: dict, denominators: set[int] = fr
     if large and picture["type"] in ("data_table", "function_table"):     # drawn at a sheet's size, so made readable from the back
         rows = len(picture.get("rows") or [])
         zoom = 2.4 if rows <= 4 else 1.8 if rows <= 6 else 1.35
+        # Wordy observation tables otherwise wrap into the heading and board prompt.
+        if rows >= 3 and any(len(str(row)) > 56 for row in picture["rows"]):
+            zoom = min(zoom, 1.85 if rows <= 4 else 1.6)
         zoom = min(zoom, 1.5) if beside else zoom          # it shares the slide with another picture
-        return f'<div style="zoom:{zoom}">{render_visual(picture)}</div>'
+        return f'<div class="board-table" style="zoom:{zoom}">{render_visual(picture)}</div>'
     return render_visual(picture if large else for_answer_key(picture))      # the teacher's copy names what the board only shows
 
 
@@ -233,6 +236,9 @@ _BOARD_CSS = f"""
 html,body{{width:{W}px}} body{{font-size:20px}}
 .slide{{width:{W}px;height:{H}px;position:relative;overflow:hidden;background:#fff;padding:46px 80px;display:flex;flex-direction:column;justify-content:center;gap:30px}}
 .slide.plain{{background:#F1F8F9;align-items:center;text-align:center}}
+.slide:has(.board-table){{gap:22px;padding:36px 60px}}
+.slide .board-table .question-visual{{margin:0;padding:0}}
+.slide .board-table .visual-table :is(th,td){{padding:5px 9px;line-height:1.25}}
 .qkick{{font-weight:700;font-size:24px;letter-spacing:.12em;text-transform:uppercase;color:#2F7F8C;margin:0 0 16px}}
 .slide h1{{font-weight:800;line-height:1.1;letter-spacing:-.02em}} .full{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}}
 .cap{{position:absolute;right:56px;bottom:56px;max-width:640px;background:rgba(255,255,255,.95);border-radius:18px;padding:30px 34px}}
@@ -261,6 +267,16 @@ def _board_page(body: str, art: dict, extra: str = "") -> str:
 def board_document(content: dict) -> str:
     """Every board picture in one page, one above another, {W} by {H} each."""
     return _board_page("".join(s["html"] for s in board_slides(content)), content.get("artwork") or {})
+
+
+def board_print_document(content: dict) -> tuple[str, int]:
+    """One projection page per numbered picture in the printed guide, without its spoken cues."""
+    slides = board_slides(content)
+    if not slides:
+        return "", 0
+    layout = (f"@page{{size:{W}px {H}px;margin:0}}"
+              ".slide{break-inside:avoid}.slide+.slide{break-before:page}")
+    return _board_page("".join(s["html"] for s in slides), content.get("artwork") or {}, layout), len(slides)
 
 
 def board_pptx(content: dict, title: str) -> tuple[bytes, int]:

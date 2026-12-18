@@ -23,6 +23,7 @@ class File:
     path: str
     material: Material
     teacher: bool
+    board_pages: int = 0
 
 
 def files(kit: Kit, teacher: bool):
@@ -95,9 +96,32 @@ def _pdf(page, html: str, item: File):
         raise Unavailable(f"Check the pictures and content in {item.material.label}.")
     if not item.teacher and page.locator(".answer-key-answer, .key-answer, [data-kind=answer_key]").count():
         raise Unavailable(f"Check the student copy of {item.material.label} before sharing.")
+    if item.board_pages:
+        board_error = f"Check the board pictures for {item.material.label}."
+        if (page.locator(".slide").count() != item.board_pages
+                or page.locator(".slide").evaluate_all(
+                    """slides => slides.some(s => {
+                      const r = s.getBoundingClientRect();
+                      const title = s.querySelector(':scope > h1')?.getBoundingClientRect();
+                      const line = s.querySelector(':scope > .line')?.getBoundingClientRect();
+                      return Array.from(s.querySelectorAll('h1, p, img, table, .question-visual, .mid > *')).some(el => {
+                        const b = el.getBoundingClientRect();
+                        const inMiddle = el.closest('.mid');
+                        return b.width && b.height && ((inMiddle && title && b.top < title.bottom-1) ||
+                               (inMiddle && line && b.bottom > line.top+1) || b.x < r.x-1 || b.y < r.y-1 ||
+                               b.bottom > r.bottom+1 || b.right > r.right+1);
+                      });
+                    })""")):
+            raise Unavailable(board_error)
     margin = "0" if "@page" in html else "0.3in"
-    return page.pdf(format="Letter", print_background=True, prefer_css_page_size=True,
+    data = page.pdf(format="Letter", print_background=True, prefer_css_page_size=True,
                     margin=dict.fromkeys(("top", "bottom", "left", "right"), margin))
+    if item.board_pages:
+        import pymupdf
+        with pymupdf.open(stream=data, filetype="pdf") as pdf:
+            if len(pdf) != item.board_pages or any(abs(p.rect.width / p.rect.height - 16 / 9) > .01 for p in pdf):
+                raise Unavailable(board_error)
+    return data
 
 
 def _teacher_plan(kit: Kit):
@@ -109,6 +133,9 @@ def _teacher_plan(kit: Kit):
 def _private_index(kit: Kit):
     lines = ["Private teacher kit", "", "Share only the files you choose from Class files.",
              "Review the keys before use. Keep this archive and the Private folder to yourself."]
+    if any(m.template == "teacher_guide" for m in kit.materials):
+        lines += ["", "When a guide calls for board pictures, open its Board pictures PDF in Guides.",
+                  "Project one page at a time. Keep the guide itself private."]
     extras = [m for m in kit.materials if m.profile]
     if extras:
         lines += ["", "Give separate copies individually. Match each version to the same folder in Keys.", ""]
@@ -156,6 +183,13 @@ def archive(kit: Kit, teacher: bool) -> bytes:
                     if not html.strip():
                         raise Unavailable(f"Check the printable copy of {item.material.label}.")
                     html_size += len(html.encode())
+                    if item.material.template == "teacher_guide":
+                        from src.lms_agents.tools.teacher_guide_pages import board_print_document
+                        board, count = board_print_document(item.material.row["content_json"])
+                        if count:
+                            companion = item.path.removesuffix(".pdf") + " - Board pictures.pdf"
+                            html_size += len(board.encode())
+                            pending.append((File(companion, item.material, True, board_pages=count), board))
                     if html_size > MAX_HTML:
                         raise Unavailable(TOO_LARGE)
                     pending.append((item, html))

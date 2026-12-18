@@ -14,6 +14,8 @@ Select the class and open **Create**. Choose **Lesson** or **Unit**, or enter a 
 6. **Approve & build** uses the displayed revision. If the preview has changed in another tab, reopen it. Approving does not publish or post grades. A failed material can be retried individually. A complete download needs all the selected files.
 7. Review the results, paying particular attention to facts, label positions, answers and scoring. **Class files · ZIP** contains class handouts and public decks. **Private teacher kit · ZIP** adds the Word plan, teacher guides, answers, filled notes and separate adapted copies. Keep the entire teacher kit private.
 
+A guide that references numbered board pictures has a matching **Board pictures.pdf** in the same private Guides folder. Project one page at a time. The page numbers follow the guide, and spoken teaching prompts remain in the guide.
+
 ### Default distribution
 
 | When | Materials |

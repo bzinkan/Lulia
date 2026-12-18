@@ -35,6 +35,37 @@ def test_package_labels_and_footers_are_readable_without_a_standard():
     assert view["days"][0]["materials"] == ["Teacher guide: Unit prices"]
 
 
+def test_guide_projection_includes_only_visible_text_and_fits_a_long_table():
+    from playwright.sync_api import sync_playwright
+    from src.lms_agents.tools.teacher_guide_pages import board_print_document
+
+    assert board_print_document({"guide": {"steps": [{"name": "Wait", "say": "Privately wait."}]}}) == ("", 0)
+    picture = {"type": "data_table", "headers": ["Pond", "Location of the nutrient", "What happens?"],
+               "rows": [["Dead leaf", "Inside the leaf", "Decomposers break the leaf down."],
+                        ["Water", "Dissolved in pond water", "Algae take in the nutrient."],
+                        ["Algae", "In the growing algae", "A water flea eats the algae."],
+                        ["Water flea", "Inside the animal", "The water flea dies."]]}
+    step = dict(name="Follow the matter", write="Decomposers release nutrients that producers can use.",
+                picture=picture, say="KEEP PRIVATE", listen="PRIVATE EVIDENCE")
+    html, count = board_print_document({"guide": {"steps": [step]}})
+    item = lesson_archive.File("Board.pdf", SimpleNamespace(label="Test guide"), True, board_pages=count)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--no-sandbox"])
+        try:
+            page = browser.new_page(java_script_enabled=False, offline=True)
+            page.emulate_media(media="print")
+            data = lesson_archive._pdf(page, html, item)
+            with fitz.open(stream=data, filetype="pdf") as doc:
+                assert len(doc) == count == 1
+                text = doc[0].get_text()
+                assert "Follow the matter" in text and "nutrient" in text and "PRIVATE" not in text
+            overlap = html.replace("</head>", "<style>table{transform:translateY(-180px)}</style></head>")
+            with pytest.raises(lesson_archive.Unavailable, match="board pictures"):
+                lesson_archive._pdf(page, overlap, item)
+        finally:
+            browser.close()
+
+
 def _insert(cur, order, kind, parent=None):
     aid = str(uuid4())
     key = "Grass" if kind == "vocab_cards" else "PRIVATEKEY"
@@ -42,7 +73,9 @@ def _insert(cur, order, kind, parent=None):
          "points": 1, "explanation": "Study term" if kind == "vocab_cards" else "PRIVATEEXPLANATION"}
     content = {"title": "Meadow", "questions": [q]}
     if kind == "teacher_guide":
-        guide = teacher_guide.clean({"steps": [{"name": "Trace", "say": "PRIVATEGUIDE", "minutes": 4}]})
+        guide = teacher_guide.clean({"hook": "What do you notice?",
+                                     "steps": [{"name": "Trace", "say": "PRIVATEGUIDE",
+                                                "write": "Trace the path.", "minutes": 4}]})
         content = teacher_guide.content_of(guide, {})
     elif kind == "slide_deck":
         content["deck"] = {"title": "Meadow", "teach": [{"title": "Meadow", "bullets": ["Draw a path."]}],
@@ -130,6 +163,14 @@ def _unzip(response):
             if name.endswith(".pdf"):
                 with fitz.open(stream=data, filetype="pdf") as doc:
                     assert len(doc)
+                    if name.endswith("Board pictures.pdf"):
+                        assert name.startswith("Private/Guides/")
+                        assert len(doc) == 2
+                        assert "What do you notice?" in doc[0].get_text()
+                        assert "Trace the path." in doc[1].get_text()
+                        for page in doc:
+                            assert "PRIVATEGUIDE" not in page.get_text()
+                            assert abs(page.rect.width / page.rect.height - 16 / 9) < .01
                     text.extend(page.get_text() for page in doc)
             elif name.endswith((".pptx", ".docx")):
                 with ZipFile(io.BytesIO(data)) as office:
@@ -155,7 +196,8 @@ def test_every_approved_format_in_real_class_and_private_downloads(built):
         "PRIVATE", "CORRECTEDKEY", "SEPARATEVERSION", "ell_beginner", "Answer Key", "answer_key", "ELL —"))
     assert "Which plant" in student and "Grass" in student and "Green" in student
     paths, teacher = _unzip(built.get("/teacher.zip"))
-    assert len(paths) == 11 + 11 + 1 + 1 + 2
+    assert len(paths) == 11 + 11 + 1 + 1 + 1 + 2
+    assert sum(path.endswith("Board pictures.pdf") for path in paths) == 1
     assert all(mark in teacher for mark in ("PRIVATEKEY", "PRIVATEGUIDE", "PRIVATENOTE", "PRIVATEPROCEDURE",
                                           "CORRECTEDKEY", "SEPARATEVERSION", "PRIVATEDEFINITION", "ELL —"))
     assert "STALEPRIVATEHTML" not in teacher and "STALEKEYHTML" not in teacher
@@ -169,7 +211,8 @@ def test_short_unit_keeps_all_days_and_separate_keys_and_supports(built):
     assert status["class_files"] == 31
     assert status["guides"] == status["support_copies"] == status["teaching_slides"] == status["response_slides"] == 5
     paths, teacher = _unzip(built.get("/teacher.zip"))
-    assert len(paths) == len(set(paths)) == 31 + 5 + 35 + 5 + 2
+    assert len(paths) == len(set(paths)) == 31 + 5 + 35 + 5 + 5 + 2
+    assert sum(path.endswith("Board pictures.pdf") for path in paths) == 5
     assert sum(path.startswith("Private/Separate copies/") for path in paths) == 5
     for day in week_materials.DAY_NAMES.values():
         assert any(path.startswith(f"Class files/{day}/") for path in paths)
