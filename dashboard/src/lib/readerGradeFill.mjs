@@ -1,12 +1,13 @@
-// Packaged only for Reader. Keep these two functions self-contained. build.mjs
+// Packaged only for Reader. Keep packaged functions self-contained. build.mjs
 // embeds them in a static script, without eval or a runtime dependency.
-export function reviewedFillPlan(raw, page) {
+export function compareFillTarget(raw, page) {
   const lines = String(raw || '').replace(/\r/g, '').trimEnd().split('\n');
-  const [mark, title, possible, fromClass, , , , permission] = lines.shift().split('\t');
-  if (permission === 'reader-paused') return { error: 'Reader fill is paused. Use manual entry or a supported export in Lulia.' };
-  if (mark !== 'Lulia scores' || !title || !fromClass || !lines.length || lines.length > 300 ||
-      permission !== 'reader-fill') return { error: 'Copy these grades again using Copy for Reader in Lulia, or use your existing bookmark.' };
-  if (!page.manual) return { error: 'Use the OptionC assignment page with a separate Save Grades button, or enter these scores manually.' };
+  const header = lines.shift().split('\t');
+  const [mark, title, possible, fromClass, , , classId, permission] = header;
+  if (permission === 'reader-paused') return { blocked: 'Reader fill is paused. Use manual entry or a supported export in Lulia.' };
+  if (header.length !== 8 || mark !== 'Lulia scores' || !title?.trim() || !fromClass?.trim() || !lines.length || lines.length > 300 ||
+      permission !== 'reader-fill') return { blocked: 'Copy these grades again using Copy for Reader in Lulia, or use your existing bookmark.' };
+  if (!page.manual) return { blocked: 'Use the OptionC assignment page with a separate Save Grades button, or enter these scores manually.' };
   const normalize = s => String(s || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
   const term = /\s+[-–—]\s*(?:trimester|quarter|semester|term)\s+\d+$/;
   const classKey = value => {
@@ -15,21 +16,36 @@ export function reviewedFillPlan(raw, page) {
     const parts = /^(\d{1,2})\s+([a-z]+(?: [a-z]+)*)$/.exec(label);
     return parts ? parts[2] + ' ' + parts[1] : label;
   };
-  const target = page.classes.length === 1 ? normalize(page.classes[0]) : '';
-  const source = normalize(fromClass);
-  const matchesClass = label => classKey(source) === classKey(term.test(source) ? label : label.replace(term, ''));
-  if (!target || !matchesClass(target) || (page.classChoice && !matchesClass(normalize(page.classChoice)))) {
-    return { error: !target
-      ? 'Reader could not identify one OptionC class. Open Assignment Grades for the class you copied and try again.'
-      : 'Lulia has “' + fromClass + '” and OptionC shows “' + page.classes[0] + '”. Check the class and section. Nothing was filled.' };
+  const readable = value => value && !/(?:\.\.\.|…)$/.test(value) &&
+    !/^(?:-+\s*)?(?:(?:please )?(?:select|choose)(?: (?:a|an|the))? )?(?:class|section|assignment)(?:\s*-+)?$|^(?:select|choose|change to|all classes)$/i.test(value);
+  const label = page.classes.length === 1 ? normalize(page.classes[0]) : '';
+  const chosen = normalize(page.classChoice);
+  const sameClass = (a,b) => classKey(a) === classKey(b) ||
+    (!term.test(a) && classKey(a) === classKey(b.replace(term, '')));
+  if (!readable(label) || (chosen && !sameClass(chosen, label) && !sameClass(label, chosen))) {
+    return { blocked: 'Open Assignment Grades from one class in OptionC and try again. If the class is still unclear, enter grades manually.' };
   }
   const selected = page.assignments.length === 1 ? normalize(page.assignments[0]) : '';
-  if (!selected || (normalize(title) !== selected && normalize(title) !== selected.replace(/^\d{1,2}\/\d{1,2}\/\d{4}\s+/, ''))) {
-    return { error: 'Select “' + title + '” under Change To in OptionC. Check for duplicate assignment titles before trying again.' };
+  const undated = selected.replace(/^\d{1,2}\/\d{1,2}\/\d{4}\s+/, '');
+  if (!readable(undated)) return { blocked: 'Choose one assignment in OptionC. Check for duplicate titles and try again.' };
+  if (!/^\d+(?:\.\d+)?$/.test(possible) || !Number.isFinite(page.possible) || page.possible <= 0 || Number(possible) !== page.possible) {
+    return { blocked: 'Check the assignment points possible. Nothing was filled.' };
   }
-  if (!(Number(possible) > 0) || Number(possible) !== page.possible) {
-    return { error: 'Check the assignment points possible. Nothing was filled.' };
+  const source = { classId, fromClass, title, possible };
+  const target = { label: page.classes[0], assignment: page.assignments[0] };
+  return { blocked: null, source, target, lines,
+    classState: sameClass(normalize(fromClass),label) ? 'exact' : 'needsConfirmation',
+    assignmentState: [selected,undated].includes(normalize(title)) ? 'exact' : 'needsConfirmation' };
+}
+
+export function reviewedFillPlan(raw, page) {
+  const comparison = compareFillTarget(raw,page);
+  if (comparison.blocked) return { error: comparison.blocked };
+  const { lines, source: { fromClass, title, possible } } = comparison;
+  if (comparison.classState !== 'exact' || comparison.assignmentState !== 'exact') {
+    return { error: 'Check the class and assignment in OptionC.' };
   }
+  const normalize = s => String(s || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
   const key = value => {
     const name = normalize(value).replace(/[’']/g, '');
     const parts = name.split(',');
@@ -123,11 +139,11 @@ function reviewedFill(plan) {
     };
     const classHeaders = shown('[data-class-name],h1 + p,h2 + p').filter(el => el.dataset.className ||
       /^assignment grades$/i.test(text(el.previousElementSibling)));
-    const pageText = doc.body.innerText;
+    const pageText = doc.body.innerText.replace(panel.innerText, '');
     const headings = onAssignment ? Array.from(pageText.matchAll(/^\s*assignment\s+grades\s*\(\s*([^()\r\n]{1,160})\s*\)\s*$/gim), m => m[1].trim()) : [];
     const classChoice = unique(classPick)[0];
     const classes = classPick.length && !classChoice ? [] : headings.length ? headings
-      : classChoice ? [classChoice] : classHeaders.map(el => el.dataset.className || text(el));
+      : classHeaders.length ? classHeaders.map(el => el.dataset.className || text(el)) : classChoice ? [classChoice] : [];
     let assignments = assignmentPick.length ? unique(assignmentPick, true) : shown('[data-assignment-title]').map(el => el.dataset.assignmentTitle);
 
     /* A custom Change To menu can expose only the rendered choice. Require the
@@ -142,13 +158,16 @@ function reviewedFill(plan) {
       }
     }
 
+    const titles = shown('[data-assignment-title],a[href*="/assignment/"]').filter(el => !table.contains(el))
+      .map(el => (el.dataset.assignmentTitle || text(el)).trim().replace(dated,''));
+    if (titles.length && (titles.length !== 1 || titles[0] !== assignments[0]?.replace(dated,''))) assignments = [];
     const totals = Array.from(pageText.matchAll(/Assignment Total Points\s*:\s*(\d+(?:\.\d+)?)(?![\d.,])/gi));
     const possible = totals.length === 1 ? Number(totals[0][1]) : 0;
     const manual = visible(table) && doc.querySelectorAll('#tblAssignmentGrades').length === 1 &&
       doc.querySelector('#tblAssignmentGrades') === table &&
       !doc.querySelector('input[type=password],[data-autosave]:not([data-autosave="false"]),[data-auto-save]:not([data-auto-save="false"])') &&
-      !/\bauto[- ]?sav(?:e|ing|ed|es)\b|\bsave[ds]? automatically\b/i.test(doc.body.innerText) &&
-      shown('button,input[type=submit],input[type=button],a').some(el => !el.disabled && /^save grades$/i.test(text(el)));
+      !/\bauto[- ]?sav(?:e|ing|ed|es)\b|\bsave[ds]? automatically\b/i.test(pageText) &&
+      shown('button,input[type=submit],input[type=button],a').some(el => !el.matches(':disabled,[aria-disabled=true]') && /^save grades$/i.test(text(el)));
     const rows = Array.from(table.querySelectorAll('tbody tr')).map(tr => {
       const boxes = tr.querySelectorAll('input.points');
       const box = boxes[0];
@@ -160,8 +179,20 @@ function reviewedFill(plan) {
         !/\b(?:excused|exempt|excluded|missing|locked|ex)\b/i.test(status) && !/change all/i.test(name);
       return { box, name, before: box?.value, editable };
     });
-    return { classes, classChoice, assignments, possible, manual, rows,
-      stamp: JSON.stringify([location.href, choices, classes, assignments, possible, rows.map(r => r.name)]) };
+    const one = selector => {
+      const nodes = shown(selector);
+      return nodes.length === 1 ? nodes[0] : null;
+    };
+    const school = one('[data-school-name]')?.dataset.schoolName ||
+      text(one('.school-name, #schoolName, .schoolName, .navbar-brand .school-title'));
+    const term = one('[data-term-name]')?.dataset.termName ||
+      classes[0]?.match(/[-–—]\s*((?:trimester|quarter|semester|term)\s+\d+)$/i)?.[1] || '';
+    const section = one('[data-section-id]')?.dataset.sectionId ||
+      classPick[0]?.selectedOptions[0]?.getAttribute('value') || '';
+    const scope = { school, term, section, account: one('[data-account-id]')?.dataset.accountId || '',
+      year: one('[data-school-year]')?.dataset.schoolYear || '', end: one('[data-term-end]')?.dataset.termEnd || '' };
+    return { classes, classChoice, assignments, possible, manual, rows, scope,
+      stamp: JSON.stringify([location.href, choices, classes, assignments, possible, scope, rows.map(r => r.name)]) };
   };
   const preview = () => {
     const raw = clipboard.value;
@@ -209,5 +240,5 @@ function reviewedFill(plan) {
   clipboard.focus();
 }
 
-export const READER_FILL_SOURCE = 'function readerFill(){return (' + reviewedFill.toString() +
-  ')(' + reviewedFillPlan.toString() + ');}';
+export const READER_FILL_SOURCE =  'function readerFill(){' + compareFillTarget.toString() +
+  'return (' + reviewedFill.toString() + ')(' + reviewedFillPlan.toString() + ');}';

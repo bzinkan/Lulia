@@ -115,3 +115,29 @@ test('Reader recognizes OptionC term labels and dated titles without dropping th
   assert.ok(reviewedFillPlan(copied, { ...page, classChoice: 'Math 7' }).error);
   assert.ok(reviewedFillPlan(copied, { ...page, assignments: ['12/15/2026 Decimals 2'] }).error);
 });
+
+const report = 'Lulia scores\tCell lab\t10\t6th Grade Science\tscience\t9\tac31f628-57ee-41ad-9562-f2bb2171a452\treader-fill';
+const scores = report + '\nLee Bell\t8';
+const target = { manual: true, possible: 10, classes: ['Life Science B - Trimester 2'],
+  assignments: ['12/08/2026 Lab slides'], rows: [{ name: 'Bell, Lee', editable: true, before: '' }] };
+
+test('Different readable labels require two independent decisions', async () => {
+  const { compareFillTarget } = await import('../../dashboard/src/lib/readerGradeFill.mjs');
+  const comparison = compareFillTarget(scores, target);
+  assert.equal(comparison.blocked, null);
+  assert.equal(comparison.classState, 'needsConfirmation');
+  assert.equal(comparison.assignmentState, 'needsConfirmation');
+  assert.equal(comparison.source.classId, 'ac31f628-57ee-41ad-9562-f2bb2171a452');
+  assert.equal(comparison.target.assignment, '12/08/2026 Lab slides');
+});
+
+test('Ambiguous targets cannot be approved even when points agree', () => {
+  for (const delta of [{manual:false}, {possible:20}, {possible:0}, {classes:[]}, {classes:['A','B']},
+    {classes:['Science...']}, {classChoice:'Science C'}, {assignments:['Lab…']}, {assignments:[]},
+    {assignments:['Lab','Lab']}, {assignments:['Select assignment']}]) {
+    assert.ok(reviewedFillPlan(scores, {...target,...delta}, {classConfirmed:true,assignmentConfirmed:true}).error);
+  }
+  for (const raw of [scores.replace('reader-fill','reader-paused'),scores.replace('\t10\t','\t1e1\t')]) {
+    assert.ok(reviewedFillPlan(raw,target,{classConfirmed:true,assignmentConfirmed:true}).error);
+  }
+});
