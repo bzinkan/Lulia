@@ -105,28 +105,65 @@ export function columnPreview(column, choice, pairs) {
   return { scores, words, over, low, high };
 }
 
+const normalized = value => String(value || '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+
+// Only full labels can suggest a destination. Keep periods, terms and sections distinct.
+// The teacher still requests a preview before any scores go to the service.
+export function suggestReaderClass(classes, className) {
+  const label = normalized(className);
+  if (!label || /(?:…|\.\.\.)$|^(?:grade\s*book|class grades|all classes|all assignments|(?:select |choose )?(?:a )?(?:class|section))$/.test(label)) return '';
+  const key = value => normalized(value).replace(/\bmathematics\b/g, 'math')
+    .replace(/\bgrade\s+(?=\d)/g, '').replace(/\b(\d{1,2})(?:st|nd|rd|th)(?:\s+grade)?\b/g, '$1')
+    .replace(/^(\d{1,2}) ([a-z]+(?: [a-z]+)*)$/, '$2 $1');
+  const matches = classes.filter(c => !c.archived_at && key(c.name) === key(label));
+  return matches.length === 1 ? matches[0].class_id : '';
+}
+
+export function possibleDuplicate(reading, choice) {
+  return !choice.fill && (reading.fillable || []).some(item => normalized(item.title) === normalized(choice.title));
+}
+
+export function readerScoreSummary(reading, choices, pairs) {
+  let scores = 0, skipped = 0, kept = 0;
+  for (const choice of choices) {
+    if (!choice.on) continue;
+    const column = reading.columns.find(c => c.id === choice.id);
+    const target = reading.fillable?.find(c => c.key === choice.fill);
+    for (const { key } of reading.people) {
+      const id = pairs[key];
+      if (!id || pointsFor(column.values[key], choice.outOf, choice.worth) === null) skipped++;
+      else if (target?.marks?.[id]?.typed) kept++;
+      else scores++;
+    }
+  }
+  return { scores, skipped, kept };
+}
+
 /** Problems that stop an import, in the teacher's words; [] when it can go. */
 export function importProblems(reading, choices, pairs) {
   const problems = [];
   const chosen = choices.filter((c) => c.on);
-  if (!chosen.length) problems.push('Tick at least one column to import.');
+  const assignments = reading.optionc_export || reading.reader_table;
+  if (!chosen.length) problems.push(assignments ? 'Choose at least one assignment to import.' : 'Tick at least one column to import.');
   const fills = chosen.map((c) => c.fill).filter(Boolean);
-  if (new Set(fills).size !== fills.length) problems.push('Two columns would fill the same gradebook column.');
+  if (new Set(fills).size !== fills.length) problems.push(assignments
+    ? 'Two assignments would update the same grade. Choose a different destination.' : 'Two columns would fill the same gradebook column.');
   for (const choice of chosen) {
     const column = reading.columns.find((c) => c.id === choice.id);
     const target = reading.fillable?.find(c => c.key === choice.fill);
     if (target?.review_token && target.points_possible && Number(choice.worth) !== Number(target.points_possible)) {
-      problems.push('Keep the existing points possible or choose a new column.');
+      problems.push('Keep the existing points possible or choose a new assignment.');
     }
-    if (!choice.title.trim()) problems.push('Every column needs a name.');
+    if (!choice.title.trim()) problems.push(assignments ? 'Every assignment needs a name.' : 'Every column needs a name.');
     if (column.plain && !(Number(choice.outOf) > 0)) problems.push(`Say what ${choice.title || column.heading} is out of.`);
     if (!(Number(choice.worth) > 0 && Number(choice.worth) <= 1000)) problems.push(`Say what ${choice.title || column.heading} is worth (up to 1000 points).`);
-    if ((reading.optionc_export || reading.reader_table) && !columnPreview(column, choice, pairs).scores) {
-      problems.push(`Match a student's score for ${choice.title} or untick the column.`);
+    if (assignments && !columnPreview(column, choice, pairs).scores) {
+      problems.push(`Match a student's score for ${choice.title} or deselect the assignment.`);
     }
   }
   const ids = Object.values(pairs).filter(Boolean);
-  if (new Set(ids).size !== ids.length) problems.push('Two lines of the file are paired with the same student.');
+  if (new Set(ids).size !== ids.length) problems.push(assignments
+    ? 'Two names are paired with the same student.' : 'Two lines of the file are paired with the same student.');
   return [...new Set(problems)];
 }
 

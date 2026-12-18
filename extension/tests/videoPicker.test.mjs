@@ -294,40 +294,39 @@ test('the classroom cards use the short NASA title and describe both outputs', a
   assert.equal(page.get('small').children.at(-1).textContent, 'NASA captions');
   assert.equal(page.button('Worksheet').children.at(-1).textContent, 'With answer key');
   assert.equal(page.button('Teaching slides').children.at(-1).textContent, 'With questions');
-  assert.equal(page.button('More tools')['aria-expanded'], 'false');
+  assert.equal(page.button('Change source')['aria-expanded'], 'false');
   await page.click('Teaching slides');
   assert.equal(page.messages[0].selection.format, 'slide_deck');
   assert.equal(page.messages[0].selection.nasaId, '14527');
 });
 
-test('Escape closes More tools before closing Reader and never forwards anything', async () => {
+test('Escape closes Change source before closing Reader and never forwards anything', async () => {
   const page = fixture(watch);
   const escape = () => page.get('section').keydown({ key: 'Escape', isTrusted: true, stopPropagation() {} });
-  await page.click('More tools', false);
-  await page.click('Read a score table');
+  await page.click('Change source', false);
+  assert.equal(page.button('Read a score table'), undefined);
   assert.equal(page.messages.length, 0);
-  await page.click('More tools');
-  assert.equal(page.button('More tools')['aria-expanded'], 'true');
+  await page.click('Change source');
+  assert.equal(page.button('Change source')['aria-expanded'], 'true');
   escape();
-  assert.equal(page.button('More tools')['aria-expanded'], 'false');
+  assert.equal(page.button('Change source')['aria-expanded'], 'false');
   assert.equal(page.get('lulia-video-picker').isConnected, true);
   escape();
   assert.equal(page.get('lulia-video-picker').isConnected, false);
   assert.equal(page.messages.length, 0);
 });
 
-test('close and score-table actions never include video data, errors permit a retry', async () => {
+test('close and score actions never include video data, errors permit a retry', async () => {
   const canceled = fixture(watch);
   await canceled.click('Close');
   assert.equal(canceled.messages.length, 0);
   assert.equal(canceled.get('lulia-video-picker').isConnected, false);
-  const page = fixture(watch, '', '', [{ error: 'No table found.' }, {}]);
-  await page.click('More tools');
-  await page.click('Read a score table');
-  assert.deepEqual(page.messages, [{ type: 'reader-video-scores' }]);
+  const page = fixture('https://teacher.example/report', '<table><tr><th>Student</th><th>Score</th></tr><tr><td>Alex</td><td>75%</td></tr></table>' + embed(first), '', [{ error: 'No table found.' }, {}]);
+  await page.click('Import scores');
+  assert.deepEqual(page.messages, [{ type: 'reader-video-scores', action: 'import_scores' }]);
   assert.equal(page.controls.find(el => el.role === 'alert').textContent, 'No table found.');
-  const inFlight = page.click();
-  await page.click();
+  const inFlight = page.click('Import scores');
+  await page.click('Import scores');
   await inFlight;
   assert.equal(page.messages.length, 2);
   assert.equal(page.get('lulia-video-picker').isConnected, false);
@@ -420,7 +419,7 @@ test('an open video picker stops when the page becomes a sign-in screen or repor
 test('ambiguous report headings take precedence over a video on an ordinary URL', () => {
   for (const label of ['Name','Full Name','Surname','Student ID']) {
     const page = fixture('https://earth.example/one', embed(first) + '<table><tr><th>' + label + '</th><th>Fractions</th></tr></table>');
-    assert.ok(page.button('Who needs support?'), label);
+    assert.equal(page.button('Who needs support?'), undefined, label);
     assert.equal(page.button('Worksheet'), undefined);
   }
 });
@@ -437,5 +436,67 @@ test('a reviewed highlight survives a focus-cleared selection only on a still-el
     await page.click('Review in Lulia');
     if (state === 'same') assert.equal(page.messages[0].selection.blocks[0].text, 'Water evaporates.');
     else assert.equal(page.messages.length, 0, state);
+  }
+});
+
+test('OptionC recognizes the directory and empty gradebook without treating enrollment as grades', () => {
+  const classes = '<table><tr><th>Class Name</th><th>Teacher</th><th>Enrollment</th></tr></table>';
+  for (const path of ['/view-myclass', '/gradebook', '/assignment-grades', '/reports']) {
+    const page = fixture('https://nextgensms.optionc.com' + path, classes);
+    assert.equal(page.result, 'video-ready', path);
+    for (const label of ['Read a score table', 'Import scores', 'Fill grades', 'Review in Lulia']) {
+      assert.equal(page.button(label), undefined);
+    }
+    if (path === '/view-myclass') assert.equal(page.get('a').href, 'https://nextgensms.optionc.com/gradebook');
+    if (path === '/gradebook') assert.match(page.controls.find(c => c.tag === 'p' && !c.role).textContent, /All Assignments.*class.*Go/);
+  }
+});
+
+test('vendor help and safe local guidance outrank lookalike reports', () => {
+  const dummy = '<table><tr><th>Student</th><th>Score</th></tr></table>';
+  for (const site of ['www.ixl.com', 'www.hmhco.com', 'school.optionc.com']) {
+    const page = fixture('https://' + site + '/home', dummy + embed(first));
+    assert.equal(page.result, 'video-ready');
+    assert.equal(page.button('Import scores'), undefined);
+    assert.equal(page.button('Worksheet'), undefined);
+    assert.equal(page.button('Read a score table'), undefined);
+  }
+  for (const headings of [['Name', 'Phone'], ['Teacher', 'Enrollment'], ['Student','Attendance'], ['Room', 'Time']]) {
+    const page = fixture('https://teacher.example/reports', '<table><tr>' + headings.map(h=>'<th>'+h+'</th>').join('') + '</tr></table>');
+    assert.equal(page.button('Import scores'), undefined);
+    assert.equal(page.button('Read a score table'), undefined);
+  }
+});
+
+test('HMH lesson save is visible without opening another menu', async () => {
+  const page = fixture('https://www.hmhco.com/ui/#/allResources/SCI/pCID/' + '1'.repeat(32));
+  await page.click('Save this lesson');
+  assert.deepEqual(page.messages, [{type:'reader-vendor', action:'hmh'}]);
+});
+
+test('a report needs a student heading and score evidence together, with visible data', () => {
+  const page = (label, value, path = 'class') => fixture('https://teacher.example/' + path,
+    '<table><tr><th>Student</th><th>' + label + '</th></tr>' +
+    (value ? '<tr><td>Alex</td><td>' + value + '</td></tr>' : '') + '</table>');
+  for (const label of ['Homeroom', 'Gender', 'Locker', 'DOB', 'Phone', 'Email', 'Enrollment', 'Grade level']) {
+    assert.equal(page(label, '123', 'results').button('Import scores'), undefined, label);
+  }
+  assert.equal(page('Quiz', '').button('Import scores'), undefined);
+  assert.equal(page('Building', '2').button('Import scores'), undefined);
+  assert.ok(page('Exit ticket', '0').button('Import scores'));
+  assert.ok(page('Practice', '0').button('Import scores'));
+  assert.ok(page('Fractions', '85%').button('Import scores'));
+  assert.ok(page('Fractions', '8/10').button('Import scores'));
+  assert.ok(page('Fractions', '8', 'results').button('Import scores'));
+  const unrelated = fixture('https://teacher.example/report', '<table><tr><th>Student</th></tr></table>' +
+    '<table><tr><th>Score</th></tr><tr><td>80%</td></tr></table>');
+  assert.equal(unrelated.button('Import scores'), undefined);
+});
+
+test('HMH program import remains available from the teacher home page', async () => {
+  for (const path of ['/ui/', '/ui/#/home', '/ui/#/discover']) {
+    const page = fixture('https://www.hmhco.com' + path);
+    await page.click('Import lessons');
+    assert.deepEqual(page.messages, [{type:'reader-vendor', action:'hmh'}]);
   }
 });

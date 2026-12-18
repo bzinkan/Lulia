@@ -1,3 +1,30 @@
+// The panel and the requested import must use the same class. Some schools
+// supply a label without an id, or a labelled combobox instead of a select.
+// This function is also serialized into a single line for the explicit import.
+export function optioncClassLabel() {
+  const labels = new Set();
+  const isClass = value => /^(?:class|section)\s*:?$/i.test(value?.trim());
+  for (const element of document.querySelectorAll('select,[role="combobox"]')) {
+    if (!element.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})
+        || element.closest('[hidden],[inert],[aria-hidden="true"]')) continue;
+    const labelled = element.getAttribute('aria-labelledby')?.split(/\s+/)
+      .some(id => isClass(document.getElementById(id)?.innerText));
+    const named = [element.id, element.name, element.getAttribute('formcontrolname')].some(id =>
+      /^(?:ddl|sel|selected)?(?:class(?:section)?|section)(?:id)?$/i.test(id));
+    if (!named && !labelled && !isClass(element.getAttribute('aria-label'))
+        && !Array.from(element.labels || []).some(label => isClass(Array.from(label.childNodes)
+          .filter(node => node.nodeType === 3).map(node => node.textContent).join(' ')))
+        && !isClass(element.previousElementSibling?.innerText)) continue;
+    const value = (element.selectedOptions
+      ? element.selectedOptions.length === 1 && element.selectedOptions[0].textContent
+      : element.getAttribute('aria-valuetext') || element.value || element.innerText);
+    const text = value && value.trim().replace(/\s+/g, ' ');
+    if (text && text.length <= 160 && !/[<>@]|https?:|password|token=/i.test(text)
+        && !/^(?:all|select|choose)(?: a)? (?:classes|class|section)$/i.test(text)) labels.add(text);
+  }
+  return labels.size === 1 ? [...labels][0] : '';
+}
+
 // Embedded as one line in Reader's explicit OptionC import action. A null result
 // lets the legacy reader try its named Student column. An empty list means an
 // overview was found but could not safely be read. Never guess at column offsets.

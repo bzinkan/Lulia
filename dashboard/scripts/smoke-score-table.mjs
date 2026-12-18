@@ -16,6 +16,7 @@ const report = { title: 'Fractions quiz', partial: true, skipped: 0, rows: [
 try {
   const page = await browser.newPage();
   await page.addInitScript(({ report, id, store, claim }) => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
     window.chrome ||= {};
     window.chrome.runtime = {
       sendMessage(extensionId, message, callback) {
@@ -32,14 +33,39 @@ try {
     columns: [{ id: 'c1', title: report.title, heading: report.title, kind: 'fraction', out_of: 10,
       sure: true, plain: false, default: true, values: { p1: '0/10', p2: 'Excused', p3: '7/10' } }],
     fillable: [
-      { key: 'c:one', title: report.title, due_date: '2026-11-04', category: 'quiz', imported: true, points_possible: 10 },
-      { key: 'c:two', title: report.title, due_date: '2026-12-04', category: 'quiz', imported: true, points_possible: 10 },
+      { key: 'c:one', title: report.title, due_date: '2026-11-04', category: 'quiz', imported: true, points_possible: 10, review_token: '1'.repeat(64), marks: {} },
+      { key: 'c:two', title: report.title, due_date: '2026-12-04', category: 'quiz', imported: true, points_possible: 10, review_token: '1'.repeat(64), marks: {} },
     ],
   };
   let previews = 0;
   const saved = [];
-  await page.route('**/*', async route => {
+  const science = { class_id: 'science-class', name: '6th Grade Science', grade_level: '6', subject: 'Science' };
+  const grades = {
+    className: 'Science 6',
+    columns: Array.from({ length: 6 }, (_, i) => ({ title: 'Lab ' + (i + 1), points: 10, date: '2026-12-10' })),
+    rows: [{ name: 'Jordan Reed', scores: ['0', '1', '2', '3', '4', '5'] },
+      { name: 'Maya Flint', scores: ['', '9', '9', '9', '9', '9'] }],
+  };
+  const classPreviews = [];
+  const column = { key: 'c:math', title: 'Unit quiz', possible: 10, category: 'quiz', counts: true, kind: 'added' };
+  const school = '/api/v1/gradebook/classes/' + classId + '/school';
+  let viewed = 0;
+  let stalePreview = true;
+  const context = page.context();
+  await context.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if (url.origin === 'https://fixture.optionc.com') {
+      return route.fulfill({ contentType: 'text/html', body: `
+        <button onclick="window.open('${dashboard}/grades/optionc#${id}')">Review in Lulia</button>
+        <script>
+          addEventListener('message', e => {
+            if (e.origin === '${new URL(dashboard).origin}' && e.data?.type === 'lulia-optionc-ready' && e.data.nonce === '${id}') {
+              e.source.postMessage({ type: 'lulia-optionc-grades', via: 'extension', nonce: '${id}',
+                report: ${JSON.stringify(grades)} }, e.origin);
+            }
+          });
+        </script>` });
+    }
     if (!url.pathname.startsWith('/api/v1/')) {
       return url.origin === new URL(dashboard).origin ? route.continue() : route.abort();
     }
@@ -52,12 +78,42 @@ try {
     if (url.pathname === '/api/v1/auth/me') json = { teacher_id: 'fixture-teacher', name: 'Teacher',
       onboarding_complete: true, tier: 'free' };
     if (url.pathname === '/api/v1/config') json = { product_mode: 'launch', reader_score_table_mode: 'pilot' };
-    if (url.pathname === '/api/v1/classes/') json = { classes: [classRow] };
+    if (url.pathname === '/api/v1/classes/') json = { classes: [classRow, science] };
     if (url.pathname === '/api/v1/submissions') json = [];
     if (url.pathname === '/api/v1/gradebook/classes/' + classId) json = {
-      class: classRow, columns: [], students: roster.map(student => ({ ...student, missing: [], cells: {} })),
+      class: classRow, columns: saved.length >= 2 ? [column] : [], students: roster.map(student => ({ ...student, missing: [], cells: {} })),
       terms: [], settings: {}, summary: { under: [], missing: 0 },
     };
+    if (url.pathname === school) json = { system: 'optionc', systems: [{ id: 'optionc', label: 'OptionC', short: 'OptionC' }] };
+    if (decodeURIComponent(url.pathname) === school + '/columns/' + column.key) {
+      const value = ++viewed === 1 ? '7' : '8';
+      json = { system: 'optionc', class: classRow, column, short: 'OptionC', file: false,
+        bookmark: true, reader_grade_fill: true, list: 'lulia', sending: 2, without: 0,
+        rows: [{ name: 'Jordan Reed', value: '0' }, { name: 'Maya Flint', value }],
+        copy: '0\n' + value, tips: ['Fastest: press Copy for Lulia Fill here.'] };
+    }
+    if (url.pathname === '/api/v1/gradebook/classes/' + science.class_id + '/score-file/read') {
+      assert.equal(method, 'POST');
+      classPreviews.push(route.request().postData());
+      if (stalePreview) {
+        stalePreview = false;
+        return route.fulfill({ headers: cors, json: { ...reading, optionc_export: true } });
+      }
+      return route.fulfill({ headers: cors, json: {
+        optionc_export: true, site: 'OptionC', layout: 'wide', class: science, roster, fillable: [],
+        people: reading.people.slice(0, 2),
+        columns: grades.columns.map(({ title, date }, i) => ({
+          id: 'c' + i, title, date, heading: '[' + date + '] ' + title, category: 'classwork',
+          kind: 'number', out_of: 10, worth: 10, sure: true, plain: true, default: true,
+          values: { p1: grades.rows[0].scores[i], p2: grades.rows[1].scores[i] },
+        })),
+      } });
+    }
+    if (url.pathname === '/api/v1/gradebook/classes/' + science.class_id + '/score-file') {
+      assert.equal(method, 'PUT');
+      saved.push(route.request().postDataJSON());
+      return route.fulfill({ headers: cors, json: { site: 'OptionC', columns: saved.at(-1).columns } });
+    }
     if (url.pathname === '/api/v1/gradebook/classes/' + classId + '/score-file/read') {
       assert.equal(method, 'POST');
       const multipart = route.request().postData();
@@ -83,26 +139,29 @@ try {
   await page.goto(dashboard + '/grades/score-table#' + id);
   const chooseClass = page.getByLabel('Import into this Lulia class');
   await chooseClass.selectOption(classId);
+  assert.equal(previews, 0);
   await page.getByRole('button', { name: 'Review scores' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Review score table' });
-  await dialog.getByRole('cell', { name: /^0 \/ 10\b/ }).waitFor();
-  await dialog.getByRole('cell', { name: /^Excused\b/ }).waitFor();
-  await dialog.getByText('No student selected', { exact: true }).waitFor();
+  const inline = page.getByRole('region', { name: 'Review scores' });
+  await inline.getByRole('cell', { name: /^0 \/ 10\b/ }).waitFor();
+  await inline.getByRole('cell', { name: /^Excused\b/ }).waitFor();
+  await inline.getByText('No student selected', { exact: true }).waitFor();
   assert.equal(previews, 1);
   assert.equal(saved.length, 0);
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await inline.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Close without saving' }).click();
-  await dialog.waitFor({ state: 'hidden' });
+  await inline.waitFor({ state: 'hidden' });
   assert.equal(saved.length, 0);
   await page.getByRole('button', { name: 'Review scores' }).click();
-  await dialog.getByLabel('Gradebook column it goes into').selectOption({ label: 'Update: Fractions quiz · 2026-12-04 · Quizzes' });
-  await dialog.getByRole('button', { name: /^Import 1 column/ }).click();
+  await inline.getByText(/already has an assignment/).waitFor();
+  await inline.getByLabel('Destination for Fractions quiz').selectOption({ label: 'Update · Fractions quiz · 2026-12-04 · Quizzes' });
+  await inline.getByRole('button', { name: /^Import 1 assignment/ }).click();
   await page.getByText('Scores imported into', { exact: false }).waitFor();
   assert.equal(previews, 2);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].source, 'reader-table');
   assert.equal(saved[0].mark_missing, false);
   assert.equal(saved[0].columns[0].column_key, 'c:two');
+  assert.equal(saved[0].columns[0].review_token, '1'.repeat(64));
   assert.deepEqual(saved[0].columns[0].cells.map(cell => cell.student_id), ['s1', 's2']);
   console.log('Dashboard score-table review, cancel, and explicit save passed with fictional data.');
 
@@ -129,6 +188,51 @@ try {
   assert.equal(saved[1].columns[0].due_date, '2026-11-04');
   assert.deepEqual(saved[1].columns[0].cells, [{ student_id: 's1', raw: '0' }]);
   console.log('OptionC file review preserved zero, skipped a hidden entry and waited for explicit import.');
+
+  await page.getByRole('button', { name: /Unit quiz/ }).click();
+  await page.getByRole('button', { name: 'Send to school gradebook' }).click();
+  const copyForReader = page.getByRole('button', { name: 'Copy for Reader', exact: true });
+  await copyForReader.waitFor();
+  await page.getByText('Fill grades', { exact: true }).waitFor();
+  await copyForReader.click();
+  await page.getByText(/destination or grades changed/).waitFor();
+  assert.equal(await page.evaluate(() => window.copied), undefined, 'A stale preview cannot copy grades');
+  await copyForReader.click();
+  const spreadsheet = page.getByRole('button', { name: 'Copy for a spreadsheet', exact: true });
+  await page.waitForFunction(() => Boolean(window.copied));
+  assert.match(await page.evaluate(() => window.copied), /^Lulia scores\tUnit quiz\t10\tPractice Math\t.*\treader-fill\nJordan Reed\t0\nMaya Flint\t8$/);
+  await spreadsheet.click();
+  await page.waitForFunction(() => window.copied === '0\n8');
+  assert.equal(await page.getByText(/Copy for Lulia Fill/).count(), 0);
+  console.log('The two copy actions produced the right formats and Reader refused a stale preview.');
+
+  await page.goto('https://fixture.optionc.com');
+  const opened = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Review in Lulia' }).click();
+  const incoming = await opened;
+  const target = incoming.getByLabel('Import into this Lulia class');
+  await target.waitFor();
+  assert.equal(await target.inputValue(), science.class_id);
+  assert.equal(classPreviews.length, 0, 'The class suggestion alone cannot send a grade file');
+  await incoming.getByRole('button', { name: 'Review scores' }).click();
+  const review = incoming.getByRole('region', { name: 'Review scores' });
+  await review.getByText(/class or report changed/).waitFor();
+  assert.equal(await review.getByRole('button', { name: /^Import / }).count(), 0);
+  await review.getByRole('button', { name: 'Change class' }).click();
+  assert.equal(await target.inputValue(), science.class_id);
+  await incoming.getByRole('button', { name: 'Review scores' }).click();
+  await review.getByRole('button', { name: 'Import 6 assignments' }).waitFor();
+  assert.equal(classPreviews.length, 2);
+  assert.ok(classPreviews[0].includes('OptionC bookmark grades.csv'));
+  assert.equal(saved.length, 2);
+  await review.getByText(/11 scores · 1 skipped/).waitFor();
+  await review.getByRole('checkbox', { name: 'Import Lab 2' }).uncheck();
+  await review.getByRole('button', { name: 'Import 5 assignments' }).click();
+  await incoming.getByText('Scores imported into', { exact: false }).waitFor();
+  assert.equal(saved.length, 3);
+  assert.deepEqual(saved[2].columns.map(c => c.title), ['Lab 1', 'Lab 3', 'Lab 4', 'Lab 5', 'Lab 6']);
+  assert.deepEqual(saved[2].columns[0].cells, [{ student_id: 's1', raw: '0' }]);
+  console.log('OptionC suggested one class, waited for review, and saved only the confirmed assignments.');
 } finally {
   await browser.close();
 }

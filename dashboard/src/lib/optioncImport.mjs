@@ -144,7 +144,7 @@ export const OPTIONC_READER_SOURCE = String.raw`function luliaOptionC(openLulia,
     return;
   }
   const classSelect = firstVisible(document, 'select[aria-label="Class" i], select[name="classId" i], select[name="sectionId" i], select[id*="classSection" i]');
-  const className = text(classSelect?.selectedOptions[0]?.textContent || gradeHeading).slice(0, 160);
+  const className = text(__OPTIONC_CLASS__ || gradeHeading).slice(0, 160);
   const nonce = crypto.randomUUID();
   const target = (openLulia || window.open.bind(window))(LULIA + '/grades/optionc#' + nonce, '_blank');
   if (!target) {

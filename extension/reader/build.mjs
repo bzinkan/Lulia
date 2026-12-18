@@ -4,6 +4,8 @@ import { isAbsolute, join } from 'node:path';
 import { luliaBookmarkCode } from '../../dashboard/src/lib/luliaBookmark.mjs';
 
 import { readerActions } from '../../dashboard/src/lib/readerActions.mjs';
+import { scoreTablePicker } from './score-table.js';
+import { recognizeScores } from './score-recognition.js';
 import { bundlePicker } from './bundle-picker.mjs';
 
 const output = process.argv[2];
@@ -13,14 +15,18 @@ if (!output || !isAbsolute(output) || (existsSync(output) && readdirSync(output)
 
 const code = luliaBookmarkCode('https://lulialessonlab.com', 'extension');
 mkdirSync(output, { recursive: true });
-for (const name of ['manifest.json', 'background.js', 'optioncMatches.mjs', 'score-table.js', 'manual.html']) {
+for (const name of ['manifest.json', 'background.js', 'optioncMatches.mjs', 'manual.html']) {
   copyFileSync(new URL(name, import.meta.url), join(output, name), constants.COPYFILE_EXCL);
 }
 
 // The isolated picker needs no remote assets or resources exposed to host pages.
 const dashboard = new URL('../../dashboard/public/', import.meta.url);
 const read = (name, encoding = 'utf8') => readFileSync(new URL(name, dashboard), encoding);
+const logo = readFileSync(new URL('icons/books.svg', import.meta.url), 'utf8');
+writeFileSync(join(output, 'score-table.js'),
+  '(() => {\n' + recognizeScores + '\nreturn (' + scoreTablePicker + ')(' + JSON.stringify(logo) + ');\n})();\n', { flag: 'wx' });
 const assets = {
+  logo,
   css: readFileSync(new URL('video-picker.css', import.meta.url), 'utf8'),
   sky: readFileSync(new URL('video-sky.svg', import.meta.url), 'utf8'),
   icons: Object.fromEntries(readerIcons()),

@@ -12,6 +12,7 @@ Lulia Reader from SchoolPilot is a Chrome toolbar extension for Lulia Lesson Lab
 
 Reader 1.3 adds [classroom cards](LULIA_READER_TEACHERS.md) under the existing three permissions. Teachers review visible text in the tab before sharing it with Lulia. PDF files are chosen in Lulia. Reviewed instructional text can be used for AI-assisted teaching materials. Score analysis stays in Grades. Reader cannot save an OptionC assignment. Teachers use the school’s save control. Test the installed version with synthetic data before rollout.
 
+- Reader 1.5 recognizes the page on a toolbar click. It distinguishes the OptionC class list, gradebook and assignment entry. While the gradebook panel waits for results, it checks for page changes for up to two minutes in that document. Closing the panel stops the check. It adds no permissions.
 - Reader 1.2 also detects video players on the clicked HTTPS page. A teacher can send one clip to Create for review. The selected title, publisher, format and available public video ID travel in a separate one-use handoff. Only the designated Lulia Create tab can collect it within five minutes. No additional Chrome permissions are required.
 - **activeTab** gives temporary access to the tab where the teacher clicks. **scripting** runs the code packaged in the extension in that tab.
 - **storage** keeps optional column choices and temporary picker state. Saved preferences include the site origin, layout fingerprint, column positions, and score format.
@@ -19,7 +20,7 @@ Reader 1.3 adds [classroom cards](LULIA_READER_TEACHERS.md) under the existing t
 
 Teachers whose Chrome profile blocks installation can use **Gradebook → Import scores** with CSV or Excel. For support, share the Chrome version and the step that failed. Leave student names and school-report screenshots out of the request. [Contact Lulia support](mailto:bzinkan@school-pilot.net)
 
-## OptionC grade review in Reader 1.4
+## OptionC grade review in Reader 1.4 and later
 
 A teacher can confirm a class and a differently titled assignment for a single transfer. Reader checks the open form again before applying the selected scores. Existing scores require individual selection. Only the teacher saves. The bookmark continues to fill empty boxes.
 

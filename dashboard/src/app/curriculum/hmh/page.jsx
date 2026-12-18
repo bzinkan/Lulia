@@ -564,7 +564,7 @@ function AddFromHmh() {
       setLaunch(recordReaderLaunch(window.localStorage, 'hmh', e.data));
       if (e.data.reading) {
         const clean = readHmh(e.data.reading);
-        if (clean) { setReading(clean); setError(''); setSaid(null); setRefused(null); } else if (e.data.type === READING) setError('What came from HMH was not a page Lulia can read.');
+        if (clean) { setReading(clean); setError(''); setSaid(null); setRefused(null); } else if (e.data.type === READING) setError('Lulia could not read a lesson here. In HMH, open a lesson with its title and lesson number visible, then try again. For student book page numbers, open the Student eBook contents.');
       }
       if (e.data.type === HELLO && e.data.mode === 'book') {
         setDrive({ running: true, lines: [], label: 'Lulia is reading the contents pages of your student book. Leave that tab open.' });

@@ -15,7 +15,7 @@ export function classroomPicker(assets, registry) {
     if (saved?.unchanged && (!selection?.rangeCount || selection.isCollapsed)) return { selection: saved };
     return readingSource();
   });
-  const contexts = scan();
+  let contexts = scan();
   if (!contexts.length) return 'no-video';
   let context = contexts[0];
   const previous = document.activeElement;
@@ -58,8 +58,10 @@ export function classroomPicker(assets, registry) {
       'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="' + path + '"/></svg>');
   }
+  let stopWatching;
   function close(restoreFocus = true) {
     if (globalThis.luliaCloseVideoPicker !== close) return;
+    stopWatching?.();
     for (const face of fonts) document.fonts.delete(face);
     host.remove();
     delete globalThis.luliaCloseVideoPicker;
@@ -77,9 +79,7 @@ export function classroomPicker(assets, registry) {
   const header = node('header', '', panel);
   const bar = node('div', '', header, 'bar');
   const brand = node('div', '', bar, 'brand');
-  const books = node('span', '', brand, 'books');
-  books.setAttribute('aria-hidden', 'true');
-  for (let i = 0; i < 3; i++) node('i', '', books);
+  graphic(brand, assets.logo, 'books');
   node('span', 'Lulia Reader', brand);
 
   function button(parent, label, action, className = '') {
@@ -92,9 +92,8 @@ export function classroomPicker(assets, registry) {
     });
     return el;
   }
-  const more = button(bar, 'More tools', () => showTools(options.hidden), 'tool');
-  graphic(more, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">' +
-    '<circle cx="4" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="20" cy="12" r="1.7"/></svg>');
+  const more = button(bar, 'Change source', () => showTools(options.hidden), 'tool change');
+  more.textContent = 'Change source';
   const cancel = button(bar, 'Close', close, 'tool');
   icon(cancel, 'M6 6l12 12M18 6 6 18');
   const options = node('div', '', bar, 'options');
@@ -102,7 +101,6 @@ export function classroomPicker(assets, registry) {
   options.hidden = true;
   more.setAttribute('aria-controls', options.id);
   more.setAttribute('aria-expanded', 'false');
-  const toolButtons = [];
   function tool(label, id, run) {
     const el = button(options, label, () => {
       if (options.hidden) return;
@@ -111,26 +109,17 @@ export function classroomPicker(assets, registry) {
     });
     el.setAttribute('data-action', id);
     node('span', label, el);
-    toolButtons.push(el);
     return el;
   }
   const labels = { article: 'Article', video: 'Video', selection: 'Highlighted text', lesson: 'Textbook lesson', pdf: 'Choose a PDF' };
-  const switches = contexts.map(target => tool(labels[target.kind] || 'Current source', target.kind, () => {
+  const switches = contexts.length === 1 ? [] : contexts.map(target => tool(labels[target.kind] || 'Current source', target.kind, () => {
     context = target;
     reset();
   }));
-  if (!manual && !vendor && context.kind !== 'report') tool('Read a score table', 'scores', () => submit());
-  if (context.ref) tool('Import HMH lessons', 'hmh', () => submit('hmh'));
-  if (context.kind === 'gradebook') {
-    tool(context.only === 'fill_grades' ? 'How to import grades' : 'How to fill grades', 'help', () => {
-      error.textContent = context.only === 'fill_grades'
-        ? 'Open your OptionC class gradebook to import grades.' : 'Open an OptionC assignment entry page to fill grades.';
-    });
-  }
   function showTools(open) {
     options.hidden = !open;
     more.setAttribute('aria-expanded', String(open));
-    if (open) toolButtons.find(el => !el.hidden)?.focus();
+    if (open) switches.find(el => !el.hidden)?.focus();
   }
   bar.addEventListener('focusout', event => {
     if (!bar.contains(event.relatedTarget)) showTools(false);
@@ -177,18 +166,93 @@ export function classroomPicker(assets, registry) {
   graphic(details, assets.sky, 'sky');
   const name = node('h2', '', details);
   const source = node('small', '', details);
+  const primary = node('div', '', panel, 'primary');
   const actions = node('div', '', panel, 'actions');
+  const footer = node('div', '', panel, 'footer');
   const error = node('p', '', panel);
   error.setAttribute('role', 'alert');
   const review = node('div', '', panel, 'review');
   let cards = [];
-  function reset() {
+  function link(root, label, href, newTab = false) {
+    const a = node('a', label, root);
+    a.href = href;
+    if (newTab) a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    return a;
+  }
+
+  function watchGradebook() {
+    if (!globalThis.MutationObserver || stopWatching) return;
+    let debounce;
+    function obsolete() {
+      if (host.isConnected && location.href === originalUrl) return false;
+      primary.textContent = 'The page changed. Click Reader again when the grades are visible.';
+      stopWatching?.();
+      return true;
+    }
+    const observer = new MutationObserver(() => {
+      if (obsolete()) return;
+      if (!debounce) debounce = setTimeout(check, 180);
+    });
+    function check() {
+      debounce = undefined;
+      if (obsolete()) return;
+      const next = scan();
+      if (next[0]?.only !== 'import_grades') return;
+      stopWatching();
+      contexts = next;
+      context = next[0];
+      reset(false);
+    }
+    const timeout = setTimeout(() => {
+      stopWatching();
+      error.textContent = 'Still waiting for grades. Once you see the scores, click Reader again.';
+    }, 120000);
+    stopWatching = () => {
+      clearTimeout(timeout);
+      clearTimeout(debounce);
+      observer.disconnect();
+      stopWatching = undefined;
+    };
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden','class','style'] });
+  }
+
+  function reset(focus = true) {
     error.textContent = '';
     review.hidden = true;
     actions.hidden = false;
     actions.textContent = '';
-    const entries = registry[context.kind].filter(([id]) => !context.only || id === context.only);
+    primary.hidden = footer.hidden = false;
+    primary.textContent = footer.textContent = '';
+    let preferred;
+    if (context.kind === 'guide') {
+      node('p', context.help, primary);
+      if (context.gradebook) preferred = link(primary, 'Open Gradebook', context.gradebook);
+      if (context.file) preferred = link(primary, 'Import a file in Lulia', 'https://lulialessonlab.com/grades?view=gradebook', true);
+      if (context.watch) watchGradebook();
+    }
+    if (context.kind === 'hmh' || context.ref) {
+      const label = context.ref ? 'Save this lesson' : context.book ? 'Import page references' : 'Import lessons';
+      preferred = button(primary, label, () => submit('hmh'));
+      preferred.textContent = label;
+      preferred.setAttribute('data-action', 'hmh');
+      if (context.ref) node('div', 'Or make materials', primary);
+    }
+    if (context.only === 'fill_grades') {
+      if (context.gradebook) link(footer, 'Open Gradebook to import into Lulia ↗', context.gradebook, true);
+      else footer.textContent = 'To import into Lulia, open your class Gradebook.';
+    } else if (context.only === 'import_grades') {
+      footer.textContent = 'To fill grades in OptionC, open an assignment with “grade it”.';
+    }
+    const entries = (registry[context.kind] || []).filter(([id]) => !context.only || id === context.only);
+    actions.hidden = entries.length === 0;
+    actions.className = 'actions ' + context.kind;
     cards = entries.map(([id, label, hint, image]) => {
+      if (id === 'import_grades') {
+        label = 'Review in Lulia';
+        hint = 'Check the class and assignments before importing';
+      }
+      if (id === 'fill_grades') hint = 'Paste scores from Lulia and review changes';
       const el = button(actions, label, () => context.blocks.length ? preview(id, label) : submit(id));
       el.setAttribute('data-action', id);
       const art = assets.icons?.[image];
@@ -204,14 +268,15 @@ export function classroomPicker(assets, registry) {
       return el;
     });
     switches.forEach((button, i) => { button.hidden = contexts[i] === context; });
-    more.hidden = !toolButtons.some(el => !el.hidden);
+    more.hidden = !switches.some(el => !el.hidden);
     if (select) select.hidden = context.kind !== 'video';
     render();
-    (select && !select.hidden ? select : cards[0]).focus({ preventScroll: true });
+    if (focus) (preferred || (select && !select.hidden ? select : cards[0]) || cancel).focus({ preventScroll: true });
   }
 
   function preview(id, label) {
     actions.hidden = true;
+    primary.hidden = footer.hidden = true;
     review.textContent = '';
     review.hidden = false;
     node('strong', label + ' · Review text', review);
@@ -240,11 +305,12 @@ export function classroomPicker(assets, registry) {
     const data = clips[index]?.data;
     if (select) select.disabled = pending;
     more.disabled = cancel.disabled = pending;
+    if (primary.firstElementChild?.tagName === 'BUTTON') primary.firstElementChild.disabled = pending;
     for (const card of cards) card.disabled = pending || (context.kind === 'video' && !data);
     if (context.kind !== 'video') {
       name.textContent = name.title = context.title;
       name.className = name.textContent.length > 60 ? 'long' : '';
-      source.textContent = pending ? 'Opening Lulia…' : context.hint || context.attribution
+      source.textContent = pending ? (context.only === 'fill_grades' ? 'Opening grade review…' : context.kind === 'report' && !context.vendor ? 'Checking scores…' : 'Opening Lulia…') : context.hint || context.attribution
         + (context.blocks.length ? ' · ' + context.blocks.length + (context.blocks.length === 1 ? ' passage' : ' passages') : '');
       return;
     }
@@ -271,23 +337,23 @@ export function classroomPicker(assets, registry) {
   }
 
   async function submit(format, blocks = []) {
-    let message = { type: 'reader-video-scores' };
+    let message;
     const changed = () => { error.textContent = 'The page changed. Click Lulia Reader again.'; };
     if (location.href !== originalUrl) return changed();
-    if (format && context.kind !== 'video') {
+    if (context.kind !== 'video') {
       const fresh = scan(context).find(c => c.kind === context.kind);
       if (!fresh || JSON.stringify(fresh) !== JSON.stringify(context)
           || (context.unchanged && !context.unchanged())) return changed();
       if (context.vendor || format === 'hmh') {
         message = { type: 'reader-vendor', action: format };
       } else if (context.kind === 'report') {
-        message.action = format;
+        message = { type: 'reader-video-scores', action: format };
       } else {
         const { kind, title, attribution, ref } = context;
         message = { type: 'reader-source-select', selection: { kind, action: format, title, attribution, blocks,
           ...(ref ? { ref } : {}) } };
       }
-    } else if (format) {
+    } else {
       // The same URL and player can now be inside a grade report or a login.
       if (!scan().some(c => c.kind === 'video')) return changed();
       const chosen = clips[index];

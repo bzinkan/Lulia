@@ -1,6 +1,6 @@
 # Lulia Reader pilot
 
-For version 1.3 use the [classroom cards release checks](READER_CLASSROOM_CARDS.md). The installation and pilot records below describe earlier versions.
+For Reader 1.5 use the [classroom cards release checks](READER_CLASSROOM_CARDS.md). The installation and pilot records below describe earlier versions.
 
 Lulia Reader imports one teacher-selected score table and keeps the existing IXL, HMH, and OptionC workflows. Update the existing unlisted Store item for the pilot. Hold public distribution and dashboard promotion until the release checks pass. [Teacher setup](LULIA_READER_TEACHERS.md) · [School IT setup](LULIA_READER_IT.md)
 
@@ -40,7 +40,7 @@ node extension/scripts/smoke-reader.mjs $package (Join-Path $releaseRoot 'Lulia-
 
 **Classroom activities.** Make a worksheet, teaching slides or a quiz from a supported video. Review an article, a selection, a PDF or lesson details to create activities. Compare text versions, prepare a lesson or build a study guide. Review scores against a cutoff and make new practice from the skill you choose. Instructional sources you approve can be processed by AI and saved with your teaching materials. Review the source and class in Lulia before creating. Some players need a public video search or your own notes. Reader hands off the title, publisher, format and public video ID when available. Lulia can use search and AI services for video materials.
 
-**Lulia Reader** brings scores from a visible report into your Lulia Lesson Lab class. Click the icon, choose the student and score columns for one assignment, and review matches and grades before importing. Open IXL, HMH Ed, or OptionC to use a dedicated workflow. You can add IXL Score Grid results, bring HMH lesson details and student book page numbers into your calendar, or review grades from an OptionC class gradebook. On an OptionC assignment, paste the list of scores you copied from Lulia and press Fill to put matched scores in empty Points boxes. Check the results and press Save Grades yourself. A Lulia teacher account and access to the school page are required.
+**Lulia Reader** brings scores from a visible report into your Lulia Lesson Lab class. Click the icon and check the recognized assignment. Choose by name when there are several. Review matches and scores before importing. Open IXL, HMH Ed, or OptionC to use a dedicated workflow. You can add IXL Score Grid results, bring HMH lesson details and student book page numbers into your calendar, or review grades from an OptionC class gradebook. On an OptionC assignment, paste the list of scores you copied from Lulia and review the suggested changes. Existing grades require your individual selection. Check the results and press Save Grades yourself. A Lulia teacher account and access to the school page are required.
 
 **Single purpose.** Bring teacher-selected teaching sources and school records into the teacher’s Lulia class for review and use.
 
@@ -55,11 +55,11 @@ Use the unlisted **Store-installed** version on supported pages with a signed-in
 | Job | Show it finishes |
 | --- | --- |
 | Worksheet and slides | Choose a video in Reader, verify the source and class in Create and make a worksheet. Inspect the key, request the teaching slides and confirm both cite the selected source. Repeat with an embedded clip, a NASA SVS English caption track, a teacher-confirmed public match and a notes-only page. Materials from notes should have no video citation. |
-| Read a score table | Select the student and score columns. Confirm the scale, class, and matches, then verify the saved scores. Cover at least three reporting sites beyond IXL, HMH, and OptionC. |
+| Read a score table | Check automatic detection among unrelated tables. Confirm the assignment, scale, class and matches, then verify the saved scores. Cover at least three reporting sites beyond IXL, HMH, and OptionC. |
 | Add from IXL | Click the icon on a class's Score Grid. Check the chosen skill, class and matched rows in the preview, confirm the import and verify the column in Lulia. |
 | Add from HMH | Start on HMH Ed, complete a multi-lesson read and verify lesson details and standards on the expected Lulia class. Open the Student eBook in its own tab, click there and verify a page reference. |
 | Import from OptionC | Click on an OptionC class gradebook. Choose the intended Lulia class, review the assignments and matches, confirm, then verify the result in that gradebook. |
-| Fill OptionC | Open the intended assignment. Paste the copied Lulia scores and press Fill. Observe matched empty Points boxes fill, a prefilled box keeps its value and Save Grades stays under teacher control. If a spelling check is offered, confirm a known pair and check only the intended row fills. |
+| Fill OptionC | Open the intended assignment. Paste the copied Lulia scores and preview changes. Apply one replacement and check another existing grade remains unchanged. Save Grades stays under teacher control. If a spelling check is offered, confirm a known pair and check only the intended row fills. |
 
 Also record whether the Lulia window opened on the icon click or a follow-up click, and whether a failed handoff gave the teacher a way to retry. A successful transfer requires the expected result on the receiving page.
 
