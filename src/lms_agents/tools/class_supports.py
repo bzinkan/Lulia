@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
 Support = Literal["clear_steps", "worked_example", "everyday_context", "reasoning"]
 FIELD = "instructional_supports"
 _LABELS = {
@@ -33,6 +35,33 @@ def choices() -> list[dict]:
 def selected(prefs) -> list[str]:
     raw = prefs.get(FIELD) if isinstance(prefs, dict) else None
     return [key for key in _LABELS if isinstance(raw, list) and key in raw]
+
+
+class PracticePreferences(BaseModel):
+    """Sparse choices for one request. Never persist these in classes.template_prefs."""
+    model_config = ConfigDict(extra="forbid")
+    level: Literal["easier", "on_grade", "challenge"] | None = None
+    question_count: int | None = Field(None, ge=4, le=24, strict=True)
+    worked_example: StrictBool | None = None
+
+    def applied(self, prefs: dict, grade, subject) -> dict:
+        from src.lms_agents.tools import sheet_counts
+
+        result = dict(prefs)
+        if self.level:
+            result["level"] = self.level
+        if self.question_count:
+            counts = sheet_counts.clean_counts(prefs.get("question_counts"), grade, subject)
+            counts["worksheet"] = sheet_counts.clean_counts({"worksheet": self.question_count}, grade, subject)["worksheet"]
+            result["question_counts"] = counts
+        if self.worked_example is not None:
+            choices = set(selected(prefs))
+            if self.worked_example:
+                choices.add("worked_example")
+            else:
+                choices.discard("worked_example")
+            result[FIELD] = [key for key in _LABELS if key in choices]
+        return result
 
 
 def for_request(prefs, request: str) -> list[str]:

@@ -15,3 +15,11 @@ python -m pytest tests/test_qti.py tests/test_export_fidelity.py tests/test_quiz
 ```
 
 Run the complete suite in the local Compose stack for the route tests.
+
+## Moodle question bank
+
+The separate Moodle XML download is disabled by default. In an authorized test environment, set `LULIA_MOODLE_PILOT_TEACHERS` to the comma-separated IDs of participating teachers. The Canvas setting does not grant Moodle access. Removing access stops new downloads. Keep existing files private because they include answers.
+
+The [exporter](../src/lms_agents/tools/moodle_xml.py) uses an ungraded description for instructions and plain-text, single-answer multiple-choice questions. Teachers should check unsupported assets or grading rules before exporting. The export stays local and does not create or publish an assignment. The [tests](../tests/test_moodle_xml.py) exercise the generated XML and access checks.
+
+For the sandbox pilot, use a fictional class, import the XML into a private question bank, then build an unpublished quiz. Include the description, compare order and point values, preview all choices and check a known right and wrong response. Verify the final quiz total separately. Record the Moodle version and differences before expanding access. See the Moodle documentation on [question XML](https://docs.moodle.org/503/en/Moodle_XML_format) and [descriptions](https://docs.moodle.org/503/en/Description_question_type).

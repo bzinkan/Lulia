@@ -455,9 +455,20 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .card.task-card .qnum { position: absolute; top: 10px; right: 10px; margin: 0; }
       .sheet .card.task-card .answer-line { margin-left: 0; height: 26px; }
       .sheet .card.task-card .key-answer { margin-left: 0; }
+      .sheet .card-grid.cut-six { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      .page.sheet .card-grid.cut-six .card.task-card { min-height: 2.14in; padding: 19px 46px 14px 16px;
+          display: flex; flex-direction: column; overflow-wrap: anywhere; border-style: dashed; }
+      .page.sheet .card-grid.cut-six .task-card .question-text { font-size: max(11.5pt, var(--accommodation-font-min, 0pt)); line-height: 1.43; }
+      body.look-cut_paper .page.sheet .card-grid.cut-six .task-card .question-text { font-size: max(13.5pt, var(--accommodation-font-min, 0pt)); }
+      .page.sheet .card-grid.cut-six .task-card .answer-line { margin-top: auto; height: 25px; flex-shrink: 0; }
       .sheet .rec-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 22px; }
       .sheet .rec-box { display: flex; align-items: flex-end; gap: 8px; }
       .sheet .rec-box .fill { flex: 1; border-bottom: 2px solid var(--t-border); height: 26px; }
+      .sheet .rec-grid.roomy { gap: 16px; }
+      .sheet .rec-grid.roomy .rec-box { break-inside: avoid; align-items: flex-start; border: 1px solid #9baea6;
+          border-radius: 9px; padding: 13px; min-height: 1.69in; }
+      .sheet .rec-grid.roomy .fill { align-self: flex-end; border-color: #667a70; height: 36px; border-top: 1px solid #82958d; }
+      .sheet .rec-grid.roomy .qnum { flex-shrink: 0; }
       /* Packet nights: questions as a 2-column grid of work boxes that fill the
          page, so a night with four visuals still prints on one page. */
       .sheet.packet-page .sheet-band { padding: 12px var(--pad-x) 11px; }
@@ -1736,10 +1747,11 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
                   f'<div class="question-text">{text}</div>{visual_html}{tail}</div>')
 
     note = instructions or "Cut along the borders. Work each card and write your answer on the recording sheet."
+    card_style = " cut-six" if len(questions) <= 6 and not any(q.get("visual") for q in questions) else ""
     page1 = (f'<div class="page sheet multi">{_sheet_band(title, kicker, chips, answer_key=answer_key)}'
              f'<div class="instructions">{note}</div>'
              f'{_passage_html(content)}'
-             f'<div class="card-grid card-grid-6">{cards}</div>'
+             f'<div class="card-grid card-grid-6{card_style}">{cards}</div>'
              f'<div class="footer">Made with Lulia Lesson Lab · Cut along card borders · {_code_badges(codes)}</div></div>')
     if answer_key:
         return _sheet_doc(title, page1, answer_key=True)
@@ -1748,9 +1760,10 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
         f'<div class="rec-box"><span class="qnum">{q.get("question_number", "")}</span><span class="fill"></span></div>'
         for q in questions
     )
+    spacing = " roomy" if len(questions) <= 8 else ""
     page2 = (f'<div class="page sheet multi">{_sheet_band(title, f"{kicker} · Recording Sheet", chips)}{_NAMEBAR}'
              f'<div class="instructions">Write the answer to each card next to its number.</div>'
-             f'<div class="rec-grid">{boxes}</div>'
+             f'<div class="rec-grid{spacing}">{boxes}</div>'
              f'<div class="footer">Made with Lulia Lesson Lab · Recording sheet</div></div>')
     return _sheet_doc(title, page1 + page2)
 
@@ -2493,32 +2506,75 @@ def render_escape_room(content: dict, config: dict, answer_key: bool = False) ->
 
 
 def render_vocab_cards(content: dict, config: dict, answer_key: bool = False) -> str:
-    """Render tiered vocabulary cards — word, definition, part of speech, example sentence. 8 per page."""
+    """Cut-apart references. Keep each term, meaning and example on the same card."""
     from html import escape
-    title = escape(str(content.get("title") or "Vocabulary Cards"))
-    questions = content.get("questions", [])
-
-    cards = ""
-    for q in questions:
-        word, definition, explanation, num = (
-            escape(str(q.get(k) or "")) for k in ("question_text", "answer", "explanation", "question_number")
-        )
-        cards += f"""
-        <div class="card" style="padding:12px;">
-          <div class="card-number">{num}</div>
-          <div style="font-family:var(--t-heading-font);font-size:16px;color:var(--t-text);margin-bottom:4px;">{word}</div>
-          <div style="font-size:11px;color:var(--t-text-secondary);margin-bottom:6px;"><strong>Definition:</strong> {definition}</div>
-          <div style="font-size:11px;color:var(--t-text-muted);font-style:italic;">{explanation}</div>
-          {'<div style="margin-top:6px;height:40px;border:1px dashed var(--t-border);border-radius:6px;font-size:10px;color:var(--t-text-muted);">Sketch an example</div>' if not answer_key else ''}
-        </div>"""
-
-    ak = " — Answer Key" if answer_key else ""
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{_base_css()}</head>
-<body><div class="page">
-  <div class="header"><div class="header-left"><h1>{title}{ak}</h1><div class="subtitle">Cut along card borders</div></div></div>
-  <div class="card-grid card-grid-8">{cards}</div>
-  <div class="footer">Generated by Lulia AI</div>
-</div></body></html>"""
+    title = escape(str(content.get("title") or "Vocabulary cards"))
+    questions = content.get("questions") or []
+    meta = config.get("work_order_meta") or {}
+    level = str(meta.get("grade", "")).lower()
+    junior = level in {"k", "0", "1", "2"}
+    senior = level in {"9", "10", "11", "12"}
+    subject = escape(str(meta.get("subject") or "Vocabulary"))
+    # Long entries get a wider strip instead of tiny type.
+    longest = max((sum(len(str(q.get(k) or "")) for k in ("question_text", "answer", "explanation"))
+                   for q in questions), default=0)
+    wide = longest > (165 if junior else 240)
+    count = (2 if longest > 480 else 3) if wide else (4 if junior else 6)
+    groups = [questions[start:start + count] for start in range(0, len(questions), count)] or [[]]
+    css = """
+      .page.sheet.lexicon { color:#1e332e; --accent:#174e42; --paper:#f1f5ed; --line:#82958e;
+          font: 11.5pt/1.38 Arial,sans-serif; }
+      .lexicon header { border-top:4px solid var(--accent); margin-bottom:17px; }
+      .lexicon .edition { display:flex; justify-content:space-between; align-items:baseline;
+          gap:14px; padding:8px 0; font-size:10pt; color:var(--accent); }
+      .lexicon .edition strong { font:700 16pt Georgia,serif; letter-spacing:-.6px; }
+      .lexicon h1 { margin:3px 0 5px; font:700 25pt/1.08 Georgia,serif; letter-spacing:-.6px; }
+      .lexicon .cut { font-size:10.5pt; margin:0; }
+      .lexicon .terms { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+      .lexicon.wide .terms { grid-template-columns:minmax(0,1fr); }
+      .lexicon article { border:1.3px dashed var(--line); padding:15px; min-height:2.52in;
+          break-inside:avoid; display:flex; gap:10px; flex-direction:column; overflow-wrap:anywhere; }
+      .lexicon h2 { display:flex; align-items:baseline; gap:10px; color:var(--accent);
+          margin:0; font:700 18pt/1.1 Georgia,serif; border-bottom:1px solid var(--line); padding-bottom:10px; }
+      .lexicon h2 span { border:1px solid var(--accent); border-radius:50%; flex-shrink:0;
+          min-width:26px; text-align:center; font:700 10pt/24px Arial,sans-serif; }
+      .lexicon .meaning { margin:0; }
+      .lexicon .example { margin-top:auto; background:var(--paper); border-left:3px solid var(--accent);
+          padding:8px 11px; font-size:11pt; }
+      .lexicon .example b { display:block; font-size:9pt; color:var(--accent);
+          letter-spacing:1px; text-transform:uppercase; margin-bottom:3px; }
+      .lexicon .draw { flex:1; min-height:62px; color:#455e54; font-size:10pt; border-top:1px dotted var(--line); }
+      .page.sheet.lexicon.early { font-size:14pt; --accent:#754323; --paper:#fff6db; }
+      .lexicon.early article { min-height:3.65in; }
+      .lexicon.early h2 { font:700 20pt/1.15 Arial,sans-serif; }
+      .lexicon.early .example { font-size:13pt; }
+      .page.sheet.lexicon.advanced { --accent:#203d61; --paper:#f1f4fa; }
+      .lexicon.advanced h2 span { border-radius:0; }
+      .lexicon header,.lexicon .edition { overflow-wrap:anywhere; }
+    """
+    # Match the source lesson’s heading, rule and callout colors across the package.
+    if palette := looks.subject_theme(meta, config.get("print_theme"), content.get("title")):
+        css += (f".page.sheet.lexicon {{ --accent:{palette.dark}; --paper:{palette.soft}; color:{palette.dark}; }}"
+                f".lexicon h1,.lexicon h2 {{ font-family:{palette.display}; }}")
+    style = ("early" if junior else "advanced" if senior else "middle") + (" wide" if wide else "")
+    pages = []
+    for group, items in enumerate(groups, 1):
+        cards = []
+        for q in items:
+            word, definition, example, number = (
+                escape(str(q.get(k) or "")) for k in ("question_text", "answer", "explanation", "question_number")
+            )
+            detail = f'<div class="example"><b>Example</b>{example}</div>' if example else ""
+            if not answer_key and (junior or not example):
+                detail += '<div class="draw">Draw an example</div>'
+            cards.append(f'<article><h2><span>{number}</span>{word}</h2>'
+                         f'<p class="meaning">{definition}</p>{detail}</article>')
+        study = escape(str(content.get("instructions") or "Cover each definition and explain the word in your own words."))
+        label = "Teacher reference" if answer_key else f"Cut along the dashed lines. {study}"
+        pages.append(f'<div class="page sheet multi lexicon {style}"><header><div class="edition">'
+                     f'<strong>Lulia</strong><span>{subject} · Vocabulary cards</span><span>{group} / {len(groups)}</span></div>'
+                     f'<h1>{title}</h1><p class="cut">{label}</p></header><div class="terms">{"".join(cards)}</div></div>')
+    return _sheet_doc(title, "".join(pages), answer_key=answer_key).replace("</head>", f"<style>{css}</style></head>", 1)
 
 
 def render_anchor_chart(content: dict, config: dict, answer_key: bool = False) -> str:
@@ -2991,7 +3047,7 @@ def render_template(
         log.warning(f"Unknown template: {template_id}, falling back to worksheet")
         renderer = render_worksheet
 
-    config = {**get_template_config(template_id), "work_order_meta": meta or {}}
+    config = {**get_template_config(template_id), "work_order_meta": meta or {}, "print_theme": print_look}
     # Draw every Mermaid diagram of the sheet in one browser session up front
     # (cached afterwards, so a re-render needs no browser).
     from src.lms_agents.tools.mermaid_renderer import warm

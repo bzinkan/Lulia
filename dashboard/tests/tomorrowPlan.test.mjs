@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planningChoices, tomorrowPreview } from '../src/lib/tomorrowPlan.mjs';
+import { planningChoices, tomorrowPreview, responseComparison } from '../src/lib/tomorrowPlan.mjs';
 import { NOTE_LIMIT } from '../src/lib/integrationHandoff.mjs';
 
 const skill = { name: 'private label', planning_evidence: 'snapshot', needs_look: true, old_key: 0,
@@ -34,4 +34,18 @@ test('recheck rejects another class, skill, question, old scores or unavailable 
     assert.equal(tomorrowPreview(data, skill, { ...response, insight: { ...insight, ...change } }), null);
   }
   assert.equal(tomorrowPreview(data, skill, { ...response, insight: null }), null);
+});
+
+test('charts use each assessment’s response count without implying matched students', () => {
+  const before = { papers: 6, questions: 2, full_credit: 0, marked: 11 };
+  const after = { papers: 8, questions: 3, full_credit: 17, marked: 24 };
+  const rows = responseComparison({ before, after });
+  assert.deepEqual(rows.map(r => r.percent), [0, 71]);
+  assert.equal(rows[1].papers, 8);
+  assert.equal(responseComparison({ before, after: { ...after, full_credit: 24 } })[1].percent, 100);
+  assert.equal(responseComparison({ before }), null);
+  for (const change of [{ marked: 0 }, { full_credit: -1 }, { full_credit: 25 }, { questions: 1 },
+    { marked: 13 }, { papers: 4 }, { papers: 7 }, { questions: '3' }, { old_key: 1 }]) {
+    assert.equal(responseComparison({ before, after: { ...after, ...change } }), null);
+  }
 });

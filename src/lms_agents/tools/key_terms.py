@@ -465,6 +465,10 @@ def build_prompt(work_order: dict, plan: dict, *, constraints: dict, plans: list
                  revision_notes: Optional[list[str]] = None) -> tuple[list[dict], str]:
     sections = [_for_section(plan, work_order), _lessons_section(plan),
                 "HOW MANY\n" + "\n".join(f"- lesson {i}: {g['count']} terms" for i, g in enumerate(plan["groups"], 1))]
+    if work_order.get("guided_notes") and work_order.get("lesson_collection"):
+        from src.lms_agents.tools.lesson_collection import guidance
+        sections.append("Use the approved lesson terms first, then other key words for this objective. "
+                        "Definitions are for the teacher's copy only." + guidance(work_order))
     if limits.strip():
         sections.append(limits.strip())
     if work_order.get("picture_notes"):     # a picture the teacher pasted, in words (Phase 144)
@@ -1032,6 +1036,8 @@ def store(work_order: dict, content: dict, report: dict, assignment_id: str) -> 
     from src.lms_agents.tools.assignment_refiner import render_views
 
     content = number(deepcopy(content))
+    if work_order.get("guided_notes"):
+        content["layout"] = {**(content.get("layout") or {}), "definitions": BLANK}
     theme = work_order.get("design_theme") or "retro_earth"
     kept = {k: v for k, v in work_order.items() if k != "key_terms_change"}
     kept["question_count"] = 0

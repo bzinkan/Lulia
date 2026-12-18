@@ -137,6 +137,8 @@ svg, img { filter: grayscale(1) contrast(1.15); }
 .pic-flat { display: none !important; }
 .pic-ink { display: inline !important; }
 img.lk-art { display: none !important; }
+body.look-cut_paper .lk-head:not(.slim) { grid-template-columns: minmax(0,1fr) 2.3in !important; }
+body.look-cut_paper .lk-head.is-key { grid-template-columns: minmax(0,1fr) !important; }
 .lk-bar { display: none !important; }
 .lk-pill { border: 1.4px solid #000 !important; }
 </style>
@@ -370,7 +372,7 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
         detail = (kicker or "").strip()
     cover = not detail or detail.lower() == "this week"
     ak = " — Answer Key" if answer_key else ""
-    n = len(title)
+    n = len(html.unescape(title + ak))
     size = "t-s" if n <= 14 else "t-m" if n <= 28 else "t-l" if n <= 44 else "t-xl"
     name = '<span>Name<i></i></span><span>Date<i></i></span>'
     if score:
@@ -402,6 +404,8 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
         detail = " · ".join(filter(None, (kicker, detail)))
     kick = f'<div class="lk-kicker">{html.escape(detail)}</div>' if detail else ""
     cls = "lk-head" + (" slim" if slim or not cover else "") + ("" if art else " no-art") + ("" if tab else " no-tab")
+    if answer_key:
+        cls += " is-key"
     title_html = f'<div class="lk-title {size}">{pill}{eyebrow}<h1>{title}{ak}</h1>{kick}</div>'
     name_html = "" if answer_key else f'<div class="lk-name">{name}</div>'
     if look == "workbook":
@@ -430,7 +434,11 @@ body.look-cut_paper .lk-head { display: grid; grid-template-columns: auto 1fr 2.
 body.look-cut_paper .lk-head.no-art { grid-template-columns: 1fr 2.3in; }
 body.look-cut_paper .lk-art { display: block; width: 1.2in; max-height: 1.3in; object-fit: contain; }
 body.look-cut_paper .lk-title h1 { font: 800 34pt/0.98 'Baloo 2', sans-serif; margin: 0; color: #3b2a1e; }
-body.look-cut_paper .lk-title.t-s h1 { font-size: 46pt; }
+body.look-cut_paper .lk-title { min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
+body.look-cut_paper .lk-title.t-s h1 { font-size: 34pt; line-height: 1.04; }
+body.look-cut_paper .lk-head.is-key { grid-template-columns: auto minmax(0, 1fr); }
+body.look-cut_paper .lk-head.is-key.no-art { grid-template-columns: minmax(0, 1fr); }
+body.look-cut_paper .lk-head.is-key .lk-title.t-m h1 { font-size: 28pt; line-height: 1.08; }
 body.look-cut_paper .lk-title.t-l h1 { font-size: 26pt; line-height: 1.02; }
 body.look-cut_paper .lk-title.t-xl h1 { font-size: 21pt; line-height: 1.05; }
 body.look-cut_paper .lk-kicker { font: 800 13pt 'Baloo 2', sans-serif; color: #8a5a3a; margin-top: 3px; }

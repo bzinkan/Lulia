@@ -15,7 +15,7 @@ import os
 import tempfile
 from typing import Any
 
-from src.lms_agents.tools import slide_practice as practice, subject_themes
+from src.lms_agents.tools import slide_layout, slide_practice as practice, subject_themes
 from src.lms_agents.tools.assignment_pdf import bucket_name, normalize_variant
 
 log = logging.getLogger(__name__)
@@ -54,17 +54,28 @@ def deck_work_order(row: dict) -> dict:
 def slides_export_variant(row: dict, variant: str) -> str:
     """The edition of a deck's cached and Google files: the variant, then each change earlier files predate,
     in this order: a student deck's math work space (MATH_DRIVE_SUFFIX), source readings ("-evidence") and
-    drawn equations ("-eq1")."""
+    responsive editable layouts ("-fit2") and drawn equations ("-eq1")."""
     content = row.get("content_json")
     from src.lms_agents.tools.humanities_export import revised_export
     from src.lms_agents.tools.math_notation import contains_math
     from src.lms_agents.tools.visual_images import structured_drawings
     edition = variant + ("-drawing2" if structured_drawings(row) else "")
-    if variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row)):
+    math_work = variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row))
+    if math_work:
         edition += practice.MATH_DRIVE_SUFFIX
     if revised_export(row):
         edition += "-evidence"
-    return edition + "-eq1" if contains_math(content) else edition
+    content = content if isinstance(content, dict) else {}
+    deck = content.get("deck") if isinstance(content.get("deck"), dict) else {}
+    if deck.get("teach") or deck.get("worked_example") or (not math_work and content.get("questions")):
+        edition += f"-fit{EDITABLE_LAYOUT}"
+    if contains_math(content):
+        edition += "-eq1"
+    if variant == "classroom-deck" and len(edition) > 16:
+        # Classroom draft uploads don't pass through the Drive route's varchar(16) shortening step.
+        import hashlib
+        return "class-d-" + hashlib.sha256(edition.encode()).hexdigest()[:8]
+    return edition
 
 
 def build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
@@ -91,23 +102,17 @@ def _build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
     for index, doc in enumerate(docs, 1):
         if has_placeholder(doc["html"]):
             raise PptxUnavailable(f"The drawing on slide {index} could not be included. Check the drawing and try again.")
-    workdir = tempfile.mkdtemp(prefix="pptx_")
-    pngs = slides_html_to_pngs([d["html"] for d in docs], workdir, prefix="s")
-    out_path = os.path.join(workdir, "deck.pptx")
     from src.lms_agents.tools.math_notation import plain_math
-    images_to_pptx(pngs, out_path, title=str(row.get("title") or "Slides"),
-                   notes=[plain_math(d["notes"]) for d in docs] if teacher else None)
-    with open(out_path, "rb") as f:
-        data = f.read()
-    for p in pngs + [out_path]:
+    with tempfile.TemporaryDirectory(prefix="pptx_") as workdir:
         try:
-            os.remove(p)
-        except OSError:
-            pass
-    try:
-        os.rmdir(workdir)
-    except OSError:
-        pass
+            pngs = slides_html_to_pngs([d["html"] for d in docs], workdir, prefix="s")
+        except slide_layout.SlideTooFull as exc:
+            raise PptxUnavailable(str(exc)) from None
+        out_path = os.path.join(workdir, "deck.pptx")
+        images_to_pptx(pngs, out_path, title=str(row.get("title") or "Slides"),
+                       notes=[plain_math(d["notes"]) for d in docs] if teacher else None)
+        with open(out_path, "rb") as f:
+            data = f.read()
     return data, len(pngs)
 
 
@@ -118,7 +123,7 @@ def _build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
 # Drawings are pictures (visual_images). ``style="pictures"`` keeps the exact look.
 # ---------------------------------------------------------------------------
 STYLES = ("editable", "pictures")
-EDITABLE_LAYOUT = 1        # raise when the layout changes, so cached files are built again
+EDITABLE_LAYOUT = 2        # raise when the layout changes, so cached files are built again
 SLIDE_W, SLIDE_H = practice.SLIDE_W, practice.SLIDE_H
 TEAL, INK, GREY, CORAL, PAPER = "2F6F78", "2B2622", "6B625B", "C4553F", "F4EEE4"
 
@@ -315,6 +320,9 @@ def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, si
     if name:
         box.name = name
         frame.margin_top = frame.margin_bottom = Inches(0.035)
+    if top and not name and not centered:
+        p.alignment = PP_ALIGN.LEFT
+        box.shadow.inherit = False
     if centered:
         frame.vertical_anchor = MSO_ANCHOR.MIDDLE
         p.alignment = PP_ALIGN.CENTER
@@ -324,7 +332,11 @@ def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, si
     if prompt:
         run = p.add_run()
         run.text = prompt
-        run.font.color.rgb = RGBColor.from_string(subject_themes.hue("9C948C"))
+        if top and prompt == "Type your answer here.":
+            frame.margin_top = Inches(0.12)
+            run.font.color.rgb = RGBColor.from_string(subject_themes.hue(GREY))
+        else:
+            run.font.color.rgb = RGBColor.from_string(subject_themes.hue("9C948C"))
     return box
 
 
@@ -425,6 +437,65 @@ def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
     return {i: pic for (i, _), pic in zip(wanted, drawn) if pic is not None}
 
 
+def _align_markers(box, lines, size):
+    """Use a native hanging indent. python-pptx has no paragraph property for this yet."""
+    from pptx.util import Inches
+    for paragraph, line in zip(box.text_frame.paragraphs, lines):
+        width = Inches(slide_layout.hanging(line, size))
+        props = paragraph._p.get_or_add_pPr()
+        props.set("marL", str(width))
+        props.set("indent", str(-width))
+
+
+def _lesson_slide(slide, item: dict, picture: bool):
+    worked = item["kind"] == "worked"
+    if worked:
+        heading, result = item["text"], item["answer"]
+        lines = [f"{i}.  {step}" for i, step in enumerate(item["steps"], 1)]
+    else:
+        heading, result = item["heading"], ""
+        lines = ["•  " + line for line in item["bullets"]]
+    plan = slide_layout.lesson(heading, lines, picture, result=result)
+    if heading:
+        _textbox(slide, *plan.heading, [(heading, plan.title_size, True, INK)])
+    body = [(line, plan.size, False, INK) for line in lines]
+    if result:
+        body.append((result, plan.size, True, TEAL))
+    if body:
+        _align_markers(_textbox(slide, *plan.body, body), lines, plan.size)
+    return plan.art
+
+
+def _practice_slide(slide, item: dict, picture: bool, teacher: bool, extra_space: bool):
+    from pptx.dml.color import RGBColor
+    from pptx.util import Pt
+
+    answer = f"Answer: {item['answer']}" if teacher else ""
+    plan = slide_layout.question(item["text"], picture, answer=answer, extra_space=extra_space)
+    _textbox(slide, *plan.prompt, [(item["text"], plan.size, False, INK)])
+    box = _answer_box(slide, *plan.response, answer or "Your answer", size=plan.response_size, top=True)
+    box.text_frame.margin_top = Pt(9)
+    run = box.text_frame.paragraphs[0].runs[0]
+    run.font.size = Pt(plan.response_size)
+    run.font.bold = teacher
+    run.font.color.rgb = RGBColor.from_string(subject_themes.hue(TEAL if teacher else GREY))
+    if teacher:
+        box.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue(PAPER))
+    return plan.art
+
+
+def _key_slide(slide, rows, margin, top, width):
+    half = (len(rows) + 1) // 2 if len(rows) > 5 else len(rows)
+    columns = [[f"{n}.  {answer}" for n, answer in chunk] for chunk in (rows[:half], rows[half:]) if chunk]
+    height = SLIDE_H - top - 0.4
+    col_width = width / 2 - 0.2 if len(columns) == 2 else width
+    size = slide_layout.key_size(columns, col_width, height)
+    for col, lines in enumerate(columns):
+        box = _textbox(slide, margin + col * (col_width + 0.4), top, col_width, height,
+                       [(line, size, False, INK) for line in lines])
+        _align_markers(box, lines, size)
+
+
 def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: bool = True) -> tuple[bytes, int]:
     """`_build_editable_pptx_bytes` in the row's subject theme (Phase 178)."""
     from src.lms_agents.tools.sheet_looks import theme_of_row
@@ -434,17 +505,16 @@ def build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: 
 
 def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures: bool = True) -> tuple[bytes, int]:
     """(pptx bytes, slide count) with text boxes a teacher can edit. SYNC: call via asyncio.to_thread."""
-    import base64
     import io
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
-    from pptx.util import Inches, Pt
+    from pptx.util import Inches
 
     content = row.get("content_json")
     if (row.get("output_template_id") or "") != DECK_TEMPLATE or not isinstance(content, dict) or not content.get("deck"):
         raise PptxUnavailable("Only a slide deck has a PowerPoint export. Say \"make slides for this\" on a sheet first.")
-    from src.lms_agents.tools.slide_artwork import artwork_caption, cover_for, painted_caption
+    from src.lms_agents.tools.slide_artwork import cover_for, painted_caption
     teacher = normalize_variant(variant) == "teacher"
     work_order = deck_work_order(row)
     outline = deck_outline(content, work_order, teacher=teacher)
@@ -470,7 +540,7 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
             _textbox(slide, margin, 0.3, width, 0.5, [(s["chip"], 14, True, GREY)])
         picture = drawn.get(index)
         art = s.get("artwork")
-        text_w = width * 0.52 if picture or art else width
+        media = None
         kind = s["kind"]
         show_work = math_work and kind in ("practice", "closing")
 
@@ -481,6 +551,7 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
             size = practice.math_prompt_size(s["text"], text_w, question_height)
             _textbox(slide, margin, top, text_w, question_height, [(s["text"], size, False, INK)])
             add_math_work(slide, layout)
+            media = (margin + text_w + 0.3, top, width - text_w - 0.3, question_height)
         elif kind == "title":
             title_width = 6.8 if cover_art else width
             sizes = ((40, 42), (80, 34), (999, 28)) if cover_art else ((40, 54), (80, 44), (999, 36))
@@ -504,48 +575,23 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
             if s["attribution"]:
                 paras.insert(1, (s["attribution"], 15, False, GREY))
             _textbox(slide, margin, top, width, SLIDE_H - top - 0.4, paras)
-        elif kind in ("teach", "rubric"):
-            size = _size_for(" ".join(s["bullets"]), ((160, 28), (260, 24), (999, 20)))
-            paras = [(s["heading"], 36, True, INK)] + [("•  " + b, size, False, INK) for b in s["bullets"]]
-            _textbox(slide, margin, top, text_w, SLIDE_H - top - 0.4, paras)
-        elif kind == "worked":
-            paras = [(s["text"], _size_for(s["text"], ((90, 30), (180, 26), (999, 22))), True, INK)]
-            paras += [(f"{i}.  {step}", 22, False, INK) for i, step in enumerate(s["steps"], 1)]
-            if s["answer"]:
-                paras.append((s["answer"], 26, True, TEAL))
-            _textbox(slide, margin, top, text_w, SLIDE_H - top - 0.4, paras)
-        elif kind == "practice":
-            _textbox(slide, margin, top, text_w, 3.6, [(s["text"], _size_for(s["text"], ((80, 34), (160, 28), (260, 24), (999, 20))), False, INK)])
-            box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(margin), Inches(5.0), Inches(min(text_w, 6.0)), Inches(1.6))
-            box.fill.solid()
-            box.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue(PAPER))
-            box.line.color.rgb = RGBColor.from_string(subject_themes.hue(TEAL))
-            frame = box.text_frame
-            frame.word_wrap = True
-            run = frame.paragraphs[0].add_run()
-            run.text = f"Answer: {s['answer']}" if teacher else "Your answer"
-            run.font.size = Pt(_size_for(run.text, ((60, 24), (120, 20), (200, 16), (999, 13))) if teacher else 20)
-            run.font.bold = teacher
-            run.font.name = "Arial"
-            run.font.color.rgb = RGBColor.from_string(subject_themes.hue(TEAL if teacher else GREY))
+        elif kind in ("teach", "rubric", "worked", "practice", "answer_key"):
+            try:
+                if kind == "practice":
+                    media = _practice_slide(slide, s, bool(picture or art), teacher, bool(content.get("_extra_answer_space")))
+                elif kind == "answer_key":
+                    _key_slide(slide, s["rows"], margin, top, width)
+                else:
+                    media = _lesson_slide(slide, s, bool(picture or art))
+            except slide_layout.SlideTooFull as exc:
+                raise PptxUnavailable(f"Slide {index + 1}. {exc}") from None
         elif kind == "closing":
             _textbox(slide, margin + 0.4, 1.6, width - 0.8, 4.8,
                      [(s["text"], _size_for(s["text"], ((90, 40), (180, 32), (999, 26))), True, INK)], align="center", anchor="middle")
-        elif kind == "answer_key":
-            rows = s["rows"]
-            half = (len(rows) + 1) // 2 if len(rows) > 5 else len(rows)
-            for col, chunk in enumerate((rows[:half], rows[half:])):
-                if chunk:
-                    size = _size_for(" ".join(a for _, a in chunk), ((200, 22), (380, 18), (600, 15), (9999, 12)))
-                    _textbox(slide, margin + col * width / 2, top, width / 2 - 0.2, SLIDE_H - top - 0.4,
-                             [(f"{n}.  {a}", size, False, INK) for n, a in chunk])
-        if picture or art:
-            bottom = layout.question_bottom if show_work else SLIDE_H - 0.4
-            if picture:
-                _place_picture(slide, picture, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top)
-            else:       # a painted picture says so (Phase 174); a photo has its credit (Phase 177)
-                _place_art(slide, art, margin + text_w + 0.3, top, width - text_w - 0.3, bottom - top,
-                           s.get("artwork_caption") or painted_caption(work_order, s.get("image_description", "")))
+        if picture:
+            _place_picture(slide, picture, *media)
+        elif art:
+            _place_art(slide, art, *media, s.get("artwork_caption") or painted_caption(work_order, s.get("image_description", "")))
         if teacher and s["notes"]:
             from src.lms_agents.tools.math_notation import plain_math
             slide.notes_slide.notes_text_frame.text = plain_math(s["notes"])
@@ -618,7 +664,9 @@ def ensure_pptx(
     if secondary(deck_work_order(row).get("grade_level")):
         key = key.removesuffix(".pptx") + ".secondary.pptx"
     if editable:
-        key = key[: -len(".pptx")] + f".edit{EDITABLE_LAYOUT}.pptx"
+        key = key.removesuffix(".pptx") + f".edit{EDITABLE_LAYOUT}.pptx"
+    elif f"-fit{EDITABLE_LAYOUT}" in export_variant:
+        key = key.removesuffix(".pptx") + f".fit{EDITABLE_LAYOUT}.pptx"
     bucket = bucket_name()
     cached = (not force) and storage.exists(bucket, key)
     slide_count = None

@@ -56,7 +56,7 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
     base = {"key": key, "count": len(standards)}
     publication = None
     if not course and all(r.get("tier") == "state" and r.get("state_code") == state for r in standards):
-        publication = comparison(state, grade, subject, (r["code"] for r in standards))
+        publication = comparison(state, grade, subject, (r["code"] for r in standards), rows=standards)
         if publication:
             base["publication"] = publication
     if not standards:
@@ -80,7 +80,8 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
     # An exact list of codes is necessary but never sufficient. Reviews for
     # an unrelated source or edition cannot attest to this agency publication.
     if publication and (
-            publication["missing"] or publication["unexpected"]
+            publication["missing"] or publication["unexpected"] or publication.get("different_wording")
+            or (publication.get("wording_available") and publication.get("matching_wording") != len(standards))
             or publication["expected"] != len(standards)
             or publication["source_url"] != url or publication["edition"] != edition):
         return base

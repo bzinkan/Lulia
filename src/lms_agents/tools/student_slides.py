@@ -14,14 +14,13 @@ where Google turns it into Google Slides for Classroom's "Make a copy for each s
 from __future__ import annotations
 
 import io
-import base64
 import logging
 import re
 from typing import Any
 
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
 from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, TUTORIAL_PICTURES, cover_for, encoded_art, question_art
-from src.lms_agents.tools import subject_themes, week_figures
+from src.lms_agents.tools import slide_layout, subject_themes, week_figures
 from src.lms_agents.tools.assignment_pdf import bucket_name
 from src.lms_agents.tools import slide_practice as practice
 from src.lms_agents.tools.student_slide_lesson import FIELD as LESSON_FIELD
@@ -33,6 +32,7 @@ from src.lms_agents.tools.assignment_pptx import (
 log = logging.getLogger(__name__)
 
 LAYOUT = 1                 # raise when the layout changes, so cached files are built again
+WRITING_LAYOUT_OFFSET = 400   # distinct from drawing, equations, secondary and source editions
 LESSON_LAYOUT_OFFSET = 10
 ARTWORK_LAYOUT_OFFSET = 20
 TUTORIAL_LAYOUT_OFFSET = 40    # the tutorial as several slides, each with its own picture (Phase 174)
@@ -167,7 +167,25 @@ def _layout(row: dict) -> int:
         question_art(content, q.get("question_number")) for q in content.get("questions", []) if isinstance(q, dict)
     ) or week_figures.of_content(content):
         layout += ARTWORK_LAYOUT_OFFSET
-    return layout + practice.MATH_STUDENT_LAYOUT_OFFSET if practice.uses_math_work(content, row.get("work_order") or {}) else layout
+    if practice.uses_math_work(content, row.get("work_order") or {}):
+        return layout + practice.MATH_STUDENT_LAYOUT_OFFSET
+    if week_figures.of_content(content) or any(
+        slide_layout.adaptive(str(q.get("question_text") or q.get("text") or ""),
+                              bool(q.get("visual") or question_art(content, q.get("question_number"))),
+                              bool(content.get("_extra_answer_space")))
+        for q in content.get("questions") or [] if isinstance(q, dict)
+    ):
+        layout += WRITING_LAYOUT_OFFSET
+    return layout
+
+
+def _question_plan(q: dict, content: dict, picture: bool, *, legacy: bool = False) -> slide_layout.QuestionLayout:
+    # Classroom may rebuild a missing original without drawing images. Preserve each answer's location.
+    try:
+        return slide_layout.question(q.get("text") or "", picture or bool(q.get("visual") and not legacy),
+                                     extra_space=bool(content.get("_extra_answer_space")), sheet=True, legacy=legacy)
+    except slide_layout.SlideTooFull as exc:
+        raise StudentSlidesUnavailable(f"Question {q.get('number')}. {exc}") from None
 
 
 def _lesson(parts: dict, row: dict, math: bool) -> tuple[list[dict], list[str], dict]:
@@ -474,20 +492,20 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
             layout = practice.math_work_layout(text, parts["title"], grade=grade, structured=not legacy_math)
             question_height = layout.question_bottom - 0.9
             size = practice.math_prompt_size(text, text_w, question_height)
+            prompt = (0.6, 0.9, text_w, question_height)
+            media = (0.9 + text_w, 0.9, width - text_w - 0.3, question_height)
         else:
-            text_w = width * (0.55 if picture or scene else 1.0)
-            size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
-            question_height = 3.4
-        _textbox(slide, 0.6, 0.9, text_w, question_height, [(text, size, False, INK)])
+            plan = _question_plan(q, content, bool(picture or scene), legacy=legacy_math == "single")
+            prompt, size, media = plan.prompt, plan.size, plan.art
+        _textbox(slide, *prompt, [(text, size, False, INK)])
         if picture:
-            _place_picture(slide, picture, 0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height)
+            _place_picture(slide, picture, *media)
         elif scene:
-            _place_art(slide, scene, 0.9 + text_w, 0.9, width - text_w - 0.3, question_height,
-                       artwork_caption(order, content["instructional_image"]["description"]))
+            _place_art(slide, scene, *media, artwork_caption(order, (content.get("instructional_image") or {}).get("description", "")))
         if math_work:
             add_math_work(slide, layout, legacy=legacy_math == "steps")
         else:
-            _answer_box(slide, 0.6, 4.5, width, 2.4)
+            _answer_box(slide, *plan.response, top=plan.top)
 
     from src.lms_agents.tools.humanities_export import rubric_pages, rubric_title
     for rubric in rubric_pages(content):
@@ -554,9 +572,10 @@ def _html_panel(x, y, w, h, colour: str, shape: str = "rect") -> str:
     return _html_box(x, y, w, h, "", style=f"background:#{subject_themes.hue(colour)};{radius}")
 
 
-def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
+def _html_answer(x, y, w, h, prompt: str = "Type your answer here.", *, top: bool = False) -> str:
     from html import escape
-    return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer")
+    style = "justify-content:flex-start;padding-top:0.9cqw;color:#6B625B" if top else ""
+    return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer", style)
 
 
 def student_slides_html(row: dict, *, texts: dict | None = None) -> tuple[str, int]:
@@ -733,15 +752,17 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
             question_height = layout.question_bottom - 0.9
             size = practice.math_prompt_size(text, text_w, question_height)
             response = math_work_html(layout)
+            prompt = (0.6, 0.9, text_w, question_height)
+            media = (0.9 + text_w, 0.9, width - text_w - 0.3, question_height)
         else:
-            text_w = width * (0.55 if drawing else 1.0)
-            size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
-            question_height = 3.4
-            response = _html_answer(0.6, 4.5, width, 2.4)
-        inner = _html_box(0.6, 0.9, text_w, question_height, _html_text(
-            [(text, size, False, INK)], [editable(f"q:{q.get('number')}", stored.get(str(q.get("number"))))]))
+            plan = _question_plan(q, content, bool(drawing))
+            prompt, size, media = plan.prompt, plan.size, plan.art
+            response = _html_answer(*plan.response, top=plan.top)
+        inner = _html_box(*prompt, _html_text(
+            [(text, size, False, INK)], [editable(f"q:{q.get('number')}", stored.get(str(q.get("number"))))]),
+            "ss-prompt")
         if drawing:
-            inner += _html_box(0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height, drawing, "ss-pic")
+            inner += _html_box(*media, drawing, "ss-pic")
         inner += response
         slide(inner, f"Question {q.get('number')}" if q.get("number") is not None else "Question",
               part=str(q.get("number")) if q.get("number") is not None else "")
@@ -767,13 +788,16 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
         ".ss-slide{position:relative;aspect-ratio:16/9;background:#fff;border-radius:10px;overflow:hidden;"
         "box-shadow:0 2px 10px rgba(60,40,20,.15);container-type:inline-size;font-family:Arial,Helvetica,sans-serif;}"
         f".ss-band{{position:absolute;left:0;top:0;right:0;height:{_pct(0.14, SLIDE_H)};background:#{TEAL};}}"
-        ".ss-box{position:absolute;display:flex;flex-direction:column;overflow:hidden;}"
-        ".ss-box p{margin:0 0 .35em;line-height:1.2;white-space:pre-wrap;}"
+        ".ss-prompt{overflow-wrap:anywhere;}.ss-box{box-sizing:border-box;position:absolute;display:flex;flex-direction:column;overflow:hidden;}"
+        ".ss-box p:last-child{margin-bottom:0;}.ss-box p{margin:0 0 .35em;line-height:1.2;white-space:pre-wrap;}"
         ".ss-reading p{white-space:pre-wrap!important;overflow-wrap:anywhere;}"
         f".ss-answer{{border:0.2cqw solid #{TEAL};border-radius:1cqw;background:#fff;padding:0 1.1cqw;"
         "justify-content:center;color:#9C948C;font-family:Arial,Helvetica,sans-serif;}"
         ".ss-pic{align-items:center;justify-content:center;}"
         ".ss-pic > *{max-width:100%;max-height:100%;margin:0!important;}"
+        ".ss-pic .visual-table{font-size:2.2cqw!important;max-width:100%;line-height:1.2;overflow-wrap:anywhere;}"
+        ".ss-pic .visual-table :is(td,th){padding:.32em .5em;}"
+        ".ss-pic .visual-table:has(tr:nth-child(7),td:nth-child(4)){font-size:1.65cqw!important;}"
         ".ss-pic svg{max-width:100%;max-height:100%;height:auto;}"
         ".ss-num{position:absolute;right:1.4cqw;bottom:1cqw;font-size:1.2cqw;color:#9C948C;}</style></head>"
         f'<body class="{escape(body)}"><div class="ss-deck">{deck}</div></body></html>'

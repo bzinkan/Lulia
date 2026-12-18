@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field, field_validator
 
+from src.lms_agents.tools.assignment_reuse import PRINT_CHILD_SQL, PRINT_COPY_SQL
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
 from src.lms_agents.tools.practice_sites import WEEKDAYS, for_weekday
@@ -209,7 +210,7 @@ async def calendar_days(
         # any version of it was printed for this class, the print shelf's rule,
         # so a sheet printed and then edited still reads as printed.
         cur.execute(
-            """WITH RECURSIVE fam AS (
+            f"""WITH RECURSIVE fam AS (
                    SELECT a.assignment_id, a.assignment_id AS root_id, u.assigned_date AS day, 0 AS depth,
                           (u.class_id IS DISTINCT FROM a.class_id) AS reused,
                           a.output_template_id AS template,
@@ -217,6 +218,7 @@ async def calendar_days(
                    FROM assignment_class_uses u JOIN assignments a USING (assignment_id)
                    WHERE u.class_id = %s AND a.teacher_id = %s::uuid
                      AND u.assigned_date BETWEEN %s AND %s
+                     AND (u.class_id IS DISTINCT FROM a.class_id OR ({PRINT_COPY_SQL}) IS NULL)
                  UNION ALL
                    SELECT c.assignment_id, fam.root_id, fam.day, fam.depth + 1, fam.reused, c.output_template_id,
                           COALESCE(c.work_order->>'delivery', CASE WHEN c.output_template_id = fam.template THEN fam.delivery END),
@@ -224,6 +226,7 @@ async def calendar_days(
                    FROM assignments c
                    JOIN fam ON c.source_assignment_id = fam.assignment_id
                    WHERE c.teacher_id = %s::uuid AND c.assigned_date IS NULL AND fam.depth < 25 AND NOT fam.reused
+                     AND ({PRINT_CHILD_SQL}) IS NULL
                )
                SELECT DISTINCT ON (fam.root_id, a.output_template_id, COALESCE(fam.delivery, ''))
                       a.assignment_id, a.title, a.output_template_id, a.version,

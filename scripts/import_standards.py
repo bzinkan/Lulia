@@ -106,7 +106,7 @@ def normalize_grade(education_levels: list[str] | int | str | None) -> str | Non
     grades = set()
     for value in levels:
         match = re.fullmatch(
-            r"(?:grades?\s*)?(k(?:indergarten)?|\d{1,2})(?:\s*(?:[-–—]|to)\s*(\d{1,2}))?",
+            r"(?:grades?\s*)?(k(?:g|indergarten)?|\d{1,2})(?:\s*(?:[-–—]|to)\s*(\d{1,2}))?",
             value, re.IGNORECASE)
         if not match:
             if len(levels) == 1 and re.fullmatch(

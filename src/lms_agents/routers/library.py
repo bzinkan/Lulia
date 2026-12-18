@@ -7,6 +7,7 @@ from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.routers.class_folder import _class_or_404, get_db
 from src.lms_agents.tools import storage
+from src.lms_agents.tools.assignment_reuse import PRINT_COPY_SQL
 from src.lms_agents.tools.auth import require_teacher
 from src.lms_agents.tools.class_materials import kind_of, label_of
 from src.lms_agents.tools.library_units import UnitIndex, class_units
@@ -35,6 +36,7 @@ def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_te
         scope = {"teacher": teacher_id, "class": str(class_id) if class_id else None}
         cur.execute(
             """SELECT a.assignment_id AS id, a.title, a.status, a.created_at, a.version,
+                      """ + PRINT_COPY_SQL + """ AS print_copy,
                       a.source_assignment_id, a.plan_id, a.assigned_date, a.standards_ids, a.work_order->>'topic' AS topic,
                       a.work_order#>>'{textbook_lesson,key}' AS book_key,
                       a.work_order#>>'{textbook_lesson,title}' AS book_title,
@@ -84,10 +86,13 @@ def list_work(class_id: UUID | None = None, teacher_id: str = Depends(require_te
         for row in assignments:
             kind = kind_of(row["template"], row["delivery"], row["job"], row["game"])
             category = {"slides": "slides", "student_slides": "slides", "activity": "activities"}.get(kind, "print")
+            label = label_of(kind, row["template"])
+            if row["print_copy"]:
+                label += " · " + row["print_copy"]
             items.append({
                 "id": row["id"], "title": row["title"], "status": row["status"], "created_at": row["created_at"],
                 "version": row["version"], "type": "assignment", "category": category,
-                "label": label_of(kind, row["template"]), "activity_url": row["activity_url"],
+                "label": label, "activity_url": row["activity_url"],
                 "has_student_work": row["has_student_work"],
             })
         items.extend({"id": row["id"], "title": row["title"], "status": row["status"], "created_at": row["created_at"],

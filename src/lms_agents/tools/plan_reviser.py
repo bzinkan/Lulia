@@ -111,6 +111,21 @@ def set_lesson_outline(plan_id: str, teacher_id: str, day: str, req) -> dict:
         **{key: clean(getattr(req, key)) for key in ("example", "visual", "fact", "source", "evidence")},
     }
     lesson_collection.apply_additions(lesson, req.additions)
+    if req.core is not None:
+        current = {week_materials.kind_of(o) for o in lesson["work_orders"]} & set(lesson_collection.CORE)
+        chosen = set(req.core)
+        if chosen != current:
+            if "quiz_test" in current - chosen and data["day_shape"].get("assessment_plan"):
+                raise PlanProblem("Change the scheduled assessment in Pack setup.")
+            # Explicit choices keep adding a quiz from removing the rest of the lesson.
+            changes = [{"day": day, "kind": k, "do": "add" if k in chosen else "drop"} for k in lesson_collection.CORE]
+            settled = _settle_revision(week_materials.apply(updated, changes), data["day_shape"])
+            index = updated.index(lesson)
+            updated[index] = settled[index]
+            if {week_materials.kind_of(o) for o in updated[index]["work_orders"]} & set(lesson_collection.CORE) != chosen:
+                raise PlanProblem("Review the materials for this day. Some choices cannot be combined.")
+    if not any(d.get("work_orders") for d in updated):
+        raise PlanProblem("Keep at least one material to build with this pack.")
     if updated == days:
         return _result(plan_id, data, False, "The outline is unchanged.", [])
     updates = {"daily_plans": updated, "revision": revision + 1,

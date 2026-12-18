@@ -109,7 +109,8 @@ class PracticeSitesRequest(BaseModel):
     sites: list[PracticeSite] = Field(default_factory=list, max_length=len(practice_sites.CATALOG) + practice_sites.MAX_OWN_SITES)
 
 
-CollectionMaterial = Literal["study_guide", "task_cards", "vocab_cards", "homework_packet"]
+CollectionMaterial = Literal["slide_deck", "key_terms", "study_guide", "task_cards", "vocab_cards", "homework_packet"]
+CoreMaterial = Literal["warm_up", "teacher_guide", "worksheet", "student_slides", "exit_ticket", "quiz_test"]
 
 
 class LessonOutlineRequest(BaseModel):
@@ -122,11 +123,13 @@ class LessonOutlineRequest(BaseModel):
     visual: str = Field(default="", max_length=180)
     fact: str = Field(default="", max_length=180)
     source: str = Field(default="", max_length=180)
-    additions: list[CollectionMaterial] = Field(default_factory=list, max_length=4)
+    core: list[CoreMaterial] | None = Field(default=None, max_length=6)
+    additions: list[CollectionMaterial] = Field(default_factory=list, max_length=6)
 
 
 class NextWeekPreviewRequest(BaseModel):
-    collection_additions: list[CollectionMaterial] = Field(default_factory=list, max_length=4)
+    practice_preferences: class_supports.PracticePreferences | None = None
+    collection_additions: list[CollectionMaterial] = Field(default_factory=list, max_length=6)
     assessment_plan: AssessmentPlanRequest | None = None
     humanities_selections: list[PlannedSourceActivity] = Field(default_factory=list, max_length=5)
     class_id: str
@@ -285,11 +288,28 @@ class DayStandardsRequest(BaseModel):
     codes: list[str] = Field(max_length=40)
 
 
+class WeekVersionRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    day: Literal["mon", "tue", "wed", "thu", "fri"]
+    template: Literal["worksheet", "warm_up", "student_slides", "exit_ticket", "quiz_test",
+                      "study_guide", "task_cards", "homework_packet"]
+    profiles: list[Literal["iep_reading_reduced", "504_extended_time", "ell_beginner",
+                           "ell_intermediate", "gifted_enriched"]] = Field(min_length=1, max_length=5)
+
+
 class NextWeekApproveRequest(BaseModel):
     revision: int | None = Field(default=None, ge=0)
+    collection_versions: list[WeekVersionRequest] | None = Field(default=None, max_length=40)
     sync_to_classroom: bool = False
     illustrated_worksheet_days: list[Literal["mon", "tue", "wed", "thu", "fri"]] | None = Field(default=None, max_length=5)
     replace_built: bool = False           # the teacher was told this takes the place of a week already built (Phase 111)
+
+
+    @model_validator(mode="after")
+    def requires_preview(self):
+        if self.collection_versions is not None and self.revision is None:
+            raise ValueError("Review the current preview before choosing support copies.")
+        return self
 
 
 class NextWeekReviseRequest(BaseModel):
@@ -363,6 +383,36 @@ def _merge_progress_metadata(plan_data: dict) -> list[dict]:
     progress["assignments"] = merged
     plan_data["generation_progress"] = progress
     return merged
+
+
+def _attach_versions(items, plan, teacher_id):
+    """Resolve only children of current pack sheets. Replaced sheets keep their old copies."""
+    from contextlib import closing
+    from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
+
+    chosen = (plan.get("plan_data") or {}).get("collection_versions") or {}
+    if not chosen:
+        return
+    parents = {}
+    for item in items:
+        profiles = (chosen.get(str(item.get("day") or "")[:3].lower()) or {}).get(item.get("template"))
+        if profiles and item.get("assignment_id") and item.get("status") == "complete":
+            item["support_copies"] = [{"profile": p} for p in profiles if p in DEFAULT_PROFILES]
+            parents[str(item["assignment_id"])] = item
+    if not parents:
+        return
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""SELECT assignment_id::text AS id, source_assignment_id::text AS parent,
+                              work_order->>'week_version_profile' AS profile
+                         FROM assignments
+                        WHERE teacher_id = %s::uuid AND class_id = %s::uuid AND plan_id = %s::uuid
+                          AND source_assignment_id = ANY(%s::uuid[]) AND status = 'complete'
+                          AND work_order->>'week_version_profile' IS NOT NULL""",
+                    (teacher_id, plan["class_id"], plan["plan_id"], list(parents)))
+        for row in cur.fetchall():
+            for copy in parents[row["parent"]]["support_copies"]:
+                if copy["profile"] == row["profile"]:
+                    copy["assignment_id"] = row["id"]
 
 
 def _school_dates(teacher_id: str, week_start: date, class_id: str | None = None) -> list[date]:
@@ -877,8 +927,14 @@ def preview_next_week(
         return JSONResponse({"error": str(exc)}, status_code=422)
     if req.collection_additions and req.humanities_selections:
         return JSONResponse({"error": "Choose additional formats on individual days without a source activity."}, status_code=422)
+    effective = _class_settings(cls)
+    once = {}
+    if req.practice_preferences is not None and not req.humanities_selections:
+        effective = req.practice_preferences.applied(effective, cls.get("grade_level"), cls.get("subject"))
+        once = req.practice_preferences.model_dump(exclude_none=True)
     result = run_planner(
         class_id=req.class_id,
+        **({"practice_preferences": once} if once else {}),
         **({"collection_additions": req.collection_additions} if req.collection_additions else {}),
         **({"assessment_plan": settings} if settings else {}),
         teacher_id=teacher_id,
@@ -897,8 +953,8 @@ def preview_next_week(
         grouping=list(dict.fromkeys(req.grouping)),
         materials_by_lesson=True,
         print_look=req.print_look or _class_settings(cls)["print_look"],
-        question_counts=_class_settings(cls)["question_counts"],
-        level=_class_settings(cls)["level"],
+        question_counts=effective["question_counts"],
+        level=effective["level"],
         expected_dates=req.expected_dates,
     )
     if result.get("error"):
@@ -1047,13 +1103,15 @@ async def get_next_week(
     changes = pack_changes.shown(pdata)
     pdata.pop("pack_changes", None)         # the copies Undo goes back to stay on the server
     assignments = _merge_progress_metadata(pdata)
+    _attach_versions(assignments, plan, teacher_id)
     refresh_assessment_status(assignments, teacher_id, plan["class_id"])
     for item in assignments:
         aid = item.get("assignment_id")
         # count_plan_terminal already writes the quality summary into progress;
         # only hit content_quality_scores for entries that don't carry one yet,
         # or carry a repeat found before a sheet's own versions were left out.
-        if aid and (not item.get("quality") or needs_rescore(item["quality"])) and item.get("template") != "teacher_guide":
+        if (aid and (not item.get("quality") or needs_rescore(item["quality"]))
+                and item.get("template") not in ("teacher_guide", "slide_deck", "key_terms")):
             item["quality"] = current_quality(str(aid), teacher_id)
     return {
         "plan_id": str(plan["plan_id"]),
@@ -1242,6 +1300,8 @@ async def approve_next_week(
                    if req.illustrated_worksheet_days is not None else {})
         if req.revision is not None:
             options["expected_revision"] = req.revision
+        if req.collection_versions is not None:
+            options["collection_versions"] = [r.model_dump() for r in req.collection_versions]
         await start_plan_generation(str(plan_id), req.sync_to_classroom, teacher_id=teacher_id, **options)
         conn.commit()
     except humanities_sources.SourceError as exc:

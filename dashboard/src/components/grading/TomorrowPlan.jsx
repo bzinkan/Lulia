@@ -7,27 +7,33 @@ import { apiFetch } from '@/lib/api';
 import { skillActions } from '@/lib/assessmentResults.mjs';
 import { summaryAddress } from '@/lib/classSummary.mjs';
 import { queuePlanningNote } from '@/lib/integrationHandoff.mjs';
-import { planningChoices, tomorrowPreview } from '@/lib/tomorrowPlan.mjs';
+import { planningChoices, tomorrowPreview, responseComparison } from '@/lib/tomorrowPlan.mjs';
 import styles from './ClassSummary.module.css';
 
 function Comparison({ result }) {
   if (!result) return null;
+  const rows = responseComparison(result);
   return (
-    <section className={styles.plan}>
+    <section className={styles.plan} aria-label="Follow-up results">
       <h4>Following up on {result.skill}</h4>
       <Link className={styles.origin} href={summaryAddress(result.assignment_id)}>Original results · Question {result.question_number}</Link>
-      {result.before && result.after ? <>
+      {rows ? <>
         <dl className={styles.comparison}>
-          {['before', 'after'].map(key => {
-            const row = result[key];
-            return <div key={key}>
-              <dt>{key === 'before' ? 'Original assessment' : 'Exit ticket'}</dt>
-              <dd><b>{row.full_credit} of {row.marked}</b> responses earned full credit</dd>
+          {rows.map((row, index) => (
+            <div key={index}>
+              <dt>{index === 0 ? 'Original assessment' : 'Exit ticket'}</dt>
+              <dd className={styles.ratio}>
+                <b>{row.percent}%</b> of responses earned full credit
+                <span className={styles.track} aria-hidden="true">
+                  <span style={{ width: (100 * row.full_credit / row.marked) + '%' }} />
+                </span>
+              </dd>
+              <dd>{row.full_credit} of {row.marked} responses</dd>
               <dd className={styles.detail}>{row.papers} approved papers · {row.questions} questions</dd>
-            </div>;
-          })}
+            </div>
+          ))}
         </dl>
-        <p className={styles.detail}>The questions and students may differ. These counts describe each set of papers separately.</p>
+        <p className={styles.detail}>Each bar counts responses. The students and questions may differ between assessments.</p>
       </> : <p className={styles.detail}>To compare, both assessments need the same skill label and at least two questions with five approved papers each, scored with the current key.</p>}
     </section>
   );

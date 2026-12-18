@@ -1,5 +1,6 @@
 'use client';
 
+import CompactHomework from '@/components/CompactHomework';
 import ClassroomDraftButton, { useClassroomDraftAvailability } from '@/components/integrations/ClassroomDraftButton';
 import { useAuth } from '@/components/AuthContext';
 import { studioMaterialLabel } from '@/lib/studio.mjs';
@@ -81,8 +82,15 @@ export default function AssignmentDetail() {
     ? studioMaterialLabel(kindOf(template, null, assignment?.work_order?.job), templateName, template)
     : templateName;
   useEffect(() => {
-    if (slidesMaterial && assignment?.status === 'complete') setTab('slides');
-  }, [slidesMaterial, assignment?.status]);
+    if (String(assignment?.assignment_id) !== String(params.id) || assignment?.status !== 'complete') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('view') === 'teacher' && url.searchParams.get('from') === 'next-week') {
+      // One explicit teacher action. A reload or a copied link reopens the student view.
+      url.searchParams.delete('view');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      setTab('teacher');
+    } else if (slidesMaterial) setTab('slides');
+  }, [slidesMaterial, assignment?.status, assignment?.assignment_id, params.id]);
   // A sheet the teacher may edit opens its slides with every word that is theirs marked, to type over (Phase 186).
   const slidesEditable = !!assignment?.editor?.can_edit;
   const slidesQuery = slidesEditable ? '?editable=1' : '';
@@ -146,6 +154,8 @@ export default function AssignmentDetail() {
       }
     }
     setLoading(true);
+    setTab('student');
+    setSlidesPreview(null);
     setError(null);
     if (params.id) load();
     // A refine navigates here with its summary stashed for one read.
@@ -380,13 +390,18 @@ export default function AssignmentDetail() {
             <ClassroomDraftButton assignmentId={assignment.assignment_id}
               preferredClassId={assignment.used_class_ids?.includes(printClassId) ? printClassId : undefined} classroom={classroom} title={assignment.title} />
           )}
+          {!blocked && !showingSlides && assignment.can_compact_homework && (
+            <CompactHomework key={assignment.assignment_id} assignmentId={assignment.assignment_id} className={btn}
+              disabled={!!busy || !!editing || refining || !!printing || !!refineText.trim()} onSaved={openVersion} />
+          )}
           {!showingSlides && assignment.can_refresh_fraction_layout && (
             <button type="button" disabled={refining} onClick={() => refine('Refresh fraction layout', true)} className={btn}>
               <Sparkles className="w-4 h-4" /> Refresh fraction layout
             </button>
           )}
           {!blocked && !ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
-            <ExportMenu review={assignment.export_review} qtiPilot={assignment.qti_pilot === true} assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
+            <ExportMenu review={assignment.export_review} qtiPilot={assignment.qti_pilot === true}
+              moodlePilot={assignment.moodle_pilot === true} assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
               initiallyOpen={studentSlidesRequested && !isDeck && tab === 'student'}
               studentSlidesOnly={!isDeck && !isKeyTerms && ((studentSlidesRequested && tab === 'student') || showingSlides)}
               keyTerms={isKeyTerms}

@@ -34,7 +34,8 @@ def get_db():
 
 
 async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *, teacher_id: str,
-                                illustrated_worksheet_days=None, expected_revision: int | None = None) -> None:
+                                illustrated_worksheet_days=None, expected_revision: int | None = None,
+                                collection_versions=None) -> None:
     """Flip a plan to 'generating' and hand it to the durable plan_approval
     workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
     so the two product surfaces cannot drift. Recheck plan and class ownership
@@ -68,12 +69,21 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
         subject = data.get("subject") or before[5]
         plan_humanities.validate_plan({**data, "grade_level": grade, "subject": subject},
                                       enabled=plan_humanities.permitted(before[0], grade, subject))
+        selections = {"illustrated_worksheet_days": illustrated_worksheet_days} if illustrated_worksheet_days is not None else {}
+        if collection_versions is not None:
+            from src.lms_agents.tools import lesson_collection
+
+            if expected_revision is None:
+                raise HTTPException(status_code=409, detail="Review the preview before requesting adapted copies.")
+            try:
+                selections["collection_versions"] = lesson_collection.checked_versions(data, collection_versions)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
         check_pack_cap(before[0], plan_id, conn)
         cur.execute(
             """UPDATE lesson_plans SET status = 'generating', approved_at = NOW(),
                plan_data = plan_data || %s::jsonb WHERE plan_id = %s AND teacher_id=%s""",
-            (Json({"illustrated_worksheet_days": illustrated_worksheet_days} if illustrated_worksheet_days is not None else {}),
-             plan_id, teacher_id),
+            (Json(selections), plan_id, teacher_id),
         )
         conn.commit()
         cur.close()
@@ -96,9 +106,9 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
             conn = _pool_get_connection()
             try:
                 cur = conn.cursor()
-                cur.execute("UPDATE lesson_plans SET status = %s, approved_at = %s "
+                cur.execute("UPDATE lesson_plans SET status = %s, approved_at = %s, plan_data = %s "
                             "WHERE plan_id = %s AND teacher_id=%s AND status = 'generating'",
-                            (before[1], before[2], plan_id, teacher_id))
+                            (before[1], before[2], Json(data), plan_id, teacher_id))
                 conn.commit()
                 cur.close()
             finally:

@@ -227,6 +227,7 @@ def run_planner(
     humanities_selections: list[dict] | None = None,
     reader_class: dict | None = None,
     collection_additions: list[str] | None = None,
+    practice_preferences: dict | None = None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -576,8 +577,14 @@ def run_planner(
                    "No textbook pages were provided. Do not imply you read them or cite page contents.")
     # Snapshot this teacher's preferences with the plan. Reader jobs remain isolated.
     supports = []
+    once = {}
     if not reader and teacher_id and str(class_info.get("teacher_id")) == str(teacher_id):
-        supports = class_supports.for_request(class_info.get("template_prefs"), requested_topic)
+        prefs = class_info.get("template_prefs") or {}
+        if practice_preferences:
+            override = class_supports.PracticePreferences.model_validate(practice_preferences)
+            once = override.model_dump(exclude_none=True)
+            prefs = override.applied(prefs if isinstance(prefs, dict) else {}, grade, subject)
+        supports = class_supports.for_request(prefs, requested_topic)
         system += class_supports.guidance({class_supports.FIELD: supports}, planning=True)
     level = sheet_level.clean(level) or sheet_level.DEFAULT
     if level_line := sheet_level.planner_line(level):
@@ -843,6 +850,8 @@ Respond with ONLY the JSON object."""
              "grouping": list(grouping or []), "print_look": print_look or "retro_earth", "level": level}
     if supports:
         shape[class_supports.FIELD] = supports
+    if once:
+        shape["practice_preferences"] = once
     if materials_by_lesson:
         shape["counts"] = counts
     if assessment_plan:
@@ -854,10 +863,13 @@ Respond with ONLY the JSON object."""
                 return {"error": str(exc)}
     plan_data["day_shape"] = shape
     # A model response cannot opt a teacher into more jobs.
+    plan_data.pop("collection_versions", None)
     for raw in plan_data.get("daily_plans") or []:
         if isinstance(raw, dict):
             raw.pop("collection_additions", None)
             for order in raw.get("work_orders") or []:
+                if materials_by_lesson and isinstance(order, dict):
+                    order["accommodations"] = []
                 if isinstance(order, dict) and isinstance(order.get("config"), dict):
                     order["config"].pop("collection_item", None)
     if lesson_before and plan_data.get("daily_plans") and isinstance(plan_data["daily_plans"][0], dict):
@@ -868,7 +880,7 @@ Respond with ONLY the JSON object."""
     if assessment_plan:
         day_shape.apply_assessment(plan_data["daily_plans"], assessment_plan)
     if collection_additions and materials_by_lesson and not reader and not source_days:
-        shape["collection_additions"] = [k for k in lesson_collection.ADDONS if k in collection_additions]
+        shape["collection_additions"] = [k for k in lesson_collection.FORMATS if k in collection_additions]
         lesson_collection.add_to_lessons(plan_data["daily_plans"], shape["collection_additions"])
     # A science week's story: each day's step and question, held by code (Phase 176).
     plan_data["daily_plans"] = week_story.settle(plan_data["daily_plans"], subject)
@@ -1362,6 +1374,8 @@ def _build_plan_work_orders(
                 work_order["collection_item"] = template
                 class_supports.apply(work_order, plan_data.get("day_shape"))
                 fresh = True
+            if not source_fields and lesson_collection.prepare_order(work_order, dp, template, wo_config, plan_data):
+                fresh = True
             # Share figure references across the package, even on formats that cannot embed art.
             reference = {**work_order, "figures": day_figures} if dp.get("collection_additions") else work_order
             if not source_fields and (collection := lesson_collection.snapshot(dp, reference)):
@@ -1599,7 +1613,7 @@ def count_plan_terminal(plan_id: str) -> dict:
             # A guide has no questions to score; its own checks are on it (Phase 119).
             # A repeat found by the old rule may be the sheet's own earlier version: score it again.
             cached = None if needs_rescore(m.get("quality")) else m.get("quality")
-            quality = cached or (None if m.get("template") == "teacher_guide" else _quality_progress_summary(
+            quality = cached or (None if m.get("template") in ("teacher_guide", "slide_deck", "key_terms") else _quality_progress_summary(
                 _run_quality_safely(aid, plan_teacher_id)
             ))
             complete += 1; done += 1

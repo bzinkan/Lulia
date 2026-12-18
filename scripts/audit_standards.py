@@ -110,7 +110,10 @@ def publication_report(result):
                 and not r["publication"]["missing"] and not r["publication"]["unexpected"]
                 and r["count"] == r["publication"]["expected"]]
     return {"indexed_grade_subjects": len(cells), "unindexed_grade_subjects": result["total"] - len(cells),
-            "matching_code_lists": len(complete), "verified_catalogs": sum(r["status"] == "verified" for r in cells),
+            "indexed_wording_lists": sum(bool(r["publication"].get("wording_available")) for r in cells),
+            "matching_code_lists": len(complete),
+            "matching_wording_lists": sum(r["publication"].get("matching_wording") == r["count"] for r in complete),
+            "verified_catalogs": sum(r["status"] == "verified" for r in cells),
             "cells": cells}
 
 

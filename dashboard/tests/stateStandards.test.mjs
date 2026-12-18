@@ -73,3 +73,14 @@ test('a code comparison never claims an edition review or credits national fallb
   assert.doesNotMatch(publicationLine({ publication: { ...publication, matched: 24, unexpected: [] },
     status: 'unverified' }), /verified/i);
 });
+
+test('statement differences merit a warning even when every identifier matches', () => {
+  const publication = { expected: 2, matched: 2, missing: [], unexpected: [], different_wording: ['S1'], matching_wording: 1 };
+  const text = publicationLine({ publication, status: 'unverified' });
+  assert.match(text, /wording differs for 1 code\./);
+  assert.doesNotMatch(text, /statements match/);
+  const full = { ...publication, different_wording: [], matching_wording: 2 };
+  assert.match(publicationLine({ publication: full, status: 'unverified' }), /Edition review is pending/);
+  assert.equal(publicationLine({ publication: full, status: 'custom' }), '');
+  assert.equal(publicationLine({ publication: full, status: 'national_fallback' }), '');
+});

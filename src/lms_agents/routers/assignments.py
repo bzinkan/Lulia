@@ -189,6 +189,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         },
     }
 
+    if source.get("plan_id") and order.get("week_versions") and order.get("accommodation_versions"):
+        revised.update(week_versions=True, accommodation_versions=list(order["accommodation_versions"]))
     if assessment_flow.ordinary(revised) and order.get("assessment_plan"):
         assessment_flow.revision(revised, order["assessment_plan"], action)
         if action == "regenerate":
@@ -601,6 +603,8 @@ async def get_assignment(
     except community.NeedsReview:
         raise HTTPException(409, "The original file is awaiting verification.")
     from src.lms_agents.tools.fraction_worksheet import can_refresh
+    from src.lms_agents.tools.compact_homework import eligible as compact_eligible
+    d["can_compact_homework"] = compact_eligible(d)
     d["can_refresh_fraction_layout"] = can_refresh(d)
     with conn.cursor() as uses:
         uses.execute("SELECT u.class_id::text FROM assignment_class_uses u "
@@ -629,13 +633,16 @@ async def get_assignment(
     from src.lms_agents.tools.trust import saved_key_issues, trust_summary
     d = corrected_copy(d)
     if d.get("output_template_id") == "quiz_test":
-        from src.lms_agents.tools import qti
+        from src.lms_agents.tools import moodle_xml, qti
         d["qti_pilot"] = qti.enabled(teacher_id)
+        d["moodle_pilot"] = moodle_xml.enabled(teacher_id)
     if (d.get("status") in ("complete", "completed", "ready")
             and d.get("output_template_id") not in {"slide_deck", "teacher_guide", "key_terms", "label_diagram"}
             and isinstance(d.get("content_json"), dict) and d["content_json"].get("questions")):
         from src.lms_agents.tools.google_exports import destination_review
-        d["export_review"] = await asyncio.to_thread(destination_review, dict(row), qti_pilot=d.get("qti_pilot", False))
+        d["export_review"] = await asyncio.to_thread(
+            destination_review, dict(row), qti_pilot=d.get("qti_pilot", False), moodle_pilot=d.get("moodle_pilot", False),
+        )
     d.pop("key_corrections", None)
     qr = d.get("qa_report") or {}
     if problems := saved_key_issues(d):
@@ -664,12 +671,28 @@ async def get_assignment(
 
 @router.get("/{assignment_id}/qti")
 def download_qti(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
-    """An instructor package contains the correct answers. Never use a public or student-facing file URL."""
-    from fastapi.responses import Response
     from src.lms_agents.tools import qti
 
     if not qti.enabled(teacher_id):
         raise HTTPException(404, "Export unavailable.")
+    return _instructor_download(assignment_id, teacher_id, conn, qti.package, "application/zip", "Lulia-quiz-instructor.zip")
+
+
+@router.get("/{assignment_id}/moodle")
+def download_moodle(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools import moodle_xml
+
+    if not moodle_xml.enabled(teacher_id):
+        raise HTTPException(404, "Export unavailable.")
+    return _instructor_download(assignment_id, teacher_id, conn, moodle_xml.package, "application/xml",
+                                "Lulia-moodle-instructor.xml")
+
+
+def _instructor_download(assignment_id, teacher_id, conn, package, mime, filename):
+    """Instructor packages contain correct answers. Never use a public or student-facing file URL."""
+    from fastapi.responses import Response
+    from src.lms_agents.tools.quiz_transfer import QuizUnavailable, release_issue
+
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             """SELECT a.assignment_id, a.version, a.title, a.status, a.output_template_id,
@@ -683,19 +706,18 @@ def download_qti(assignment_id: UUID, teacher_id: str = Depends(require_teacher)
         row = cur.fetchone()
     if not row:
         raise HTTPException(404, "Material not found.")
-    if row["status"] not in ("complete", "completed", "ready"):
-        raise HTTPException(409, "Wait until the quiz is ready.")
-    if (row.get("work_order") or {}).get("quarantined"):
-        raise HTTPException(409, "This quiz is waiting for a privacy review.")
-    if reason := assessment_hold(row):
-        raise HTTPException(409, reason)
     try:
-        data = qti.package(row)
-    except qti.QTIUnavailable as exc:
+        if reason := release_issue(row, assessment_hold):
+            raise HTTPException(409, reason)
+        data = package(row)
+    except QuizUnavailable as exc:
         raise HTTPException(422, str(exc)) from None
-    return Response(data, media_type="application/zip", headers={
-        "Content-Disposition": 'attachment; filename="Lulia-quiz-instructor.zip"',
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        raise HTTPException(422, "Check the quiz and key before exporting.") from None
+    return Response(data, media_type=mime, headers={
+        "Content-Disposition": f'attachment; filename="{filename}"',
         "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
     })
 
 
@@ -1503,6 +1525,24 @@ async def assignment_pdf(
         "pdf_url": info["url"],
         "cached": info["cached"],
     }
+
+
+class CompactHomeworkRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    review: Optional[str] = None
+
+
+@router.post("/{assignment_id}/compact-homework")
+def compact_homework(assignment_id: UUID, request: CompactHomeworkRequest, teacher_id: str = Depends(require_teacher)):
+    """Preview first. Save a new private print version only for that exact preview."""
+    from src.lms_agents.tools.compact_homework import MissingPacket, NotCompact, review_packet
+
+    try:
+        return review_packet(str(assignment_id), teacher_id, request.review)
+    except MissingPacket:
+        raise HTTPException(404, "Assignment not found.") from None
+    except NotCompact as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 class ShareRequest(BaseModel):

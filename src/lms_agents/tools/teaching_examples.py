@@ -14,6 +14,7 @@ import re
 from dataclasses import asdict, dataclass
 from datetime import date
 
+from src.lms_agents.config import reference_arts, reference_communication, reference_discovery, reference_movement
 from src.lms_agents.config.teaching_cases import CASES
 from src.lms_agents.tools.assessment_plan import grade_band, subject_family
 from src.lms_agents.tools.grade_levels import grade_label
@@ -126,6 +127,23 @@ _REFERENCES = {
         style="workbook", visual=Table(("Tile", "Start (°C)", "After 10 min (°C)"),
                                      (("Sunny", "20", "29"), ("Shaded", "20", "22")))),
 }
+
+
+def _additional_references():
+    """Source-only inventory. A draft has no approval field and can never supply its own review."""
+    for collection in (reference_arts, reference_communication, reference_discovery, reference_movement):
+        for cell, entries in collection.DRAFTS.items():
+            family, band = cell.split(".")
+            formats = CASES[family, band].formats
+            for number, entry in enumerate(entries, 1):
+                topic, task, criteria, *diagnosis = entry
+                kind = "failure" if diagnosis else "exemplar"
+                weak, response = diagnosis or ("", "")
+                yield f"{cell}.{kind}-{number}", Reference(
+                    kind, formats, (topic,), task, criteria, weak_response=weak, assessment=response)
+
+
+_REFERENCES.update(_additional_references())
 
 
 def _valid(ref: Reference) -> bool:

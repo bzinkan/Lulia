@@ -10,6 +10,11 @@ from src.lms_agents.tools.learning_design import design_for
 
 
 ADDONS = {"study_guide": 6, "task_cards": 6, "vocab_cards": 6, "homework_packet": 8}
+# These two have their own durable jobs. Counts are slides and terms, not question counts.
+FORMATS = {"slide_deck": 11, "key_terms": 6, **ADDONS}
+CORE = ("warm_up", "teacher_guide", "worksheet", "student_slides", "exit_ticket", "quiz_test")
+ADAPTABLE = {"worksheet", "warm_up", "student_slides", "exit_ticket", "quiz_test",
+             "study_guide", "task_cards", "homework_packet"}
 _DIRECTIONS = {
     "study_guide": "Give a brief worked example in the directions, then guided notes with blanks and guided practice. "
                    "Keep the answers to practice items on the teacher key only.",
@@ -22,6 +27,61 @@ _DIRECTIONS = {
 }
 
 
+def checked_versions(data, requests):
+    """Only an approved, unambiguous day and sheet can authorize extra student copies."""
+    from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
+
+    if not requests:
+        return {}
+    if not (data.get("day_shape") or {}).get("by_lesson") or data.get("reader_lesson_date"):
+        raise ValueError("Select adapted copies in the Week Plan preview.")
+    days = {str(d.get("day", ""))[:3].lower(): d for d in data.get("daily_plans") or []}
+    chosen = {}
+    for request in requests:
+        day, template = request["day"], request["template"]
+        orders = [o for o in days.get(day, {}).get("work_orders") or [] if o.get("output_template_id") == template]
+        profiles = list(dict.fromkeys(request["profiles"]))
+        if (day in (data.get("humanities_days") or {}) or len(orders) != 1 or template not in ADAPTABLE
+                or not profiles or any(p not in DEFAULT_PROFILES for p in profiles)
+                or template in chosen.get(day, {})):
+            raise ValueError("Review the selected materials and supports before approving this pack.")
+        chosen.setdefault(day, {})[template] = profiles
+    return chosen
+
+
+def prepare_order(order, day, template, config, data):
+    """Only explicit teacher selections can dispatch a dedicated worker or make dependent copies."""
+    from src.lms_agents.tools import key_terms, topic_deck
+    from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
+
+    key = str(day.get("day", ""))[:3].lower()
+    profiles = ((data.get("collection_versions") or {}).get(key) or {}).get(template)
+    if (template in ADAPTABLE and isinstance(profiles, list) and profiles
+            and key not in (data.get("humanities_days") or {}) and not data.get("reader_lesson_date")):
+        if any(profile not in DEFAULT_PROFILES for profile in profiles):
+            raise ValueError("A requested support is unavailable. Review the pack before building.")
+        order["accommodation_versions"] = list(dict.fromkeys([*(order.get("accommodation_versions") or []), *profiles]))
+        order["week_versions"] = True
+        return True
+    if template not in ("slide_deck", "key_terms") or config.get("collection_item") != template:
+        return False
+    topic = _field(day.get("topic")) or _field(day.get("title")) or _field(order.get("topic"))
+    if not topic:
+        raise ValueError("A teaching deck or guided notes need a lesson topic.")
+    order.update(output_template_id=template, variant=template, collection_item=template,
+                 accommodation_versions=[], topic=topic)
+    if template == "slide_deck":
+        slides = FORMATS[template]
+        order.update(deck_from="topic", slide_count=slides, question_count=topic_deck.plan(slides)["questions"])
+    else:
+        codes = [{"code": code} for code in order.get("standards_ids") or []]
+        objective = " ".join(_list(day.get("learning_objectives"), 2))
+        plan = key_terms.plan_for(order["teacher_id"], order["class_id"], topic, "", codes=codes,
+                                  asked=FORMATS[template], day={"objective": objective})
+        order.update(key_terms=plan, question_count=0, guided_notes=True)
+    return True
+
+
 def apply_additions(day, additions):
     """Reconcile only the optional formats, without replacing a lesson's main worksheet."""
     from src.lms_agents.tools import sheet_level, week_materials
@@ -30,15 +90,15 @@ def apply_additions(day, additions):
     kept = [o for o in original if not (o.get("config") or {}).get("collection_item")]
     prior = {o.get("output_template_id"): o for o in original if (o.get("config") or {}).get("collection_item")}
     existing = {o.get("output_template_id") for o in kept}
-    selected = [k for k in ADDONS if k in additions and k not in existing]
+    selected = [k for k in FORMATS if k in additions and k not in existing]
     codes = [str(c) for c in day.get("standards") or [] if c]
     for template in selected:
         if template in prior:
             # Preserve explicit changes and accommodation choices on an existing order.
             kept.append({**prior[template], "standards_ids": codes})
             continue
-        order = week_materials.order(template, codes, ADDONS[template])
-        order["difficulty_distribution"] = sheet_level.split(None, ADDONS[template])
+        order = week_materials.order(template, codes, FORMATS[template])
+        order["difficulty_distribution"] = sheet_level.split(None, FORMATS[template])
         order["config"].update(collection_item=template, count_from="teacher")
         kept.append(order)
     day["work_orders"] = kept
@@ -51,7 +111,7 @@ def apply_additions(day, additions):
 def add_to_lessons(days, additions):
     """One set per new lesson. A homework packet is for one lesson per week by default."""
     seen = set()
-    wanted = [k for k in ADDONS if k in additions]
+    wanted = [k for k in FORMATS if k in additions]
     if any(o.get("output_template_id") == "homework_packet" and not (o.get("config") or {}).get("collection_item")
            for d in days for o in d.get("work_orders") or []):
         wanted = [k for k in wanted if k != "homework_packet"]

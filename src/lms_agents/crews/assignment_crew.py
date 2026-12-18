@@ -3403,6 +3403,11 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                 adapted_order, adapted_qa = assessment_flow.adaptation(
                     work_order, qa_output, modified, version_rubric,
                     changed=modified.get("questions") != content_output.get("questions"))
+                if work_order.get("week_versions") and work_order.get("plan_id"):
+                    # Teacher-only links. The same student template was rendered above, before metadata is attached.
+                    adapted_order = {**adapted_order, "source_assignment_id": result["assignment_id"],
+                                     "week_version_profile": profile_id, "accommodation_versions": []}
+                    adapted_order.pop("week_versions", None)
                 mod_id = _store_assignment(
                     {**adapted_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
                     modified, version_rubric, adapted_qa, views, pedagogy_brief=pedagogy_brief, connection=connection,

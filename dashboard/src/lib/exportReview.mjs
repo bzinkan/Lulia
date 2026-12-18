@@ -32,6 +32,15 @@ export function destinationReview(kind, { variant = 'student', keyTerms = false,
       return { detail: 'Students type answers. No key or automatic grading. Check drawing tasks first.' };
     case 'form':
       return { detail: formGuidance(review?.form), blocked: Boolean(review?.form?.blocked) };
+    case 'moodle': {
+      const { questions, points, directions, blocked } = review?.moodle || {};
+      if (blocked || !Number.isInteger(questions) || questions < 1 || !Number.isInteger(points) || points < questions) {
+        return { blocked: true, detail: blocked || 'Reopen the quiz to check the Moodle export.' };
+      }
+      const count = `${questions} ${questions === 1 ? 'question' : 'questions'}, ${points} ${points === 1 ? 'point' : 'points'}.`;
+      const intro = directions ? ' Add the ungraded directions first and keep question order fixed.' : '';
+      return { blocked: false, detail: `${count} Import into a private question bank.${intro} Check the key before sharing.` };
+    }
     case 'qti':
       return { detail: review?.qti?.blocked || 'Text only, one correct choice and whole points. Check the key after importing to a private course.',
         blocked: Boolean(review?.qti?.blocked) };

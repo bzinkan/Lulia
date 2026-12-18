@@ -41,3 +41,19 @@ test('a stale responder URL is never offered for drawings, fallback items or unc
     assert.equal(result.url, 'edit');
   }
 });
+
+test('Moodle reports a private question bank and only counts confirmed by the server', () => {
+  const review = { moodle: { questions: 3, points: 7, directions: true } };
+  const result = destinationReview('moodle', { review });
+  assert.equal(result.blocked, false);
+  assert.match(result.detail, /3 questions, 7 points.*private question bank.*ungraded directions first.*key/);
+  review.moodle = { questions: 1, points: 1, directions: false };
+  assert.match(destinationReview('moodle', { review }).detail, /1 question, 1 point\./);
+  assert.doesNotMatch(destinationReview('moodle', { review }).detail, /directions/);
+  for (const invalid of [null, {}, { questions: 1, points: 1.5 }, { questions: 2, points: 1 }]) {
+    assert.equal(destinationReview('moodle', { review: { moodle: invalid } }).blocked, true);
+  }
+  review.moodle = { blocked: 'Check question 2.' };
+  assert.deepEqual(destinationReview('moodle', { review }), { blocked: true, detail: 'Check question 2.' });
+  assert.equal(destinationReview('qti', { review }).blocked, false);
+});

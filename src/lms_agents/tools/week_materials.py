@@ -19,7 +19,8 @@ KINDS = ("warm_up", "teacher_guide", "worksheet", "challenge", "fluency", "stude
 LABELS = {"warm_up": "warm-up", "teacher_guide": "teacher guide", "worksheet": "worksheet", "student_slides": "student slides",
           **{kind: job["label"] for kind, job in textbook_sheets.JOBS.items()},
           "exit_ticket": "exit ticket", "quiz_test": "quiz", "task_cards": "task cards",
-          "study_guide": "study guide", "vocab_cards": "vocabulary cards", "homework_packet": "homework packet"}
+          "study_guide": "study guide", "vocab_cards": "vocabulary cards", "homework_packet": "homework packet",
+          "slide_deck": "teaching slides", "key_terms": "guided notes"}
 DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday"}
 # Formats a worksheet may be written in; they stand where the worksheet stands.
 WORKSHEETS = {"worksheet", "morning_work", "homework_packet"}

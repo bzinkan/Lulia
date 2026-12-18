@@ -146,3 +146,24 @@ def test_malformed_or_external_visual_is_unavailable_even_with_a_ledger_entry():
         with pytest.raises(KeyError):
             lib.review_packet(*VISUAL.split("."))
         assert not lib.reviewed_visual({**ORDER, "topic": "refill station"})
+
+
+def test_each_cell_has_five_distinct_exemplar_and_three_diagnostic_drafts():
+    from collections import Counter
+
+    seen = set()
+    digests = set()
+    report = lib.coverage()
+    for key, cell in report["cells"].items():
+        items = [lib.review_packet(*item.split(".")) for item in cell["drafts"]]
+        counts = Counter(item.get("kind","exemplar") for item in items)
+        assert counts["exemplar"] == 5 and counts["failure"] == 3, key
+        for item in items:
+            assert not item["reviewed"] and item["task"].strip() and item["criteria"].strip()
+            if item.get("kind") == "failure":
+                assert item["weak_response"].strip() and item["assessment"].strip()
+            task = " ".join(item["task"].casefold().split())
+            assert task not in seen and item["content_sha256"] not in digests
+            seen.add(task)
+            digests.add(item["content_sha256"])
+    assert len(seen) == 386 and report["remaining"] == 384

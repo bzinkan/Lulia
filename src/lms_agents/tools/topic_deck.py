@@ -172,6 +172,9 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
         + f"\n- {counts['questions']} practice questions"
         + ("\n- a closing exit question" if counts["closing"] else "\n- no closing (leave it out)"),
     ]
+    if work_order.get("lesson_collection"):
+        from src.lms_agents.tools.lesson_collection import guidance
+        sections.append(guidance(work_order))
     if limits.strip():      # the class's level and where its grade ends (Phase 132)
         sections.append(limits.strip())
     if work_order.get("picture_notes"):     # a picture the teacher pasted, in words (Phase 144)

@@ -414,14 +414,20 @@ def _remake(teacher_id: str, plan: dict, data: dict, change: dict, events: list[
     name = _name(change["entry"])
     if not source or str(source["teacher_id"]) != str(teacher_id):
         return f"I couldn't open {name}."
-    if teacher_guide.is_guide(source):
+    from src.lms_agents.tools import key_terms
+    if key_terms.is_key_terms(source):
+        try:
+            work_order = key_terms.again(source, change=change.get("ask") or "")
+        except key_terms.KeyTermsProblem:
+            return f"I couldn't change {name}."
+    elif teacher_guide.is_guide(source):
         try:
             work_order = teacher_guide.again(source, change=change.get("ask") or "")
         except teacher_guide.GuideProblem:
             return f"I couldn't change {name}."
     else:
         source.setdefault("questions", (source.get("content_json") or {}).get("questions"))
-        work_order = build_revision_work_order(source, "regenerate")
+        work_order = build_revision_work_order(source, "regenerate", change.get("ask"))
     if change.get("picture"):
         work_order["picture_notes"] = change["picture"]
     aid = create_pending_assignment(work_order)
@@ -742,7 +748,7 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
         seen_days = data.get("daily_plans") or []
         # A guide's pictures take longer than a message may, so changing one is the job runner's (Phase 119).
         for change in changes:
-            if change["do"] == "edit" and _kind(change["entry"]) == teacher_guide.TEMPLATE:
+            if change["do"] == "edit" and _kind(change["entry"]) in (teacher_guide.TEMPLATE, "key_terms", "slide_deck"):
                 change["do"] = "remake"
         edits = [c for c in changes if c["do"] == "edit"]
         with ThreadPoolExecutor(max_workers=4) as pool:

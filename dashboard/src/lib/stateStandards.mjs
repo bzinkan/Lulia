@@ -54,11 +54,19 @@ export function coverageLine(review) {
   }
 }
 
-/** Count state identifiers only. A match is not an endorsement of the wording. */
+/** Keep automated source comparisons separate from human review. */
 export function publicationLine(review) {
   const source = review?.publication;
   if (!source || review.status !== 'unverified') return '';
   const extra = source.unexpected.length;
   const match = `${source.matched} of ${source.expected} published codes appear in this list.`;
-  return extra ? `${match} ${extra} other ${extra === 1 ? 'code needs' : 'codes need'} review.` : match;
+  const lines = [match];
+  if (extra) lines.push(`${extra} other ${extra === 1 ? 'code needs' : 'codes need'} review.`);
+  const differences = source.different_wording?.length;
+  if (differences) {
+    lines.push(`The wording differs for ${differences} ${differences === 1 ? 'code' : 'codes'}. Check the state publication before teaching.`);
+  } else if (source.matching_wording === source.expected && !extra) {
+    lines.push('The statements match the source text. Edition review is pending.');
+  }
+  return lines.join(' ');
 }

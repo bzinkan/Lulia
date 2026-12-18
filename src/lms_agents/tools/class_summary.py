@@ -354,7 +354,7 @@ def _followup_comparison(cur, teacher_id, current, origin):
                   and s["name"].casefold() == before["name"].casefold()), None)
 
     def counts(summary, skill):
-        if not skill or skill["limited"]:
+        if not skill or skill["limited"] or skill["old_key"]:
             return None
         questions = [q for q in summary["questions"] if q["n"] in skill["questions"]]
         if any(not q["key_verified"] or q["marked"] < MIN_PAPERS for q in questions):

@@ -1,12 +1,16 @@
 """Official, document-specific grade code lists. No downloaded text or teacher data.
 
-The ranges below are checked against each pinned agency PDF by
-``python -m scripts.check_standards_sources``. The index checks the presence
-of a code only. A reviewer must still inspect the wording, grade and edition.
+Each reference is checked against pinned agency bytes by the offline checker.
+Structured editions also compare per-code wording. A human still reviews scope,
+grade placement and effective dates before any catalog can be approved.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import unicodedata
 
 
 @dataclass(frozen=True)
@@ -16,10 +20,13 @@ class Publication:
     edition: str
     url: str
     sha256: str
-    pages: tuple[int, int]  # PDF page numbers, counting the cover as 1
+    pages: tuple[int, int] | None  # PDF page numbers, counting the cover as 1
     codes: dict[str, frozenset[str]]
     transition: str = ""
     guidance: str = ""
+    suffix: str = "pdf"
+    info_url: str = ""
+    wording: dict[str, dict[str, str]] | None = None
 
 
 def _numbered(prefix, counts):
@@ -123,23 +130,55 @@ PUBLICATIONS = {
         {g: _fl_ela(g) for g in _GRADES}),
 }
 
+
+def canonical_code(code):
+    return str(code).strip().upper().replace("–", "-")
+
+
+def wording_digest(description):
+    # Only canonical Unicode and whitespace differences are ignored. The punctuation,
+    # case and math symbols in a state's text can all carry instructional meaning.
+    text = unicodedata.normalize("NFC", " ".join((description or "").split()))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _editions():
+    path = Path(__file__).resolve().parents[1] / "config" / "standards_editions.json"
+    for name, data in json.loads(path.read_text(encoding="utf-8")).items():
+        wording = data.pop("wording")
+        codes = {grade: frozenset(rows) for grade, rows in wording.items()}
+        yield name, Publication(**data, pages=None, codes=codes, wording=wording)
+
+
+PUBLICATIONS.update(_editions())
+
 # Deliberately separate the adopted next edition from the one used for comparisons.
 # A calendar change must never switch a teacher's selected codes or authorize a release.
 REFERENCE = {(p.state, g, p.subject): name for name, p in PUBLICATIONS.items()
              if name != "oh-ela-2026" for g in p.codes}
 
 
-def comparison(state, grade, subject, codes):
+def comparison(state, grade, subject, codes, *, rows=None):
     name = REFERENCE.get((state, grade, subject))
     if not name:
         return None
     source = PUBLICATIONS[name]
     expected = source.codes[grade]
     # No Common Core aliases. A national code that looks similar is not state evidence.
-    actual = {str(code).strip().upper().replace("–", "-") for code in codes}
+    actual = {canonical_code(code) for code in codes}
     result = {"id": name, "source_url": source.url, "edition": source.edition,
               "expected": len(expected), "matched": len(expected & actual),
               "missing": sorted(expected - actual), "unexpected": sorted(actual - expected)}
+    if source.info_url:
+        result["info_url"] = source.info_url
+    if source.wording is not None:
+        result["wording_available"] = True
+        if rows is not None:
+            hashes = source.wording[grade]
+            changed = {key for row in rows if (key := canonical_code(row["code"])) in hashes
+                       and wording_digest(row.get("description")) != hashes[key]}
+            result["different_wording"] = sorted(changed)
+            result["matching_wording"] = result["matched"] - len(changed)
     if source.transition and grade in _OH_MATH:
         result.update(transition=source.transition, guidance_url=source.guidance)
     return result

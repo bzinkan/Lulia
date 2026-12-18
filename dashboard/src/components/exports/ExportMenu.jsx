@@ -49,7 +49,7 @@ export function errorText(error, fallback = 'That did not work. Try again.') {
  * Google Slides or a Google Form saved straight into the teacher's Drive. A first
  * save asks Google for permission on the spot and finishes after coming back.
  */
-export default function ExportMenu({ assignmentId, review = null, qtiPilot = false, isDeck = false, variant = 'student', className = '', style, label = 'More',
+export default function ExportMenu({ assignmentId, review = null, qtiPilot = false, moodlePilot = false, isDeck = false, variant = 'student', className = '', style, label = 'More',
   studentSlidesOnly = false, initiallyOpen = false, wanted = null, keyTerms = false }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(null);
@@ -102,17 +102,20 @@ export default function ExportMenu({ assignmentId, review = null, qtiPilot = fal
   async function download(kind, style = 'editable') {
     setOpen(false); setBusy(kind); setResult(null);
     try {
-      if (kind === 'qti') {
-        const response = await apiRequest(`/api/v1/assignments/${assignmentId}/qti`);
+      if (kind === 'qti' || kind === 'moodle') {
+        const moodle = kind === 'moodle';
+        const response = await apiRequest(`/api/v1/assignments/${assignmentId}/${kind}`);
         const url = URL.createObjectURL(await response.blob());
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'Lulia-quiz-instructor.zip';
+        link.download = moodle ? 'Lulia-moodle-instructor.xml' : 'Lulia-quiz-instructor.zip';
         document.body.appendChild(link);
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
-        setResult({ message: 'This ZIP includes answers. Import it into a private Canvas course and check the key before sharing.' });
+        setResult({ message: moodle
+          ? 'This XML contains answers. In a private Moodle question bank, choose Import and select Moodle XML. Add the questions to a quiz and verify the key and points before sharing.'
+          : 'This ZIP includes answers. Import it into a private Canvas course and check the key before sharing.' });
         return;
       }
       const path = kind === 'docx'
@@ -185,6 +188,7 @@ export default function ExportMenu({ assignmentId, review = null, qtiPilot = fal
       google && { key: 'slides', label: 'Save to Google Slides', run: () => saveToGoogle('slides') },
     ]
     : [
+      moodlePilot && { key: 'moodle', label: 'Moodle pilot · Instructor XML with answers', run: () => download('moodle') },
       qtiPilot && { key: 'qti', label: 'Canvas QTI pilot · Instructor ZIP with answers', run: () => download('qti') },
       { key: 'docx', label: variant === 'teacher' ? 'Word file with the key' : 'Word file', run: () => download('docx') },
       google && { key: 'doc', label: 'Save to Google Docs', run: () => saveToGoogle('doc') },

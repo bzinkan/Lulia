@@ -3,9 +3,9 @@ import { coverageLine, publicationLine } from '@/lib/stateStandards.mjs';
 export default function StandardsCoverage({ review }) {
   if (!coverageLine(review)) return null;
   const publication = review.publication;
-  const link = publication?.source_url || (review.status === 'verified' && review.source_url);
+  const link = publication?.info_url || publication?.source_url || (review.status === 'verified' && review.source_url);
   const summary = publicationLine(review);
-  const differences = summary && (publication.missing.length || publication.unexpected.length);
+  const differences = summary && (publication.missing.length || publication.unexpected.length || publication.different_wording?.length);
   return (
     <div className="text-[13px] mt-1 space-y-1 leading-relaxed" style={{ color: 'var(--text-mid)' }}>
       <p>
@@ -26,6 +26,7 @@ export default function StandardsCoverage({ review }) {
           <summary className="cursor-pointer font-bold">Compare codes</summary>
           <div className="max-h-28 overflow-y-auto break-words" tabIndex={0}>
             {publication.missing.length > 0 && <p><strong>Missing from this list</strong> · {publication.missing.join(', ')}</p>}
+            {publication.different_wording?.length > 0 && <p><strong>Different wording</strong> · {publication.different_wording.join(', ')}</p>}
             {publication.unexpected.length > 0 && <p><strong>Other codes in this list</strong> · {publication.unexpected.join(', ')}</p>}
           </div>
         </details>

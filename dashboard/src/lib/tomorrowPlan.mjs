@@ -8,6 +8,19 @@ export function planningChoices(data) {
     && skill.questions.includes(skill.follow_up));
 }
 
+// The server decides whether evidence is current and comparable. Show only
+// complete summaries, and never assume the two assessments had the same roster.
+export function responseComparison(result) {
+  const rows = [result?.before, result?.after];
+  if (!rows.every(row => row && !row.old_key
+    && [row.marked, row.full_credit, row.papers, row.questions].every(Number.isSafeInteger)
+    && row.questions >= 2 && row.papers >= 5 && row.full_credit >= 0 && row.full_credit <= row.marked
+    && row.marked >= Math.max(row.papers, 5 * row.questions) && row.marked <= row.papers * row.questions)) {
+    return null;
+  }
+  return rows.map(row => ({ ...row, percent: Math.round(100 * row.full_credit / row.marked) }));
+}
+
 export function tomorrowPreview(data, skill, response) {
   const insight = scopedInsight(response, data.class_id, data.assignment_id);
   if (!planningChoices(data).includes(skill) || !insight || skill.follow_up !== insight.question_number

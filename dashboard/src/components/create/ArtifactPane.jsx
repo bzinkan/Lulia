@@ -555,7 +555,8 @@ export default function ArtifactPane({
           {tab !== 'slides' && <button type="button" disabled={(blocked && tab !== 'teacher') || !!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={`${wanted === 'pdf' ? 'action-primary ' : ''}${btn}`} style={wanted === 'pdf' ? { border: 'none' } : btnStyle}>
             {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} {tab === 'teacher' ? (isKeyTerms ? 'Teacher PDF' : isDeck ? 'PDF with notes' : 'PDF with key') : 'Student PDF'}
           </button>}
-          {!blocked && <ExportMenu review={assignment?.export_review} qtiPilot={assignment?.qti_pilot === true && artifact.output_template_id === 'quiz_test'} assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
+          {!blocked && <ExportMenu review={assignment?.export_review} qtiPilot={assignment?.qti_pilot === true && artifact.output_template_id === 'quiz_test'}
+            moodlePilot={assignment?.moodle_pilot === true && artifact.output_template_id === 'quiz_test'} assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
             studentSlidesOnly={tab === 'slides'} wanted={wanted} keyTerms={isKeyTerms}
             label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides'
               : isKeyTerms ? 'Export key terms' : review.isAssessment ? 'Export assessment' : 'Export worksheet'}

@@ -815,7 +815,7 @@ def checked_form_plan(row: dict, *, preview=False) -> dict:
     return plan
 
 
-def destination_review(row: dict, *, qti_pilot=False) -> dict:
+def destination_review(row: dict, *, qti_pilot=False, moodle_pilot=False) -> dict:
     """Small teacher-facing summary. Never return the scoring map, original items or image bytes."""
     from src.lms_agents.tools.assignment_docx import DocxUnavailable
     review = {}
@@ -827,15 +827,25 @@ def destination_review(row: dict, *, qti_pilot=False) -> dict:
         review["form"] = {"blocked": str(exc)}
     except Exception:  # malformed historical material must still open for the teacher
         review["form"] = {"blocked": "Check the questions and answer key before creating a Form."}
-    if qti_pilot:
-        from src.lms_agents.tools import qti
-        try:
-            qti.assessment_tree(row)
-            review["qti"] = {"eligible": True}
-        except qti.QTIUnavailable as exc:
-            review["qti"] = {"blocked": str(exc)}
-        except Exception:
-            review["qti"] = {"blocked": "Check the quiz and key before exporting."}
+    if qti_pilot or moodle_pilot:
+        from src.lms_agents.tools import moodle_xml
+        from src.lms_agents.tools.quiz_transfer import QuizUnavailable, checked_quiz, release_issue
+        from src.lms_agents.tools.trust import assessment_hold
+        for destination, enabled in (("qti", qti_pilot), ("moodle", moodle_pilot)):
+            if not enabled:
+                continue
+            try:
+                if reason := release_issue(row, assessment_hold):
+                    review[destination] = {"blocked": reason}
+                elif destination == "moodle":
+                    review[destination] = moodle_xml.review(row)
+                else:
+                    checked_quiz(row)
+                    review[destination] = {"eligible": True}
+            except QuizUnavailable as exc:
+                review[destination] = {"blocked": str(exc)}
+            except Exception:  # Unrecognized historical schema. Never include source text in the summary.
+                review[destination] = {"blocked": "Check the quiz and key before exporting."}
     return review
 
 

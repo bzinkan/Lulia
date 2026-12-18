@@ -30,6 +30,8 @@ import { loadGoogleProviders } from '@/lib/googleIntegrations';
 import { saveNowRun } from '@/lib/googleChoices.mjs';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
 import StudentSupportSelect from '@/components/StudentSupportSelect';
+import PracticePreferences from '@/components/PracticePreferences';
+import { practiceChoices, worksheetSizes } from '@/lib/practicePreferences.mjs';
 import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, canChooseSupport, choiceHint, choiceTurn, filesFor, interventionTurn, itemFor, levelOf, makeTurn, moreItems, primaryQuizId } from '@/lib/makeChoices.mjs';
 import { assessmentLabel, assessmentLink, assessmentPlan } from '@/lib/assessmentPlan.mjs';
 import { applyKeyCheck } from '@/lib/assessmentReview.mjs';
@@ -629,7 +631,12 @@ export default function CreatePage() {
   const hasTaughtCodes = assessment?.plan?.skills.some(s => s.code);
   const skillTopic = assessment && !sourceNote && !selectedStandard
     ? assessment.plan.skills.map(s => s.name).join(', ') : '';
-  const baseTurn = choiceTurn(photoClass ? { ...choice, imageStyle: 'photorealistic' } : choice, driveOn);
+  const canAdjust = fresh && choice.kind === 'worksheet' && activeClassId && !noStandards &&
+    !pics.pictures.length && !selectedStandard && !/https?:\/\//i.test(input);
+  const worksheetChoices = worksheetSizes(activeClass?.grade_level);
+  const practice = canAdjust && practiceChoices(choice.practice, { choices: worksheetChoices, studentSupport: choice.studentSupport });
+  const turn = choiceTurn(photoClass ? { ...choice, imageStyle: 'photorealistic' } : choice, driveOn);
+  const baseTurn = turn && practice ? { ...turn, practice_preferences: practice } : turn;
   const firstTurn = !baseTurn || (!sourceNote && assessment?.error) || (source && source.class_id !== activeClassId) ? null
     : assessment && choice.plan && !sourceNote ? { ...baseTurn, assessment_plan: assessment.plan } : baseTurn;
   const card = fresh && !source && activeClassId && today?.classId === activeClassId ? todayCard(today.lesson, activeClass?.name) : null;
@@ -769,6 +776,9 @@ export default function CreatePage() {
           {fresh && !copying && canChooseSupport(choice.kind === 'slides' ? choice.slides : choice.kind) &&
             <StudentSupportSelect value={choice.studentSupport} disabled={busy}
               onChange={studentSupport => setChoice(current => ({ ...current, studentSupport }))} />}
+          {canAdjust && <PracticePreferences value={practice} saved={activeClass?.template_prefs} choices={worksheetChoices}
+            disabled={busy} studentSupport={choice.studentSupport}
+            change={next => setChoice(current => ({ ...current, practice: next }))} />}
           {fresh && choice.kind === 'slides' && choice.slides && <fieldset className="cw-slide-kinds">
             <legend>Image style</legend>
             <div>{SLIDE_IMAGE_STYLES.filter(style => !photoClass || style.id === 'photorealistic').map(style => (

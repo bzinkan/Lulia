@@ -1,4 +1,4 @@
-"""Check publisher PDF identity and code sets offline. Never imports or activates a framework."""
+"""Check agency files, grade-specific codes and available wording fingerprints offline. Never imports or activates a framework."""
 from __future__ import annotations
 
 import argparse
@@ -6,14 +6,39 @@ import hashlib
 from pathlib import Path
 import re
 
-from src.lms_agents.tools.standards_sources import PUBLICATIONS, ohio_placeholders
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, canonical_code, ohio_placeholders, wording_digest
+
+
+def _read_pinned(name, path):
+    body = path.read_bytes()
+    if hashlib.sha256(body).hexdigest() != PUBLICATIONS[name].sha256:
+        raise ValueError(f"{name}: document changed. Review the publication before updating its digest.")
+    return body
+
+
+def checked_statements(name, path):
+    """Verify every code, grade placement and statement before previewing an edition."""
+    from scripts.standards_editions import statements
+
+    publication = PUBLICATIONS[name]
+    if publication.wording is None:
+        raise ValueError(f"{name}: no structured reference for wording comparison")
+    body = _read_pinned(name, path)
+    rows = statements(publication.state, publication.subject, publication.url, body)
+    observed = {grade: {canonical_code(code): wording_digest(text) for code, text in group.items()}
+                for grade, group in rows.items()}
+    if observed != publication.wording:
+        raise ValueError(f"{name}: grade placement, identifiers or wording differ from the index")
+    return rows
 
 
 def check(name: str, path: Path) -> tuple[int, int]:
     publication = PUBLICATIONS[name]
-    body = path.read_bytes()
-    if hashlib.sha256(body).hexdigest() != publication.sha256:
-        raise ValueError(f"{name}: document changed. Review the publication before updating its digest.")
+    if publication.wording is not None:
+        rows = checked_statements(name, path)
+        return len(rows), len(set().union(*rows.values()))
+
+    body = _read_pinned(name, path)
     import pymupdf
 
     pattern = {
@@ -53,15 +78,16 @@ def check(name: str, path: Path) -> tuple[int, int]:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="folder of agency PDFs named by publication ID")
+    parser.add_argument("directory", type=Path, help="folder of local agency files named by publication ID")
     parser.add_argument("--only", choices=sorted(PUBLICATIONS))
     args = parser.parse_args(argv)
     for name in ([args.only] if args.only else PUBLICATIONS):
         try:
-            cells, codes = check(name, args.directory / f"{name}.pdf")
+            cells, codes = check(name, args.directory / f"{name}.{PUBLICATIONS[name].suffix}")
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
-        print(f"{name}: {cells} grades, {codes} distinct codes. PDF and code list match.")
+        scope = "file, grade assignments, identifiers and wording" if PUBLICATIONS[name].wording else "PDF and identifiers"
+        print(f"{name}: {cells} grades, {codes} distinct codes. Checked {scope}.")
     print("No catalog wording, completeness beyond this scope or activation certified.")
 
 

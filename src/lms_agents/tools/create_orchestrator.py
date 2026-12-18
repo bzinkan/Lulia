@@ -994,6 +994,7 @@ async def run_turn(
     illustrate_worksheet: bool = False,
     slide_image_style: str | None = None,
     student_support: StudentSupport | None = None,
+    practice_preferences: class_supports.PracticePreferences | None = None,
     no_standards: bool | None = None,
     pictures: list[str] | None = None,
     upload: dict | None = None,
@@ -1060,7 +1061,11 @@ async def run_turn(
                     raise CreateError("This thread belongs to a different period.")
                 ctx.pop("codes", None)
                 ctx.pop("codes_note", None)
+                ctx.pop("practice_preferences", None)
             thread["class_id"] = str(cls["class_id"])
+            # Keep the choice across a clarification, but never carry it into a different class.
+            if practice_preferences and not video_turn and action in (None, "make", "from_day", "from_standard"):
+                ctx["practice_preferences"] = practice_preferences.model_dump(exclude_none=True)
             ctx["class_id"] = str(cls["class_id"])
             ctx["grade"] = grade_label(cls.get("grade_level")) or ctx.get("grade")
             subject = cls.get("course_subject") if ctx["studio_course"] else None
@@ -2024,8 +2029,19 @@ async def run_turn(
                     # the reference's structure includes its length; one count, not two
                     count = len(reference["questions"]) or count
                     payload["question_count"] = ctx["question_count"] = int(count)
-            class_supports.apply(payload, cls, message or topic)
-            sheet_level.apply(payload, (cls or {}).get("level"))         # the class's own (Phase 132)
+            prefs = cls or {}
+            once = ctx.pop("practice_preferences", None)
+            if (once and cls and tid == "worksheet" and not plain and not video_turn and not mistake_note
+                    and not intervention_step and not payload.get("shape_reference")
+                    and not payload.get("browser_material") and not payload.get("reader_source")
+                    and not payload.get("humanities_activity") and not assessment_plan):
+                override = class_supports.PracticePreferences.model_validate(once)
+                prefs = override.applied(cls, payload["grade_level"], payload["subject"])
+                if override.question_count and not asked_count:
+                    # Do not make this request's count the conversation's default.
+                    count = payload["question_count"] = prefs["question_counts"]["worksheet"]
+            class_supports.apply(payload, prefs, message or topic)
+            sheet_level.apply(payload, prefs.get("level"))
             if assessment_flow.ordinary(payload):
                 settings = assessment_plan or {}
                 if (cls and not plain and not settings.get("skills") and not pinned_codes

@@ -1,7 +1,10 @@
 'use client';
 import styles from './Week.module.css';
 import PlannedHumanities from '@/components/next-week/PlannedHumanities';
-import { CollectionChoices, LessonOutline, SharedDetails } from '@/components/next-week/LessonOutline';
+import { CollectionChoices, LessonOutline, SharedDetails, SupportChoices } from '@/components/next-week/LessonOutline';
+import PracticePreferences from '@/components/PracticePreferences';
+import { practiceChoices } from '@/lib/practicePreferences.mjs';
+import { supportProfiles, versionTargets, versionPayload } from '@/lib/lessonCollection.mjs';
 import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -63,7 +66,7 @@ import { plainError } from '@/lib/plainError.mjs';
 
 // What the week's builder makes (Phase 84): a worksheet once per lesson and a check every day;
 // student slides (Phase 85) are a separate Chromebook activity once per lesson. Teaching
-// slides are made from a finished sheet after approval.
+// slides may follow the approved lesson or a finished sheet.
 const MATERIALS = [
   { id: 'warm_up', label: 'Warm-up', hint: 'A half page every day, reviewing the lesson before', icon: Sun },
   { id: 'teacher_guide', label: 'Teacher guide', hint: 'What to say, write and ask in direct instruction, with board pictures', icon: Presentation },
@@ -104,12 +107,15 @@ const ARTIFACT_ACTIONS = [
   { id: 'add_ell_support', label: 'Add ELL support', icon: Languages },
 ];
 // A guide is changed by saying what to change, below the pack or on its own page (Phase 119).
-const actionsFor = template => (template === 'teacher_guide' ? ARTIFACT_ACTIONS.filter(a => a.id === 'regenerate') : ARTIFACT_ACTIONS);
+const actionsFor = template => (['teacher_guide', 'key_terms', 'slide_deck'].includes(template)
+  ? ARTIFACT_ACTIONS.filter(a => a.id === 'regenerate') : ARTIFACT_ACTIONS);
 
 const TEMPLATE_LABELS = {
   worksheet: 'Worksheet',
   morning_work: 'Morning work',
   homework_packet: 'Homework packet',
+  slide_deck: 'Teaching slides',
+  key_terms: 'Guided notes',
   study_guide: 'Study guide',
   task_cards: 'Task cards',
   vocab_cards: 'Vocabulary cards',
@@ -134,6 +140,8 @@ function orderLabel(order, testPlan) {
   const plan = order?.output_template_id === 'quiz_test' && (order.assessment_plan || order.config?.assessment_plan || testPlan);
   const count = Number(order?.config?.question_count || order?.question_count || plan?.question_count);
   const label = plan ? assessmentLabel(plan.purpose) : templateLabel(order?.output_template_id);
+  if (order?.output_template_id === 'slide_deck') return `${label} · ${count} slides`;
+  if (order?.output_template_id === 'key_terms') return `${label} · ${count} terms`;
   if (['task_cards', 'vocab_cards'].includes(order?.output_template_id)) return count ? `${label} · ${count} cards` : label;
   return `${label}${count > 0 ? ` · ${count} question${count === 1 ? '' : 's'}` : ''}${plan?.total_points ? ` · ${plan.total_points} points` : ''}`;
 }
@@ -177,7 +185,7 @@ export default function NextWeekPage() {
   return <Suspense fallback={null}><NextWeek /></Suspense>;
 }
 
-function ClassSupports({ classId, settings, disabled }) {
+function ClassSupports({ classId, settings, disabled, onSaved }) {
   const [saved, setSaved] = useState(settings.instructional_supports || []);
   const [selected, setSelected] = useState(saved);
   const [saving, setSaving] = useState(false);
@@ -193,6 +201,7 @@ function ClassSupports({ classId, settings, disabled }) {
         body: JSON.stringify({ class_id: classId, instructional_supports: values }),
       });
       const kept = result.instructional_supports || [];
+      onSaved(kept);
       setSaved(kept);
       setSelected(kept);
       setNote(kept.length ? 'Saved for this class.' : 'Cleared for this class.');
@@ -285,6 +294,7 @@ function NextWeek() {
 function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePilot, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan, changeDay = null }) {
   const [sourceDays, setSourceDays] = useState({});
   const [collectionExtras, setCollectionExtras] = useState([]);
+  const [practiceDraft, setPracticeDraft] = useState({});
   const [assessmentDraft, setAssessmentDraft] = useState(null);
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -326,6 +336,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const [editingLesson, setEditingLesson] = useState(null);
   const standardsAsked = useRef(new Set());
   const [illustratedDays, setIllustratedDays] = useState([]);
+  const [versionChoices, setVersionChoices] = useState({});
   const [boardDay, setBoardDay] = useState(null);
   const [slides, setSlides] = useState({});
   // A week already built, and starting it over (Phase 111)
@@ -381,6 +392,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   }, [activeClassId]);
 
   useEffect(() => { setOwnCard(null); }, [activeClassId, weekDate]);
+  useEffect(() => { setPracticeDraft({}); }, [activeClassId, weekDate]);
 
   useEffect(() => {
     if (!activeClassId) return;
@@ -492,7 +504,10 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const dailyPlans = plan?.daily_plans || plan?.plan_data?.daily_plans || [];
   const pacedPreview = dailyPlans.some(day => day.pacing_lesson);
   const generatedAssignments = pack?.assignments || plan?.generation_progress?.assignments || [];
-  const shareable = generatedAssignments.filter(item => !item.release_blocked);
+  const shareable = generatedAssignments.filter(item => !item.release_blocked && !['slide_deck', 'teacher_guide'].includes(item.template));
+  const targets = versionTargets(dailyPlans, plan);
+  const selectedVersions = versionPayload(targets, versionChoices);
+  const copyCount = selectedVersions.reduce((total, item) => total + item.profiles.length, 0);
   const focusUnits = focus?.units || [];
   const chosenUnit = focusUnits.find(u => u.unit_id === unitId) || null;
   const pacing = focus?.pacing;
@@ -535,7 +550,10 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const keptDays = weekBuilt && plan?.replace_from ? daysBefore(built, plan.replace_from) : [];
   const planningBusy = busy || revising || approving;
   const testDays = include.includes('quiz_test');
-  const assessment = assessmentPlan(assessmentDraft, { grade: activeClass?.grade_level, level, quizCount: counts?.quiz_test });
+  const showPractice = !plan && !pack && counts && !Object.keys(sourceDays).length;
+  const practiceChoicesForWeek = include.includes('worksheet') ? countChoices.worksheet : undefined;
+  const once = showPractice ? practiceChoices(practiceDraft, { worksheet: include.includes('worksheet'), choices: practiceChoicesForWeek }) : undefined;
+  const assessment = assessmentPlan(assessmentDraft, { grade: activeClass?.grade_level, level: once?.level || level, quizCount: counts?.quiz_test });
   const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady && !(testDays && assessment.error);
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
   // The textbook's own lessons this week, and the sheets Lulia makes in their place (Phase 127).
@@ -650,6 +668,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     }
     setScheduleFeedback(null);
     setIllustratedDays([]);
+    setVersionChoices({});
     planRef.current = null;
     setPlan(null);
     setPack(null);
@@ -913,6 +932,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     // This is a draft for the selected dates. Never replace the class defaults.
     setDays(Math.min(length, availableDayCount));
     setInclude([...new Set([...include, ...MATERIALS.map(item => item.id)])]);
+    if (!Object.keys(sourceDays).length) setCollectionExtras(prev => [...new Set([...prev, 'slide_deck', 'key_terms'])]);
     resetPreview();
   }
 
@@ -1059,6 +1079,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           week_start: weekDate,
           days: paced ? target.span.span : previewDayLimit(weekDate, target.dates),
           include: materials,
+          practice_preferences: proposal ? savedShape?.practice_preferences : once,
           collection_additions: Object.keys(sourceDays).length ? [] : (proposal ? savedShape?.collection_additions : collectionExtras),
           ...(assessmentForWeek ? { assessment_plan: assessmentForWeek } : {}),
           humanities_selections: sourcePilot && supportsHumanities(activeClass) ? plannedDays(target.dates)
@@ -1096,6 +1117,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
       }
       planRef.current = data;
       setPlan(data);
+      setPracticeDraft({});
     } catch (e) {
       if (!classIsOpen.current) return;
       if (proposal) setScheduleFeedback({ ...change, error: plainError(e) });
@@ -1115,8 +1137,10 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     try {
       await apiFetch(`/api/v1/next-week/${plan.plan_id}/approve`, {
         method: 'PUT',
-        body: JSON.stringify({ sync_to_classroom: false, illustrated_worksheet_days: illustratedDays,
-          replace_built: Boolean(replaced), ...(!pack ? { revision: plan.revision ?? 0 } : {}) }),
+        body: JSON.stringify({ sync_to_classroom: false, replace_built: Boolean(replaced),
+          ...(!pack ? { revision: plan.revision ?? 0, collection_versions: selectedVersions,
+            illustrated_worksheet_days: illustratedDays.filter(id => dailyPlans.some(d => d.day === id
+              && d.work_orders?.some(o => o.output_template_id === 'worksheet'))) } : {}) }),
       });
       await poll(plan.plan_id);
     } catch (e) {
@@ -1450,7 +1474,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           )}
           {activeClassId && focus?.class_settings?.support_choices?.length > 0 && (
             <ClassSupports key={activeClassId} classId={activeClassId} settings={focus.class_settings}
-              disabled={planningBusy} />
+              disabled={planningBusy} onSaved={instructional_supports => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, instructional_supports },
+              }))} />
           )}
         </div>
 
@@ -1466,7 +1492,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 ))}
               </div>
               <p className="text-xs mt-2" style={{ color: 'var(--text-mid)' }}>
-                Start with a guide, warm-up, worksheet, student slides and checks for understanding.
+                Start with a guide, warm-up, worksheet, guided notes, teaching and student slides, and checks for understanding.
                 Choose one day or up to five available days. Adjust the pack below and review the outline before building.
               </p>
             </div>
@@ -1527,8 +1553,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             <CollectionChoices selected={collectionExtras} change={setCollectionExtras} disabled={planningBusy} />
           ) : <p className="mt-3 text-xs">Add optional materials in the preview on days without a source activity.</p>)}
           <p className="text-xs mt-3 leading-relaxed" style={{ color: 'var(--text-mid)' }}>
-            Download the lesson plan from the preview. Student slides save to Google Slides for Classroom.
-            After approval, make teaching slides from a finished sheet and review answer keys and accommodations separately.
+            The lesson plan is available in Word from the preview. Choose illustrations and adapted copies before approval.
+            Student slides are for independent work. Teaching slides follow the lesson, or you can make them from a finished sheet later.
           </p>
           {sourcePilot && supportsHumanities(activeClass) && <PlannedHumanities days={practiceDays} grade={activeClass.grade_level} subject={activeClass.subject}
             busy={planningBusy} selections={sourceDays} onChange={next => { setSourceDays(next); resetPreview(); }} />}
@@ -1536,7 +1562,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             draft={assessmentDraft} result={assessment} onChange={next => { setAssessmentDraft(next); resetPreview(); }} />}
           {counts && countIds.length > 0 && (
             <fieldset className="mt-4" disabled={planningBusy}>
-              <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each</legend>
+              <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each · class defaults</legend>
               <div className="grid grid-cols-2 gap-3 mt-1.5">
                 {countIds.map(id => (
                   <label key={id} className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
@@ -1564,9 +1590,11 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               {LEVELS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
             <span className="block mt-1 font-normal text-[11px]">
-              {(LEVELS.find(l => l.id === level) || LEVELS[1]).hint}. Saved for this class; the next preview you build is planned at it.
+              {(LEVELS.find(l => l.id === level) || LEVELS[1]).hint}. Saved for this class.
             </span>
           </label>
+          {showPractice && <PracticePreferences pack value={once} choices={practiceChoicesForWeek}
+            saved={{ ...focus?.class_settings, level, question_counts: counts }} change={setPracticeDraft} disabled={planningBusy} />}
           <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
             Printing
             <select value={printLook} disabled={planningBusy} onChange={e => saveClassSettings({ print_look: e.target.value })}
@@ -1645,7 +1673,15 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               </button>
             </div>
           </div>
-          {pack?.status !== 'complete' && dailyPlans.some(day => day.work_orders?.some(wo => wo.output_template_id === 'worksheet')) && (
+          {canRevise && savedShape?.by_lesson && (
+            <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950" aria-live="polite">
+              <p className="text-sm font-bold">Your pack · {dailyPlans.reduce((n, d) => n + (d.work_orders?.length || 0), 0)} materials
+                {copyCount > 0 && ` + ${copyCount} adapted ${copyCount === 1 ? 'copy' : 'copies'}`}</p>
+              <p className="mt-1 text-xs leading-relaxed">Includes the formal lesson plan and private answer keys for scored work.
+                Check the choices below before building. Materials stay in your account until you share them.</p>
+            </div>
+          )}
+          {canRevise && dailyPlans.some(day => day.work_orders?.some(wo => wo.output_template_id === 'worksheet')) && (
             <fieldset className="mb-4 flex flex-wrap gap-x-4 gap-y-2 rounded-xl border border-[var(--border)] px-3 py-2"
               disabled={planningBusy}>
               <legend className="px-1 text-xs font-bold">Allow teaching illustrations on worksheets</legend>
@@ -1658,6 +1694,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               ))}
             </fieldset>
           )}
+          {canRevise && <SupportChoices targets={targets} choices={versionChoices} change={setVersionChoices}
+            disabled={planningBusy} names={DAY_LABELS} templateLabel={templateLabel} />}
           {canRevise && savedShape?.by_lesson && (
             <LessonOutline key={`${plan.plan_id}-${plan.revision || 0}`} days={dailyPlans} plan={plan} names={DAY_LABELS}
               templateLabel={templateLabel} disabled={planningBusy} saved={applyRevision} />
@@ -1960,7 +1998,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                   </div>
                   {item.release_blocked ? (
                     <p className="mt-3 text-sm">Open the assessment to review flagged questions and recheck the answer key before sharing.</p>
-                  ) : item.template !== 'teacher_guide' && (
+                  ) : !['teacher_guide', 'slide_deck', 'key_terms'].includes(item.template) && (
                     <div className="mt-3">
                       <QualityScorecard quality={item.quality} />
                     </div>
@@ -1981,6 +2019,12 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                         style={{ background: 'var(--warm-card)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
                         <FileText className="w-3.5 h-3.5" /> {item.release_blocked ? 'Review assessment' : item.template === 'teacher_guide' ? 'Open' : 'Open/Edit'}
                       </Link>
+                      {!['teacher_guide', 'vocab_cards'].includes(item.template) && (
+                        <a href={`/assignments/${item.assignment_id}${fromNextWeek(weekDate)}&view=teacher`}
+                          className="rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-xs font-bold text-emerald-900">
+                          {item.template === 'slide_deck' ? 'Teacher notes' : item.template === 'key_terms' ? 'Filled notes' : 'Review answer key'}
+                        </a>
+                      )}
                       {item.template === 'teacher_guide' ? (
                         <button type="button" onClick={() => setBoardDay(dailyPlans.find(d => String(d.day || '').slice(0, 3).toLowerCase() === String(item.day || '').slice(0, 3).toLowerCase())
                           || { title: item.title, learning_objectives: [], procedures: [], guideId: item.assignment_id })}
@@ -1988,7 +2032,21 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                           style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--coral)' }}>
                           <Presentation className="w-3.5 h-3.5" /> Present
                         </button>
-                      ) : ready && <ClassroomDraftButton preferredClassId={activeClassId} assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
+                      ) : ready && item.template !== 'slide_deck' && <ClassroomDraftButton preferredClassId={activeClassId} assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
+                      {item.support_copies?.length > 0 && (
+                        <div className="w-full rounded-lg border border-[var(--border)] bg-white p-3 text-xs">
+                          <p className="font-bold">Review adapted copies separately</p>
+                          {item.support_copies.map(copy => (
+                            <div className="mt-2 flex flex-wrap items-center gap-2" key={copy.profile}>
+                              <span>{supportProfiles[copy.profile]}</span>
+                              {copy.assignment_id ? <>
+                                <Link className="font-bold text-emerald-900 underline" href={`/assignments/${copy.assignment_id}${fromNextWeek(weekDate)}`}>Open copy</Link>
+                                <a className="font-bold text-emerald-900 underline" href={`/assignments/${copy.assignment_id}${fromNextWeek(weekDate)}&view=teacher`}>Review key</a>
+                              </> : <span>Copy unavailable for this version</span>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {item.template === 'student_slides' && (
                         <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
