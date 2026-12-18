@@ -528,15 +528,22 @@ try {
   await ebook.waitForFunction(()=>location.hash==='#original');
 
   const entry = await open(optionc+'/fill');
-  async function previewFill() {
+  async function previewFill(revise = value => value) {
     const fillCards = await picker(entry, videoHost);
     assert.equal(await fillCards.query('button[data-action="import_grades"]'), 0);
     await fillCards.press('button[data-action="fill_grades"]');
-    await entry.locator('.lf-text').fill('Lulia scores\tEquivalent fractions\t10\tGrade 6 Math\tmath\t9\tclass-a\treader-fill\nAlex Finch\t8\nSam Grove\t6\nRobin Moss\t9');
+    await entry.locator('.lf-text').fill(revise('Lulia scores\tEquivalent fractions\t10\tGrade 6 Math\tmath\t9\tclass-a\treader-fill\nAlex Finch\t8\nSam Grove\t6\nRobin Moss\t9'));
     await entry.locator('.lf-go').click();
+    await entry.locator('#lulia-fill .lf-result').waitFor({timeout:4000});
   }
   const marks = () => entry.locator('input.points').evaluateAll(inputs => inputs.map(x => x.value));
   await previewFill();
+  assert.equal(await entry.locator('.lf-replace:checked').count(),0);
+  assert.equal(await entry.locator('.lf-new:checked').count(),2);
+  await entry.locator('.lf-replace').check();
+  assert.match(await entry.locator('.lf-count').innerText(), /2 new · 1 replacement/);
+  await entry.locator('.lf-new').first().uncheck();
+  assert.deepEqual(await marks(), ['', '7', '']);
   await entry.locator('.lf-close').click();
   assert.deepEqual(await marks(), ['', '7', '']);
   await previewFill();
@@ -551,14 +558,52 @@ try {
     document.querySelector('input.points').closest('td').dataset.status = 'excused';
   });
   await entry.locator('.lf-confirm').click();
-  assert.deepEqual(await marks(), ['0','7','9']);
+  assert.deepEqual(await marks(), ['0','7',''], 'Never partially apply a stale selection');
   assert.deepEqual(await entry.evaluate(()=>window.edited),[], 'No synthetic save handlers fired');
   await entry.locator('.lf-close').click();
+  await entry.evaluate(() => {document.querySelectorAll('input.points')[2].value='9';});
   await previewFill();
-  assert.equal(await entry.locator('.lf-confirm').count(), 0);
+  assert.equal(await entry.locator('.lf-confirm').isDisabled(),true);
+  assert.equal(await entry.locator('.lf-replace').count(),1);
   assert.deepEqual(await marks(), ['0','7','9']);
   assert.equal(await entry.evaluate(()=>window.saves),0);
-  if (process.argv[3]) await entry.screenshot({path:resolve(process.argv[3])});
+  await entry.locator('.lf-replace').check();
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(),['0','6','9'],'Can update an existing grade with no empty boxes');
+  assert.equal(await entry.evaluate(()=>window.saves),0);
+  await entry.locator('.lf-close').click();
+
+  for (const mutation of ['score','flag','rerender','total','save','student','navigate']) {
+    await entry.goto(optionc+'/fill');
+    await previewFill();
+    await entry.locator('.lf-replace').check();
+    await entry.evaluate(change => {
+      const box = document.querySelectorAll('.points')[1];
+      if (change==='score') box.value='5';
+      if (change==='flag') box.parentElement.insertAdjacentHTML('beforeend','<input type="checkbox" checked>');
+      if (change==='rerender') box.replaceWith(box.cloneNode());
+      if (change==='total') document.querySelector('table').previousElementSibling.textContent='Assignment Total Points: 12';
+      if (change==='save') document.querySelector('main button').disabled=true;
+      if (change==='student') box.closest('tr').cells[0].textContent='Another Student';
+      if (change==='navigate') history.pushState({},'','/fill?change');
+    },mutation);
+    await entry.locator('.lf-confirm').click();
+    assert.deepEqual(await marks(), ['', mutation==='score'?'5':'7', ''],mutation+' invalidates all selections');
+    assert.equal(await entry.evaluate(()=>window.saves),0);
+  }
+
+  await entry.goto(optionc+'/fill');
+  await previewFill();
+  await entry.locator('.lf-replace').check();
+  await entry.locator('.lf-new').first().uncheck();
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(),['','6','9']);
+  assert.match(await entry.locator('#lulia-fill').innerText(), /unsaved/i);
+  assert.deepEqual(await entry.evaluate(()=>window.edited),[]);
+  assert.equal(await entry.evaluate(()=>window.saves),0);
+  await entry.locator('main button').click();
+  assert.equal(await entry.evaluate(()=>window.saves),1);
+
 
   // The current assignment page puts the class and term in one heading,
   // and prefixes the selected assignment with its date.
@@ -586,6 +631,36 @@ try {
     assert.deepEqual(await marks(), ['', '7', '']);
     await entry.locator('.lf-close').click();
   }
+  const mismatch = value => value.replace('Equivalent fractions', 'Fractions with tiles');
+  await previewFill(mismatch);
+  await entry.locator('.lf-class').click();
+  assert.equal(await entry.locator('.lf-confirm').count(),0);
+  await entry.locator('.lf-assignment').click();
+  assert.equal(await entry.locator('.lf-confirm').count(),1);
+  assert.deepEqual(await marks(), ['', '7', '']);
+  await entry.locator('.lf-back').click();
+  assert.ok(await entry.locator('.lf-go').isDisabled());
+  await entry.locator('.lf-close').click();
+  await previewFill(mismatch);
+  assert.equal(await entry.locator('.lf-class').count(),1);
+  await entry.locator('.lf-close').click();
+  await entry.evaluate(() => Object.assign(document.querySelector('#title').dataset,
+    {schoolName:'Practice School',accountId:'teacher1',sectionId:'section-b',schoolYear:'2026'}));
+  const withId = value => mismatch(value).replace('class-a','ac31f628-57ee-41ad-9562-f2bb2171a452');
+  await previewFill(withId);
+  await entry.locator('.lf-remember').check();
+  await entry.locator('.lf-class').click();
+  await entry.locator('.lf-assignment').waitFor();
+  await entry.locator('.lf-close').click();
+  await previewFill(withId);
+  assert.equal(await entry.locator('.lf-class').count(),0);
+  assert.equal(await entry.locator('.lf-assignment').count(),1,'Remembering the class cannot approve a title');
+  await entry.locator('.lf-forget').click();
+  await entry.locator('.lf-class').waitFor();
+  await entry.locator('.lf-close').click();
+  await previewFill(withId);
+  assert.equal(await entry.locator('.lf-class').count(),1);
+  await entry.locator('.lf-close').click();
   await setClass('Math 6');
   await entry.evaluate(() => document.querySelector('select').add(new Option('12/01/2026 Equivalent fractions', 'another')));
   await previewFill();
@@ -606,11 +681,84 @@ try {
   assert.deepEqual(await marks(), ['', '7', ''], 'Changed title stops a custom menu fill');
   await entry.locator('.lf-close').click();
   await entry.locator('a[href="/assignment/12"]').evaluate(link => { link.textContent = 'Equivalent fractions'; });
+  const targetLink = entry.locator('a[href*="/assignment/"]');
+  const unsafe = [];
+  await entry.locator('#title').evaluate(el => {el.dataset.className = 'Math 7';});
+  await previewFill();
+  if (await entry.locator('.lf-confirm,.lf-class,.lf-assignment').count()) unsafe.push('conflicting class');
+  await entry.locator('.lf-close').click();
+  await entry.locator('#title').evaluate(el => {delete el.dataset.className;});
+  await targetLink.evaluate(el => {el.dataset.assignmentTitle = el.innerText;});
+  await entry.locator('[role=combobox]').evaluate(el => {el.textContent = '12/15/2026 Wrong quiz';});
+  await previewFill();
+  if (await entry.locator('.lf-confirm,.lf-class,.lf-assignment').count()) unsafe.push('conflicting custom title');
+  await entry.locator('.lf-close').click();
+  await entry.locator('[role=combobox]').evaluate(el => {el.textContent = '12/15/2026 Equivalent fractions';});
+  await targetLink.evaluate(el => {delete el.dataset.assignmentTitle;});
+  await previewFill();
+  await targetLink.evaluate(el => {el.href = '/assignment/13';});
+  await entry.locator('.lf-confirm').click();
+  if ((await marks())[0] !== '') unsafe.push('changed assignment link');
+  await entry.locator('.lf-close').click();
+  await entry.evaluate(() => {
+    const boxes = document.querySelectorAll('.points');
+    boxes[0].value = boxes[2].value = '';
+    boxes[0].type = 'number';
+  });
+  await previewFill();
+  const numeric = entry.locator('.points').first();
+  await numeric.pressSequentially('1e');
+  assert.equal(await numeric.evaluate(el=>el.validity.badInput),true);
+  await entry.locator('.lf-confirm').click();
+  if ((await marks())[2] !== '') unsafe.push('incomplete number');
+  await entry.locator('.lf-close').click();
+  assert.deepEqual(unsafe,[]);
+  await numeric.fill('');
   await previewFill();
   await entry.locator('.lf-confirm').click();
-  assert.deepEqual(await marks(), ['8', '7', '9'], 'Only empty boxes may be filled');
+  assert.deepEqual(await marks(), ['8', '7', '9'], 'Unchecked replacements keep the original value');
   assert.deepEqual(await entry.evaluate(() => window.edited), []);
   assert.equal(await entry.evaluate(() => window.saves), 0, 'The teacher still saves grades');
+  // Exercise a whole transfer, using a class with mixed grades and all four OptionC flags.
+  await entry.goto(optionc + '/assignment-grades');
+  await entry.setContent(fill.replace('Grade 6 Math','Life Science 6B - Trimester 2')
+    .replace('Equivalent fractions','Cell structure slides')
+    .replace('<th>Points</th>','<th>Points</th><th>E</th><th>L</th><th>M</th><th>H</th><th>Comment</th>'));
+  const sample = [['Alex Finch','',9],['Sam Grove','8',9],['Robin Moss','0',7],['Jamie Park','10',10],
+    ['Parker Wells','',8,'M'],['Rory Hill','4',6,'L'],['Ali Ray','',6,'E'],['Jesse Gray','5',9,'H']];
+  await entry.evaluate(rows => {
+    const table = document.querySelector('table');
+    table.tBodies[0].replaceChildren();
+    for (const [name, before, , flag] of rows) {
+      const tr = table.tBodies[0].insertRow();
+      tr.insertCell().textContent = name;
+      tr.insertCell().innerHTML = '<input class="points">';
+      tr.querySelector('.points').value = before;
+      for (const code of 'ELMH') {
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = code === flag;
+        input.style.width = 'auto';
+        tr.insertCell().append(input);
+      }
+      tr.insertCell().innerHTML = '<input value="Keep">';
+    }
+  },sample);
+  await previewFill(() => ['Lulia scores\tCells working together\t10\t6th Grade Science\tscience\t9\tclass-a\treader-fill',
+    ...sample.map(([name,,score]) => name + '\t' + score)].join('\n'));
+  await entry.locator('.lf-class').click();
+  await entry.locator('.lf-assignment').click();
+  assert.equal(await entry.locator('.lf-replace').count(),2);
+  assert.equal(await entry.locator('.lf-new:checked').count(),1);
+  assert.equal(await entry.locator('.lf-replace:checked').count(),0);
+  for (const reason of ['Missing','Excused','Late','Hidden']) assert.match(await entry.locator('.lf-result').innerText(),new RegExp(reason));
+  await entry.locator('.lf-replace').first().check();
+  if (process.argv[3]) await entry.screenshot({path:resolve(process.argv[3])});
+  await entry.locator('.lf-confirm').click();
+  assert.deepEqual(await marks(), ['9','9','0','10','','4','','5']);
+  assert.equal(await entry.locator('tbody :checked').count(),4);
+  assert.deepEqual(await entry.locator('tbody td:last-child input').evaluateAll(els=>els.map(el=>el.value)),Array(8).fill('Keep'));
+  assert.equal(await entry.evaluate(()=>window.saves),0);
   console.log('Passed real Chrome toolbar checks for unrelated pages, blocked pop-ups, IXL, HMH and its eBook, OptionC import, and teacher-reviewed Fill.');
 } finally {
   await context.close();

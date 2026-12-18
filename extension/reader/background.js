@@ -1,9 +1,11 @@
+import {classPreference, pruneClassPreferences} from './optioncMatches.mjs';
 import { LULIA_ORIGIN, SCORE_TABLE_PATH, SCORE_TABLE_CLAIM, mapScoreTable, takeScoreTable } from './scoreTableImport.mjs';
 import { READER_SOURCE_CLAIM, cleanReaderSource, readerSourceToken } from './readerSourceTransfer.mjs';
 import { READER_VIDEO_CLAIM, readerVideoToken, cleanReaderVideo } from './reader-video-data.mjs';
 
 const instructions = 'Open a video, article, PDF, lesson, score table, IXL Score Grid, HMH Ed or OptionC grades page.';
 const transfers = new Map();
+const fillKey = tabId => 'optionc-fill:' + tabId;
 const pickerKey = (tabId) => 'score-table-picker:' + tabId;
 const trustedStorage = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
@@ -54,11 +56,12 @@ const busy = new Set();
 async function discardExpiredTransfers() {
   const entries = await chrome.storage.session.get(null);
   const now = Date.now();
-  const expired = Object.keys(entries).filter(key => /^video-transfer:\d+$/.test(key)
+  const expired = Object.keys(entries).filter(key => /^(?:video-transfer|optionc-fill):\d+$/.test(key)
     && !(entries[key]?.expires > now));
   if (expired.length) await chrome.storage.session.remove(expired);
 }
 discardExpiredTransfers().catch(() => {});
+trustedStorage.then(() => pruneClassPreferences(chrome.storage.local, Date.now())).catch(() => {});
 
 chrome.action.onClicked.addListener(async (tab) => {
   await discardExpiredTransfers().catch(() => {});
@@ -83,7 +86,7 @@ chrome.action.onClicked.addListener(async (tab) => {
       return;
     }
     if (vendorPage(url)) {
-      const [vendor] = await chrome.scripting.executeScript({ target, files: ['reader.js'], world: 'MAIN' });
+      const [vendor] = await chrome.scripting.executeScript({ target, files: ['reader.js'], world: /(^|\.)optionc\.com$/.test(url.hostname) ? 'ISOLATED' : 'MAIN' });
       if (vendor && vendor.result !== 'unsupported') {
         await feedback(tab.id, '', 'Run Lulia Reader on this page');
         return;
@@ -108,8 +111,14 @@ async function vendorAction(action, sender) {
     : /(^|\.)optionc\.com$/.test(url.hostname) ? ['fill_grades', 'import_grades'] : ['hmh'];
   if (!valid.includes(action)) return { error: instructions };
   const file = action === 'hmh' ? 'reader.js' : 'reader-' + action + '.js';
+  const fill = action === 'fill_grades';
+  if (fill) {
+    await chrome.storage.session.set({[fillKey(sender.tab.id)]: {
+      documentId:sender.documentId, origin:sender.origin, expires:Date.now() + 10 * 60_000,
+    }}).catch(() => {});
+  }
   const [response] = await chrome.scripting.executeScript({
-    target: { tabId: sender.tab.id, documentIds: [sender.documentId] }, files: [file], world: 'MAIN',
+    target: { tabId: sender.tab.id, documentIds: [sender.documentId] }, files: [file], world: fill ? 'ISOLATED' : 'MAIN',
   });
   if (response && response.result !== 'unsupported') return {};
   return { error: action === 'import_grades'
@@ -231,6 +240,11 @@ async function pickerMessage(message, sender) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id)) return false;
+  if (message?.type === 'optionc-class') {
+    trustedStorage.then(() => classPreference(chrome.storage, message, sender, Date.now()))
+      .then(reply, () => reply('unavailable'));
+    return true;
+  }
   if (['reader-video-select', 'reader-video-scores', 'reader-source-select', 'reader-vendor'].includes(message?.type)) {
     discardExpiredTransfers().catch(() => {});
     videoMessage(message, sender).then(reply, () => reply({ error: 'Click Lulia Reader again on the video page.' }));
@@ -250,8 +264,12 @@ chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
   if (message?.type === SCORE_TABLE_CLAIM) reply(takeScoreTable(transfers, message.id, sender, Date.now()));
 });
 
+chrome.tabs.onUpdated?.addListener((tabId, change) => {
+  if (change.status === 'loading' || change.url) chrome.storage.session.remove(fillKey(tabId)).catch(() => {});
+});
+
 chrome.tabs.onRemoved.addListener((tabId) => {
-  chrome.storage.session.remove([pickerKey(tabId), videoPicker(tabId), videoKey(tabId)]).catch(() => {});
+  chrome.storage.session.remove([fillKey(tabId), pickerKey(tabId), videoPicker(tabId), videoKey(tabId)]).catch(() => {});
   for (const [id, transfer] of transfers) {
     if (transfer.tabId === tabId) transfers.delete(id);
   }

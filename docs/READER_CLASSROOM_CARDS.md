@@ -1,4 +1,4 @@
-# Reader 1.3 release checks
+# Reader 1.3 and 1.4 release checks
 
 The seven classroom menus use the ordered registry in `dashboard/src/lib/readerActions.mjs`. The extension runs only on the toolbar click. A visible player is a discovery result. Source review and generation are separate operations. The production Store ID is `mbhfognbencdgpilbniopckpbkcjpfeb`. Keep the separate browser assistant unchanged.
 
@@ -21,7 +21,7 @@ Follow the [package commands](LULIA_READER_PILOT.md) with a fresh empty output d
 | PDF | Worksheet, Study guide, Quiz, Teaching slides | Select pages 2 and 5. Confirm page references and a fresh quiz. Check a scan, a locked file and over-limit text. |
 | Textbook | Lesson plan, Worksheet, Teaching slides, Exit ticket | Match program and permanent lesson ID. Check manual details, one period, changed ownership, schedule conflicts and approval. |
 | Scores | Import scores, Who needs support?, Reteach | Preview without writing. Check zeros, cutoff equality, skipped rows, native IXL scale, changed destination and no student details in practice. |
-| School gradebook | Import grades, Fill grades | Check transfer direction, stale class or assignment, row and point changes, locked cells, duplicate names, zero, cancellation and manual save. |
+| School gradebook | Import grades, Fill grades | Check transfer direction, stale class or assignment, row and point changes, locked cells, duplicate names, zero, cancellation and manual save. In Reader 1.4 verify two independent confirmations, class memory after restart, Forget, mismatched totals, individual replacements, unchanged rows and a changed selection aborting the whole apply. Use only fictional students. Verify a teacher save and reload in a permitted practice account before wider rollout. |
 
 On permitted live pages record separately whether Reader detected the player, found a usable source and produced the requested work. Check NASA SVS, NASA pages with other players, PBS and PBS KIDS, a Crash Course page, SciShow Kids, National Geographic, Amoeba Sisters, Khan Academy, TED-Ed and independent creators. Expect publisher-specific restrictions and topic-only routes. No arbitrary third-party URL fetching. Use authorized school accounts to verify IXL, HMH and OptionC. Automated fixtures do not establish live publisher or managed Chrome compatibility.
 

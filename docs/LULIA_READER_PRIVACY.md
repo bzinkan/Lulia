@@ -1,6 +1,6 @@
 # Lulia Reader privacy policy
 
-Updated December 13, 2026. This policy covers the Lulia Reader Chrome extension from Lulia Lesson Lab.
+Updated December 17, 2026. This policy covers the Lulia Reader Chrome extension from Lulia Lesson Lab.
 
 Click Reader on a teaching source, score report or supported IXL, HMH Ed or OptionC page to start. Chrome grants temporary access to the tab you click so the extension can run its packaged reader there. You choose whether to share a school record with your Lulia class or fill a grade in OptionC. Use school information you are authorized to handle.
 
@@ -14,9 +14,11 @@ Click Reader on a teaching source, score report or supported IXL, HMH Ed or Opti
 - **IXL Score Grid.** The grid brings student names, skills, SmartScores, question counts, practice time and available standards into your Lulia tab. Lulia matches names to the selected class in your browser. When you confirm the import, Lulia saves the chosen skill data and scores against the matched students in your gradebook.
 - **HMH Ed and Student eBook.** The reader brings lesson titles, links, standards, I Can statements and details of available materials to Lulia for your class. Clicking in the Student eBook reads its table of contents in your browser so Lulia can save lesson page references. Lulia may use an AI service to suggest calendar matches from instructional titles and calendar text with roster names removed. You choose the matches to keep. Saved lesson titles and I Can statements can also inform lesson planning.
 - **Import from OptionC.** Student names, assignment headings and scores from the class gradebook are handed to the Lulia tab. When you choose a Lulia class and request a review, the dashboard sends the grade file to the Lulia service to prepare your preview. Your confirmation saves selected scores in your class.
-- **Fill an OptionC assignment.** You paste the score list into the reader on that assignment. Fill places matched scores in empty Points boxes. You review them and decide when to press Save Grades in OptionC. An optional spelling check sends names to your Lulia tab. If you confirm a correction, Lulia updates your roster and returns the agreed pair to the OptionC page.
+- **Fill an OptionC assignment.** You paste the score list into the reader on that assignment. Reader 1.4 lets you confirm different labels for the open class and assignment. You can fill blank scores and explicitly select existing numeric scores to replace. You decide when to press Save Grades in OptionC. Assignment approval lasts for one preview.
 
 ## Storage, sharing and choices
+
+If you choose **Remember this class on this browser**, Reader keeps hashed comparison values for the Lulia class, OptionC site, school, class and term, plus available year, section and account details. This preference stays in this Chrome profile and excludes student names, scores and assignments. It expires after at most 120 days or at the known term end if earlier. Reader removes expired records on startup or lookup. Use **Forget** for one link or **Forget all class matches on this browser** in Fill grades.
 
 The extension holds the selected names and scores in memory during the handoff. If you choose Remember these columns, Chrome keeps the site origin, a layout fingerprint, the column positions, and the score format on this browser. You can clear the preference from the picker. The dashboard can remember setup and matching preferences. Lulia maintains class records you add to your account. Score-table, IXL, and OptionC score processing uses deterministic code. Lulia uses registered service providers for purposes such as hosting and the instructional features described above. Lulia does not sell personal information or show ads. Its handling of information obtained through the extension follows the Chrome Web Store Limited Use requirements. [Limited Use policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use)
 

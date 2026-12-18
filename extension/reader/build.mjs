@@ -13,7 +13,7 @@ if (!output || !isAbsolute(output) || (existsSync(output) && readdirSync(output)
 
 const code = luliaBookmarkCode('https://lulialessonlab.com', 'extension');
 mkdirSync(output, { recursive: true });
-for (const name of ['manifest.json', 'background.js', 'score-table.js', 'manual.html']) {
+for (const name of ['manifest.json', 'background.js', 'optioncMatches.mjs', 'score-table.js', 'manual.html']) {
   copyFileSync(new URL(name, import.meta.url), join(output, name), constants.COPYFILE_EXCL);
 }
 

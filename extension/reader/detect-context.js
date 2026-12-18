@@ -23,7 +23,7 @@ export function detectContext(url, sensitive, restricted, clips, reading) {
       || all('h1,h2,h3').some(el => /\bgrade\s*book\b|\bclass grades\b/i.test(el.innerText))
       || table.some(el => /grade.?book|class.?grades/i.test(el.id + ' ' + el.getAttribute('aria-label'))));
     return fill || gradebook ? [option('gradebook', fill ? 'Fill this assignment' : 'School gradebook',
-      fill ? 'OptionC · Check empty cells before saving' : 'OptionC · Review in Lulia',
+      fill ? 'OptionC · Review scores before saving' : 'OptionC · Review in Lulia',
       { vendor: true, only: fill ? 'fill_grades' : 'import_grades' })] : [];
   }
   if (!url.port && /^(www\.)?hmhco\.com$/.test(url.hostname)) {

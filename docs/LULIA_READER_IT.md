@@ -18,3 +18,9 @@ Reader 1.3 adds [classroom cards](LULIA_READER_TEACHERS.md) under the existing t
 - The selected names and scores go to the designated Lulia review tab after the teacher clicks **Review in Lulia**. Lulia receives the rows for preview after the teacher chooses a class. Lulia keeps scores the teacher imports. The score-table workflow uses deterministic matching. [Reader privacy policy](LULIA_READER_PRIVACY.md) · [Lulia service policy](https://lulialessonlab.com/privacy)
 
 Teachers whose Chrome profile blocks installation can use **Gradebook → Import scores** with CSV or Excel. For support, share the Chrome version and the step that failed. Leave student names and school-report screenshots out of the request. [Contact Lulia support](mailto:bzinkan@school-pilot.net)
+
+## OptionC grade review in Reader 1.4
+
+A teacher can confirm a class and a differently titled assignment for a single transfer. Reader checks the open form again before applying the selected scores. Existing scores require individual selection. Only the teacher saves. The bookmark continues to fill empty boxes.
+
+The optional class preference stays in the current Chrome profile under the existing storage permission. It holds two comparison digests, a flag for a fully identified class and an expiry. The limit is 120 days or the known term end if earlier. No student data or assignment decisions are stored in the preference. On a shared profile leave Remember unchecked. Use **Fill grades → Forget all class matches on this browser** and confirm to clear class preferences without affecting score table settings.

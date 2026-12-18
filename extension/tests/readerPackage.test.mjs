@@ -15,7 +15,7 @@ test('Store build packages only the action, icons and canonical production reade
   const output = mkdtempSync(join(tmpdir(), 'lulia-reader-test-'));
   t.after(() => rmSync(output, { recursive: true, force: true }));
   execFileSync(process.execPath, [build, output]);
-  assert.deepEqual(readdirSync(output).sort(), ['background.js', 'font-licenses.txt', 'icons', 'manifest.json', 'reader-video-data.mjs',
+  assert.deepEqual(readdirSync(output).sort(), ['background.js', 'optioncMatches.mjs', 'font-licenses.txt', 'icons', 'manifest.json', 'reader-video-data.mjs',
     'reader.js', 'scoreTableImport.mjs', 'score-table.js', 'video-picker.js',
     'readerActions.mjs', 'readerSourceTransfer.mjs', 'manual.html',
     ...['import_scores','reteach','support','import_grades','fill_grades'].map(a => 'reader-' + a + '.js')].sort());
