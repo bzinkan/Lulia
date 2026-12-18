@@ -8,6 +8,7 @@ game_session_manager when question_source.type == 'custom'.
 Reusable beyond games — any feature that needs cheap, fast MCQ generation
 keyed to a topic can call generate_questions().
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -16,7 +17,7 @@ import re
 from typing import Optional
 
 log = logging.getLogger(__name__)
-HAIKU = "claude-haiku-5-5"
+HAIKU = model_for("fast")
 
 
 def generate_questions(
@@ -46,12 +47,7 @@ def generate_questions(
     """
     api_key = llm_api_key()
     if not api_key:
-        return {"success": False, "error": "ANTHROPIC_API_KEY not set"}
-
-    try:
-        import anthropic
-    except ImportError:
-        return {"success": False, "error": "anthropic package not installed"}
+        return {"success": False, "error": "OPENAI_API_KEY not set"}
 
     client = get_client(api_key=api_key)
 
@@ -109,7 +105,7 @@ Rules:
         except json.JSONDecodeError:
             match = re.search(r"\[[\s\S]*\]", text)
             if not match:
-                return {"success": False, "error": "Haiku did not return valid JSON"}
+                return {"success": False, "error": "OpenAI did not return valid JSON"}
             questions = json.loads(match.group())
 
         if not isinstance(questions, list) or len(questions) == 0:
@@ -137,5 +133,5 @@ Rules:
 
         return {"success": True, "questions": normalized}
     except Exception as e:
-        log.error(f"[QuestionGen] Haiku call failed: {e}")
+        log.error(f"[QuestionGen] OpenAI call failed: {type(e).__name__}")
         return {"success": False, "error": str(e)}

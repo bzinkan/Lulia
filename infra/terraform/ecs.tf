@@ -45,11 +45,12 @@ locals {
     EMAIL_BACKEND              = "sendgrid"
     EMAIL_FROM                 = local.email_from
     WORKSHEET_RENDERER         = "python"
-    LLM_PROVIDER               = "openai"
     OPENAI_MAIN_MODEL          = "gpt-6.1-terra"
     OPENAI_FAST_MODEL          = "gpt-6-luna"
-    ANTHROPIC_SONNET_MODEL     = "claude-sonnet-5-5"
-    ANTHROPIC_QA_MODEL         = "anthropic:claude-sonnet-5-5"
+    OPENAI_QA_MODEL            = "gpt-6.2-sol"
+    OPENAI_COMPLEX_MODEL       = "gpt-6.2-sol"
+    OPENAI_ADVANCED_MODEL      = "gpt-6.3-astra"
+    OPENAI_ALLOWANCE_USD       = "500"
     # The name on a paper with no code, read by Amazon Textract (Phase 189, docs/NAME_READER.md). Off until
     # both variables are true; the API refuses to start with the reader on and the opt-out not confirmed.
     NAME_READER            = var.name_reader ? "textract" : "off"
@@ -63,7 +64,7 @@ locals {
   api_secret_names = concat(
     ["JWT_SECRET", "ADMIN_PASSWORD", "TOKEN_ENCRYPTION_KEY", "INNGEST_SIGNING_KEY", "INNGEST_EVENT_KEY",
     "GOOGLE_INTEGRATION_ENCRYPTION_KEY"],
-    [for name in var.external_secret_names : name if !contains(local.drive_picker_parameters, name)],
+    [for name in var.external_secret_names : name if name != "ANTHROPIC_API_KEY" && !contains(local.drive_picker_parameters, name)],
   )
 
   api_container_base = {

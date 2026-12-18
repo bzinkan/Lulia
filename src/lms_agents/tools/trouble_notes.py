@@ -15,6 +15,7 @@ ignores it, and a class can turn suggestions off.
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import os
@@ -132,7 +133,7 @@ def student_notes(cur, teacher_id: str, class_id: str, student_id: str) -> dict[
     codes = sorted({n["focus"]["code"] for n in notes.values() if n.get("focus")})
     if codes:
         try:
-            words = lookup_standard_descriptions(cur, codes)
+            words = lookup_standard_descriptions(cur, codes, teacher_id=teacher_id, class_id=class_id)
         except Exception:  # noqa: BLE001 - wording is a help, never a failure
             words = {}
         for note in notes.values():
@@ -297,7 +298,7 @@ RULES:
         model = client or get_client(api_key=llm_api_key())
         with usage_context(agent="report_comment", teacher_id=teacher_id):
             response = model.messages.create(
-                model=os.environ.get("ANTHROPIC_COMMENT_MODEL") or "claude-haiku-5-5", max_tokens=400,
+                model=os.environ.get("OPENAI_COMMENT_MODEL") or model_for("fast"), max_tokens=400,
                 system="You write short report card comments for a teacher, from facts only.",
                 messages=[{"role": "user", "content": prompt}],
             )

@@ -11,6 +11,7 @@ Uses Claude Haiku to parse document structure and extract:
 - Standards/topics per unit or week
 - Assessment weeks
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import csv
 import io
@@ -51,14 +52,13 @@ def parse_pacing_with_claude(full_text: str, subject: str | None = None) -> list
     """
     api_key = llm_api_key()
     if not api_key:
-        log.warning("ANTHROPIC_API_KEY not set — skipping pacing extraction")
+        log.warning("OPENAI_API_KEY not set — skipping pacing extraction")
         return []
 
     try:
-        import anthropic
         client = get_client(api_key=api_key)
     except Exception as e:
-        log.warning(f"Failed to init Anthropic client: {e}")
+        log.warning(f"Failed to initialize OpenAI client: {e}")
         return []
 
     # Truncate to fit context window (~100k chars is safe for Haiku)
@@ -87,7 +87,7 @@ Respond ONLY with the JSON array, no other text."""
 
     try:
         response = client.messages.create(
-            model="claude-haiku-5-5",
+            model=model_for("fast"),
             max_tokens=4096,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -99,7 +99,7 @@ Respond ONLY with the JSON array, no other text."""
             log.info(f"  Extracted {len(entries)} calendar entries from curriculum")
             return entries
         else:
-            log.warning("  Could not extract JSON from Claude response")
+            log.warning("  Could not extract JSON from OpenAI response")
             return []
     except Exception as e:
         log.warning(f"  Pacing extraction failed: {e}")

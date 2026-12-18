@@ -313,7 +313,10 @@ def write(work_order: dict, *, client=None) -> dict:
     codes = [str(c) for c in order.get("standards_ids") or []]
     meanings = {s["code"]: s["description"] for s in order.get("catalog_standards", [])}
     if codes and not meanings:
-        meanings = lookup_standard_descriptions(None, codes)
+        meanings = lookup_standard_descriptions(
+            None, codes, teacher_id=order.get("teacher_id"), class_id=order.get("class_id"),
+            grade=order.get("grade_level"), subject=order.get("subject"),
+        )
     plans = [] if plain or order.get("reader_source") else crew.search_teacher_plans(order.get("topic") or "", str(order["teacher_id"]), order.get("class_id"))
     limits = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
     limits += "\n" + create_catalog.teaching_direction(work_order)

@@ -393,10 +393,10 @@ async def generate_image_endpoint(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Generate an educational image using DALL-E 3."""
+    """Generate an educational image using Sunburst."""
     req.teacher_id = teacher_id
-    openai_key = os.environ.get("OPENAI_API_KEY")
-    if not openai_key:
+    from src.lms_agents.tools.claude_client import llm_api_key
+    if not llm_api_key():
         return JSONResponse({"error": "OPENAI_API_KEY not set"}, status_code=503)
 
     # Build an educational prompt with style guidance
@@ -424,28 +424,28 @@ async def generate_image_endpoint(
         f"The image must be educationally accurate. White background. No watermarks."
     )
 
+    from src.lms_agents.tools.image_usage import get_image_client, image_call
+    from src.lms_agents.tools.llm_usage import usage_context
+    from src.lms_agents.tools.model_roles import IMAGE
+    from src.lms_agents.tools.roster_privacy import load_roster
+    from src.lms_agents.tools.week_focus import scrub_students
+
+    # Keep the old portrait/landscape choices working, and bound request sizes.
+    size = {"1792x1024": "1536x1024", "1024x1792": "1024x1536"}.get(req.size, req.size)
+    if size not in ("1024x1024", "1536x1024", "1024x1536"):
+        return JSONResponse({"error": "Unsupported image size."}, status_code=422)
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=openai_key)
-
-        response = client.images.generate(
-            model="dall-e-3",
-            prompt=full_prompt,
-            size=req.size,
-            quality="standard",
-            n=1,
-        )
-
-        image_url = response.data[0].url
-
-        # Download the image and store in MinIO
-        img_resp = httpx.get(image_url, follow_redirects=True, timeout=60)
-        img_resp.raise_for_status()
-        image_data = img_resp.content
-
-    except Exception as e:
-        log.error(f"[Images] DALL-E generation failed: {e}")
-        return JSONResponse({"error": f"Image generation failed: {e}"}, status_code=500)
+        import base64
+        with conn.cursor() as cur:
+            safe_prompt = scrub_students(load_roster(cur, teacher_id).hide(full_prompt))
+        client = get_image_client(timeout=120)
+        with usage_context(teacher_id=teacher_id, agent="image_library"):
+            response = image_call(client.images.generate, "image_generate", model=IMAGE,
+                                  prompt=safe_prompt, size=size, quality="high", n=1)
+        image_data = base64.b64decode(response.data[0].b64_json, validate=True)
+    except Exception as exc:
+        log.warning("[Images] Image generation failed (%s)", type(exc).__name__)
+        return JSONResponse({"error": "Image generation failed."}, status_code=502)
 
     # Upload to MinIO
     image_id = str(uuid4())

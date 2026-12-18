@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 PREFIX = "/lulia/prod"
-COPIED = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_GEMINI_API_KEY")
+COPIED = ("OPENAI_API_KEY", "GOOGLE_GEMINI_API_KEY")
 PLACEHOLDER_STARTS = ("your-", "change-me", "unset", "sk_test_your")
 
 

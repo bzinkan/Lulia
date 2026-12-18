@@ -77,8 +77,16 @@ def test_generate_accommodation_keeps_template_and_theme(teaching_data, monkeypa
         )
 
     adapted = {"title": "Addition", "questions": [{**questions[0], "question_text": "Add the numbers."}]}
-    text = SimpleNamespace(type="text", text=json.dumps(adapted))
-    model = Mock(return_value=SimpleNamespace(content=[text]))
+
+    from src.lms_agents.tools.llm_usage import current_context
+    responses = iter([adapted, {"supports_ok": True, "verified_numbers": [1]}])
+    contexts = []
+
+    def reply(**kwargs):
+        contexts.append(current_context())
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(next(responses)))])
+
+    model = Mock(side_effect=reply)
     monkeypatch.setattr(accommodation_engine, "get_client", lambda **_: SimpleNamespace(
         messages=SimpleNamespace(create=model),
     ))
@@ -92,17 +100,32 @@ def test_generate_accommodation_keeps_template_and_theme(teaching_data, monkeypa
         })
 
     assert response.status_code == 200, response.text
-    model.assert_called_once()
-    expected = {**adapted, "instructions": "", "_font_size_min": 14}
+    assert model.call_count == 2
+    writer, checker = (call.kwargs for call in model.call_args_list)
+    assert writer["model"] != checker["model"]
+    assert [ctx["agent"] for ctx in contexts] == ["accommodation", "accommodation_review"]
+    assert all(str(ctx["teacher_id"]) == owner and str(ctx["assignment_id"]) == original_id for ctx in contexts)
+    assert owner not in repr(model.call_args_list) and original_id not in repr(model.call_args_list)
+    checked = json.loads(checker["messages"][0]["content"])
+    assert checked["adapted"]["questions"] == adapted["questions"]
+    assert checked["original"]["questions"] == questions
+    expected = {**adapted, "questions": [{**adapted["questions"][0], "points": 1}],
+                "instructions": "", "_font_size_min": 14}
     version = response.json()["accommodation_versions"][0]
     assert version["status"] == "complete"
     assert "Add the numbers." in version["student_html"]
     with closing(get_connection()) as conn, conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT teacher_id, output_template_id, design_theme, content_json FROM assignments WHERE assignment_id = %s",
+            "SELECT teacher_id, output_template_id, design_theme, content_json, answer_key "
+            "FROM assignments WHERE assignment_id = %s",
             (version["assignment_id"],),
         )
-        assert cur.fetchone() == (owner, "exit_ticket", "modern_clean", expected)
+        saved = cur.fetchone()
+        assert saved[:4] == (owner, "exit_ticket", "modern_clean", expected)
+        key = saved[4]
+        assert key["total_points"] == 1
+        item, = key["answer_key"]
+        assert (item["question_number"], item["correct_answer"], item["points"]) == (1, "7", 1)
 
 
 def test_format_only_profile_skips_model(monkeypatch):

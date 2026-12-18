@@ -1,0 +1,75 @@
+"""Teacher-selected teaching preferences. Never store inferred or free-form notes here."""
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+Support = Literal["clear_steps", "worked_example", "everyday_context", "reasoning"]
+FIELD = "instructional_supports"
+_LABELS = {
+    "clear_steps": "Give directions one step at a time",
+    "worked_example": "Show a worked example before worksheet practice",
+    "everyday_context": "Use familiar, everyday situations",
+    "reasoning": "Ask students to explain their thinking",
+}
+_RULES = {
+    "clear_steps": "Use brief, ordered directions with one action per step.",
+    "worked_example": "Model one different example before independent practice. Never solve a student task.",
+    "everyday_context": "When appropriate, ground an example in a familiar everyday situation.",
+    "reasoning": "When the requested task allows it, invite students to justify a choice or explain a step.",
+}
+_EXCLUSIONS = {
+    "clear_steps": r"steps?|directions?|instructions?",
+    "worked_example": r"examples?|tutorials?|hints?|introductions?|intros?|scaffolds?",
+    "everyday_context": r"contexts?|stories|story problems?|word problems?|real[- ](?:life|world)(?: examples?)?",
+    "reasoning": r"reasoning|explanations?|explaining|justifications?|written responses?",
+}
+
+
+def choices() -> list[dict]:
+    return [{"id": key, "label": label} for key, label in _LABELS.items()]
+
+
+def selected(prefs) -> list[str]:
+    raw = prefs.get(FIELD) if isinstance(prefs, dict) else None
+    return [key for key in _LABELS if isinstance(raw, list) and key in raw]
+
+
+def for_request(prefs, request: str) -> list[str]:
+    """A one-time opt-out cannot mutate the class settings."""
+    words = str(request or "").lower()
+    if re.search(r"\b(?:(?:ignore|skip|without|no) (?:the |my )?(?:class )?(?:preferences|defaults|supports)"
+                 r"|(?:just|only) (?:the )?(?:questions|problems)|(?:questions|problems) only)\b", words):
+        return []
+    return [key for key in selected(prefs) if not re.search(
+        r"\b(?:no|without|omit|skip|avoid|remove|exclude|do not include|don['’]t include) "
+        r"(?:(?:a|an|the|any|extra|worked|sample|step-by-step) ){0,3}(?:" + _EXCLUSIONS[key] + r")\b", words)]
+
+
+def apply(order: dict, prefs, request: str = "") -> None:
+    """Attach only validated IDs. Preserve explicit choices, assessments and isolated source jobs."""
+    template = order.get("output_template_id")
+    if (order.get("student_support") == "questions_only" or order.get("no_standards") or order.get("browser_material") or order.get("reader_source")
+            or order.get("shape_reference") or order.get("assessment_plan")
+            or template not in ("teacher_guide", "worksheet", "warm_up", "exit_ticket", "student_slides")):
+        return
+    supports = for_request(prefs, request or order.get("original_prompt") or order.get("topic"))
+    if "worked_example" in supports and template != "teacher_guide":
+        # The existing tutorial path has its own rendering, quality checks and length limit.
+        if template == "worksheet" and not order.get("student_support") and order.get("delivery") != "student_slides":
+            order["student_support"] = "tutorial"
+        else:
+            supports.remove("worked_example")
+    if supports:
+        order[FIELD] = supports
+
+
+def guidance(data: dict, *, planning: bool = False) -> str:
+    selected_ids = selected(data)
+    if not planning and data.get("output_template_id") != "teacher_guide":
+        selected_ids = [key for key in selected_ids if key != "worked_example"]
+    if not selected_ids:
+        return ""
+    return ("\nCLASS PREFERENCES for new instruction and practice only. The teacher's current request, "
+            "chosen format, sources, timing and question count always take priority. Never add assessment hints. "
+            + " ".join(_RULES[key] for key in selected_ids))

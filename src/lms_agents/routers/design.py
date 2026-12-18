@@ -1,4 +1,5 @@
 """Design Studio routes — custom templates CRUD + AI Fill + Content Generation."""
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -9,7 +10,6 @@ from pathlib import Path
 from typing import Optional
 from uuid import UUID, uuid4
 
-import anthropic
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 import psycopg2
@@ -308,9 +308,7 @@ async def list_components():
 # Content Generation + Export endpoints (Design Studio v2)
 # ---------------------------------------------------------------------------
 
-SONNET = os.environ.get("ANTHROPIC_DESIGN_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-)
+SONNET = os.getenv("OPENAI_DESIGN_MODEL") or model_for("routine")
 
 
 class GenerateContentRequest(BaseModel):
@@ -359,7 +357,7 @@ def _suggest_standards_for_topic(
     )
     try:
         resp = client.messages.create(
-            model="claude-haiku-5-5",
+            model=model_for("fast"),
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -501,7 +499,7 @@ async def generate_content(
     api_key = llm_api_key()
     if not api_key:
         return JSONResponse(
-            {"error": "ANTHROPIC_API_KEY not configured"},
+            {"error": "OPENAI_API_KEY not configured"},
             status_code=503,
         )
 
@@ -613,13 +611,13 @@ Return ONLY the JSON object, no markdown fences."""
         text = re.sub(r"\n?```\s*$", "", text)
         content = json.loads(text)
     except json.JSONDecodeError as e:
-        log.error(f"[Design] Failed to parse Claude response: {e}")
+        log.error(f"[Design] Failed to parse OpenAI response: {type(e).__name__}")
         return JSONResponse(
             {"error": "AI returned invalid JSON — please retry"},
             status_code=502,
         )
     except Exception as e:
-        log.error(f"[Design] Claude content generation failed: {e}")
+        log.error(f"[Design] OpenAI content generation failed: {type(e).__name__}")
         return JSONResponse(
             {"error": f"Content generation failed: {e}"},
             status_code=502,

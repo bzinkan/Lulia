@@ -1,8 +1,9 @@
 """
 Unified Gemini Client — shared by Slides, Forms, and any future Gemini integrations.
 
-Uses Gemini Flash for content generation. Falls back to Claude Haiku if Gemini fails.
+Uses Gemini Flash for content generation. Falls back to the OpenAI fast model if Gemini fails.
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import provider_attempt, record_gemini, usage_context
 import json
@@ -53,23 +54,22 @@ def generate_with_gemini_json(prompt: str, model: str | None = None) -> dict | l
 
 def generate_with_fallback(prompt: str, model: str | None = None) -> str:
     """
-    Try Gemini first, fall back to Claude Haiku if Gemini fails.
+    Try Gemini first, fall back to the OpenAI fast model if Gemini fails.
     Returns the text response from whichever provider succeeds.
     """
     try:
         return generate_with_gemini(prompt, model)
     except Exception as e:
-        log.warning("[Gemini] Failed (%s), falling back to Claude Haiku", type(e).__name__)
+        log.warning("[Gemini] Failed (%s), falling back to the OpenAI fast model", type(e).__name__)
 
-    # Fallback: Claude Haiku
+    # Fallback: the OpenAI fast model
     api_key = llm_api_key()
     if not api_key:
-        raise ValueError("Both Gemini and Anthropic API keys are unavailable")
+        raise ValueError("Both Gemini and OpenAI API keys are unavailable")
 
-    import anthropic
     client = get_client(api_key=api_key)
     resp = client.messages.create(
-        model="claude-haiku-5-5",
+        model=model_for("fast"),
         max_tokens=4096,
         messages=[{"role": "user", "content": prompt}],
     )
@@ -77,7 +77,7 @@ def generate_with_fallback(prompt: str, model: str | None = None) -> str:
 
 
 def generate_json_with_fallback(prompt: str, model: str | None = None) -> dict | list:
-    """Try Gemini for JSON, fall back to Claude Haiku."""
+    """Try Gemini for JSON, fall back to the OpenAI fast model."""
     text = generate_with_fallback(prompt, model)
     text = text.strip()
     text = re.sub(r"^```(?:json)?\s*\n?", "", text)

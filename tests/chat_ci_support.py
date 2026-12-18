@@ -10,7 +10,7 @@ def live_chat_enabled():
         return False
     if os.getenv("LULIA_LIVE_CHAT_TESTS") != "1":
         return False
-    assert os.getenv("ANTHROPIC_API_KEY"), "Live chat tests require a local Anthropic key"
+    assert os.getenv("OPENAI_API_KEY"), "Live chat tests require a local OpenAI key"
     return True
 
 

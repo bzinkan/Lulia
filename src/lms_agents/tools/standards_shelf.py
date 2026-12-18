@@ -17,6 +17,7 @@ from src.lms_agents.tools.curriculum_units import _natural_key, load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 from src.lms_agents.tools.standards_match import code_key, standards_subject
+from src.lms_agents.tools.standards_coverage import coverage_for
 
 MAX_OWN = 1500
 
@@ -32,7 +33,9 @@ def _class_row(cur, class_id: str) -> dict:
 
 
 def loaded_states(cur) -> list[str]:
-    cur.execute("SELECT DISTINCT state_code FROM standards_frameworks WHERE tier = 'state' AND is_active AND state_code IS NOT NULL")
+    cur.execute("""SELECT DISTINCT state_code FROM standards_frameworks f
+                    WHERE tier = 'state' AND is_active AND state_code IS NOT NULL
+                      AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)""")
     return sorted(row["state_code"] for row in cur.fetchall())
 
 
@@ -98,6 +101,7 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
         state = (state_code or home or "").strip().upper() or None
         grade, subject = str(info.get("grade_level") or "").strip(), str(info.get("subject") or "").strip()
         base = {"state_code": state, "home_state": home, "states": states, "class_grade": grade, "subject": subject,
+                "coverage": {"status": "unavailable", "count": 0},
                 "framework_name": None, "note": None, "units": [], "totals": _totals([])}
         if not state or not grade or not subject:
             return base
@@ -111,7 +115,8 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
         conn.close()
     units = [{"unit_id": unit["unit_id"], "name": unit["name"], "strand": unit["strand"],
               "standards": [_view(s, cover) for s in unit["standards"]]} for unit in loaded["units"]]
-    return {**base, "available_tier": loaded.get("available_tier"), "is_fallback": loaded["is_fallback"], "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
+    review = coverage_for(state, grade, loaded.get("subject") or subject, standards, course=loaded.get("course_name"))
+    return {**base, "coverage": review, "available_tier": loaded.get("available_tier"), "is_fallback": loaded["is_fallback"], "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
 
 
 def own_shelf(class_id: str, *, everything: bool = False) -> dict[str, Any]:
@@ -162,7 +167,7 @@ def own_shelf(class_id: str, *, everything: bool = False) -> dict[str, Any]:
         for unit in fw["units"]:
             unit["standards"].sort(key=lambda s: _natural_key(s["code"]))
     listed = list(frameworks.values())
-    return {"class_grade": str(info.get("grade_level") or ""), "subject": str(info.get("subject") or ""), "everything": everything,
+    return {"coverage": {"status": "custom"}, "class_grade": str(info.get("grade_level") or ""), "subject": str(info.get("subject") or ""), "everything": everything,
             "frameworks": [fw for fw in listed if fw["active"]], "removed": [fw for fw in listed if not fw["active"]],
             "totals": _totals([unit for fw in listed if fw["active"] for unit in fw["units"]])}
 

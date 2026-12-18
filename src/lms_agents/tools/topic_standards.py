@@ -14,6 +14,7 @@ Science" practices that Curriculum leaves out, the alternate-assessment ladders,
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import logging
 import os
 import re
@@ -194,7 +195,7 @@ RULES:
 Return ONLY a JSON object: {{"codes": ["CODE"]}}"""
     try:
         model = client or get_client(api_key=llm_api_key())
-        model_id = os.environ.get("ANTHROPIC_LESSON_STANDARDS_MODEL") or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")
+        model_id = os.getenv("OPENAI_LESSON_STANDARDS_MODEL") or model_for("routine")
         with usage_context(agent="topic_standards", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=400,

@@ -471,7 +471,7 @@ def test_modification_instructions_use_structured_visuals_for_refine():
     assert not any("[DRAWING]" in line for line in structured) and any("`visual`" in line for line in structured)
     assert any("grade 2" in line for line in structured)      # 4 - 2
     assert modification_instructions({"modifications": {}}) == []
-    assert any("grade -1" in line for line in modification_instructions(DEFAULT_PROFILES["ell_beginner"], "1"))
+    assert any("one action" in line for line in modification_instructions(DEFAULT_PROFILES["ell_beginner"], "1"))
 
 
 def test_render_python_view_folds_the_key_without_mutating_content():

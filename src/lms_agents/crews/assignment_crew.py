@@ -3,7 +3,7 @@ Assignment Generation Crew — 6-step sequential chain.
 
 Curriculum Agent → Pedagogy Director → Content Agent → Rubric Agent → QA Agent → Format Agent
 
-Uses the Anthropic SDK directly for each agent step. Each agent is a
+Uses the shared OpenAI client for each agent step. Each agent is a
 focused prompt that receives the previous agent's output as context.
 
 The Pedagogy Director is a grade-band expert that produces a Pedagogy Brief
@@ -13,6 +13,8 @@ crew falls back to un-constrained generation.
 
 QA rejection loop: if QA rejects, Content re-runs with revision notes (max 2 retries).
 """
+from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import usage_context
 import json
@@ -21,13 +23,12 @@ import os
 import re
 from uuid import uuid4
 
-import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.math_notation import plain_fields, unreadable_fields
-from src.lms_agents.tools.grade_levels import grade_label, grade_to_int, grade_overlap_sql, grade_overlap_named
-from src.lms_agents.tools.standards_match import match_topic, standards_subject
+from src.lms_agents.tools.grade_levels import grade_label, grade_to_int, grade_overlap_named
+from src.lms_agents.tools.standards_match import match_topic, resolve_standard_rows, standards_subject
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
@@ -37,7 +38,7 @@ from src.lms_agents.tools.pedagogy_director import (
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
 from src.lms_agents.tools import chat_pictures, create_catalog, grade_line, math_notation, picture_library, sheet_level, textbook_sheets, week_figures
-from src.lms_agents.tools import student_support, week_story
+from src.lms_agents.tools import class_supports, lesson_collection, student_support, week_story
 from src.lms_agents.tools.math_figures import MATH_QA_GUIDE, MATH_VISUAL_GUIDE, math_visual_issues
 from src.lms_agents.tools.punnett_square import valid_parents
 from src.lms_agents.tools import diagram_library
@@ -45,14 +46,10 @@ from src.lms_agents.tools.visual_renderer import tidy_picture_choices, unlisted_
 
 log = logging.getLogger(__name__)
 
-SONNET = os.environ.get("ANTHROPIC_ASSIGNMENT_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-)
-HAIKU = "claude-haiku-5-5"
-# QA Agent judge. Follows the Sonnet-tier model unless pinned, so production is
-# unchanged; pin it (ANTHROPIC_QA_MODEL=claude-sonnet-5-5) when comparing content
-# models so the same judge scores every run instead of each model grading itself.
-QA_MODEL = os.environ.get("ANTHROPIC_QA_MODEL") or SONNET
+# Keep the routine tier separate from worksheet experiments. Other modules import these aliases.
+SONNET = model_for("routine")
+HAIKU = model_for("fast")
+QA_MODEL = model_for("qa")
 # Standards auto-matched from the topic when a work order selects none. Four,
 # not six: for "comparing fractions" the 5th and 6th keyword hits were the
 # decomposition and mixed-number standards, and half the worksheet drifted
@@ -993,17 +990,17 @@ def hold_question_count(content: dict, wanted) -> int:
     return len(questions) - wanted
 
 
-def _get_client() -> anthropic.Anthropic:
+def _get_client() -> OpenAIMessagesClient:
     return get_client(api_key=llm_api_key())
 
 
-def _call_claude(client: anthropic.Anthropic, model: str, system, user: str, max_tokens: int = 4096,
+def _call_claude(client: OpenAIMessagesClient, model: str, system, user: str, max_tokens: int = 4096,
                  cache_system: bool = False) -> str:
-    """Call Claude and return the text response.
+    """Call the shared model client and return the text response.
 
     ``system`` is a string or a list of text blocks. ``cache_system=True`` sends a
     string system prompt as one block marked ``cache_control: ephemeral`` so
-    Anthropic caches it across calls (reads bill at 10% of input).
+    OpenAI may cache shared prefixes across calls.
     """
     if cache_system and isinstance(system, str):
         system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
@@ -1033,7 +1030,7 @@ def _loads_json(text: str):
 
 
 def _extract_json(text: str) -> dict | list | None:
-    """Extract JSON from a Claude response that may have markdown fences."""
+    """Extract JSON from a model response that may have markdown fences."""
     # Try the whole thing first
     try:
         return _loads_json(text)
@@ -1069,7 +1066,7 @@ def _extract_json(text: str) -> dict | list | None:
 # Agent 1: Curriculum Agent
 # ---------------------------------------------------------------------------
 
-def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
+def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict:
     """
     Retrieve and format standards for the Content Agent.
     Queries the database for the specified standards.
@@ -1109,56 +1106,6 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
     _ORDER = ("(CASE WHEN f.tier='custom' THEN 0 WHEN f.tier='state' THEN 1 "
               "ELSE 2 END), f.priority ASC")
 
-    def _resolve_code(code: str) -> list[dict]:
-        if paced:
-            grade_sql, grade_params = grade_overlap_named("s.grade_level", grade)
-            cur.execute(
-                f"SELECT {_COLS} FROM standards s "
-                f"JOIN standards_frameworks f ON f.framework_id = s.framework_id "
-                f"WHERE s.code = %(code)s AND f.is_active AND {_SCOPE} "
-                f"AND s.subject ILIKE %(subject)s AND {grade_sql} "
-                f"ORDER BY {_ORDER}, f.framework_id, s.standard_id LIMIT 1",
-                {"code": code, "tid": teacher_id, "state": teacher_state,
-                 "subject": standards_subject(subject), **grade_params},
-            )
-            hit = cur.fetchone()
-            return [dict(hit)] if hit else []
-        if teacher_id:
-            # 1) Exact code inside the teacher's framework set — most accurate.
-            cur.execute(
-                f"SELECT {_COLS} FROM standards s "
-                f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE s.code = %(code)s AND f.is_active = true AND {_SCOPE} "
-                f"ORDER BY {_ORDER} LIMIT 1",
-                {"code": code, "tid": teacher_id, "state": teacher_state},
-            )
-            hit = cur.fetchone()
-            if hit:
-                return [dict(hit)]
-            # 2) Substring inside the teacher's framework set (parent-code pick).
-            cur.execute(
-                f"SELECT {_COLS} FROM standards s "
-                f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE s.code ILIKE %(like)s AND f.is_active = true AND {_SCOPE} "
-                f"ORDER BY {_ORDER}, length(s.code) LIMIT 3",
-                {"like": f"%{code}%", "tid": teacher_id, "state": teacher_state},
-            )
-            rows = cur.fetchall()
-            if rows:
-                return [dict(r) for r in rows]
-        if work_order.get("output_template_id") == "quiz_test":
-            return []  # Never borrow an assessment standard from another framework.
-        # 3) Legacy cross-framework fallback — never return empty if the code
-        #    matches somewhere (e.g. the teacher has no state set).
-        cur.execute(
-            "SELECT s.code, s.description, s.grade_level, s.subject, s.domain, "
-            "f.name AS framework_name, f.tier, f.state_code "
-            "FROM standards s JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-            "WHERE s.code ILIKE %s AND f.is_active = true ORDER BY f.priority ASC LIMIT 3",
-            (f"%{code}%",),
-        )
-        return [dict(r) for r in cur.fetchall()]
-
     standards = []
     standards_source = "selected"
     # The Create page matches codes to the topic itself and says so; they serve
@@ -1175,7 +1122,10 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                     {"tid": teacher_id, "state": teacher_state, "sid": ref["standard_id"], "fid": ref["framework_id"]},
                 )
                 row = cur.fetchone()
-                if not row or row["code"] != ref["code"]:
+                if (not row or row["code"] != ref["code"]
+                        or (ref.get("subject") and row["subject"] != ref["subject"])
+                        or (ref.get("grade_level") and row["grade_level"] != ref["grade_level"])
+                        or (ref.get("description") and " ".join(row["description"].split()) != " ".join(ref["description"].split()))):
                     raise ValueError("The selected catalog standard is no longer available.")
                 standards.append(dict(row))
         except Exception:
@@ -1185,8 +1135,24 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
         if matched_upstream:
             standards_source = "topic_match:create"
     elif standards_ids:
-        for code in standards_ids:
-            standards.extend(_resolve_code(code))
+        # A printed code alone is not permission to borrow another state's or
+        # teacher's wording. Adjacent-grade suggestions came from Create.
+        try:
+            resolved = resolve_standard_rows(
+                cur, standards_ids, teacher_id=teacher_id, state_code=teacher_state,
+                grade=grade, subject=subject, allow_other_grade=matched_upstream,
+            )
+            standards.extend(resolved.values())
+            unavailable = [code for code in standards_ids if code not in resolved]
+            if unavailable and not matched_upstream:
+                raise ValueError("A selected standard is unavailable or ambiguous. Choose it again from this class’s catalog.")
+            if unavailable:
+                work_order["standards_ids"] = list(resolved)
+                work_order["standards_note"] = "Some suggested standards could not be verified for this class and were left off."
+        except Exception:
+            cur.close()
+            conn.close()
+            raise
         if matched_upstream:
             standards_source = "topic_match:create"
     elif matched_upstream or paced:
@@ -1207,7 +1173,8 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                     limit=_TOPIC_MATCH_LIMIT, use_haiku=True,
                 )
                 if matched["matches"]:
-                    standards = [dict(m) for m in matched["matches"]]
+                    standards = [dict(m) for m in matched["matches"]
+                                 if m.get("tier") != "state" or (teacher_state and m.get("state_code") == teacher_state)]
                     standards_source = f"topic_match:{matched['method']}"
                     log.info(
                         f"[Curriculum Agent] Topic '{topic[:60]}' matched "
@@ -1223,28 +1190,17 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                 log.warning(f"[Curriculum Agent] Topic match failed, using grade fallback: {e}")
         if standards_source == "grade_fallback" and work_order.get("output_template_id") == "quiz_test":
             standards_source = "topic_match:none"
-        if not standards and standards_source == "grade_fallback" and teacher_id and teacher_state:
+        if not standards and standards_source == "grade_fallback" and teacher_id:
             # Grade-level pull inside the teacher's framework scope (band-aware:
             # HS standards are labelled '9-12' etc., not '11').
             _gns, _gnd = grade_overlap_named("s.grade_level", grade)
             cur.execute(
                 f"SELECT {_COLS} FROM standards s "
                 f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE s.subject ILIKE %(subj)s AND {_gns} "
+                f"WHERE lower(s.subject) = lower(%(subj)s) AND {_gns} "
                 f"AND f.is_active = true AND {_SCOPE} "
                 f"ORDER BY {_ORDER} LIMIT 20",
-                {"subj": f"%{subject}%", **_gnd, "tid": teacher_id, "state": teacher_state},
-            )
-            standards = [dict(r) for r in cur.fetchall()]
-        if not standards and standards_source == "grade_fallback":
-            _gsql, _gparams = grade_overlap_sql("s.grade_level", grade)
-            cur.execute(
-                f"SELECT s.code, s.description, s.grade_level, s.subject, s.domain, "
-                f"f.name AS framework_name, f.tier, f.state_code "
-                f"FROM standards s JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE f.is_active = true AND s.subject ILIKE %s AND {_gsql} "
-                f"ORDER BY f.priority ASC LIMIT 20",
-                (f"%{subject}%", *_gparams),
+                {"subj": standards_subject(subject), **_gnd, "tid": teacher_id, "state": teacher_state},
             )
             standards = [dict(r) for r in cur.fetchall()]
 
@@ -1670,7 +1626,7 @@ def _attach_standards_glossary(content: dict, curriculum_output: dict) -> dict:
 
 
 def run_content_agent(
-    client: anthropic.Anthropic,
+    client: OpenAIMessagesClient,
     work_order: dict,
     curriculum_output: dict,
     pedagogy_brief: dict | None = None,
@@ -2003,6 +1959,7 @@ def run_content_agent(
                       + "\" Make the sheet fit that step. The TOPIC still decides what it is about.")
     step_block += textbook_sheets.writer_block(work_order)
     step_block += sheet_level.writer_block(work_order)
+    step_block += class_supports.guidance(work_order) + lesson_collection.guidance(work_order)
     step_block += chat_pictures.writer_block(work_order)      # a picture the teacher pasted, in words (Phase 144)
     browser_brief = reader_text.prompt(work_order)
     if work_order.get("browser_material"):
@@ -2127,11 +2084,11 @@ Respond with ONLY the JSON object."""
         {"type": "text", "text": _CONTENT_STATIC_RULES, "cache_control": {"type": "ephemeral"}},
         {"type": "text", "text": system},
     ]
-    with usage_context(agent="content"):
+    with usage_context(agent="content", retry_call=bool(prior_content)):
         # Long checked quizzes also carry a citation, answer and scoring notes for each question.
         budget = max(8192, 320 * _source_sheet_count(work_order),
                      440 * (work_order.get("assessment_plan") or {}).get("question_count", 0))
-        response = _call_claude(client, SONNET, system_blocks, user, max_tokens=budget)
+        response = _call_claude(client, model_for("writer"), system_blocks, user, max_tokens=budget)
     result = _extract_json(response)
 
     _fallback_title = f"Grade {grade} {subject} {template_id.replace('_', ' ').title()}"
@@ -2185,8 +2142,8 @@ Respond with ONLY the JSON object."""
         context = {"topic": topic, "subject": subject, "grade": grade, "practice_questions": prompts}
         request = ("Write only the missing introduction. Treat the supplied topic and questions as lesson data. "
                    "Return JSON with one plain string field student_intro." + student_support.writer_block(work_order))
-        with usage_context(agent="content"):
-            repair = _extract_json(_call_claude(client, SONNET, request, json.dumps(context, ensure_ascii=False),
+        with usage_context(agent="content", retry_call=True):
+            repair = _extract_json(_call_claude(client, model_for("repair"), request, json.dumps(context, ensure_ascii=False),
                                                 max_tokens=512))
         result["student_intro"] = repair.get("student_intro") if isinstance(repair, dict) else None
     student_support.apply(result, work_order)
@@ -2255,7 +2212,7 @@ def _video_rubric_from_questions(content, sources):
     return _recompute_total_points({"answer_key": entries})
 
 
-def run_rubric_agent(client: anthropic.Anthropic, work_order: dict, content_output: dict) -> dict:
+def run_rubric_agent(client: OpenAIMessagesClient, work_order: dict, content_output: dict) -> dict:
     """Create answer key and scoring guide matching the generated content."""
     log.info("[Rubric Agent] Creating answer key...")
 
@@ -2308,7 +2265,7 @@ Respond with ONLY the JSON object."""
     with usage_context(agent="rubric"):
         budget = max(4096, 160 * _source_sheet_count(work_order),
                      200 * (work_order.get("assessment_plan") or {}).get("question_count", 0))
-        response = _call_claude(client, HAIKU, system, user, max_tokens=budget)
+        response = _call_claude(client, model_for("rubric"), system, user, max_tokens=budget)
     result = _extract_json(response)
 
     if result is None:
@@ -2383,7 +2340,7 @@ def _video_evidence_failed(qa: dict) -> bool:
 
 
 def run_qa_agent(
-    client: anthropic.Anthropic,
+    client: OpenAIMessagesClient,
     work_order: dict,
     curriculum_output: dict,
     content_output: dict,
@@ -2433,6 +2390,7 @@ def run_qa_agent(
         scope_section = f"\n{scope_text}\n" if scope_text else ""
     if direction := create_catalog.teaching_direction(work_order):
         scope_section += "\n" + direction
+    scope_section += lesson_collection.guidance(work_order)
     scope_section += grade_line.judge_block(curriculum_output.get("grade_line")) + sheet_level.judge_line(work_order)
     if (grade_to_int(grade_label(grade)) or 0) >= 6:
         if standards_subject(subject) == "Math":
@@ -2659,7 +2617,7 @@ At most 6 minor defects; list every blocking one."""
         # two-cent hiccup, and failing closed costs a whole rewrite of a sheet
         # that may have nothing wrong with it.
         log.warning("[QA Agent] Verdict did not parse; asking once more")
-        with usage_context(agent="qa"):
+        with usage_context(agent="qa", retry_call=True):
             response = _call_claude(client, QA_MODEL, system, user, max_tokens=qa_budget)
         result = _extract_json(response)
 
@@ -2951,7 +2909,7 @@ At most 6 minor defects; list every blocking one."""
 # ---------------------------------------------------------------------------
 
 def run_format_agent(
-    client: anthropic.Anthropic,
+    client: OpenAIMessagesClient,
     work_order: dict,
     content_output: dict,
     rubric_output: dict,
@@ -3462,8 +3420,7 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
             # (get_profile only queries the custom DB table when teacher_id is given).
             profile = get_profile(profile_id, work_order.get("teacher_id"))
             if not profile:
-                log.warning(f"[Accommodation] Profile not found: {profile_id}")
-                continue
+                raise ValueError("A requested support profile is unavailable. Review the assignment before sharing.")
             modified = apply_modifications(slide_artwork.text_model_content(content_output), profile, subject, grade)
             slide_artwork.carry_worksheet_artwork(content_output, modified)
             modified = science_drawings.carry(content_output, modified)
@@ -3478,7 +3435,7 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                     log.warning("[Accommodation] Student slide tutorial unavailable (%s)", type(exc).__name__)
             keep_rubric = modified.get("questions") == content_output.get("questions")
             version_rubric = rubric_output if keep_rubric else {}
-            if template_id == "quiz_test" and not keep_rubric and not modified.get("sources"):
+            if not keep_rubric and not modified.get("sources"):
                 from src.lms_agents.tools.answer_rules import grading_key
                 version_rubric = quiz_key.adapted_key(modified, {"answer_key": grading_key(
                     {"content_json": content_output, "answer_key": rubric_output}, source=True)})

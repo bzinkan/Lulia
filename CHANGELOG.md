@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **K–12 classroom preview.** Added four public lesson collections, teacher-controlled worksheet appearances and class preferences, shared Week Plan teaching details and a Grades follow-up preview. Improved adaptation checks, standards scoping, export checks and the disabled-by-default QTI pilot. Active writing and review now use the shared OpenAI client. See [trial results, limitations and rollout gates](docs/K12_FIELD_TRIAL.md).
+
 - **Reader 1.5.0** (2026-12-17). Reader recognizes the OptionC class list, loaded gradebook and grade entry form. Other reports open with suggested names, assignment and score scale. Review the class and assignments together in Lulia. Switch sources on mixed pages, save an HMH lesson directly and look for the same three books as on the dashboard.
 
 - **Reader 1.4.0 for OptionC** (2026-12-17). Confirm different class and assignment labels, optionally remember a class in this Chrome profile and review each existing grade before replacing it. The teacher saves the changes in OptionC.

@@ -23,7 +23,7 @@ test('a saved Form says how many questions mark themselves', () => {
   assert.equal(googleResult('form', { graded: 4, manual: 2, pictures_missing: 1 }).message,
     'Google Form made. 4 questions mark themselves, 2 for you to mark in Forms. 1 image could not go in. Check the Form.');
   assert.match(googleResult('form', { pictures_missing: 1, drawings_pending: true }).message, /Form is unpublished/);
-  assert.equal(googleResult('form', { existing: true, url: 'u' }).message, 'This sheet already has a Google Form.');
+  assert.equal(googleResult('form', { existing: true, url: 'u' }).message, 'This sheet already has a Google Form. Check the saved Form and its publication settings before sharing.');
 });
 
 test('a Form says which items Google would only take as plain text', () => {
@@ -74,4 +74,11 @@ test('a disconnected Drive asks for permission; other errors do not', () => {
   assert.equal(needsGooglePermission(error('reconnect')), true);
   assert.equal(needsGooglePermission(error('unavailable')), false);
   assert.equal(needsGooglePermission(new Error('network')), false);
+});
+
+test('unpublished or uncertain Forms explain what needs checking', () => {
+  const result = googleResult('form', { plain: 2, review_questions: [2, 7], url: 'edit', responder_url: null });
+  assert.equal(result.student, null);
+  assert.match(result.message, /unpublished.*2, 7/);
+  assert.match(googleResult('form', { publication_pending: true }).message, /did not confirm publication/);
 });

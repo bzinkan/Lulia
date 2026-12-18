@@ -4,6 +4,7 @@ from decimal import Decimal
 from hashlib import sha256
 import json
 import re
+from uuid import UUID
 
 from src.lms_agents.tools import answer_matcher, answer_rules, gradebook
 from src.lms_agents.tools.class_materials import kind_of
@@ -106,10 +107,21 @@ def _skill_results(items, questions, grades):
         possible = sum(row["points_possible"] for row in marks)
         old = sum(q["old_key"] for q in selected)
         priority = review_priority(selected) if not old else None
+        needs_look = 100 * earned < CREDIT_PERCENT * possible
+        # A single repeated error can merit a look. Planning for the class needs
+        # corroboration on a second scored question, with today's key on each.
+        ready = priority and needs_look and len(numbers) >= 2 and all(
+            q["key_verified"] and q["marked"] >= MIN_PAPERS for q in selected)
+        evidence = None
+        if ready:
+            snapshot = [group["name"], group["code"], papers, [
+                [q[field] for field in ("n", "text", "key", "marked", "right", "earned", "possible")]
+                for q in selected]]
+            evidence = sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
         out.append({**group, "questions": numbers, "papers": papers, "marked": len(marks),
                     "earned": float(earned), "possible": float(possible),
                     "percent": float(round(100 * earned / possible, 1)),
-                    "needs_look": 100 * earned < CREDIT_PERCENT * possible,
+                    "needs_look": needs_look, "planning_evidence": evidence,
                     "limited": len(numbers) < 2 or papers < MIN_PAPERS,
                     "old_key": old, "follow_up": priority[0]["n"] if priority else None})
     return sorted(out, key=lambda group: (group["percent"], group["questions"][0]))
@@ -125,6 +137,8 @@ def _question(item, rows, counted):
         "n": n, "text": question.get("question_text") or f"Question {n}",
         "has_drawing": bool(question.get("visual")), "key": key, "points": item["points"],
         "rubric": bool(rubric), "marked": len(rows), "old_key": 0, "papers": [],
+        "key_verified": bool(rows and key.strip() and all(
+            (row["correct_answer"] or "").strip() == key.strip() for row in rows)),
         "right": 0, "part": 0, "wrong": 0, "blank": 0, "scored_only_zero": 0,
         "earned": 0, "possible": 0, "criteria": [], "answers": [], "others": 0,
     }
@@ -214,11 +228,12 @@ def apply_readings(summary, labels):
             "to_name": sum(p["id"] not in labels for p in summary["patterns"])}
 
 
-def build(cur, teacher_id, assignment_id, class_id):
+def build(cur, teacher_id, assignment_id, class_id, *, include_origin=True):
     """Count approved, effective marks. The caller supplies a dictionary cursor."""
     teacher_id, assignment_id, class_id = map(str, (teacher_id, assignment_id, class_id))
     cur.execute(
         """SELECT a.title, a.questions, a.answer_key, a.content_json, a.key_corrections, a.output_template_id,
+                  a.work_order->'review_origin' AS review_origin,
                   a.work_order->>'delivery' AS delivery, a.work_order->>'sheet_job' AS job,
                   a.work_order->'assessment_plan'->>'purpose' AS purpose,
                   a.work_order ? 'class_game_id' AS game
@@ -292,7 +307,7 @@ def build(cur, teacher_id, assignment_id, class_id):
         questions.append(result)
         patterns.extend(shared)
     patterns.sort(key=lambda p: (-p["students"], p["questions"], p["id"]))
-    return {
+    summary = {
         "assignment_id": assignment_id, "class_id": class_id, "title": assignment["title"],
         "kind": kind_of(assignment["output_template_id"], assignment["delivery"], assignment["job"], assignment["game"]),
         "purpose": assignment.get("purpose") if assignment["output_template_id"] == "quiz_test" else None,
@@ -302,3 +317,52 @@ def build(cur, teacher_id, assignment_id, class_id):
         "questions": questions, "patterns": patterns, "to_name": len(patterns),
         "skills": _skill_results(items, questions, grades),
     }
+    if include_origin and assignment.get("review_origin") and assignment["output_template_id"] == "exit_ticket":
+        comparison = _followup_comparison(cur, teacher_id, summary, assignment["review_origin"])
+        if comparison:
+            summary["followup_comparison"] = comparison
+    return summary
+
+
+def _followup_comparison(cur, teacher_id, current, origin):
+    """Read each assessment once. Never equate unpublished, untagged or different skills."""
+    from src.lms_agents.tools.lulia_ask import _MATERIAL
+
+    if not isinstance(origin, dict) or origin.get("class_id") != current["class_id"]:
+        return None
+    number = origin.get("question_number")
+    if type(number) is not int or number < 1:
+        return None
+    try:
+        aid = str(UUID(str(origin.get("assignment_id"))))
+    except ValueError:
+        return None
+    if aid == current["assignment_id"]:
+        return None
+    # Work-order metadata is a reference, never authorization to read a sheet.
+    cur.execute(f"""SELECT 1 FROM assignments a WHERE {_MATERIAL}
+                     AND a.assignment_id = ANY(%(sheets)s::uuid[])""",
+                {"class": current["class_id"], "teacher": teacher_id, "sheets": [aid, current["assignment_id"]]})
+    if len(cur.fetchall()) != 2:
+        return None
+    original = build(cur, teacher_id, aid, current["class_id"], include_origin=False)
+    before = next((s for s in original["skills"] if number in s["questions"]), None)
+    if not before:
+        return None
+    result = {"assignment_id": aid, "question_number": number, "skill": before["name"]}
+    after = next((s for s in current["skills"] if s["code"] == before["code"]
+                  and s["name"].casefold() == before["name"].casefold()), None)
+
+    def counts(summary, skill):
+        if not skill or skill["limited"]:
+            return None
+        questions = [q for q in summary["questions"] if q["n"] in skill["questions"]]
+        if any(not q["key_verified"] or q["marked"] < MIN_PAPERS for q in questions):
+            return None
+        return {"papers": skill["papers"], "questions": len(questions),
+                "full_credit": sum(q["right"] for q in questions), "marked": skill["marked"]}
+
+    earlier, later = counts(original, before), counts(current, after)
+    if earlier and later:
+        result.update(before=earlier, after=later)
+    return result

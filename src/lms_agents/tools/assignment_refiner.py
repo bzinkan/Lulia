@@ -4,7 +4,7 @@ A refine never regenerates. The stored ``content_json`` goes to a small model
 with the teacher's message and the pedagogy pack's constraints; the model returns
 the whole JSON with only the requested change. Deterministic checks (numbering,
 question count, visual types, difficulty labels, bracketed image text) gate the
-result, Haiku checks only the answers that changed, and the Python templates
+result, a separate reviewer checks only the answers that changed, and the Python templates
 re-render the sheet as a NEW assignment row (``source_assignment_id`` = the
 original, ``version`` + 1). The original row is never touched.
 
@@ -28,6 +28,7 @@ Supported in v1 (free text, with a little deterministic help):
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import os
@@ -38,8 +39,6 @@ from uuid import uuid4
 
 from src.lms_agents.crews import assignment_crew as crew
 from src.lms_agents.crews.assignment_crew import (
-    HAIKU,
-    SONNET,
     _CONTENT_STATIC_RULES,
     _call_claude,
     _detect_bracketed_visuals,
@@ -71,9 +70,9 @@ log = logging.getLogger(__name__)
 
 # Haiku edits; Sonnet when the edit is big (adds visuals, touches more than a
 # third of the items, rewrites everything) and for the retry after a failed check.
-REFINE_MODEL = os.environ.get("ANTHROPIC_REFINE_MODEL") or HAIKU
-ESCALATION_MODEL = os.environ.get("ANTHROPIC_REFINE_ESCALATION_MODEL") or SONNET
-KEY_CHECK_MODEL = HAIKU
+REFINE_MODEL = model_for("refine")
+ESCALATION_MODEL = model_for("repair")
+KEY_CHECK_MODEL = model_for("qa")
 MAX_ATTEMPTS = 2  # one retry with the failed checks in the prompt
 
 DIFFICULTIES = ("easy", "medium", "hard")
@@ -411,7 +410,7 @@ def parse_intent(
 
 
 def choose_model(intent: RefineIntent, content: dict) -> str:
-    """Haiku for a small edit; Sonnet when the request adds questions with visuals,
+    """Use the refine model for a small edit and the repair model when the request adds questions with visuals,
     rewrites everything, or touches more than a third of the items."""
     questions = content.get("questions") or []
     n = max(len(questions), 1)
@@ -568,13 +567,12 @@ def _accommodation_block(intent: RefineIntent, teacher_id: str | None, grade: st
     from src.lms_agents.tools.accommodation_engine import get_profile, modification_instructions
     profile = get_profile(intent.profile_id, teacher_id) or {}
     if not profile:
-        return ""
+        raise RefineUnavailable("Choose an available support profile for this class.")
     lines = modification_instructions(profile, grade, structured_visuals=True)
     if not lines:
         return ""
     return (
-        f"ACCOMMODATION VERSION: {profile.get('name') or intent.profile_id}. Apply these modifications and "
-        "note the accommodation in the title:\n" + "\n".join(f"- {line}" for line in lines)
+        "Apply these supports. Preserve the original title and never identify an accommodation on a student copy.\n" + "\n".join(f"- {line}" for line in lines)
     )
 
 
@@ -806,7 +804,7 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     # vocabulary and worked examples, or it retries.
     if intent.template_id in GLOSSARY_TEMPLATES:
         content["standards_glossary"] = complete_glossary(
-            content, old, [str(q["standard_code"]) for q in clean if q.get("standard_code")], meanings=meanings,
+            content, old, [str(q["standard_code"]) for q in clean if q.get("standard_code")], meanings=meanings, work_order=work_order,
         )
         _normalize_study_scaffolds(content)
     if intent.switches_template and intent.target_template == "study_guide":
@@ -949,7 +947,8 @@ def _unique(seq) -> list[str]:
     return out
 
 
-def complete_glossary(new_content: dict, old_content: dict, codes: list[str], *, meanings: dict | None = None) -> dict:
+def complete_glossary(new_content: dict, old_content: dict, codes: list[str], *,
+                      meanings: dict | None = None, work_order: dict | None = None) -> dict:
     """{code: sentence} for every code used: the model's wording first, then the
     original sheet's glossary, then the standards table's description. Never
     raises: a section header without a sentence beats a failed refine."""
@@ -960,12 +959,16 @@ def complete_glossary(new_content: dict, old_content: dict, codes: list[str], *,
         if code not in glossary and code in previous:
             glossary[code] = previous[code]
     for code, wording in (meanings or {}).items():
-        glossary.setdefault(code, wording)
+        glossary[code] = wording
     missing = [c for c in codes if c not in glossary]
     if missing:
         try:
             from src.lms_agents.tools.standards_match import lookup_standard_descriptions
-            glossary.update(lookup_standard_descriptions(None, missing))
+            order = work_order or {}
+            glossary.update(lookup_standard_descriptions(
+                None, missing, teacher_id=order.get("teacher_id"), class_id=order.get("class_id"),
+                grade=order.get("grade_level"), subject=order.get("subject"),
+            ))
         except Exception as exc:  # noqa: BLE001
             log.warning(f"[Refine] standards glossary lookup failed ({exc}); headers keep the code only")
     return {c: glossary[c] for c in codes if c in glossary}
@@ -1081,7 +1084,7 @@ def _quiz_changes(old_by_num, new_content, diff, same_answer) -> list[str]:
 
 def check_changed_answers(client, questions: list[dict], grade: str, subject: str, video_sources=None, *,
                           documents=None, reader_passages=None) -> dict:
-    """Haiku verifies the answers of the changed questions only. Returns
+    """The reviewer verifies the answers of the changed questions only. Returns
     {"checked": n, "problems": [{question_number, issue, suggested_answer}], "ok": bool}."""
     if not questions:
         return {"checked": 0, "problems": [], "ok": True}
@@ -1339,6 +1342,14 @@ def refine_assignment(
         message, current_template, len(content.get("questions") or []),
         target_template=target_template, profile_id=profile_id, question_count=question_count,
     )
+    support_profile = None
+    if intent.profile_id:
+        from src.lms_agents.tools import accommodation_engine
+        if intent.switches_template:
+            raise RefineUnavailable("Change the template separately so every version has the same layout.")
+        support_profile = accommodation_engine.get_profile(intent.profile_id, teacher_id)
+        if not support_profile:
+            raise RefineUnavailable("Choose an available support profile for this class.")
     planned = intent.template_id == "quiz_test" and bool(work_order.get("assessment_plan"))
     if planned and (intent.question_count or 0) > 50:
         raise RefineUnavailable("A planned assessment can have up to 50 questions.")
@@ -1381,8 +1392,9 @@ def refine_assignment(
                 revision_notes=notes or None, picture_notes=picture_notes,
             )
             try:
-                text = _call_claude(client, used_model, system_blocks, user,
-                                    max_tokens=max(8192, 440 * (intent.question_count or len(content["questions"]))) if planned else 8192)
+                with usage_context(retry_call=attempt > 0):
+                    text = _call_claude(client, used_model, system_blocks, user,
+                                        max_tokens=max(8192, 440 * (intent.question_count or len(content["questions"]))) if planned else 8192)
             except Exception as exc:  # noqa: BLE001
                 if reader_roster is not None:
                     raise RefineFailed("I couldn’t edit this reading. Please try again.") from None
@@ -1398,6 +1410,19 @@ def refine_assignment(
                 new_content = week_story.carry(content if week_story.takes(intent.template_id) else {}, new_content)
                 new_content = chat_pictures.carry_shown(content, new_content)   # the teacher's sheet's boxes (Phase 185)
                 errors = list(errors) + week_figures.letter_problems(new_content)[0]
+            if support_profile and not errors:
+                mods = support_profile.get("modifications") or {}
+                new_content["title"] = content.get("title") or source.get("title") or ""
+                if mods.get("larger_font"):
+                    new_content["_font_size_min"] = mods.get("font_size_min", 14)
+                if mods.get("extra_answer_space"):
+                    new_content["_extra_answer_space"] = True
+                supports = accommodation_engine.modification_instructions(support_profile, grade, structured_visuals=True)
+                if supports or content["questions"] != new_content["questions"]:
+                    try:
+                        accommodation_engine._verify_support(client, content, new_content, mods, supports, subject, grade)
+                    except ValueError as exc:
+                        errors.append(str(exc))
             if not errors and not intent.switches_template and nothing_changed(content, new_content, diff):
                 # Handed back as it was. Once more with the stronger model; twice, and the teacher is told so
                 # instead of getting a second copy of the same sheet called "Done".
@@ -1513,6 +1538,9 @@ def refine_assignment(
         _check_reader_edit(work_order, teacher_id, message, new_content)
         if reader_passages:
             qa_report["checks"] = {**(qa_report.get("checks") or {}), "reader_evidence": {"pass": True}}
+    if support_profile and content["questions"] != new_content["questions"]:
+        from src.lms_agents.tools import assessment_flow
+        new_work_order, qa_report = assessment_flow.adaptation(new_work_order, qa_report, new_content, rubric, changed=True)
     qa_report["refine"] = {
         "message": intent.message,
         "model": used_model,

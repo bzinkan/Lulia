@@ -167,7 +167,9 @@ resource "aws_ssm_parameter" "smoke_assignment" {
 # Created empty here and filled by infra/scripts/push_secrets.py, so real provider
 # keys never pass through Terraform or its state file.
 resource "aws_ssm_parameter" "external" {
-  for_each = setunion(toset(var.external_secret_names), toset(local.drive_picker_parameters))
+  # Preserve a previously provisioned credential in place. It is excluded
+  # from ECS and execution-role access, even with an old tfvars override.
+  for_each = setunion(toset(var.external_secret_names), toset(local.drive_picker_parameters), toset(["ANTHROPIC_API_KEY"]))
 
   name  = "${local.ssm_prefix}/${each.value}"
   type  = "SecureString"

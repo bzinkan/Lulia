@@ -43,12 +43,16 @@ def _assignment(assignment_id: str, teacher_id: str) -> dict:
     with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             "SELECT assignment_id::text, teacher_id::text, status, title, version, output_template_id, design_theme, "
-            "content_json, work_order, answer_key, key_corrections, qa_report FROM assignments WHERE assignment_id = %s::uuid",
-            (assignment_id,),
+            "content_json, work_order, answer_key, key_corrections, qa_report FROM assignments a "
+            "WHERE assignment_id = %s::uuid AND a.teacher_id = %s::uuid AND (a.class_id IS NULL OR "
+            "EXISTS (SELECT 1 FROM classes c WHERE c.class_id=a.class_id AND c.teacher_id=a.teacher_id))",
+            (assignment_id, str(teacher_id)),
         )
         row = cur.fetchone()
     if not row or str(row["teacher_id"]) != str(teacher_id):
         raise HTTPException(404, detail={"code": "not_found", "message": "Material not found."})
+    if (row.get("work_order") or {}).get("quarantined"):
+        raise _unavailable("This copy is waiting for a privacy review.")
     if str(row.get("status") or "complete") not in READY:
         raise HTTPException(409, detail={"code": "not_ready", "message": "Wait until the material is ready."})
     from src.lms_agents.tools.trust import assessment_hold
@@ -210,6 +214,9 @@ async def save(req: ExportRequest, teacher_id: str = Depends(require_teacher)):
             if not deck and not guide:
                 raise _unavailable("Only a slide deck becomes Google Slides. Make slides from this sheet first.")
             variant = "board" if guide else slides_export_variant(row, req.variant)
+            if len(variant) > 16:  # google_exports.variant is varchar(16)
+                import hashlib
+                variant = req.variant + "-" + hashlib.sha256(variant.encode()).hexdigest()[:8]
         if req.kind in ("doc", "form") and deck:
             raise _unavailable("A slide deck goes to Google Slides." if req.kind == "doc"
                                else "Make the Form from the sheet the slides came from.")

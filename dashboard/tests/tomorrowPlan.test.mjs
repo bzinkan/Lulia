@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planningChoices, tomorrowPreview } from '../src/lib/tomorrowPlan.mjs';
+import { NOTE_LIMIT } from '../src/lib/integrationHandoff.mjs';
+
+const skill = { name: 'private label', planning_evidence: 'snapshot', needs_look: true, old_key: 0,
+  limited: false, questions: [1, 2], follow_up: 2 };
+const data = { class_id: 'mine', assignment_id: 'original', skills: [skill] };
+const insight = { assignment_id: 'original', question_number: 2, planning_evidence: 'snapshot',
+  planning_focus: 'Compare fractions', question_text: 'private question', focus: 'unverified explanation', marked: 17 };
+const response = { class_id: 'mine', insight };
+
+test('planning does not promote limited skill practice, old scores or incomplete evidence', () => {
+  assert.deepEqual(planningChoices(data), [skill]);
+  for (const change of [{ limited: true }, { old_key: 1 }, { questions: [2] }, { needs_look: false },
+    { planning_evidence: null }, { follow_up: 3 }]) {
+    assert.deepEqual(planningChoices({ skills: [{ ...skill, ...change }] }), []);
+  }
+});
+
+test('tomorrow uses only the verified skill, with time for a model, practice and independent work', () => {
+  const preview = tomorrowPreview(data, skill, response);
+  assert.match(preview.note, /Compare fractions/);
+  assert.match(preview.note, /independent exit ticket/);
+  assert.doesNotMatch(preview.note, /private|unverified|17|snapshot|original/);
+  assert.equal(preview.steps.length, 3);
+  const long = { ...response, insight: { ...insight, planning_focus: 'x'.repeat(180) } };
+  assert.ok(tomorrowPreview(data, skill, long).note.length <= NOTE_LIMIT);
+});
+
+test('recheck rejects another class, skill, question, old scores or unavailable focus', () => {
+  assert.equal(tomorrowPreview(data, skill, { ...response, class_id: 'other' }), null);
+  for (const change of [{ assignment_id: 'other' }, { question_number: 1 }, { planning_evidence: 'stale' }, { planning_focus: '' }]) {
+    assert.equal(tomorrowPreview(data, skill, { ...response, insight: { ...insight, ...change } }), null);
+  }
+  assert.equal(tomorrowPreview(data, skill, { ...response, insight: null }), null);
+});

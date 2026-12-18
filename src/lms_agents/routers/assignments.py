@@ -626,6 +626,14 @@ async def get_assignment(
     from src.lms_agents.tools.quiz_key import corrected_copy
     from src.lms_agents.tools.trust import saved_key_issues, trust_summary
     d = corrected_copy(d)
+    if d.get("output_template_id") == "quiz_test":
+        from src.lms_agents.tools import qti
+        d["qti_pilot"] = qti.enabled(teacher_id)
+    if (d.get("status") in ("complete", "completed", "ready")
+            and d.get("output_template_id") not in {"slide_deck", "teacher_guide", "key_terms", "label_diagram"}
+            and isinstance(d.get("content_json"), dict) and d["content_json"].get("questions")):
+        from src.lms_agents.tools.google_exports import destination_review
+        d["export_review"] = await asyncio.to_thread(destination_review, dict(row), qti_pilot=d.get("qti_pilot", False))
     d.pop("key_corrections", None)
     qr = d.get("qa_report") or {}
     if problems := saved_key_issues(d):
@@ -650,6 +658,43 @@ async def get_assignment(
         except Exception as exc:  # noqa: BLE001 - an offer, never a failure
             log.warning(f"[Assignments] label_online check failed for {assignment_id}: {exc}")
     return d
+
+
+@router.get("/{assignment_id}/qti")
+def download_qti(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """An instructor package contains the correct answers. Never use a public or student-facing file URL."""
+    from fastapi.responses import Response
+    from src.lms_agents.tools import qti
+
+    if not qti.enabled(teacher_id):
+        raise HTTPException(404, "Export unavailable.")
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            """SELECT a.assignment_id, a.version, a.title, a.status, a.output_template_id,
+                      a.content_json, a.answer_key, a.work_order, a.qa_report, a.key_corrections
+                 FROM assignments a
+                WHERE a.assignment_id = %s::uuid AND a.teacher_id = %s::uuid
+                  AND (a.class_id IS NULL OR EXISTS (SELECT 1 FROM classes c
+                        WHERE c.class_id = a.class_id AND c.teacher_id = a.teacher_id))""",
+            (str(assignment_id), str(teacher_id)),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(404, "Material not found.")
+    if row["status"] not in ("complete", "completed", "ready"):
+        raise HTTPException(409, "Wait until the quiz is ready.")
+    if (row.get("work_order") or {}).get("quarantined"):
+        raise HTTPException(409, "This quiz is waiting for a privacy review.")
+    if reason := assessment_hold(row):
+        raise HTTPException(409, reason)
+    try:
+        data = qti.package(row)
+    except qti.QTIUnavailable as exc:
+        raise HTTPException(422, str(exc)) from None
+    return Response(data, media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="Lulia-quiz-instructor.zip"',
+        "Cache-Control": "private, no-store",
+    })
 
 
 class RevisionRequest(BaseModel):

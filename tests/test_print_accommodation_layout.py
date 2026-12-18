@@ -168,17 +168,21 @@ def test_mixed_accommodation_keeps_source_reading_context(monkeypatch, model_que
     from types import SimpleNamespace
 
     content = {**_sheet(1), "passage": {"title": "A field trip", "text": "Eight students planted trees."}}
-    response = {"title": content["title"], "questions": model_questions}
+    responses = iter([{"title": content["title"], "questions": model_questions},
+                      {"supports_ok": True, "verified_numbers": [1]}])
     messages = SimpleNamespace(create=lambda **_: SimpleNamespace(
-        content=[SimpleNamespace(type="text", text=json.dumps(response))],
+        content=[SimpleNamespace(type="text", text=json.dumps(next(responses)))],
     ))
     monkeypatch.setattr(accommodation_engine, "get_client", lambda **_: SimpleNamespace(messages=messages))
     monkeypatch.setattr(accommodation_engine, "llm_api_key", lambda: "stub")
 
-    adapted = accommodation_engine.apply_modifications(content, {
-        "modifications": {"simplify_language": True, "larger_font": True},
-    })
+    profile = {"modifications": {"simplify_language": True, "larger_font": True}}
+    if model_questions is None:
+        with pytest.raises(ValueError, match="could not be read"):
+            accommodation_engine.apply_modifications(content, profile)
+        return
+    adapted = accommodation_engine.apply_modifications(content, profile)
 
     assert adapted["passage"] == content["passage"]
-    assert adapted["questions"] == (content["questions"] if model_questions is None else model_questions)
+    assert adapted["questions"] == model_questions
     assert adapted["_font_size_min"] == 14

@@ -386,7 +386,7 @@ export default function AssignmentDetail() {
             </button>
           )}
           {!blocked && !ownSheet && assignment.status === 'complete' && assignment.output_template_id !== 'label_diagram' && (
-            <ExportMenu assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
+            <ExportMenu review={assignment.export_review} qtiPilot={assignment.qti_pilot === true} assignmentId={assignment.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
               initiallyOpen={studentSlidesRequested && !isDeck && tab === 'student'}
               studentSlidesOnly={!isDeck && !isKeyTerms && ((studentSlidesRequested && tab === 'student') || showingSlides)}
               keyTerms={isKeyTerms}
@@ -425,7 +425,7 @@ export default function AssignmentDetail() {
           sheet's own page, and the Export menu hides it. A Form already made answers with its link. */}
       {!blocked && !ownSheet && assignment.status === 'complete' && assignment.content_json && assignment.output_template_id !== 'label_diagram'
         && assignment.teacher_id === teacher?.teacher_id && (
-        <GoogleButtons assignmentId={assignment.assignment_id}
+        <GoogleButtons review={assignment.export_review} assignmentId={assignment.assignment_id}
           templateId={slidesMaterial ? 'student_slides' : assignment.output_template_id} label="Save to" className="mb-4" />
       )}
 

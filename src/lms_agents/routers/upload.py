@@ -1,4 +1,5 @@
 """Upload routes — standards, curriculum, materials."""
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -9,7 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 from uuid import uuid4
 
-import anthropic
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, Form, Query, Request, UploadFile, File
 from fastapi.responses import JSONResponse
@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/upload", tags=["Upload"])
 
-HAIKU = "claude-haiku-5-5"
+HAIKU = model_for("fast")
 
 # Allowed file extensions for materials
 ALLOWED_EXTENSIONS = {"pdf", "docx", "doc", "txt", "md"}
@@ -195,7 +195,7 @@ def _haiku_extract_standards(text: str, filename: str, where: str = "") -> dict:
     """
     api_key = llm_api_key()
     if not api_key:
-        raise ValueError("ANTHROPIC_API_KEY not set — cannot extract standards from PDF/DOCX")
+        raise ValueError("OPENAI_API_KEY not set — cannot extract standards from PDF/DOCX")
 
     client = get_client(api_key=api_key)
 
@@ -261,7 +261,7 @@ Rules:
                 return json.loads(match.group())
             except json.JSONDecodeError:
                 pass
-        raise ValueError("Could not parse standards from Haiku response")
+        raise ValueError("Could not parse standards from OpenAI response")
 
 
 @router.post("/standards")
@@ -337,7 +337,7 @@ def upload_standards(
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except Exception as e:
-            log.error(f"[Standards] Haiku extraction failed: {e}")
+            log.error(f"[Standards] OpenAI extraction failed: {type(e).__name__}")
             return JSONResponse(
                 {"error": f"Standards extraction failed: {str(e)}"},
                 status_code=500,

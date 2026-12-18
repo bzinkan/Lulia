@@ -3,6 +3,7 @@ Standards routes — three-tier query with priority ordering.
 
 Tier 1 (Custom) > Tier 2 (State) > Tier 3 (National).
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -248,8 +249,9 @@ async def list_states(conn=Depends(get_db)):
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute(
         """SELECT DISTINCT state_code, name, framework_id
-           FROM standards_frameworks
+           FROM standards_frameworks f
            WHERE tier = 'state' AND is_active = true AND state_code IS NOT NULL
+             AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)
            ORDER BY state_code ASC""",
     )
     rows = cur.fetchall()
@@ -343,7 +345,6 @@ async def suggest_standards(
     if not api_key:
         return {"standards": [], "reasoning": "AI unavailable — no API key configured."}
 
-    import anthropic
     client = get_client(api_key=api_key)
 
     prompt = f"""You are an expert curriculum standards specialist. Analyze the following worksheet content and identify the most relevant educational standards.
@@ -363,7 +364,7 @@ Return ONLY the JSON object."""
 
     try:
         resp = client.messages.create(
-            model="claude-haiku-5-5",
+            model=model_for("fast"),
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )

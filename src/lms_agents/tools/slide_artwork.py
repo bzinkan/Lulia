@@ -1,15 +1,17 @@
 """Sunburst artwork for slide covers and optional worksheet teaching illustrations."""
 from __future__ import annotations
 
+from src.lms_agents.tools.image_usage import get_image_client, image_call, image_enabled
+from src.lms_agents.tools.llm_usage import usage_context
+
 import base64
 import io
 import logging
-import os
 import re
 from functools import lru_cache
 from typing import Optional
 
-MODEL = "gpt-image-2.6-sunburst"
+from src.lms_agents.tools.model_roles import IMAGE as MODEL
 FIELD = "slide_artwork"
 WORKSHEET_FIELD = "worksheet_artwork"
 QUESTION_FIELD = "question_artwork"
@@ -240,10 +242,10 @@ def carry_worksheet_artwork(original: dict, revised: dict) -> None:
 
 def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, image_style: str | None = None,
                    instructional: bool = False, subject: str | None = None) -> str:
-    if not (topic and os.environ.get("OPENAI_API_KEY")):
+    if not (topic and image_enabled()):
         return ""
     try:
-        from openai import OpenAI
+
         from PIL import Image
         from src.lms_agents.tools.google_integration_sync import transaction
         from src.lms_agents.tools.roster_privacy import load_roster
@@ -269,14 +271,15 @@ def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, imag
             medium = "photorealistic photograph" if image_style == "photorealistic" else "clear educational illustration"
             job = f"Create one {medium} that students can observe while learning. Focus on the requested subject."
             style += " For a historical setting recreate the stated place and period. Avoid modern objects unless requested."
-        result = OpenAI(timeout=75, max_retries=0).images.generate(
-            model=MODEL, n=1, size="1024x1024", quality="high", prompt=(
-                job + " Depict recognizable objects with clear shapes. " + style +
-                " Use a square, composed scene "
-                "with a quiet background. No letters, text, numerals, equations, labels, student likenesses, "
-                "answers or watermarks. The subject of the image is: " + topic
-            ),
-        )
+        with usage_context(teacher_id=teacher_id, agent="slide_artwork"):
+            result = image_call(get_image_client(timeout=75).images.generate, "image_generate",
+                model=MODEL, n=1, size="1024x1024", quality="high", prompt=(
+                    job + " Depict recognizable objects with clear shapes. " + style +
+                    " Use a square, composed scene "
+                    "with a quiet background. No letters, text, numerals, equations, labels, student likenesses, "
+                    "answers or watermarks. The subject of the image is: " + topic
+                ),
+            )
         with Image.open(io.BytesIO(base64.b64decode(result.data[0].b64_json))) as image:
             image = image.convert("RGB")
             image.thumbnail((840, 840))

@@ -74,7 +74,7 @@ def _screen_pictures(parts: dict, row: dict) -> dict:
     from src.lms_agents.tools import template_renderer as tr
     from src.lms_agents.tools.assignment_docx import _work_order
     from src.lms_agents.tools.mermaid_renderer import warm
-    from src.lms_agents.tools.visual_images import draw, sheet_css
+    from src.lms_agents.tools.visual_images import draw, has_placeholder, sheet_css
     from src.lms_agents.tools.visual_renderer import render_visual
 
     asked = [q for group in parts["groups"] for q in group["questions"] if q.get("visual")]
@@ -94,6 +94,11 @@ def _screen_pictures(parts: dict, row: dict) -> dict:
                 log.warning(f"[student_slides] drawing for question {q.get('number')} failed: {exc}")
                 htmls.append("")
     drawn = draw(htmls, css=css + SCREEN_CSS, body_class=body)
+    for index, question in enumerate(asked):
+        if index >= len(drawn) or drawn[index] is None or not htmls[index].strip() or has_placeholder(htmls[index]):
+            raise StudentSlidesUnavailable(
+                f"The drawing on question {question.get('number') or index + 1} is missing. Check it before sharing slides."
+            )
     for n, q in enumerate(asked):
         q["picture"] = n
     return {n: pic for n, pic in enumerate(drawn) if pic is not None}
@@ -141,6 +146,9 @@ def _video_url(row: dict) -> str | None:
 def _layout(row: dict) -> int:
     # Keep existing files for worksheets whose exported contents are unchanged.
     layout = LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
+    from src.lms_agents.tools.visual_images import structured_drawings
+    if structured_drawings(row):
+        layout += 200
     from src.lms_agents.tools.sheet_text import secondary
     if secondary((row.get("work_order") or {}).get("grade_level")):
         layout += 1000
@@ -382,8 +390,10 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
     if pictures:
         try:
             drawn = _screen_pictures(parts, row)
-        except Exception as exc:  # noqa: BLE001 - a file without pictures is still a file
-            log.warning(f"[student_slides] drawings left out: {exc}")
+        except StudentSlidesUnavailable:
+            raise
+        except Exception as exc:
+            raise StudentSlidesUnavailable("The question drawings could not load. Try again before sharing slides.") from exc
 
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(SLIDE_W), Inches(SLIDE_H)

@@ -5,12 +5,13 @@ into the three-tier standards_frameworks + standards tables.
 
 Usage:
     # Inside the api container:
-    python scripts/import_standards.py --national          # Tier 3: Common Core, NGSS, C3
+    python scripts/import_standards.py --national          # Tier 3: Common Core
     python scripts/import_standards.py --state OH          # Tier 2: single state
     python scripts/import_standards.py --all-states        # Tier 2: all 50 states + DC
     python scripts/import_standards.py --national --all-states  # Everything
 
-Idempotent: safe to run multiple times. Uses ON CONFLICT DO NOTHING.
+New state imports are inactive candidates. Use --edition to stage a replacement
+without altering an earlier version. See docs/STANDARDS_REVIEW.md for review.
 """
 
 import argparse
@@ -30,7 +31,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-API_BASE = "http://api.commonstandardsproject.com/api/v1"
+API_BASE = "https://api.commonstandardsproject.com/api/v1"
 REQUEST_DELAY = 0.5  # seconds between API calls to be polite
 
 # US states + DC — used to filter the jurisdictions list
@@ -80,26 +81,35 @@ SUBJECT_MAP = {
 
 
 def normalize_subject(raw: str) -> str:
-    """Normalize subject names to our canonical set."""
+    """Match complete source labels. Computer Science and History of Art are distinct courses."""
+    label = " ".join(str(raw or "Unknown").split())
     for pattern, canonical in SUBJECT_MAP.items():
-        if pattern.lower() in raw.lower():
+        if pattern.casefold() == label.casefold():
             return canonical
-    return raw
+    return label
 
 
 def normalize_grade(education_levels: list[str]) -> str | None:
-    """Convert educationLevels like ['08'] or ['09','10','11','12'] to grade string."""
-    if not education_levels:
+    """Only turn contiguous, explicit K–12 labels into a grade band."""
+    levels = {str(value).strip() for value in education_levels if value is not None and str(value).strip()}
+    if not levels:
         return None
-    levels = sorted(education_levels)
-    if len(levels) == 1:
-        grade = levels[0].lstrip("0") or "K"
-        if grade == "13":
-            return "K"
-        return grade
-    low = levels[0].lstrip("0") or "K"
-    high = levels[-1].lstrip("0") or "K"
-    return f"{low}-{high}"
+    grades = set()
+    for value in levels:
+        if value.casefold() in ("k", "kindergarten"):
+            grades.add(0)
+        elif value.isdecimal() and 0 <= int(value) <= 12:
+            grades.add(int(value))
+        else:
+            # Unknown source labels need their own review. Never infer K from 13.
+            return next(iter(levels)) if len(levels) == 1 else "Levels " + ", ".join(sorted(levels))
+    ordered = sorted(grades)
+    labels = [str(n) if n else "K" for n in ordered]
+    if len(labels) == 1:
+        return labels[0]
+    if ordered[-1] - ordered[0] + 1 != len(ordered):
+        return ", ".join(labels)
+    return f"{labels[0]}-{labels[-1]}"
 
 
 def get_db_connection():
@@ -152,27 +162,31 @@ def upsert_framework(
     uploaded_by=None,
 ) -> str:
     """Insert a framework if it doesn't exist, return its ID."""
-    # Check if it already exists by name + tier + state_code
+    # Serialize concurrent attempts for the same edition. The catalog predates
+    # uniqueness constraints and must not silently pick a duplicate framework.
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"{tier}/{state_code}/{name}",))
     cur.execute(
         """SELECT framework_id FROM standards_frameworks
            WHERE name = %s AND tier = %s AND COALESCE(state_code, '') = COALESCE(%s, '')""",
         (name, tier, state_code),
     )
-    row = cur.fetchone()
-    if row:
-        log.info(f"  Framework already exists: {name} ({tier})")
-        return str(row[0])
+    existing = cur.fetchall()
+    if len(existing) > 1:
+        raise ValueError(f"Duplicate framework editions for {name}. Review the catalog before importing.")
+    if existing:
+        if tier == "state":
+            raise ValueError(f"{name} exists. Keep it intact and stage a distinct --edition.")
+        return str(existing[0][0])
 
     framework_id = str(uuid4())
     cur.execute(
         """INSERT INTO standards_frameworks
            (framework_id, name, tier, state_code, authority, subjects_covered,
             grade_range, is_active, priority, uploaded_by)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, true, %s, %s)
-           ON CONFLICT DO NOTHING
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            RETURNING framework_id""",
         (framework_id, name, tier, state_code, authority, Json(subjects),
-         grade_range, priority, uploaded_by),
+         grade_range, tier != "state", priority, uploaded_by),
     )
     result = cur.fetchone()
     if result:
@@ -189,15 +203,13 @@ def load_standard_set(
     set_id = set_meta["id"]
     log.info(f"    Fetching standard set: {set_meta.get('title', set_id)} ({subject})")
 
-    try:
-        set_data = fetch_standard_set(client, set_id)
-    except httpx.HTTPStatusError as e:
-        log.warning(f"    Failed to fetch {set_id}: {e}")
-        return 0
+    set_data = fetch_standard_set(client, set_id)
+    if set_data.get("id", set_id) != set_id:
+        raise ValueError(f"Wrong source set for {set_id}")
 
     standards_dict = set_data.get("standards", {})
     if not standards_dict:
-        return 0
+        raise ValueError(f"Empty standard set {set_id}")
 
     # First pass: build id_map only for standards that survive the description filter.
     # The Common Standards Project data sometimes has empty-description "container"
@@ -278,9 +290,8 @@ def load_standard_set(
         if "standard" in label:
             cognitive_level = "Apply"
 
-        std_grade = normalize_grade(
-            set_data.get("educationLevels", [])
-        ) or grade
+        std_grade = (normalize_grade(std.get("educationLevels") or [])
+                     or normalize_grade(set_data.get("educationLevels") or []) or grade)
 
         rows.append((
             our_id, framework_id, parent_id, code, description,
@@ -288,16 +299,14 @@ def load_standard_set(
         ))
 
     if not rows:
-        return 0
+        raise ValueError(f"No usable standards in set {set_id}")
 
-    # Batch insert with ON CONFLICT on standard_id (UUID, effectively no conflict)
     execute_values(
         cur,
         """INSERT INTO standards
            (standard_id, framework_id, parent_id, code, description,
             grade_level, subject, domain, cluster, cognitive_level)
-           VALUES %s
-           ON CONFLICT (standard_id) DO NOTHING""",
+           VALUES %s""",
         rows,
     )
     return len(rows)
@@ -314,8 +323,9 @@ def import_jurisdiction(
     standard_sets = detail.get("standardSets", [])
 
     if not standard_sets:
-        log.warning(f"  No standard sets found for {jur_title}")
-        return
+        raise ValueError(f"No standard sets found for {jur_title}")
+    if len({item["id"] for item in standard_sets}) != len(standard_sets):
+        raise ValueError(f"Duplicate source set in {jur_title}")
 
     # Group sets by subject to build the framework
     subject_sets: dict[str, list] = {}
@@ -331,12 +341,7 @@ def import_jurisdiction(
     for ss in standard_sets:
         for lvl in ss.get("educationLevels", []):
             all_grades.add(lvl)
-    grade_range = None
-    if all_grades:
-        sorted_grades = sorted(all_grades)
-        low = sorted_grades[0].lstrip("0") or "K"
-        high = sorted_grades[-1].lstrip("0") or "K"
-        grade_range = f"{low}-{high}" if low != high else low
+    grade_range = normalize_grade(list(all_grades))
 
     framework_id = upsert_framework(
         cur, jur_title, tier, state_code, authority,
@@ -360,11 +365,15 @@ def import_jurisdiction(
             count = load_standard_set(cur, client, ss, framework_id, subject, grade)
             total += count
 
-    log.info(f"  Loaded {total} standards for {jur_title}")
+    cur.execute("SELECT COUNT(*) FROM standards WHERE framework_id = %s", (framework_id,))
+    if cur.fetchone()[0] != total or not total:
+        raise ValueError(f"Incomplete import for {jur_title}")
+    log.info("Loaded %d standards for %s, framework %s (%s)", total, jur_title, framework_id,
+             "inactive pending review" if tier == "state" else "national")
 
 
 def import_national(cur, client: httpx.Client):
-    """Import Tier 3 national standards (Common Core Math + ELA, NGSS, C3)."""
+    """Import Tier 3 national standards (Common Core Math + ELA)."""
     log.info("=== Importing National Standards (Tier 3) ===")
 
     for name, info in NATIONAL_JURISDICTIONS.items():
@@ -379,38 +388,25 @@ def import_national(cur, client: httpx.Client):
         )
 
 
-def import_state(cur, client: httpx.Client, state_code: str):
+def import_state(cur, client: httpx.Client, state_code: str, edition="candidate"):
     """Import a single state's standards as Tier 2."""
     state_name = US_STATES.get(state_code.upper())
     if not state_name:
-        log.error(f"Unknown state code: {state_code}")
-        return
+        raise ValueError(f"Unknown state code: {state_code}")
 
     log.info(f"=== Importing State Standards: {state_name} ({state_code}) (Tier 2) ===")
 
     # Find the jurisdiction ID for this state
     jurisdictions = fetch_jurisdictions(client)
-    jur = None
-    for j in jurisdictions:
-        if j.get("title") == state_name and j.get("type") == "state":
-            jur = j
-            break
-
-    if not jur:
-        # Try partial match
-        for j in jurisdictions:
-            if state_name.lower() in j.get("title", "").lower() and j.get("type") == "state":
-                jur = j
-                break
-
-    if not jur:
-        log.warning(f"  Could not find jurisdiction for {state_name}")
-        return
+    matches = [j for j in jurisdictions if j.get("title") == state_name and j.get("type") == "state"]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one exact jurisdiction for {state_name}, found {len(matches)}")
+    jur = matches[0]
 
     import_jurisdiction(
         cur, client,
         jur_id=jur["id"],
-        jur_title=f"{state_name} Learning Standards",
+        jur_title=f"{state_name} Learning Standards ({edition})",
         tier="state",
         state_code=state_code.upper(),
         authority=f"{state_name} Department of Education",
@@ -418,7 +414,7 @@ def import_state(cur, client: httpx.Client, state_code: str):
     )
 
 
-def import_all_states(cur, client: httpx.Client):
+def import_all_states(cur, client: httpx.Client, edition="candidate"):
     """Import all 50 states + DC as Tier 2."""
     log.info("=== Importing All State Standards (Tier 2) ===")
 
@@ -427,6 +423,8 @@ def import_all_states(cur, client: httpx.Client):
     for j in jurisdictions:
         title = j.get("title", "")
         if j.get("type") == "state" and title in STATE_BY_TITLE:
+            if STATE_BY_TITLE[title] in state_jurisdictions:
+                raise ValueError(f"Duplicate jurisdiction for {title}")
             state_jurisdictions[STATE_BY_TITLE[title]] = j
 
     log.info(f"Found {len(state_jurisdictions)} US state jurisdictions")
@@ -434,13 +432,12 @@ def import_all_states(cur, client: httpx.Client):
     for state_code in sorted(US_STATES.keys()):
         jur = state_jurisdictions.get(state_code)
         if not jur:
-            log.warning(f"  Skipping {state_code} ({US_STATES[state_code]}) — not found in API")
-            continue
+            raise ValueError(f"Missing jurisdiction {state_code}")
 
         import_jurisdiction(
             cur, client,
             jur_id=jur["id"],
-            jur_title=f"{US_STATES[state_code]} Learning Standards",
+            jur_title=f"{US_STATES[state_code]} Learning Standards ({edition})",
             tier="state",
             state_code=state_code,
             authority=f"{US_STATES[state_code]} Department of Education",
@@ -458,7 +455,10 @@ def main():
         help="Import a comma-separated list of states (e.g. CA,OR,WA). Commits after each state.",
     )
     parser.add_argument("--all-states", action="store_true", help="Import all 50 states + DC")
+    parser.add_argument("--edition", default="candidate", help="distinct state edition or import batch label")
     args = parser.parse_args()
+    if not args.edition.strip():
+        parser.error("Use a nonempty edition name.")
 
     if not args.national and not args.state and not args.states and not args.all_states:
         parser.print_help()
@@ -476,7 +476,7 @@ def main():
             conn.commit()
 
         if args.state:
-            import_state(cur, client, args.state)
+            import_state(cur, client, args.state, args.edition)
             conn.commit()
 
         if args.states:
@@ -488,16 +488,16 @@ def main():
             log.info(f"=== Importing {len(state_codes)} states: {','.join(state_codes)} ===")
             for code in state_codes:
                 try:
-                    import_state(cur, client, code)
+                    import_state(cur, client, code, args.edition)
                     conn.commit()
                     log.info(f"  ✓ {code} committed")
                 except Exception as e:
                     conn.rollback()
                     log.error(f"  ✗ {code} failed: {e}")
-                    # Continue with remaining states — idempotency means re-running skips completed ones
+                    raise
 
         if args.all_states:
-            import_all_states(cur, client)
+            import_all_states(cur, client, args.edition)
             conn.commit()
 
         # Print summary

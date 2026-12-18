@@ -1,12 +1,12 @@
 """
 Grade 6-8 Pedagogy Director — live brief generation test against the live API.
 
-Phase 1 only: generates one brief per 6-8 subject with real Sonnet calls.
+Phase 1 only: generates one brief per 6-8 subject with real OpenAI calls.
 
 Usage:
     docker compose exec api python scripts/test_g68_pedagogy_live.py
 
-Cost: ~$0.04 (4 Sonnet calls)
+Live calls incur charges based on the configured OpenAI roles and usage.
 """
 import logging
 import os
@@ -201,8 +201,8 @@ def validate_brief(brief: dict, fixture: dict) -> list[str]:
 
 
 def main():
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("ERROR: ANTHROPIC_API_KEY not set")
+    if not os.environ.get("OPENAI_API_KEY"):
+        print("ERROR: OPENAI_API_KEY not set")
         sys.exit(2)
 
     print("=" * 70)

@@ -120,7 +120,8 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
     for row in rows:
         code = (row.get("code") or "").strip()
         if (
-            not is_real_code(code)
+            not _one_line(row.get("description"))
+            or not is_real_code(code)
             or _LEARNING_PROGRESSION_CODE.search(code)
             or _COMMON_CORE_CLUSTER.match(code)
         ):
@@ -221,7 +222,7 @@ def group_units(standards: list[dict]) -> list[dict]:
 
 
 def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tuple, *, high_school: bool = False) -> list[dict]:
-    grade_col = "translate(trim(s.grade_level), '–—', '--')" if high_school else "s.grade_level"
+    grade_col = "translate(trim(s.grade_level), '–—', '--')"
     grade_sql, grade_params = grade_overlap_sql(grade_col, grade_level)
     if high_school:
         # Any section of a course sees the whole secondary band, including explicitly named HS bands.
@@ -262,28 +263,6 @@ def grade_fits(label: Optional[str], grade: Optional[str]) -> bool:
     return low <= wanted <= high
 
 
-def _rows_for_codes(
-    codes: set[str], grade_level: Optional[str], state_code: Optional[str], teacher_id: Optional[str],
-) -> list[dict]:
-    grade_sql, grade_params = grade_overlap_sql("s.grade_level", grade_level) if grade_level else ("true", [])
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cur.execute(
-            f"""SELECT DISTINCT ON (s.code) s.code, s.description, s.grade_level, f.tier
-                  FROM standards s
-                  JOIN standards_frameworks f ON f.framework_id = s.framework_id
-                 WHERE f.is_active = true AND s.code = ANY(%s) AND {grade_sql}
-                   AND (f.tier IN ('state', 'national') OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
-                 ORDER BY s.code, (f.state_code IS NOT DISTINCT FROM %s) DESC, f.priority NULLS LAST, s.standard_id""",
-            (sorted(codes), *grade_params, teacher_id, state_code),
-        )
-        return [dict(r) for r in cur.fetchall()]
-    finally:
-        cur.close()
-        conn.close()
-
-
 def standard_details(
     codes: Iterable[str],
     state_code: Optional[str],
@@ -291,32 +270,20 @@ def standard_details(
     subject: Optional[str],
     teacher_id: Optional[str] = None,
 ) -> dict[str, dict]:
-    """Resolve wording and grade from published frameworks or the class owner's uploads.
-    A unit can borrow from another grade, so a code outside the class's grade is still found."""
+    """For an existing unit allow a different grade only when its own grade has no match."""
+    from contextlib import closing
+    from src.lms_agents.tools.standards_match import resolve_standard_rows
+
     wanted = {code for code in codes if is_real_code(code)}
     if not wanted:
         return {}
-    found: dict[str, dict] = {}
-
-    def from_state(grade: str) -> None:
-        for standard in load_state_units(state_code, grade, subject)["standards"]:
-            if standard["code"] in wanted:
-                found[standard["code"]] = {"description": standard["description"], "grade_level": standard.get("grade_level"), "tier": standard.get("tier")}
-
-    if state_code and grade_level and subject:
-        from_state(grade_level)
-    if wanted - found.keys() and grade_level:
-        for row in _rows_for_codes(wanted - found.keys(), grade_level, state_code, teacher_id):
-            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"], "tier": row["tier"]}
-    missing = wanted - found.keys()
-    if missing:
-        rows = _rows_for_codes(missing, None, state_code, teacher_id)
-        for row in rows:
-            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"], "tier": row["tier"]}
-        if state_code and subject:
-            for grade in {row["grade_level"] for row in rows if row.get("grade_level")}:
-                from_state(grade)
-    return found
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        found = resolve_standard_rows(
+            cur, wanted, teacher_id=teacher_id, state_code=state_code, grade=grade_level,
+            subject=subject, allow_other_grade=True,
+        )
+    return {code: {**row, "code": code, "description": _one_line(row["description"])}
+            for code, row in found.items()}
 
 
 def standard_wordings(

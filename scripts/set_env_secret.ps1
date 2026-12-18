@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-  Set a secret (default: ANTHROPIC_API_KEY) in .env and .env.development without
+  Set a secret (default: OPENAI_API_KEY) in .env and .env.development without
   echoing it, then recreate the api container so it picks the value up.
 
 .USAGE
-  pwsh -NoProfile -File scripts/set_env_secret.ps1                  # ANTHROPIC_API_KEY
+  pwsh -NoProfile -File scripts/set_env_secret.ps1                  # OPENAI_API_KEY
   pwsh -NoProfile -File scripts/set_env_secret.ps1 GOOGLE_GEMINI_API_KEY
   pwsh -NoProfile -File scripts/set_env_secret.ps1 -NoRestart       # just write the files
 
@@ -12,7 +12,7 @@
   file keeps its own line endings. The value is not logged anywhere.
 #>
 param(
-    [string]$Name = "ANTHROPIC_API_KEY",
+    [string]$Name = "OPENAI_API_KEY",
     [switch]$NoRestart
 )
 

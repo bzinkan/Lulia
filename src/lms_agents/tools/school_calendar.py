@@ -8,6 +8,7 @@ Teachers can upload their school calendar (PDF/CSV) or manually mark
 days. The calendar is per-teacher (different schools have different
 schedules).
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -16,14 +17,13 @@ import re
 from datetime import date, timedelta
 from typing import Optional
 
-import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
-HAIKU = "claude-haiku-5-5"
+HAIKU = model_for("fast")
 
 DAY_TYPES = {
     "school_day",
@@ -175,7 +175,7 @@ def parse_school_calendar_with_haiku(
     """
     api_key = llm_api_key()
     if not api_key:
-        raise ValueError("ANTHROPIC_API_KEY not set")
+        raise ValueError("OPENAI_API_KEY not set")
 
     client = get_client(api_key=api_key)
 
@@ -236,7 +236,7 @@ Rules:
                 return json.loads(match.group())
             return []
     except Exception as e:
-        log.error(f"[SchoolCal] Haiku parse failed: {e}")
+        log.error(f"[SchoolCal] OpenAI parse failed: {type(e).__name__}")
         return []
 
 

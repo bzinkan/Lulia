@@ -78,6 +78,28 @@ test('a missing binding cannot create a dashboard session', async t => {
   assert.equal(hasSession(), false);
 });
 
+test('only a recent anonymous sign-up time can carry into onboarding', async t => {
+  const { sessionStorage } = setup(t);
+  const key = 'lulia.sample.registration';
+  const now = String(Date.now());
+  t.mock.method(globalThis, 'fetch', async () => Response.json({}, { headers: { [CSRF]: 'test' } }));
+  for (const path of ['/api/v1/auth/register', '/api/v1/auth/google/exchange']) {
+    sessionStorage.setItem(key, now);
+    await apiFetch(path, { method: 'POST' });
+    assert.equal(sessionStorage[key], now);
+    discardSession();
+    assert.equal(sessionStorage[key], undefined);
+    for (const invalid of ['free text', String(Date.now() + 60_000), String(Date.now() - 1_800_001)]) {
+      sessionStorage.setItem(key, invalid);
+      await apiFetch(path, { method: 'POST' });
+      assert.equal(sessionStorage[key], undefined);
+    }
+  }
+  sessionStorage.setItem(key, now);
+  await apiFetch(LOGIN, { method: 'POST' });
+  assert.equal(sessionStorage[key], undefined);
+});
+
 test('a different session on refresh hides the old page and redirects without adopting it', async t => {
   setup(t);
   let redirect;

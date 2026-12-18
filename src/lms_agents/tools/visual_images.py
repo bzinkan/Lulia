@@ -12,6 +12,7 @@ one browser for the whole file. SYNC: call via ``asyncio.to_thread``.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
@@ -19,6 +20,25 @@ log = logging.getLogger(__name__)
 PX_PER_INCH = 96
 SCALE = 2                # screenshots at twice the CSS size, so a printed picture stays sharp
 DEFAULT_WIDTH_PX = 624   # 6.5 in: a Letter page's text width in Word
+
+
+def has_placeholder(html: str) -> bool:
+    """The visual renderer can return an error box in place of a drawing. Ignore CSS rules."""
+    return bool(re.search(r"""<div\s+class=["']visual-placeholder(?:["']|\s)""", html, re.I))
+
+
+def structured_drawings(row: dict) -> bool:
+    """Identify cached files that predate complete graphic checks."""
+    content = row.get("content_json")
+    if not isinstance(content, dict):
+        return False
+    deck = content["deck"] if isinstance(content.get("deck"), dict) else {}
+    return any(isinstance(item, dict) and item.get("visual") for group in
+               (content.get("questions") or [], deck.get("teach") or [], [deck.get("worked_example")]) for item in group)
+
+
+# A screenshot of a broken-image icon is also a failed drawing.
+BROKEN_IMAGE = "images => images.some(image => !image.complete || !image.naturalWidth || !image.naturalHeight)"
 
 
 @dataclass(frozen=True)
@@ -67,8 +87,7 @@ def _document(htmls: list[str], css: str, body_class: str, width_px: int, transp
 def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int = DEFAULT_WIDTH_PX,
          timeout_ms: int = 60_000, measure_baseline: bool = False, transparent: bool = False) -> list[Picture | None]:
     """One picture per drawing, in order; None where the HTML is empty or the
-    drawing could not be captured. A failure never stops the file: the caller
-    leaves the picture out. ``transparent`` leaves the paper out of the picture,
+    drawing could not be captured. The caller decides whether an omitted drawing blocks delivery. ``transparent`` leaves the paper out of the picture,
     for an equation set in a line of text: a white box would hide whatever the
     line puts under it (Word's own PDF export draws text a little right of where
     it laid it out)."""
@@ -99,6 +118,8 @@ def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int
                         continue
                     try:
                         node = page.locator(f"#vx{i}")
+                        if node.locator("img").evaluate_all(BROKEN_IMAGE):
+                            continue
                         box = node.bounding_box()
                         if not box or box["width"] < 2 or box["height"] < 2:
                             continue
@@ -113,6 +134,6 @@ def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int
                         log.warning(f"[visual_images] drawing {i} not captured: {exc}")
             finally:
                 browser.close()
-    except Exception as exc:  # noqa: BLE001 - no browser: the file goes out without pictures
+    except Exception as exc:  # noqa: BLE001 - callers see missing pictures
         log.warning(f"[visual_images] browser unavailable: {exc}")
     return out

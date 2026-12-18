@@ -57,7 +57,9 @@ INK_SAVER = "ink_saver"
 FULL_COLOUR = "full_colour"
 # What the "Change look" chip offers, in order: {id: label}. The grade look is the default.
 # Full colour (Phase 86) is for a teacher with a colour printer: drawings and pictures in colour.
-TEACHER_LOOKS = {"retro_earth": "Standard", FULL_COLOUR: "Full colour", INK_SAVER: "Ink saver"}
+MANUAL_LAYOUTS = {"illustrated": "cut_paper", "workbook": "workbook", "academic": "academic"}
+TEACHER_LOOKS = {"retro_earth": "Standard", "illustrated": "Illustrated", "workbook": "Workbook",
+                 "academic": "Academic", FULL_COLOUR: "Full colour", INK_SAVER: "Ink saver"}
 PRINT_LOOKS = tuple(TEACHER_LOOKS)
 LOOK_FOR_BAND = {"k2": "cut_paper", "g35": "workbook", "g79": "field_notes", "g1012": "academic"}
 ART_LOOKS = ("cut_paper", "workbook")                # the house art is for younger children
@@ -201,6 +203,8 @@ def meta_from(work_order) -> dict:
 
 
 def look_for(meta: dict | None, theme) -> str | None:
+    if enabled() and theme in MANUAL_LAYOUTS:
+        return MANUAL_LAYOUTS[theme]
     if not enabled() or theme not in DEFAULT_THEMES:
         return None
     return LOOK_FOR_BAND.get(look_band((meta or {}).get("grade")) or "")

@@ -429,7 +429,7 @@ def _pictures_for(parts: dict, row: dict) -> dict:
     Each such question gets its ``picture`` number here."""
     from src.lms_agents.tools import sheet_looks as looks
     from src.lms_agents.tools.mermaid_renderer import warm
-    from src.lms_agents.tools.visual_images import draw, sheet_css
+    from src.lms_agents.tools.visual_images import draw, has_placeholder, sheet_css
     from src.lms_agents.tools.visual_renderer import render_visual
 
     asked = [q for g in parts["groups"] for q in g["questions"] if q.get("visual")]
@@ -447,10 +447,15 @@ def _pictures_for(parts: dict, row: dict) -> dict:
         for q in asked:
             try:
                 htmls.append(render_visual(q["visual"]) or "")
-            except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
+            except Exception as exc:  # noqa: BLE001 - report the exact missing graphic below
                 log.warning(f"[assignment_docx] drawing for question {q.get('number')} failed: {exc}")
                 htmls.append("")
     drawn = draw(htmls, css=css, body_class=body)
+    for i, q in enumerate(asked):
+        if i >= len(drawn) or drawn[i] is None or not htmls[i].strip() or has_placeholder(htmls[i]):
+            raise DocxUnavailable(
+                f"The drawing on question {q.get('number') or i + 1} could not be included. Check the drawing and try again."
+            )
     for n, q in enumerate(asked):
         q["picture"] = n
     return {n: pic for n, pic in enumerate(drawn) if pic is not None}
@@ -627,7 +632,10 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     mark = "." + hashlib.sha1(json.dumps(fixes, sort_keys=True).encode()).hexdigest()[:8] if fixes else ""
     layout = LAYOUT + 1 if uses_alternate_question_text(row) else LAYOUT
     from src.lms_agents.tools.sheet_text import secondary
+    from src.lms_agents.tools.visual_images import structured_drawings
     suffix = ".secondary" if secondary(_work_order(row).get("grade_level")) else ""
+    if structured_drawings(row):
+        suffix += ".drawing2"
     if row.get("output_template_id") == "quiz_test":
         suffix += ".assessment2"
     from src.lms_agents.tools.math_notation import contains_math

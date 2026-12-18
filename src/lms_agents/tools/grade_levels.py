@@ -11,9 +11,8 @@ catalog. That made HS standards invisible in the picker and caused HS generation
 to fall through to the wrong standards.
 
 `grade_overlap_sql` builds a SQL condition that matches a requested grade against
-the exact label PLUS any range whose span includes it. Non-numeric-led labels
-(Pre-K, K-2, HigherEducation, AdultEducation) only match via the exact label or
-the K special-case — they are intentionally not pulled in for a numeric grade.
+the exact label PLUS any range whose span includes it. K-led bands include the numbered grades they name.
+Named high-school bands include grades 9–12.
 """
 import re
 
@@ -68,9 +67,11 @@ def grade_overlap_sql(col: str, grade) -> tuple[str, list]:
         f"AND COALESCE(substring({col} from '^[0-9]+-([0-9]+)')::int, 12) >= %s)"
     )
     params += [gi, gi]
-    if gi <= 0:
-        # K / Pre-K also live in K-led bands like 'K-2', 'K-12'.
-        parts.append(f"{col} ILIKE 'K-%%'")
+    if 0 <= gi <= 12:
+        parts.append(f"substring(upper({col}) from '^K-([0-9]+)$')::int >= %s")
+        params.append(gi)
+    if 9 <= gi <= 12:
+        parts.append(f"upper({col}) IN ('HS', 'HIGH SCHOOL', 'HIGH SCHOOL (9-12)')")
     return ("(" + " OR ".join(parts) + ")", params)
 
 
@@ -88,7 +89,9 @@ def grade_overlap_named(col: str, grade, key: str = "gl") -> tuple[str, dict]:
         f"AND COALESCE(substring({col} from '^[0-9]+-([0-9]+)')::int, 12) >= %({key}i)s)"
     )
     params = {key: str(grade), f"{key}i": gi}
-    if gi <= 0:
-        sql += f" OR {col} ILIKE 'K-%%'"
+    if 0 <= gi <= 12:
+        sql += f" OR substring(upper({col}) from '^K-([0-9]+)$')::int >= %({key}i)s"
+    if 9 <= gi <= 12:
+        sql += f" OR upper({col}) IN ('HS', 'HIGH SCHOOL', 'HIGH SCHOOL (9-12)')"
     sql += ")"
     return (sql, params)

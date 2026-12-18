@@ -1,5 +1,6 @@
 """An optional short label for a repeated answer. The grades and counts belong to Review."""
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import os
@@ -76,7 +77,7 @@ def ask(items, roster, teacher_id, assignment_id, client=None):
     client = client or get_client(api_key=llm_api_key())
     with usage_context(agent=AGENT, teacher_id=teacher_id, assignment_id=assignment_id):
         result = client.messages.create(
-            model=os.getenv("ANTHROPIC_SUMMARY_MODEL") or os.getenv("ANTHROPIC_COMMENT_MODEL") or "claude-haiku-5-5",
+            model=os.getenv("OPENAI_SUMMARY_MODEL") or os.getenv("OPENAI_COMMENT_MODEL") or model_for("fast"),
             max_tokens=min(8000, 1500 + 100 * len(items)), temperature=0, system=INSTRUCTIONS,
             messages=[{"role": "user", "content": json.dumps({"items": items}, ensure_ascii=False)}],
         )

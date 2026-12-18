@@ -22,7 +22,7 @@ from src.lms_agents.tools.template_renderer import shape_brief
 CATALOG = Path(__file__).resolve().parents[1] / "data/prebuilt_worksheets/standards_catalog.csv"
 
 
-def cases():
+def cases(all_strands=False):
     """A single skill and a related set from the same domain, stable across CSV row reorderings."""
     groups = defaultdict(lambda: defaultdict(list))
     with CATALOG.open(encoding="utf-8-sig", newline="") as stream:
@@ -30,6 +30,17 @@ def cases():
             groups[row["Grade / Course"], row["Subject"]][row["Domain / Strand"]].append(row)
     for (grade, subject), domains in sorted(groups.items()):
         domain = min(domains, key=lambda d: (-len(domains[d]), d))
+        if all_strands:
+            for other in sorted(set(domains) - {domain}):
+                source = min(domains[other], key=lambda row: (row["Priority"], row["Standard Code"], row["ID"]))
+                topic, code = source["Unit / Topic"], source["Standard Code"]
+                order = {"output_template_id": "quiz_test", "grade_level": grade, "subject": subject,
+                         "topic": topic, "standards_ids": [code],
+                         "assessment_plan": {"purpose": "quiz", "skills": [{"name": topic, "code": code}]}}
+                if source["Stage"].startswith("High School"):
+                    order["course_name"] = grade
+                yield {"id": "strand-" + source["ID"], "domain": other,
+                       "work_order": {**order, "assessment_plan": planner.make_plan(order)}}
         rows = sorted(domains[domain], key=lambda row: (row["Priority"], row["Standard Code"], row["ID"]))
         selected = {}
         for row in rows:
@@ -53,12 +64,12 @@ def instructions(order):
     return shape + planner.writer_block(order)
 
 
-def check_cases(catalog):
+def check_cases(catalog, all_strands=False):
     """Exercise grade routing and both prompts. This never scores imaginary classroom outcomes."""
     bands = Counter()
     families = Counter()
-    if len(catalog) != 216 or len({case["id"] for case in catalog}) != len(catalog):
-        raise ValueError("Expected two distinct cases per catalog group. Review catalog changes.")
+    if len(catalog) != (697 if all_strands else 216) or len({case["id"] for case in catalog}) != len(catalog):
+        raise ValueError("Unexpected count or duplicate case. Review catalog changes.")
     for case in catalog:
         wo = case["work_order"]
         plan = wo["assessment_plan"]
@@ -138,9 +149,10 @@ def main():
     mode.add_argument("--prompts", action="store_true")
     mode.add_argument("--delivery", action="store_true")
     mode.add_argument("--review", type=Path)
+    parser.add_argument("--all-strands", action="store_true", help="Include every additional catalog strand")
     args = parser.parse_args()
-    catalog = list(cases())
-    summary = check_cases(catalog)
+    catalog = list(cases(args.all_strands))
+    summary = check_cases(catalog, args.all_strands)
     if args.delivery:
         summary["synthetic_items_checked"] = check_delivery(catalog)
     if args.prompts:

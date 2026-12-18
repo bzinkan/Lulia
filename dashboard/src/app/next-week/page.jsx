@@ -79,6 +79,9 @@ const CLASS_LENGTHS = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 100, 
 // How the week's sheets print (Phase 86), kept on the class.
 const PRINT_LOOKS = [
   { id: 'retro_earth', label: 'Standard', hint: 'The grade look.' },
+  { id: 'illustrated', label: 'Illustrated', hint: 'Large type and friendly cut-paper details.' },
+  { id: 'workbook', label: 'Workbook', hint: 'Clear sections and numbered practice.' },
+  { id: 'academic', label: 'Academic', hint: 'Serif text with a restrained title and numbered items.' },
   { id: 'full_colour', label: 'Full colour', hint: 'Drawings and pictures in colour, for a colour printer.' },
   { id: 'ink_saver', label: 'Ink saver', hint: 'Black and white, for the copier.' },
 ];
@@ -167,6 +170,70 @@ function fromInput(value) {
 
 export default function NextWeekPage() {
   return <Suspense fallback={null}><NextWeek /></Suspense>;
+}
+
+function ClassSupports({ classId, settings, disabled }) {
+  const [saved, setSaved] = useState(settings.instructional_supports || []);
+  const [selected, setSelected] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState('');
+  const changed = saved.length !== selected.length || saved.some(item => !selected.includes(item));
+
+  async function save(values) {
+    setSaving(true);
+    setNote('');
+    try {
+      const result = await apiFetch('/api/v1/next-week/class-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ class_id: classId, instructional_supports: values }),
+      });
+      const kept = result.instructional_supports || [];
+      setSaved(kept);
+      setSelected(kept);
+      setNote(kept.length ? 'Saved for this class.' : 'Cleared for this class.');
+    } catch (error) {
+      setNote(plainError(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <fieldset disabled={disabled || saving} className="mt-5 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+      <legend className="float-left w-full font-bold text-[14px]" style={{ color: 'var(--text-dark)' }}>
+        Remember for this class
+      </legend>
+      <p className="clear-both pt-1 pb-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>
+        New plans and practice can use these choices. Your instructions for a lesson take priority.
+        Existing plans stay as they are.
+      </p>
+      {settings.support_choices.map(({ id, label }) => (
+        <label key={id} className="flex gap-2 items-center py-2 text-[13px]" style={{ color: 'var(--text-dark)' }}>
+          <input type="checkbox" className="size-4 shrink-0" style={{ accentColor: 'var(--action-terracotta)' }}
+            checked={selected.includes(id)}
+            onChange={(event) => {
+              setNote('');
+              setSelected(event.target.checked ? [...selected, id] : selected.filter(item => item !== id));
+            }} />
+          {label}
+        </label>
+      ))}
+      <div className="flex flex-wrap items-center gap-3 mt-2">
+        <button type="button" onClick={() => save(selected)} disabled={!changed || saving}
+          className="rounded-xl px-3 py-2 font-bold text-[13px] disabled:opacity-60"
+          style={{ background: 'var(--action-terracotta)', color: 'white' }}>
+          {saving ? 'Saving…' : 'Save preferences'}
+        </button>
+        {(saved.length > 0 || selected.length > 0) && (
+          <button type="button" onClick={() => save([])} className="py-2 underline text-[13px]"
+            style={{ color: 'var(--text-mid)' }}>Clear all</button>
+        )}
+      </div>
+      <p role="status" className="text-[13px] mt-2" style={{ color: 'var(--text-mid)' }}>
+        {note || (changed && 'Changes are not saved yet.')}
+      </p>
+    </fieldset>
+  );
 }
 
 function NextWeek() {
@@ -834,6 +901,14 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     }
   }
 
+  function chooseCollection(length) {
+    if (planningBusy || plan || pack || !availableDayCount) return;
+    // This is a draft for the selected dates. Never replace the class defaults.
+    setDays(Math.min(length, availableDayCount));
+    setInclude([...new Set([...include, ...MATERIALS.map(item => item.id)])]);
+    resetPreview();
+  }
+
   function toggleMaterial(id) {
     const next = include.includes(id) ? include.filter(x => x !== id) : [...include, id];
     setInclude(next);
@@ -1364,10 +1439,29 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               </p>
             </div>
           )}
+          {activeClassId && focus?.class_settings?.support_choices?.length > 0 && (
+            <ClassSupports key={activeClassId} classId={activeClassId} settings={focus.class_settings}
+              disabled={planningBusy} />
+          )}
         </div>
 
         <div id="next-week-schedule" tabIndex={-1} className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <h2 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Pack setup</h2>
+          {!plan && !pack && (
+            <div className="mt-3 rounded-xl p-3" style={{ background: 'var(--cream)' }}>
+              <div className="flex flex-wrap gap-2">
+                {[[1, 'Create a complete lesson'], [5, 'Create a complete unit']].map(([length, label]) => (
+                  <button key={length} type="button" disabled={planningBusy || availableDayCount < Math.min(length, 2)}
+                    className="rounded-xl bg-emerald-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                    onClick={() => chooseCollection(length)}>{label}</button>
+                ))}
+              </div>
+              <p className="text-xs mt-2" style={{ color: 'var(--text-mid)' }}>
+                Start with a guide, warm-up, worksheet, student slides and checks for understanding.
+                Choose one day or up to five available days. Adjust the pack below and review the outline before building.
+              </p>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3 mt-4">
             <label className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
               First day
@@ -1589,6 +1683,21 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                     <p className="text-[12px] mt-1.5 font-semibold" style={{ color: 'var(--teal, #4E8C96)' }}>
                       {day.learning_objectives[0]}
                     </p>
+                  )}
+                  {day.lesson_connections && (
+                    <details className="text-xs mt-2">
+                      <summary className="cursor-pointer font-bold">Shared lesson details</summary>
+                      <dl className="space-y-1 pt-1">
+                        {Object.entries({ terms: 'Key terms', example: 'Model', fact: 'Key idea', source: 'Source',
+                          visual: 'Visual plan', evidence: 'Look for' }).map(([key, label]) => {
+                          const value = day.lesson_connections[key];
+                          const text = Array.isArray(value) ? value.filter(v => typeof v === 'string').join(', ') : value;
+                          return typeof text === 'string' && text.trim() ? (
+                            <div key={key}><dt className="font-semibold">{label}</dt><dd>{text}</dd></div>
+                          ) : null;
+                        })}
+                      </dl>
+                    </details>
                   )}
                   <p className="text-[12px] mt-2 line-clamp-4" style={{ color: 'var(--text-mid)' }}>
                     {(day.procedures || [])[0]?.description || day.objective || 'Standards-aligned lesson sequence'}

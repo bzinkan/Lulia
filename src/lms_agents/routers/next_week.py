@@ -23,7 +23,7 @@ from src.lms_agents.routers.plans import PlannedSourceActivity, start_plan_gener
 from src.lms_agents.tools import humanities_sources
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
-    lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
+    class_supports, lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
     week_materials, week_recap, week_replace,
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
@@ -69,7 +69,7 @@ class PracticeSite(BaseModel):
 
 
 Grouping = Literal["partner", "group", "stations"]
-PrintLook = Literal["retro_earth", "full_colour", "ink_saver"]   # sheet_looks.PRINT_LOOKS (Phase 86)
+PrintLook = Literal["retro_earth", "illustrated", "workbook", "academic", "full_colour", "ink_saver"]   # sheet_looks.PRINT_LOOKS (Phase 86)
 
 
 class QuestionCounts(BaseModel):
@@ -87,6 +87,7 @@ class ClassSettingsRequest(BaseModel):
     class_id: str
     period_length_minutes: int | None = Field(default=None, ge=20, le=180)
     grouping: list[Grouping] | None = Field(default=None, max_length=3)
+    instructional_supports: list[class_supports.Support] | None = Field(default=None, max_length=4)
     print_look: PrintLook | None = None
     # Phase 108: which HMH pieces Lulia suggests; "lulia" is Lulia's own sheets in their place (Phase 127)
     hmh_use: Literal["print", "online", "both", "lulia"] | None = None
@@ -559,6 +560,8 @@ def _class_settings(cls: dict) -> dict:
         "question_choices": sheet_counts.choices(cls.get("grade_level"), cls.get("subject")),
         "level": sheet_level.of_prefs(prefs),
         "level_choices": sheet_level.choices(),
+        "instructional_supports": class_supports.selected(prefs),
+        "support_choices": class_supports.choices(),
         "materials": [m for m in prefs.get("week_materials") or [] if m in ("warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides")],
     }
 
@@ -584,6 +587,14 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                           || jsonb_build_object('print_look', %s::text), updated_at = NOW()
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (req.print_look, req.class_id, teacher_id),
+            )
+        if req.instructional_supports is not None:
+            values = class_supports.selected({"instructional_supports": req.instructional_supports})
+            cur.execute(
+                """UPDATE classes SET template_prefs = (COALESCE(template_prefs, '{}'::jsonb)
+                          - 'instructional_supports') || %s::jsonb, updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (Json({"instructional_supports": values} if values else {}), req.class_id, teacher_id),
             )
         if req.level is not None:
             cur.execute(
@@ -620,8 +631,11 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (Json(list(dict.fromkeys(req.materials))), req.class_id, teacher_id),
             )
-        cur.execute("SELECT * FROM classes WHERE class_id = %s::uuid", (req.class_id,))
-        row = dict(cur.fetchone())
+        cur.execute("SELECT * FROM classes WHERE class_id = %s::uuid AND teacher_id = %s::uuid",
+                    (req.class_id, teacher_id))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Class not found")
         conn.commit()
         cur.close()
     finally:

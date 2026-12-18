@@ -58,7 +58,8 @@ def slides_export_variant(row: dict, variant: str) -> str:
     content = row.get("content_json")
     from src.lms_agents.tools.humanities_export import revised_export
     from src.lms_agents.tools.math_notation import contains_math
-    edition = variant
+    from src.lms_agents.tools.visual_images import structured_drawings
+    edition = variant + ("-drawing2" if structured_drawings(row) else "")
     if variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row)):
         edition += practice.MATH_DRIVE_SUFFIX
     if revised_export(row):
@@ -86,6 +87,10 @@ def _build_pptx_bytes(row: dict, variant: str = "student") -> tuple[bytes, int]:
     from src.lms_agents.tools.sheet_looks import base_theme
     theme = base_theme(row.get("design_theme") or "retro_earth")
     docs = deck_documents(content, deck_work_order(row), theme, teacher=teacher)
+    from src.lms_agents.tools.visual_images import has_placeholder
+    for index, doc in enumerate(docs, 1):
+        if has_placeholder(doc["html"]):
+            raise PptxUnavailable(f"The drawing on slide {index} could not be included. Check the drawing and try again.")
     workdir = tempfile.mkdtemp(prefix="pptx_")
     pngs = slides_html_to_pngs([d["html"] for d in docs], workdir, prefix="s")
     out_path = os.path.join(workdir, "deck.pptx")
@@ -390,7 +395,7 @@ def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
     """{slide index: Picture} for every slide with a drawing, in one browser."""
     from src.lms_agents.tools import template_renderer as tr
     from src.lms_agents.tools.mermaid_renderer import warm
-    from src.lms_agents.tools.visual_images import draw, sheet_css
+    from src.lms_agents.tools.visual_images import draw, has_placeholder, sheet_css
     from src.lms_agents.tools.visual_renderer import render_visual
 
     wanted = [(i, s["visual"]) for i, s in enumerate(outline) if s.get("visual")]
@@ -408,10 +413,15 @@ def _deck_pictures(outline: list[dict], work_order: dict, row: dict) -> dict:
         for _, visual in wanted:
             try:
                 htmls.append(render_visual(visual) or "")
-            except Exception as exc:  # noqa: BLE001 - one bad drawing is left out
+            except Exception as exc:  # noqa: BLE001 - report the exact missing graphic below
                 log.warning(f"[assignment_pptx] drawing failed: {exc}")
                 htmls.append("")
     drawn = draw(htmls, css=css, body_class=body, width_px=560)
+    for i, item in enumerate(wanted):
+        if i >= len(drawn) or drawn[i] is None or not htmls[i].strip() or has_placeholder(htmls[i]):
+            raise PptxUnavailable(
+                f"The drawing on slide {item[0]+1} could not be included. Check the drawing and try again."
+            )
     return {i: pic for (i, _), pic in zip(wanted, drawn) if pic is not None}
 
 
@@ -596,6 +606,8 @@ def ensure_pptx(
     if not encoded_art(row.get("content_json")):
         key = key.removesuffix(".pptx") + ".house-cover.pptx"
     export_variant = slides_export_variant(row, variant)
+    if "-drawing2" in export_variant:
+        key = key.removesuffix(".pptx") + ".drawing2.pptx"
     if practice.MATH_DRIVE_SUFFIX in export_variant:
         key = key.removesuffix(".pptx") + ".math2.pptx"
     if "-evidence" in export_variant:

@@ -209,7 +209,7 @@ def test_the_steps_take_the_minutes_the_plan_gives(minutes):
 def alone(monkeypatch):
     monkeypatch.setattr(tg, "_hidden", lambda work_order: work_order)
     from src.lms_agents.tools import standards_match
-    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes: {"4.NF.3": "Understand a fraction as a sum. " * 9})
+    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes, **scope: {"4.NF.3": "Understand a fraction as a sum. " * 9})
 
 
 def test_a_guide_that_is_wrong_goes_back_once_and_keeps_the_rest(alone):

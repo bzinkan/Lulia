@@ -93,12 +93,20 @@ def _insight(cur, teacher_id, class_id, summary, question, shared):
     focus = _text(source.get("skill"), roster) or wording or topic or stem
     if not focus:
         return None
+    # A plan uses the authored skill or a catalog description, never a model's
+    # explanation of a learner's answer or a copy of the original question.
+    planning = {}
+    skill = next((s for s in summary.get("skills", []) if s.get("follow_up") == number), None)
+    plan_focus = _text(source.get("skill"), roster) or wording
+    if skill and skill.get("planning_evidence") and plan_focus:
+        planning = {"planning_evidence": skill["planning_evidence"], "planning_focus": plan_focus}
     if shared and shared.get("label"):
         label = class_summary_readings.clean_label(shared["label"], roster)
         if label and _text(label, roster) == label and not any(
                 text and text.casefold() in label.casefold() for text in (shared["wrote"], question["key"])):
             focus = f"{focus} · {label}"
     return {
+        **planning,
         "assignment_id": aid, "title": _text(summary["title"], roster) or "Class material", "version": row["version"],
         "counted": summary["counted"], "waiting": summary["waiting"]["needs"] + summary["waiting"]["ready"],
         "question_number": number, "marked": question["marked"], "lost_points": question["marked"] - question["right"],

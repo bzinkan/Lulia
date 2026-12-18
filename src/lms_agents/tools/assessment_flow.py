@@ -150,7 +150,7 @@ def for_day(order, day, shape, source):
 
 def adaptation(order, original_qa, content, key, *, changed):
     """Do not transfer a passing review to different questions. Keep the parent's plan intact."""
-    if order.get("output_template_id") != "quiz_test" or not changed:
+    if not changed:
         return order, original_qa
     from collections import Counter
     from copy import deepcopy
@@ -158,7 +158,7 @@ def adaptation(order, original_qa, content, key, *, changed):
 
     qa = {"approved": False, "checks": {"assessment_revision": {
         "pass": False, "notes": "Review the adapted questions and answers before sharing this copy."}}}
-    if not order.get("assessment_plan"):
+    if order.get("output_template_id") != "quiz_test" or not order.get("assessment_plan"):
         return order, qa
     order = deepcopy(order)
     plan = order["assessment_plan"]

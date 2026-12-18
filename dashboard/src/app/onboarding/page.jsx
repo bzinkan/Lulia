@@ -9,6 +9,7 @@ import {
   GRADES, SUBJECTS, newRow, nextRow, rowName, sameNames, classesPayload, addLabel, nameList,
 } from '@/lib/onboardingClasses.mjs';
 import { useAuth } from '@/components/AuthContext';
+import { registrationStep } from '@/lib/sampleEvents.mjs';
 import { US_STATES } from '@/lib/usStates';
 import StateStandardsNote from '@/components/StateStandardsNote';
 
@@ -17,6 +18,9 @@ import styles from '@/components/studio/Studio.module.css';
 
 export default function OnboardingPage() {
   const { teacher, refresh } = useAuth();
+  useEffect(() => {
+    if (teacher && !teacher.onboarding_complete) registrationStep('onboarding');
+  }, [teacher]);
 
   const [step, setStep] = useState(teacher?.workspace_environment ? 1 : 0);
   const [workspace, setWorkspace] = useState(teacher?.workspace_environment || '');

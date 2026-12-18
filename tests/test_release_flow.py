@@ -352,7 +352,7 @@ def test_placeholders_are_never_sent_as_secrets(tmp_path):
     env.write_text('OPENAI_API_KEY="sk-real"\nANTHROPIC_API_KEY=your-anthropic-api-key\n# GOOGLE_GEMINI_API_KEY=x\n', encoding="utf-8")
     wanted, missing = push_secrets.plan(push_secrets.read_env_files(env), "Teacher@Example.com")
     assert wanted["OPENAI_API_KEY"] == "sk-real" and wanted["SIGNUP_ALLOWED_EMAILS"] == "teacher@example.com"
-    assert set(missing) == {"ANTHROPIC_API_KEY", "GOOGLE_GEMINI_API_KEY"}
+    assert set(missing) == {"GOOGLE_GEMINI_API_KEY"}
 
 
 def test_release_requires_database_role_separation_before_migration():

@@ -1,4 +1,5 @@
 """Live Game routes — create sessions, manage gameplay, view results."""
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import logging
 import os
@@ -166,7 +167,6 @@ async def suggest_categories(
         return {"categories": ["Vocab", "Facts", "People", "Events", "Applications"]}
 
     try:
-        import anthropic
         import json as _json
         import re as _re
         client = get_client(api_key=api_key)
@@ -176,7 +176,7 @@ async def suggest_categories(
             f"Examples: [\"Fractions\",\"Place Value\",\"Word Problems\",\"Decimals\",\"Measurement\"]"
         )
         resp = client.messages.create(
-            model="claude-haiku-5-5",
+            model=model_for("fast"),
             max_tokens=200,
             messages=[{"role": "user", "content": prompt}],
         )

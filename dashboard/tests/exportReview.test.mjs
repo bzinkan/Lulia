@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { destinationReview, formGuidance } from '../src/lib/exportReview.mjs';
+import { googleResult } from '../src/lib/googleChoices.mjs';
+
+test('Forms shows the actual planned total, automatic and manual grading, and visual risk', () => {
+  const review = { form: { graded: 4, manual: 2, points: 11, pictures: 1 } };
+  const result = destinationReview('form', { review });
+  assert.equal(result.blocked, false);
+  assert.match(result.detail, /11 points.*4 auto-graded, 2 for you to grade/);
+  assert.match(result.detail, /Publishes.*Missing images keep it unpublished/);
+  assert.doesNotMatch(formGuidance({ manual: 1, points: 5 }), /auto-graded|undefined|NaN/);
+  assert.match(formGuidance({ graded: 0, manual: 1, points: 1 }), /1 point\./);
+});
+
+test('destination constraints stay independent', () => {
+  const review = { qti: { blocked: 'Keep the source.' }, form: { points: 2, graded: 0, manual: 1 } };
+  assert.deepEqual(destinationReview('qti', { review }), { blocked: true, detail: 'Keep the source.' });
+  assert.equal(destinationReview('form', { review }).blocked, false);
+  assert.match(destinationReview('qti').detail, /Text only.*one correct choice.*whole points/);
+  assert.equal(destinationReview('form', { review: { form: { blocked: 'Check the points.' } } }).blocked, true);
+});
+
+test('editable sheets and decks identify the selected copy and picture limits', () => {
+  for (const kind of ['docx', 'doc']) {
+    assert.match(destinationReview(kind).detail, /Student copy.*Editable text.*images/);
+    assert.match(destinationReview(kind, { variant: 'teacher' }).detail, /answer key.*private/);
+    assert.doesNotMatch(destinationReview(kind, { variant: 'teacher', keyTerms: true }).detail, /answer key/);
+  }
+  assert.match(destinationReview('pptx-look').detail, /single image.*fixed text/);
+  assert.match(destinationReview('pptx-edit', { variant: 'teacher' }).detail, /Includes teacher notes.*Edit slide text/);
+  assert.match(destinationReview('slides', { guide: true }).detail, /Board pictures/);
+  assert.match(destinationReview('student_slides').detail, /type answers.*No key/);
+});
+
+test('a stale responder URL is never offered for drawings, fallback items or unconfirmed publication', () => {
+  for (const failure of [{ drawings_pending: true }, { plain: 1 }, { pictures_missing: 1 },
+    { publication_pending: true }, { review_questions: [1] }]) {
+    const result = googleResult('form', { ...failure, url: 'edit', responder_url: 'stale' });
+    assert.equal(result.student, null);
+    assert.equal(result.url, 'edit');
+  }
+});

@@ -302,7 +302,9 @@ def test_one_item_google_will_not_take_goes_in_plainly_and_the_rest_stay(saving,
     assert places == [0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9]                   # question 2 twice: as written, then plainly
     plain = _created(sent[5])[0]
     assert plain["title"].startswith("2. A natural, nonliving solid") and plain["questionItem"]["question"] == {
-        "required": False, "textQuestion": {"paragraph": True}}
+        "required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": 1}}
+    assert result["responder_url"] is None and result["review_questions"] == [2]
+    assert not any(url.endswith(":setPublishSettings") for _, url, _ in google.calls)
     assert plain["description"] == "Choices: A mineral | A cloud | A leaf | A plastic bead"
     assert (result["graded"], result["manual"], result["plain"]) == (4, 4, 1)
     assert result["url"].endswith("/form2/edit") and saving.kept[-1][0][2] == "form2"
@@ -330,7 +332,7 @@ def test_a_refused_item_is_as_plain_as_a_form_can_hold():
         "required": True, "choiceQuestion": {"type": "RADIO", "options": [{"value": "a"}, {"value": "b"}]},
         "grading": {"pointValue": 1, "correctAnswers": {"answers": [{"value": "a"}]}}}}}
     assert ge._plain_item(choice) == {"title": "2. Which one?", "description": "Look at the list. Choices: a | b",
-                                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}}}}
+                                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": 1}}}}
     assert ge._plain_item({"title": "Word bank", "description": "a\nb", "textItem": {}}) == {
         "title": "Word bank", "description": "a b", "textItem": {}}
     assert ge._plain_item({"title": "", "textItem": {}}) == {"title": "Question", "textItem": {}}
@@ -721,12 +723,12 @@ def test_the_keys_own_line_marks_each_part_and_a_key_the_teacher_fixed_travels()
     assert (fixed["graded"], fixed["manual"]) == (6, 2)
     # A key that names no choice for a part leaves that part to the teacher, and the question is theirs to mark.
     half = ge.form_plan({**row, "key_corrections": {"8": "a. igneous; b. the layered one; c. metamorphic"}})
-    marked = ["grading" in i["questionItem"]["question"] for i in half["items"][15:18]]
+    marked = ["correctAnswers" in i["questionItem"]["question"]["grading"] for i in half["items"][15:18]]
     assert marked == [True, False, True] and (half["graded"], half["manual"]) == (5, 3)
     assert half["parts"][15] == [14, False]
     # One not written a part at a time marks none of them: a part is never marked by a guess.
     loose = ge.form_plan({**row, "key_corrections": {"8": "igneous, sedimentary, metamorphic"}})
-    assert not any("grading" in i["questionItem"]["question"] for i in loose["items"][15:18])
+    assert not any("correctAnswers" in i["questionItem"]["question"]["grading"] for i in loose["items"][15:18])
     assert (loose["graded"], loose["manual"]) == (5, 3)
 
 
@@ -754,7 +756,7 @@ def test_a_part_google_refuses_goes_in_plainly_and_its_question_is_counted_once(
     sent = [item for batch in google.batches("form2")[1:] for item in _created(batch)]
     plain = [i for i in sent if i["title"].startswith("7a.")][-1]
     assert plain == {"title": "7a. Water falls from clouds", "description": "Choices: evaporation | condensation | precipitation",
-                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}}}}
+                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": 1}}}}
 
 
 def test_choices_a_form_cannot_tell_apart_leave_the_exercise_as_one_question_to_write():
@@ -780,3 +782,37 @@ def test_a_quiz_stored_before_keeps_the_form_it_had():
            "content_json": {"title": "Old", "questions": [q for q, _ in pairs]}, "answer_key": {"answer_key": [k for _, k in pairs]}}
     plan = ge.form_plan(row)
     assert _numbers(plan["items"][1:]) == ["1", "2"] and plan["parts"] == {} and (plan["graded"], plan["manual"]) == (2, 0)
+
+
+@pytest.mark.parametrize("points", [0, -1, 1.5, "broken", True])
+def test_bad_points_do_not_create_a_rounded_form(saving, points):
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+    google = saving(Google())
+    row = _row()
+    row["answer_key"]["answer_key"][1]["points"] = points
+    with pytest.raises(DocxUnavailable, match="whole-number"):
+        asyncio.run(ge.make_form("teacher", "assignment", row))
+    assert not google.calls
+
+
+def test_failed_context_artwork_and_uncertain_publication_never_offer_a_response_link(saving, monkeypatch):
+    plan = ge.form_plan(_row())
+    plan["pictures"] = [(2, {"artwork": "test"})]
+    monkeypatch.setattr(ge, "form_plan", lambda row: plan)
+    monkeypatch.setattr(ge, "_picture_urls", lambda *a: [])
+    google = saving(Google())
+    result = asyncio.run(ge.make_form("teacher", "assignment", _row()))
+    assert result["drawings_pending"] and result["responder_url"] is None
+    assert google.calls[0][2]["params"] == {"unpublished": "true"}
+    assert not any(url.endswith(":setPublishSettings") for _, url, _ in google.calls)
+
+    class Uncertain(Google):
+        async def json(self, method, url, **kwargs):
+            if url.endswith(":setPublishSettings"):
+                raise sync._google_error(503)
+            return await super().json(method, url, **kwargs)
+
+    plan["pictures"] = []
+    saving(Uncertain())
+    result = asyncio.run(ge.make_form("teacher", "assignment", _row()))
+    assert result["publication_pending"] and result["responder_url"] is None

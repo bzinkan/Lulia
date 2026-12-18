@@ -19,7 +19,7 @@
 id: g35_math
 extends: g35
 subject: math
-llm: claude-sonnet-5-5
+llm: gpt-6.1-terra
 
 # ---------------------------------------------------------------------------
 # Content Progression — what's in scope per grade

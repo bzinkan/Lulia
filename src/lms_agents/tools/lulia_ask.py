@@ -8,6 +8,7 @@ changes a grade or makes a sheet. Each model call takes one from a daily per-tea
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import os
@@ -32,7 +33,7 @@ from src.lms_agents.tools.roster_privacy import Roster, load_roster
 
 log = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_MODEL = model_for("fast")
 DEFAULT_DAILY_CAP = 40
 MAX_ROUNDS = 4
 MAX_QUESTION = 800
@@ -419,7 +420,7 @@ def ask(teacher_id: str, question: str, page: Optional[str] = None, client=None)
                             for m in history[-HISTORY_SENT:] if m.get("role") in ("user", "assistant")]
     messages.append({"role": "user", "content": roster.hide(question)})
     model = client or get_client(api_key=llm_api_key())
-    model_id = os.environ.get("ANTHROPIC_LULIA_ASK_MODEL") or DEFAULT_MODEL
+    model_id = os.environ.get("OPENAI_LULIA_ASK_MODEL") or DEFAULT_MODEL
 
     answer: Optional[str] = None
     limited = False

@@ -1,0 +1,134 @@
+"""Read-only inventory. Execute python -m scripts.audit_standards --help."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+from contextlib import closing
+from itertools import groupby
+import json
+from pathlib import Path
+import sys
+
+from src.lms_agents.tools.curriculum_units import clean_standards, grade_fits
+from src.lms_agents.tools.standards_coverage import coverage_for, reviews
+from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS, code_key
+
+
+GRADES = ("K", *(str(n) for n in range(1, 13)))
+SUBJECTS = tuple(STANDARDS_SUBJECTS.values())
+
+
+def catalog(candidate=None):
+    """One bounded read of public catalogs. Never scan teacher uploads or use paid model calls."""
+    from src.lms_agents.tools.db import get_connection
+
+    with closing(get_connection()) as conn:
+        with conn.cursor() as control:
+            control.execute("SET TRANSACTION READ ONLY")
+        yield from catalog_rows(conn, candidate)
+
+
+def catalog_rows(conn, candidate):
+    from psycopg2.extras import RealDictCursor
+
+    with conn.cursor(name="public_standards_audit", cursor_factory=RealDictCursor) as cur:
+        cur.itersize = 2000
+        cur.execute("""
+            SELECT s.standard_id::text, s.parent_id::text, s.code, s.description, s.grade_level,
+                   s.subject, s.domain, s.framework_id::text, f.state_code, f.name AS framework_name,
+                   f.tier, s.embedding IS NOT NULL AS embedded
+              FROM standards s JOIN standards_frameworks f ON f.framework_id=s.framework_id
+             WHERE f.uploaded_by IS NULL AND ((%s::uuid IS NULL AND f.is_active AND f.tier IN ('state','national'))
+                    OR (f.framework_id = %s::uuid AND f.tier = 'state' AND NOT f.is_active))
+             ORDER BY f.tier, f.state_code, s.subject, s.code, s.standard_id""", (candidate, candidate))
+        yield from cur
+
+
+def _analyze(state, grade, subject, rows, receipts):
+    cleaned = clean_standards(rows, subject)
+    result = coverage_for(state, grade, subject, cleaned, receipts=receipts)
+    # Inspect duplicate identities before the cleaner chooses a representative.
+    kept = {code_key(row["code"]) for row in cleaned}
+    variants = defaultdict(set)
+    for row in rows:
+        key = code_key(row["code"])
+        if key in kept:
+            variants[key].add((row["framework_id"], " ".join((row.get("description") or "").split())))
+    conflicting = sorted(k for k, meanings in variants.items() if len(meanings) > 1)
+    if conflicting:
+        result.update(status="ambiguous", conflicting_codes=conflicting)
+    ids = {s["standard_id"] for s in cleaned}
+    result["missing_embeddings"] = sum(1 for r in rows if str(r["standard_id"]) in ids and not r.get("embedded"))
+    result["frameworks"] = sorted(set(r["framework_id"] for r in cleaned if r["framework_id"]))
+    result["raw"] = len(rows)
+    return result
+
+
+def inventory(rows, receipts=None):
+    """Stream one state/discipline at a time. All inputs ordered by tier, state_code, subject."""
+    receipts = reviews() if receipts is None else receipts
+    observed, other = {}, []
+    def group(row):
+        return row["tier"], row.get("state_code"), row.get("subject")
+
+    for (tier, state, subject), subset in groupby(rows, group):
+        if tier not in {"state", "national"}:
+            continue
+        if tier == "national":
+            state = None
+        if state is not None and state not in STATE_NAMES:
+            continue
+        by_grade = defaultdict(list)
+        unassigned = Counter()
+        for row in subset:
+            label = row.get("grade_level")
+            grades = [grade for grade in GRADES if label and grade_fits(label, grade)] if subject in SUBJECTS else []
+            if not grades:
+                unassigned[label or "unspecified"] += 1
+            for grade in grades:
+                by_grade[grade].append(row)
+        if unassigned:
+            other.append({"state": state, "subject": subject, "grade_labels": dict(unassigned)})
+        for grade, group_rows in by_grade.items():
+            identity = state, grade, subject
+            if identity in observed:
+                raise ValueError("Expected one ordered group per state and subject.")
+            observed[identity] = _analyze(state, grade, subject, group_rows, receipts)
+
+    cells = []
+    for state in sorted(STATE_NAMES):
+        for grade in GRADES:
+            for subject in SUBJECTS:
+                row = observed.get((state, grade, subject), {})
+                if not row.get("count"):
+                    row = observed.get((None, grade, subject), {}) or row
+                cells.append({"state": state, "grade": grade, "subject": subject,
+                              "status": "unavailable", "count": 0, **row, "key": f"{state}/{grade}/{subject}"})
+    return {"total": len(cells), "summary": dict(Counter(r["status"] for r in cells)),
+            "cells": cells, "other_subjects_or_course_labels": other}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Audit K–12 public catalog availability. No writes or model calls.")
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--database", action="store_true", help="read the configured database in a read-only transaction")
+    inputs.add_argument("--fixture", type=Path, help="public catalog JSON rows for local verification")
+    parser.add_argument("--candidate", help="inspect only this inactive state framework UUID with --database")
+    parser.add_argument("--reviews", type=Path, help="preview proposed edition receipts without installing them")
+    parser.add_argument("--summary", action="store_true", help="print summary totals only")
+    parser.add_argument("--require-verified", action="store_true", help="fail if any core cell lacks a valid state review")
+    args = parser.parse_args(argv)
+    if args.candidate and not args.database:
+        parser.error("--candidate requires --database")
+    rows = catalog(args.candidate) if args.database else sorted(json.loads(args.fixture.read_text(encoding="utf-8")),
+        key=lambda r: (r["tier"], r.get("state_code") or "", r.get("subject") or "", r["code"], r["standard_id"]))
+    receipts = json.loads(args.reviews.read_text(encoding="utf-8")) if args.reviews else None
+    result = inventory(rows, receipts)
+    if args.candidate and not any(r["count"] for r in result["cells"]):
+        parser.error("No usable core standards found for that inactive framework.")
+    print(json.dumps({k: result[k] for k in ("total", "summary")} if args.summary else result, sort_keys=True))
+    return int(args.require_verified and result["summary"].get("verified", 0) != result["total"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

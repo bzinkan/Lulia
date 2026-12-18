@@ -18,6 +18,7 @@ with a fraction one, because it searches every imported row, the alternate-asses
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import logging
 import math
 import os
@@ -195,7 +196,7 @@ Respond with ONLY the JSON object."""
         model = client or get_client(api_key=llm_api_key())
         # The main tier, not the fast one: one call a unit ($0.004), kept. On 32 lessons of Brian's two calendars asked
         # three times, 93 of 96 answers were right and the three others were blank; the fast tier's 94 had a wrong code.
-        model_id = os.environ.get("ANTHROPIC_LESSON_STANDARDS_MODEL") or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")
+        model_id = os.getenv("OPENAI_LESSON_STANDARDS_MODEL") or model_for("routine")
         with usage_context(agent="lesson_standards", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=4096,

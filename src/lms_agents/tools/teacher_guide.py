@@ -17,6 +17,8 @@ A guide is a row like a sheet, for the teacher only: no questions, no student co
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.image_usage import get_image_client, image_call, image_enabled
+
 import base64
 import io
 import json
@@ -245,7 +247,8 @@ THE DAY'S PLAN:
 WARM-UP REVIEWS: {lesson['warm_up_reviews'] or 'not set'}
 SHEETS STUDENTS GET: {', '.join(lesson['sheets']) or 'none'}
 YOU ARE WRITING FOR: {lesson['phase']}, {lesson['minutes']} minutes{work_order.get('limits') or ''}"""
-    from src.lms_agents.tools import week_figures, week_story
+    from src.lms_agents.tools import class_supports, lesson_collection, week_figures, week_story
+    text += class_supports.guidance(work_order) + lesson_collection.guidance(work_order)
     text += week_figures.guide_block(work_order)        # the week's figures the class sees today (Phase 175)
     text += week_story.guide_block(work_order)          # the day's question in the week's story (Phase 176)
     if work_order.get("picture_notes"):     # a picture the teacher pasted, in words (Phase 144)
@@ -679,7 +682,10 @@ def write(work_order: dict, *, client=None) -> dict:
     work_order["limits"] += "\n" + create_catalog.teaching_direction(work_order)
     meanings = {s["code"]: s["description"] for s in work_order.get("catalog_standards", [])}
     if lesson["standards"] and not meanings:
-        meanings = lookup_standard_descriptions(None, lesson["standards"])
+        meanings = lookup_standard_descriptions(
+            None, lesson["standards"], teacher_id=work_order.get("teacher_id"), class_id=work_order.get("class_id"),
+            grade=work_order.get("grade_level"), subject=work_order.get("subject"),
+        )
     work_order["limits"] += math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
     change = _text(work_order.get("guide_change"), 600)
     editing = bool(before and change)
@@ -776,18 +782,18 @@ def _draw(client, name: str, brief: Any, *, photographic=False) -> dict[str, str
         return base64.b64decode(result.data[0].b64_json)
 
     if name == "piece":
-        base = made(client.images.generate(model=slide_artwork.MODEL, n=1, size="1024x1024", quality="high", prompt=(
+        base = made(image_call(client.images.generate, "image_generate", model=slide_artwork.MODEL, n=1, size="1024x1024", quality="high", prompt=(
             f"A perfectly flat, straight-down view of one square of this, filling the whole image edge to edge: {brief['base']}. "
             "Evenly lit, empty and plain: no border, no frame, no ornament, no shadow at the edges." + style)))
         source = io.BytesIO(base)
         source.name = "base.png"
-        filled = made(client.images.edit(model=slide_artwork.MODEL, image=source, n=1, size="1024x1024", quality="high", prompt=(
+        filled = made(image_call(client.images.edit, "image_edit", model=slide_artwork.MODEL, image=source, n=1, size="1024x1024", quality="high", prompt=(
             f"Add exactly one of this in the centre of the square, seen from straight above, filling about two thirds of the "
             f"width: {brief['object']}. Keep the rest of the square exactly as it is." + style)))
         return {"base": _jpeg(base, (320, 320)), "filled": _jpeg(filled, (320, 320))}
     what = ("A calm, uncluttered, wide scene with open space on the right: " if name == "scene"
             else "One clear, accurate picture for a class to look at together: ") + str(brief)
-    return {name: _jpeg(made(client.images.generate(
+    return {name: _jpeg(made(image_call(client.images.generate, "image_generate",
         model=slide_artwork.MODEL, n=1, size="1536x1024", quality="high", prompt=what + "." + style)), (1080, 720))}
 
 
@@ -849,11 +855,10 @@ def draw(work_order: dict, guide: dict, *, client=None) -> dict:
                 art.setdefault("credits", {})[name] = credit
         else:
             to_make[name] = brief
-    if not to_make or not (client or os.environ.get("OPENAI_API_KEY")):
+    if not to_make or not (client or image_enabled()):
         return art
     if client is None:
-        from openai import OpenAI
-        client = OpenAI(timeout=100, max_retries=0)
+        client = get_image_client(timeout=100)
     steps = {name: brief for name, brief in to_make.items() if name.startswith("step")}
     to_make = {name: brief for name, brief in to_make.items() if name not in steps}
     from src.lms_agents.tools import lulia_drafts
@@ -867,15 +872,20 @@ def draw(work_order: dict, guide: dict, *, client=None) -> dict:
                 if lulia_drafts.take(cur, work_order["teacher_id"], "guide_art", today, _day_limit()):
                     allowed[name] = brief
 
+    from contextvars import copy_context
+    from src.lms_agents.tools.llm_usage import current_context, usage_context
+    context = {**current_context(), "agent": "teacher_guide_art", "teacher_id": work_order["teacher_id"]}
+
     def one(item):
         try:
-            return _draw(client, *item, **({"photographic": True} if photo else {}))
+            with usage_context(**context):
+                return _draw(client, *item, **({"photographic": True} if photo else {}))
         except Exception as exc:  # noqa: BLE001
             log.warning("[guide] Sunburst could not draw %s (%s)", item[0], type(exc).__name__)
             return {}
 
     with ThreadPoolExecutor(max_workers=5) as pool:
-        photos = pool.submit(_step_pictures, work_order, steps, client) if steps else None
+        photos = pool.submit(copy_context().run, _step_pictures, work_order, steps, client) if steps else None
         for made in pool.map(one, allowed.items()):
             art.update({k: v for k, v in made.items() if v})
         if photos:

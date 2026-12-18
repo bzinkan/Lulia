@@ -1,20 +1,9 @@
-"""
-OpenAI backend for the shared LLM client (``LLM_PROVIDER=openai``).
+"""OpenAI Responses backend for existing Messages-shaped text and vision calls.
 
-Lulia's call sites speak the Anthropic Messages shape:
-``client.messages.create(model=, system=, messages=, max_tokens=, tools=)`` and read
-``resp.content`` blocks, ``resp.stop_reason`` and ``resp.usage``. This module keeps
-that shape and sends the request to OpenAI's Responses API instead, so switching
-provider is one environment variable and no call site changes.
+Bare legacy model IDs in saved jobs map to their OpenAI tier. Explicit cross-provider
+routes are rejected. All new calls use OpenAI role settings.
 
-Models. A Claude model id is mapped by tier: an id containing ``haiku`` goes to
-``OPENAI_FAST_MODEL`` (default ``gpt-6-luna``), any other ``claude-*`` id to
-``OPENAI_MAIN_MODEL`` (default ``gpt-6.2-sol``). An id that does not start with
-``claude-`` is sent as it is, so a per-agent variable such as
-``ANTHROPIC_QA_MODEL=gpt-6.2-astra`` or ``ANTHROPIC_ASSIGNMENT_MODEL=gpt-6.1-terra``
-can name an OpenAI model directly.
-
-Reasoning. Claude calls run with thinking off. Luna and Terra accept the effort
+Reasoning. Luna and Terra accept the effort
 ``none``; Sol and Astra start at ``low``. ``OPENAI_REASONING_EFFORT`` sets one effort
 for every call (a caller's own ``extra_body={"reasoning": {...}}`` wins). Reasoning
 tokens count against ``max_output_tokens``, so when the effort is not ``none`` the
@@ -43,12 +32,11 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-DEFAULT_MAIN_MODEL = "gpt-6.2-sol"
-DEFAULT_FAST_MODEL = "gpt-6-luna"
+from src.lms_agents.tools.model_roles import model_for
 
 # Models whose lowest reasoning effort is "low" (no "none"), from OpenAI's model
 # page on 2026-11-18. Anything else starts at "none"; a refusal is learned below.
-_MIN_EFFORT_LOW_PREFIXES = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra")
+_MIN_EFFORT_LOW_PREFIXES = ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra")
 
 # Per-model adjustments learned from a 400 (e.g. {"gpt-x": {"effort": "low"}}).
 _LEARNED: dict[str, dict[str, Any]] = {}
@@ -64,13 +52,13 @@ _DROPPED_KEYS = ("stop_sequences", "metadata", "top_k", "service_tier", "betas")
 def map_model(model: str | None) -> str:
     """The OpenAI model for ``model`` (a Claude id is mapped by tier)."""
     m = (model or "").strip()
-    main = (os.environ.get("OPENAI_MAIN_MODEL") or DEFAULT_MAIN_MODEL).strip()
-    fast = (os.environ.get("OPENAI_FAST_MODEL") or DEFAULT_FAST_MODEL).strip()
-    if not m:
-        return main
+    if m.startswith("openai:"):
+        m = m[len("openai:"):]
+    if ":" in m:
+        raise ValueError("Only OpenAI model routes are supported")
     if m.startswith("claude-"):
-        return fast if "haiku" in m else main
-    return m
+        return model_for("fast" if "haiku" in m else "routine")
+    return m or model_for("routine")
 
 
 def default_effort(model: str) -> str | None:
@@ -306,6 +294,7 @@ class Usage:
     output_tokens: int = 0
     cache_read_input_tokens: int = 0
     cache_creation_input_tokens: int = 0
+    cache_creation_12h_input_tokens: int = 0
     reasoning_tokens: int = 0
 
 
@@ -359,9 +348,14 @@ def to_message(resp: Any, model: str) -> Message:
 
     usage_obj = _get(resp, "usage", None)
     total_in = _int(_get(usage_obj, "input_tokens"))
-    cached = _int(_get(_get(usage_obj, "input_tokens_details", None), "cached_tokens"))
+    details = _get(usage_obj, "input_tokens_details")
+    cached = _int(_get(details, "cached_tokens"))
+    writes = _int(_get(details, "cache_write_tokens"))
+    long_writes = _int(_get(_get(details, "cache_write_tokens_details"), "ttl_12h_tokens"))
     usage = Usage(
-        input_tokens=max(0, total_in - cached),  # Anthropic counts cache reads apart
+        input_tokens=max(0, total_in - cached - writes),
+        cache_creation_input_tokens=writes,
+        cache_creation_12h_input_tokens=long_writes,
         output_tokens=_int(_get(usage_obj, "output_tokens")),
         cache_read_input_tokens=cached,
         reasoning_tokens=_int(_get(_get(usage_obj, "output_tokens_details", None), "reasoning_tokens")),
@@ -421,19 +415,6 @@ def _adjust_after_refusal(params: dict, message: str) -> bool:
     return False
 
 
-_ANTHROPIC_MESSAGES: Any = None
-
-
-def _anthropic_messages() -> Any:
-    """A shared Claude ``messages`` for ``anthropic:``-prefixed models."""
-    global _ANTHROPIC_MESSAGES
-    if _ANTHROPIC_MESSAGES is None:
-        from src.lms_agents.tools.claude_client import get_client
-
-        _ANTHROPIC_MESSAGES = get_client(provider="anthropic").messages
-    return _ANTHROPIC_MESSAGES
-
-
 class _OpenAIMessages:
     """``client.messages`` look-alike backed by ``client.responses``."""
 
@@ -441,14 +422,6 @@ class _OpenAIMessages:
         self._client = client
 
     def create(self, *args: Any, **kwargs: Any) -> Message:
-        from src.lms_agents.tools.claude_client import split_provider
-
-        provider, bare = split_provider(kwargs.get("model"))
-        if provider == "anthropic":
-            # One step pinned to Claude (e.g. ANTHROPIC_QA_MODEL=anthropic:claude-sonnet-5-5).
-            return _anthropic_messages().create(*args, **{**kwargs, "model": bare})
-        if provider == "openai":
-            kwargs = {**kwargs, "model": bare}
         if kwargs.get("stream"):
             raise NotImplementedError("Streaming is not supported by the OpenAI backend")
         params = build_request(kwargs)
@@ -461,23 +434,27 @@ class _OpenAIMessages:
             except Exception as exc:  # noqa: BLE001 - SDK error classes vary by version
                 status = getattr(exc, "status_code", None)
                 if status == 400 and attempt < 3 and _adjust_after_refusal(params, str(exc)):
-                    log.warning(f"[OpenAI] {params['model']} refused a parameter, retrying: {exc}")
+                    log.warning(f"[OpenAI] {params['model']} refused a parameter, retrying")
                     continue
                 from src.lms_agents.tools.llm_usage import record_unreported_attempt
-                record_unreported_attempt(params["model"])
+                record_unreported_attempt(params["model"], retries=attempt)
                 raise
         message = to_message(resp, params["model"])
         try:
             from src.lms_agents.tools.llm_usage import record, reported_token_counts
             record(message, params["model"], ms=int((time.perf_counter() - t0) * 1000),
-                   usage_reported=reported_token_counts(_get(resp, "usage")))
+                   retries=attempt, outcome="rejected" if message.stop_reason == "refusal" else "completed",
+                   usage_reported=(reported_token_counts(_get(resp, "usage"))
+                                   and message.usage.cache_creation_12h_input_tokens <= message.usage.cache_creation_input_tokens
+                                   and message.usage.cache_read_input_tokens + message.usage.cache_creation_input_tokens
+                                   <= _int(_get(_get(resp, "usage"), "input_tokens"))))
         except Exception:  # noqa: BLE001 - bookkeeping must never break a generation
             pass
         return message
 
 
 class OpenAIMessagesClient:
-    """The object ``get_client()`` returns when ``LLM_PROVIDER=openai``."""
+    """The shared OpenAI client."""
 
     provider = "openai"
 
@@ -485,7 +462,10 @@ class OpenAIMessagesClient:
         from openai import OpenAI
 
         allowed = {k: v for k, v in kwargs.items() if k in ("timeout", "max_retries", "base_url", "default_headers")}
-        self._client = OpenAI(api_key=api_key or os.environ.get("OPENAI_API_KEY"), **allowed)
+        key = api_key or os.getenv("OPENAI_API_KEY")
+        if (key or "").strip().startswith("sk-ant-"):
+            raise ValueError("Expected an OpenAI key")
+        self._client = OpenAI(api_key=key, **allowed)
         self.messages = _OpenAIMessages(self._client)
 
     @property

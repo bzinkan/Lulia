@@ -1,22 +1,20 @@
 """
-K-2 Pedagogy Director — live end-to-end test against the Anthropic API.
+K-2 Pedagogy Director — live end-to-end test against the OpenAI API.
 
-Exercises the full grade-band expert pipeline with real Sonnet calls:
+Exercises the full grade-band expert pipeline with real OpenAI calls:
 
-  Phase 1 — Cheap brief-only test for all 4 K-2 subjects (4 Sonnet calls).
+  Phase 1 — Brief-only test for all 4 K-2 subjects (4 OpenAI calls).
             Validates routing, pack merging, and brief schema compliance.
 
   Phase 2 — Optional full Assignment Crew run for 1st grade math
-            (~6 Sonnet calls). Validates Content Agent honors the brief
+            (~6 OpenAI calls). Validates Content Agent honors the brief
             and QA Agent enforces it. Pass --full to enable.
 
 Usage:
     docker compose exec api python scripts/test_k2_pedagogy_live.py
     docker compose exec api python scripts/test_k2_pedagogy_live.py --full
 
-Cost estimate:
-    Phase 1 only:      ~$0.04 (4 brief calls)
-    Phase 1 + Phase 2: ~$0.15 (4 brief + 6 crew calls)
+Live calls incur charges based on the configured OpenAI roles and usage.
 """
 import argparse
 import json
@@ -305,7 +303,7 @@ def run_phase_2() -> bool:
     print("PHASE 2: Full Assignment Crew — 1st grade math worksheet")
     print("=" * 70)
     print("This invokes Curriculum -> Director -> Content -> Rubric -> QA -> Format")
-    print("Standards lookup will hit Postgres; content gen will hit Sonnet.\n")
+    print("Standards lookup will hit Postgres; content gen will hit OpenAI.\n")
 
     from src.lms_agents.crews.assignment_crew import run_assignment_crew
 
@@ -480,8 +478,8 @@ def main():
     )
     args = parser.parse_args()
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("ERROR: ANTHROPIC_API_KEY is not set in the environment.")
+    if not os.environ.get("OPENAI_API_KEY"):
+        print("ERROR: OPENAI_API_KEY is not set in the environment.")
         sys.exit(2)
 
     p1 = run_phase_1()

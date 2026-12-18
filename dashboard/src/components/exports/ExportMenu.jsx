@@ -1,10 +1,11 @@
 'use client';
 
+import { destinationReview } from '@/lib/exportReview.mjs';
 import ExportIcon from '@/components/exports/ExportIcon';
 import ExportPopover from '@/components/exports/ExportPopover';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, FileDown, Loader2, X } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, apiRequest } from '@/lib/api';
 import GoogleIcon from '@/components/GoogleIcon';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
@@ -12,11 +13,18 @@ import { googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
 // Menu keys identify the destination, even when two options start from the same material.
 export function ExportItems({ items }) {
   return items.filter(Boolean).map((item) => (
-    <button key={item.key} type="button" role="menuitem" onClick={item.run}
+    <button key={item.key} type="button" role="menuitem" aria-disabled={item.blocked || undefined}
+      onClick={item.blocked ? undefined : item.run}
       className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[13px] text-[var(--text-dark)] hover:bg-[var(--cream)] focus-visible:bg-[var(--cream)]">
       <ExportIcon product={item.key}
         fallback={<FileDown aria-hidden="true" size={18} className="shrink-0 text-[var(--text-mid)]" />} />
-      <span>{item.label}</span>
+      <span className="min-w-0 leading-snug">
+        <span className={item.detail ? 'font-bold' : ''}>{item.label}</span>
+        {item.detail && <span className="mt-0.5 block whitespace-normal text-[12px] font-normal"
+          style={{ color: item.blocked ? 'var(--coral-dark, #9B3928)' : 'var(--text-mid)' }}>
+          {item.blocked && <strong>Unavailable. </strong>}{item.detail}
+        </span>}
+      </span>
     </button>
   ));
 }
@@ -41,13 +49,32 @@ export function errorText(error, fallback = 'That did not work. Try again.') {
  * Google Slides or a Google Form saved straight into the teacher's Drive. A first
  * save asks Google for permission on the spot and finishes after coming back.
  */
-export default function ExportMenu({ assignmentId, isDeck = false, variant = 'student', className = '', style, label = 'More',
+export default function ExportMenu({ assignmentId, review = null, qtiPilot = false, isDeck = false, variant = 'student', className = '', style, label = 'More',
   studentSlidesOnly = false, initiallyOpen = false, wanted = null, keyTerms = false }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
   const [drive, setDrive] = useState(null);
   const ref = useRef(null);
+  const toggle = useRef(null);
+  const context = { review, variant, keyTerms };
+  const guidance = (key) => destinationReview(key, context);
+
+  function moveInMenu(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setOpen(false);
+      toggle.current?.focus();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const options = [...event.currentTarget.querySelectorAll('[role="menuitem"]')];
+    const here = options.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
+      : (here + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+    options[next]?.focus();
+  }
 
   useEffect(() => { if (initiallyOpen) setOpen(true); }, [assignmentId, initiallyOpen]);
 
@@ -59,6 +86,7 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
 
   useEffect(() => {
     if (!open) return undefined;
+    ref.current?.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
     const away = (event) => { if (ref.current && !ref.current.contains(event.target)) setOpen(false); };
     document.addEventListener('mousedown', away);
     return () => document.removeEventListener('mousedown', away);
@@ -74,6 +102,19 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
   async function download(kind, style = 'editable') {
     setOpen(false); setBusy(kind); setResult(null);
     try {
+      if (kind === 'qti') {
+        const response = await apiRequest(`/api/v1/assignments/${assignmentId}/qti`);
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'Lulia-quiz-instructor.zip';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        setResult({ message: 'This ZIP includes answers. Import it into a private Canvas course and check the key before sharing.' });
+        return;
+      }
       const path = kind === 'docx'
         ? `/api/v1/assignments/${assignmentId}/docx?variant=${variant}&download=1`
         : kind === 'student_slides'
@@ -100,6 +141,10 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
   }
 
   async function saveToGoogle(kind, chosen = variant) {
+    if (guidance(kind).blocked) {
+      setResult({ error: true, message: guidance(kind).detail });
+      return;
+    }
     setOpen(false); setBusy(kind); setResult(null);
     try {
       const r = await apiFetch('/api/v1/google-exports', {
@@ -140,6 +185,7 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
       google && { key: 'slides', label: 'Save to Google Slides', run: () => saveToGoogle('slides') },
     ]
     : [
+      qtiPilot && { key: 'qti', label: 'Canvas QTI pilot · Instructor ZIP with answers', run: () => download('qti') },
       { key: 'docx', label: variant === 'teacher' ? 'Word file with the key' : 'Word file', run: () => download('docx') },
       google && { key: 'doc', label: 'Save to Google Docs', run: () => saveToGoogle('doc') },
       google && variant !== 'teacher' && { key: 'form', label: 'Make a Google Form quiz', run: () => saveToGoogle('form', 'student') },
@@ -147,28 +193,31 @@ export default function ExportMenu({ assignmentId, isDeck = false, variant = 'st
     ];
 
   // The file the teacher asked for when they chose what to make (Phase 132), in plain sight beside the menu.
-  const first = wanted === 'docx' && !isDeck && !studentSlidesOnly ? { label: 'Word file', run: () => download('docx') }
-    : wanted === 'pptx' && isDeck ? { label: 'PowerPoint', run: () => download('pptx', 'editable') }
+  const first = wanted === 'docx' && !isDeck && !studentSlidesOnly ? { label: variant === 'teacher' ? (keyTerms ? 'Teacher Word file' : 'Word with key') : 'Word file', run: () => download('docx') }
+    : wanted === 'pptx' && isDeck ? { label: variant === 'teacher' ? 'PowerPoint with notes' : 'Editable PowerPoint', run: () => download('pptx', 'editable') }
       : wanted === 'pptx' && studentSlidesOnly ? { label: 'PowerPoint', run: () => download('student_slides') } : null;
 
   return (
     <>
     {first && (
-      <button type="button" disabled={!!busy} onClick={first.run} className={`action-primary ${className}`} style={{ border: 'none' }}>
+      <button type="button" disabled={!!busy} onClick={first.run}
+        title={guidance(wanted === 'docx' ? 'docx' : studentSlidesOnly ? 'student-slides-pptx' : 'pptx-edit').detail}
+        className={`action-primary ${className}`} style={{ border: 'none' }}>
         {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExportIcon product={wanted} size={16} onColor />} {first.label}
       </button>
     )}
     <div ref={ref} className="relative">
-      <button type="button" disabled={!!busy} onClick={() => setOpen((o) => !o)} className={className} style={style}
+      <button ref={toggle} type="button" disabled={!!busy} onClick={() => { setResult(null); setOpen((o) => !o); }} className={className} style={style}
         aria-haspopup="menu" aria-expanded={open}>
         {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
         {busy === 'form' ? 'Making the Form…' : busy ? 'Getting it ready…' : label}
         <ChevronDown className="w-3.5 h-3.5" />
       </button>
       {open && (
-        <ExportPopover role="menu" className="z-50 mt-1 w-[292px] overflow-hidden rounded-xl"
+        <ExportPopover role="menu" aria-label="Choose an export format" onKeyDown={moveInMenu}
+          className="z-50 mt-1 w-[356px] max-h-[min(65dvh,32rem)] overflow-y-auto overscroll-contain rounded-xl"
           style={{ background: 'var(--warm-card, #fff)', border: '1px solid var(--border, #E7E5E4)', boxShadow: '0 8px 24px rgba(60,40,20,0.15)' }}>
-          <ExportItems items={items} />
+          <ExportItems items={items.filter(Boolean).map((item) => ({ ...item, ...guidance(item.key) }))} />
         </ExportPopover>
       )}
       {result && (

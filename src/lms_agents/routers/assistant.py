@@ -2,6 +2,7 @@
 Assistant routes — parse natural language prompts into generation parameters,
 and list existing assignments for the "From Existing" picker.
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -109,7 +110,6 @@ async def parse_intent(
     if not api_key:
         return JSONResponse({"error": "API key not configured"}, status_code=500)
 
-    import anthropic
     client = get_client(api_key=api_key)
 
     # Map output types to available templates
@@ -122,7 +122,7 @@ async def parse_intent(
 
     try:
         resp = client.messages.create(
-            model="claude-haiku-5-5",
+            model=model_for("intent"),
             max_tokens=512,
             messages=[{"role": "user", "content": (
                 f"Parse this teacher's request into generation parameters.\n\n"
@@ -200,7 +200,6 @@ async def generate_from_prompt(
     intent_req = ParseIntentRequest(prompt=req.prompt, output_type=req.output_type)
     from starlette.testclient import TestClient
     # Just call parse_intent directly
-    import anthropic as _a
     api_key = llm_api_key()
     if not api_key:
         return JSONResponse({"error": "API key not configured"}, status_code=500)
@@ -208,7 +207,7 @@ async def generate_from_prompt(
     client = get_client(api_key=api_key)
     # Quick parse
     resp = client.messages.create(
-        model="claude-haiku-5-5", max_tokens=256,
+        model=model_for("intent"), max_tokens=256,
         messages=[{"role": "user", "content": (
             f'Parse: "{req.prompt}" for {req.output_type}.\n'
             f'JSON: {{"subject":"..","grade":"..","topic":"..","output_template_id":"..","question_count":10,"difficulty":"medium"}}'
@@ -433,10 +432,9 @@ async def topic_suggestions(
     )
 
     try:
-        import anthropic
         client = get_client(api_key=api_key)
         resp = client.messages.create(
-            model="claude-haiku-5-5",
+            model=model_for("fast"),
             max_tokens=256,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -449,5 +447,5 @@ async def topic_suggestions(
         _SUGGEST_CACHE[cache_key] = (time.time(), sugg)
         return {"suggestions": sugg}
     except Exception as e:
-        log.warning(f"[TopicSuggest] Haiku failed: {e}")
+        log.warning(f"[TopicSuggest] OpenAI failed: {type(e).__name__}")
         return {"suggestions": []}

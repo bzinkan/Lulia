@@ -16,7 +16,7 @@
 id: k2_ela
 extends: k2
 subject: ela
-llm: claude-sonnet-5-5
+llm: gpt-6.1-terra
 
 # ---------------------------------------------------------------------------
 # Content Progression — what's in scope per grade

@@ -20,6 +20,8 @@ layout, templates, video length, lesson pacing.
 Falls back gracefully if a pack doesn't exist — the crew still runs, just
 without developmental constraints.
 """
+from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools import assessment_plan
@@ -31,15 +33,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 
-import anthropic
 import yaml
 
 log = logging.getLogger(__name__)
 
 # Match the model IDs used elsewhere in the assignment crew for consistency.
-SONNET = os.environ.get("ANTHROPIC_PEDAGOGY_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-)
+SONNET = model_for("pedagogy")
 
 PACKS_DIR = Path(__file__).parent.parent / "config" / "pedagogy_packs"
 GRADE_BANDS_DIR = PACKS_DIR / "grade_bands"
@@ -57,7 +56,7 @@ def _grade_to_band(grade: str) -> str:
 def _normalize_subject(subject: str) -> str:
     """Use the same discipline that supplied the evidence and scoring guidance."""
     family = assessment_plan.subject_family(subject)
-    return family if family in {"math", "ela", "science", "social"} else "generalist"
+    return family
 
 
 # ---------------------------------------------------------------------------
@@ -105,7 +104,7 @@ def _deep_merge(base: dict, overlay: dict) -> dict:
 
 
 @lru_cache(maxsize=64)
-def load_pack(grade: str, subject: str) -> Optional[dict]:
+def load_pack(grade: str, subject: str, course: str = "") -> Optional[dict]:
     """
     Load and merge the pedagogy pack for a (grade, subject) pair.
 
@@ -113,7 +112,7 @@ def load_pack(grade: str, subject: str) -> Optional[dict]:
     Caches results per (grade, subject) — packs are static until reloaded.
     """
     band = _grade_to_band(grade)
-    subj = _normalize_subject(subject)
+    subj = assessment_plan.subject_family(subject, course)
 
     base_path = GRADE_BANDS_DIR / f"{band}.yaml"
     overlay_path = SUBJECTS_DIR / f"{band}_{subj}.yaml"
@@ -125,6 +124,8 @@ def load_pack(grade: str, subject: str) -> Optional[dict]:
     with open(base_path, "r", encoding="utf-8") as f:
         base = yaml.safe_load(f) or {}
 
+    if not overlay_path.exists():
+        overlay_path = SUBJECTS_DIR / f"{band}_generalist.yaml"
     if overlay_path.exists():
         with open(overlay_path, "r", encoding="utf-8") as f:
             overlay = yaml.safe_load(f) or {}
@@ -138,6 +139,8 @@ def load_pack(grade: str, subject: str) -> Optional[dict]:
         merged["_has_subject_overlay"] = False
         log.info(f"[PedagogyDirector] Loaded base pack only: {band} (no {subj} overlay)")
 
+    from src.lms_agents.tools.learning_design import design_for
+    merged["instructional_design"] = design_for(grade, band, subj)
     return merged
 
 
@@ -361,7 +364,7 @@ You are an absolute expert in teaching {subject} to grade {grade_level} students
 
 Your job is NOT to generate the content. Your job is to translate a teacher's request into a DEVELOPMENTALLY CORRECT specification — a Pedagogy Brief — that downstream content generation agents will honor as authoritative.
 
-Your expertise is derived from the following Pedagogy Pack. This pack is your source of truth. Every rule in it was authored with reference to peer-reviewed authorities (NAEYC, NCTM, NCTE, NSTA, NGSS, CCSS, C3, NCSS, Science of Reading research, etc.):
+Your expertise is derived from the following Pedagogy Pack. This pack is your source of truth. Check its guidance against the supplied grade, sources, standards and teacher request.
 
 --- PEDAGOGY PACK ({pack_id}) ---
 {pack_yaml}
@@ -671,7 +674,7 @@ def generate_brief(
     class_intel_prompt: Optional[str] = None,
     reference_exemplars: Optional[list] = None,
     curriculum_context: Optional[dict] = None,
-    client: Optional[anthropic.Anthropic] = None,
+    client: Optional[OpenAIMessagesClient] = None,
 ) -> Optional[dict]:
     """
     Generate a Pedagogy Brief for a work order.
@@ -700,7 +703,7 @@ def generate_brief(
     if (work_order.get("browser_material") or {}).get("video"):
         return video_comprehension_brief(work_order)
 
-    pack = load_pack(grade, subject)
+    pack = load_pack(grade, subject, work_order.get("course_name") or "")
     if pack is None:
         log.warning(
             f"[PedagogyDirector] No pack for grade={grade}, subject={subject} — "
@@ -718,6 +721,10 @@ def generate_brief(
 
     # Strip internal metadata before serializing the pack into the prompt
     prompt_pack = {k: v for k, v in pack.items() if not k.startswith("_")}
+    # The pack also exposes an offline reference anchor. Only a reviewed,
+    # context-matched case can enter a live request, and never the shared cache prefix.
+    design = {k: v for k, v in (pack.get("instructional_design") or {}).items() if k != "example"}
+    prompt_pack["instructional_design"] = design
     pack_yaml = yaml.safe_dump(prompt_pack, sort_keys=False, allow_unicode=True)
 
     system = _BRIEF_SYSTEM_TEMPLATE.format(
@@ -732,16 +739,23 @@ def generate_brief(
         reference_exemplars, curriculum_context
     )
 
+    from src.lms_agents.tools.teaching_examples import reviewed_example
+    example = None if reference_exemplars else reviewed_example(work_order)
+    if example:
+        user += ("\\nReviewed teaching pattern for this topic. Apply the reasoning and assessment approach. "
+                 "Write fresh tasks. Never reuse the given facts, answers or wording. The teacher's sources, "
+                 "format and scope take precedence.\\n" + json.dumps(example, ensure_ascii=False))
+
     try:
         with usage_context(agent="pedagogy_brief"):
             resp = client.messages.create(
                 model=SONNET,
-                # 8192 (was 4096): Sonnet 5.5 briefs overran 4096, so the JSON truncated and
+                # Leave room for long JSON briefs. At 4096 tokens some were truncated and
                 # the brief was silently dropped (no pedagogy constraints, no compliance check).
                 max_tokens=8192,
                 # The system prompt embeds the whole merged pack (thousands of tokens)
                 # and is identical for every work order of the same grade and subject:
-                # cache it so repeat calls bill at 10% of input.
+                # share the prefix so repeated requests can receive the cached-input rate.
                 system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 messages=[{"role": "user", "content": user}],
             )
@@ -749,18 +763,21 @@ def generate_brief(
         if getattr(resp, "stop_reason", None) == "max_tokens":
             log.warning("[PedagogyDirector] Brief hit max_tokens; JSON is probably truncated")
     except Exception as e:
-        log.error(f"[PedagogyDirector] Sonnet call failed: {e}")
+        log.error("[PedagogyDirector] Brief request failed (%s)", type(e).__name__)
         return None
 
     brief = _extract_json(text)
     if brief is None:
-        log.warning("[PedagogyDirector] Failed to parse JSON from Sonnet response")
+        log.warning("[PedagogyDirector] Failed to parse brief JSON")
         return None
 
     # Only what a sheet can hold reaches the writer and the checker.
     fit_brief_to_sheet(brief, work_order)
 
     # Tag the brief with its source pack for traceability downstream
+    brief["_instructional_design"] = design
+    if example:
+        brief["_teaching_example_id"] = example["id"]
     brief["_pack_id"] = pack_id
     brief["_grade_band"] = grade_band
     # Attach the raw exemplars to the brief so downstream agents can access
@@ -806,6 +823,11 @@ def format_brief_for_prompt(brief: dict, audience: str = "full") -> str:
 
     sections = []
     sections.append(f"=== PEDAGOGY BRIEF (authoritative — {brief.get('_pack_id', '?')}) ===")
+
+    if isinstance(brief.get("_instructional_design"), dict):
+        design = {k: v for k, v in brief["_instructional_design"].items() if k != "example"}
+        sections.append("TEACHING AND VISUAL DESIGN (use the method on the assigned topic, never copy "
+                        "example facts or solutions): " + json.dumps(design, ensure_ascii=False))
 
     # The Topic's boundary comes first and outranks the rest of the brief: the
     # grade's content scope says what may be studied, this says what the sheet

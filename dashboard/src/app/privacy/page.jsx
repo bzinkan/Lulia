@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="December 17, 2026"
+      updated="December 18, 2026"
       intro="Lulia Lesson Lab helps teachers plan, make, print, scan and grade classwork. This page explains what we collect to do that, who helps us run it, and what you can do about it. We do not sell personal information, and we do not show ads."
     >
       <LegalSection title="What we collect">
@@ -17,6 +17,7 @@ export default function PrivacyPage() {
         <p><strong>What you make and upload.</strong> Classes, lesson plans, worksheets, slides, calendar notes and files you add to Lulia.</p>
         <p><strong>Student information you choose to add.</strong> This can include class lists with student names and class numbers, scanned papers, handwritten answers, grades, feedback and accommodation notes. If you share an online activity, it also stores the name a student types and their answers. Students do not need Lulia accounts.</p>
         <p><strong>Technical information.</strong> Sign-in and activity times, error reports, security logs that may include an IP address, and how much AI processing your account uses.</p>
+        <p><strong>Public examples.</strong> We count visits, example views, enlargements and steps from the sign-up link to onboarding. These counts contain no account or visitor IDs. A time saved in this browser tab connects the sign-up steps for up to 30 minutes.</p>
         <p><strong>Payments.</strong> Lulia is currently free. If paid plans begin, Stripe will process payments, and we will not store your full card number.</p>
       </LegalSection>
 
@@ -77,17 +78,22 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="AI and student names">
-        <p>Lulia uses AI services to write materials, check them, read scanned answers and answer your questions. Before a scanned page goes to an AI service, Lulia covers the code strip, the blank space above the first line and the Name lines it knows of, on every page. A paper printed without a Lulia code does not say whose it is, so Lulia may read the name written on it: only the small picture of the name line is read, by a text reader inside Lulia&apos;s own Amazon Web Services account, with Amazon set not to keep the picture or use it to improve its services. That picture and the name never go to OpenAI or Anthropic. Lulia&apos;s own code compares what was read with your class lists, names the paper only when one student fits, shows you the picture beside the name so you can change it, and asks you when it is not sure. The picture is shown only to you and is deleted after two weeks. When you ask Lulia about your class, student names are replaced with class-number tokens before the question is sent. When you ask Lulia to suggest a report comment, it sends that student’s grades for the term, the standards and what they had trouble with, and calls the student STUDENT; Lulia puts the first name in when the comment comes back. When you press Draft comments on a marked stack, Lulia sends each question, its answer key, the answer a student wrote and the mark it got, with that student&apos;s name taken out and any other name on your class lists replaced by a token; nothing is drafted unless you press it, and you read and can change or clear every comment. When you bring your own worksheet, Lulia sends the blank pages, and its answer key if you add one, to an AI service to read the questions and write the key. Upload a blank copy, not a student’s. If you have no blank copy, Lulia can take the blank worksheet from a scanned stack of the class’s copies: its own code keeps only the print that most of the copies share, so what one student wrote, their name included, is not on it, and only that page is sent to be read. You check it before anything is graded. When you add IXL scores, Lulia reads your IXL Score Grid in your own browser and matches the names to your class list there; your IXL scores are not sent to an AI service. When Lulia plans a day with an HMH lesson, its title and I Can statement can be included in the planning request.</p>
+        <p>Lulia uses AI services to write materials, check them, read scanned answers and answer your questions. Before a scanned page goes to an AI service, Lulia covers the code strip, the blank space above the first line and the Name lines it knows of, on every page.</p>
+        <p>If a paper has no Lulia code, Lulia may use Amazon Textract in its own Amazon Web Services account to read a small picture of the name line. Amazon is set not to keep the picture or use it to improve its services. Lulia does not send the picture or the name it reads to OpenAI or Google’s AI services. Lulia&apos;s own code compares what was read with your class lists, names the paper only when one student fits, shows you the picture beside the name so you can change it, and asks you when it is not sure. The picture is shown only to you and is deleted after two weeks.</p>
+        <p>When you ask Lulia about your class, student names are replaced with class-number tokens before the question is sent. When you ask Lulia to suggest a report comment, it sends that student’s grades for the term, the standards and what they had trouble with, and calls the student STUDENT. Lulia puts the first name in when the comment comes back.</p>
+        <p>When you press Draft comments on a marked stack, Lulia sends each question, its answer key, the answer a student wrote and the mark it got, with that student&apos;s name taken out and any other name on your class lists replaced by a token. Nothing is drafted unless you press it, and you read and can change or clear every comment.</p>
+        <p>When you bring your own worksheet, Lulia sends the blank pages, and its answer key if you add one, to an AI service to read the questions and write the key. Please use a blank copy. If you have no blank copy, Lulia can take the blank worksheet from a scanned stack of the class’s copies. Its own code keeps only the print that most of the copies share, so what one student wrote, their name included, is not on it, and only that page is sent to be read. You check it before anything is graded.</p>
+        <p>When you add IXL scores, Lulia reads your IXL Score Grid in your own browser and matches the names to your class list there. Individual IXL scores stay out of AI requests. You can use reviewed class totals in a planning request. When Lulia plans a day with an HMH lesson, its title and I Can statement can be included in the planning request.</p>
         <p>These protections cannot catch everything. A student might write a name somewhere else on a page, and anything you type into a chat box or topic is sent to an AI service. Please do not type student names or other private student details into those boxes.</p>
       </LegalSection>
 
       <LegalSection title="Who helps us run Lulia">
-        <p>We share information with these providers only as needed to run the service:</p>
+        <p>We share information with these providers only as needed to run the service.</p>
         <LegalList items={[
-          'Amazon Web Services: hosting, databases, file storage, search and speech features, and reading the name written on a paper that has no Lulia code.',
-          'OpenAI and Anthropic: writing and checking materials, reading scanned answers, answering questions, and suggesting report comments and comments on marked papers.',
-          'Google: sign-in, web fonts and some AI features.',
-          'Stripe: payments, if paid plans begin.',
+          'Amazon Web Services provides hosting, databases, file storage, search and speech features. Amazon Textract can read the name line on papers without a Lulia code.',
+          'OpenAI helps write and check materials, read scanned answers, answer questions and suggest comments on report cards and marked papers.',
+          'Google provides sign-in, web fonts and optional connections to Google services. Google AI features include illustrations and help creating slides and form questions with Gemini.',
+          'Stripe would process payments if paid plans begin.',
         ]} />
         <p>We may also disclose information if the law requires it, or to protect the safety of people or the service.</p>
       </LegalSection>

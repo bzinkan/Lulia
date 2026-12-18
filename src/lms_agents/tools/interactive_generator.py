@@ -5,6 +5,7 @@ that students access via a link. No build step needed — React loads via CDN.
 Each activity is a single HTML file with embedded content data that runs
 a React component for the selected interaction type.
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -1182,7 +1183,6 @@ def refine_activity(
 
     Returns: same shape as generate_interactive_activity()
     """
-    import anthropic
     from psycopg2.extras import RealDictCursor
 
     instruction_text = REFINE_INSTRUCTIONS.get(instruction_id)
@@ -1205,7 +1205,7 @@ def refine_activity(
 
     api_key = llm_api_key()
     if not api_key:
-        return {"error": "ANTHROPIC_API_KEY not set"}
+        return {"error": "OPENAI_API_KEY not set"}
 
     template_id = original["interactive_template_id"]
     if template_id in NOT_REFINABLE:
@@ -1224,8 +1224,7 @@ def refine_activity(
     try:
         client = get_client(api_key=api_key)
         resp = client.messages.create(
-            model=os.environ.get("ANTHROPIC_INTERACTIVE_MODEL")
-            or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"),
+            model=os.getenv("OPENAI_INTERACTIVE_MODEL") or model_for("routine"),
             max_tokens=4096,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -1233,10 +1232,10 @@ def refine_activity(
         import re as _re
         match = _re.search(r"\{[\s\S]*\}", text)
         if not match:
-            return {"error": "Sonnet did not return valid JSON"}
+            return {"error": "OpenAI did not return valid JSON"}
         new_content = json.loads(match.group())
     except Exception as e:
-        log.error(f"[Refine] Sonnet call failed: {e}")
+        log.error(f"[Refine] OpenAI call failed: {type(e).__name__}")
         return {"error": f"Refinement failed: {e}"}
 
     # Deploy refined activity as a NEW row + new HTML upload

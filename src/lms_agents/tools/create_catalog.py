@@ -6,11 +6,7 @@ from src.lms_agents.tools.worksheet_library import normalize_standard_code
 
 def grade_filter(grade):
     """Include kindergarten-led bands such as K-2 when browsing grade 1 or 2."""
-    condition, params = grade_overlap_sql("s.grade_level", grade)
-    if grade not in ("1", "2", "3", "4", "5", "6", "7", "8"):
-        return condition, params
-    return (f"({condition} OR substring(upper(s.grade_level) from '^K-([0-9]+)$')::int >= %s)",
-            [*params, int(grade)])
+    return grade_overlap_sql("s.grade_level", grade)
 
 
 def selected_row(cur, teacher_id, ctx, standard_id, browse_grade):

@@ -28,10 +28,11 @@ from uuid import uuid4
 
 from psycopg2.extras import Json, RealDictCursor
 
-from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
+from src.lms_agents.tools.model_roles import model_for
+from src.lms_agents.crews.assignment_crew import _call_claude, _extract_json, _get_client
 from src.lms_agents.tools import humanities_sources as humanities
 from src.lms_agents.tools import create_video
-from src.lms_agents.tools import chat_pictures, create_catalog, create_slides, key_terms, sheet_level, today_lesson, topic_standards
+from src.lms_agents.tools import chat_pictures, class_supports, create_catalog, create_slides, key_terms, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.student_support import StudentSupport
 from src.lms_agents.tools import assessment_flow, assessment_plan as assessment_design
@@ -47,7 +48,7 @@ log = logging.getLogger(__name__)
 THREAD_LIMIT = 20
 CODE_LIMIT = 4
 SHELF_LIMIT = 3
-INTENT_MODEL = HAIKU
+INTENT_MODEL = model_for("intent")
 
 # Formats a teacher can ask for from the chat (all render from one content JSON).
 # A warm-up (Phase 140) is the half page Next Week makes (Phase 117): from a lesson it reviews the lesson before.
@@ -528,6 +529,7 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
     cur.execute(
         "SELECT c.class_id, c.name, c.grade_level, c.subject, c.course_id, t.workspace_environment, "
         "co.name AS course_name, co.subject AS course_subject, c.period, c.template_prefs->>'print_look' AS print_look, "
+        "c.template_prefs->'instructional_supports' AS instructional_supports, "
         "c.template_prefs->>'level' AS level, c.template_prefs->'question_counts' AS question_counts "
         "FROM classes c JOIN teachers t ON t.teacher_id = c.teacher_id "
         "LEFT JOIN teacher_courses co ON co.course_id = c.course_id AND co.teacher_id = c.teacher_id "
@@ -1870,8 +1872,7 @@ async def run_turn(
                 count = _warm_up_count(asked_count, ctx, cls)
                 ctx["template_id"], ctx["topic"] = tid, topic
             else:
-                count = asked_count or ctx.get("question_count") \
-                    or (get_template_config(tid) or {}).get("default_question_count") or 10
+                count = practice_count(tid, asked_count, ctx, cls)
                 ctx["template_id"], ctx["question_count"], ctx["topic"] = tid, int(count), topic
             # The find turn's match stands, an empty one included: "no standard
             # fits" is an answer, and re-matching could only repeat it.
@@ -1913,6 +1914,10 @@ async def run_turn(
             if intervention_step:
                 # Library and the material viewer show topic. Keep the teaching step separate.
                 payload["lesson_step"] = intervention_step
+                # A follow-up has its own questions and key. Keep only the validated
+                # reference, separate from revisions and from the writer's prompt.
+                payload["review_origin"] = {"class_id": str(cls["class_id"]), "assignment_id": str(summary_id),
+                                            "question_number": intervention_question}
             if tid not in (GUIDE, KEY_TERMS, "study_guide") and ctx.get("student_support"):
                 payload["student_support"] = ctx["student_support"]
             if plain and cls and cls.get("subject"):
@@ -2016,6 +2021,7 @@ async def run_turn(
                     # the reference's structure includes its length; one count, not two
                     count = len(reference["questions"]) or count
                     payload["question_count"] = ctx["question_count"] = int(count)
+            class_supports.apply(payload, cls, message or topic)
             sheet_level.apply(payload, (cls or {}).get("level"))         # the class's own (Phase 132)
             if assessment_flow.ordinary(payload):
                 settings = assessment_plan or {}
@@ -2580,6 +2586,19 @@ def _day_words(value: str) -> str:
     """"2026-12-02" -> "Wednesday, Dec 2"."""
     on = date.fromisoformat(value)
     return f"{on:%A}, {on:%b} {on.day}"
+
+
+def practice_count(tid, asked, ctx, cls):
+    """Prefer this request, then a matching pending turn and the saved practice count."""
+    from src.lms_agents.tools import sheet_counts
+    same = not ctx.get("template_id") or ctx["template_id"] == tid
+    if asked or (same and ctx.get("question_count")):
+        return asked or ctx["question_count"]
+    saved = (cls or {}).get("question_counts")
+    if tid in {"worksheet", "exit_ticket"} and isinstance(saved, dict) and sheet_counts.whole(saved.get(tid)):
+        return sheet_counts.clean_counts(saved, ctx.get("grade") or cls.get("grade_level"),
+                                         ctx.get("subject") or cls.get("subject"))[tid]
+    return (get_template_config(tid) or {}).get("default_question_count") or 10
 
 
 def _warm_up_count(asked: int | None, ctx: dict, cls: dict | None) -> int:

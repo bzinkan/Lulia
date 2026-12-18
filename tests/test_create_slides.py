@@ -615,7 +615,7 @@ def writing(monkeypatch):
         monkeypatch.setattr(dg, "_call_claude", _call)
         return calls
     monkeypatch.setattr(crew, "search_teacher_plans", lambda *a, **k: [{"source_name": "My unit · Drive 1", "content": "Use the dog example."}])
-    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes: {c: "Living systems work together." for c in codes})
+    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes, **scope: {c: "Living systems work together." for c in codes})
     monkeypatch.setattr(dg, "hidden", lambda tid, text: text.replace("Maya", "a student"))
     return script
 

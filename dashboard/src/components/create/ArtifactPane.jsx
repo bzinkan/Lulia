@@ -124,6 +124,10 @@ function artifactMeta(artifact) {
 // themselves come from the server (sheet_looks.TEACHER_LOOKS) on the artifact.
 const LOOK_HINTS = {
   retro_earth: 'The look for this grade',
+  illustrated: 'Large type and cut-paper details',
+  workbook: 'Structured practice and homework',
+  academic: 'Serif type and numbered items',
+  full_colour: 'Colour pictures and diagrams',
   ink_saver: 'Black and white, no fills',
 };
 
@@ -132,7 +136,21 @@ const LOOK_HINTS = {
  * instant and the questions and the key cannot change. Each choice is a
  * Create turn that stores a new version.
  */
-function LookChip({ artifact, disabled, onLook }) {
+function LookChip({ artifact, disabled, onLook, onRememberLook }) {
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const remember = async () => {
+    setSaving(true);
+    setOpen(false);
+    try {
+      await onRememberLook(artifact.look);
+      setFeedback('Saved for this class');
+    } catch {
+      setFeedback('Couldn’t save. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
   const [open, setOpen] = useState(false);
   const looks = artifact?.looks || [];
   if (!looks.length || !onLook) return null;
@@ -141,7 +159,7 @@ function LookChip({ artifact, disabled, onLook }) {
     <span className="relative">
       <button
         type="button"
-        disabled={disabled}
+        disabled={disabled || saving}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
@@ -153,9 +171,10 @@ function LookChip({ artifact, disabled, onLook }) {
       {open && (
         <span
           role="menu"
-          className="absolute left-0 bottom-full mb-1.5 z-20 flex flex-col p-1 rounded-xl min-w-[210px]"
+          className="absolute left-0 bottom-full mb-1.5 z-20 flex flex-col p-1 rounded-xl min-w-[225px] max-h-[55vh] overflow-y-auto"
           style={{ background: 'white', border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(58,50,44,.16)' }}
         >
+          <span className="px-2.5 py-1 text-xs font-bold">Apply just this once</span>
           {looks.map((look) => {
             const on = look.id === current;
             return (
@@ -177,8 +196,16 @@ function LookChip({ artifact, disabled, onLook }) {
               </button>
             );
           })}
+          {current && onRememberLook && (
+            <button type="button" role="menuitem" disabled={saving} onClick={remember}
+              className="text-left border-t px-2.5 py-2 text-xs font-bold text-emerald-900">
+              Remember for this class
+              <span className="block font-normal">{looks.find(item => item.id === current)?.label}</span>
+            </button>
+          )}
         </span>
       )}
+      <span role="status" className="text-xs">{saving ? 'Saving…' : feedback}</span>
     </span>
   );
 }
@@ -218,7 +245,7 @@ function StageStrip({ artifact }) {
  */
 export default function ArtifactPane({
   artifact, assignment, classes = [], threadClassId, sending, videoEnabled = false,
-  onRefine, onLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
+  onRefine, onLook, onRememberLook, onSend, onCheckKey, onReport, onCheckStatus, checkingStatus, className = '', style = {},
   googleTarget = null, googleRun = null, onGoogleRan = null, onMakeSlidesForGoogle = null, fileTarget = null,
   classroom, classroomReturnPath,
 }) {
@@ -511,11 +538,13 @@ export default function ArtifactPane({
             {busy === 'checking' ? 'Checking the key…' : 'Print'}
           </button>}
           {tab !== 'slides' && <button type="button" disabled={(blocked && tab !== 'teacher') || !!busy} onClick={() => (tab === 'student' && !isDeck ? setPrinting({ download: true }) : openPdf(tab, { download: true }))} className={`${wanted === 'pdf' ? 'action-primary ' : ''}${btn}`} style={wanted === 'pdf' ? { border: 'none' } : btnStyle}>
-            {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} PDF
+            {busy === `${tab}-dl` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />} {tab === 'teacher' ? (isKeyTerms ? 'Teacher PDF' : isDeck ? 'PDF with notes' : 'PDF with key') : 'Student PDF'}
           </button>}
-          {!blocked && <ExportMenu assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
+          {!blocked && <ExportMenu review={assignment?.export_review} qtiPilot={assignment?.qti_pilot === true && artifact.output_template_id === 'quiz_test'} assignmentId={artifact.assignment_id} isDeck={isDeck} variant={tab === 'teacher' ? 'teacher' : 'student'}
             studentSlidesOnly={tab === 'slides'} wanted={wanted} keyTerms={isKeyTerms}
-            label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides' : isKeyTerms ? 'Export key terms' : 'Export worksheet'} className={btn} style={btnStyle} />}
+            label={isDeck ? 'Export teaching slides' : tab === 'slides' ? 'Export student slides'
+              : isKeyTerms ? 'Export key terms' : review.isAssessment ? 'Export assessment' : 'Export worksheet'}
+            className={btn} style={btnStyle} />}
           <Link href={`/assignments/${artifact.assignment_id}`} className={btn} style={btnStyle}>
             <ExternalLink className="w-3.5 h-3.5" /> Open
           </Link>
@@ -529,7 +558,7 @@ export default function ArtifactPane({
         </div>
         {/* A fixed shelf copy has no stored questions to send to Google. */}
         {!blocked && !isActivity && artifact.editable !== false && (
-          <GoogleButtons assignmentId={artifact.assignment_id}
+          <GoogleButtons review={assignment?.export_review} assignmentId={artifact.assignment_id}
             templateId={isStudentSlides ? 'student_slides' : artifact.output_template_id}
             highlight={googleTarget} run={googleRun} onRan={onGoogleRan} disabled={sending} className="mt-2" label="Save to"
             onMakeSlides={!isDeck && !isGuide && !isStudentSlides && onMakeSlidesForGoogle ? onMakeSlidesForGoogle : null} />
@@ -613,7 +642,7 @@ export default function ArtifactPane({
               {chip.text}
             </button>
           ))}
-          {!isDeck && !isGuide && !isActivity && <LookChip artifact={artifact} disabled={sending} onLook={onLook} />}
+          {!isDeck && !isGuide && !isActivity && <LookChip key={artifact.assignment_id} onRememberLook={onRememberLook} artifact={artifact} disabled={sending} onLook={onLook} />}
           {!isActivity && restChips.length > 0 && (
             <button type="button" aria-expanded={moreChips} onClick={() => setMoreChips((open) => !open)}
               className="px-2.5 py-1 rounded-full text-[11.5px] font-bold underline underline-offset-2"
@@ -639,8 +668,9 @@ export default function ArtifactPane({
           <button
             type="button"
             onClick={() => setReporting((v) => !v)}
-            className="ml-auto flex items-center gap-1 text-[11.5px] font-bold"
-            style={{ color: 'var(--text-light)' }}
+            aria-expanded={reporting}
+            className="ml-auto md:mr-28 flex min-h-8 items-center gap-1 text-[12px] font-bold"
+            style={{ color: 'var(--text-mid)' }}
           >
             <Flag className="w-3 h-3" /> Report a problem
           </button>

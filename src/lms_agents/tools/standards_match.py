@@ -24,6 +24,7 @@ totally and Haiku verdicts are memoized per prompt.
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import math
@@ -63,41 +64,96 @@ def code_key(code: str) -> str:
     return c.upper()
 
 
-def lookup_standard_descriptions(cur: Any, codes: list[str]) -> dict[str, str]:
-    """{code as given: description} for the codes given, matched on the code key
-    so spellings with or without the Common Core prefix agree. When several
-    frameworks carry the same code the shortest description wins. Pass
-    ``cur=None`` to open (and close) a connection here."""
-    wanted = [str(c).strip() for c in codes or [] if c and str(c).strip()]
+def resolve_standard_rows(
+    cur: Any, codes, *, teacher_id, state_code, grade, subject, allow_other_grade=False,
+) -> dict[str, dict]:
+    """Resolve printed codes only inside the applicable frameworks.
+
+    IDs already selected by a teacher take precedence at the call site. Legacy rows
+    often have only a code. Never guess between conflicting editions at one tier.
+    """
+    from src.lms_agents.tools.curriculum_units import grade_fits
+    from src.lms_agents.tools.grade_levels import grade_label
+
+    wanted = {str(c).strip(): code_key(c) for c in codes or [] if c and str(c).strip()}
     if not wanted:
         return {}
-    by_key: dict[str, list[str]] = {}
-    for c in wanted:
-        by_key.setdefault(code_key(c), []).append(c)
-    sql = (
-        f"SELECT {CODE_KEY_SQL} AS code_key, s.description FROM standards s "
-        f"WHERE {CODE_KEY_SQL} = ANY(%s) AND s.description IS NOT NULL AND s.description <> '' "
-        "ORDER BY 1, length(s.description)"
+    discipline = standards_subject(subject)
+    scope = (state_code or "").strip().upper() or None
+    cur.execute(
+        f"""SELECT s.standard_id::text, s.framework_id::text, s.code, s.description, s.grade_level,
+                   s.subject, s.domain, f.name AS framework_name, f.tier, f.state_code
+              FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
+             WHERE {CODE_KEY_SQL} = ANY(%s) AND f.is_active
+               AND (f.tier = 'national' OR (f.tier = 'state' AND f.state_code = %s)
+                    OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
+               AND btrim(s.description) <> ''
+               AND (%s::text IS NULL OR lower(s.subject) = lower(%s)
+                    OR (f.tier = 'custom' AND coalesce(s.subject, '') = ''))""",
+        (sorted(set(wanted.values())), scope, teacher_id, discipline, discipline),
     )
-    own = cur is None
-    conn = None
-    if own:
+    buckets = {}
+    for row in cur.fetchall():
+        if isinstance(row, dict):
+            row = dict(row)
+        else:
+            row = dict(zip((field[0] for field in cur.description), row))
+        label = grade_label(row.get("grade_level"))
+        fit = (not grade or (not label and row["tier"] == "custom")
+               or (label and grade_fits(label, grade_label(grade))))
+        if not fit and not allow_other_grade:
+            continue
+        rank = (not fit, {"custom": 0, "state": 1, "national": 2}[row["tier"]])
+        buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
+
+    resolved = {}
+    for spelled, key in wanted.items():
+        if ranks := buckets.get(key):
+            candidates = ranks[min(ranks)]
+            # Same wording duplicated inside one framework is harmless. Distinct
+            # framework IDs or meanings need an explicit selection.
+            identities = {(r.get("framework_id"), r.get("grade_level"), r.get("subject"),
+                           " ".join(r["description"].split())) for r in candidates}
+            if len(identities) == 1:
+                resolved[spelled] = min(candidates, key=lambda r: str(r.get("standard_id")))
+    return resolved
+
+
+def lookup_standard_descriptions(cur: Any, codes: list[str], *, teacher_id=None, class_id=None,
+                                 grade=None, subject=None) -> dict[str, str]:
+    """Look up legacy codes for an authenticated teacher. Without an owner only national rows qualify."""
+    if not codes or (class_id and not teacher_id):
+        return {}
+    if cur is None:
+        from contextlib import closing
+        from psycopg2.extras import RealDictCursor
         from src.lms_agents.tools.db import get_connection
-        conn = get_connection()
-        cur = conn.cursor()
-    try:
-        cur.execute(sql, (list(by_key),))
-        rows = cur.fetchall()
-    finally:
-        if own:
-            cur.close()
-            conn.close()
-    out: dict[str, str] = {}
-    for row in rows:
-        key, desc = (row["code_key"], row["description"]) if isinstance(row, dict) else (row[0], row[1])
-        for spelled in by_key.get(key, []):
-            out.setdefault(spelled, str(desc).strip())
-    return out
+        with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            return lookup_standard_descriptions(cursor, codes, teacher_id=teacher_id, class_id=class_id,
+                                                grade=grade, subject=subject)
+    state = None
+    if teacher_id:
+        cur.execute(
+            """SELECT t.state_code, c.grade_level, c.subject, c.course_id
+                 FROM teachers t LEFT JOIN classes c ON c.teacher_id = t.teacher_id AND c.class_id = %s::uuid
+                WHERE t.teacher_id = %s::uuid AND (%s::uuid IS NULL OR c.class_id IS NOT NULL)""",
+            (class_id, teacher_id, class_id),
+        )
+        context = cur.fetchone()
+        if not context:
+            return {}
+        state = context["state_code"]
+        grade = context["grade_level"] or grade
+        subject = context["subject"] or subject
+        if context["course_id"]:
+            from src.lms_agents.tools.course_standards import course_catalog
+            catalog = course_catalog(cur, teacher_id, class_id)
+            if catalog is not None:
+                selected = {code_key(s["code"]): s["description"] for s in catalog["standards"]}
+                return {c: selected[code_key(c)] for c in codes if code_key(c) in selected}
+    rows = resolve_standard_rows(cur, codes, teacher_id=teacher_id, state_code=state, grade=grade, subject=subject)
+    return {code: row["description"].strip() for code, row in rows.items()}
+
 
 # One key per standard however a framework spells the code: the Common Core
 # prefix is dropped (CCSS.Math.Content.3.NF.A.2 -> 3.NF.A.2) and NGSS
@@ -206,8 +262,8 @@ def rank_topic_candidates(
     where_params: list = []
     subject = standards_subject(subject)
     if subject:
-        conditions.append("s.subject ILIKE %s")
-        where_params.append(f"%{subject}%")
+        conditions.append("lower(s.subject) = lower(%s)")
+        where_params.append(subject)
     if grade:
         gsql, gparams = grade_overlap_sql("s.grade_level", grade)
         conditions.append(gsql)
@@ -452,8 +508,9 @@ def state_is_loaded(cur: Any, state_code: Optional[str]) -> Optional[bool]:
         return None
     try:
         cur.execute(
-            "SELECT EXISTS (SELECT 1 FROM standards_frameworks "
-            "WHERE tier = 'state' AND state_code = %s AND is_active = true) AS loaded",
+            "SELECT EXISTS (SELECT 1 FROM standards_frameworks f "
+            "WHERE tier = 'state' AND state_code = %s AND is_active = true "
+            "AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)) AS loaded",
             (sc,),
         )
         row = cur.fetchone()
@@ -516,7 +573,7 @@ def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
             from src.lms_agents.tools.claude_client import get_client, response_text
             client = get_client(api_key=api_key)
             msg = client.messages.create(
-                model="claude-haiku-5-5",
+                model=model_for("fast"),
                 max_tokens=200,
                 messages=[{"role": "user", "content": prompt}],
             )
@@ -529,7 +586,7 @@ def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
                 return []
             codes = tuple(str(c) for c in parsed if isinstance(c, (str, int)))
         except Exception as e:  # noqa: BLE001 - stage 2 is a bonus; the fallbacks still run
-            log.warning(f"[Standards] Haiku match failed: {e}")
+            log.warning(f"[Standards] OpenAI match failed: {type(e).__name__}")
             return []
         if len(_HAIKU_MEMO) >= _HAIKU_MEMO_MAX:
             _HAIKU_MEMO.clear()

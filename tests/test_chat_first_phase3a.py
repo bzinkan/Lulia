@@ -248,12 +248,12 @@ def test_shape_brief_feeds_the_switch_prompt():
 
 
 def test_complete_glossary_prefers_model_then_original_then_table(monkeypatch):
-    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes: {c: f"table: {c}" for c in codes})
+    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes, **scope: {c: f"table: {c}" for c in codes})
     new = {"standards_glossary": {"A": "model wording"}}
     old = {"standards_glossary": {"A": "old wording", "B": "old B"}}
     assert refiner.complete_glossary(new, old, ["A", "B", "C", "A"]) == {"A": "model wording", "B": "old B", "C": "table: C"}
     # a failing lookup never fails the refine
-    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes: (_ for _ in ()).throw(RuntimeError("down")))
+    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes, **scope: (_ for _ in ()).throw(RuntimeError("down")))
     assert refiner.complete_glossary({}, {}, ["Z"]) == {}
 
 
@@ -271,15 +271,14 @@ def test_lookup_standard_descriptions_matches_on_the_code_key():
             self.sql, self.params = sql, params
 
         def fetchall(self):
-            return [("4.NF.A.2", "Compare two fractions with different numerators and denominators."),
-                    ("4.NF.A.2", "A longer re-spelling from another framework that should lose."),
-                    ("4.NF.A.1", "Explain why fractions are equivalent.")]
+            return [{"code": "4.NF.A.2", "tier": "national", "description": "Compare fractions."},
+                    {"code": "4.NF.A.2", "tier": "national", "description": "Conflicting edition."},
+                    {"code": "4.NF.A.1", "tier": "national", "description": "Explain why fractions are equivalent."}]
 
     cur = Cur()
     out = standards_match.lookup_standard_descriptions(cur, ["CCSS.Math.Content.4.NF.A.2", "4.NF.A.1", "", None])
     assert sorted(cur.params[0]) == ["4.NF.A.1", "4.NF.A.2"] and "ANY(%s)" in cur.sql
-    assert out == {"CCSS.Math.Content.4.NF.A.2": "Compare two fractions with different numerators and denominators.",
-                   "4.NF.A.1": "Explain why fractions are equivalent."}
+    assert out == {"4.NF.A.1": "Explain why fractions are equivalent."}  # no guessing between conflicting editions
     assert standards_match.lookup_standard_descriptions(cur, []) == {}
 
 
@@ -307,7 +306,7 @@ def test_refine_to_packet_extends_and_completes_the_glossary(stored, monkeypatch
     bigger["standards_glossary"] = {"4.NF.A.2": GLOSSARY["4.NF.A.2"]}      # the model wrote one of two
     fake = ScriptedClaude([bigger], [_all_ok(bigger["questions"][6:])])
     monkeypatch.setattr(refiner, "_call_claude", fake)
-    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes: {c: "From the standards table." for c in codes})
+    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes, **scope: {c: "From the standards table." for c in codes})
 
     out = refiner.refine_assignment(_row(content), TEACHER_ID, "turn this into a homework packet", client=object())
 
@@ -335,7 +334,7 @@ def test_refine_to_study_guide_retries_until_scaffolds_arrive(stored, monkeypatc
     full.pop("standards_glossary")
     fake = ScriptedClaude([thin, full])
     monkeypatch.setattr(refiner, "_call_claude", fake)
-    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes: dict(GLOSSARY))
+    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes, **scope: dict(GLOSSARY))
 
     out = refiner.refine_assignment(_row(content), TEACHER_ID, "", target_template="study_guide", client=object())
 

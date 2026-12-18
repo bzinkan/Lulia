@@ -13,6 +13,8 @@ For curriculum/materials:
   - Any readable format (PDF/DOCX/TXT) → Haiku sanity-checks content
   - Unreadable → hard reject
 """
+from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -20,7 +22,6 @@ import os
 import re
 import tempfile
 
-import anthropic
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
 
@@ -31,7 +32,7 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/upload", tags=["Upload"])
 
-HAIKU = "claude-haiku-5-5"
+HAIKU = model_for("fast")
 
 READABLE_EXTENSIONS = {"pdf", "docx", "doc", "txt", "md", "json", "csv"}
 
@@ -161,7 +162,7 @@ def _check_json_standards_structure(content: bytes) -> dict | None:
     return None
 
 
-def _get_haiku_client() -> anthropic.Anthropic | None:
+def _get_haiku_client() -> OpenAIMessagesClient | None:
     api_key = llm_api_key()
     if not api_key:
         return None
@@ -391,7 +392,7 @@ Classify this document. Respond with ONLY a JSON object:
             }
 
     except Exception as e:
-        log.warning(f"[Validate] Haiku call failed: {e}")
+        log.warning(f"[Validate] OpenAI call failed: {type(e).__name__}")
         return {
             "valid": True,
             "confidence": 0.5,

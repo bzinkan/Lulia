@@ -17,6 +17,7 @@ so no list of finished sheets shows it (they all read ``complete`` or ``ready``)
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import os
@@ -207,8 +208,7 @@ Respond with ONLY JSON: {"answers": [{"n": 1, "answer": "", "kind": "exact", "al
 
 
 def key_model() -> str:
-    return (os.environ.get("ANTHROPIC_OWN_SLIDES_MODEL") or os.environ.get("ANTHROPIC_SONNET_MODEL")
-            or "claude-sonnet-5-5").strip()
+    return (os.environ.get("OPENAI_OWN_SLIDES_MODEL") or model_for("routine")).strip()
 
 
 def _clip(value: Any, limit: int) -> str:

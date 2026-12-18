@@ -2,7 +2,7 @@
 //
 // The note used to promise "<State> state standards" to every teacher, though Lulia holds only some states' lists.
 // It now says one of three things, and never more than Lulia knows:
-//   loaded === true   Lulia has the state's standards, and they are the default.
+//   loaded === true   At least one list has standards. Individual classes may have gaps.
 //   loaded === false  Lulia does not have them yet, and says what it uses meanwhile.
 //   loaded === null   Lulia could not find out (still asking, or the request failed), so it promises neither.
 
@@ -24,7 +24,7 @@ const UPLOAD = ' You can also upload your own standards.';
  */
 export function standardsNote(name, loaded) {
   if (loaded === true) {
-    return { before: 'Your default standards will be ', strong: `${name} state standards`, after: `.${UPLOAD}` };
+    return { before: 'Lulia has ', strong: `${name} state standards`, after: ` for some classes. Check Curriculum for your grade and subject.${UPLOAD}` };
   }
   if (loaded === false) {
     return { before: "Lulia doesn't have ", strong: `${name} standards`, after: ` yet. For now, ${MEANWHILE}.${UPLOAD}` };
@@ -38,4 +38,17 @@ export function standardsNote(name, loaded) {
 /** Settings, after a teacher saves a state Lulia does not have. */
 export function savedWithoutStandards(name) {
   return `Saved. Lulia doesn't have ${name} standards yet. For now, ${MEANWHILE}.`;
+}
+
+/** A state-wide catalog is separate from the edition used by a specific class. */
+export function coverageLine(review) {
+  switch (review?.status) {
+    case 'verified': return `Verified against the ${review.edition} edition`;
+    case 'unverified': return 'State standards · Edition review pending';
+    case 'national_fallback': return 'National standards used for this class';
+    case 'custom': return 'Your uploaded standards';
+    case 'mixed': return 'This selection uses more than one framework';
+    case 'unavailable': return 'No standards selected for this class';
+    default: return '';
+  }
 }

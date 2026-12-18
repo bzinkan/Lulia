@@ -883,6 +883,9 @@ export default function CreatePage() {
               threadClassId={threadClassId}
               sending={busy}
               onRefine={(message, action) => sendTurn(action ? { message, action } : { message })}
+              onRememberLook={activeClassId && scope === activeClassId ? (look) => apiFetch('/api/v1/next-week/class-settings', {
+                method: 'PUT', body: JSON.stringify({ class_id: activeClassId, print_look: look }),
+              }) : null}
               onLook={(look) => sendTurn({ message: look.id === 'fraction_layout' ? look.label : `${look.label} look`, action: 'look', look: look.id })}
               googleTarget={context.google || null}
               googleRun={googleRun}

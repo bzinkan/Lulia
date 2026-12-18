@@ -11,7 +11,7 @@ const actions = [
   { label: 'Upload Materials', icon: 'document.png',  href: '/library',   accent: 'var(--sage)' },
   { label: 'Create',           icon: 'pen.png',       href: '/create',    accent: 'var(--teal)' },
   // Shown only when the worksheet_library feature flag is on for this teacher.
-  { label: 'Worksheets',       icon: 'document.png',  href: '/library/worksheets', flag: 'worksheet_library' },
+  { label: 'Worksheets',       icon: 'worksheet.svg', href: '/library/worksheets', flag: 'worksheet_library' },
 ];
 
 export default function QuickActions() {

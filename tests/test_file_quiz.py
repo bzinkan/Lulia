@@ -440,7 +440,7 @@ def test_the_form_marks_what_a_key_can_mark_and_leaves_the_rest_to_the_teacher()
     assert [a["value"] for a in items["3"]["grading"]["correctAnswers"]["answers"]] == ["3/4", "5/8"]
     assert items["4"]["textQuestion"] == {"paragraph": True} and "correctAnswers" not in items["4"]["grading"]
     assert items["5"]["textQuestion"] == {"paragraph": True}                         # no answer yet: never marked wrong by it
-    assert "grading" not in items["6"]                                               # a key that names no choice
+    assert "correctAnswers" not in items["6"]["grading"]                                               # a key that names no choice
     assert (plan["graded"], plan["manual"]) == (3, 3)
     assert [position for position, _ in plan["pictures"]] == [2]                     # the picture sits above question 2
     assert all("Choose one" not in i["title"] for i in plan["items"])

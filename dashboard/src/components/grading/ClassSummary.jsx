@@ -8,6 +8,7 @@ import { assessmentLabel } from '@/lib/assessmentPlan.mjs';
 import { kindLabel } from '@/lib/materialKinds.mjs';
 import { makeHref } from '@/lib/makeChoices.mjs';
 import { plainError } from '@/lib/plainError.mjs';
+import TomorrowPlan from './TomorrowPlan';
 import styles from './ClassSummary.module.css';
 
 const RESULTS = [
@@ -173,6 +174,7 @@ function SummaryBody({ data, standalone, renderWaiting }) {
       </> : <p>{data.left_out ? 'There are no remaining approved papers with question scores.' : 'Approve papers with question scores to see how the class did.'}</p>}
       {waiting && <div className={styles.waiting}><p>{waiting}</p>{renderWaiting(data)}</div>}
       <SkillResults data={data} />
+      <TomorrowPlan key={`${data.class_id}:${data.assignment_id}`} data={data} />
       {showNote && <p className={styles.good}>Nothing here needs going over.</p>}
       {data.patterns.length > 0 && <section className={styles.block}>
         <h4>What to go over</h4>

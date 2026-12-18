@@ -30,12 +30,15 @@ chooser is offered the photos the week's words name or touch, a photo figure is 
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.image_usage import get_image_client, image_call, image_enabled, image_review
+from src.lms_agents.tools.llm_usage import usage_context
+
+from src.lms_agents.tools.model_roles import model_for
 import base64
 import io
 import json
 import logging
 import math
-import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
@@ -268,11 +271,11 @@ def settle(raw: Any, days: Any, *, hide=None, photos: Iterable[str] = ()) -> lis
 
 def choose(days: dict[str, dict], grade: Any, subject: Any, *, client=None, hide=None) -> list[dict]:
     """The week's figures, chosen in one call and settled by code. [] when nothing usable came back."""
-    from src.lms_agents.crews.assignment_crew import SONNET, _call_claude, _get_client
+    from src.lms_agents.crews.assignment_crew import _call_claude, _get_client
 
     client = client or _get_client()
     photos = photos_for(days)
-    text = _call_claude(client, SONNET, _SYSTEM, prompt(days, grade, subject, photos), max_tokens=2500)
+    text = _call_claude(client, model_for("visual_planning"), _SYSTEM, prompt(days, grade, subject, photos), max_tokens=2500)
     figures = settle(_json(text), days, hide=hide, photos=photos)
     return figures if len(figures) >= 1 else []
 
@@ -296,10 +299,11 @@ def _ask_pair(client, model: str, first: bytes, second: bytes, text: str) -> Opt
     from src.lms_agents.tools.claude_client import response_text
     from src.lms_agents.tools.ocr_processor import _image_block
 
-    response = client.messages.create(model=model, max_tokens=700, messages=[{"role": "user", "content": [
-        {"type": "text", "text": "Picture 1:"}, _image_block(first, model, "high"),
-        {"type": "text", "text": "Picture 2:"}, _image_block(second, model, "high"),
-        {"type": "text", "text": text}]}])
+    with usage_context(operation="verification"):
+        response = client.messages.create(model=model, max_tokens=700, messages=[{"role": "user", "content": [
+            {"type": "text", "text": "Picture 1:"}, _image_block(first, model, "high"),
+            {"type": "text", "text": "Picture 2:"}, _image_block(second, model, "high"),
+            {"type": "text", "text": text}]}])
     return _json(response_text(response))
 
 
@@ -343,7 +347,7 @@ def _edit(image_client, raw: bytes, change: str) -> bytes:
 
     source = io.BytesIO(raw)
     source.name = "figure.png"
-    result = image_client.images.edit(model=slide_artwork.MODEL, image=source, n=1, size="1024x1024", quality="high",
+    result = image_call(image_client.images.edit, "image_edit", model=slide_artwork.MODEL, image=source, n=1, size="1024x1024", quality="high",
                                       prompt=_EDIT.format(change=change.rstrip(".")))
     return base64.b64decode(result.data[0].b64_json)
 
@@ -368,15 +372,17 @@ def _draw_pair(base: dict, afters: list[dict], band: str, *, client, image_clien
     for attempt in range(2):
         if not may_paint():
             return {}
-        try:
-            raw = sd._paint(image_client, text)
-        except Exception as exc:  # noqa: BLE001 - a refusal is common; one more try
-            log.warning("[WeekFigures] Sunburst could not paint %s (%s)", base["letter"], type(exc).__name__)
-            continue
-        trimmed, _, _ = sd.trim(raw)
-        if sd.look(client, trimmed, req)["ok"]:
-            break
-        log.info("[WeekFigures] figure %s did not pass its check (painting %d)", base["letter"], attempt + 1)
+        with image_review(attempt) as review:
+            try:
+                raw = sd._paint(image_client, text)
+            except Exception as exc:  # noqa: BLE001 - a refusal is common; one more try
+                log.warning("[WeekFigures] Sunburst could not paint %s (%s)", base["letter"], type(exc).__name__)
+                continue
+            trimmed, _, _ = sd.trim(raw)
+            if sd.look(client, trimmed, req)["ok"]:
+                review.accepted = True
+                break
+            log.info("[WeekFigures] figure %s did not pass its check (painting %d)", base["letter"], attempt + 1)
     else:
         return {}
     edited: dict[str, bytes] = {}
@@ -384,18 +390,20 @@ def _draw_pair(base: dict, afters: list[dict], band: str, *, client, image_clien
         for attempt in range(2):
             if not may_paint():
                 break
-            try:
-                second = _edit(image_client, raw, after["change"])
-            except Exception as exc:  # noqa: BLE001
-                log.warning("[WeekFigures] Sunburst could not change %s into %s (%s)", base["letter"], after["letter"],
-                            type(exc).__name__)
-                continue
-            first_t, second_t = (t[0] for t in _trim_together([raw, second]))
-            got = _ask_pair(client, judge, first_t, second_t, _PAIR.format(change=after["change"], show=after["show"])) or {}
-            if got.get("same") is True and got.get("shows_it") is True and got.get("has_writing") is False:
-                edited[after["letter"]] = second
-                break
-            log.info("[WeekFigures] figure %s did not pass its check (%s)", after["letter"], _clean(got.get("problem"), 120))
+            with image_review(attempt) as review:
+                try:
+                    second = _edit(image_client, raw, after["change"])
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("[WeekFigures] Sunburst could not change %s into %s (%s)", base["letter"], after["letter"],
+                                type(exc).__name__)
+                    continue
+                first_t, second_t = (t[0] for t in _trim_together([raw, second]))
+                got = _ask_pair(client, judge, first_t, second_t, _PAIR.format(change=after["change"], show=after["show"])) or {}
+                if got.get("same") is True and got.get("shows_it") is True and got.get("has_writing") is False:
+                    review.accepted = True
+                    edited[after["letter"]] = second
+                    break
+                log.info("[WeekFigures] figure %s did not pass its check (%s)", after["letter"], _clean(got.get("problem"), 120))
     letters = [base["letter"], *edited]
     pictures = _trim_together([raw, *edited.values()])
     keys = {base["letter"]: base_key, **{a["letter"]: k for a, k in zip(afters, after_keys)}}
@@ -439,15 +447,14 @@ def _paint_figures(figures: list[dict], grade: Any, teacher_id: Optional[str], *
     """{letter: {key, w, h}} for the drawn figures Sunburst could paint and the judge passed."""
     from src.lms_agents.tools import science_drawings as sd
 
-    if not os.environ.get("OPENAI_API_KEY") and image_client is None:
+    if not image_enabled() and image_client is None:
         report["why"] = "off"
         return {}
     try:
         from src.lms_agents.tools.claude_client import get_client, llm_api_key
         client = client or get_client(api_key=llm_api_key())
         if image_client is None:
-            from openai import OpenAI
-            image_client = OpenAI(timeout=120, max_retries=0)
+            image_client = get_image_client(timeout=120)
     except Exception as exc:  # noqa: BLE001
         log.warning("[WeekFigures] nothing could be drawn (%s)", type(exc).__name__)
         report["why"] = "failed"
@@ -455,8 +462,8 @@ def _paint_figures(figures: list[dict], grade: Any, teacher_id: Optional[str], *
     band = sd.band_of(grade)
     may_paint = sd._limiter(teacher_id)
     bases = [f for f in figures if f["job"] != "after"]
-    from src.lms_agents.tools.llm_usage import current_context, usage_context
-    context = {**current_context(), "agent": AGENT}
+    from src.lms_agents.tools.llm_usage import current_context
+    context = {**current_context(), "agent": AGENT, "teacher_id": teacher_id}
 
     def one(base: dict) -> dict[str, dict]:
         afters = [f for f in figures if f.get("of") == base["letter"]]
@@ -542,7 +549,6 @@ def ensure_for_plan(plan_id: str, *, client=None, image_client=None) -> dict:
     so a job step run again (Inngest retries) neither asks again nor paints again. Returns a short summary. Never
     raises: the week is made either way, with fewer figures or none."""
     from src.lms_agents.tools.google_integration_sync import transaction
-    from src.lms_agents.tools.llm_usage import usage_context
 
     try:
         with transaction() as cur:

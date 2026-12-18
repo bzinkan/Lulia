@@ -7,6 +7,7 @@ keeps each day's minutes. Student names never reach the model or the stored days
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import copy
 import json
 import logging
@@ -380,9 +381,7 @@ def _ask(system: str, user: str, teacher_id: str, client=None) -> Optional[dict]
     """The model's reply as JSON, or None when the call or the reply failed."""
     try:
         model = client or get_client(api_key=llm_api_key())
-        model_id = os.environ.get("ANTHROPIC_PLANNING_MODEL") or os.environ.get(
-            "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-        )
+        model_id = model_for("planning")
         with usage_context(agent="week_plan_revise", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=MAX_MODEL_TOKENS, system=system,
