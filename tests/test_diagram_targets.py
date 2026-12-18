@@ -61,3 +61,26 @@ def test_missing_raster_replaced_by_checked_svg_for_the_same_requested_parts(mon
     src["diagram_visual"]["parts"][1] = "Triangle"
     with pytest.raises(ValueError, match="requested part"):
         games._prepare_targets(src)
+
+
+def test_interactive_submission_uses_the_selected_part_instead_of_a_claimed_verdict(monkeypatch):
+    from unittest.mock import MagicMock
+    db = MagicMock()
+    db.cursor.return_value.fetchone.return_value = {
+        "content_json": targets.validate(sample()), "interactive_template_id": "hotspot_labeling"}
+    monkeypatch.setattr(games, "get_connection", lambda: db)
+    for choices, expected in [({"1": "a", "2": "b"}, 2), ({"1": "b", "2": "b"}, 1),
+                              ({"1": "correct", "2": "correct"}, 0), ({}, 0)]:
+        score = games.submit_interactive_response("offline", "Fictional", choices)
+        assert score["score"] == expected
+        assert score["percentage"] == expected * 50
+
+
+def test_click_targets_are_stable_across_focus_and_pointer_updates():
+    content = games._prepare_targets(sample())
+    page = games._build_activity_html("hotspot_labeling", content, "fixture", "http://localhost")
+    assert "p.shape.replace" not in page
+    assert "React.createElement(p.geometry.tag" in page
+    assert "firstChoices.current" in page
+    assert "responses: firstChoices.current" in page
+    assert "correct on the first try" in page

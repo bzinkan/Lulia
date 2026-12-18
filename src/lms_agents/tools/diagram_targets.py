@@ -94,7 +94,9 @@ def validate(content: dict) -> dict:
         occupied = mask if occupied is None else ImageChops.lighter(occupied, mask)
         seen.add(pid)
         labels.add(label.strip().casefold())
+        element = ET.fromstring(shape)
         cleaned.append({"id": pid, "label": label, "color": color, "shape": shape,
+                        "geometry": {"tag": element.tag, "attrs": dict(element.attrib)},
                         "description": str(part.get("description") or "")})
     numbers = set()
     for q in questions:

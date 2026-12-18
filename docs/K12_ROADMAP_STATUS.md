@@ -9,7 +9,8 @@ Development branch · December 18, 2026 · [Draft PR 229](https://github.com/bzi
 1. In **Week Plan**, choose a lesson or a unit, then open a day in the preview. Edit the objective, terms, example, fact, source, illustration directions and scoring evidence. Add a study guide, task cards, vocabulary cards or homework. Save the outline and approve the resulting revision. Artwork and final pages come after approval.
 2. In **Create**, try a different worksheet appearance or edit an eligible question's layout. Compare the proposed revision and save it separately. Reopen the original to check the corrected key and unchanged questions. Materials tied to approved plans have separate revision rules.
 3. In **Grades**, use approved results to open **Plan tomorrow from these results**. Review the evidence and the proposed focus before adding a note to Week Plan.
-4. On the public homepage, switch grade bands, inspect the student and teacher copies and try the print versions. These are fixed demonstrations without per-visitor generation.
+4. In a new interactive diagram, select parts by mouse, touch, or keyboard. Students can retry for practice. The result records the first selected part for each question. A teacher reviews scores before any grade transfer.
+5. On the public homepage, switch grade bands, inspect the student and teacher copies and try the print versions. These are fixed demonstrations without per-visitor generation.
 
 ## Delivery ledger
 

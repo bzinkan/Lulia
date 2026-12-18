@@ -199,6 +199,9 @@ def _build_activity_html(template_id: str, content: dict, activity_id: str, api_
     """
     from src.lms_agents.tools.visual_renderer import get_visual_css
 
+    if template_id == "hotspot_labeling":
+        from src.lms_agents.tools.diagram_targets import validate
+        content = validate(content)
     content = _clean_content_for_activity(content)
     title = content.get("title", "Activity")
     questions = content.get("questions", [])
@@ -251,6 +254,24 @@ h2 {{ font-family: 'DM Serif Display', serif; color: #78350F; font-size: 16px; m
 .score-label {{ font-size: 14px; color: #78716C; }}
 .badge {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 4px; background: #FFF7ED; color: #9A3412; border: 1px solid #FDBA74; margin: 2px; }}
 .logo {{ text-align: center; font-size: 11px; color: #A8A29E; margin-top: 16px; }}
+/* The diagram and its controls stay wide enough for projection and touch. */
+#root:has(.hs-app) {{ width: 100%; display: flex; justify-content: center; }}
+.hs-app .question-card h2 {{ color: #103d36; font: 700 clamp(21px, 2.3vw, 30px)/1.2 Georgia, serif; }}
+.hs-app .progress-bar {{ background: #146457; }}
+.hs-app .hs-part-item {{ min-height: 42px; background: #fff; width: 100%; color: #153b32; border: 1px solid transparent; text-align: left; }}
+.hs-app .hs-hint-btn {{ color: #164f42; font: 600 14px system-ui; padding: 8px 12px; }}
+.hs-app .hs-info-empty, .hs-app .hs-info-desc {{ color: #465851; font-size: 14px; }}
+.hs-app .hs-list-header {{ color: #465851; }}
+.hs-app .hs-info-panel {{ background: #eef5ee; border-color: #cfddcd; }}
+.hs-app .hs-svg-wrap {{ background: white; border-color: #cddbd0; }}
+.hs-app .hs-part-dot {{ width: 16px; height: 16px; }}
+.hs-app .hs-part-item:focus-visible, .hs-svg-wrap [role=button]:focus-visible {{ outline: 3px solid #164f42; outline-offset: 3px; }}
+@media (max-width: 640px) {{
+  .app.hs-app {{ padding: 14px; }}
+  .hs-app .question-card {{ padding: 12px; }}
+  .hs-app .hs-layout {{ gap: 10px; }}
+  .hs-app .hs-info-panel {{ min-height: 0; }}
+}}
 /* Hotspot SVG + sidebar layout */
 .hs-layout {{ display: flex; gap: 16px; align-items: stretch; }}
 .hs-svg-wrap {{ flex: 1 1 auto; min-width: 0; background: #FEFBF5; border-radius: 10px; padding: 8px; border: 1px solid #F5DEC3; }}
@@ -400,20 +421,25 @@ function App() {{
     </div>
   );
 
+  const targetGame = window.LULIA_TEMPLATE === 'hotspot_labeling';
+  const right = q => targetGame
+    ? Boolean(q.answer_id) && score?.responses?.[q.question_number] === q.answer_id
+    : String(answers[q.question_number] ?? '').toLowerCase().trim() === String(q.answer ?? '').toLowerCase().trim();
+
   if (screen === 'results') return (
     <div className="app">
       <div className="score-card">
-        <h2>Great work, {{name}}!</h2>
+        <h2>{{targetGame ? 'Practice complete' : 'Great work, ' + name + '!'}}</h2>
         <div className="score-big">{{score.percentage}}%</div>
-        <div className="score-label">{{score.correct}} of {{score.total}} correct</div>
+        <div className="score-label">{{score.correct}} of {{score.total}} {{targetGame ? 'correct on the first try' : 'correct'}}</div>
         <div style={{{{marginTop: 16}}}}>
           {{(data.questions || []).map(q => (
             <span key={{q.question_number}} className="badge" style={{{{
-              background: answers[q.question_number]?.toLowerCase().trim() === q.answer?.toLowerCase().trim() ? '#DCFCE7' : '#FEF2F2',
-              color: answers[q.question_number]?.toLowerCase().trim() === q.answer?.toLowerCase().trim() ? '#16A34A' : '#EF4444',
-              borderColor: answers[q.question_number]?.toLowerCase().trim() === q.answer?.toLowerCase().trim() ? '#22C55E' : '#EF4444',
+              background: right(q) ? '#DCFCE7' : '#FEF2F2',
+              color: right(q) ? '#16A34A' : '#EF4444',
+              borderColor: right(q) ? '#22C55E' : '#EF4444',
             }}}}>
-              Q{{q.question_number}}: {{answers[q.question_number]?.toLowerCase().trim() === q.answer?.toLowerCase().trim() ? '✓' : '✗'}}
+              Q{{q.question_number}}: {{right(q) ? '✓' : '✗'}}
             </span>
           ))}}
         </div>
@@ -768,7 +794,8 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
   }}, [parts]);
 
   const [current, setCurrent] = useState(0);
-  const [results, setResults] = useState({{}}); // {{qNum: 'correct'}}
+  const [results, setResults] = useState({{}}); // completed after any retries
+  const firstChoices = React.useRef({{}});
   const [flash, setFlash] = useState(null); // {{kind, partId}}
   const [hoverId, setHoverId] = useState(null);
   const [showHints, setShowHints] = useState(false); // toggle sidebar labels
@@ -777,7 +804,9 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
   const answered = q && results[q.question_number];
 
   function handlePartClick(partId) {{
-    if (!q || answered) return;
+    if (!q || answered || flash) return;
+    // Practice can continue after a miss. The score describes the first response.
+    firstChoices.current[q.question_number] ??= partId;
     const correct = partId === q.answer_id;
     setFlash({{ kind: correct ? 'correct' : 'wrong', partId }});
     if (correct) {{
@@ -786,12 +815,12 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
         setFlash(null);
         if (current < questions.length - 1) setCurrent(c => c + 1);
         else {{
-          const done = {{ ...results, [q.question_number]: 'correct' }};
-          const correctCount = Object.values(done).filter(v => v === 'correct').length;
+          const correctCount = questions.filter(item =>
+            firstChoices.current[item.question_number] === item.answer_id).length;
           onComplete({{
             correct: correctCount, total: questions.length,
-            percentage: Math.round((correctCount / Math.max(questions.length, 1)) * 100),
-            responses: done,
+            percentage: Math.round((correctCount / Math.max(questions.length, 1)) * 1000) / 10,
+            responses: firstChoices.current,
           }});
         }}
       }}, 800);
@@ -804,14 +833,14 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
   const selectedPart = flash ? partById[flash.partId] : (hoverId ? partById[hoverId] : null);
 
   return (
-    <div className="app" style={{{{maxWidth: 960}}}}>
+    <div className="app hs-app" style={{{{maxWidth: 960}}}}>
       <div className="progress"><div className="progress-bar" style={{{{width: progress + '%'}}}} /></div>
-      <div style={{{{display: 'flex', justifyContent: 'space-between', marginBottom: 8}}}}>
-        <span style={{{{fontSize: 12, color: '#A8A29E'}}}}>Question {{current + 1}} of {{questions.length}}</span>
-        <span style={{{{fontSize: 12, color: '#A8A29E'}}}}>{{name}}</span>
+      <div style={{{{display: 'flex', justifyContent: 'space-between', gap: 12, color: '#40564d', marginBottom: 10}}}}>
+        <span>Question {{current + 1}} of {{questions.length}}</span>
+        <span>{{name}}</span>
       </div>
       <div className="question-card">
-        <h2>{{q?.question_text || 'Click the labeled part'}}</h2>
+        <h2 aria-live="polite">{{q?.question_text || 'Click the labeled part'}}</h2>
 
         <div className="hs-layout">
           {{/* SVG diagram — left side */}}
@@ -835,7 +864,11 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
                      onMouseEnter={{() => setHoverId(p.id)}}
                      onMouseLeave={{() => setHoverId(null)}}
                      style={{{{ cursor: 'pointer', transition: 'opacity 0.2s' }}}}>
-                    <g dangerouslySetInnerHTML={{{{ __html: p.shape.replace(/fill\s*=\s*"[^"]*"/gi, '').replace(/<(\w+)/, `<$1 fill="${{fill}}" stroke="${{isHover || isFlashCorrect ? '#1C1917' : 'rgba(0,0,0,0.35)'}}" strokeWidth="${{isHover || isFlashCorrect ? 3 : 1.5}}" opacity="${{opacity}}"`) }}}} />
+                    {{React.createElement(p.geometry.tag, {{
+                      ...p.geometry.attrs, fill, opacity,
+                      stroke: isHover || isFlashCorrect ? '#103D36' : '#35453e',
+                      strokeWidth: isHover || isFlashCorrect ? 5 : 2
+                    }})}}
                   </g>
                 );
               }})}}
@@ -844,17 +877,17 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
 
           {{/* Sidebar — right side */}}
           <div className="hs-sidebar">
-            <div className="hs-info-panel">
+            <div className="hs-info-panel" role="status">
               {{selectedPart ? (
                 <>
                   <div className="hs-info-dot" style={{{{background: selectedPart.color}}}} />
-                  <div className="hs-info-label">{{selectedPart.label}}</div>
+                  <div className="hs-info-label">{{flash?.kind === 'correct' || showHints ? selectedPart.label : 'Part ' + (parts.indexOf(selectedPart) + 1)}}</div>
                   {{showHints && selectedPart.description && (
                     <div className="hs-info-desc">{{selectedPart.description}}</div>
                   )}}
                 </>
               ) : (
-                <div className="hs-info-empty">Hover or click a part to see details.</div>
+                <div className="hs-info-empty">Select a part on the drawing or in the list. Your first try counts.</div>
               )}}
             </div>
             <div className="hs-list-header">
@@ -867,16 +900,16 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
               {{parts.map(p => {{
                 const done = q?.answer_id === p.id && results[q.question_number] === 'correct';
                 return (
-                  <div key={{p.id}} className={{'hs-part-item' + (done ? ' done' : '')}}
+                  <button type="button" key={{p.id}} className={{'hs-part-item' + (done ? ' done' : '')}}
                        onMouseEnter={{() => setHoverId(p.id)}}
                        onMouseLeave={{() => setHoverId(null)}}
                        onClick={{() => handlePartClick(p.id)}}>
                     <span className="hs-part-dot" style={{{{background: p.color}}}} />
                     <span className="hs-part-label">
-                      {{showHints ? p.label : '•••'}}
+                      {{showHints ? p.label : 'Part ' + (parts.indexOf(p) + 1)}}
                     </span>
                     {{done && <span className="hs-part-check">✓</span>}}
-                  </div>
+                  </button>
                 );
               }})}}
             </div>
@@ -885,7 +918,7 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
 
         {{/* Flash banner */}}
         {{flash && (
-          <div className="hs-flash" style={{{{background: flash.kind === 'correct' ? '#22C55E' : '#EF4444'}}}}>
+          <div role="status" className="hs-flash" style={{{{background: flash.kind === 'correct' ? '#146457' : '#A43221'}}}}>
             {{flash.kind === 'correct' ? '✓ Correct!' : 'Try again'}}
           </div>
         )}}
@@ -1289,12 +1322,14 @@ def submit_interactive_response(
     max_score = len(questions)
     standards_mastery = {}
 
+    is_target = activity.get("interactive_template_id") == "hotspot_labeling"
     for q in questions:
         qnum = q.get("question_number", 0)
-        correct_answer = (q.get("answer", "") or "").lower().strip()
+        expected = q.get("answer_id") if is_target else q.get("answer")
+        correct_answer = str(expected if expected is not None else "").lower().strip()
         student_resp = (str(responses.get(str(qnum), responses.get(qnum, ""))) or "").lower().strip()
 
-        is_correct = student_resp == correct_answer
+        is_correct = bool(correct_answer) and student_resp == correct_answer
         if is_correct:
             correct += 1
 
