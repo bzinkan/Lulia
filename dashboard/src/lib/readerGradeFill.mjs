@@ -73,7 +73,7 @@ export function reviewedFillPlan(raw, page, decisions = {}) {
     else ready.push({ name, score, index });
   }
   if (!matched) return { error: 'No students matched uniquely. Check the class and student names before trying again.' };
-  const pending = comparison.classState !== 'exact' && !decisions.classConfirmed ? 'class'
+  const pending = (comparison.classState !== 'exact' || decisions.askClass) && !decisions.classConfirmed ? 'class'
     : comparison.assignmentState !== 'exact' && !decisions.assignmentConfirmed ? 'assignment' : null;
   if (pending) return { error: 'Check the ' + pending + ' in OptionC.', pending, matched, fromClass, title, possible };
   return { fromClass, title, possible, matched, ready, skips };
@@ -105,7 +105,17 @@ function reviewedFill(plan) {
     return el;
   };
   let expiry;
-  const close = () => { clearTimeout(expiry); panel.remove(); };
+  const preference = async (op, pair) => {
+    try {
+      const result = await chrome.runtime.sendMessage({type:'optionc-class',op,pair});
+      return result || 'unavailable';
+    } catch { return 'unavailable'; }
+  };
+  const close = () => {
+    clearTimeout(expiry);
+    panel.remove();
+    preference('close');
+  };
   const cancel = button(panel, 'lf-close', 'Cancel', close);
   cancel.style.cssText += ';float:right;margin:0;color:#153b39;background:#e4f0e6';
   add(panel, 'strong', 'Fill grades into OptionC').style.cssText = 'display:block;font-size:18px;padding:6px 0 12px';
@@ -141,6 +151,18 @@ function reviewedFill(plan) {
       go.style.opacity = go.disabled ? '0.55' : '1';
     };
     clipboard.oninput();
+    const clear = secondary(body,'lf-clear','Forget all class matches on this browser',() => {
+      if (!clear.dataset.confirm) {
+        clear.dataset.confirm = 'yes';
+        clear.textContent = 'Confirm forgetting all class matches';
+        return;
+      }
+      clear.disabled = true;
+      preference('clear').then(result => {
+        clear.textContent = result === 'none' ? 'Class matches removed' : 'Could not clear matches. Reopen Reader and try again.';
+      });
+    });
+    clear.style.cssText += ';font-size:12px;background:transparent;text-decoration:underline';
     clipboard.focus();
   };
   const visible = el => el && el.getClientRects().length && el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
@@ -222,14 +244,21 @@ function reviewedFill(plan) {
     return { classes, classChoice, assignments, possible, manual, rows, scope,
       stamp: JSON.stringify([location.href, choices, classes, assignments, possible, scope, rows.map(r => r.name)]) };
   };
-  const preview = raw => {
+  const preview = async raw => {
     reset();
     const page = inspect();
     const expires = Date.now() + 5 * 60_000;
-    const decisions = {};
+    const comparison = compareFillTarget(raw,page);
+    const pairData = comparison.blocked ? null :
+      {...page.scope,classId:comparison.source.classId,label:comparison.target.label};
+    const pending = add(body,'div','Checking the class…');
+    let saved = pairData ? await preference('lookup',pairData) : 'unavailable';
+    if (!pending.isConnected) return;
+    const decisions = {classConfirmed:saved === 'matched', askClass:['different','suggestion'].includes(saved)};
     const stale = () => paste('The page changed or the review expired. Paste again and preview grades.');
     expiry = setTimeout(stale, expires - Date.now());
     const render = () => {
+      if (Date.now() >= expires || !panel.isConnected) return stale();
       body.replaceChildren();
       body.className = 'lf-result';
       panel.scrollTop = 0;
@@ -255,13 +284,64 @@ function reviewedFill(plan) {
         return card;
       };
       const classCard = pair('Class', review.fromClass, page.classes[0]);
-      if (page.scope.school) add(classCard,'small',page.scope.school);
+      const details = [page.scope.school, page.scope.year,
+        page.classes[0].includes(page.scope.term) ? '' : page.scope.term].filter(Boolean);
+      if (details.length) add(classCard,'div',details.join(' · '));
+      const forget = async op => {
+        const current = heading;
+        const result = await preference(op,pairData);
+        if (!current.isConnected) return;
+        if (result !== 'none') {
+          add(classCard,'p','Could not forget the match. Open Reader again and retry.');
+          return;
+        }
+        saved = result;
+        decisions.classConfirmed = decisions.assignmentConfirmed = false;
+        decisions.askClass = true;
+        render();
+      };
+      if (saved === 'matched' || saved === 'suggestion' || saved === 'different') {
+        add(classCard,'strong', saved === 'different' ? 'A different class was saved. Check the section.' :
+          saved === 'matched' ? 'Remembered class' : 'Remembered suggestion · confirm the class each time');
+        const tools = add(classCard,'div','');
+        if (check !== 'class') secondary(tools,'lf-change','Change',() => {
+          decisions.askClass = true;
+          decisions.classConfirmed = decisions.assignmentConfirmed = false;
+          render();
+        });
+        secondary(tools,'lf-forget','Forget',() => forget('forget'));
+      }
       if (check !== 'class') pair('Assignment · ' + review.possible + ' points', review.title, page.assignments[0]);
       if (check) {
         add(body, 'p', review.matched + ' unique student matches. Check the section and term before continuing.');
         const isClass = check === 'class';
-        button(body, isClass ? 'lf-class' : 'lf-assignment', isClass ? 'Use this class' : 'Use this assignment once', () => {
+        let remember;
+        if (isClass && saved === 'unavailable') {
+          add(body,'p','Use this class once. Reader needs school and term details and browser storage to remember it.');
+        } else if (isClass && ['none','different'].includes(saved)) {
+          const opt = add(body,'label','');
+          opt.style.cssText = 'display:block;padding:8px 0;cursor:pointer';
+          remember = add(opt,'input','');
+          remember.type = 'checkbox';
+          remember.className = 'lf-remember';
+          opt.append(' Remember this class on this browser');
+          if (!page.scope.section || !page.scope.account || !page.scope.year) {
+            add(body,'small','Reader can suggest this class but will ask you to confirm it each time.').style.display = 'block';
+          }
+        }
+        const accept = button(body, isClass ? 'lf-class' : 'lf-assignment',
+          isClass ? (saved === 'suggestion' ? 'Confirm class' : 'Use this class') : 'Use this assignment once', async () => {
           if (Date.now() >= expires || page.stamp !== inspect().stamp) return stale();
+          if (remember?.checked) {
+            accept.disabled = true;
+            const result = await preference('remember',pairData);
+            if (!accept.isConnected) return;
+            saved = result;
+            if (saved === 'unavailable') {
+              render();
+              return;
+            }
+          }
           if (isClass) decisions.classConfirmed = true;
           else decisions.assignmentConfirmed = true;
           render();

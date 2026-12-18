@@ -600,6 +600,23 @@ try {
   await previewFill(mismatch);
   assert.equal(await entry.locator('.lf-class').count(),1);
   await entry.locator('.lf-close').click();
+  await entry.evaluate(() => Object.assign(document.querySelector('#title').dataset,
+    {schoolName:'Practice School',accountId:'teacher1',sectionId:'section-b',schoolYear:'2026'}));
+  const withId = value => mismatch(value).replace('class-a','ac31f628-57ee-41ad-9562-f2bb2171a452');
+  await previewFill(withId);
+  await entry.locator('.lf-remember').check();
+  await entry.locator('.lf-class').click();
+  await entry.locator('.lf-assignment').waitFor();
+  await entry.locator('.lf-close').click();
+  await previewFill(withId);
+  assert.equal(await entry.locator('.lf-class').count(),0);
+  assert.equal(await entry.locator('.lf-assignment').count(),1,'Remembering the class cannot approve a title');
+  await entry.locator('.lf-forget').click();
+  await entry.locator('.lf-class').waitFor();
+  await entry.locator('.lf-close').click();
+  await previewFill(withId);
+  assert.equal(await entry.locator('.lf-class').count(),1);
+  await entry.locator('.lf-close').click();
   await setClass('Math 6');
   await entry.evaluate(() => document.querySelector('select').add(new Option('12/01/2026 Equivalent fractions', 'another')));
   await previewFill();
