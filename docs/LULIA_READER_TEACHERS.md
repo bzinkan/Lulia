@@ -44,6 +44,14 @@ Leave the focus blank for the full available video. Choose a length and optional
 
 Check student matches, points, dates and categories before confirming. Lulia reads earned points, skips the cumulative grade and class averages, and leaves status codes such as M and H alone. A score of zero counts. Untick any assignments you want to leave out.
 
-**Into OptionC.** Copy the reviewed assignment with **Copy for Reader or bookmark** in Lulia. Open the matching OptionC assignment, choose **Fill grades**, paste, and click **Preview grades**. Reader recognizes class names such as “Grade 6 Math” and “Math 6 - Trimester 2” and checks the title after the date in **Change To**. Check the class, term, assignment and scores. Only matched, empty, editable points boxes qualify. Existing zeros stay in place. Click **Fill empty points boxes**, review the results and press **Save Grades** yourself. For other gradebooks use a supported export or manual entry.
+### Fill grades in OptionC with Reader 1.4
+
+1. In Lulia, choose **Copy for Reader or bookmark**. In OptionC, open Assignment Grades for the class and assignment. Click the extension and choose **Fill grades**. Click in the large box, press Ctrl+V (⌘V on Mac) and choose **Preview grades**.
+2. Compare both class names, the section and the term. If the names differ, choose **Use this class** only if the students and class match. Choose **Remember this class on this browser** on a personal profile if offered. A fully identified class can be reused. With fewer details you will be asked to confirm a suggestion. If school or term information is unavailable, use it once.
+3. If titles differ, check the work, date and points, then choose **Use this assignment once**. Reader cannot fill when the class is unclear or point totals differ. Open the intended class and assignment, or enter grades manually.
+4. New grades start checked. Under **Existing grades**, compare the current OptionC score with the proposed score. Check each change you want, including changes to a zero. Equal scores, flagged rows and ambiguous students stay as they are. **Apply selected scores** changes the form. Review the highlights and press **Save Grades** in OptionC yourself.
+5. **Change** lets you reconsider a class. **Forget** removes the saved match. To clear all saved classes, open Fill grades and choose **Forget all class matches on this browser** twice to confirm. Matches expire within 120 days and stay on this Chrome profile.
+
+The bookmark and older Reader versions fill only empty boxes. Older Reader versions can reject different titles. For other gradebooks use a supported export or manual entry.
 
 If you sign in after clicking Reader, or a handoff expires, return to the source tab and click Reader again. [School IT guidance](LULIA_READER_IT.md) · [Reader privacy](LULIA_READER_PRIVACY.md)

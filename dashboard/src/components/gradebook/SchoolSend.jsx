@@ -264,7 +264,7 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
       // The first copy means the setup is done: from the next time on, the setup folds to a one-line reminder.
       if (!bookmarkHere(window.localStorage).onBar) keepBookmark(window.localStorage, true);
       await apiFetch(`${columnPath}/sent`, { method: 'POST', body: JSON.stringify({ route: 'copy' }) });
-      onToast(readerEnabled ? 'Scores copied. Open the assignment in OptionC, select Fill grades in Reader and paste to review.'
+      onToast(readerEnabled ? 'Scores copied. In OptionC, choose Reader → Fill grades. Paste into the box and click Preview grades.'
         : `Copied ${preview.sending} scores. In ${preview.short}, open the assignment's grades page and click ${BOOKMARK_NAME}.`);
       await loadPreview();
     } catch (e) { setError(e?.name === 'NotAllowedError' ? 'Your browser would not copy. Try again.' : problem(e)); }
@@ -417,7 +417,7 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
                   {preview.last_sent.changed ? ` ${preview.last_sent.changed} ${preview.last_sent.changed === 1 ? 'score has' : 'scores have'} changed since.` : ' Nothing has changed since.'}
                 </p>
               )}
-              {preview.bookmark && readerEnabled && <p className="text-sm">In OptionC, open the assignment, click Lulia Reader and choose Fill grades. Paste the scores, check the matches and fill empty boxes. Review them before you press Save Grades.</p>}
+              {preview.bookmark && readerEnabled && <p className="text-sm">Click Copy for Reader or bookmark. Open the assignment in OptionC and choose Lulia Reader → Fill grades. Click inside the box, paste and choose Preview grades. Check the class and assignment. In Reader 1.4, select each existing score you want to replace. Review the changes before you press Save Grades yourself.</p>}
               {preview.bookmark && <BookmarkSteps short={preview.short} />}
               {!preview.file && <p className="text-[12.5px] mb-2 font-bold" style={{ color: 'var(--text-dark)' }}>
                 {preview.bookmark ? 'Or type' : 'Type'} these down the column in {preview.short}, in this order.</p>}

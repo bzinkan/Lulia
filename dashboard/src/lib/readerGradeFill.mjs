@@ -19,10 +19,10 @@ export function compareFillTarget(raw, page) {
   const readable = value => value && !/(?:\.\.\.|…)$/.test(value) &&
     !/^(?:-+\s*)?(?:(?:please )?(?:select|choose)(?: (?:a|an|the))? )?(?:class|section|assignment)(?:\s*-+)?$|^(?:select|choose|change to|all classes)$/i.test(value);
   const label = page.classes.length === 1 ? normalize(page.classes[0]) : '';
-  const chosen = normalize(page.classChoice);
+  const classEvidence = [page.classChoice, ...(page.classHeaders || [])].filter(Boolean).map(normalize);
   const sameClass = (a,b) => classKey(a) === classKey(b) ||
     (!term.test(a) && classKey(a) === classKey(b.replace(term, '')));
-  if (!readable(label) || (chosen && !sameClass(chosen, label) && !sameClass(label, chosen))) {
+  if (!readable(label) || classEvidence.some(other => !sameClass(other,label) && !sameClass(label,other))) {
     return { blocked: 'Open Assignment Grades from one class in OptionC and try again. If the class is still unclear, enter grades manually.' };
   }
   const selected = page.assignments.length === 1 ? normalize(page.assignments[0]) : '';
@@ -124,7 +124,7 @@ function reviewedFill(plan) {
     const el = add(root, 'button', text);
     el.type = 'button';
     el.className = css;
-    el.style.cssText = 'font:600 14px system-ui;cursor:pointer;padding:9px 14px;margin:6px 0;border:0;border-radius:10px;background:#103e3c;color:#fffaf0';
+    el.style.cssText = 'font:600 14px system-ui;cursor:pointer;padding:9px 14px;margin:6px 6px 6px 0;border:0;border-radius:10px;background:#103e3c;color:#fffaf0';
     el.onclick = event => { if (event.isTrusted && panel.isConnected && el.isConnected && !el.disabled) run(); };
     return el;
   };
@@ -216,25 +216,32 @@ function reviewedFill(plan) {
     const pageText = doc.body.innerText.replace(panel.innerText, '');
     const headings = onAssignment ? Array.from(pageText.matchAll(/^\s*assignment\s+grades\s*\(\s*([^()\r\n]{1,160})\s*\)\s*$/gim), m => m[1].trim()) : [];
     const classChoice = unique(classPick)[0];
+    const headerLabels = classHeaders.map(el => el.dataset.className || text(el));
     const classes = classPick.length && !classChoice ? [] : headings.length ? headings
-      : classHeaders.length ? classHeaders.map(el => el.dataset.className || text(el)) : classChoice ? [classChoice] : [];
+      : headerLabels.length ? headerLabels : classChoice ? [classChoice] : [];
     let assignments = assignmentPick.length ? unique(assignmentPick, true) : shown('[data-assignment-title]').map(el => el.dataset.assignmentTitle);
 
     /* A custom Change To menu can expose only the rendered choice. Require the
        dated selection and the separate assignment title to agree. */
-    if (onAssignment && !assignmentPick.length && !assignments.length) {
+    const assignmentLinks = shown('a').filter(el => !table.contains(el));
+    let titleLinks = assignmentLinks.filter(el => el.matches('[href*="/assignment/"],[data-assignment-title]'));
+    if (onAssignment && !assignmentPick.length) {
       const header = pageText.split(/Assignment Total Points\s*:/i)[0];
       const rendered = Array.from(header.matchAll(/^\s*change\s+to\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4}[ \t]+[^\r\n]+)$/gim), m => m[1].trim());
       if (rendered.length === 1) {
         const title = rendered[0].replace(dated, '');
-        const links = shown('a').filter(el => text(el) === title && !table.contains(el));
-        if (links.length === 1) assignments = rendered;
-      }
+        const links = assignmentLinks.filter(el => text(el) === title);
+        assignments = links.length === 1 ? rendered : [];
+        titleLinks = Array.from(new Set([...links,...titleLinks]));
+      } else if (rendered.length || /change\s+to\s*:/i.test(header)) assignments = [];
     }
 
-    const titles = shown('[data-assignment-title],a[href*="/assignment/"]').filter(el => !table.contains(el))
-      .map(el => (el.dataset.assignmentTitle || text(el)).trim().replace(dated,''));
-    if (titles.length && (titles.length !== 1 || titles[0] !== assignments[0]?.replace(dated,''))) assignments = [];
+    const titles = shown('[data-assignment-title]').map(el => el.dataset.assignmentTitle.trim())
+      .concat(titleLinks.map(text));
+    if (titleLinks.length > 1 || titles.some(title => title.replace(dated,'') !== assignments[0]?.replace(dated,''))) assignments = [];
+    const assignmentIds = [titleLinks.map(link => link.href),
+      shown('[data-assignment-id]').map(el => el.dataset.assignmentId),
+      assignmentPick.map(el => el.selectedOptions[0]?.dataset.assignmentId)];
     const totals = Array.from(pageText.matchAll(/Assignment Total Points\s*:\s*(\d+(?:\.\d+)?)(?![\d.,])/gi));
     const possible = totals.length === 1 ? Number(totals[0][1]) : 0;
     const manual = visible(table) && doc.querySelectorAll('#tblAssignmentGrades').length === 1 &&
@@ -248,12 +255,12 @@ function reviewedFill(plan) {
       const name = tr.cells[0]?.innerText?.trim() || '';
       const status = [tr, box?.closest('td'), box].filter(Boolean).flatMap(el =>
         [el.dataset.status, el.title, el.getAttribute('aria-label')]).concat(tr.innerText).join(' ');
-      const editable = boxes.length === 1 && visible(box) && !box.matches(':disabled,[readonly],[aria-readonly=true],[aria-disabled=true],[onchange],[oninput],[onblur]') &&
-        ['text','number'].includes(box.type) && !tr.querySelector('input[type=checkbox]:checked,input[type=radio]:checked') &&
-        !/\b(?:excused|exempt|excluded|missing|locked|ex)\b/i.test(status) && !/change all/i.test(name);
       const checked = tr.querySelector('input[type=checkbox]:checked,input[type=radio]:checked');
+      const editable = boxes.length === 1 && !box.validity.badInput && visible(box) && !box.matches(':disabled,[readonly],[aria-readonly=true],[aria-disabled=true],[onchange],[oninput],[onblur]') &&
+        ['text','number'].includes(box.type) && !checked &&
+        !/\b(?:excused|exempt|excluded|missing|late|hidden|locked|ex)\b/i.test(status) && !/change all/i.test(name);
       const flag = checked && table.querySelector('thead tr:last-child')?.cells[checked.closest('td')?.cellIndex]?.innerText.trim();
-      const reason = ({E:'Excused',L:'Late',M:'Missing',H:'Hidden'})[flag];
+      const reason = box?.validity.badInput ? 'Unfinished number' : ({E:'Excused',L:'Late',M:'Missing',H:'Hidden'})[flag];
       return { box, name, before: box?.value, editable, reason };
     });
     const one = selector => {
@@ -261,15 +268,15 @@ function reviewedFill(plan) {
       return nodes.length === 1 ? nodes[0] : null;
     };
     const school = one('[data-school-name]')?.dataset.schoolName ||
-      text(one('.school-name, #schoolName, .schoolName, .navbar-brand .school-title'));
+      text(one('.school-name, #schoolName, #school-name, .schoolName, .navbar-brand .school-title, [aria-label="School"]'));
     const term = one('[data-term-name]')?.dataset.termName ||
       classes[0]?.match(/[-–—]\s*((?:trimester|quarter|semester|term)\s+\d+)$/i)?.[1] || '';
     const section = one('[data-section-id]')?.dataset.sectionId ||
       classPick[0]?.selectedOptions[0]?.getAttribute('value') || '';
     const scope = { school, term, section, account: one('[data-account-id]')?.dataset.accountId || '',
       year: one('[data-school-year]')?.dataset.schoolYear || '', end: one('[data-term-end]')?.dataset.termEnd || '' };
-    return { classes, classChoice, assignments, possible, manual, rows, scope,
-      stamp: JSON.stringify([location.href, choices, classes, assignments, possible, scope, rows.map(r => r.name)]) };
+    return { classes, classChoice, classHeaders:headerLabels, assignments, possible, manual, rows, scope,
+      stamp: JSON.stringify([location.href, choices, classes, headerLabels, assignments, assignmentIds, possible, scope, rows.map(r => r.name)]) };
   };
   const preview = async raw => {
     reset();
@@ -340,7 +347,8 @@ function reviewedFill(plan) {
       }
       if (check !== 'class') pair('Assignment · ' + review.possible + ' points', review.title, page.assignments[0]);
       if (check) {
-        add(body, 'p', review.matched + ' unique student matches. Check the section and term before continuing.');
+        add(body, 'p', review.matched + (review.matched === 1 ? ' student matched.' : ' students matched.') +
+          (check === 'class' ? ' Check the section and term.' : ' Check the title, date and points.'));
         const isClass = check === 'class';
         let remember;
         if (isClass && saved === 'unavailable') {
@@ -373,7 +381,7 @@ function reviewedFill(plan) {
           else decisions.assignmentConfirmed = true;
           render();
         });
-        if (!isClass) secondary(body, 'lf-choose', 'Choose another assignment', close);
+        secondary(body, 'lf-choose', isClass ? 'Choose another class in OptionC' : 'Choose another assignment', close);
         back();
         return;
       }
@@ -419,7 +427,7 @@ function reviewedFill(plan) {
           add(line,'strong',detail).style.cssText = 'max-width:50%;font-variant-numeric:tabular-nums;text-align:right';
         }
       };
-      add(body,'div','OptionC → Lulia score. Choose each existing grade you want to replace.').style.fontSize = '14px';
+      add(body,'div','Current → proposed score. Check each grade you want to replace.').style.fontSize = '14px';
       body.insertBefore(body.lastChild,list);
       group('Existing grades',review.replacements,'replace');
       group('New grades',review.ready,'new');
