@@ -38,13 +38,10 @@ export function compareFillTarget(raw, page) {
     assignmentState: [selected,undated].includes(normalize(title)) ? 'exact' : 'needsConfirmation' };
 }
 
-export function reviewedFillPlan(raw, page) {
+export function reviewedFillPlan(raw, page, decisions = {}) {
   const comparison = compareFillTarget(raw,page);
   if (comparison.blocked) return { error: comparison.blocked };
   const { lines, source: { fromClass, title, possible } } = comparison;
-  if (comparison.classState !== 'exact' || comparison.assignmentState !== 'exact') {
-    return { error: 'Check the class and assignment in OptionC.' };
-  }
   const normalize = s => String(s || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
   const key = value => {
     const name = normalize(value).replace(/[’']/g, '');
@@ -59,11 +56,13 @@ export function reviewedFillPlan(raw, page) {
     copied.add(id);
     return { id, name, score, extra };
   });
+  let matched = 0;
   const ready = [], skips = [];
   for (const { id, name, score, extra } of entries) {
     const matches = page.rows.map((row, i) => key(row.name) === id ? i : -1).filter(i => i >= 0);
     const index = matches[0];
     const row = page.rows[index];
+    if (id && row && !duplicate.has(id) && matches.length === 1) matched++;
     let reason;
     if (!id || extra !== undefined || !/^\d+(?:\.\d+)?$/.test(score) || Number(score) > page.possible) reason = 'Check score';
     else if (duplicate.has(id) || matches.length > 1) reason = 'Duplicate';
@@ -73,7 +72,11 @@ export function reviewedFillPlan(raw, page) {
     if (reason) skips.push({ name, reason });
     else ready.push({ name, score, index });
   }
-  return { fromClass, title, possible, ready, skips };
+  if (!matched) return { error: 'No students matched uniquely. Check the class and student names before trying again.' };
+  const pending = comparison.classState !== 'exact' && !decisions.classConfirmed ? 'class'
+    : comparison.assignmentState !== 'exact' && !decisions.assignmentConfirmed ? 'assignment' : null;
+  if (pending) return { error: 'Check the ' + pending + ' in OptionC.', pending, matched, fromClass, title, possible };
+  return { fromClass, title, possible, matched, ready, skips };
 }
 
 function reviewedFill(plan) {
@@ -86,7 +89,7 @@ function reviewedFill(plan) {
   panel.id = 'lulia-fill';
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', 'Fill grades into OptionC');
-  panel.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;width:min(361px,100vw - 28px);max-height:calc(100vh - 28px);overflow:auto;box-sizing:border-box;overflow-wrap:anywhere;padding:16px;background:#fffaf0;color:#153b39;border:1px solid #b5cdbf;border-radius:18px;font:15px/1.45 system-ui,sans-serif;box-shadow:0 6px 28px #153b393d';
+  panel.style.cssText = 'position:fixed;top:14px;right:14px;z-index:2147483647;width:min(430px,100vw - 28px);max-height:calc(100vh - 28px);overflow:auto;box-sizing:border-box;overflow-wrap:anywhere;padding:16px;background:#fffaf0;color:#153b39;border:1px solid #b5cdbf;border-radius:18px;font:15px/1.45 system-ui,sans-serif;box-shadow:0 6px 28px #153b393d';
   const add = (root, tag, text) => {
     const el = doc.createElement(tag);
     el.textContent = text;
@@ -98,23 +101,48 @@ function reviewedFill(plan) {
     el.type = 'button';
     el.className = css;
     el.style.cssText = 'font:600 14px system-ui;cursor:pointer;padding:9px 14px;margin:6px 0;border:0;border-radius:10px;background:#103e3c;color:#fffaf0';
-    el.onclick = event => { if (event.isTrusted && panel.isConnected) run(); };
+    el.onclick = event => { if (event.isTrusted && panel.isConnected && el.isConnected && !el.disabled) run(); };
     return el;
   };
-  const close = () => panel.remove();
+  let expiry;
+  const close = () => { clearTimeout(expiry); panel.remove(); };
   const cancel = button(panel, 'lf-close', 'Cancel', close);
   cancel.style.cssText += ';float:right;margin:0;color:#153b39;background:#e4f0e6';
-  add(panel, 'strong', 'Fill grades into OptionC');
+  add(panel, 'strong', 'Fill grades into OptionC').style.cssText = 'display:block;font-size:18px;padding:6px 0 12px';
   const body = add(panel, 'div', '');
   body.setAttribute('aria-live', 'polite');
-  const label = add(body, 'label', 'Paste the reviewed scores you copied in Lulia.');
-  label.style.cssText = 'display:block;clear:both;padding-top:12px';
-  const clipboard = add(label, 'textarea', '');
-  clipboard.rows = 5;
-  clipboard.spellcheck = false;
-  clipboard.autocomplete = 'off';
-  clipboard.className = 'lf-text';
-  clipboard.style.cssText = 'display:block;width:100%;font:13px monospace;border:1px solid #afcbb7;padding:8px;box-sizing:border-box;margin-top:6px;border-radius:8px';
+  const reset = () => {
+    clearTimeout(expiry);
+    body.replaceChildren();
+    body.className = '';
+    panel.scrollTop = 0;
+  };
+  const secondary = (root, css, title, action) => {
+    const el = button(root, css, title, action);
+    el.style.cssText += ';background:#e4f0e6;color:#153b39';
+    return el;
+  };
+  const paste = (message = '') => {
+    reset();
+    if (message) add(body, 'p', message);
+    const label = add(body, 'label', 'Paste the reviewed scores you copied in Lulia.');
+    label.style.cssText = 'display:block;clear:both;padding-top:12px';
+    const clipboard = add(label, 'textarea', '');
+    clipboard.id = label.htmlFor = 'lf-scores';
+    clipboard.placeholder = 'Click here and press ' + (/Mac/i.test(navigator.platform) ? '⌘V' : 'Ctrl+V') + ' to paste your Lulia scores';
+    clipboard.rows = 4;
+    clipboard.spellcheck = false;
+    clipboard.autocomplete = 'off';
+    clipboard.className = 'lf-text';
+    clipboard.style.cssText = 'display:block;width:100%;font:13px monospace;border:1px solid #afcbb7;padding:8px;box-sizing:border-box;margin-top:6px;border-radius:8px';
+    const go = button(body, 'lf-go', 'Preview grades', () => preview(clipboard.value));
+    clipboard.oninput = () => {
+      go.disabled = !clipboard.value.trim();
+      go.style.opacity = go.disabled ? '0.55' : '1';
+    };
+    clipboard.oninput();
+    clipboard.focus();
+  };
   const visible = el => el && el.getClientRects().length && el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
     !el.closest('[hidden],[aria-hidden="true"],[inert]');
   const shown = selector => Array.from(doc.querySelectorAll(selector)).filter(el => !panel.contains(el) && visible(el));
@@ -194,50 +222,91 @@ function reviewedFill(plan) {
     return { classes, classChoice, assignments, possible, manual, rows, scope,
       stamp: JSON.stringify([location.href, choices, classes, assignments, possible, scope, rows.map(r => r.name)]) };
   };
-  const preview = () => {
-    const raw = clipboard.value;
+  const preview = raw => {
+    reset();
     const page = inspect();
     const expires = Date.now() + 5 * 60_000;
-    const review = plan(raw, page);
-    body.replaceChildren();
-    if (review.error) { add(body, 'p', review.error); return; }
-    add(body, 'p', review.fromClass + ' → ' + page.classes[0]);
-    add(body, 'p', page.assignments[0] + ' · ' + review.possible + ' points');
-    add(body, 'strong', review.ready.length + ' to fill · ' + review.skips.length + ' skipped');
-    const list = add(body, 'ul', '');
-    list.style.cssText = 'padding-left:18px;max-height:40vh;overflow:auto';
-    for (const row of review.ready) add(list, 'li', row.name + ' · ' + row.score + ' / ' + review.possible);
-    for (const row of review.skips) add(list, 'li', row.name + ' · ' + row.reason);
-    if (!review.ready.length) return;
-    add(body, 'p', 'Check the class, assignment and scores. You will save the grades yourself.');
-    const confirm = button(body, 'lf-confirm', 'Fill empty points boxes', () => {
-      confirm.disabled = true;
-      const current = inspect();
-      let count = 0;
-      if (Date.now() >= expires || page.stamp !== current.stamp || !current.manual) {
-        body.textContent = 'The assignment changed or the review expired. Nothing was filled. Open Reader again.';
+    const decisions = {};
+    const stale = () => paste('The page changed or the review expired. Paste again and preview grades.');
+    expiry = setTimeout(stale, expires - Date.now());
+    const render = () => {
+      body.replaceChildren();
+      body.className = 'lf-result';
+      panel.scrollTop = 0;
+      const review = plan(raw, page, decisions);
+      const back = () => secondary(body, 'lf-back', 'Back to paste', () => paste());
+      if (review.error && !review.pending) {
+        add(body, 'p', review.error);
+        back().focus();
         return;
       }
-      const fresh = plan(raw, current);
-      for (const { index, score } of review.ready) {
-        const box = page.rows[index].box;
-        if (!fresh.ready?.some(row => row.index === index && row.score === score) ||
-            current.rows[index].box !== box || !table.contains(box) || box.value !== '' || !visible(box)) continue;
-        box.value = score;
-        if (box.value !== score) continue;
-        box.style.background = '#fff0cb';
-        count++;
+      const check = review.pending;
+      const heading = add(body, 'strong', check === 'class' ? 'Are these the same class?' :
+        check === 'assignment' ? 'Is this the same assignment?' : 'Review grades');
+      heading.style.cssText = 'display:block;font-size:17px;margin:6px 0';
+      heading.tabIndex = -1;
+      heading.focus();
+      const pair = (name, from, to) => {
+        const card = add(body, 'div', '');
+        card.style.cssText = 'padding:10px 12px;border-radius:10px;background:#f3eadb;margin:6px 0';
+        add(card, 'strong', name);
+        add(card, 'div', 'Lulia · ' + from);
+        add(card, 'div', 'OptionC · ' + to);
+        return card;
+      };
+      const classCard = pair('Class', review.fromClass, page.classes[0]);
+      if (page.scope.school) add(classCard,'small',page.scope.school);
+      if (check !== 'class') pair('Assignment · ' + review.possible + ' points', review.title, page.assignments[0]);
+      if (check) {
+        add(body, 'p', review.matched + ' unique student matches. Check the section and term before continuing.');
+        const isClass = check === 'class';
+        button(body, isClass ? 'lf-class' : 'lf-assignment', isClass ? 'Use this class' : 'Use this assignment once', () => {
+          if (Date.now() >= expires || page.stamp !== inspect().stamp) return stale();
+          if (isClass) decisions.classConfirmed = true;
+          else decisions.assignmentConfirmed = true;
+          render();
+        });
+        if (!isClass) secondary(body, 'lf-choose', 'Choose another assignment', close);
+        back();
+        return;
       }
-      body.textContent = 'Filled ' + count + ' boxes. Skipped ' + (review.ready.length + review.skips.length - count) +
-        '. Check the highlighted scores and press Save Grades in OptionC yourself.';
-      cancel.textContent = 'Close';
-    });
-    confirm.focus();
+      add(body, 'strong', review.ready.length + ' to fill · ' + review.skips.length + ' skipped');
+      const list = add(body, 'ul', '');
+      list.style.cssText = 'padding-left:18px;max-height:40vh;overflow:auto';
+      for (const row of review.ready) add(list, 'li', row.name + ' · ' + row.score + ' / ' + review.possible);
+      for (const row of review.skips) add(list, 'li', row.name + ' · ' + row.reason);
+      if (!review.ready.length) { back(); return; }
+      add(body, 'p', 'Check the class, assignment and scores. You will save the grades yourself.');
+      const confirm = button(body, 'lf-confirm', 'Fill empty points boxes', () => {
+        clearTimeout(expiry);
+        confirm.disabled = true;
+        const current = inspect();
+        let count = 0;
+        if (Date.now() >= expires || page.stamp !== current.stamp || !current.manual) {
+          body.textContent = 'The assignment changed or the review expired. Nothing was filled. Open Reader again.';
+          return;
+        }
+        const fresh = plan(raw, current, decisions);
+        for (const { index, score } of review.ready) {
+          const box = page.rows[index].box;
+          if (!fresh.ready?.some(row => row.index === index && row.score === score) ||
+              current.rows[index].box !== box || !table.contains(box) || box.value !== '' || !visible(box)) continue;
+          box.value = score;
+          if (box.value !== score) continue;
+          box.style.background = '#fff0cb';
+          count++;
+        }
+        body.textContent = 'Filled ' + count + ' boxes. Skipped ' + (review.ready.length + review.skips.length - count) +
+          '. Check the highlighted scores and press Save Grades in OptionC yourself.';
+        cancel.textContent = 'Close';
+      });
+        back();
+    };
+    render();
   };
-  button(body, 'lf-go', 'Preview grades', preview);
   panel.onkeydown = e => { if (e.key === 'Escape') close(); };
   doc.body.appendChild(panel);
-  clipboard.focus();
+  paste();
 }
 
 export const READER_FILL_SOURCE =  'function readerFill(){' + compareFillTarget.toString() +

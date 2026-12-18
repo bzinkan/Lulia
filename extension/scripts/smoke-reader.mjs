@@ -528,12 +528,13 @@ try {
   await ebook.waitForFunction(()=>location.hash==='#original');
 
   const entry = await open(optionc+'/fill');
-  async function previewFill() {
+  async function previewFill(revise = value => value) {
     const fillCards = await picker(entry, videoHost);
     assert.equal(await fillCards.query('button[data-action="import_grades"]'), 0);
     await fillCards.press('button[data-action="fill_grades"]');
-    await entry.locator('.lf-text').fill('Lulia scores\tEquivalent fractions\t10\tGrade 6 Math\tmath\t9\tclass-a\treader-fill\nAlex Finch\t8\nSam Grove\t6\nRobin Moss\t9');
+    await entry.locator('.lf-text').fill(revise('Lulia scores\tEquivalent fractions\t10\tGrade 6 Math\tmath\t9\tclass-a\treader-fill\nAlex Finch\t8\nSam Grove\t6\nRobin Moss\t9'));
     await entry.locator('.lf-go').click();
+    await entry.locator('#lulia-fill .lf-result').waitFor({timeout:4000});
   }
   const marks = () => entry.locator('input.points').evaluateAll(inputs => inputs.map(x => x.value));
   await previewFill();
@@ -586,6 +587,19 @@ try {
     assert.deepEqual(await marks(), ['', '7', '']);
     await entry.locator('.lf-close').click();
   }
+  const mismatch = value => value.replace('Equivalent fractions', 'Fractions with tiles');
+  await previewFill(mismatch);
+  await entry.locator('.lf-class').click();
+  assert.equal(await entry.locator('.lf-confirm').count(),0);
+  await entry.locator('.lf-assignment').click();
+  assert.equal(await entry.locator('.lf-confirm').count(),1);
+  assert.deepEqual(await marks(), ['', '7', '']);
+  await entry.locator('.lf-back').click();
+  assert.ok(await entry.locator('.lf-go').isDisabled());
+  await entry.locator('.lf-close').click();
+  await previewFill(mismatch);
+  assert.equal(await entry.locator('.lf-class').count(),1);
+  await entry.locator('.lf-close').click();
   await setClass('Math 6');
   await entry.evaluate(() => document.querySelector('select').add(new Option('12/01/2026 Equivalent fractions', 'another')));
   await previewFill();

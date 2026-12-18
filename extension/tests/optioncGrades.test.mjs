@@ -141,3 +141,19 @@ test('Ambiguous targets cannot be approved even when points agree', () => {
     assert.ok(reviewedFillPlan(raw,target,{classConfirmed:true,assignmentConfirmed:true}).error);
   }
 });
+
+test('Class approval cannot approve an assignment and a second paste starts again', () => {
+  const one = reviewedFillPlan(scores, target);
+  assert.equal(one.pending, 'class');
+  assert.equal(one.matched, 1);
+  assert.equal(one.ready, undefined);
+  const cls = { classConfirmed:true };
+  assert.equal(reviewedFillPlan(scores,target,cls).pending,'assignment');
+  assert.equal(reviewedFillPlan(scores,target,{assignmentConfirmed:true}).pending,'class');
+  const both = {...cls,assignmentConfirmed:true};
+  assert.equal(reviewedFillPlan(scores,target,both).ready.length,1);
+  assert.equal(reviewedFillPlan(scores,target).pending,'class');
+  assert.match(reviewedFillPlan(scores,{...target,rows:[]},both).error,/student/i);
+  assert.equal(reviewedFillPlan(scores,{...target,classes:['Science 6']}).pending,'assignment');
+  assert.equal(reviewedFillPlan(scores,{...target,assignments:['Cell lab']},cls).ready.length,1);
+});
