@@ -43,8 +43,13 @@ def _observe(submission, previous, since, graded_at=None):
     # enough in that case. Never announce a whole class on the first reading.
     if latest:
         fresh = turns[-1] > max(since, graded_at or since) and latest != previous.get("at")
+        # A history-less turn-in can gain a timestamp on the next detailed read.
+        if previous.get("dismissed_at") and turns[-1] <= datetime.fromisoformat(previous["dismissed_at"]):
+            fresh = False
     else:
         fresh = bool(previous) and previous["state"] != "TURNED_IN"
+        if not fresh and previous.get("dismissed_at"):
+            current["dismissed_at"] = previous["dismissed_at"]
     if fresh:
         again = len(turns) > 1 or previous.get("at") or previous.get("state") in (
             "RETURNED", "RECLAIMED_BY_STUDENT", "TURNED_IN")
@@ -88,12 +93,13 @@ def require_pending(teacher_id, class_id, course_id, coursework_id, assignment_i
         raise SyncError("watch_changed", "This submission changed. Check again before grading it.", 409)
 
 
-def _source(row):
+def _source(row, *, reminders=False):
     if row.get("slides_auto"):
         items = row["snapshot"].values()
         return {"source": "slides", "automatic": True,
                 "direct": sum(bool(i.get("pending") and i.get("direct")) for i in items),
-                "needs_access": sum(bool(i.get("needs_access")) for i in items)}
+                "needs_access": sum(bool(i.get("needs_access")) for i in items
+                                    if not reminders or not i.get("access_dismissed_at"))}
     return {"source": "forms", "shared": bool(row.get("shared"))} if row.get("form_id") else {}
 
 
@@ -195,6 +201,51 @@ def set_enabled(teacher_id: str, class_id: str, enabled: bool, forms_enabled: bo
     return {"watch_enabled": enabled, "forms_watch_enabled": forms_enabled}
 
 
+def _reviewed(row, *, include_access=False):
+    """Keep the observed versions for subsequent checks, including Forms response times."""
+    now = datetime.now(timezone.utc).isoformat()
+    snapshot = row["snapshot"]
+    for item in snapshot.values():
+        if item.get("pending"):
+            if item.get("state") == "TURNED_IN" and not item.get("at"):
+                item["dismissed_at"] = now
+            if row["slides_auto"] and item.get("answers"):
+                item["reviewed"] = item["answers"]
+        if include_access and item.get("needs_access") and not item.get("access_dismissed_at"):
+            item["access_dismissed_at"] = now
+        item.pop("direct", None)
+        item.pop("pending", None)
+        item.pop("late", None)
+    return snapshot
+
+
+def dismiss(teacher_id, class_id, versions):
+    """Each supplied version identifies one exact notice. Never clear newer or unseen work."""
+    requested = {str(v) for v in versions}
+    with transaction() as cur:
+        _lock_class(cur, teacher_id, class_id)
+        cur.execute("""SELECT watch_id,version,snapshot,slides_auto FROM classroom_watches
+                       WHERE teacher_id=%s AND class_id=%s AND version=ANY(%s::uuid[])
+                       ORDER BY watch_id FOR UPDATE""", (teacher_id, class_id, list(requested)))
+        locked = {str(row["version"]): row for row in cur.fetchall()}
+        settings = _alert_settings(cur, teacher_id, class_id)
+        _, current = _alerts(cur, teacher_id, class_id, settings)
+        dismissed = 0
+        for alert in current:
+            row = locked.get(alert["version"])
+            if not row:
+                continue
+            if alert.get("consent_required"):
+                # Silence the class reminder. Permission can only be granted on the disclosure page.
+                cur.execute("""UPDATE classes SET slides_notice_dismissed_for=%s
+                               WHERE teacher_id=%s AND class_id=%s""", (settings["notice_for"], teacher_id, class_id))
+            cur.execute("""UPDATE classroom_watches SET snapshot=%s,version=gen_random_uuid()
+                           WHERE teacher_id=%s AND class_id=%s AND watch_id=%s""",
+                        (Json(_reviewed(row, include_access=True)), teacher_id, class_id, row["watch_id"]))
+            dismissed += 1
+    return {"dismissed": dismissed, "changed": len(requested) - dismissed}
+
+
 def change(teacher_id, class_id, course_id, coursework_id, action, version):
     keys = (teacher_id, class_id, course_id, coursework_id)
     with transaction() as cur:
@@ -231,15 +282,8 @@ def change(teacher_id, class_id, course_id, coursework_id, action, version):
         if action == "dismiss":
             if str(row["version"]) != str(version):
                 raise SyncError("watch_changed", "Submissions changed. Check again before marking them reviewed.", 409)
-            snapshot = row["snapshot"]
-            for item in snapshot.values():
-                if row["slides_auto"] and item.get("pending") and item.get("answers"):
-                    item["reviewed"] = item.get("answers")
-                item.pop("direct", None)
-                item.pop("pending", None)
-                item.pop("late", None)
             cur.execute("""UPDATE classroom_watches SET snapshot=%s, version=gen_random_uuid()
-                           WHERE watch_id=%s RETURNING *""", (Json(snapshot), row["watch_id"]))
+                           WHERE watch_id=%s RETURNING *""", (Json(_reviewed(row)), row["watch_id"]))
         elif action == "stop":
             cur.execute("""UPDATE classroom_watches SET until_at=NULL, snapshot='{}', failed=false,
                            version=gen_random_uuid() WHERE watch_id=%s RETURNING *""", (row["watch_id"],))
@@ -421,34 +465,43 @@ def listed(teacher_id, class_id, scoped=None):
         return result
 
 
-def alerts(cur, teacher_id, class_id):
+def _alert_settings(cur, teacher_id, class_id):
     from src.lms_agents.tools.google_connections import provider_enabled
 
     if not provider_enabled("classroom"):
-        return False, []
-    cur.execute("""SELECT c.classroom_watch_enabled, d.slides_consent_at FROM classes c JOIN google_integration_connections g
+        return None
+    cur.execute("""SELECT c.classroom_watch_enabled, d.slides_consent_at, c.slides_notice_dismissed_for,
+                          coalesce(d.revision,g.revision) AS notice_for
+                   FROM classes c JOIN google_integration_connections g
                      ON g.teacher_id=c.teacher_id AND g.provider='classroom' AND g.status='connected'
                    LEFT JOIN google_integration_connections d ON d.teacher_id=g.teacher_id AND d.provider='drive'
                      AND d.status='connected' AND d.google_subject=g.google_subject
                    WHERE c.class_id=%s AND c.teacher_id=%s AND c.archived_at IS NULL""", (class_id, teacher_id))
-    settings = cur.fetchone()
+    return cur.fetchone()
+
+
+def alerts(cur, teacher_id, class_id):
+    return _alerts(cur, teacher_id, class_id, _alert_settings(cur, teacher_id, class_id))
+
+
+def _alerts(cur, teacher_id, class_id, settings):
     if not settings:
         return False, []
-    cur.execute("""SELECT title,course_id,coursework_id,snapshot,form_id,slides_auto, """ + _SHARED + """
+    cur.execute("""SELECT title,course_id,coursework_id,snapshot,form_id,slides_auto,version, """ + _SHARED + """
                    FROM classroom_watches w WHERE teacher_id=%s AND class_id=%s
                      AND since_at IS NOT NULL AND (slides_auto OR (%s AND until_at IS NOT NULL))
-                   ORDER BY title,coursework_id""", (teacher_id, class_id, settings["classroom_watch_enabled"]))
+                   ORDER BY title,coursework_id,watch_id""", (teacher_id, class_id, settings["classroom_watch_enabled"]))
     notices = []
     watches = cur.fetchall()
-    prompted = False
+    prompted = settings["slides_notice_dismissed_for"] == settings["notice_for"]
     for row in watches:
-        source = _source(row)
+        source = _source(row, reminders=True)
         items = _pending(row["snapshot"]).values()
         if row["slides_auto"] and not settings["slides_consent_at"] and not prompted:
             source["consent_required"] = True
             prompted = True
         if items or source.get("needs_access") or source.get("consent_required"):
-            notices.append({**source, "title": row["title"], "course_id": row["course_id"],
+            notices.append({**source, "version": str(row["version"]), "title": row["title"], "course_id": row["course_id"],
                             "coursework_id": row["coursework_id"], "pending": len(items),
                             "late": sum(bool(item.get("late")) and not item.get("direct") for item in items),
                             "resubmitted": sum(item["pending"] == "resubmitted" and not item.get("direct") for item in items)})

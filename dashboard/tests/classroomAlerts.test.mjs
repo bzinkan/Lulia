@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classroomAlertHref, classroomAlertLine, classroomHeading, classroomPending, classroomWaiting } from '../src/lib/classroomAlerts.mjs';
+import {
+  classroomAlertHref, classroomAlertLine, classroomDismissal, classroomHeading, classroomPending,
+  classroomWaiting, dismissalNotice,
+} from '../src/lib/classroomAlerts.mjs';
 import { menuMark } from '../src/lib/menuMarks.mjs';
 
 const first = { course_id: 'a', coursework_id: '1', pending: 1, late: 1, resubmitted: 1 };
@@ -67,4 +70,27 @@ test('blocked checks are actionable without counting them as student work', () =
 test('the link opens just the assignment and carries no student details', () => {
   assert.equal(classroomAlertHref({ ...first, title: 'Work', student_id: 'private' }), '/grades/classroom?course=a&work=1');
   assert.equal(classroomAlertHref({ course_id: 'a?b', coursework_id: '1&2' }), '/grades/classroom?course=a%3Fb&work=1%262');
+});
+
+test('dismissals contain only the active class and the versions displayed, including collapsed notices', () => {
+  const rows = [
+    { ...first, title: 'Slides', student_id: 'private', version: 'a' },
+    { ...second, source: 'forms', version: 'b' },
+    { source: 'slides', needs_access: 3, pending: 0, version: 'c' },
+    { source: 'slides', consent_required: true, pending: 0, version: 'd' },
+  ];
+  const request = classroomDismissal('science', rows);
+  assert.deepEqual(classroomDismissal('science', [rows[2]]), { class_id: 'science', versions: ['c'] });
+  rows[0].version = 'later';
+  assert.deepEqual(request, { class_id: 'science', versions: ['a', 'b', 'c', 'd'] });
+  assert.equal(classroomDismissal(null, rows), null);
+  assert.equal(classroomDismissal('science', []), null);
+  assert.equal(classroomDismissal('science', [...rows, first]), null);
+});
+
+test('stale versions explain why some notices remain without claiming all were dismissed', () => {
+  assert.equal(dismissalNotice(0), '');
+  assert.match(dismissalNotice(1), /One alert changed/);
+  assert.match(dismissalNotice(2), /2 alerts changed/);
+  assert.match(dismissalNotice(1), /Newer alerts stay/);
 });

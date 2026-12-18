@@ -4,6 +4,8 @@
 
 - **Reader 1.4.0 for OptionC** (2026-12-17). Confirm different class and assignment labels, optionally remember a class in this Chrome profile and review each existing grade before replacing it. The teacher saves the changes in OptionC.
 
+- **Dismiss Classroom alerts** (2026-12-17). On Today and Grades, use **×** to clear one assignment or **Dismiss all** to clear the current class’s reminders, including Google Drive access requests and collapsed rows. Dismissing leaves grades, permissions and scheduled checks alone. New submissions, revised answers and new copies that need access can still appear.
+
 - **Automatic Slides checks** (2026-12-17). In **Grades → Grade from Classroom**, agree once to hourly checks across all linked classes. Lulia checks every Slides assignment graded here, including older work, with no 30-day cutoff. Choose student copies in Google Drive so Lulia can flag new or changed answers when every graded box is filled, even if a student skips **Turn in**. Today and Grades link to the work. The gradebook shows **Answers found** separately from **Turned in** and preserves teacher marks. Scheduled checks use no AI and never grade work. Migration 0082 adds consent, watch progress and gradebook status. [Setup and limits](docs/OPTIONAL_INTEGRATIONS.md#automatic-slides-checks)
 
 - **Gradebook** (2026-12-17). Teachers can close grade details with the X in the top-right corner. If a score has unsaved changes, Lulia asks before discarding them.
