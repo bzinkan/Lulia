@@ -1117,20 +1117,66 @@ def _quiz_changes(old_by_num, new_content, diff, same_answer) -> list[str]:
     return errors
 
 
+def _plain_key_verdict(questions: list[dict], text: str) -> dict:
+    """Only count a review when the checker explicitly judged that question once."""
+    def unique_fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Repeated answer-check field")
+        return result
+
+    # Do not salvage a nested array from an interrupted or contradictory verdict.
+    try:
+        fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", text or "", re.S)
+        parsed = json.loads(fenced[1] if fenced else text, object_pairs_hook=unique_fields)
+        results = parsed.get("results") if isinstance(parsed, dict) else parsed
+    except (ValueError, TypeError):
+        results = None
+    numbers = [q.get("question_number") for q in questions]
+    expected = {n for n in numbers if type(n) is int and n > 0}
+    votes = {}
+    if len(expected) == len(numbers) and isinstance(results, list):
+        for result in results:
+            n = result.get("question_number") if isinstance(result, dict) else None
+            # Unknown or repeated IDs make the batch ambiguous. Never let a
+            # bool or float pass as an integer through Python's equality rules.
+            if type(n) is not int or n not in expected or n in votes:
+                votes.clear()
+                break
+            votes[n] = result
+
+    checked = 0
+    problems = []
+    for n in numbers:
+        result = votes.get(n, {}) if type(n) is int else {}
+        if type(result.get("correct")) is not bool:
+            problems.append({"question_number": n, "issue": "The reviewer did not confirm this answer."})
+            continue
+        checked += 1
+        if not result["correct"]:
+            problems.append({"question_number": n, "issue": result.get("note") or "answer does not check out",
+                             "suggested_answer": result.get("correct_answer")})
+    verdict = {"checked": checked, "problems": problems, "ok": not problems}
+    if checked != len(numbers):
+        verdict["incomplete"] = True
+    return verdict
+
+
 def check_changed_answers(client, questions: list[dict], grade: str, subject: str, video_sources=None, *,
                           documents=None, reader_passages=None) -> dict:
     """The reviewer verifies the answers of the changed questions only. Returns
     {"checked": n, "problems": [{question_number, issue, suggested_answer}], "ok": bool}."""
     if not questions:
         return {"checked": 0, "problems": [], "ok": True}
-    payload = [
-        {k: q.get(k) for k in ("question_number", "question_text", "solution_work", "answer", "visual", "evidence_refs") if q.get(k) is not None}
-        for q in questions
-    ]
+    fields = ("question_number", "question_text", "solution_work", "answer", "options",
+              "criteria", "points", "visual", "evidence_refs")
+    payload = [{k: q[k] for k in fields if q.get(k) is not None} for q in questions]
     system = (
         "You check answer keys for K-12 assignments. Work each question out yourself, then compare with the "
         "given answer. Treat equivalent forms (3/4 and 0.75, '7/8' and '7/8 is closer') as correct. Mark an answer "
-        "wrong only when it is actually wrong. Respond with JSON only."
+        "wrong only when it is actually wrong. Check the choices, scoring criteria and points when supplied. "
+        "Return one result per question using the original integer question_number and a boolean correct. "
+        "Respond with JSON only."
     )
     user = (
         f"Grade {grade or '?'} {subject or ''}. For each question return whether `answer` is correct.\n\n"
@@ -1153,11 +1199,10 @@ def check_changed_answers(client, questions: list[dict], grade: str, subject: st
             if reader_passages:
                 raise RefineFailed("I couldn’t check the edited answers against the reading. Please try again.") from None
             raise
+    if not sources and not documents:
+        return _plain_key_verdict(questions, text)
     parsed = _extract_json(text)
     results = parsed.get("results") if isinstance(parsed, dict) else parsed
-    if not isinstance(results, list) and not sources and not documents:
-        log.warning("[Refine] key check returned no parsable results; not blocking")
-        return {"checked": len(questions), "problems": [], "ok": True, "note": "key check unavailable"}
     problems = []
     results = results if isinstance(results, list) else []
     source_refs = {}

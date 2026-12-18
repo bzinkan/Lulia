@@ -297,6 +297,17 @@ def test_trust_summary_cases():
     assert summary["editable"] is True and summary["trust"]["label"] == "From the Worksheet Library"
 
 
+def test_trust_never_claims_a_partial_or_unavailable_key_check_succeeded():
+    for key in (
+        {"checked": 4, "ok": True, "problems": [], "note": "key check unavailable"},
+        {"checked": 0, "ok": False, "problems": []},
+        {"checked": 1, "ok": False, "incomplete": True, "problems": [{"question_number": 2}]},
+    ):
+        summary = trust.trust_summary({"score": 99, "key_check": {**key, "at": "t"}}, has_content=True, source=None)
+        assert not summary["key_checked"] and summary["qa_score"] is None and summary["can_check"]
+        assert "incomplete" in summary["label"] and summary["key_problems"] == len(key["problems"])
+
+
 def test_check_assignment_key_stores_the_verdict(monkeypatch):
     content = _content(4)
     bad = {"results": [{"question_number": 1, "correct": True}, {"question_number": 2, "correct": False, "correct_answer": "7/8", "note": "closer to 1"},

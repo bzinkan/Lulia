@@ -26,7 +26,7 @@ CASES = {
         "The child attended to a single group. Slide one button slowly between circles and ask which group has one fewer. Touch each button once to verify the total."),
     ("math", "g35"): Case(
         ("worksheet", "student_slides", "exit_ticket"), ("equivalent fractions", "fraction equivalence", "sixths", "one half", "halves"),
-        "Draw two bars of the same length. Split one into six equal parts and shade three. Shade half of the other. How can the bars show whether the fractions agree?",
+        "Draw two identical bars with their left edges lined up. Split one into six equal parts and shade the first three from the left. Shade the left half of the other. How can the bars show whether the fractions agree?",
         "Both shaded ends line up. Three sixths and one half cover the same amount of an equal whole. Accept matching folded strips.",
         "Three sixths is larger because three pieces are shaded instead of one.",
         "Counting pieces ignores their size. Group the six small sections into two sets of three and mark the halfway point on both bars."),
@@ -39,7 +39,7 @@ CASES = {
     ("math", "g912"): Case(
         ("worksheet", "quiz_test", "teacher_guide"), ("removable discontinuity", "rational functions", "hole in the graph", "rational function"),
         "Sketch f(x) = (x² − 4)/(x − 2). Compare its domain with that of g(x) = x + 2. What single change to f would make their graphs coincide?",
-        "Factor the numerator and cancel only for x ≠ 2. Sketch the line with an open circle at (2, 4). Defining f(2) = 4 fills the hole.",
+        "Factor the numerator and cancel only for x ≠ 2. The domain of f is all real numbers except 2. The domain of g is all real numbers. For f, sketch the line with an open circle at (2, 4). Defining f(2) = 4 fills the hole.",
         "The graphs are identical because the factor cancels.",
         "Cancellation preserves values only where division was defined. Substitute 2 into the original denominator, then compare the value of g there with the missing point."),
 
@@ -79,11 +79,11 @@ CASES = {
         "A fictional weather log records noon and midnight temperatures in °C. Monday 18 and 11, Tuesday 16 and 12, Wednesday 20 and 13. Plot each pair on one 0–20 scale. Which day had the smallest difference?",
         "The differences are 7, 4 and 7 °C. Tuesday has the smallest gap. All three noon readings are warmer than the paired midnight readings.",
         "Wednesday had the greatest change because 20 was the highest reading.",
-        "The maximum differs from the within-day difference. Trace each pair on the same scale and count the intervals between marks rather than the height of the top mark."),
+        "Wednesday ties Monday for the greatest change at 7 °C. The question asks for the smallest gap. The highest reading alone cannot tell us the gap. Count intervals between each pair of marks and compare all three counts."),
     ("science", "g68"): Case(
         ("worksheet", "quiz_test", "teacher_guide"), ("cooling curves", "thermal insulation", "heat transfer", "cooling rate"),
         "Model data for two equal cups in the same room show temperatures at 0, 5 and 10 minutes. Wrapped cup 60, 54, 50 °C. Bare cup 60, 49, 42 °C. Compare the average cooling rates over ten minutes.",
-        "The wrapped cup cooled by 10 °C, or 1 °C per minute. The bare cup lost 18 °C, or 1.8 °C per minute. The observations support slower cooling with the wrap under these conditions.",
+        "The wrapped cup cooled by 10 °C, or 1 °C per minute. The bare cup lost 18 °C, or 1.8 °C per minute. Accept signed rates of −1 and −1.8 °C per minute respectively. The observations support slower cooling with the wrap under these conditions.",
         "The wrap made heat because its last temperature was higher.",
         "A higher final temperature can coexist with net cooling. Compare each cup to its own start. Ask what additional trials or measurements could strengthen the conclusion."),
     ("science", "g912"): Case(
@@ -95,7 +95,7 @@ CASES = {
 
     ("social", "k2"): Case(
         ("worksheet", "teacher_guide", "student_slides"), ("cardinal directions", "map skills", "classroom map", "east and west"),
-        "Sketch a classroom map with north at the top. In the middle row put a rug, door and shelf from left to right. Start at the door. What is one square east? Show how to return.",
+        "Draw a grid map with north at the top. Use three side-by-side squares in a row. Put a rug, a door and a shelf in the squares from left to right. Start at the door. What is one square east? Show how to return.",
         "The shelf is east of the door. Move one square west to return. Accept pointing or moving a token.",
         "The rug is east because it is on my right when I turn around.",
         "The answer uses the student's orientation. Point to the fixed north arrow, label east in relation to it and repeat after moving to a different side of the desk."),
@@ -296,7 +296,7 @@ CASES = {
     ("business", "k2"): Case(
         ("teacher_guide", "lesson_plan", "worksheet"), ("spending tokens", "allocate tokens", "limited resources", "classroom budget"),
         "Put five paper tokens on the table. A book display and a plant display each need at least one. Show two ways to share all five tokens. What changes if you give the plants one more?",
-        "Accept any two positive splits totaling five, such as 3 and 2, then 2 and 3. One job gives up a token for the other to gain one.",
+        "Accept any two positive splits totaling five, such as 3 and 2, then 2 and 3. Giving the plants another token costs the books one token. With one token for books and four for plants, accept that no further transfer is allowed because books must keep one.",
         "Give three to books and three to plants because both jobs matter.",
         "The student considered fairness but exceeded the supply. Move real tokens into two labeled spaces and count the combined total before approving the plan."),
     ("business", "g35"): Case(

@@ -135,9 +135,7 @@ class ScriptedClaude:
         self.calls.append({"kind": kind, "model": model, "system": system, "user": user})
         queue = self.edits if kind == "edit" else self.checks
         if not queue:
-            if kind == "check":
-                return json.dumps({"results": []})
-            raise AssertionError("no scripted edit response left")
+            raise AssertionError(f"no scripted {kind} response left")
         return queue.pop(0)
 
     def edit_calls(self):
@@ -396,6 +394,55 @@ def test_template_switch_to_packet_extends(stored, monkeypatch):
 # ---------------------------------------------------------------------------
 # 4. A wrong changed answer is caught; the sheet stays as it was
 # ---------------------------------------------------------------------------
+def test_missing_verdict_retries_then_leaves_version_and_key_untouched(stored, monkeypatch):
+    content = _content(6)
+    edited = copy.deepcopy(content)
+    edited["questions"][1].update({"question_text": "Which is greater, 1/2 or 3/4?", "answer": "3/4"})
+    fake = ScriptedClaude([edited, edited], ["", {"results": []}])
+    monkeypatch.setattr(refiner, "_call_claude", fake)
+    out = refiner.refine_assignment(_row(content), TEACHER_ID, "make question 2 easier", client=object())
+    assert not out["applied"] and out["version"] == 1 and out["assignment_id"] == ASSIGNMENT_ID
+    assert len(fake.check_calls()) == 2 and "key check" in out["note"]
+    assert not [sql for sql, _ in stored if "INSERT" in sql]
+
+
+@pytest.mark.parametrize("reply", [
+    "no answer", {}, {"results": {}}, {"results": [None]},
+    '{"results":[{"question_number":1,"correct":true}]',
+    '{"results":[{"question_number":1,"correct":false,"correct":true}]}',
+    '{"results":[],"results":[{"question_number":1,"correct":true}]}',
+    {"results": [{"correct": True}]},
+    {"results": [{"question_number": 1}]},
+    {"results": [{"question_number": 1, "correct": "true"}]},
+    {"results": [{"question_number": 1, "correct": 1}]},
+    {"results": [{"question_number": 1, "correct": True}] * 2},
+    {"results": [{"question_number": 1, "correct": True}, {"question_number": 1, "correct": False}]},
+    {"results": [{"question_number": 1, "correct": True}, {"question_number": 9, "correct": True}]},
+    *[{"results": [{"question_number": number, "correct": True}]} for number in (True, 1.0, "1", 0, -1, 2, [])],
+])
+def test_plain_verdict_requires_one_boolean_for_each_integer_question_id(monkeypatch, reply):
+    monkeypatch.setattr(refiner, "_call_claude", ScriptedClaude([], [reply]))
+    result = refiner.check_changed_answers(object(), _content(1)["questions"], "4", "Math")
+    assert not result["ok"] and result["problems"] and result["checked"] == 0 and result["incomplete"]
+
+
+def test_plain_verdict_reports_only_received_checks_and_sends_scoring_details(monkeypatch):
+    questions = [_content(4)["questions"][i] for i in (1, 3)]
+    questions[0].update(options=["A", "B", "C"], criteria=[{"points": 2, "description": "Explain"}], points=2)
+    fake = ScriptedClaude([], [_all_ok(questions[1:]), _all_ok(questions[::-1])])
+    monkeypatch.setattr(refiner, "_call_claude", fake)
+    missing = refiner.check_changed_answers(object(), questions, "4", "Math")
+    assert not missing["ok"] and missing["checked"] == 1 and missing["incomplete"]
+    assert [p["question_number"] for p in missing["problems"]] == [2]
+    payload, _ = json.JSONDecoder().raw_decode(fake.check_calls()[0]["user"].split("QUESTIONS:\n", 1)[1])
+    for key in ("options", "criteria", "points"):
+        assert payload[0][key] == questions[0][key]
+    complete = refiner.check_changed_answers(object(), questions, "4", "Math")
+    assert complete == {"ok": True, "checked": 2, "problems": []}
+    assert refiner.check_changed_answers(object(), [], "4", "Math") == {"ok": True, "checked": 0, "problems": []}
+    assert len(fake.check_calls()) == 2
+
+
 def test_wrong_changed_answer_is_caught_and_nothing_is_stored(stored, monkeypatch):
     content = _content(6)
     edited = copy.deepcopy(content)
