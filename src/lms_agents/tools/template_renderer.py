@@ -1121,6 +1121,34 @@ def packet_days(questions: list) -> list[dict]:
     return out
 
 
+def packet_schedule_issues(content: dict) -> list[str]:
+    """Compare explicit scheduling instructions with the actual printable nights."""
+    days = packet_days(content.get("questions") or [])
+    issues = []
+    words = "zero one two three four five six seven eight nine ten".split()
+    for match in re.finditer(
+        r"\b(?:complete|do|answer|solve|finish)\s+(\d{1,3}|" + "|".join(words) +
+        r")\s+(?:questions?|problems?|items?)\s+(?:each|every|per|a)\s+night\b",
+        str(content.get("instructions") or ""), re.I,
+    ):
+        count = match[1].lower()
+        expected = words.index(count) if count in words else int(count)
+        if any(len(day["questions"]) != expected for day in days):
+            issues.append("The number of questions promised each night differs from the printed pages.")
+            break
+    for day in days:
+        for question in day["questions"]:
+            if not isinstance(question, dict):
+                continue
+            # Only a standalone heading is a scheduling claim. A story can mention any day.
+            label = re.match(r"\s*(Monday|Tuesday|Wednesday|Thursday|Friday)(?: Review)?[.:]\s+",
+                             str(question.get("question_text") or ""), re.I)
+            if label and label[1].lower() != day["label"].split()[0].lower():
+                issues.append(f"Question {question.get('question_number', '')} has a weekday heading "
+                              f"that conflicts with the {day['label']} page.")
+    return issues
+
+
 def day_plan_text(n: int) -> str:
     """'Monday 4, Tuesday 4, Wednesday 4, Thursday 4, Friday Review 4' for prompts."""
     sizes = packet_day_plan(n)
@@ -1139,7 +1167,9 @@ def _template_shape(template_id: str, question_count: int) -> str:
             f"{day_plan_text(question_count)}. Order them so each night stays on one standard where "
             "possible and the Friday Review (the last group) mixes every standard of the week. Title: the "
             "topic followed by 'Homework Packet'. `instructions`: one or two sentences a student reads each "
-            "night. Add a top-level `standards_glossary` object: for every standard_code used, one plain "
+            "night. The page already gives the weekday and count. Leave day headings off the questions "
+            "and avoid promising a fixed number of questions each night. Add a top-level `standards_glossary` object: "
+            "for every standard_code used, one plain "
             "sentence a parent can read (at most 20 words, no jargon, no code names)."
         )
     if template_id == "study_guide":

@@ -59,6 +59,45 @@ def test_observation_table_keeps_sightings_distinct_from_population():
     assert "structured visual field" in guidance({"subject": "Science", "grade_level": "3", "illustrate_worksheet": True})
 
 
+def test_review_descriptions_track_visible_changes_without_key_labels_or_private_inputs():
+    def compare(row, action):
+        editions, _ = visuals.proposed(row, None, 1, action)
+        pages = editions[0].student_pages(action)
+        assert all("answer_key" not in key for key in pages)
+        before, after = pages["original_student_description"], pages["student_description"]
+        assert before and after and before != after
+        assert all(word not in before + after for word in ("PRIVATE", "3:00", "Teacher solution"))
+        return before, after
+
+    row = source(visual={"type": "counting_objects", "icon": "star", "groups": [2, 1], "alt": "PRIVATE"},
+                 question_text="How many objects are there?", answer="3", notes="PRIVATE")
+    row["answer_key"]["answer_key"][0]["correct_answer"] = "3"
+    before, after = compare(row, "count_circle")
+    assert "star, star. Gap. star." in before and "circle, circle. Gap. circle." in after
+    assert "3" not in before + after
+
+    grid = {"type": "coordinate_grid", "show_axis_labels": False,
+            "answer_points": [{"x": 3, "y": 4, "label": "PRIVATE"}]}
+    before, after = compare(source(visual=grid, question_text="Plot the point."), "add_show_axis_labels")
+    assert "without axis numbers" in before and "with axis numbers" in after
+    assert "3" not in before + after and "4" not in before + after
+
+    diagram = {"type": "diagram", "subject": "plant cell", "labels": ["nucleus", "cell wall"]}
+    before, after = compare(source(visual=diagram, question_text="Name each part."), "remove_student_word_bank")
+    assert "Word bank below" in before and "No word bank" in after
+    assert all(label not in before + after for label in diagram["labels"])
+
+    shapes = {"type": "shapes", "shapes": ["triangle", "square"]}
+    before, after = compare(source(visual=shapes, question_text="Which has four sides?"), "add_letters")
+    assert "without reference letters" in before and "with reference letters" in after
+    assert all(name not in before + after for name in shapes["shapes"])
+
+    before, after = compare(source(visual={"type": "clock", "time": "3:00", "hands": "none",
+                                           "label": "PRIVATE", "reveal": True}), "add_minute_labels")
+    assert all("No short hand. No long hand." in side for side in (before, after))
+    assert "Outer ring" not in before and "Outer ring" in after
+
+
 def test_clock_does_not_disclose_time_or_change_key():
     row = source()
     before = deepcopy(row)
@@ -292,7 +331,11 @@ def test_private_preview_and_assignment_and_create_save():
     preview = owner.post(url, json=body)
     assert preview.status_code == 200, preview.text
     proposal = preview.json()
-    assert set(proposal) == {"review", "student_html", "original_student_html", "support_previews"}
+    assert set(proposal) == {"review", "student_html", "original_student_html", "support_previews",
+                             "original_student_description", "student_description"}
+    assert "Outer ring" not in proposal["original_student_description"]
+    assert "Outer ring" in proposal["student_description"]
+    assert "3:00" not in proposal["original_student_description"] + proposal["student_description"]
     assert not proposal["support_previews"] and proposal["original_student_html"] != proposal["student_html"]
     assert all("3:00" not in proposal[field] for field in ("student_html", "original_student_html"))
     commit = {**body, "review": proposal["review"]}

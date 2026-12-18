@@ -92,7 +92,7 @@ QA_FIXED_CHECKS = frozenset({
     "document_evidence", "reader_evidence",
     "implied_visual_missing", "visual_format", "structured_visual", "topic_range",
     "question_count", "banned_terms", "paragraph_reference", "result_drawn", "video_answer_key", "video_evidence",
-    "unreadable_math", "science_drawing", "figure_letters",
+    "unreadable_math", "science_drawing", "figure_letters", "packet_schedule",
     "assessment_key", "assessment_plan",
 })
 # The check each kind of defect is filed under in `qa_report.checks` (what the
@@ -2797,6 +2797,16 @@ At most 6 minor defects; list every blocking one."""
             f"[QA Agent] DETERMINISTIC CHECK FAILED: {len(missing_visual_violations)} "
             f"questions reference missing visuals — forcing rejection"
         )
+
+    if template_id == "homework_packet":
+        from src.lms_agents.tools.template_renderer import packet_schedule_issues
+        schedule = packet_schedule_issues(content_output)
+        if schedule:
+            _fail_fixed_check(
+                result, "packet_schedule", schedule[0], schedule,
+                "Remove weekday headings from questions and per-night counts from directions. "
+                "Keep question order and the actual data in each problem. " + " ".join(schedule[:3]),
+            )
 
     bracket_violations = _detect_bracketed_visuals(content_output)
     if bracket_violations:

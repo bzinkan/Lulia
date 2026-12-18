@@ -266,6 +266,47 @@ def _replace_art(row, content, q, action, made, saving):
     return made
 
 
+def _student_description(content, number, action):
+    """Describe the selected change on this student page, never the key, image prompt or profile."""
+    from src.lms_agents.tools.visual_images import drawing_description
+
+    if number is None:
+        return ""  # A shortened copy does not contain this question.
+    item = next(q for q in content["questions"] if q["question_number"] == number)
+    if action.startswith("space_"):
+        space = (item.get("print_layout") or {}).get("space")
+        return {"lines": "Extra ruled lines below the question.", "box": "Extra work box below the question."}.get(
+            space, "Standard answer space.")
+    visual = item.get("visual") or {}
+    kind = str(visual.get("type") or "").strip().lower()
+    if kind in drawings._CLOCK_TYPES or kind in ("number_line", "counting_objects", "specimen_photo"):
+        return drawing_description(visual)
+    # Compare the feature that the teacher can change. Shape names, picture names,
+    # diagram labels and keyed coordinates can be the very answers students must supply.
+    if kind in drawings._GRID_TYPES:
+        default = any(k in visual for k in ("functions", "answer_functions", "answer_points", "answer_lines"))
+        return ("Coordinate grid with axis numbers." if visual.get("show_axis_labels", default)
+                else "Coordinate grid without axis numbers.")
+    if kind in drawings._PICTURE_TYPES or kind in drawings._SHAPE_TYPES:
+        noun = "Pictures" if kind in drawings._PICTURE_TYPES else "Shapes"
+        return noun + (" with reference letters." if visual.get("letters") else " without reference letters.")
+    if kind in drawings.LABEL_TASK_TYPES:
+        style = "Simplified line drawing." if visual.get("line_art") else "Original diagram style."
+        if not visual.get("labels"):
+            return style
+        bank = "No word bank." if visual.get("student_word_bank") is False else "Word bank below the diagram."
+        return f"{style} {bank}"
+    if kind == "data_table":
+        return ("Table counts shown as numbers with matching pictures." if visual.get("picture_counts") is True
+                else "Table counts shown as numbers only.")
+    if action in ("illustration", "photo"):
+        if not slide_artwork.question_art(content, number):
+            return "No illustration for this question."
+        return {"lines": "Outline illustration.", "shading": "Shaded illustration."}.get(
+            content.get("art_treatment"), "Illustration.")
+    return ""
+
+
 @dataclass
 class Edition:
     row: dict
@@ -273,6 +314,14 @@ class Edition:
     content: dict
     views: dict
     original: str
+
+    def student_pages(self, action):
+        return {
+            "original_student_html": self.original,
+            "student_html": self.views["student_html"],
+            "original_student_description": _student_description(self.row["content_json"], self.number, action),
+            "student_description": _student_description(self.content, self.number, action),
+        }
 
 
 def proposed(row, thread, number, action, review=None, *, package_revision=None, support=()):

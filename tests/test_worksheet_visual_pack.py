@@ -325,8 +325,12 @@ def test_linked_preview_changes_only_retained_items_and_undo_restores_entire_fam
     assert reduced["status"] == "skipped" and reduced["number"] is None and "omits question 1" in reduced["reason"]
     assert reduced["student_html"] == reduced["original_student_html"] and ">55</text>" not in reduced["student_html"]
     assert [e["profile"] for e in preview["support_previews"]] == PROFILES
+    for page in (preview, english):
+        assert "Outer ring" not in page["original_student_description"] and "Outer ring" in page["student_description"]
+        assert "3:00" not in page["original_student_description"] + page["student_description"]
+    assert reduced["original_student_description"] == reduced["student_description"] == ""
     for page in (preview, english, reduced):
-        for field in ("original_student_html", "student_html"):
+        for field in ("original_student_html", "student_html", "original_student_description", "student_description"):
             assert all(private not in page[field] for private in (
                 "three o'clock", "three exactly", "sixty minutes", english["label"], reduced["label"], *PROFILES))
     save = {**action, "review": preview["review"], "reviewed_profiles": PROFILES}
@@ -413,6 +417,8 @@ def test_linked_answer_space_uses_item_id_and_protects_both_generations_on_undo(
     mark = '<div data-extra-space="box">'
     for item in (preview, *preview["support_previews"]):
         assert mark not in item["original_student_html"] and item["student_html"].count(mark) == 1
+        assert item["original_student_description"] == "Standard answer space."
+        assert item["student_description"] == "Extra work box below the question."
     assert all(p["number"] == 2 and p["status"] == "changed" for p in preview["support_previews"])
     save = {**action, "review": preview["review"], "reviewed_profiles": PROFILES}
     # Reuse outside this plan after preview is a real use, even without a generation status change.

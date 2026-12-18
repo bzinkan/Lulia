@@ -171,6 +171,10 @@ WHAT A GUIDE IS
 HOW TO WRITE IT
 - It covers ONLY the part of the plan marked "you are writing for this part". 3 to 5 steps, and their minutes add up to
   that part's minutes. Follow the plan's own examples and numbers when it names them.
+- Put timing in the minutes field only. The renderer adds the time beside each step. Keep observations
+  or measurements in the lesson distinct from time allocated for instruction.
+- Your practice examples are teacher-led prompts. Give the examples here, without claiming they are
+  numbered questions, boxes or pages in a separately generated worksheet, activity or quiz.
 - One thing happens in a step, and the next step builds on it. Show the idea before the rule.
 - Everything in "write" is true and complete, in plain text: fractions as 5/8, mixed numbers as 1 1/6, × ÷ − for
   operations. No bold, no LaTeX, no brackets round instructions.

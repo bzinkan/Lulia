@@ -106,6 +106,16 @@
 .switcher button[aria-pressed="true"] { color: white; background: var(--action-terracotta); }
 .zoom { background: white; border: 1px solid #819990; }
 .paper .notice { margin-bottom: 10px; }
+.descriptions {
+  margin-bottom: 10px; padding: 0 12px; border-radius: 10px;
+  color: var(--text-dark); background: var(--warm-card); border: 1px solid #819990;
+}
+.descriptions summary { cursor: pointer; padding: 11px 0; font-size: 14px; font-weight: 700; }
+.descriptions summary:focus-visible { outline: 3px solid var(--action-focus); outline-offset: 2px; }
+.descriptions dl { padding-bottom: 12px; }
+.descriptions dt { font-weight: 700; color: var(--teal); }
+.descriptions dd { white-space: pre-line; overflow-wrap: anywhere; }
+.descriptions dd + dt { margin-top: 8px; }
 .split, .single { display: grid; gap: 10px; }
 .split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .single { grid-template-columns: minmax(0, 1fr); }

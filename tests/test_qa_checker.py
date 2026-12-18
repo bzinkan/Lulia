@@ -107,6 +107,17 @@ def test_a_defect_that_talks_itself_out_of_it_is_a_note():
     assert firm[0]["severity"] == "blocking"
 
 
+def test_wrong_nightly_count_overrides_clean_model_verdict(monkeypatch):
+    content = dict(SHEET, instructions="Answer two questions each night.")
+    order = dict(WO, output_template_id="homework_packet")
+    result, _ = _judge(monkeypatch, {"defects": []}, content=content, work_order=order)
+    assert result["checks"]["packet_schedule"]["pass"] is False
+    assert not crew.qa_verdict_passes(result)
+    content["instructions"] = "Answer one question each night."
+    result, _ = _judge(monkeypatch, {"defects": []}, content=content, work_order=order)
+    assert "packet_schedule" not in result["checks"]
+
+
 def test_score_is_computed_and_one_blocking_defect_is_under_the_bar():
     block = {"severity": "blocking"}
     note = {"severity": "minor"}

@@ -183,6 +183,10 @@ def _check(material, owner):
         raise Unavailable(f"{label} needs its teaching slides.")
     if not questions or len(questions) > 64 or not all(q.get("question_text") for q in questions):
         raise Unavailable(f"{label} needs a complete set of questions.")
+    if kind == "homework_packet":
+        from src.lms_agents.tools.template_renderer import packet_schedule_issues
+        if packet_schedule_issues(content):
+            raise Unavailable(f"Check the nightly directions and weekday labels on {label} against its printed pages.")
     if (week_figures.letter_problems(content)[0] or any(
             (q.get("visual") or {}).get("reveal") for q in questions)):
         raise Unavailable(f"Review the figures and hidden labels on {label} before sharing.")

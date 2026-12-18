@@ -1011,8 +1011,8 @@ def change_visual(request: Request, assignment_id: UUID, req: VisualChange,
                                                      package_revision=revision, support=support)
         main, linked = editions[0], editions[1:]
         if req.review is None:
-            return {"student_html": main.views["student_html"], "original_student_html": main.original,
-                    "support_previews": [worksheet_visual_pack.preview(e, req.number) for e in linked], "review": token}
+            return {**main.student_pages(req.action), "review": token,
+                    "support_previews": [worksheet_visual_pack.preview(e, req.number, req.action) for e in linked]}
         if req.plan_id:
             return worksheet_visual_pack.save(conn, row, req.number, main.content, main.views, token, linked)
         if not thread:

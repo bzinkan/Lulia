@@ -122,6 +122,16 @@ function StudentPreview({ copy, comparing, view, setView, actualSize, setActualS
       </div>
     </div>
     {comparing && !copy.changed && <p className={styles.notice}>{copy.reason}</p>}
+    {compare && (copy.beforeDescription || copy.afterDescription) &&
+      <details className={styles.descriptions}>
+        <summary>Read before and after descriptions</summary>
+        <dl>
+          <dt>Before</dt>
+          <dd>{copy.beforeDescription || 'No text description available.'}</dd>
+          <dt>After</dt>
+          <dd>{copy.afterDescription || 'No text description available.'}</dd>
+        </dl>
+      </details>}
     <div className={split ? styles.split : styles.single}>
       {(split || !comparing || (compare && view === 'before')) &&
         <div><p>Before · Current worksheet</p>

@@ -56,6 +56,24 @@ def test_previews_are_private_to_original_owner_class_and_unfiled_scope(monkeypa
     assert client.get(ROUTE, params={"ids": [unfiled]}).json() == {"items": []}
 
 
+def test_private_plan_preview_requires_current_approval_even_after_completion(monkeypatch):
+    teacher, _, room, _, _ = _classes()
+    monkeypatch.setitem(app.dependency_overrides, auth.require_teacher, lambda: teacher)
+    client = TestClient(app)
+    aid = _native(teacher, room)
+    plan = str(uuid4())
+    _sql("""INSERT INTO lesson_plans (plan_id, class_id, teacher_id, duration_type, status, plan_data)
+            VALUES (%s, %s, %s, 'week', 'complete', '{}')""", plan, room, teacher)
+    _sql("UPDATE assignments SET plan_id=%s WHERE assignment_id=%s", plan, aid)
+    params = {"ids": [aid], "class_id": room}
+    assert client.get(ROUTE, params=params).json() == {"items": []}
+    _sql("UPDATE lesson_plans SET approved_at=NOW() WHERE plan_id=%s", plan)
+    assert client.get(ROUTE, params=params).json()["items"] == [
+        {"id": aid, "version": 2, "prompt": "Draw a line."}]
+    _sql("UPDATE lesson_plans SET approved_at=NULL WHERE plan_id=%s", plan)
+    assert client.get(ROUTE, params=params).json() == {"items": []}
+
+
 def test_native_print_and_slides_show_only_student_visible_marks(monkeypatch):
     teacher, _, room, _, _ = _classes()
     monkeypatch.setitem(app.dependency_overrides, auth.require_teacher, lambda: teacher)

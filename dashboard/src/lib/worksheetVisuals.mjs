@@ -18,6 +18,15 @@ export function editorLabel(items) {
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const itemNumber = n => Number.isSafeInteger(n) && n > 0;
 
+function descriptions(page) {
+  // These are the server's student-safe transcripts, never image prompts, HTML, or answer fields.
+  const plain = value => text(value) && !/[<>]/.test(value) ? value.trim() : '';
+  return {
+    beforeDescription: plain(page.original_student_description),
+    afterDescription: plain(page.student_description),
+  };
+}
+
 // Only student pages from this response enter the comparison. A shortened list could hide a
 // linked version from the teacher, so do not offer a partial review or a partial save.
 export function visualPreview(assignment, number, action, result) {
@@ -33,18 +42,19 @@ export function visualPreview(assignment, number, action, result) {
   }
   const copies = [{
     id: 'class', label: pack ? 'Class worksheet' : 'Student worksheet', changed: true,
-    number, before, after: result.student_html,
+    number, before, after: result.student_html, ...descriptions(result),
   }];
   for (const copy of supports) {
     if (!text(copy?.profile) || !Object.hasOwn(supportProfiles, copy.profile) || copies.some(c => c.id === copy.profile)
         || !text(copy.label) || !text(copy.original_student_html) || !text(copy.student_html)) return null;
     const changed = copy.status === 'changed';
     if (changed !== (copy.student_html !== copy.original_student_html)) return null;
-    if (changed ? !itemNumber(copy.number)
+    if (changed ? copy.number !== number
       : copy.status !== 'skipped' || copy.number !== null || !text(copy.reason)) return null;
     copies.push({
       id: copy.profile, label: copy.label, changed, number: copy.number,
       reason: changed ? '' : copy.reason, before: copy.original_student_html, after: copy.student_html,
+      ...(changed && descriptions(copy)),
     });
   }
   return {

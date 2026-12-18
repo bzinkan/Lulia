@@ -29,12 +29,11 @@ _LABELS = {
 }
 
 
-def preview(edition, number):
+def preview(edition, number, action):
     profile = edition.row["work_order"]["week_version_profile"]
     skipped = edition.number is None
     return {"profile": profile, "label": _LABELS[profile], "status": "skipped" if skipped else "changed",
-            "number": edition.number, "original_student_html": edition.original,
-            "student_html": edition.views["student_html"],
+            "number": edition.number, **edition.student_pages(action),
             "reason": (f"This shorter copy omits question {number}. Its content stays the same." if skipped
                        else f"Question {number} changes on this copy.")}
 

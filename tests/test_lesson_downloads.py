@@ -325,6 +325,30 @@ def test_review_copy_and_minor_notes_are_signposted_without_checker_text(built):
     assert len(status["review_materials"]) == 1 and "PRIVATE" not in str(status)
 
 
+def test_homework_schedule_follows_actual_pages():
+    from src.lms_agents.tools.template_renderer import packet_schedule_issues
+    questions = [dict(question_number=i, question_text="Monday had 3 sightings. How many more did Tuesday have?")
+                 for i in range(1, 11)]
+    packet = dict(questions=questions, instructions="Complete two questions each night.")
+    assert not packet_schedule_issues(packet)
+    packet["questions"] = questions[:8]
+    assert len(packet_schedule_issues(packet)) == 1
+    packet["instructions"] = "Check your work each night."
+    questions[7]["question_text"] = "Thursday. Read the last two rows."
+    assert "Friday" in packet_schedule_issues(packet)[0]
+    questions[7]["question_text"] = "Friday Review: Read the last two rows."
+    assert not packet_schedule_issues(packet)
+
+
+def test_weekday_mismatch_holds_both_downloads(built):
+    built.update("UPDATE assignments SET content_json=jsonb_set(content_json,'{instructions}',%s) "
+                 "WHERE assignment_id=%s", Json("Solve 99 problems per night."), built.ids["homework_packet"])
+    status = built.get().json()
+    assert not status["ready"] and "nightly directions" in str(status)
+    assert built.get("/class.zip").status_code == 409
+    assert built.get("/teacher.zip").status_code == 409
+
+
 def test_refresh_race_and_size_guard_cannot_return_stale_data(built, monkeypatch):
     revision = built.get().json()["revision"]
     built.update("UPDATE assignments SET key_corrections=%s WHERE assignment_id=%s",

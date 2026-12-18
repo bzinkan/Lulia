@@ -52,7 +52,8 @@ def samples(cur, teacher_id, class_id, ids):
               AND COALESCE(length((a.content_json #> '{questions,0,visual}')::text),0) <= 4096
               AND (a.plan_id IS NULL OR EXISTS (
                     SELECT 1 FROM lesson_plans p WHERE p.plan_id=a.plan_id AND p.teacher_id=a.teacher_id
-                      AND p.class_id IS NOT DISTINCT FROM a.class_id AND p.status='complete'))""",
+                      AND p.class_id IS NOT DISTINCT FROM a.class_id AND p.status='complete'
+                      AND p.approved_at IS NOT NULL))""",
         {"teacher": teacher_id, "class": str(class_id) if class_id else None, "ids": [str(i) for i in ids]},
     )
     rows = cur.fetchall()

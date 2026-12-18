@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Package review** (2026-12-18). Check printed homework schedules during generation and again at download. Compare student-facing descriptions alongside worksheet previews, verify the selected question on every linked copy and restrict Library excerpts to approved packages.
+
 - **Linked visual edits and teacher review** (2026-12-18). Review every affected worksheet and shorter copy before one reversible pack edit. Choose shared science diagrams in Week Plan, add writing space, and inspect private first-question samples in Library. Grades explains missing evidence and key changes. The offline collection includes 16 additional diagram drafts.
 
 - **Live package trial** (2026-12-18). Fixed projection checks for claims above diagrams, repairs that could duplicate slides, missing printable checkboxes and currency blanks mistaken for math markup. Read the [scope, results and funding record](docs/K12_FIELD_TRIAL.md#complete-package-repeats).
