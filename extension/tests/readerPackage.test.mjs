@@ -88,26 +88,24 @@ test('insecure, Lulia and browser-internal tabs get toolbar guidance without inj
   }
 });
 
-test('an unfamiliar HTTPS site with no video falls through to scores in the isolated world', async () => {
+test('an unfamiliar HTTPS site never silently opens a score tool', async () => {
   const { click, calls } = toolbar();
   await click({ id: 7, url: 'https://school.example/report' });
   const scripts = calls.filter(([name]) => name === 'inject').map(([, options]) => options);
   assert.deepEqual(JSON.parse(JSON.stringify(scripts)), [
     { target: { tabId: 7 }, files: ['video-picker.js'], world: 'ISOLATED' },
-    { target: { tabId: 7 }, files: ['score-table.js'], world: 'ISOLATED' },
   ]);
 });
 
-test('vendor clicks classify in isolation before opening a vetted adapter', async () => {
+test('an unrecognized vendor page never falls through to a generic score tool or bypasses teacher review', async () => {
   for (const result of [undefined, 'unsupported', new Error('blocked by policy')]) {
     const { click, calls } = toolbar(result);
     await click({ id: 8, url: 'https://www.ixl.com/analytics/score-grid' });
     const injections = calls.filter(([name]) => name === 'inject');
-    assert.equal(injections.length, result instanceof Error ? 1 : result === 'unsupported' ? 3 : 2);
+    assert.equal(injections.length, 1);
     assert.deepEqual(JSON.parse(JSON.stringify(injections[0][1])), {target: {tabId: 8}, files: ['video-picker.js'], world: 'ISOLATED'});
-    if (injections[1]) assert.equal(injections[1][1].files[0], 'reader.js');
     const badge = calls.filter(([name]) => name === 'setBadgeText').at(-1)[1];
     assert.equal(badge.tabId, 8);
-    assert.equal(Boolean(badge.text), result instanceof Error);
+    assert.equal(badge.text, result instanceof Error ? '!' : '?');
   }
 });

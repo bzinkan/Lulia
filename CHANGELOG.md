@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Reader 1.5.0** (2026-12-17). Reader recognizes the OptionC class list, loaded gradebook and grade entry form. Other reports open with suggested names, assignment and score scale. Review the class and assignments together in Lulia. Switch sources on mixed pages, save an HMH lesson directly and look for the same three books as on the dashboard.
+
 - **Reader 1.4.0 for OptionC** (2026-12-17). Confirm different class and assignment labels, optionally remember a class in this Chrome profile and review each existing grade before replacing it. The teacher saves the changes in OptionC.
 
 - **Dismiss Classroom alerts** (2026-12-17). On Today and Grades, use **×** to clear one assignment or **Dismiss all** to clear the current class’s reminders, including Google Drive access requests and collapsed rows. Dismissing leaves grades, permissions and scheduled checks alone. New submissions, revised answers and new copies that need access can still appear.

@@ -600,7 +600,8 @@ function AddFromIxl() {
           </p>
           {(gradeClasses.length > 1 || otherSubjectClasses.length > 0 || noClassForReading
             || ixlSubjects.shown.length > 0 || ixlSubjects.more.length > 0) && (
-            <div className="rounded-2xl p-3 space-y-2" style={card}>
+            <details className="rounded-2xl p-3 space-y-2" style={card} open={noClassForReading || subjectMismatch || undefined}>
+              <summary className="cursor-pointer text-[13px] font-bold">Change class or subject</summary>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-extrabold mr-1" style={{ color: 'var(--text-dark)' }}>
                   {ixlGrade ? `Grade ${ixlGrade}` : 'Your classes'}:</span>
@@ -612,7 +613,7 @@ function AddFromIxl() {
                 {memory.hidden.length > 0 ? <>{' '}<button type="button" onClick={() => remember({ ...memory, hidden: [] })}
                   className="font-bold underline">Show hidden subjects</button></> : null}
               </p>
-            </div>
+            </details>
           )}
           {(subjectMismatch || misplaced) && !roster.length ? (
             <p role="alert" className="text-[13px] rounded-xl px-3 py-2" style={{ background: '#FDECEA', border: '1px solid #C2412D', color: '#8A2416' }}>
@@ -720,33 +721,40 @@ function AddFromIxl() {
                 </div>
               )}
 
-              <h2 className="font-extrabold text-[15px] pt-2" style={{ color: 'var(--text-dark)' }}>How you grade IXL</h2>
               {rule && (
-                <div className="flex flex-wrap items-end gap-3 text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>
-                  <label>Full credit at SmartScore
-                    <input type="number" min="1" max="100" value={rule.goal} className={`${field} block mt-1`} style={{ border: '1px solid var(--border)' }}
-                      onChange={(e) => setRule({ ...rule, goal: Math.max(1, Math.min(100, Number(e.target.value) || 80)) })} />
-                  </label>
-                  <label>or after this many questions
-                    <input type="number" min="1" max="2000" value={rule.questions || ''} placeholder="Off" disabled={noQuestions}
-                      className={`${field} block mt-1 disabled:opacity-50`} style={{ border: '1px solid var(--border)' }}
-                      onChange={(e) => setRule({ ...rule, questions: e.target.value ? Math.max(1, Math.min(2000, Number(e.target.value))) : null })} />
-                  </label>
-                  <label>Points
-                    <input type="number" min="1" max="1000" value={rule.points} className={`${field} block mt-1`} style={{ border: '1px solid var(--border)' }}
-                      onChange={(e) => setRule({ ...rule, points: Math.max(0.5, Math.min(1000, Number(e.target.value) || 10)) })} />
-                  </label>
-                  <label>Kind of work
-                    <select value={rule.category} className="block mt-1 rounded-lg px-2 py-1.5 text-[13px] font-bold" style={{ border: '1px solid var(--border)' }}
-                      onChange={(e) => setRule({ ...rule, category: e.target.value })}>
-                      {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                    </select>
-                  </label>
-                  <span className="text-[11.5px] font-semibold max-w-[300px]" style={{ color: 'var(--text-light)' }}>
-                    Otherwise the better of the two: SmartScore 60 of 80 is 75%{rule.questions ? `, 50 of ${rule.questions} questions is ${Math.round(5000 / rule.questions)}%` : ''}.
-                    Saved for this class.
-                  </span>
-                </div>
+                <details className="pt-2">
+                  <summary className="cursor-pointer text-[13px] font-bold">
+                    Full credit at SmartScore {rule.goal}
+                    {!noQuestions && rule.questions ? ` or ${rule.questions} questions` : ''}
+                    {' · '}{rule.points} points · {KINDS.find(([value]) => value === rule.category)?.[1]}
+                    <span className="ml-2 underline">Change grading rules</span>
+                  </summary>
+                  <div className="mt-2 flex flex-wrap items-end gap-3 text-[12.5px] font-bold" style={{ color: 'var(--text-mid)' }}>
+                    <label>Full credit at SmartScore
+                      <input type="number" min="1" max="100" value={rule.goal} className={`${field} block mt-1`} style={{ border: '1px solid var(--border)' }}
+                        onChange={(e) => setRule({ ...rule, goal: Math.max(1, Math.min(100, Number(e.target.value) || 80)) })} />
+                    </label>
+                    <label>or after this many questions
+                      <input type="number" min="1" max="2000" value={rule.questions || ''} placeholder="Off" disabled={noQuestions}
+                        className={`${field} block mt-1 disabled:opacity-50`} style={{ border: '1px solid var(--border)' }}
+                        onChange={(e) => setRule({ ...rule, questions: e.target.value ? Math.max(1, Math.min(2000, Number(e.target.value))) : null })} />
+                    </label>
+                    <label>Points
+                      <input type="number" min="1" max="1000" value={rule.points} className={`${field} block mt-1`} style={{ border: '1px solid var(--border)' }}
+                        onChange={(e) => setRule({ ...rule, points: Math.max(0.5, Math.min(1000, Number(e.target.value) || 10)) })} />
+                    </label>
+                    <label>Kind of work
+                      <select value={rule.category} className="block mt-1 rounded-lg px-2 py-1.5 text-[13px] font-bold" style={{ border: '1px solid var(--border)' }}
+                        onChange={(e) => setRule({ ...rule, category: e.target.value })}>
+                        {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                      </select>
+                    </label>
+                    <span className="text-[11.5px] font-semibold max-w-[300px]" style={{ color: 'var(--text-light)' }}>
+                      Otherwise the better of the two: SmartScore 60 of 80 is 75%{rule.questions ? `, 50 of ${rule.questions} questions is ${Math.round(5000 / rule.questions)}%` : ''}.
+                      Saved for this class.
+                    </span>
+                  </div>
+                </details>
               )}
             </div>
           )}

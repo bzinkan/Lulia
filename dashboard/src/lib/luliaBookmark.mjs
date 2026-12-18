@@ -7,7 +7,7 @@
 import { HMH_READER_SOURCE } from './hmhContents.mjs';
 import { IXL_READER_SOURCE } from './ixlGrid.mjs';
 import { OPTIONC_READER_SOURCE } from './optioncImport.mjs';
-import { readOptioncOverview } from './optioncOverview.mjs';
+import { optioncClassLabel, readOptioncOverview } from './optioncOverview.mjs';
 import { READER_FILL_SOURCE } from './readerGradeFill.mjs';
 import { FILL_SOURCE } from './schoolFill.mjs';
 
@@ -169,6 +169,8 @@ export function luliaBookmarkCode(origin, via = 'bookmark', action = '') {
     .replace('__HMH__', () => HMH_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__OPTIONC__', () => OPTIONC_READER_SOURCE.replace('__LULIA_ORIGIN__', () => origin))
     .replace('__OPTIONC_OVERVIEW__', () => overview)
+    .replace('__OPTIONC_CLASS__', () => action === 'import_grades'
+      ? '(' + optioncClassLabel + ')()' : 'classSelect?.selectedOptions[0]?.textContent')
     .replace('__FILL__', () => via === 'extension' ? READER_FILL_SOURCE : FILL_SOURCE.replace('__LULIA_ORIGIN__', () => origin));
   return ('(' + code.replace(/__LULIA_VERSION__/g, String(LULIA_BOOKMARK_VERSION)).replace(/__LULIA_VIA__/g, via) + ')()')
     .replace(/\s+/g, ' ');

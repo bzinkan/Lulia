@@ -3,9 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/components/AuthContext';
-import { useClassContext } from '@/components/ClassContext';
-import SupportFromReport from '@/components/gradebook/ScoreSupportReview';
-import ScoreFileImport from '@/components/gradebook/ScoreFileImport';
+import ReaderGradeReview from '@/components/gradebook/ReaderGradeReview';
 import { fetchReaderMode } from '@/lib/readerMode';
 import { READER_STORE_ID, SCORE_TABLE_CLAIM, SCORE_TABLE_PATH, TRANSFER_ID, reviewCsv,
   validScoreTable } from '@/lib/scoreTableImport.mjs';
@@ -16,14 +14,10 @@ export default function ScoreTablePage() {
 }
 
 function ScoreTableReview({ teacher }) {
-  const { classes, setActiveClassId } = useClassContext();
   const handoff = useRef(null);
   const [report, setReport] = useState(null);
   const [status, setStatus] = useState('waiting');
-  const [classId, setClassId] = useState('');
-  const [preview, setPreview] = useState(false);
-  const support = ['support', 'reteach'].includes(report?.action);
-  const destination = classes?.find((cls) => cls.class_id === classId);
+  const [saved, setSaved] = useState(null);
   const file = useMemo(() => report
     ? new File([reviewCsv(report)], 'Score table.csv', { type: 'text/csv' }) : null, [report]);
 
@@ -55,58 +49,35 @@ function ScoreTableReview({ teacher }) {
   }, [teacher?.onboarding_complete]);
 
   return (
-    <section className="mx-auto max-w-xl rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-5 sm:p-6">
-      <h1 className="font-serif text-[26px]">{report?.action === 'support' ? 'Who needs support?' : report?.action === 'reteach' ? 'Reteach a skill' : 'Read a score table'}</h1>
+    <section className="mx-auto max-w-3xl rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-5 sm:p-6">
+      <h1 className="font-serif text-[26px]">{report?.action === 'support' ? 'Who needs support?' : report?.action === 'reteach' ? 'Reteach a skill' : 'Import scores'}</h1>
       {status === 'waiting' && <p role="status" className="mt-3">Getting your selected scores…</p>}
-      {status === 'off' && <p role="status" className="mt-3">Score table imports are paused. You can still import a file.</p>}
+      {status === 'off' && <p role="status" className="mt-3">Reader imports are paused. You can still import a file.</p>}
       {status === 'retry' && <p role="status" className="mt-3">
         Open the score report and click Lulia Reader again to send a fresh copy.
       </p>}
       {status === 'ready' && <p className="mt-3">
-        Open a class score report, then choose Read a score table from the Lulia Reader icon in Chrome.
+        Open the class report, then click Lulia Reader in Chrome to review your scores.
       </p>}
-      {status === 'saved' && <p role="status" className="mt-3">Scores imported into <strong>{destination?.name}</strong>.</p>}
+      {status === 'saved' && <p role="status" className="mt-3">Scores imported into <strong>{saved?.name}</strong>.</p>}
       {report && (
         <div className="mt-3 space-y-3">
-          <p><strong>{report.title}</strong> · {report.rows.length} {report.rows.length === 1 ? 'row' : 'rows'} selected</p>
+          <p><strong>{report.title}</strong> · {report.rows.length} {report.rows.length === 1 ? 'student' : 'students'}</p>
           {report.partial && <p role="status">The source showed part of the report. Import the full file if you need the rest.</p>}
-          {report.skipped > 0 && <p role="status">{report.skipped} rows skipped because the name was blank or unreadable.</p>}
-          {classes?.length ? (
-            <form className="space-y-3" onSubmit={(event) => {
-              event.preventDefault();
-              if (destination) setPreview(true);
-            }}>
-              <label className="block text-sm font-bold">
-                {support ? 'Review scores for this class' : 'Import into this Lulia class'}
-                <select className="mt-1 block w-full rounded-xl border border-[var(--border)] bg-white px-3 py-2"
-                  value={classId} onChange={(event) => { setClassId(event.target.value); setPreview(false); }} required>
-                  <option value="">Choose a class</option>
-                  {classes.map((cls) => <option key={cls.class_id} value={cls.class_id}>{cls.name}</option>)}
-                </select>
-              </label>
-              <button type="submit" disabled={!destination}
-                className="action-primary rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-60">Review scores</button>
-            </form>
-          ) : <p>Add a class in Lulia, then return to your report and click the Reader again.</p>}
+          {report.skipped > 0 && <p role="status">{report.skipped} skipped because the name was blank or unreadable.</p>}
+          <ReaderGradeReview report={report} file={file}
+            onImport={() => setReport({ ...report, action: 'import_scores' })}
+            onSaved={destination => {
+              setSaved(destination);
+              setReport(null);
+              handoff.current = null;
+              setStatus('saved');
+            }} />
         </div>
       )}
       <Link href="/grades?view=gradebook" className="mt-4 inline-block font-bold text-[var(--coral)] underline">
         {status === 'saved' ? 'Open gradebook' : 'Open gradebook to import a file'}
       </Link>
-      {preview && destination && file && support && (
-        <SupportFromReport key={classId} intent={report.action} classroom={destination} file={file} title={report.title}
-          onImport={() => { setPreview(false); setReport({ ...report, action: 'import_scores' }); }} />
-      )}
-      {preview && destination && file && !support && (
-        <ScoreFileImport key={classId} classId={classId} initialFile={file} scoreTableTitle={report.title}
-          scoreTableClass={destination.name} onClose={() => setPreview(false)} onSaved={() => {
-            setPreview(false);
-            setReport(null);
-            handoff.current = null;
-            setStatus('saved');
-            setActiveClassId(classId);
-          }} />
-      )}
     </section>
   );
 }

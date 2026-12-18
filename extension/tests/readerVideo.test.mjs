@@ -146,3 +146,28 @@ test('expired instructional text is purged on wake and subsequent toolbar clicks
     assert.ok(t.memory.has('video-transfer:4'));
   }
 });
+
+test('score recognition has a document grant before startup and revokes it on failure', async () => {
+  for (const result of ['no-score-table', 'throw']) {
+    const t = setup();
+    await t.click();
+    let grant;
+    t.chrome.scripting.executeScript = async () => {
+      grant = t.memory.get('score-table-picker:7');
+      if (result === 'throw') throw Error();
+      return [{ result, documentId:'doc' }];
+    };
+    assert.ok((await t.select({}, {type:'reader-video-scores', action:'support'})).error);
+    assert.equal(grant?.documentId, 'doc');
+    assert.equal(grant.action, 'support');
+    assert.equal(t.memory.has('score-table-picker:7'), false);
+  }
+});
+
+test('vendor-only tabs cannot open a generic score tool via a stale message', async () => {
+  const t = setup();
+  const origin = 'https://nextgensms.optionc.com';
+  await t.listeners.click({ id:7, url:origin + '/view-myclass' });
+  assert.ok((await t.select({origin}, {type:'reader-video-scores'})).error);
+  assert.equal(t.scripts.length, 1);
+});

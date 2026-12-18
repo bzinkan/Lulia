@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
+import { verifyReaderLogo } from './smoke-reader-logo.mjs';
 import { readGrid } from '../../dashboard/src/lib/ixlGrid.mjs';
 import { readHmh } from '../../dashboard/src/lib/hmhContents.mjs';
 import { optioncMessage } from '../../dashboard/src/lib/optioncImport.mjs';
@@ -203,10 +204,11 @@ try {
   await Promise.all([mixed.close(), outside.close()]);
   const reading = await open('https://science.example/reading');
   const videoTools = await picker(reading, videoHost);
+  await verifyReaderLogo(reading, resolve(process.argv[2]));
   assert.ok(await videoTools.query('header svg.sky'));
   assert.ok(await videoTools.query('button[data-action="worksheet"] svg'));
   assert.ok(await videoTools.query('button[data-action="slide_deck"] svg'));
-  await videoTools.press('button[aria-label="More tools"]');
+  await videoTools.press('button[aria-label="Change source"]');
   await videoTools.press('button[data-action="article"]');
   assert.ok(await videoTools.query('[data-action="comprehension"]'));
   await videoTools.press('button[aria-label="Close"]');
@@ -319,21 +321,26 @@ try {
       for (let i = 0; i < index; i++) await page.keyboard.press('ArrowDown');
       await page.keyboard.press('Enter');
     }
-    return { press, select, query, dom };
+    async function ready(selector) {
+      for (let i = 0; i < 60; i++) {
+        const id = await query(selector);
+        if (id) return id;
+        await page.waitForTimeout(50);
+      }
+      assert.fail('Missing ' + selector + ' on ' + new URL(page.url()).pathname);
+    }
+    return { press, select, query, dom, ready };
   }
 
   const schoolReport = await open(practice + '/report');
   const scorePicker = await picker(schoolReport);
-  await scorePicker.press('button:first-of-type');
-  await scorePicker.select('table', 2);
-  await scorePicker.select('student', 1);
-  await scorePicker.select('score', 2);
+  await scorePicker.ready('section[data-ready]');
   await scorePicker.select('mode', 1);
   await scorePicker.dom.send('DOM.focus', { nodeId: await scorePicker.query('input[name="maximum"]') });
   await schoolReport.keyboard.insertText('10');
   await schoolReport.evaluate(() => document.querySelector('#practice tr:nth-child(2) td:nth-child(2)').prepend('1'));
   await scorePicker.press('button[type="submit"]');
-  const staleNotice = await scorePicker.dom.send('DOM.getOuterHTML', { nodeId: await scorePicker.query('div + p') });
+  const staleNotice = await scorePicker.dom.send('DOM.getOuterHTML', { nodeId: await scorePicker.query('[role="alert"]') });
   assert.match(staleNotice.outerHTML, /report changed/i);
   await schoolReport.evaluate(() => document.querySelector('#practice tr:nth-child(2) td:nth-child(2)').firstChild.remove());
   const reviewPage = context.waitForEvent('page');
@@ -355,14 +362,40 @@ try {
   });
   assert.equal(await send(review), null);
 
+  const choices = await open(practice + '/results');
+  await choices.setContent('<table><tr><th>Name</th><th>Locker</th><th>Practice</th><th>Exit ticket</th></tr>'
+    + '<tr><td>Alex Finch</td><td>107</td><td>5/10</td><td>90%</td></tr>'
+    + '<tr><td>Robin Moss</td><td>115</td><td>0/10</td><td>0%</td></tr></table>');
+  const multi = await picker(choices);
+  await multi.ready('section[data-ready]');
+  assert.equal(await multi.query('details[open]'), 0);
+  assert.ok(await multi.query('button[type=submit]:disabled'));
+  const assignments = await multi.dom.send('DOM.getOuterHTML', {nodeId: await multi.query('select[name=assignment]')});
+  assert.match(assignments.outerHTML, /Practice.*Exit ticket/);
+  assert.doesNotMatch(assignments.outerHTML, /Locker/);
+  await multi.select('assignment', 1);
+  await multi.ready('button[type=submit]:enabled');
+  const multiTab = context.waitForEvent('page');
+  await multi.press('button[type=submit]');
+  const result = await multiTab;
+  await waitForReview(result, '/grades/score-table#');
+  assert.deepEqual(await send(result), {
+    action: 'import_scores', title:'Practice', partial:false, skipped:0,
+    rows: [['Alex Finch','5/10'],['Robin Moss','0/10']],
+  });
+  await result.close();
+  await choices.close();
+
+  const staff = await open(practice + '/staff');
+  await staff.setContent('<table><tr><th>Name</th><th>Team</th></tr>'
+    + '<tr><td>Staff</td><td><span aria-hidden="true">90%</span></td></tr></table>');
+  const noScores = await picker(staff, videoHost);
+  assert.equal(await noScores.query('[data-action=import_scores]'), 0);
+  await staff.close();
   const accessibleReport = await open(practice + '/grid');
   for (const action of ['import_scores', 'support', 'reteach']) {
     const accessiblePicker = await picker(accessibleReport, 'lulia-score-table', action);
-    await accessiblePicker.press('button:first-of-type');
-    await accessiblePicker.select('table', 1);
-    await accessiblePicker.select('student', 1);
-    await accessiblePicker.select('score', 2);
-    await accessiblePicker.select('mode', 2);
+    await accessiblePicker.ready('button[type="submit"]:enabled');
     const accessibleReview = context.waitForEvent('page');
     await accessiblePicker.press('button[type="submit"]');
     const secondReview = await accessibleReview;
@@ -377,10 +410,7 @@ try {
   if (process.env.SCORE_TABLE_SCREENSHOT) {
     const shotPage = await open(practice + '/showcase');
     const shot = await picker(shotPage);
-    await shot.press('button:first-of-type');
-    await shot.select('table', 2);
-    await shot.select('student', 1);
-    await shot.select('score', 2);
+    await shot.ready('section[data-ready]');
     await shot.select('mode', 1);
     await shot.dom.send('DOM.focus', { nodeId: await shot.query('input[name="maximum"]') });
     await shotPage.keyboard.insertText('10');
@@ -442,6 +472,36 @@ try {
   }
   assert.ok(secondReceived, 'the Score Grid from the second source reaches its own receiver');
 
+  const classes = await open(optionc+'/view-myclass');
+  await classes.setContent('<h1>My Classes</h1><table><tr><th>Class Name</th><th>Teacher</th><th>Enrollment</th></tr><tr><td>Science</td><td>Sample</td><td>15</td></tr></table>');
+  const directory = await picker(classes, videoHost);
+  assert.equal(await directory.query('[data-action="import_scores"]'), 0);
+  assert.equal(await classes.locator('lulia-score-table').count(), 0);
+  const destination = classes.waitForURL(optionc + '/gradebook');
+  await directory.press('a[href="' + optionc + '/gradebook"]');
+  await destination;
+  await classes.setContent('<main><label>Class <select name="classId"><option>Practice Math</option></select></label><button>Go</button></main>');
+  const waiting = await picker(classes, videoHost);
+  assert.equal(await waiting.query('[data-action="import_grades"]'), 0);
+  await classes.evaluate(html => {
+    document.querySelector('button').onclick = () => {
+      document.querySelector('main').outerHTML = new DOMParser().parseFromString(html,'text/html').body.innerHTML;
+    };
+  }, optioncOverview(true).replace('name="classId"', ''));
+  await classes.getByRole('button', { name: 'Go' }).click();
+  await waiting.ready('button[data-action="import_grades"]');
+  const detected = await waiting.dom.send('DOM.getOuterHTML', {nodeId:await waiting.query('article')});
+  assert.match(detected.outerHTML, /Practice Math/);
+  assert.match(detected.outerHTML, /2 assignments/);
+  assert.doesNotMatch(detected.outerHTML, /Finch|Grove/);
+  if (process.env.READER_GRADEBOOK_SCREENSHOT) await classes.screenshot({path:process.env.READER_GRADEBOOK_SCREENSHOT});
+  await classes.evaluate(() => { document.querySelectorAll('main select')[1].selectedOptions[0].textContent = 'Different class'; });
+  await waiting.press('button[data-action="import_grades"]');
+  await waiting.ready('[role="alert"]:not(:empty)');
+  await waiting.press('button[aria-label="Close"]');
+  await classes.close();
+  console.log('Passed class directory, waiting gradebook and automatic split-report recognition.');
+
   const gradebook = await open(optionc+'/gradebook');
   const gradeWindow = gradebook.waitForEvent('popup');
   const importCards = await picker(gradebook, videoHost);
@@ -459,7 +519,7 @@ try {
   assert.equal(gradeReceipt.via,'extension');
 
   for (const split of [true, false]) {
-    await gradebook.setContent(optioncOverview(split));
+    await gradebook.setContent(split ? optioncOverview(true) : optioncOverview(false).replace('name="classId"', ''));
     const cards = await picker(gradebook, videoHost);
     assert.ok(await cards.query('button[data-action="import_grades"]'));
     assert.equal(await cards.query('button[data-action="fill_grades"]'), 0);
@@ -506,12 +566,12 @@ try {
 
   const program = await open(hmh+'/ui/#/discover/SCI');
   const programWindow = program.waitForEvent('popup');
-  await click(program);
+  await (await picker(program, videoHost)).press('button[data-action="hmh"]');
   const programReceipt = await receiveWithPopupFallback(program, programWindow, 'lulia-hmh-hello');
   assert.deepEqual(readHmh(programReceipt.reading).lessons.map(row=>row.title),['Clouds','Rain']);
   assert.equal(programReceipt.via,'extension');
   const ebook = await open(hmh+'/content/science/epub/SCI6/#original');
-  await click(ebook);
+  await (await picker(ebook, videoHost)).press('button[data-action="hmh"]');
   // Chrome may open another named window or reuse the previous HMH receiver.
   let bookResult;
   const retryBook = ebook.getByRole('button', { name:'Send to Lulia' });

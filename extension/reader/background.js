@@ -3,7 +3,7 @@ import { LULIA_ORIGIN, SCORE_TABLE_PATH, SCORE_TABLE_CLAIM, mapScoreTable, takeS
 import { READER_SOURCE_CLAIM, cleanReaderSource, readerSourceToken } from './readerSourceTransfer.mjs';
 import { READER_VIDEO_CLAIM, readerVideoToken, cleanReaderVideo } from './reader-video-data.mjs';
 
-const instructions = 'Open a video, article, PDF, lesson, score table, IXL Score Grid, HMH Ed or OptionC grades page.';
+const instructions = 'Open a video, article, PDF, lesson, score report, IXL Score Grid, HMH Ed or OptionC grades page.';
 const transfers = new Map();
 const fillKey = tabId => 'optionc-fill:' + tabId;
 const pickerKey = (tabId) => 'score-table-picker:' + tabId;
@@ -33,17 +33,24 @@ async function feedback(tabId, text, title) {
 }
 
 async function showScorePicker(tabId, origin, documentId, action) {
-  const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
-  const [picker] = await chrome.scripting.executeScript({ target, files: ['score-table.js'], world: 'ISOLATED' });
-  if (picker?.result !== 'score-table-ready' || !picker.documentId) {
-    await feedback(tabId, '?', instructions);
-    return { error: 'No score table found on this page.' };
-  }
+  const url = sourcePage(origin);
+  if (!url || vendorPage(url) || !documentId) return { error: instructions };
+  // Recognition asks for the saved layout during injection. Scope it to this
+  // document before starting, and revoke immediately if startup fails.
+  const key = pickerKey(tabId);
   await chrome.storage.session.set({
-    [pickerKey(tabId)]: { documentId: picker.documentId, origin, action: action || 'import_scores', expires: Date.now() + 30 * 60_000 },
+    [key]: { documentId, origin, action: action || 'import_scores', expires: Date.now() + 30 * 60_000 },
   });
-  await feedback(tabId, '', 'Read a score table');
-  return {};
+  try {
+    const target = { tabId, documentIds: [documentId] };
+    const [picker] = await chrome.scripting.executeScript({ target, files: ['score-table.js'], world: 'ISOLATED' });
+    if (picker?.result === 'score-table-ready' && picker.documentId === documentId) {
+      await feedback(tabId, '', 'Review student scores');
+      return {};
+    }
+  } catch { /* The page may have closed or navigated. */ }
+  await chrome.storage.session.remove(key);
+  return { error: 'Open a report showing student names and scores, or import its file in Lulia.' };
 }
 
 const videoPicker = (tabId) => 'video-picker:' + tabId;
@@ -85,18 +92,12 @@ chrome.action.onClicked.addListener(async (tab) => {
       await feedback(tab.id, '', 'Choose a classroom activity');
       return;
     }
-    if (vendorPage(url)) {
-      const [vendor] = await chrome.scripting.executeScript({ target, files: ['reader.js'], world: /(^|\.)optionc\.com$/.test(url.hostname) ? 'ISOLATED' : 'MAIN' });
-      if (vendor && vendor.result !== 'unsupported') {
-        await feedback(tab.id, '', 'Run Lulia Reader on this page');
-        return;
-      }
-    }
+    // No page match is never permission to read another table or run a vendor script.
     if (/\.pdf$/i.test(url.pathname)) return await openManual();
-    await showScorePicker(tab.id, url.origin);
+    await feedback(tab.id, '?', instructions);
   } catch {
     if (!vendorPage(url)) await openManual().catch(() => {});
-    await feedback(tab.id, '!', 'Chrome could not run Lulia Reader here. You can import a file in Lulia.');
+    await feedback(tab.id, '!', 'Chrome could not open Reader here. Try the original page or import a file in Lulia.');
   }
 });
 
@@ -129,7 +130,7 @@ async function vendorAction(action, sender) {
 // The student report picker and video picker have distinct document grants and destinations.
 async function videoMessage(message, sender) {
   const key = videoPicker(sender.tab.id);
-  const error = { error: 'Click Lulia Reader again on the video page.' };
+  const error = { error: 'Reopen Lulia Reader on the page to try again.' };
   if (busy.has(key)) return error;
   busy.add(key);
   try {
@@ -206,7 +207,9 @@ function validLayout(layout) {
 async function pickerMessage(message, sender) {
   const key = pickerKey(sender.tab.id);
   const source = (await chrome.storage.session.get(key))[key];
-  if (!source || source.documentId !== sender.documentId || source.origin !== sender.origin || source.expires <= Date.now()) {
+  const url = sourcePage(sender.origin);
+  if (!url || vendorPage(url) || !source || source.documentId !== sender.documentId
+      || source.origin !== sender.origin || source.expires <= Date.now()) {
     return { error: 'Click the Lulia Reader icon on the report again.' };
   }
   await trustedStorage;
@@ -247,7 +250,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   }
   if (['reader-video-select', 'reader-video-scores', 'reader-source-select', 'reader-vendor'].includes(message?.type)) {
     discardExpiredTransfers().catch(() => {});
-    videoMessage(message, sender).then(reply, () => reply({ error: 'Click Lulia Reader again on the video page.' }));
+    videoMessage(message, sender).then(reply, () => reply({ error: 'Reopen Lulia Reader on the page to try again.' }));
     return true;
   }
   if (!['score-table-layout', 'score-table-forget', 'score-table-review'].includes(message?.type)
@@ -265,7 +268,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
 });
 
 chrome.tabs.onUpdated?.addListener((tabId, change) => {
-  if (change.status === 'loading' || change.url) chrome.storage.session.remove(fillKey(tabId)).catch(() => {});
+  if (change.status === 'loading' || change.url) chrome.storage.session.remove([fillKey(tabId), pickerKey(tabId), videoPicker(tabId)]).catch(() => {});
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
