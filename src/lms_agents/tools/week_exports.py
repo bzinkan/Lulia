@@ -125,8 +125,10 @@ def week_view(plan: dict, class_row: dict | None, materials: list[dict] | None =
                 kind = _text(item.get("template"))
                 label = TEMPLATE_NAMES.get(kind, kind.replace("_", " ").capitalize() or "Material")
                 title = _text(item.get("title")) or "untitled"
-                prefixed = title.casefold().startswith(label.casefold() + ":") or title.casefold() == label.casefold()
-                mats.append(title if prefixed else f"{label}: {title}")
+                labeled = (title.casefold().startswith(label.casefold() + ":")
+                           or title.casefold().endswith(" — " + label.casefold())
+                           or title.casefold() == label.casefold())
+                mats.append(title if labeled else f"{label}: {title}")
         else:
             mats = [TEMPLATE_NAMES.get(str(wo.get("output_template_id") or ""), "Material") + " (not made yet)"
                     for wo in d.get("work_orders") or [] if isinstance(wo, dict)]
@@ -312,6 +314,7 @@ def week_xlsx(view: dict) -> bytes:
 def week_docx(view: dict) -> bytes:
     """The week's lesson plans as a Word file (Google Docs converts the same file)."""
     from docx import Document
+    from docx.oxml import OxmlElement
     from docx.shared import Inches, Pt
 
     from src.lms_agents.tools.assignment_docx import _rgb, _run, _shade
@@ -341,8 +344,19 @@ def week_docx(view: dict) -> bytes:
         _run(doc.add_paragraph(), view["rationale"], italic=True)
 
     def table(head: list[str], rows: list[list[str]], widths: list[float]):
+        if "Standards" in head:
+            column = head.index("Standards")
+            if not any(values[column] for values in rows):
+                # Give that space back to the lesson description. Never drop a specified code.
+                head.pop(column)
+                widths[column-1] += widths.pop(column)
+                for values in rows:
+                    values.pop(column)
         grid = doc.add_table(rows=1, cols=len(head))
         grid.style = "Table Grid"
+        grid.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+        for i, width in enumerate(widths):
+            grid.columns[i].width = Inches(width)
         for i, label in enumerate(head):
             cell = grid.rows[0].cells[i]
             cell.text = ""
@@ -354,6 +368,7 @@ def week_docx(view: dict) -> bytes:
                 cells[i].text = ""
                 _run(cells[i].paragraphs[0], value, size=10)
         for row in grid.rows:
+            row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
             for i, width in enumerate(widths):
                 row.cells[i].width = Inches(width)
         return grid
@@ -369,7 +384,9 @@ def week_docx(view: dict) -> bytes:
 
     for day in view["days"]:
         heading = f"{day['day']}" + (f", {long_date(_date(day['date']))}" if day["date"] else "")
-        doc.add_heading(heading, level=2)
+        start = doc.add_heading(heading, level=2)
+        if len(view["days"]) > 1:
+            start.paragraph_format.page_break_before = True
         _run(doc.add_paragraph(), day["title"], size=13, bold=True)
         about = day["topic"] or day["pacing"]
         if about and about != day["title"]:
