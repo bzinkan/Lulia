@@ -8,6 +8,7 @@
 .lead, .hint { color: var(--text-mid); }
 .lead { margin-top: 6px; font-size: 15px; }
 .hint, .count { font-size: 13px; }
+.workspace .section { background: transparent; }
 .section + .section { margin-top: 25px; }
 .sectionHeading { align-items: baseline; gap: 8px; margin-bottom: 10px; }
 .sectionHeading h2 { font-size: 25px; line-height: 1.25; }
@@ -38,8 +39,8 @@
 .dialog label.field, .dialog legend { display: block; margin: 12px 0 4px; font-weight: 800; font-size: 14px; }
 .field input, .field select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; font-weight: 500; background: var(--cream); border: 1px solid #bca995; border-radius: 9px; }
 .checks { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px 12px; }
-.checks label { display: flex; align-items: center; gap: 6px; font-size: 14px; }
-.checks input { accent-color: var(--action-terracotta); }
+.checks label { min-height: 40px; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.checks input { width: 18px; height: 18px; flex: none; accent-color: var(--action-terracotta); }
 .dialog .actions { justify-content: flex-end; margin-top: 18px; }
 .danger { margin-right: auto; color: #963a28; }
 .error { color: #8b3529; margin-block: 10px; }

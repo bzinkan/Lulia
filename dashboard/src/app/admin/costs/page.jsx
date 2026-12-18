@@ -34,7 +34,9 @@ export default function AdminCosts() {
 
       {costs.unmeasured > 0 && (
         <p role="status" className="mb-4 text-sm">
-          {costs.unmeasured} calls have no verified price or usage. Totals omit those calls.
+          {costs.unmeasured === 1
+            ? 'Totals exclude one call with missing price or usage data.'
+            : `Totals exclude ${costs.unmeasured} calls with missing price or usage data.`}
         </p>
       )}
       {allowance && (
@@ -50,7 +52,7 @@ export default function AdminCosts() {
             </p>
             <p className="text-sm mt-2" style={{ color: 'var(--text-mid)' }}>
               This month’s assignment-linked OpenAI spend includes unused drafts. It is divided by {allowance.used_resources} distinct
-              completed resources with a recorded export or send. Repeated exports count once.
+              completed {allowance.used_resources === 1 ? 'resource' : 'resources'} with a recorded export or send. Repeated exports count once.
             </p>
           </Card>
           <Card title="What the calls covered">
@@ -70,7 +72,7 @@ export default function AdminCosts() {
 
       <div className="grid lg:grid-cols-2 gap-4">
         <Card title="Top teachers by AI cost">
-          {costs.top_teachers.length === 0 ? <Empty>No AI use this month.</Empty> : (
+          {costs.top_teachers.length === 0 ? <Empty>{costs.ai_calls_month ? 'No costs assigned to teachers yet.' : 'No AI use this month.'}</Empty> : (
             costs.top_teachers.map((t) => (
               <Row key={t.teacher_id}
                 label={<Link href={`/admin/teachers/${t.teacher_id}`} className="hover:underline">{t.name}</Link>}
