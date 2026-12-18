@@ -1,6 +1,6 @@
 'use client';
 import ExportIcon from '@/components/exports/ExportIcon';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Printer, FileDown, KeyRound, ExternalLink, Loader2, AlertCircle, Sparkles, FileText, Check, Flag, ShieldCheck, Palette,
@@ -21,56 +21,10 @@ import { stagesFor } from '@/lib/materialView.mjs';
 import { LEVELS, fileShownFirst } from '@/lib/makeChoices.mjs';
 import ProjectionDeck from '@/components/sheets/ProjectionDeck';
 import WorksheetLayout from './WorksheetLayout';
+import VisualEditor from '@/components/sheets/VisualEditor';
+import SheetFrame from '@/components/sheets/SheetFrame';
 import { canAdjustLayout } from '@/lib/worksheetLayout.mjs';
 import VideoWorksheetSource, { VideoAnswerKey } from './VideoWorksheetSource';
-
-// The stored sheet is a fixed-width print document. Fit its printed pages only
-// in this screen preview, keeping the document used for printing and scans intact.
-function SheetFrame({ title, html, focusNumber }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const frame = ref.current;
-    function fit() {
-      const doc = frame.contentDocument;
-      const available = doc?.documentElement?.clientWidth;
-      if (!available) return;
-      const pages = Array.from(doc.querySelectorAll('.page'));
-      const paper = Math.max(0, ...pages.map(page => page.offsetWidth));
-      if (!paper) return;
-      if (!doc.querySelector('style[data-lulia-preview]')) {
-        const style = doc.createElement('style');
-        style.dataset.luliaPreview = '';
-        style.textContent = '@media screen {body {zoom: var(--lulia-preview-scale, 1)}}';
-        doc.head.appendChild(style);
-      }
-      doc.documentElement.style.setProperty('--lulia-preview-scale', String(Math.min(1, available / paper)));
-    }
-    function focusItem() {
-      fit();
-      if (!focusNumber) return;
-      const doc = frame.contentDocument;
-      const marker = Array.from(doc?.querySelectorAll('.question .qnum') || [])
-        .find(el => el.textContent.trim() === String(focusNumber));
-      const question = marker?.closest('.question');
-      if (question) {
-        question.style.outline = '2px solid #24827b';
-        question.style.outlineOffset = '3px';
-        frame.contentWindow.scrollTo(0, question.getBoundingClientRect().top + frame.contentWindow.scrollY - 24);
-      }
-    }
-    frame.addEventListener('load', focusItem);
-    const observer = new ResizeObserver(fit);
-    observer.observe(frame);
-    focusItem();
-    return () => {
-      observer.disconnect();
-      frame.removeEventListener('load', focusItem);
-    };
-  }, [html, focusNumber]);
-
-  return <iframe key={focusNumber} ref={ref} title={title} srcDoc={html} sandbox="allow-same-origin"
-    className="cw-print-preview block w-full bg-white border-0" />;
-}
 
 // Suggestion chips under a finished sheet. Each is a plain refine message; a
 // chip that switches to a template is hidden while that template is on screen.
@@ -658,11 +612,13 @@ export default function ArtifactPane({
               {chip.text}
             </button>
           ))}
-          {!blocked && tab === 'student' && threadId && onLayoutSave && canAdjustLayout(assignment, threadClassId) && (
+          {!blocked && tab === 'student' && threadId && onLayoutSave && canAdjustLayout(assignment, threadClassId) && <>
+            <VisualEditor key={'visual-' + artifactId} assignment={assignment} threadId={threadId}
+              disabled={sending || !!busy || !!printing} onSave={onLayoutSave} />
             <WorksheetLayout key={artifactId} assignment={assignment} Frame={SheetFrame}
               endpoint={'/api/v1/create/threads/' + threadId + '/worksheet-layout/' + artifactId}
               disabled={sending || !!busy || !!printing} onSave={onLayoutSave} />
-          )}
+          </>}
           {!isDeck && !isGuide && !isActivity && <LookChip key={artifact.assignment_id} onRememberLook={onRememberLook} artifact={artifact} disabled={sending} onLook={onLook} />}
           {!isActivity && restChips.length > 0 && (
             <button type="button" aria-expanded={moreChips} onClick={() => setMoreChips((open) => !open)}

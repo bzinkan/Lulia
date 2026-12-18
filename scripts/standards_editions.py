@@ -126,14 +126,251 @@ def _oregon(body):
                 yield (match[1],), line, " ".join(words)
 
 
+
+_CO_CONTENT = {
+    "ELA": ("Reading, Writing, and Communicating", "RW"),
+    "Math": ("Mathematics", "MA"),
+    "Science": ("Science", "SC"),
+    "Social Studies": ("Social Studies", "SS"),
+}
+_CO_GRADE = dict(zip(
+    ("Kindergarten", "First Grade", "Second Grade", "Third Grade", "Fourth Grade", "Fifth Grade",
+     "Sixth Grade", "Seventh Grade", "Eighth Grade", "Middle School", "High School",
+     "Ninth / Tenth Grade Band", "Eleventh / Twelfth Grade Band"),
+    (*GRADES[:9], "MS", "HS", "H1", "H2"), strict=True,
+))
+_CO_BANDS = {**_BANDS, "H1": GRADES[9:11], "H2": GRADES[11:]}
+
+
+def _colorado(body, subject):
+    """One GLE, often repeated on many evidence, inquiry and skills rows."""
+    from openpyxl import load_workbook
+
+    book = load_workbook(BytesIO(body), read_only=True)
+    title, prefix = _CO_CONTENT[subject]
+    known = {}
+    try:
+        rows = book.active.values
+        if next(rows)[8:10] != ("Grade Level Expectation", "GLE Code"):
+            raise ValueError("Expected Colorado grade-level expectations")
+        for row in rows:
+            if row[0] != title:
+                raise ValueError("Unexpected Colorado subject")
+            if row[1] == "Preschool" or (subject == "Math" and row[1] == "High School"):
+                continue  # The agency lists a separate high school math revision.
+            grade, text, code = _CO_GRADE.get(row[1]), row[8], row[9]
+            if not grade or not code.startswith(f"{prefix}.{grade}."):
+                raise ValueError(f"{code}: conflicting Colorado grade or subject")
+            number = code[3:] if subject == "Math" else code.rsplit(".", 1)[1]
+            if not text.startswith(number + ". ") or known.setdefault(code, text) != text:
+                raise ValueError(f"{code}: inconsistent Colorado expectation")
+    finally:
+        book.close()
+    for code, text in known.items():
+        grade = code.split(".")[1]
+        yield _CO_BANDS.get(grade, (grade,)), code, text.split(". ", 1)[1]
+
+
+def _oregon_science(body):
+    """Use the grade tabs. The combined sheet mislabels grade 1 engineering as kindergarten."""
+    from openpyxl import load_workbook
+
+    book = load_workbook(BytesIO(body), read_only=True)
+    tabs = {f"Grade {g}": g for g in GRADES[:6]}
+    tabs.update({"Middle School": "MS", "High School": "HS"})
+    try:
+        for name, grade in tabs.items():
+            for row in book[name].values:
+                if not row[2] or row[2] == "Standard Code":
+                    continue
+                code = row[2].strip()
+                if str(row[1]).strip() != grade or not re.fullmatch(rf"{grade}\.[A-Z]+\d\.\d+", code):
+                    raise ValueError(f"{code}: conflicting Oregon grade")
+                # The legend identifies trailing marks for engineering, climate and changed wording.
+                yield _BANDS.get(grade, (grade,)), code, row[5].strip().rstrip("*^†")
+    finally:
+        book.close()
+
+
+def _blocks(body, first, last):
+    """Read the publisher's text blocks, dropping layout-only line breaks."""
+    import pymupdf
+
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for number in range(first, last+1):
+            yield number, [" ".join(b[4].split()) for b in doc[number-1].get_text("blocks") if b[4].strip()]
+
+
+def _north_dakota_science(body):
+    """The official PDF has distinct high school identifiers missing from the CASE package."""
+    engineering = {}
+    for page, blocks in _blocks(body, 17, 247):
+        text = " ".join(blocks)
+        _, section, after = text.partition("Performance Standard ")
+        if not section:
+            continue
+        if page == 39:
+            # This page stores its statement before the label, after the appendix link, in reading order.
+            if after != "1-ESS1-2" or not blocks[-2].endswith("Performance Standard"):
+                raise ValueError("Unexpected layout for 1-ESS1-2")
+            after += " " + blocks[-2].removesuffix("Performance Standard").strip()
+        entry = re.split(r"Clarification Statement|Assessment Boundary|Disciplinary Core Idea", after, 1)[0].strip()
+        match = re.fullmatch(r"((K-2|K|[1-5]|MS|HS)-[A-Z]+\d-\d+) (.+\.)", entry)
+        if not match:
+            raise ValueError(f"Unexpected North Dakota performance standard on page {page}")
+        code, grade, statement = match.groups()
+        if grade == "K-2":
+            # Each of the three engineering pages is printed in all three grades.
+            repeated = engineering.setdefault(code, [])
+            repeated.append(statement)
+            if len(repeated) > 1:
+                continue
+        yield _BANDS.get(grade, (grade,)), code, statement
+    if len(engineering) != 3 or any(len(v) != 3 or len(set(v)) != 1 for v in engineering.values()):
+        raise ValueError("Inconsistent North Dakota engineering expectations")
+
+
+def _oklahoma_science(body):
+    """The K–8 expectation is a complete block above its clarification and assessment bounds."""
+    for page, blocks in _blocks(body, 11, 118):
+        for i, block in enumerate(blocks):
+            if match := re.fullmatch(r"(([K1-8])\.[A-Z]+\d\.\d+) (.+)", block):
+                code, grade, text = match.groups()
+                # The asterisk is the publication's engineering marker. 8.LS1.4 lacks a final period.
+                text = text.removesuffix("*")
+                if (not blocks[i+1].startswith("Clarification Statement")
+                        or (not text.endswith(".") and code != "8.LS1.4")):
+                    raise ValueError(f"Unexpected Oklahoma science layout on page {page}")
+                yield (grade,), code, text
+
+
+def _lines(body, first, last):
+    """Preserve column placement to separate source identifiers from prose and cross-references."""
+    import pymupdf
+
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for number in range(first, last+1):
+            for block in doc[number-1].get_text("dict", flags=0)["blocks"]:
+                for line in block["lines"]:
+                    text = "".join(span["text"] for span in line["spans"]).strip()
+                    if text:
+                        yield number, line["bbox"][0], text
+
+
+_SCIENCE_CODE = re.compile(r"^((K-2|3-5|K|[1-5]|MS|HS)-[A-Z]+\d-\d+)\b\s*(.*)")
+
+
+def _wyoming_science(body):
+    # An engineering identifier can contain a band but occurs under a single grade heading.
+    heading = re.compile(r"^(Kindergarten|Grade [1-5]|Middle School|High School) Science Content")
+    source_grade = {"Kindergarten": "K", "Middle School": "MS", "High School": "HS"}
+    grade = None
+    lines = iter(_lines(body, 2, 14))
+    for page, _, line in lines:
+        if match := heading.match(line):
+            grade = source_grade.get(match[1], match[1][-1])
+        if match := _SCIENCE_CODE.match(line):
+            code, band, text = match.groups()
+            if grade != band and grade not in _BANDS.get(band, ()):
+                raise ValueError(f"{code}: conflicting Wyoming grade")
+            while not text.endswith("."):
+                n, _, tail = next(lines, (None, None, ""))
+                if n != page or tail.startswith("•") or _SCIENCE_CODE.match(tail):
+                    raise ValueError(f"{code}: incomplete Wyoming statement")
+                text += " " + tail
+            yield _BANDS.get(grade, (grade,)), code, text
+
+
+def _south_dakota_science(body):
+    # A reference to another expectation inside an alignment note is in the right column.
+    copies = {}
+    rows = list(_lines(body, 11, 40))
+    for i, (_, x, line) in enumerate(rows):
+        if x > 80 or not (match := _SCIENCE_CODE.match(line)):
+            continue
+        code, band, text = match.groups()
+        for _, left, tail in rows[i+1:]:
+            if left < 80 or "(SEP" in text or "Alignment may" in text:
+                break
+            text += " " + tail
+        text = re.split(r"\(SEP|Alignment may", text, 1)[0].strip()
+        if not text.endswith("."):
+            raise ValueError(f"{code}: incomplete South Dakota performance expectation")
+        if band in ("K-2", "3-5"):
+            repeated = copies.setdefault(code, [])
+            repeated.append(text)
+            if len(repeated) > 1:
+                continue
+        yield _BANDS.get(band, (band,)), code, text
+    if len(copies) != 6 or any(len(v) != 3 or len(set(v)) != 1 for v in copies.values()):
+        raise ValueError("Inconsistent South Dakota engineering expectations")
+
+
+def _south_dakota_ela(body):
+    # Page 62 finishes 11-12.SL.6. Cross-disciplinary literacy starts on page 63.
+    code = re.compile(r"(K|[1-8]|9-10|11-12)\.(?:RL|RI|RF|W|SL|L)\.\d+")
+    rows = []
+    for page, left, line in _lines(body, 7, 62):
+        if 36 <= page <= 40:
+            # Grade 6 prints 5.RI.5 again on page 37. Never guess its intended identifier.
+            continue
+        if line.startswith("Adopted April") or "South Dakota English Language Arts Standards |" in line:
+            continue
+        if left < 81:
+            if match := code.fullmatch(line):
+                rows.append((match[1], line, []))
+            elif not (line.endswith(("Standards", "Grade")) or line == "Kindergarten"):
+                raise ValueError("Unexpected South Dakota ELA identifier")
+        else:
+            rows[-1][2].append(line)
+    for grade, name, words in rows:
+        text = " ".join(words)
+        if not text.startswith(("Not applicable to literature", "Begins in grade")):
+            yield _BANDS.get(grade, (grade,)), name, text
+
+
+def _kansas_science(body):
+    """Only numbered performance expectations, before the brackets with assessment guidance."""
+    import pymupdf
+
+    code = re.compile(r"^((K-2|3-5|K|[1-5]|MS|HS)-[A-Z]+\d-\d+)\.\s*(.*)")
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for number in range(4, len(doc)):
+            lines = [s.strip() for s in doc[number].get_text().splitlines() if s.strip()]
+            for i, line in enumerate(lines):
+                if match := code.match(line):
+                    name, band, text = match.groups()
+                    for tail in lines[i+1:]:
+                        if ("[" in text or code.match(tail) or "The performance expectations" in tail
+                                or "Science and Engineering Practices" in tail):
+                            break
+                        text += " " + tail
+                    text = text.split("[", 1)[0].strip().removesuffix("*")
+                    if not text.endswith("."):
+                        raise ValueError(f"{name}: incomplete Kansas performance expectation")
+                    yield _BANDS.get(band, (band,)), name, text
+
+
+_SUBJECT_READERS = {
+    ("OR", "Math"): _oregon,
+    ("OR", "Science"): _oregon_science,
+    ("ND", "Science"): _north_dakota_science,
+    ("WY", "Science"): _wyoming_science,
+    ("OK", "Science"): _oklahoma_science,
+    ("SD", "Science"): _south_dakota_science,
+    ("SD", "ELA"): _south_dakota_ela,
+    ("KS", "Science"): _kansas_science,
+}
+
+
 def statements(state, subject, url, body):
     """Return the explicitly covered grades, preserving band membership and source wording."""
-    if state == "OR" and subject == "Math":
-        rows = _oregon(body)
+    if reader := _SUBJECT_READERS.get((state, subject)):
+        rows = reader(body)
     elif state == "GA":
         rows = _georgia(body, subject, url)
     else:
-        rows = {"CA": _california, "NJ": _new_jersey}[state](body, subject)
+        rows = {"CA": _california, "NJ": _new_jersey, "CO": _colorado}[state](body, subject)
     out, seen = {}, set()
     for grades, code, statement in rows:
         code = code.strip().replace("–", "-")

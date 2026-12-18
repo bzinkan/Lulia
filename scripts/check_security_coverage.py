@@ -39,7 +39,7 @@ TEACHER = {
     "google_exports": "office_exports", "google_generate": "google_everywhere",
     "google_integration_sync": "google_integration_sync", "gradebook": "gradebook", "grading": "grade_review",
     "history": "critical_paths", "images": "private_files", "knowledge": "critical_paths",
-    "library": "created_library", "lulia": "lulia_alongside", "next_week": "next_week_reopen",
+    "lesson_downloads": "lesson_downloads", "library": "created_library", "lulia": "lulia_alongside", "next_week": "next_week_reopen",
     "onboarding": "onboarding_classes", "own_days": "own_days", "own_sheets": "own_sheets",
     "paper_comments": "paper_comments", "plans": "plan_ahead", "prebuilt_activities": "prebuilt_activities",
     "prebuilt_worksheets": "worksheet_library", "quality": "quality_own_versions",

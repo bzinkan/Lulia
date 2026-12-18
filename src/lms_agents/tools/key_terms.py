@@ -25,7 +25,7 @@ from copy import deepcopy
 from typing import Any, Optional
 from uuid import uuid4
 
-from src.lms_agents.tools import reader_text
+from src.lms_agents.tools import lesson_collection, reader_text
 
 log = logging.getLogger(__name__)
 
@@ -441,7 +441,7 @@ def _for_section(plan: dict, work_order: dict) -> str:
     meanings = plan.get("descriptions") or {}
     if codes:
         lines.append("- Standards that serve it:" + "".join(f"\n  - {c}: {meanings.get(c, '')[:300]}".rstrip(": ") for c in codes[:12]))
-    return "\n".join(lines)
+    return "\n".join(lines) + lesson_collection.reference(work_order)
 
 
 def _lessons_section(plan: dict) -> str:
@@ -466,9 +466,8 @@ def build_prompt(work_order: dict, plan: dict, *, constraints: dict, plans: list
     sections = [_for_section(plan, work_order), _lessons_section(plan),
                 "HOW MANY\n" + "\n".join(f"- lesson {i}: {g['count']} terms" for i, g in enumerate(plan["groups"], 1))]
     if work_order.get("guided_notes") and work_order.get("lesson_collection"):
-        from src.lms_agents.tools.lesson_collection import guidance
         sections.append("Use the approved lesson terms first, then other key words for this objective. "
-                        "Definitions are for the teacher's copy only." + guidance(work_order))
+                        "Definitions are for the teacher's copy only. Keep the student copy blank.")
     if limits.strip():
         sections.append(limits.strip())
     if work_order.get("picture_notes"):     # a picture the teacher pasted, in words (Phase 144)
@@ -616,7 +615,22 @@ def settle(raw: Any, plan: dict, work_order: dict, constraints: dict) -> tuple[d
         "unit": plan.get("name"),
         "groups": [g for g in groups if g["terms"]],
     }
-    return number(content), errors
+    content = number(content)
+    missing = missing_lesson_terms(work_order, [t["term"] for t in terms_of(content)], total(plan))
+    if missing:
+        errors.append("Include the approved lesson terms: " + ", ".join(missing))
+    return content, errors
+
+
+def missing_lesson_terms(work_order: dict, given: list, count: int) -> list:
+    """Keep the exact reviewed vocabulary across the matching notes and study cards."""
+    if not work_order.get("package_mode") or work_order.get("key_terms_change"):
+        return []
+    def norm(word):
+        return " ".join(str(word).strip(" .,:;").casefold().split())
+    present = {norm(word) for word in given}
+    expected = (work_order.get("lesson_collection") or {}).get("terms") or []
+    return [term for term in expected[:count] if norm(term) not in present]
 
 
 def _enough(content: dict, plan: dict) -> bool:
@@ -651,7 +665,7 @@ def write(work_order: dict, *, client=None) -> dict:
         if content and (best is None or len(terms_of(content)) > len(terms_of(best[0]))):
             best = (content, errors)
         notes = errors[:20]
-    if best and _enough(best[0], plan):
+    if best and not work_order.get("package_mode") and _enough(best[0], plan):
         return best[0]
     raise KeyTermsProblem("Lulia couldn't write these key terms. Try again, or name the unit or lesson they are for.")
 
@@ -1037,6 +1051,10 @@ def store(work_order: dict, content: dict, report: dict, assignment_id: str) -> 
 
     content = number(deepcopy(content))
     if work_order.get("guided_notes"):
+        if (work_order.get("package_mode") and not work_order.get("key_terms_change")
+                and (len(terms_of(content)) != total(work_order[FIELD]) or
+                     missing_lesson_terms(work_order, [t["term"] for t in terms_of(content)], total(work_order[FIELD])))):
+            raise KeyTermsProblem("The guided notes are missing requested terms. Review this material.")
         content["layout"] = {**(content.get("layout") or {}), "definitions": BLANK}
     theme = work_order.get("design_theme") or "retro_earth"
     kept = {k: v for k, v in work_order.items() if k != "key_terms_change"}

@@ -170,7 +170,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count", "count_asked", "student_support",
                                                       "no_standards", "art_subject", "slide_image_style", "google_quiz", "level", "textbook_lesson",
                                                       "catalog_standards", "standards_origin", "course_name", "class_name", "period",
-                                                      "lesson_collection", "collection_item", "instructional_supports", "figures",
+                                                      "lesson_collection", "collection_item", "package_mode", "unit_sequence",
+                                                      "instructional_supports", "figures",
                                                       "day_story", "illustrate_worksheet", "picture_notes",
                                                       "humanities_activity", "humanities_sources", "source_set_id", "humanities_map_id")
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
@@ -613,6 +614,18 @@ async def get_assignment(
         d["used_class_ids"] = [r[0] for r in uses.fetchall()]
     from src.lms_agents.tools.sheet_editor import editor_view
     d["editor"] = editor_view(d)
+    if (d["editor"].get("can_edit") and d.get("output_template_id") == "worksheet"
+            and not (d.get("file_paths") or {}).get("original_file")):
+        from src.lms_agents.tools import worksheet_visuals
+        try:
+            options = await asyncio.to_thread(worksheet_visuals.items, d, approved_pack=bool(d.get("plan_id")))
+            if options and d.get("plan_id"):
+                from src.lms_agents.tools import worksheet_visual_pack
+                await asyncio.to_thread(worksheet_visual_pack.check, conn, d, listing=True)
+                d["editor"]["visual_scope"] = "pack"
+            d["editor"]["visual_items"] = options
+        except worksheet_visuals.LayoutError:
+            pass  # A fixed worksheet can still be read.
     if ((d.get("work_order") or {}).get("browser_material") or {}).get("video"):
         from src.lms_agents.tools.browser_video import video_answer_sources
         d["video_answer_sources"] = video_answer_sources(d)
@@ -633,15 +646,18 @@ async def get_assignment(
     from src.lms_agents.tools.trust import saved_key_issues, trust_summary
     d = corrected_copy(d)
     if d.get("output_template_id") == "quiz_test":
-        from src.lms_agents.tools import moodle_xml, qti
+        from src.lms_agents.tools import moodle_xml, qti, schoology, teams_quiz
         d["qti_pilot"] = qti.enabled(teacher_id)
         d["moodle_pilot"] = moodle_xml.enabled(teacher_id)
+        d["schoology_pilot"] = schoology.enabled(teacher_id)
+        d["teams_pilot"] = teams_quiz.enabled(teacher_id)
     if (d.get("status") in ("complete", "completed", "ready")
             and d.get("output_template_id") not in {"slide_deck", "teacher_guide", "key_terms", "label_diagram"}
             and isinstance(d.get("content_json"), dict) and d["content_json"].get("questions")):
         from src.lms_agents.tools.google_exports import destination_review
         d["export_review"] = await asyncio.to_thread(
             destination_review, dict(row), qti_pilot=d.get("qti_pilot", False), moodle_pilot=d.get("moodle_pilot", False),
+            schoology_pilot=d.get("schoology_pilot", False), teams_pilot=d.get("teams_pilot", False),
         )
     d.pop("key_corrections", None)
     qr = d.get("qa_report") or {}
@@ -686,6 +702,26 @@ def download_moodle(assignment_id: UUID, teacher_id: str = Depends(require_teach
         raise HTTPException(404, "Export unavailable.")
     return _instructor_download(assignment_id, teacher_id, conn, moodle_xml.package, "application/xml",
                                 "Lulia-moodle-instructor.xml")
+
+
+@router.get("/{assignment_id}/schoology")
+def download_schoology(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools import schoology
+
+    if not schoology.enabled(teacher_id):
+        raise HTTPException(404, "Export unavailable.")
+    return _instructor_download(assignment_id, teacher_id, conn, schoology.package, "application/zip",
+                                "Lulia-schoology-instructor.imscc")
+
+
+@router.get("/{assignment_id}/teams")
+def download_teams_quiz(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools import teams_quiz
+
+    if not teams_quiz.enabled(teacher_id):
+        raise HTTPException(404, "Export unavailable.")
+    return _instructor_download(assignment_id, teacher_id, conn, teams_quiz.package, "application/zip",
+                                "Lulia-teams-instructor.zip")
 
 
 def _instructor_download(assignment_id, teacher_id, conn, package, mime, filename):
@@ -908,6 +944,76 @@ class EditedCriterion(BaseModel):
     id: str = Field(min_length=1, max_length=50)
     label: str = Field(min_length=1, max_length=120)
     levels: list[str] = Field(min_length=2, max_length=5)
+
+
+class VisualChange(BaseModel):
+    """A server-offered action on one question. Never accept HTML, an asset key, a prompt or drawing data."""
+    model_config = {"extra": "forbid"}
+    class_id: UUID | None
+    thread_id: UUID | None = None
+    plan_id: UUID | None = None
+    number: int = Field(strict=True, ge=1)
+    action: str = Field(pattern=r"^[a-z_]+$", max_length=40)
+    confirm_ai: bool = Field(default=False, strict=True)
+    review: str | None = Field(default=None, min_length=1, max_length=2048)
+
+
+def _visual_source(conn, teacher_id, assignment_id, req):
+    from src.lms_agents.tools import create_orchestrator as orch
+    from src.lms_agents.routers.create import _layout_source
+    missing = HTTPException(404, "Open this worksheet in its original class.")
+    if req.thread_id:
+        thread, row = _layout_source(conn, teacher_id, req.thread_id, assignment_id, saving=req.review is not None)
+    else:
+        thread = None
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if req.review is not None and not req.plan_id:
+                cur.execute("SELECT assignment_id FROM assignments WHERE assignment_id=%s AND teacher_id=%s FOR UPDATE",
+                            (str(assignment_id), str(teacher_id)))
+                if not cur.fetchone():
+                    raise missing
+            try:
+                row = orch._load_assignment_row(cur, str(teacher_id), str(assignment_id))
+            except orch.CreateError:
+                raise missing from None
+            if row.get("class_id") and not orch.load_class(cur, str(teacher_id), str(row["class_id"])):
+                raise missing
+    if (str(row.get("class_id")) != str(req.class_id) or (row.get("file_paths") or {}).get("original_file")
+            or str(row.get("plan_id")) != str(req.plan_id) or (req.plan_id and req.thread_id)):
+        raise missing
+    return thread, row
+
+
+@router.post("/{assignment_id}/visuals")
+@limiter.limit("20/minute")
+def change_visual(request: Request, assignment_id: UUID, req: VisualChange,
+                  teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Show only the proposed student page. A save must match its short-lived signed review."""
+    from src.lms_agents.tools import worksheet_layout, worksheet_visuals, worksheet_visual_pack
+    thread, row = _visual_source(conn, teacher_id, assignment_id, req)
+    try:
+        revision = worksheet_visual_pack.check(conn, row, saving=req.review is not None) if req.plan_id else None
+        if req.review is None:
+            if not req.confirm_ai and worksheet_visuals.uses_ai(row, req.number, req.action):
+                raise HTTPException(409, "Confirm the AI image preview in the visual editor first.")
+            # No open read transaction during an optional image check.
+            conn.rollback()
+        content, views, token = worksheet_visuals.prepare(row, thread, req.number, req.action, req.review,
+                                                          package_revision=revision)
+        if req.review is None:
+            return {"student_html": views["student_html"], "review": token}
+        if req.plan_id:
+            return worksheet_visual_pack.save(conn, row, req.number, content, views, token)
+        if not thread:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT 1 FROM assignments WHERE source_assignment_id=%s AND teacher_id=%s
+                               AND work_order->>'visual_review'=%s LIMIT 1""", (str(assignment_id), teacher_id, token))
+                if cur.fetchone():
+                    raise HTTPException(409, "You already saved this preview. Open the new version.")
+        return worksheet_layout.save(conn, thread, row, req.number, content, views, visual_review=token)
+    except worksheet_layout.LayoutError as exc:
+        conn.rollback()
+        raise HTTPException(409, str(exc)) from None
 
 
 class EditRequest(BaseModel):

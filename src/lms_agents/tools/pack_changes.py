@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import timedelta
@@ -45,7 +46,16 @@ MAX_ADDED = 15                  # sheets one pack may gain by message
 MAX_LESSONS = 12                # lessons one built week may have changed by message (each is a call and new sheets)
 MAX_MODEL_TOKENS = 1500
 READY = ("complete", "partial", "failed")
-DAY_SHEET_KEYS = ("work_orders", "asked_materials", "asked_counts", "asked_pictures")      # what a change may alter on a day
+DAY_SHEET_KEYS = ("work_orders", "asked_materials", "asked_counts", "asked_pictures", "collection_additions")
+# Distinguish a separate homework packet from a worksheet in homework format.
+_PACKAGE_NAMES = {
+    "slide_deck": r"teaching slides?|teacher slides?|slide decks?",
+    "key_terms": r"guided notes|key terms",
+    "vocab_cards": r"vocab(?:ulary)? cards?",
+    "task_cards": r"task cards?",
+    "homework_packet": r"homework(?: packets?)?",
+    "study_guide": r"study guides?",
+}
 TROUBLE = "I couldn't tell what to change. Name the day and the sheet, for example \"make Tuesday's worksheet easier\"."
 NAME_THE_DAY = ("Which day's lesson? Name the day and say what to change, for example \"On Wednesday, make the "
                 "lesson a review day\".")
@@ -84,7 +94,18 @@ def _entries(data: dict) -> list[dict]:
 
 
 def _kind(entry: dict) -> str:
-    return week_materials.kind_of({"output_template_id": entry.get("template")})
+    return week_materials.kind_of({"output_template_id": entry.get("template"), "config": entry})
+
+
+def _named_materials(entries, message):
+    kinds = set()
+    available = {_kind(entry) for entry in entries}
+    for kind, pattern in _PACKAGE_NAMES.items():
+        if kind in available:
+            message, count = re.subn(rf"\b(?:{pattern})\b", " ", message, flags=re.I)
+            if count:
+                kinds.add(kind)
+    return kinds | week_materials.named(message)
 
 
 def _ids(data: dict) -> list[str]:
@@ -148,7 +169,8 @@ Return:
   may ask for a lesson change and, on another day, a sheet change: then do both."""
 
 
-def read_message(data: dict, message: str, teacher_id: str, *, client=None, picture_notes: dict | None = None) -> dict:
+def read_message(data: dict, message: str, teacher_id: str, *, class_id=None, client=None,
+                 picture_notes: dict | None = None) -> dict:
     """The model's reading of a message. Student names never reach it."""
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -158,7 +180,8 @@ def read_message(data: dict, message: str, teacher_id: str, *, client=None, pict
         counts = {}
         if entries:
             cur.execute("SELECT assignment_id::text AS id, title, jsonb_array_length(CASE WHEN jsonb_typeof(questions) = 'array' "
-                        "THEN questions ELSE '[]'::jsonb END) AS n FROM assignments WHERE assignment_id::text = ANY(%s)", (_ids(data),))
+                        "THEN questions ELSE '[]'::jsonb END) AS n FROM assignments WHERE assignment_id::text = ANY(%s) "
+                    "AND teacher_id=%s::uuid AND class_id IS NOT DISTINCT FROM %s::uuid", (_ids(data), teacher_id, class_id))
             counts = {r["id"]: r for r in cur.fetchall()}
     finally:
         cur.close()
@@ -187,7 +210,8 @@ def checked(raw: Any, data: dict, message: str) -> list[dict]:
     taken out only when the message asks for that."""
     entries = _entries(data)
     days = {_day(d.get("day")) for d in data.get("daily_plans") or [] if isinstance(d, dict)}
-    allowed, kinds = week_materials.days_meant(message, named_days(message) & days), week_materials.named(message)
+    allowed = week_materials.days_meant(message, named_days(message) & days)
+    kinds = _named_materials(entries, message)
     out: list[dict] = []
     seen: set[tuple] = set()
     for item in raw if isinstance(raw, list) else []:
@@ -248,7 +272,7 @@ def with_picture(changes: list[dict], picture_notes: dict | None) -> list[dict]:
     return changes
 
 
-def _edit(teacher_id: str, change: dict) -> dict:
+def _edit(teacher_id: str, class_id: str, change: dict) -> dict:
     """One sheet's edit, on a thread of its own. Never raises."""
     from src.lms_agents.routers.assignments import _sheet_source
     from src.lms_agents.tools.assignment_refiner import refine_assignment
@@ -256,7 +280,8 @@ def _edit(teacher_id: str, change: dict) -> dict:
     conn = get_connection()
     try:
         source = _sheet_source(conn, change["assignment_id"])
-        if not source or str(source["teacher_id"]) != str(teacher_id):
+        if (not source or str(source["teacher_id"]) != str(teacher_id)
+                or str(source.get("class_id")) != str(class_id)):
             return {"applied": False, "note": "it could not be opened"}
         shown = {"picture_notes": change["picture"]} if isinstance(change.get("picture"), dict) else {}
         return refine_assignment(source, teacher_id, change["ask"], **shown)
@@ -293,6 +318,7 @@ def _save(cur, plan: dict, data: dict, status: str | None = None) -> None:
 
 def _snapshot(data: dict) -> dict:
     return {"progress": deepcopy(data.get("generation_progress") or {}),
+            "collection_versions": deepcopy(data.get("collection_versions")),
             "days": {_day(d.get("day")): {k: deepcopy(d[k]) for k in DAY_SHEET_KEYS if k in d}
                      for d in data.get("daily_plans") or [] if isinstance(d, dict)}}
 
@@ -314,6 +340,21 @@ def _family(cur, plan: dict, assignment_id: str, known: list[dict] | None = None
     return [sheet for key, sheet in sheets.items() if key in group]
 
 
+def _remove_selection(data, day, kind):
+    """A removed sheet takes its own add-on and support choices with it. Undo saves both."""
+    additions = day.get("collection_additions") or []
+    if kind in additions:
+        day["collection_additions"] = [k for k in additions if k != kind]
+    else:
+        _note_asked(day, kind, "drop")
+    versions = data.get("collection_versions") or {}
+    key = _day(day.get("day"))
+    if key in versions:
+        versions[key].pop(kind, None)
+        if not versions[key]:
+            versions.pop(key)
+
+
 def _take_out(cur, plan: dict, data: dict, change: dict, retired: dict) -> str:
     """Takes one sheet out of the pack, unless the teacher used it."""
     family = _family(cur, plan, change["assignment_id"])
@@ -332,10 +373,7 @@ def _take_out(cur, plan: dict, data: dict, change: dict, retired: dict) -> str:
         day, index = spots[at]
         plan_day = data["daily_plans"][day]
         gone = plan_day["work_orders"].pop(index)
-        if item := (gone.get("config") or {}).get("collection_item"):
-            plan_day["collection_additions"] = [k for k in plan_day.get("collection_additions", []) if k != item]
-        else:
-            _note_asked(plan_day, week_materials.kind_of(gone), "drop")
+        _remove_selection(data, plan_day, week_materials.kind_of(gone))
     for key in ("materials", "assignments"):
         rows = (data.get("generation_progress") or {}).get(key)
         if isinstance(rows, list):
@@ -354,7 +392,7 @@ def _note_asked(day: dict, kind: str, do: str) -> None:
     day["asked_materials"] = asked
 
 
-def _add(plan: dict, data: dict, change: dict, events: list[dict], created: list[str]) -> str:
+def _add(conn, plan: dict, data: dict, change: dict, events: list[dict], created: list[str]) -> str:
     """Plans one more sheet for a day and starts it."""
     from src.lms_agents.crews.assignment_crew import create_pending_assignment
 
@@ -390,7 +428,7 @@ def _add(plan: dict, data: dict, change: dict, events: list[dict], created: list
         work_order["topic"] = f"{change['about']} ({work_order.get('topic') or day.get('title') or ''})"
     assigned = plan["week_start_date"] + timedelta(days=list(week_materials.DAY_NAMES).index(change["day"]))
     work_order["_assigned_date"] = assigned.isoformat()
-    aid = create_pending_assignment(work_order, assigned_date=assigned.isoformat())
+    aid = create_pending_assignment(work_order, assigned_date=assigned.isoformat(), connection=conn)
     progress = data.setdefault("generation_progress", {})
     entry = {"day": day.get("day"), "assignment_id": aid, "template": kind, "source": "added"}
     progress.setdefault("materials", []).insert(spot, dict(entry))
@@ -401,7 +439,7 @@ def _add(plan: dict, data: dict, change: dict, events: list[dict], created: list
     return f"Adding {week_materials.phrase(kind, count)} to {name}. It's being made now."
 
 
-def _remake(teacher_id: str, plan: dict, data: dict, change: dict, events: list[dict], created: list[str]) -> str:
+def _remake(transaction, teacher_id: str, plan: dict, data: dict, change: dict, events: list[dict], created: list[str]) -> str:
     """A sheet made again, or a teacher guide changed: both are written by the job runner."""
     from src.lms_agents.crews.assignment_crew import create_pending_assignment
     from src.lms_agents.routers.assignments import _sheet_source, build_revision_work_order
@@ -412,7 +450,8 @@ def _remake(teacher_id: str, plan: dict, data: dict, change: dict, events: list[
     finally:
         conn.close()
     name = _name(change["entry"])
-    if not source or str(source["teacher_id"]) != str(teacher_id):
+    if (not source or str(source["teacher_id"]) != str(teacher_id)
+            or str(source.get("class_id")) != str(plan.get("class_id"))):
         return f"I couldn't open {name}."
     from src.lms_agents.tools import key_terms
     if key_terms.is_key_terms(source):
@@ -428,9 +467,15 @@ def _remake(teacher_id: str, plan: dict, data: dict, change: dict, events: list[
     else:
         source.setdefault("questions", (source.get("content_json") or {}).get("questions"))
         work_order = build_revision_work_order(source, "regenerate", change.get("ask"))
+        if change.get("keep_questions"):
+            # A narrow edit is not a parallel assessment. Preserve unchanged items and regenerate the support copies.
+            work_order.update(revision_action="edit", revision_instructions=(
+                "Make only the requested change. Keep every unrelated item, number, example, format and score "
+                "unchanged. Check any affected answer and preserve the approved lesson."
+            ))
     if change.get("picture"):
         work_order["picture_notes"] = change["picture"]
-    aid = create_pending_assignment(work_order)
+    aid = create_pending_assignment(work_order, connection=transaction)
     _swap(data, change["assignment_id"], aid, "Revising...")
     created.append(aid)
     events.append({"assignment_id": aid, "work_order": work_order, "id": f"pack-{plan['plan_id']}-remake-{aid}"})
@@ -526,6 +571,8 @@ def _lessons_back(data: dict, kept: dict) -> None:
     """The days and figures a lesson change altered, as they were before it."""
     from src.lms_agents.tools import week_figures
 
+    if "collection_versions" in kept:
+        data["collection_versions"] = kept["collection_versions"]
     lessons = kept.get("lessons") or {}
     data["daily_plans"] = [lessons.get(_day(d.get("day")), d) if isinstance(d, dict) else d
                            for d in data.get("daily_plans") or []]
@@ -563,18 +610,22 @@ def _change_lessons(cur, plan: dict, data: dict, seen: list, revised: dict, drop
         old_of.setdefault(d, []).append((materials[at], days[d]["work_orders"][o], old_built[at]["work_order"]))
 
     undo: dict[str, Any] = {"lessons": {key: days[index[key]] for key in changed}}
+    if data.get("collection_versions"):
+        undo["collection_versions"] = deepcopy(data["collection_versions"])
     for key in changed:
         day = fresh[key]
         for kind in sorted(drops.get(key) or ()):
             day["work_orders"] = [o for o in day.get("work_orders") or [] if week_materials.kind_of(o) != kind]
-            _note_asked(day, kind, "drop")
+            _remove_selection(data, day, kind)
         days[index[key]] = day
     follows: list[str] = []         # the day after a changed lesson, when its warm-up reviews something else now
     for key in changed:
         at = index[key] + 1
         if at < len(days) and isinstance(days[at], dict) and (after := _day(days[at].get("day"))) not in changed:
             kept = deepcopy(days[at])
-            if _review_again(days, at):
+            if (_review_again(days, at)
+                    or (kept.get("package_request") and kept.get("warm_up_review") and
+                        undo["lessons"][key].get("lesson_connections") != days[index[key]].get("lesson_connections"))):
                 undo["lessons"][after] = kept
                 follows.append(after)
     block = data.get(week_figures.FIELD)
@@ -595,6 +646,18 @@ def _change_lessons(cur, plan: dict, data: dict, seen: list, revised: dict, drop
     for at, (d, o) in enumerate(new_spots):
         new_of.setdefault(d, []).append((days[d]["work_orders"][o], new_built[at]))
 
+    # A changed objective can affect a later quiz or a multi-night packet on an earlier day.
+    # Rebuild only the dependent work orders whose actual instructional inputs changed.
+    if ((data.get("day_shape") or {}).get("package_request") or {}).get("mode") == "unit":
+        for key, d in index.items():
+            if key in changed or key in follows:
+                continue
+            before = [o.get("unit_sequence") for _, _, o in old_of.get(d, [])]
+            after = [m["work_order"].get("unit_sequence") for _, m in new_of.get(d, [])]
+            if before != after:
+                undo["lessons"][key] = deepcopy(days[d])
+                follows.append(key)
+
     # First what each day's sheets become, with nothing stored: a sheet stays, is made again, is new, or leaves.
     steps: dict[int, list[tuple]] = {}
     leaving: dict[int, list[tuple[dict, dict]]] = {}
@@ -610,8 +673,8 @@ def _change_lessons(cur, plan: dict, data: dict, seen: list, revised: dict, drop
                 continue
             taken.add(match)
             entry, _, old_order = old[match]
-            # On the day after, only the warm-up follows the lesson that changed; its other sheets are its own.
-            same = (key in follows and kind != "warm_up") or _same_sheet(old_order, built["work_order"])
+            related = kind == "warm_up" or "unit_sequence" in built["work_order"]
+            same = (key in follows and not related) or _same_sheet(old_order, built["work_order"])
             steps[d].append(("stay" if same else "again", kind, built, entry))
         leaving[d] = [(entry, order) for n, (entry, order, _) in enumerate(old) if n not in taken]
     from src.lms_agents.tools.humanities_sources import preflight
@@ -642,10 +705,12 @@ def _change_lessons(cur, plan: dict, data: dict, seen: list, revised: dict, drop
             work_order = built["work_order"]
             if on:
                 work_order["_assigned_date"] = on.isoformat()
-            aid = create_pending_assignment(work_order, **({"assigned_date": on.isoformat()} if on else {}))
+            aid = create_pending_assignment(work_order, assigned_date=on.isoformat() if on else None, connection=cur.connection)
             created.append(aid)
             events.append({"assignment_id": aid, "work_order": work_order, "id": f"pack-{plan['plan_id']}-lesson-{aid}"})
-            entries.append({"day": days[d].get("day"), "assignment_id": aid, "template": built["template"], "source": "lesson"})
+            entries.append({"day": days[d].get("day"), "assignment_id": aid, "template": built["template"],
+                            **({"collection_item": kind} if work_order.get("collection_item") else {}),
+                            "source": "lesson"})
         for entry, order in leaving[d]:         # the changed lesson has no such sheet
             label = week_materials.LABELS.get(week_materials.kind_of(order), "sheet")
             if why := _leave(cur, plan, sheets, str(entry.get("assignment_id")), on, retired):
@@ -697,7 +762,8 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
         lock_cur.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", (f"pack:{plan_id}",))
         if not lock_cur.fetchone()[0]:
             raise PackProblem("Lulia is still making your last change. Try again in a moment.")
-        data = _plan(cur, plan_id, teacher_id)["plan_data"] or {}
+        initial = _plan(cur, plan_id, teacher_id)
+        data = initial["plan_data"] or {}
         conn.rollback()
         if not _entries(data):
             raise PackProblem("This pack has no sheets to change.")
@@ -711,7 +777,8 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
                 raise PackProblem(chat_pictures.UNREADABLE)
             picture_notes = chat_pictures.notes(seen, chat_pictures.without_names(teacher_id, message))
         try:
-            read = read_message(data, message, teacher_id, client=client, picture_notes=picture_notes)
+            read = read_message(data, message, teacher_id, class_id=initial["class_id"],
+                                client=client, picture_notes=picture_notes)
         except Exception as exc:  # noqa: BLE001
             log.error(f"[pack] could not read the message: {exc}")
             raise PackProblem("Lulia couldn't read that just now. Try again in a moment.") from exc
@@ -748,11 +815,16 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
         seen_days = data.get("daily_plans") or []
         # A guide's pictures take longer than a message may, so changing one is the job runner's (Phase 119).
         for change in changes:
-            if change["do"] == "edit" and _kind(change["entry"]) in (teacher_guide.TEMPLATE, "key_terms", "slide_deck"):
-                change["do"] = "remake"
+            if change["do"] != "edit":
+                continue
+            kind = _kind(change["entry"])
+            # Quick edits produce only a base copy. Keep requested versions linked by using the full job instead.
+            supported = (data.get("collection_versions") or {}).get(_change_day(change), {}).get(kind)
+            if supported or kind in (teacher_guide.TEMPLATE, "key_terms", "slide_deck"):
+                change.update(do="remake", keep_questions=bool(supported))
         edits = [c for c in changes if c["do"] == "edit"]
         with ThreadPoolExecutor(max_workers=4) as pool:
-            edited = list(pool.map(lambda c: _edit(teacher_id, c), edits))
+            edited = list(pool.map(lambda c: _edit(teacher_id, initial["class_id"], c), edits))
 
         plan = _plan(cur, plan_id, teacher_id, lock=True)
         data = plan["plan_data"] or {}
@@ -786,9 +858,9 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
                 said.append(_take_out(cur, plan, data, change, retired))
         for change in changes:
             if change["do"] == "remake" and change["assignment_id"] in _ids(data):
-                said.append(_remake(teacher_id, plan, data, change, events, created))
+                said.append(_remake(conn, teacher_id, plan, data, change, events, created))
             elif change["do"] == "add":
-                said.append(_add(plan, data, change, events, created))
+                said.append(_add(conn, plan, data, change, events, created))
         if not said:
             said.append(no_lesson or read["answer"] or TROUBLE)
         changed = bool(created or retired or lessons_were)
@@ -821,6 +893,104 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
         conn.close()
 
 
+def retry_failed_material(plan_id: str, teacher_id: str, class_id: str, assignment_id: str) -> dict:
+    """Claim one failed, approved package job. Rebuild to verify the stored request, never to change it."""
+    from contextlib import closing
+    from src.lms_agents.crews.assignment_crew import _work_order_for_storage, create_pending_assignment
+    from src.lms_agents.tools import credit_manager, launch_limits, lesson_collection
+    from src.lms_agents.tools.create_orchestrator import load_class
+
+    stale = PackProblem("This material changed or is no longer a failed package item. Refresh the pack first.")
+    with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        # The same advisory key as pack changes. Double-clicks cannot create two new jobs.
+        cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS locked", (f"pack:{plan_id}",))
+        if not cur.fetchone()["locked"]:
+            raise PackProblem("Another change is still running. Try again when it finishes.")
+        room = load_class(cur, teacher_id, class_id)
+        cur.execute("""SELECT plan_data, status, approved_at FROM lesson_plans
+                       WHERE plan_id=%s AND teacher_id=%s AND class_id=%s FOR NO KEY UPDATE""",
+                    (plan_id, teacher_id, class_id))
+        plan = cur.fetchone()
+        if not room or not plan:
+            raise LookupError("Plan not found.")
+        if plan["status"] not in ("partial", "failed") or not plan["approved_at"]:
+            raise stale
+        data = plan["plan_data"] or {}
+        try:
+            mode = data["day_shape"]["package_request"]["mode"]
+            progress = data["generation_progress"]
+            jobs, shown = progress["materials"], progress["assignments"]
+            if (mode not in ("lesson", "unit") or data.get("reader_lesson_date") or data.get("humanities_days")
+                    or not jobs or len(jobs) != len(shown) or len(jobs) != progress["total"]
+                    or progress["completed"] != len(jobs)):
+                raise stale
+            # Regenerate the deterministic order on the server, including its date, shared figures,
+            # support selections and private dispatch fields that were intentionally never serialized.
+            built = planning_crew._build_plan_work_orders(
+                plan_id, data, class_id, teacher_id, data.get("subject") or room.get("subject") or "Mathematics",
+                data.get("grade_level") or room.get("grade_level") or "4")
+            if len(built) != len(jobs) or progress.get("build_sig") != planning_crew.build_signature(built):
+                raise stale
+            ids = [j["assignment_id"] for j in jobs]
+            if len(set(ids)) != len(ids) or assignment_id not in ids:
+                raise stale
+            for job, item, reviewed in zip(jobs, shown, built):
+                if (job["assignment_id"] != item["assignment_id"] or job["status"] != item["status"]
+                        or job["status"] not in ("complete", "failed")
+                        or any(x["template"] != reviewed["template"] or _day(x["day"]) != _day(reviewed["day"])
+                               for x in (job, item))):
+                    raise stale
+            at = ids.index(assignment_id)
+            slot, order = jobs[at], built[at]["work_order"]
+            if (slot["status"] != "failed" or slot.get("source") not in ("generate", "generate_fallback", "retry")
+                    or slot["template"] not in (*lesson_collection.CORE, *lesson_collection.FORMATS)
+                    or order.get("package_mode") != mode or order.get("prepared") or order.get("quarantined")
+                    or order.get("source_assignment_id") or order.get("week_version_profile")):
+                raise stale
+        except PackProblem:
+            raise
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+            raise stale from None
+
+        cur.execute("""SELECT a.assignment_id, a.work_order, a.work_order_id, a.assigned_date, a.output_template_id
+                       FROM assignments a WHERE a.assignment_id=%s AND a.plan_id=%s AND a.teacher_id=%s AND a.class_id=%s
+                         AND a.status='failed' AND a.source_assignment_id IS NULL AND a.prepared_at IS NULL
+                         AND a.visibility='private' AND a.approval_status='unreviewed' AND a.approved_at IS NULL
+                         AND COALESCE(a.use_count,0)=0
+                       FOR UPDATE""", (assignment_id, plan_id, teacher_id, class_id))
+        source = cur.fetchone()
+        if (not source or source["work_order"] != json.loads(json.dumps(_work_order_for_storage(order), default=str))
+                or source["work_order_id"] != order["work_order_id"]
+                or source["output_template_id"] != order["output_template_id"]
+                or str(source["assigned_date"]) != str(order.get("_assigned_date"))):
+            raise stale
+        cur.execute("""SELECT 1 FROM assignments WHERE source_assignment_id=%s AND teacher_id=%s
+                       UNION ALL SELECT 1 FROM assignment_reuses WHERE assignment_id=%s LIMIT 1""",
+                    (assignment_id, teacher_id, assignment_id))
+        if cur.fetchone():
+            raise PackProblem("This material has linked copies or another class use. Review it before trying again.")
+        sheets = {s["id"]: s for s in _sheets(cur, teacher_id, class_id, [plan_id])}
+        if assignment_id not in sheets or why_kept(sheets[assignment_id]):
+            raise PackProblem("This material is already in use. Review its saved versions first.")
+        if any(s["busy"] for s in sheets.values()):
+            raise PackProblem("Wait for the current package jobs to finish before retrying.")
+        launch_limits.check_pack_cap(teacher_id, plan_id, conn)
+        credit_manager.check_generation_funds(order)
+        new_id = create_pending_assignment(order, assigned_date=order.get("_assigned_date"), connection=conn)
+        _swap(data, assignment_id, new_id, "Generating…")
+        for entries in (jobs, shown):
+            entries[at].update(source="retry", revision_action="retry")
+        progress["completed"] -= 1
+        # Keep the approved plan, its signature, other orders and approval timestamp byte-for-byte unchanged.
+        cur.execute("""UPDATE lesson_plans SET status='generating',
+                         plan_data=jsonb_set(plan_data,'{generation_progress}',%s::jsonb)
+                       WHERE plan_id=%s AND teacher_id=%s AND class_id=%s""",
+                    (Json(progress), plan_id, teacher_id, class_id))
+        return {"reply": f"Retrying {_name(slot)}. Other materials are unchanged.", "changed": [new_id],
+                "applied": True, "event": {"assignment_id": new_id, "work_order": order,
+                                             "id": f"pack-{plan_id}-retry-{new_id}"}}
+
+
 def undo_pack(plan_id: str, teacher_id: str) -> str:
     """The pack as it was before its last change, unless a sheet the change made has been used since or the pack
     changed in another way."""
@@ -846,6 +1016,11 @@ def undo_pack(plan_id: str, teacher_id: str) -> str:
             cur.execute("UPDATE assignments SET status = %s WHERE teacher_id = %s::uuid AND assignment_id = %s::uuid",
                         (status, teacher_id, aid))
         data["generation_progress"] = record["before"]["progress"]
+        if "collection_versions" in record["before"]:
+            if record["before"]["collection_versions"] is None:
+                data.pop("collection_versions", None)
+            else:
+                data["collection_versions"] = record["before"]["collection_versions"]
         if record.get("lessons"):
             _lessons_back(data, record)         # the lessons that change rewrote, whole (Phase 197)
         for day in data.get("daily_plans") or []:

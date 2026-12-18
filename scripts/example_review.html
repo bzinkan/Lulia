@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Lulia · Teaching example review</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#153f38;background:#f7f3e9;font:16px/1.5 system-ui,sans-serif;--edge:#cfdbd2;--hint:#506660;--red:#983e29}
+body{margin:0}
+main,header>div{max-width:1240px;padding:0 clamp(16px,4vw,48px);margin:auto}
+header{background:#123e38;color:#fffaf1;padding:18px 0}
+header>div,nav,.bar,.tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}
+header strong{font:700 30px Georgia,serif;letter-spacing:-1px}
+header span{color:#f4d397;font-weight:650;font-size:14px}
+header output{margin-left:auto;font-size:14px}
+h1,h2{font-family:Georgia,serif;line-height:1.12;letter-spacing:-.025em;text-wrap:balance;font-weight:500}
+h1{font-size:clamp(32px,4vw,44px);margin:1.8rem 0 .5rem}
+h2{font-size:28px;margin:10px 0 18px}
+h3,label,summary{font-weight:700;font-size:14px}
+h3{color:var(--red);margin:15px 0 6px}
+p{margin:.4em 0 .9em}
+main>p,aside>p,small,footer,#step{color:var(--hint)}
+.filters{display:grid;grid-template-columns:1.6fr repeat(2,1fr) 1.25fr;gap:12px;margin:24px 0 16px}
+select,button,textarea,.file{font:inherit;color:inherit;border-radius:9px;min-height:44px;border:1px solid #91a89d;background:white;padding:8px 11px;max-width:100%}
+button,.file,summary{cursor:pointer;font-size:14px;font-weight:650}
+select,textarea{display:block;font-weight:450;width:100%;margin-top:5px}
+textarea{resize:vertical;min-height:124px}
+button:hover,.file:hover{border-color:#163d36;background:#e7f3eb;color:#173831}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible,.file:focus-within{outline:3px solid #b4522e;outline-offset:3px}
+#save{background:#18493d;color:white;border-color:#18493d}
+label,section,article,aside{min-width:0}
+.layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr);gap:18px;align-items:start}
+article,aside{background:#fffdfa;border:1px solid var(--edge);border-radius:16px;padding:clamp(16px,2vw,28px);overflow-wrap:anywhere}
+#tag{background:#e4efe6;color:#174636;font-size:12px;font-weight:700;padding:5px 9px;border-radius:6px}
+.bar{justify-content:space-between}
+#task{font:21px/1.47 Georgia,serif;margin:20px 0;color:#162d2a}
+table{border-collapse:collapse;width:100%;margin-bottom:12px;font-size:15px}
+th,td{border:1px solid #abb9b3;text-align:left;padding:9px}
+th{background:#e1eee6}
+details{border-top:1px solid var(--edge);padding-top:16px;margin:16px 0}
+summary{font-size:16px}
+nav{justify-content:space-between;margin-top:22px}
+aside>p,footer{font-size:14px}
+aside label{display:block;margin:15px 0}
+.tools{margin-top:16px}
+.file input{position:absolute;width:1px;height:1px;opacity:0}
+#notice{font-weight:600;color:var(--red);margin-bottom:0}
+footer{padding:20px 0 48px}
+@media(max-width:770px){.layout{grid-template-columns:1fr}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}header output{margin-left:0}th,td{padding:5px}table{font-size:14px}}
+@media print{.filters,header,.tools,nav,footer,#notice{display:none}.layout{display:block}body{background:white}article,aside{border:0}}
+</style>
+</head>
+<body>
+<header><div><strong>Lulia</strong><span>Lesson Lab &nbsp; / &nbsp; Specialist review</span><output id="progress"></output></div></header>
+<main>
+<h1>Teaching example review</h1>
+<p id="inventory"></p>
+<section class="filters" aria-label="Filter examples">
+<label>Subject<select id="family"></select></label>
+<label>Grades<select id="band"></select></label>
+<label>Collection<select id="kind"></select></label>
+<label>Review status<select id="status"><option value="">All items</option><option value="todo">Needs review</option><option value="done">With notes</option></select></label>
+</section>
+<div class="layout">
+<section>
+<article id="item" aria-labelledby="title">
+<div class="bar"><span id="tag"></span><small id="index"></small></div>
+<h2 id="title"></h2>
+<p id="task"></p><div id="image"></div>
+<details id="reveal"><summary>Check the solution and teaching notes</summary>
+<h3>Success criteria</h3><p id="criteria"></p>
+<div id="weak"><h3>Example of a misconception</h3><p id="response"></p><h3>Correction</h3><p id="assessment"></p></div>
+<h3>Teaching approach</h3><p id="method"></p><h3>What to verify</h3><p id="verification"></p>
+<h3>Formats</h3><p id="formats"></p>
+<small id="identity"></small></details>
+<nav aria-label="Browse filtered examples"><button id="prev">← Back</button><span id="step" aria-live="polite"></span><button id="next">Next →</button></nav>
+</article>
+<p id="empty" hidden>No examples match this selection. Try another grade or review status.</p>
+</section>
+<aside>
+<h2>Your review</h2>
+<p>Solve the task first, then reveal the notes. Check the grade, the solution and what the visual communicates in grayscale.</p>
+<div id="form">
+<label>Recommendation<select id="rating"><option value="">Choose a decision</option><option>Recommend</option><option>Revise</option><option>Block</option></select></label>
+<label>Reason and specific correction<textarea id="reason" maxlength="1800" placeholder="Describe the evidence for your decision."></textarea></label>
+</div>
+<p>Notes stay in this tab. Download before closing. Leave out student details and private class materials.</p>
+<div class="tools"><button id="save">Download notes</button><label class="file">Load notes<input type="file" id="load" accept="application/json,.json"></label></div>
+<p id="notice" role="status"></p>
+</aside>
+</div>
+<footer>For specialist review only. Recommendations apply to the exact version shown. A maintainer checks each decision before a reviewed source change can enable a teaching example.</footer>
+</main>
+<script type="application/json" id="packets">__REVIEW_DATA__</script>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const drafts = JSON.parse(el('packets').textContent);
+const lookup = new Map(drafts.map(item => [item.id,item.content_sha256]));
+const labels = {
+  family:{math:'Mathematics',ela:'English language arts',science:'Science',social:'Social studies',
+    computing:'Computer science',languages:'World languages',music:'Music',arts:'Visual arts',drama:'Drama',
+    pe:'Physical education',health:'Health',business:'Business and careers'},
+  band:{k2:'K–2',g35:'3–5',g68:'6–8',g912:'9–12'},
+  kind:{exemplar:'Exemplar',failure:'Annotated failure',visual:'Visual reference'}
+};
+const notes = new Map();
+const kind = item => item.kind || 'exemplar';
+const complete = note => note?.rating && note.reason.trim();
+const text = (id, value) => { el(id).textContent = value || ''; };
+const visuals = drafts.filter(d => kind(d)==='visual').length;
+text('inventory',(drafts.length-visuals)+' teaching drafts and '+visuals+' visual references across 12 subjects and four grade bands.');
+let active = [], current, dirty=false;
+function count(){
+  text('progress',Array.from(notes.values()).filter(complete).length+' of '+drafts.length+' decisions recorded');
+}
+function show(i) {
+  current=active[i];
+  el('item').hidden=el('form').hidden=!current;
+  el('empty').hidden=!!current;
+  count();
+  if(!current)return;
+  const d=current;
+  el('reveal').open=false;
+  text('tag','Grades '+labels.band[d.band]+' · '+labels.kind[kind(d)]);
+  text('index',labels.family[d.family]);
+  text('title',d.topics[0][0].toUpperCase()+d.topics[0].slice(1));
+  for(const key of ['task','criteria','method','verification','assessment'])text(key,d[key]);
+  text('response',d.weak_response);
+  el('weak').hidden=!d.weak_response;
+  text('formats',d.formats.map(f => f.replaceAll('_',' ')).join(' · '));
+  text('identity',d.id+' · '+d.content_sha256);
+  el('image').replaceChildren();
+  if(d.visual?.headers){
+    const table=document.createElement('table');
+    table.setAttribute('aria-label','Reference data');
+    for(const [j,row] of [d.visual.headers,...d.visual.rows].entries()){
+      const tr=table.insertRow();
+      for(const value of row){
+        const cell=document.createElement(j?'td':'th');
+        if(!j)cell.scope='col';
+        cell.textContent=value;
+        tr.append(cell);
+      }
+    }
+    el('image').append(table);
+  }else if(typeof d.visual==='string')text('image',d.visual);
+  el('rating').value=notes.get(d.id)?.rating||'';
+  el('reason').value=notes.get(d.id)?.reason||'';
+  text('step',(i+1)+' of '+active.length);
+  el('next').disabled=active.length<2;
+  el('prev').disabled=active.length<2;
+}
+function filter(){
+  active=drafts.filter(d => (!el('family').value || d.family===el('family').value)
+    && (!el('band').value || d.band===el('band').value)
+    && (!el('kind').value || kind(d)===el('kind').value)
+    && (!el('status').value || Boolean(complete(notes.get(d.id)))===(el('status').value==='done')));
+  show(0);
+}
+for(const [id,choices] of Object.entries(labels)){
+  el(id).append(new Option('All '+({family:'subjects',band:'grades',kind:'collections'})[id],''));
+  for(const [key,name] of Object.entries(choices))el(id).append(new Option(name,key));
+  el(id).onchange=filter;
+}
+el('status').onchange=filter;
+function move(dir){
+  const index=active.indexOf(current);
+  const next=active[(index+dir+active.length)%active.length];
+  filter();
+  if(active.includes(next))show(active.indexOf(next));
+}
+el('next').onclick=()=>move(1);
+el('prev').onclick=()=>move(-1);
+function record(){
+  if(!current)return;
+  const row={id:current.id,sha256:current.content_sha256,rating:el('rating').value,reason:el('reason').value};
+  if(row.rating || row.reason)notes.set(row.id,row);
+  else notes.delete(row.id);
+  dirty=true;
+  text('notice','');
+  count();
+}
+el('reason').oninput=el('rating').onchange=record;
+el('save').onclick=()=>{
+  if(!notes.size){text('notice','Choose a decision or enter a note first.');return;}
+  const data={schema:'lulia-draft-notes-v1',notes:Array.from(notes.values())};
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  link.download='Lulia-review-notes.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+  dirty=false;
+  text('notice','Check your downloaded copy before closing this tab.');
+};
+el('load').onchange=async e=>{
+  try{
+    const file=e.target.files[0];
+    if(!file || file.size>4000000)throw Error();
+    const data=JSON.parse(await file.text());
+    if(data.schema!=='lulia-draft-notes-v1'||!Array.isArray(data.notes))throw Error();
+    let added=0;
+    for(const n of data.notes){
+      if(!n || !lookup.has(n.id) || notes.has(n.id) || lookup.get(n.id)!==n.sha256 ||
+         !['','Recommend','Revise','Block'].includes(n.rating) || typeof n.reason!=='string'||n.reason.length>1800)continue;
+      notes.set(n.id,{id:n.id,sha256:n.sha256,rating:n.rating,reason:n.reason});
+      added++;
+    }
+    filter();
+    text('notice','Loaded '+added+' of '+data.notes.length+' notes. Existing entries and outdated versions were skipped.');
+  }catch{ text('notice','Choose a valid Lulia review notes file.'); }
+  finally{e.target.value='';}
+};
+addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
+filter();
+</script>
+</body></html>

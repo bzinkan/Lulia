@@ -24,7 +24,7 @@ from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
 from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import usage_context
-from src.lms_agents.tools import assessment_plan
+from src.lms_agents.tools import assessment_plan, lesson_collection
 import json
 import logging
 import os
@@ -543,6 +543,9 @@ def _build_user_prompt(
         f"this pack teaches it in another grade, the brief introduces it at grade {work_order.get('grade_level', '?')}'s "
         "level: its first ideas, in this grade's words, numbers and reading.\n"
     ) if topic else "\nThe work order names no Topic: set topic_scope.topic to null and leave its lists empty.\n"
+
+    if shared := lesson_collection.reference(work_order):
+        topic_rule += (shared + "\nKeep the approved format and total item count. Plan the page layout around them.\n")
 
     if later := [str(title) for title in work_order.get("later_lessons") or [] if str(title).strip()]:
         topic_rule += (

@@ -16,11 +16,20 @@
 .header { justify-content: space-between; border-bottom: 1px solid var(--border); }
 .header h2 { margin: 0; font-size: 21px; }
 .footer { justify-content: flex-end; background: var(--cream); border-top: 1px solid var(--border); position: sticky; bottom: 0; }
+.footer button { padding: 10px 14px; min-height: 42px; border-radius: 10px; font-weight: 700; }
+.previewBar { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 12px 6px 0; }
+.previewBar button { white-space: nowrap; font-size: 12px; min-height: 36px; }
 .workspace { display: grid; grid-template-columns: minmax(250px, 30%) minmax(0, 1fr); }
 .tools { padding: 18px; }
 .tools fieldset { display: grid; gap: 15px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .tools label { display: grid; gap: 6px; font-weight: 700; font-size: 13px; }
-.tools select { color: var(--text-dark); width: 100%; border: 1px solid var(--border); padding: 9px 6px; background: white; border-radius: 8px; font-size: 14px; font-weight: 500; }
+.tools select { color: var(--text-dark); width: 100%; min-width: 0; border: 1px solid var(--border); padding: 9px 6px; background: white; border-radius: 8px; font-size: 14px; font-weight: 500; }
+.tools label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.tools .options { gap: 6px; }
+.options legend { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+.tools .option { display: flex; align-items: center; gap: 10px; background: #fff; padding: 10px; border-radius: 9px; border: 1px solid var(--border); cursor: pointer; }
+.tools .option:has(:checked) { color: #174a42; background: #eef7f3; border-color: #38766d; }
+.option input { flex-shrink: 0; }
 .tools .check { display: flex; align-items: center; gap: 9px; }
 .tools input { accent-color: var(--teal); width: 16px; height: 16px; }
 .tools p { color: var(--text-mid); font-size: 13px; line-height: 1.5; margin: 14px 0 0; }

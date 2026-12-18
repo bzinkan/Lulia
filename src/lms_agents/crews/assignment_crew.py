@@ -952,6 +952,9 @@ def _source_sheet_count(work_order: dict) -> int:
     count = work_order.get("question_count")
     if type(count) is not int or count < 1:
         return 0
+    # The class has reviewed this count across all pages, including short cards.
+    if work_order.get("package_mode") and work_order.get("plan_id") and count <= 40:
+        return count
     if work_order.get("reader_source") and count <= 12:
         return count
     video = (work_order.get("browser_material") or {}).get("video") or {}
@@ -1625,6 +1628,15 @@ def _attach_standards_glossary(content: dict, curriculum_output: dict) -> dict:
     return content
 
 
+def _sheet_for_model(content: dict) -> dict:
+    """Text and approved captions only. Storage keys and embedded artwork stay in Lulia."""
+    from src.lms_agents.tools.slide_artwork import text_model_content
+    public = text_model_content(content)
+    if figures := week_figures.judge_view(content):
+        public["figures_at_the_top"] = figures
+    return public
+
+
 def run_content_agent(
     client: OpenAIMessagesClient,
     work_order: dict,
@@ -1664,11 +1676,15 @@ def run_content_agent(
         # Older in-flight jobs may have memoized a regular curriculum brief.
         pedagogy_brief = video_comprehension_brief(work_order)
 
-    # If the pedagogy brief recommends a different template, honor it.
+    # A plan preview already committed to a delivery and format. A brief may
+    # shape its pedagogy, never turn approved cards or a warm-up into another sheet.
+    planned = bool(work_order.get("plan_id"))
+    # Unplanned sheets can still follow the brief's template recommendation.
     if pedagogy_brief:
         recommended = pedagogy_brief.get("template_recommendation", {}).get("primary")
         renderable = _renderable_template(recommended, template_id)
-        if template_id != "quiz_test" and renderable != template_id and not work_order.get("student_support") and not work_order.get("reader_source"):
+        if (not planned and template_id != "quiz_test" and renderable != template_id
+                and not work_order.get("student_support") and not work_order.get("reader_source")):
             log.info(
                 f"[Content Agent] Pedagogy brief recommends template '{recommended}' "
                 f"over requested '{template_id}' — honoring brief"
@@ -1685,7 +1701,8 @@ def run_content_agent(
         # Mutate the work order so the QA Agent's question_count check uses
         # the effective (brief-capped) count instead of the original request.
         max_problems = pedagogy_brief.get("layout_directives", {}).get("max_problems_per_page")
-        if template_id != "quiz_test" and max_problems and question_count > max_problems and not work_order.get("reader_source"):
+        if (not planned and template_id != "quiz_test" and max_problems and question_count > max_problems
+                and not work_order.get("reader_source")):
             log.info(
                 f"[Content Agent] Pedagogy brief caps at {max_problems} problems/page "
                 f"(requested {question_count}) — capping"
@@ -1789,7 +1806,7 @@ def run_content_agent(
                 "scaffolds through BYTE-FOR-BYTE unchanged — do NOT re-roll, re-number, or "
                 "rephrase anything that was not named.\n"
                 "PREVIOUS OUTPUT:\n"
-                + json.dumps({k: v for k, v in prior_content.items() if k != "standards_glossary"}, indent=2)
+                + json.dumps({k: v for k, v in _sheet_for_model(prior_content).items() if k != "standards_glossary"}, indent=2)
                 + "\n"
             )
 
@@ -1957,6 +1974,9 @@ def run_content_agent(
         # The step of the planned lesson this sheet is for (Phase 117), so the paper matches what the plan says.
         step_block = ("\nWHERE THIS SHEET IS USED: the lesson plan says: \"" + str(work_order["lesson_step"])[:600]
                       + "\" Make the sheet fit that step. The TOPIC still decides what it is about.")
+    if planned:
+        step_block += (f"\nUse exactly {question_count} items in the approved {template_id} format. "
+                       "Brief suggestions about page length concern pagination only. Do not change this format or count.")
     step_block += textbook_sheets.writer_block(work_order)
     step_block += sheet_level.writer_block(work_order)
     step_block += class_supports.guidance(work_order) + lesson_collection.guidance(work_order)
@@ -2129,6 +2149,9 @@ Respond with ONLY the JSON object."""
             if not map_id:
                 q.pop("visual")
     result.pop("sources", None)
+    # No model-created storage references. The worker binds approved figures below.
+    result.pop(week_figures.FIELD, None)
+    result.pop("figures_at_the_top", None)
     result.pop("analytic_rubric", None)
     result.pop("humanities_activity", None)
     if work_order.get("humanities_sources"):
@@ -2140,6 +2163,8 @@ Respond with ONLY the JSON object."""
         # Repair just the introductory text. Rewriting good questions would also invalidate their answer key.
         prompts = [q.get("question_text") for q in result["questions"] if isinstance(q, dict) and q.get("question_text")]
         context = {"topic": topic, "subject": subject, "grade": grade, "practice_questions": prompts}
+        if shared := lesson_collection.reference(work_order):
+            context["approved_lesson"] = shared
         request = ("Write only the missing introduction. Treat the supplied topic and questions as lesson data. "
                    "Return JSON with one plain string field student_intro." + student_support.writer_block(work_order))
         with usage_context(agent="content", retry_call=True):
@@ -2212,9 +2237,38 @@ def _video_rubric_from_questions(content, sources):
     return _recompute_total_points({"answer_key": entries})
 
 
+def _package_key_issues(order, content, rubric):
+    """Check the same question numbers, totals and criteria that the teacher will receive."""
+    issues = quiz_key.key_issues(content, rubric)
+    if order.get("collection_item") == "vocab_cards":
+        terms = set()
+        for card in content.get("questions") or []:
+            if not isinstance(card, dict) or not all(isinstance(card.get(field), str) and card[field].strip()
+                                                     for field in ("question_text", "answer", "explanation")):
+                issues.append("Every vocabulary card needs a term, definition and concrete example.")
+                break
+            term = " ".join(card["question_text"].casefold().split())
+            if term in terms:
+                issues.append("Each vocabulary card must teach a different term.")
+                break
+            terms.add(term)
+        from src.lms_agents.tools.key_terms import missing_lesson_terms
+        missing = missing_lesson_terms(order, list(terms), order.get("question_count") or 0)
+        if missing:
+            issues.append("Include the approved lesson terms: " + ", ".join(missing))
+    return issues
+
+
 def run_rubric_agent(client: OpenAIMessagesClient, work_order: dict, content_output: dict) -> dict:
     """Create answer key and scoring guide matching the generated content."""
     log.info("[Rubric Agent] Creating answer key...")
+
+    if work_order.get("collection_item") == "vocab_cards":
+        # Both copies print the same public definitions. A second independent
+        # set of definitions would give QA a key different from what pupils see.
+        entries = [{"question_number": q.get("question_number"), "correct_answer": q.get("answer"),
+                    "points": 1} for q in content_output.get("questions") or [] if isinstance(q, dict)]
+        return {"answer_key": entries, "total_points": len(entries), "grading_notes": "Vocabulary reference cards."}
 
     material = work_order.get("browser_material") or {}
     if material.get("video"):
@@ -2228,7 +2282,7 @@ def run_rubric_agent(client: OpenAIMessagesClient, work_order: dict, content_out
     user = f"""Create an answer key and scoring guide for this assignment:
 
 ASSIGNMENT CONTENT:
-{json.dumps(content_output, indent=2)}
+{json.dumps(_sheet_for_model(content_output), indent=2)}
 
 Generate a JSON object with:
 {{
@@ -2248,6 +2302,10 @@ Generate a JSON object with:
 Respond with ONLY the JSON object."""
 
     user += reader_text.prompt(work_order, "rubric") + assessment_plan.rubric_block(work_order)
+    if shared := lesson_collection.reference(work_order):
+        user += (shared + "\nSolve the actual questions independently. Use the approved terminology, units and "
+                 "success criteria, preserve each item's point value and check the sum. Never substitute the "
+                 "lesson's worked example for an answer to a different problem.")
     if material.get("video"):
         user += ("\nUse these video teaching notes as evidence for every keyed answer. "
                  "When sources have IDs, include source_ref on each answer_key entry. Choose the single "
@@ -2457,6 +2515,10 @@ def run_qa_agent(
         elif work_order.get("delivery") == "student_slides":
             support_check += "Any selected slide introduction is written separately after these questions are checked."
 
+    visibility = ("the term, key_answer as the definition and key_explanation as the example are ALL public. "
+                  "Verify every definition and example. Reject assessment answers or personal details on cards"
+                  if work_order.get("collection_item") == "vocab_cards" else
+                  "only the teacher sees key_answer and key_explanation")
     user = f"""Check this sheet the way a teacher checks one before copying it for the class.
 
 THE REQUEST
@@ -2469,8 +2531,7 @@ THE REQUEST
 {qa_standards_label}
 {standards_text}
 {scope_section}
-THE SHEET AS IT PRINTS (the student copy, then for each question the answer key's `key_answer`
-and `key_explanation`, which only the teacher sees; nothing else reaches the page):
+THE SHEET AS IT PRINTS ({visibility}):
 {json.dumps(printed_view(content_output, rubric_output, template_id), indent=1)}
 
 HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask for:
@@ -2667,6 +2728,9 @@ At most 6 minor defects; list every blocking one."""
             [f"Question count: {have} written, {wanted} asked for"],
             f"Write exactly {wanted} questions (this sheet has {have}).",
         )
+    if work_order.get("package_mode") and template_id != "quiz_test":
+        if errors := _package_key_issues(work_order, content_output, rubric_output):
+            _fail_fixed_check(result, "assessment_key", errors[0], errors, "Repair the material. " + " ".join(errors))
     if reader_blocks:
         issue = reader_text.key_issue(work_order, content_output, rubric_output, result.pop("verified_reader_sources", None))
         if issue:
@@ -2836,16 +2900,17 @@ At most 6 minor defects; list every blocking one."""
 
     # Post-check: the week's figures (Phase 175). A question names a figure the page does not print, or the page
     # prints figures and no question uses one.
-    if week_figures.of_content(content_output):
+    if week_figures.of_content(content_output) or work_order.get("package_mode"):
         bad_letters, used = week_figures.letter_problems(content_output)
-        if bad_letters or not used:
+        if bad_letters or (week_figures.of_content(content_output) and not used):
             letters = ", ".join(f"Figure {f['letter']}" for f in week_figures.of_content(content_output))
             problems = bad_letters or [f"No question uses the figures at the top of the page ({letters})"]
             _fail_fixed_check(
                 result, "figure_letters",
                 f"{len(problems)} figure problem(s)",
                 [f"Figures: {p}" for p in problems],
-                (f"This page prints {letters}. " + ("; ".join(bad_letters[:6]) + ". Point each of those questions at "
+                ((f"This page prints {letters}. " if letters else "This page has no shared figures. ")
+                 + ("; ".join(bad_letters[:6]) + ". Point each of those questions at "
                  "one of these figures, or rewrite it so it names none." if bad_letters else
                  "Rewrite questions so that they use them: each names a figure by its letter and asks about something "
                  "a student can see in it.")),
@@ -3357,7 +3422,8 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
             profile = get_profile(profile_id, work_order.get("teacher_id"))
             if not profile:
                 raise ValueError("A requested support profile is unavailable. Review the assignment before sharing.")
-            modified = apply_modifications(slide_artwork.text_model_content(content_output), profile, subject, grade)
+            modified = apply_modifications(slide_artwork.text_model_content(content_output), profile, subject, grade,
+                                           lesson_collection.reference(work_order))
             slide_artwork.carry_worksheet_artwork(content_output, modified)
             modified = science_drawings.carry(content_output, modified)
             modified = week_figures.carry(content_output, modified)        # the same figures, by the same letters (Phase 175)
@@ -3368,6 +3434,8 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                 try:
                     student_slide_lesson.refresh(content_output, modified, work_order)
                 except Exception as exc:  # noqa: BLE001 - preserve the accommodation when the lesson service is unavailable
+                    if work_order.get("package_mode") and work_order.get("week_versions"):
+                        raise ValueError("The requested student slides could not keep their introduction.") from exc
                     log.warning("[Accommodation] Student slide tutorial unavailable (%s)", type(exc).__name__)
             keep_rubric = modified.get("questions") == content_output.get("questions")
             version_rubric = rubric_output if keep_rubric else {}
@@ -3408,6 +3476,8 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                     adapted_order = {**adapted_order, "source_assignment_id": result["assignment_id"],
                                      "week_version_profile": profile_id, "accommodation_versions": []}
                     adapted_order.pop("week_versions", None)
+                    if adapted_order.get("output_template_id") != "quiz_test":
+                        adapted_order["question_count"] = len(modified.get("questions") or [])
                 mod_id = _store_assignment(
                     {**adapted_order, "work_order_id": f"ACCOM-{profile_id}-{work_order.get('work_order_id', '')}"},
                     modified, version_rubric, adapted_qa, views, pedagogy_brief=pedagogy_brief, connection=connection,
@@ -3633,7 +3703,7 @@ def _teacher_revision_section(work_order: dict) -> str:
         "add_word_bank": "Add word bank",
         "add_ell_support": "Add ELL support",
     }
-    source = work_order.get("source_assignment_content") or {}
+    source = _sheet_for_model(work_order.get("source_assignment_content") or {})
     source_block = ""
     if source:
         source_block = (
@@ -3657,7 +3727,7 @@ def _teacher_revision_section(work_order: dict) -> str:
         f"REQUIREMENTS:\n{instructions or 'Create a fresh improved version for the same standards.'}\n"
         f"{notes_block}"
         f"{source_block}"
-        "Return a complete replacement artifact with fresh wording. Preserve the same "
+        f"Return a complete replacement artifact{' with fresh wording' if action != 'edit' else ''}. Preserve the same "
         "standards, topic, grade fit, answer-key consistency, and template family.\n"
     )
 
@@ -3708,13 +3778,14 @@ def _work_order_for_storage(work_order: dict) -> dict:
     }
 
 
-def create_pending_assignment(work_order: dict, *, assigned_date: str | None = None) -> str:
+def create_pending_assignment(work_order: dict, *, assigned_date: str | None = None, connection=None) -> str:
     """Insert a placeholder 'generating' row up front so the client can poll
     GET /assignments/{id} while the crew runs in a background thread."""
     from src.lms_agents.tools.humanities_sources import preflight
     if issues := preflight(work_order):
         raise ValueError(" ".join(issues))
-    conn = get_connection()
+    # During approval the pending assignments and the plan's progress share a transaction.
+    conn = connection if connection is not None else get_connection()
     cur = conn.cursor()
     assignment_id = str(uuid4())
     try:
@@ -3743,11 +3814,13 @@ def create_pending_assignment(work_order: dict, *, assigned_date: str | None = N
                 Json(_work_order_for_storage(work_order), dumps=_json_dumps_safe),
             ),
         )
-        conn.commit()
+        if connection is None:
+            conn.commit()
         log.info(f"[Database] Created pending assignment {assignment_id}")
     finally:
         cur.close()
-        conn.close()
+        if connection is None:
+            conn.close()
     return assignment_id
 
 
@@ -3811,6 +3884,20 @@ def _store_assignment(
         requested = _source_sheet_count(work_order)
         if requested and len(content_output.get("questions") or []) != requested:
             raise ValueError("I couldn't make the requested number of questions from this source. Please try again.")
+    if (generated and work_order.get("package_mode")
+            and work_order.get("output_template_id") not in ("teacher_guide", "slide_deck", "key_terms")):
+        if len(content_output.get("questions") or []) != work_order.get("question_count"):
+            raise ValueError("This material is missing requested items. Review the lesson package.")
+        if issues := _package_key_issues(work_order, content_output, rubric_output):
+            raise ValueError(issues[0])
+        if week_figures.letter_problems(content_output)[0]:
+            raise ValueError("This material refers to a figure the student copy does not include.")
+        if not format_output.get("student_html") or not format_output.get("answer_key_html"):
+            raise ValueError("The lesson package needs both a student copy and a teacher key.")
+        if work_order.get("delivery") == "student_slides" and work_order.get("student_support") != "questions_only":
+            from src.lms_agents.tools.student_slide_lesson import FIELD as lesson_field
+            if not content_output.get(lesson_field):
+                raise ValueError("The introduction for the student slides is missing.")
     if (generated and (work_order.get("reader_source") or {}).get("blocks")
             and work_order.get("output_template_id") not in ("slide_deck", "key_terms")):
         if ((qa_output.get("checks") or {}).get("reader_evidence") or {}).get("pass") is not True:

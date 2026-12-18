@@ -93,7 +93,7 @@ def test_approved_visual_is_renderable_and_digest_covers_every_cell():
 def test_offline_coverage_counts_distinct_approved_entries_and_shortfalls_by_cell():
     report = lib.coverage()
     assert len(report["cells"]) == 48 and report["remaining"] == 384
-    assert report["cells"]["math.g68"]["awaiting_review"] == {"exemplar": 5, "failure": 3, "visual": 1}
+    assert report["cells"]["math.g68"]["awaiting_review"] == {"exemplar": 5, "failure": 3, "visual": 2}
     assert report["cells"]["math.g68"]["needed"] == {"exemplar": 5, "failure": 3}
     for key in ["math.g68", *[key for key in lib._REFERENCES if key.startswith("math.g68.")]]:
         approve(key)
@@ -166,4 +166,37 @@ def test_each_cell_has_five_distinct_exemplar_and_three_diagnostic_drafts():
             assert task not in seen and item["content_sha256"] not in digests
             seen.add(task)
             digests.add(item["content_sha256"])
-    assert len(seen) == 386 and report["remaining"] == 384
+    assert len(seen) == 434 and report["remaining"] == 384
+
+
+def test_every_subject_and_band_has_an_original_renderable_table_with_a_separate_key():
+    from xml.etree import ElementTree
+
+    from src.lms_agents.config.reference_visuals import DRAFTS
+
+    assert set(DRAFTS) == {f"{family}.{band}" for family, band in CASES}
+    visual_ids = {key for key, ref in lib._REFERENCES.items() if ref.kind == "visual"}
+    assert visual_ids == {"math.g68.refill", "science.g35.shade"} | {f"{cell}.table" for cell in DRAFTS}
+    distinct = set()
+    for key in sorted(visual_ids):
+        packet = lib.review_packet(*key.split("."))
+        assert not packet["reviewed"] and packet["origin"] == "original"
+        assert not packet["weak_response"] and not packet["assessment"]
+        visual = packet["visual"]
+        assert set(visual) == {"type", "headers", "rows"} and visual["type"] == "data_table"
+        headers, rows = visual["headers"], visual["rows"]
+        assert 2 <= len(headers) <= 5 and 2 <= len(rows) <= 5
+        assert len(set(headers)) == len(headers) and all(len(r) == len(headers) for r in rows)
+        assert (headers, rows) not in distinct, key
+        distinct.add((headers, rows))
+        # Match the JSON transport used by a dashboard or offline specialist viewer.
+        markup = render_visual(json.loads(json.dumps(visual)))
+        root = ElementTree.fromstring(markup)
+        assert tuple(th.text for th in root.findall(".//thead/tr/th")) == headers
+        assert tuple(tuple(td.text for td in tr) for tr in root.findall(".//tbody/tr")) == rows
+        assert packet["criteria"] not in markup and packet["content_sha256"] not in markup
+
+    # An unrelated ledger entry should not allow a draft, even with an exact topic match.
+    approve("math.g68.flow")
+    target = {**ORDER, "topic": DRAFTS["math.g68"][0], "visual_type": "data_table", "reviewed": True}
+    assert not lib.reviewed_example(target) and not lib.reviewed_visual(target)

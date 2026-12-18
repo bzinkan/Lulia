@@ -35,7 +35,7 @@ def get_db():
 
 async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *, teacher_id: str,
                                 illustrated_worksheet_days=None, expected_revision: int | None = None,
-                                collection_versions=None) -> None:
+                                collection_versions=None, print_look=None) -> None:
     """Flip a plan to 'generating' and hand it to the durable plan_approval
     workflow. Shared by PUT /plans/{id}/approve and PUT /next-week/{id}/approve
     so the two product surfaces cannot drift. Recheck plan and class ownership
@@ -57,10 +57,47 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
         if not before:
             raise ValueError("No available plan for this account")
         data = before[3] or {}
+        shape = data.get("day_shape") or {}
+        package = shape.get("package_request")
+        retry_empty = (package and before[1] == "failed" and not data.get("generation_progress")
+                       and all(x is None for x in (collection_versions, print_look, illustrated_worksheet_days)))
         if expected_revision is not None and (
-            before[1] != "suggested" or expected_revision != int(data.get("revision") or 0)
+            (before[1] != "suggested" and not retry_empty) or expected_revision != int(data.get("revision") or 0)
         ):
             raise HTTPException(status_code=409, detail="This preview changed. Reload and review it before approval.")
+        if package:
+            from src.lms_agents.tools.package_request import check_available
+            from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
+            from datetime import timedelta
+
+            if expected_revision is None:
+                raise HTTPException(status_code=409, detail="Review this package in Week Plan before building it.")
+            if sync_to_classroom:
+                raise HTTPException(status_code=409, detail="Review the completed materials before publishing.")
+            if retry_empty:
+                cur.execute("SELECT 1 FROM assignments WHERE plan_id=%s AND teacher_id=%s LIMIT 1", (plan_id, teacher_id))
+                if cur.fetchone():
+                    raise HTTPException(status_code=409, detail="This package already has materials. Check the failed item.")
+            cur.execute("SELECT grade_level, subject FROM classes WHERE class_id=%s AND teacher_id=%s FOR UPDATE",
+                        (before[6], teacher_id))
+            cls = cur.fetchone()
+            if not cls or str(cls[0]) != str(data.get("grade_level")) or cls[1] != data.get("subject"):
+                raise HTTPException(status_code=409, detail="The class changed. Preview this package again.")
+            days = data.get("daily_plans") or []
+            if not days or not days[0].get("date"):
+                raise HTTPException(status_code=409, detail="Choose teaching dates and preview this package again.")
+            first = date.fromisoformat(days[0]["date"])
+            requested = [d["day"] for d in days]
+            sheets = {d["day"] for d in days if any(o.get("output_template_id") == "worksheet"
+                                                      for o in d.get("work_orders") or [])}
+            if set(illustrated_worksheet_days or []) - sheets:
+                raise HTTPException(status_code=409, detail="Choose illustrations only for days with a worksheet.")
+            scheduled, _ = filter_school_days_for_planner(teacher_id, first - timedelta(days=first.weekday()),
+                                                          requested, class_id=before[6])
+            if scheduled != requested:
+                raise HTTPException(status_code=409, detail="Teaching dates changed. Preview this package again.")
+            with conn.cursor(cursor_factory=RealDictCursor) as guard:
+                check_available(guard, teacher_id, before[6], first, plan_id)
         if day := data.get("reader_lesson_date"):
             with conn.cursor(cursor_factory=RealDictCursor) as guard:
                 check_reader_lesson(guard, teacher_id, before[6], date.fromisoformat(day), str(data["grade_level"]),
@@ -70,6 +107,11 @@ async def start_plan_generation(plan_id: str, sync_to_classroom: bool = False, *
         plan_humanities.validate_plan({**data, "grade_level": grade, "subject": subject},
                                       enabled=plan_humanities.permitted(before[0], grade, subject))
         selections = {"illustrated_worksheet_days": illustrated_worksheet_days} if illustrated_worksheet_days is not None else {}
+        if print_look is not None:
+            from src.lms_agents.tools.sheet_looks import PRINT_LOOKS
+            if expected_revision is None or not shape.get("by_lesson") or print_look not in ("retro_earth", *PRINT_LOOKS):
+                raise HTTPException(status_code=409, detail="Review the appearance in the current Week Plan preview.")
+            selections["day_shape"] = {**shape, "print_look": print_look}
         if collection_versions is not None:
             from src.lms_agents.tools import lesson_collection
 
@@ -276,6 +318,7 @@ async def modify_plan(
                 SET plan_data = {expr}, status = 'suggested'
                 WHERE plan_id = %s AND teacher_id = %s::uuid
                   AND plan_data->>'reader_lesson_date' IS NULL
+                  AND plan_data #> '{{day_shape,package_request}}' IS NULL
                   AND plan_data #> '{{focus,pacing_days}}' IS NULL""",
             params,
         )

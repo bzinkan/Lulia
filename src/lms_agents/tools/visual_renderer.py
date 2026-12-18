@@ -942,7 +942,7 @@ def _render_number_line(v: dict) -> str:
             f'<line x1="{x:.1f}" y1="{line_y - 6}" x2="{x:.1f}" y2="{line_y + 6}" '
             f'stroke="{TEXT}" stroke-width="2"/>'
         )
-        if show_labels:
+        if show_labels and (v.get("end_labels_only") is not True or i in (0, tick_count)):
             pieces.append(
                 f'<text x="{x:.1f}" y="{line_y + 22}" text-anchor="middle" '
                 f'font-size="{font_size}" fill="{TEXT}">{label_for(n)}</text>'
@@ -1349,7 +1349,7 @@ def _render_labeled_diagram(v: dict) -> str:
     hide = bool(v.get("hide_labels"))
     plan = _library_plan(subject, labels)
     if plan:
-        return _render_library_diagram(plan, hide)
+        return _render_library_diagram(plan, hide, options=v)
     painted = _painted(v, hide)            # one Sunburst painted for this sheet (Phase 173)
     if painted:
         return painted
@@ -1425,7 +1425,7 @@ def _render_science_drawing(v: dict) -> str:
     hide = bool(v.get("hide_labels", not v.get("reveal")))
     plan = _library_plan(v.get("subject") or "", labels)
     if plan:
-        return _render_library_diagram(plan, hide)
+        return _render_library_diagram(plan, hide, options=v)
     painted = _painted(v, hide)
     if painted:
         return painted
@@ -1498,9 +1498,12 @@ def render_diagram_numbers(plan: dict) -> str:
     return _render_library_diagram(plan, hide=True, numbers_only=True)
 
 
-def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False) -> str:
+def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False, *, options=None) -> str:
     w, h = plan["width"], plan["height"]
     box = plan.get("box") or _DIAGRAM_BOX
+    if (options or {}).get("line_art") is True:
+        # More white space between callouts even on a page that already prints in ink.
+        box = (min(385, box[0] * 1.15), min(345, box[1] * 1.15))
     s = min(box[0] / w, box[1] / h)
     dw, dh = round(w * s, 1), round(h * s, 1)
     calls = plan["callouts"]
@@ -1536,10 +1539,15 @@ def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False) 
     # it (see LOOK HOOKS: `.diagram-colour`, `.diagram-ink`).
     colour = (f'<image class="diagram-colour" display="none" href="{plan["colour_uri"]}" {frame}/>'
               if plan.get("colour_uri") else "")
+    # Both treatments use exactly the same registered anchors and part numbers.
+    ink = ""
+    if (options or {}).get("line_art") is True:
+        colour = ""
+        ink = ' style="display:inline!important"'
     parts = [
         f'<svg class="library-diagram" width="{total_w}" height="{total_h}" viewBox="0 0 {total_w} {total_h}" '
         f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{title}">',
-        f'<image class="diagram-ink" href="{plan["uri"]}" {frame}/>{colour}',
+        f'<image class="diagram-ink"{ink} href="{plan["uri"]}" {frame}/>{colour}',
     ]
     # Leaders first (a white halo under each so it reads over the line art),
     # then dots and circles on top.
@@ -1579,7 +1587,7 @@ def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False) 
     parts.append("</svg>")
 
     bank = ""
-    if hide and calls and not numbers_only:
+    if hide and calls and not numbers_only and (options or {}).get("student_word_bank") is not False:
         chips = "".join(
             f'<span style="display:inline-block;padding:2px 10px;margin:2px 4px 2px 0;border:1px solid {BORDER};'
             f'border-radius:8px;background:{BG};font-weight:700;">{html.escape(c["label"])}</span>'
@@ -2356,6 +2364,21 @@ def _picture_items(v: dict) -> list[dict]:
     return items
 
 
+def _render_specimen(v: dict) -> str:
+    """One bundled, verified photograph. Keep the attribution in the drawing on export."""
+    from src.lms_agents.tools import specimen_photos
+    pid = v.get("specimen")
+    entry = specimen_photos.get(pid)
+    credit = specimen_photos.credit(pid)
+    uri = specimen_photos.uri(pid)
+    if not entry or not credit or not uri:
+        return _render_placeholder({"type": "specimen_photo", "label": "(photo missing)"})
+    alt = html.escape(f"{entry['name']}, {entry['view']}")
+    return (f'<figure style="margin:0;max-width:100%;width:260px;break-inside:avoid">'
+            f'<img alt="{alt}" style="display:block;width:100%;height:auto" src="{uri}">'
+            f'<figcaption style="font-size:12px">{html.escape(credit)}</figcaption></figure>')
+
+
 def _render_pictures(v: dict) -> str:
     """
     One picture, or a row of them, from the bundled picture library: "what is
@@ -3001,6 +3024,7 @@ VISUAL_HANDLERS = {
     "shape_2d": _render_shapes,                  # alias
     "flat_shapes": _render_shapes,               # alias
     "solid_shapes": _render_shapes,              # alias
+    "specimen_photo": _render_specimen,
     "pictures": _render_pictures,
     "picture": _render_pictures,                 # alias
     "picture_row": _render_pictures,             # alias

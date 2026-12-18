@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from datetime import date
 
 from src.lms_agents.config import reference_arts, reference_communication, reference_discovery, reference_movement
+from src.lms_agents.config.reference_visuals import DRAFTS as VISUAL_DRAFTS
 from src.lms_agents.config.teaching_cases import CASES
 from src.lms_agents.tools.assessment_plan import grade_band, subject_family
 from src.lms_agents.tools.grade_levels import grade_label
@@ -141,6 +142,11 @@ def _additional_references():
                 weak, response = diagnosis or ("", "")
                 yield f"{cell}.{kind}-{number}", Reference(
                     kind, formats, (topic,), task, criteria, weak_response=weak, assessment=response)
+
+    for cell, (topic, task, criteria, headers, rows) in VISUAL_DRAFTS.items():
+        family, band = cell.split(".")
+        yield f"{cell}.table", Reference(
+            "visual", CASES[family, band].formats, (topic,), task, criteria, visual=Table(headers, rows))
 
 
 _REFERENCES.update(_additional_references())

@@ -1,0 +1,255 @@
+"""Private lesson downloads through real cookie sessions, RLS, Chromium and editable Office files."""
+import io
+from copy import deepcopy
+from types import SimpleNamespace
+from uuid import uuid4
+from zipfile import ZipFile
+
+import fitz
+import pytest
+from psycopg2.extras import Json
+
+from src.lms_agents.crews.planning_crew import _build_plan_work_orders
+from src.lms_agents.tools import lesson_archive, lesson_collection, lesson_downloads, teacher_guide, week_materials
+from tests.test_billing_isolation import accounts
+from tests.test_database_isolation import isolated
+
+
+def _data():
+    orders = [week_materials.order(k, [], 1) for k in lesson_collection.CORE]
+    days = [{"day": "mon", "title": "Meadow", "date": "2026-12-14", "topic": "Meadow",
+             "learning_objectives": ["Describe a food chain."], "work_orders": orders,
+             "procedures": [{"phase": "Teach", "description": "PRIVATEPROCEDURE", "duration_minutes": 15}]}]
+    lesson_collection.add_to_lessons(days, list(lesson_collection.FORMATS))
+    return {"grade_level": "5", "subject": "Science", "daily_plans": days, "day_shape": {"by_lesson": True},
+            "collection_versions": {"mon": {"worksheet": ["ell_beginner"]}}}
+
+
+def _insert(cur, order, kind, parent=None):
+    aid = str(uuid4())
+    key = "Grass" if kind == "vocab_cards" else "PRIVATEKEY"
+    q = {"question_number": 1, "question_text": "Which plant feeds the rabbit?", "answer": key,
+         "points": 1, "explanation": "Study term" if kind == "vocab_cards" else "PRIVATEEXPLANATION"}
+    content = {"title": "Meadow", "questions": [q]}
+    if kind == "teacher_guide":
+        guide = teacher_guide.clean({"steps": [{"name": "Trace", "say": "PRIVATEGUIDE", "minutes": 4}]})
+        content = teacher_guide.content_of(guide, {})
+    elif kind == "slide_deck":
+        content["deck"] = {"title": "Meadow", "teach": [{"title": "Meadow", "bullets": ["Draw a path."]}],
+                           "practice_notes": {"1": "PRIVATENOTE"}}
+    elif kind == "key_terms":
+        content = {"title": "Plants", "groups": [{"title": "", "terms": [
+            {"n": 1, "term": "Producer", "definition": "PRIVATEDEFINITION"}]}], "layout": {"definitions": "blank"}}
+    elif kind == "worksheet":
+        q["visual"] = {"type": "data_table", "headers": ["Grass", "Days"], "rows": [["Green", "5"]]}
+    if parent:
+        content["instructions"] = "SEPARATEVERSION"
+        order = {**order, "source_assignment_id": parent, "week_version_profile": "ell_beginner",
+                 "work_order_id": "ACCOM-ell_beginner", "accommodation_versions": []}
+        order.pop("week_versions", None)
+    if order.get("package_mode") and kind not in ("teacher_guide", "key_terms"):
+        if kind == "student_slides":
+            content["student_slide_lesson"] = {"tutorial": ["Follow a meadow food chain."]}
+        content["questions"] = [
+            {**q, "question_number": n, "question_text": f"{q['question_text']} ({n})"}
+            for n in range(1, order["question_count"] + 1)]
+    rubric = {"answer_key": [{"question_number": item["question_number"], "correct_answer": key, "points": 1}
+                             for item in content.get("questions", [])]}
+    cur.execute("""INSERT INTO assignments(assignment_id,teacher_id,class_id,plan_id,work_order_id,work_order,
+                title,output_template_id,output_format,status,content_json,answer_key,source_assignment_id,file_paths,qa_report)
+                VALUES (%s,%s,%s,%s,%s,%s,'../../Unsafe',%s,'html','complete',%s,%s,%s,%s,%s)""",
+                (aid, order["teacher_id"], order["class_id"], order["plan_id"], order["work_order_id"],
+                 Json(order), order["output_template_id"], Json(content), Json(rubric), parent,
+                 Json({"student_html": "STALEPRIVATEHTML", "answer_key_html": "STALEKEYHTML"}), Json({"approved": True})))
+    return aid
+
+
+@pytest.fixture
+def built(isolated, accounts, request):
+    (owner, _, client), (_, _, outsider) = isolated
+    admin, plan, second_class = accounts[2], str(uuid4()), str(uuid4())
+    data = _data()
+    if getattr(request, "param", None) == "unit":
+        from tests.test_package_request import outline
+        data = outline(5)
+        data["collection_versions"] = {day["day"]: {"worksheet": ["ell_beginner"]} for day in data["daily_plans"]}
+    jobs = _build_plan_work_orders(plan, data, owner, owner, "Science", "5")
+    entries, ids = [], {}
+    with admin, admin.cursor() as cur:
+        cur.execute("""INSERT INTO classes(class_id,teacher_id,name,subject,grade_level,school_year)
+                       VALUES (%s,%s,'Different group','Science',5,'2026-27')""", (second_class, owner))
+        cur.execute("""INSERT INTO lesson_plans(plan_id,teacher_id,class_id,week_start_date,duration_type,
+                       status,approved_at,plan_data) VALUES (%s,%s,%s,'2026-12-14','week','complete',now(),%s)""",
+                    (plan, owner, owner, Json(data)))
+        for job in jobs:
+            kind = job["template"]
+            aid = ids[kind] = _insert(cur, job["work_order"], kind)
+            entries.append(dict(day=job["day"], assignment_id=aid, status="complete", template=kind))
+            if kind == "worksheet":
+                ids["support"] = _insert(cur, job["work_order"], kind, aid)
+        data["generation_progress"] = dict(total=len(entries), completed=len(entries),
+                                           assignments=entries, materials=deepcopy(entries))
+        cur.execute("UPDATE lesson_plans SET plan_data=%s WHERE plan_id=%s", (Json(data), plan))
+    path = f"/api/v1/next-week/{plan}/downloads"
+
+    def get(suffix="", *, who=client, group=owner, **params):
+        return who.get(path + suffix, params={"class_id": group, **params})
+
+    def update(query, *args):
+        with admin, admin.cursor() as cur:
+            cur.execute(query, args)
+
+    try:
+        yield SimpleNamespace(get=get, update=update, ids=ids, data=data, plan=plan, other=outsider,
+                              owner=owner, group=second_class)
+    finally:
+        update("DELETE FROM assignments WHERE plan_id=%s", plan)
+        update("DELETE FROM lesson_plans WHERE plan_id=%s", plan)
+
+
+def _unzip(response):
+    assert response.status_code == 200, response.content[:280]
+    assert "no-store" in response.headers["cache-control"]
+    assert response.headers["content-type"] == "application/zip"
+    text = []
+    with ZipFile(io.BytesIO(response.content)) as archive:
+        paths = archive.namelist()
+        for name in paths:
+            assert ".." not in name and "Unsafe" not in name
+            data = archive.read(name)
+            if name.endswith(".pdf"):
+                with fitz.open(stream=data, filetype="pdf") as doc:
+                    assert len(doc)
+                    text.extend(page.get_text() for page in doc)
+            elif name.endswith((".pptx", ".docx")):
+                with ZipFile(io.BytesIO(data)) as office:
+                    text.extend(office.read(x).decode() for x in office.namelist() if x.endswith(".xml"))
+            else:
+                text.append(data.decode())
+    return paths, " ".join(text)
+
+
+def test_every_approved_format_in_real_class_and_private_downloads(built):
+    built.update("UPDATE assignments SET key_corrections=%s WHERE assignment_id=%s",
+                 Json({"1": "CORRECTEDKEY"}), built.ids["quiz_test"])
+    status = built.get().json()
+    assert status["ready"], status
+    assert status["class_files"] == 11 and status["handouts"] == 9 and status["keys"] == 11
+    assert status["guides"] == status["support_copies"] == status["teaching_slides"] == status["response_slides"] == 1
+    paths, student = _unzip(built.get("/class.zip", revision=status["revision"]))
+    assert len(paths) == 11 and all(path.startswith("Class files/") for path in paths)
+    assert sum(path.endswith(".pptx") for path in paths) == 2
+    assert all(mark not in student for mark in (
+        "PRIVATE", "CORRECTEDKEY", "SEPARATEVERSION", "ell_beginner", "Answer Key", "answer_key", "ELL —"))
+    assert "Which plant" in student and "Grass" in student and "Green" in student
+    paths, teacher = _unzip(built.get("/teacher.zip"))
+    assert len(paths) == 11 + 11 + 1 + 1 + 2
+    assert all(mark in teacher for mark in ("PRIVATEKEY", "PRIVATEGUIDE", "PRIVATENOTE", "PRIVATEPROCEDURE",
+                                          "CORRECTEDKEY", "SEPARATEVERSION", "PRIVATEDEFINITION", "ELL —"))
+    assert "STALEPRIVATEHTML" not in teacher and "STALEKEYHTML" not in teacher
+    assert any(path.startswith("Private/Separate copies/") for path in paths)
+
+
+@pytest.mark.parametrize("built", ["unit"], indirect=True)
+def test_short_unit_keeps_all_days_and_separate_keys_and_supports(built):
+    status = built.get().json()
+    assert status["ready"], status
+    assert status["class_files"] == 31
+    assert status["guides"] == status["support_copies"] == status["teaching_slides"] == status["response_slides"] == 5
+    paths, teacher = _unzip(built.get("/teacher.zip"))
+    assert len(paths) == len(set(paths)) == 31 + 5 + 35 + 5 + 2
+    assert sum(path.startswith("Private/Separate copies/") for path in paths) == 5
+    for day in week_materials.DAY_NAMES.values():
+        assert any(path.startswith(f"Class files/{day}/") for path in paths)
+        assert any(path.startswith(f"Private/Guides/{day}/") for path in paths)
+    assert "SEPARATEVERSION" in teacher
+
+
+@pytest.mark.parametrize("built", ["unit"], indirect=True)
+def test_unit_warm_up_only_uses_the_scheduled_earlier_lesson(built):
+    assert built.get().json()["ready"]
+    # Friday reviews Thursday. Neither the new lesson nor an unrelated earlier one is approved.
+    for day in ("fri", "mon"):
+        built.update("UPDATE assignments SET work_order=jsonb_set(work_order,'{lesson_collection,day}',%s) "
+                     "WHERE assignment_id=%s", Json(day), built.ids["warm_up"])
+        assert not built.get().json()["ready"]
+        assert built.get("/class.zip").status_code == 409
+
+
+def test_wrong_teacher_class_and_injected_assignment_do_not_disclose_rows(built):
+    for suffix in ("", "/class.zip", "/teacher.zip"):
+        assert built.get(suffix, who=built.other).status_code == 404
+        assert built.get(suffix, group=built.group).status_code == 404
+    built.update("UPDATE assignments SET class_id=%s WHERE assignment_id=%s", built.group, built.ids["worksheet"])
+    assert not built.get().json()["ready"]
+    assert built.get("/class.zip").status_code == 409
+    assert built.get("/teacher.zip").status_code == 409
+
+
+@pytest.mark.parametrize("change", ["unapproved", "missing job", "duplicate", "missing key", "bad quiz",
+                                    "missing key view", "revealed label", "missing figure", "wrong points",
+                                    "missing support", "duplicate support", "cross class support", "unknown format", "quarantined"])
+def test_no_partial_downloads_or_unscoped_supports(built, change):
+    data = built.data
+    jobs = data["generation_progress"]["materials"]
+    if change == "unapproved":
+        built.update("UPDATE lesson_plans SET approved_at=NULL WHERE plan_id=%s", built.plan)
+    if change == "missing job":
+        jobs.pop()
+    if change == "duplicate":
+        jobs[0]["assignment_id"] = jobs[1]["assignment_id"]
+    if change == "missing key":
+        built.update("UPDATE assignments SET answer_key=%s WHERE assignment_id=%s", Json({}), built.ids["task_cards"])
+    if change == "missing key view":
+        built.update("UPDATE assignments SET file_paths=file_paths - 'answer_key_html' WHERE assignment_id=%s",
+                     built.ids["task_cards"])
+    if change == "revealed label":
+        built.update("""UPDATE assignments SET content_json=jsonb_set(content_json,
+                     '{questions,0,visual,reveal}','true') WHERE assignment_id=%s""", built.ids["worksheet"])
+    if change == "missing figure":
+        built.update("""UPDATE assignments SET content_json=jsonb_set(content_json,
+                     '{questions,0,question_text}','"Look at Figure B."') WHERE assignment_id=%s""", built.ids["worksheet"])
+    if change == "wrong points":
+        built.update("UPDATE assignments SET answer_key=jsonb_set(answer_key,'{answer_key,0,points}','5') "
+                     "WHERE assignment_id=%s", built.ids["worksheet"])
+    if change == "bad quiz":
+        built.update("UPDATE assignments SET qa_report=%s WHERE assignment_id=%s",
+                     Json({"approved": False}), built.ids["quiz_test"])
+    if change == "quarantined":
+        built.update("UPDATE assignments SET work_order=jsonb_set(work_order,'{quarantined}','true') "
+                     "WHERE assignment_id=%s", built.ids["support"])
+    if change == "missing support":
+        built.update("DELETE FROM assignments WHERE assignment_id=%s", built.ids["support"])
+    if change == "duplicate support":
+        data["collection_versions"]["mon"]["worksheet"].append("ell_beginner")
+    if change == "cross class support":
+        built.update("UPDATE assignments SET class_id=%s WHERE assignment_id=%s", built.group, built.ids["support"])
+    if change == "unknown format":
+        data["daily_plans"][0]["work_orders"][0]["output_template_id"] = "interactive"
+    built.update("UPDATE lesson_plans SET plan_data=%s WHERE plan_id=%s", Json(data), built.plan)
+    status = built.get().json()
+    assert not status["ready"] and status["message"]
+    assert "PRIVATE" not in str(status)
+    for audience in ("class", "teacher"):
+        assert built.get(f"/{audience}.zip").status_code == 409
+
+
+def test_refresh_race_and_size_guard_cannot_return_stale_data(built, monkeypatch):
+    revision = built.get().json()["revision"]
+    built.update("UPDATE assignments SET key_corrections=%s WHERE assignment_id=%s",
+                 Json({"1": "CORRECTEDKEY"}), built.ids["worksheet"])
+    assert built.get("/class.zip", revision=revision).status_code == 409
+    with monkeypatch.context() as m:
+        m.setattr(lesson_downloads, "MAX_INPUT", 100)
+        assert built.get("/class.zip").status_code == 409
+    with monkeypatch.context() as m:
+        m.setattr(lesson_archive, "MAX_BYTES", 10)
+        assert built.get("/teacher.zip").status_code == 409
+
+    def during_build(*_, **kwargs):
+        built.update("UPDATE lesson_plans SET status='discarded' WHERE plan_id=%s", built.plan)
+        return b"never released"
+
+    monkeypatch.setattr(lesson_archive, "archive", during_build)
+    response = built.get("/class.zip")
+    assert response.status_code == 409 and b"never released" not in response.content

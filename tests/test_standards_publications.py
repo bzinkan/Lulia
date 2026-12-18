@@ -84,8 +84,8 @@ def test_audit_compares_all_indexed_cells_without_counting_national_rows_as_stat
     monkeypatch.setattr(audit, "catalog", lambda candidate: iter(rows))
     assert audit.main(["--database", "--summary", "--publications"]) == 0
     assert json.loads(capsys.readouterr().out) == {
-        "indexed_grade_subjects": 166, "unindexed_grade_subjects": 2486,
-        "indexed_wording_lists": 122, "matching_wording_lists": 0,
+        "indexed_grade_subjects": 300, "unindexed_grade_subjects": 2352,
+        "indexed_wording_lists": 256, "matching_wording_lists": 0,
         "matching_code_lists": 1, "verified_catalogs": 0}
 
 

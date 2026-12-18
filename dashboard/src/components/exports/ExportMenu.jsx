@@ -1,11 +1,11 @@
 'use client';
 
-import { destinationReview } from '@/lib/exportReview.mjs';
+import { destinationReview, instructorFiles } from '@/lib/exportReview.mjs';
 import ExportIcon from '@/components/exports/ExportIcon';
 import ExportPopover from '@/components/exports/ExportPopover';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ExternalLink, FileDown, Loader2, X } from 'lucide-react';
-import { apiFetch, apiRequest } from '@/lib/api';
+import { apiFetch, apiRequest, sessionEpoch } from '@/lib/api';
 import GoogleIcon from '@/components/GoogleIcon';
 import { connectAndReturn, loadGoogleProviders, takeResume } from '@/lib/googleIntegrations';
 import { googleResult, needsGooglePermission } from '@/lib/googleChoices.mjs';
@@ -102,20 +102,21 @@ export default function ExportMenu({ assignmentId, review = null, qtiPilot = fal
   async function download(kind, style = 'editable') {
     setOpen(false); setBusy(kind); setResult(null);
     try {
-      if (kind === 'qti' || kind === 'moodle') {
-        const moodle = kind === 'moodle';
+      if (Object.hasOwn(instructorFiles, kind)) {
+        const info = instructorFiles[kind];
+        const started = sessionEpoch();
         const response = await apiRequest(`/api/v1/assignments/${assignmentId}/${kind}`);
-        const url = URL.createObjectURL(await response.blob());
+        const blob = await response.blob();
+        if (sessionEpoch() !== started) return;
+        const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = moodle ? 'Lulia-moodle-instructor.xml' : 'Lulia-quiz-instructor.zip';
+        link.download = info.file;
         document.body.appendChild(link);
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
-        setResult({ message: moodle
-          ? 'This XML contains answers. In a private Moodle question bank, choose Import and select Moodle XML. Add the questions to a quiz and verify the key and points before sharing.'
-          : 'This ZIP includes answers. Import it into a private Canvas course and check the key before sharing.' });
+        setResult({ message: info.message });
         return;
       }
       const path = kind === 'docx'
@@ -188,6 +189,8 @@ export default function ExportMenu({ assignmentId, review = null, qtiPilot = fal
       google && { key: 'slides', label: 'Save to Google Slides', run: () => saveToGoogle('slides') },
     ]
     : [
+      review?.schoology && { key: 'schoology', label: 'Schoology pilot · Private cartridge with answers', run: () => download('schoology') },
+      review?.teams && { key: 'teams', label: 'Teams pilot · Word quiz and private scoring guide', run: () => download('teams') },
       moodlePilot && { key: 'moodle', label: 'Moodle pilot · Instructor XML with answers', run: () => download('moodle') },
       qtiPilot && { key: 'qti', label: 'Canvas QTI pilot · Instructor ZIP with answers', run: () => download('qti') },
       { key: 'docx', label: variant === 'teacher' ? 'Word file with the key' : 'Word file', run: () => download('docx') },

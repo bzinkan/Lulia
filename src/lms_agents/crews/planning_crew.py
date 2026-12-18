@@ -228,6 +228,7 @@ def run_planner(
     reader_class: dict | None = None,
     collection_additions: list[str] | None = None,
     practice_preferences: dict | None = None,
+    package_request=None,
 ) -> dict:
     """
     Run the Lesson Planner Agent.
@@ -260,6 +261,7 @@ def run_planner(
     # Reader supplies only the verified subject and grade. Do not add class names, private calendar
     # entries, past work or grade analytics to its teacher-reviewed topic.
     reader = reader_class is not None
+    focused_request = reader or bool(package_request)
     class_info = reader_class if reader else _get_class_info(class_id)
     if not class_info:
         return {"error": "Class not found"}
@@ -332,7 +334,7 @@ def run_planner(
             return {"error": plan_humanities.HELP if sources_enabled else plan_humanities.PILOT_ONLY}
 
     # Get curriculum calendar for context
-    calendar = [] if reader else _get_calendar_week(class_id, week_start)
+    calendar = [] if focused_request else _get_calendar_week(class_id, week_start)
     calendar_context = ""
     standards_from_calendar = []
     if calendar:
@@ -376,6 +378,8 @@ def run_planner(
         try:
             roster = load_roster(roster_cur, teacher_id)
             hidden_note = roster.hide(focus.get("note") or "")
+            if package_request and roster.hide(subject) != subject:
+                return {"error": "Use a class subject without student names."}
             if paced:
                 # A Drive lesson's own words go in only when a class list lets names be hidden.
                 instruction = pacing_week.pacing_model_days(
@@ -453,14 +457,14 @@ def run_planner(
 
     # Get generation history for exclusion (scoped to THIS class so no-repeat
     # doesn't pool across the teacher's other grade/subject classes).
-    history = [] if reader else query_history(teacher_id, standards_from_calendar, freshness_months=6, class_id=class_id)
+    history = [] if focused_request else query_history(teacher_id, standards_from_calendar, freshness_months=6, class_id=class_id)
     exclusion = build_exclusion_prompt(history)
 
     # Get analytics feedback for adaptive planning
     analytics_context = ""
     try:
         from src.lms_agents.crews.analytics_crew import get_planner_analytics
-        analytics = {} if reader else get_planner_analytics(class_id)
+        analytics = {} if focused_request else get_planner_analytics(class_id)
         if analytics.get("struggling_standards") or analytics.get("mastered_standards"):
             analytics_context = "\n\nANALYTICS FEEDBACK (adapt your plan based on this data):\n"
             analytics_context += f"Class Average: {analytics.get('class_average', 'N/A')}%\n"
@@ -648,7 +652,7 @@ def run_planner(
                     + json.dumps(selected_texts, ensure_ascii=False)) if selected_texts else ""
     user = f"""Create a {duration_type} lesson plan for:
 
-CLASS: {class_info.get('name', 'Class')}
+CLASS: {'Class' if focused_request else class_info.get('name', 'Class')}
 SUBJECT: {subject}
 GRADE: {grade}
 WEEK START: {week_start.isoformat()}
@@ -793,8 +797,54 @@ Respond with ONLY the JSON object."""
             f"last day is the summative capstone). Keep each procedure description to one concise sentence."
         )
 
+    if package_request:
+        # The general planner asks a writer to select one work order per day. Package jobs
+        # come from the teacher's selections and must never be chosen by the writer.
+        schedule = {d: (week_start + timedelta(days=DAY_NAMES.index(d))).isoformat() for d in days}
+        user = f"""{package_request.prompt(days)}
+CLASS SUBJECT: {subject}
+GRADE: {grade}
+TEACHING DATES: {json.dumps(schedule)}
+EACH PERIOD: {period_len} minutes. Use positive whole minutes that add up exactly.
+STANDARDS: {standards_text}
+{focus_prompt}
+{practice_sites.prompt_section(practice or [])}
+{day_shape.prompt_section(period_len, grouping, by_lesson=False)}
+{week_story.prompt_section(subject)}
+{brief_section}
+{rigor_rule}
+Class practice lengths: {sheet_counts.words(counts)}. Distinguish independent in-class work from
+homework and optional extensions. Do not try to have students finish every format in one period.
+Include a Warm-up, Direct Instruction with one modeled example, guided practice, independent
+application and a short check for learning, adapted to the class and discipline. Give concrete
+teacher actions, student actions, a probable misconception and a check for understanding.
+Return only a JSON object with a daily_plans array. Each day must have day (three-letter key), date,
+title, topic, standards (only supplied codes, otherwise []), learning_objectives (1 or 2 strings),
+lesson_connections (terms as an array of up to six words or short phrases, example, fact, source,
+visual, evidence as short strings up to 180 characters each, empty source if none supplied),
+procedures (array of objects with phase, duration_minutes, description and standards_addressed),
+materials_needed, differentiation, homework and work_orders (empty array)."""
+
     response = _call_claude(client, SONNET, system, user, max_tokens=(16000 if is_unit else 8192))
     plan_data = _extract_json(response)
+    if package_request:
+        # Dates, revision, job count and sharing settings belong to the authenticated workflow.
+        if not isinstance(plan_data, dict) or not isinstance(plan_data.get("daily_plans"), list):
+            return {"error": "The package outline was incomplete. Try the preview again."}
+        plan_data = {"daily_plans": plan_data["daily_plans"]}
+        for raw in plan_data["daily_plans"]:
+            if not isinstance(raw, dict):
+                return {"error": "A lesson is missing from your package. Try the preview again."}
+            raw["work_orders"] = []
+            phases = raw.get("procedures")
+            if (not isinstance(phases, list) or not phases or any(
+                not isinstance(phase, dict) or type(phase.get("duration_minutes")) is not int
+                or phase["duration_minutes"] < 1 or not isinstance(phase.get("description"), str)
+                or not phase["description"].strip() for phase in phases
+            ) or sum(p["duration_minutes"] for p in phases) != period_len):
+                return {"error": "A lesson's steps did not fit the class period. Try the preview again."}
+        if focus and not (focus.get("standards") or focus.get("course_standards")):
+            focus = {**focus, "course_standards": []}
 
     if not plan_data:
         log.warning("[Planner] Failed to parse plan JSON")
@@ -864,9 +914,11 @@ Respond with ONLY the JSON object."""
     plan_data["day_shape"] = shape
     # A model response cannot opt a teacher into more jobs.
     plan_data.pop("collection_versions", None)
+    plan_data.pop("illustrated_worksheet_days", None)
     for raw in plan_data.get("daily_plans") or []:
         if isinstance(raw, dict):
             raw.pop("collection_additions", None)
+            raw.pop("package_request", None)
             for order in raw.get("work_orders") or []:
                 if materials_by_lesson and isinstance(order, dict):
                     order["accommodations"] = []
@@ -874,9 +926,16 @@ Respond with ONLY the JSON object."""
                     order["config"].pop("collection_item", None)
     if lesson_before and plan_data.get("daily_plans") and isinstance(plan_data["daily_plans"][0], dict):
         plan_data["daily_plans"][0]["lesson_before"] = lesson_before
-    plan_data["daily_plans"] = day_shape.settle_days(
-        plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson,
-        counts=shape.get("counts"))
+    if package_request:
+        from src.lms_agents.tools.package_request import prepare
+        try:
+            plan_data["daily_plans"] = prepare(plan_data["daily_plans"], shape, package_request)
+        except ValueError as exc:
+            return {"error": str(exc)}
+    else:
+        plan_data["daily_plans"] = day_shape.settle_days(
+            plan_data.get("daily_plans") or [], period_len, shape["include"], by_lesson=materials_by_lesson,
+            counts=shape.get("counts"))
     if assessment_plan:
         day_shape.apply_assessment(plan_data["daily_plans"], assessment_plan)
     if collection_additions and materials_by_lesson and not reader and not source_days:
@@ -898,7 +957,7 @@ Respond with ONLY the JSON object."""
             return schedule_conflict
         if current_days != days:
             return schedule_conflict
-        if not reader and expected_dates[0] > week_start:
+        if not focused_request and expected_dates[0] > week_start:
             plan_data["replace_from"] = expected_dates[0].isoformat()
 
     # A model cannot add text to, choose documents for, or replace a teacher's selections.
@@ -955,7 +1014,7 @@ def _store_plan(
         conn.commit()
     except Exception as e:
         conn.rollback()
-        if plan_data.get("reader_lesson_date"):
+        if plan_data.get("reader_lesson_date") or (plan_data.get("day_shape") or {}).get("package_request"):
             raise
         log.error(f"Failed to store plan: {e}")
     finally:
@@ -1260,10 +1319,19 @@ def _build_plan_work_orders(
     illustrated_days = set(plan_data.get("illustrated_worksheet_days") or [])
     sources_enabled = plan_humanities.permitted(teacher_id, plan_grade, plan_subject)
     source_days = plan_data.get("humanities_days") or {}
+    mode = ((plan_data.get("day_shape") or {}).get("package_request") or {}).get("mode")
+    previous = None
     for dp in plan_humanities.apply_days(plan_data.get("daily_plans", []), source_days):
         day = dp.get("day", "")
         paced = bool(dp.get("pacing_lesson"))
-        day_figures = week_figures.for_day(plan_data, day)       # the week's lettered figures this day uses (Phase 175)
+        day_figures = week_figures.for_day(plan_data, day)
+        package = mode in ("lesson", "unit") and (dp.get("package_request") or {}).get("mode") == mode
+        # A unit's review can use the preceding lesson's references, never
+        # pictures and examples the class has not encountered yet.
+        review_topic = (dp.get("warm_up_review") or {}).get("topic")
+        prior = (previous if package and previous and review_topic
+                 and review_topic == (previous.get("topic") or previous.get("title")) else None)
+        previous = dp if package else None
         for i, wo in enumerate(dp.get("work_orders", [])):
             template = wo.get("output_template_id", "worksheet")
             variant = wo.get("variant")
@@ -1347,8 +1415,11 @@ def _build_plan_work_orders(
             shown = (dp.get("asked_pictures") or {}).get(week_materials.kind_of(wo)) if isinstance(dp.get("asked_pictures"), dict) else None
             if isinstance(shown, dict):
                 work_order["picture_notes"] = shown
-            if day_figures and week_figures.takes(effective_template):
-                work_order[week_figures.FIELD] = day_figures
+            material_figures = day_figures
+            if package and template == "warm_up" and prior:
+                material_figures = week_figures.for_day(plan_data, prior["day"])
+            if material_figures and week_figures.takes(effective_template):
+                work_order[week_figures.FIELD] = material_figures
             # The day's step and question of the week's story: its question is the material's title (Phase 176).
             if (story := week_story.for_day(dp)) and week_story.takes(effective_template) and template != "warm_up":
                 work_order[week_story.FIELD] = story
@@ -1377,12 +1448,46 @@ def _build_plan_work_orders(
             if not source_fields and lesson_collection.prepare_order(work_order, dp, template, wo_config, plan_data):
                 fresh = True
             # Share figure references across the package, even on formats that cannot embed art.
-            reference = {**work_order, "figures": day_figures} if dp.get("collection_additions") else work_order
-            if not source_fields and (collection := lesson_collection.snapshot(dp, reference)):
+            reference = {**work_order, "figures": material_figures} if package or dp.get("collection_additions") else work_order
+            reference_day = dp
+            if template == "warm_up" and prior:
+                # Snapshot the lesson as taught. The actual order still has warm-up guidance.
+                reference_day = prior
+                reference = {"figures": material_figures}
+            if not source_fields and (collection := lesson_collection.snapshot(reference_day, reference)):
                 work_order["lesson_collection"] = collection
                 fresh = True
+            if package:
+                work_order["package_mode"] = mode
+                if mode == "unit" and (sequence := lesson_collection.unit_sequence(plan_data, day, template)):
+                    work_order["unit_sequence"] = sequence
+                fresh = True
+                expected = "worksheet" if template == "student_slides" or template in textbook_sheets.JOBS else template
+                if work_order.get("output_template_id") != expected:
+                    raise ValueError("A selected material changed format. Review the package before building.")
             materials.append({"day": day, "template": template, "work_order": work_order, "fresh": fresh})
+    _check_collection_requests(plan_data, materials)
     return materials
+
+
+def _check_collection_requests(plan_data, materials):
+    """Resolve selections against the final dispatch list, including overrides and source-specific jobs."""
+    by_slot = {}
+    for item in materials:
+        key = str(item["day"])[:3].lower(), item["template"]
+        by_slot.setdefault(key, []).append(item["work_order"])
+    for day in plan_data.get("daily_plans") or []:
+        key = str(day.get("day", ""))[:3].lower()
+        for template in day.get("collection_additions") or []:
+            orders = by_slot.get((key, template), [])
+            if len(orders) != 1 or orders[0].get("collection_item") != template:
+                raise ValueError("An approved lesson material is missing or duplicated. Review the package.")
+    for key, selected in (plan_data.get("collection_versions") or {}).items():
+        for template, profiles in selected.items():
+            orders = by_slot.get((key, template), [])
+            if (len(orders) != 1 or not orders[0].get("week_versions")
+                    or not set(profiles).issubset(orders[0].get("accommodation_versions") or [])):
+                raise ValueError("A selected support copy lost its material. Review the package before building.")
 
 
 def build_signature(built: list[dict]) -> str:
@@ -1399,17 +1504,18 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
     Safe to re-run (Inngest may retry the step): if the plan already records the
     same number of materials, the stored assignment_ids are re-zipped with freshly
     (deterministically) rebuilt work_orders instead of creating duplicate rows."""
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cur.execute("SELECT * FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+    from contextlib import closing
+    # Concurrent retries must read the first committed batch. A no-key lock
+    # still permits independent library lookups and assignment foreign keys.
+    with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("SELECT * FROM lesson_plans WHERE plan_id = %s FOR NO KEY UPDATE", (plan_id,))
         plan = cur.fetchone()
-    finally:
-        cur.close()
-        conn.close()
-    if not plan:
-        return {"materials": [], "total": 0, "error": "Plan not found"}
+        if not plan or plan["status"] == "discarded":
+            return {"materials": [], "total": 0, "error": "Plan not found"}
+        return _prepare_locked(plan_id, plan, conn)
 
+
+def _prepare_locked(plan_id, plan, conn):
     plan_data = plan["plan_data"] or {}
     teacher_id = str(plan["teacher_id"])
     class_id = str(plan["class_id"])
@@ -1421,6 +1527,9 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
         plan_subject = plan_subject or class_info.get("subject") or "Mathematics"
 
     built = _build_plan_work_orders(plan_id, plan_data, class_id, teacher_id, plan_subject, plan_grade)
+
+    if not built and (plan_data.get("day_shape") or {}).get("package_request"):
+        raise ValueError("No approved materials were found. Review the lesson package.")
 
     # Stable signature of the built work_orders. Used to detect a true retry of
     # an UNCHANGED plan (vs. a plan edited mid-generation, which must NOT reuse
@@ -1487,10 +1596,7 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
             continue
 
         assigned_date = b["work_order"].get("_assigned_date")
-        if assigned_date:
-            aid = create_pending_assignment(b["work_order"], assigned_date=assigned_date)
-        else:
-            aid = create_pending_assignment(b["work_order"])
+        aid = create_pending_assignment(b["work_order"], assigned_date=assigned_date, connection=conn)
         materials.append({
             "assignment_id": aid, "day": b["day"],
             "template": b["template"], "work_order": b["work_order"],
@@ -1500,6 +1606,7 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
             "assignment_id": aid,
             "day": b["day"],
             "template": b["template"],
+            **({"collection_item": b["template"]} if b["work_order"].get("collection_item") else {}),
             "source": "generate_fallback" if material_source() == "library" else "generate",
         })
 
@@ -1518,9 +1625,7 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
         "materials": slim,
         "build_sig": build_sig,
     }
-    conn = get_connection()
-    cur = conn.cursor()
-    try:
+    with conn.cursor() as cur:
         cur.execute(
             """UPDATE lesson_plans
                SET status = 'generating', approved_at = NOW(),
@@ -1528,11 +1633,6 @@ def prepare_plan_materials(plan_id: str, sync_to_classroom: bool = False) -> dic
                WHERE plan_id = %s""",
             (json.dumps(progress, default=str), Json(plan_update), plan_id),
         )
-        conn.commit()
-    finally:
-        cur.close()
-        conn.close()
-
     return {"materials": materials, "total": total}
 
 
@@ -1568,7 +1668,7 @@ def count_plan_terminal(plan_id: str) -> dict:
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute("SELECT plan_data, teacher_id FROM lesson_plans WHERE plan_id = %s", (plan_id,))
+        cur.execute("SELECT plan_data, teacher_id, class_id FROM lesson_plans WHERE plan_id = %s", (plan_id,))
         row = cur.fetchone()
         if not row:
             return {"done": 0, "total": 0, "complete": 0, "failed": 0}
@@ -1583,8 +1683,8 @@ def count_plan_terminal(plan_id: str) -> dict:
 
         cur.execute(
             "SELECT assignment_id, status, title FROM assignments WHERE assignment_id::text = ANY(%s) "
-            "AND teacher_id IS NOT DISTINCT FROM %s::uuid",
-            (ids, plan_teacher_id),
+            "AND teacher_id IS NOT DISTINCT FROM %s::uuid AND class_id IS NOT DISTINCT FROM %s::uuid",
+            (ids, plan_teacher_id, row["class_id"]),
         )
         live = {str(r["assignment_id"]): r for r in cur.fetchall()}
     finally:
@@ -1598,16 +1698,16 @@ def count_plan_terminal(plan_id: str) -> dict:
     updated_materials = []
     for m in materials:
         aid = m["assignment_id"]
-        r = live.get(str(aid))
-        if not r:
-            continue
+        # A missing row or one outside this class must remain visible as
+        # a failed selection, without retaining any cached title or score.
+        r = live.get(str(aid)) or {"status": "failed", "title": "Material unavailable"}
         total += 1
         status = r["status"]
         title = m.get("title", "Generating…")
         if r and r.get("title") and r["title"] != "Generating…":
             title = r["title"]
         quality = None
-        if status in ("complete", "ready"):
+        if status in ("complete", "completed", "ready"):
             # Scores are computed once per assignment; reuse the summary stored
             # on a previous poll instead of re-querying content_quality_scores.
             # A guide has no questions to score; its own checks are on it (Phase 119).
@@ -1704,12 +1804,15 @@ def replace_plan_progress_assignment(
 
 def finalize_plan(plan_id: str) -> dict:
     """Refresh progress one last time and flip the plan's status. Marks
-    'complete' only when every material reached a terminal state; if the poll
-    loop timed out (or an event never executed) with materials still
-    generating, marks 'partial' so the plan isn't falsely reported done
-    (per-assignment statuses still surface the individual details)."""
+    'complete' only when every requested material succeeded. A mixture
+    of successes and failures or a timed-out poll is 'partial'. Individual
+    statuses still identify the materials that need attention."""
     res = count_plan_terminal(plan_id)
-    status = "complete" if res.get("done", 0) >= res.get("total", 0) else "partial"
+    total = res.get("total", 0)
+    if total and res.get("failed", 0) == total:
+        status = "failed"
+    else:
+        status = "complete" if res.get("complete", 0) == total else "partial"
     if status != "complete":
         log.warning(
             f"[Planner] Plan {plan_id} finalized as '{status}' — "

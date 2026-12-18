@@ -17,7 +17,10 @@ def test_pinned_scope_and_exclusions():
     assert counts == {
         "ca-math": 289, "ca-ela": 457, "ca-history": 618, "ca-science": 208,
         "ga-ela": 415, "ga-social": 158, "ga-math": 67, "ga-science": 53,
-        "nj-ela-2023": 376, "nj-science-2026": 208, "or-math-2021": 229}
+        "nj-ela-2023": 376, "nj-science-2026": 208, "or-math-2021": 229,
+        "co-math": 93, "co-ela": 110, "co-social": 90, "co-science": 117,
+        "or-science": 220, "nd-science": 209, "ok-science": 128, "wy-science": 87,
+        "ks-science": 208, "sd-science": 204, "sd-ela": 428}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -142,3 +145,57 @@ def test_new_jersey_parses_grade_band_and_ignores_the_preface_example():
     ela = word("RL.PP. 9–10.5. Fictional ELA.", "A separate subpart.")
     result = statements("NJ", "ELA", "", ela)
     assert result == {g: {"RL.PP.9-10.5": "Fictional ELA."} for g in ("9", "10")}
+
+
+def test_explicit_grade_placements_and_publication_gaps():
+    assert len(REFERENCE) == 300
+    assert len({s for s, _, _ in REFERENCE}) == 12
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 7619
+    assert comparison("CO", "9", "Math", []) is None
+    assert "SC.MS.3.11" in PUBLICATIONS["co-science"].codes["8"] - PUBLICATIONS["co-science"].codes["9"]
+    assert "1.ETS1.1" in PUBLICATIONS["or-science"].codes["1"] - PUBLICATIONS["or-science"].codes["K"]
+    assert "5.RI.5" in PUBLICATIONS["sd-ela"].codes["5"]
+    assert comparison("SD", "6", "ELA", []) is None
+    assert comparison("OK", "9", "Science", []) is None
+    assert {"HS-LS1-6", "HS-LS1-7"} <= PUBLICATIONS["nd-science"].codes["12"]
+    # The Kansas source has a band. Wyoming places the same identifier under Grade 1 alone.
+    for source, grades in (("ks-science", ["K", "1", "2"]), ("wy-science", ["1"])):
+        assert [g for g in GRADES if "K-2-ETS1-1" in PUBLICATIONS[source].codes[g]] == grades
+
+
+def test_colorado_repeats_an_expectation_on_skills_rows_but_never_with_conflicting_text():
+    from io import BytesIO
+    from openpyxl import Workbook
+
+    def extract(code, second):
+        book = Workbook()
+        book.active.append(["Subject", "Grade", *[""] * 6, "Grade Level Expectation", "GLE Code"])
+        for statement in ["1. Fictional.", second]:
+            book.active.append(["Science", "Middle School", *[""] * 6, statement, code])
+        body = BytesIO()
+        book.save(body)
+        return statements("CO", "Science", "", body.getvalue())
+
+    assert extract("SC.MS.1.1", "1. Fictional.") == {g: {"SC.MS.1.1": "Fictional."} for g in GRADES[6:9]}
+    with pytest.raises(ValueError, match="inconsistent"):
+        extract("SC.MS.1.1", "1. Other.")
+    with pytest.raises(ValueError, match="conflicting"):
+        extract("SC.HS.1.1", "1. Fictional.")
+
+
+def test_grade_column_and_footnote_handling_in_science_and_ela(monkeypatch):
+    from scripts import standards_editions as reader
+
+    sample = [(31, 43, "5.RI.5"), (31, 92, "First line"), (32, 32, "Adopted April 14, 2025"),
+              (32, 92, "second line."), (37, 43, "5.RI.5"), (37, 92, "Ambiguous."),
+              (41, 43, "7.RL.8"), (41, 92, "Not applicable to literature")]
+    monkeypatch.setattr(reader, "_lines", lambda *_: iter(sample))
+    assert statements("SD", "ELA", "", b"") == {"5": {"5.RI.5": "First line second line."}}
+    sample[:] = [(3, 72, "Grade 1 Science Content Standards"), (3, 108, "K-2-ETS1-1 Fictional"),
+                 (3, 112, "continuation."), (3, 108, "• Extra guidance.")]
+    assert statements("WY", "Science", "", b"") == {"1": {"K-2-ETS1-1": "Fictional continuation."}}
+    del sample[2]
+    with pytest.raises(ValueError, match="incomplete Wyoming"):
+        statements("WY", "Science", "", b"")
+    monkeypatch.setattr(reader, "_blocks", lambda *_: [(11, ["K.PS2.1 Fictional.*", "Clarification Statement: Extra."])])
+    assert statements("OK", "Science", "", b"") == {"K": {"K.PS2.1": "Fictional."}}

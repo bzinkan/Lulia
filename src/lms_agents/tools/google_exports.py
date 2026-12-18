@@ -815,7 +815,8 @@ def checked_form_plan(row: dict, *, preview=False) -> dict:
     return plan
 
 
-def destination_review(row: dict, *, qti_pilot=False, moodle_pilot=False) -> dict:
+def destination_review(row: dict, *, qti_pilot=False, moodle_pilot=False,
+                       schoology_pilot=False, teams_pilot=False) -> dict:
     """Small teacher-facing summary. Never return the scoring map, original items or image bytes."""
     from src.lms_agents.tools.assignment_docx import DocxUnavailable
     review = {}
@@ -827,18 +828,20 @@ def destination_review(row: dict, *, qti_pilot=False, moodle_pilot=False) -> dic
         review["form"] = {"blocked": str(exc)}
     except Exception:  # malformed historical material must still open for the teacher
         review["form"] = {"blocked": "Check the questions and answer key before creating a Form."}
-    if qti_pilot or moodle_pilot:
-        from src.lms_agents.tools import moodle_xml
+    if qti_pilot or moodle_pilot or schoology_pilot or teams_pilot:
+        from src.lms_agents.tools import moodle_xml, schoology, teams_quiz
         from src.lms_agents.tools.quiz_transfer import QuizUnavailable, checked_quiz, release_issue
         from src.lms_agents.tools.trust import assessment_hold
-        for destination, enabled in (("qti", qti_pilot), ("moodle", moodle_pilot)):
+        formats = (("qti", qti_pilot, None), ("moodle", moodle_pilot, moodle_xml.review),
+                   ("schoology", schoology_pilot, schoology.review), ("teams", teams_pilot, teams_quiz.review))
+        for destination, enabled, inspect in formats:
             if not enabled:
                 continue
             try:
                 if reason := release_issue(row, assessment_hold):
                     review[destination] = {"blocked": reason}
-                elif destination == "moodle":
-                    review[destination] = moodle_xml.review(row)
+                elif inspect:
+                    review[destination] = inspect(row)
                 else:
                     checked_quiz(row)
                     review[destination] = {"eligible": True}

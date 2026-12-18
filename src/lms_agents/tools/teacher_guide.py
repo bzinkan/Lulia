@@ -30,7 +30,7 @@ from copy import deepcopy
 from typing import Any, Optional
 from uuid import uuid4
 
-from src.lms_agents.tools import create_catalog, diagram_library, equation_check, grade_line, sheet_level, slide_artwork
+from src.lms_agents.tools import create_catalog, diagram_library, equation_check, grade_line, lesson_collection, sheet_level, slide_artwork
 from src.lms_agents.tools.math_notation import restore_backslashes, unreadable_fields
 from src.lms_agents.tools.visual_renderer import supported_visual_types
 
@@ -119,7 +119,7 @@ def lesson_of(day: dict) -> dict:
         "minutes": sum(_minutes(phases[i].get("duration_minutes")) for i in teach) or 15,
         "phase": " and ".join(str(phases[i].get("phase") or "") for i in teach) or "Direct instruction",
         "warm_up_reviews": str((day.get("warm_up_review") or {}).get("topic") or "")[:200],
-        "sheets": sheets[:6],
+        "sheets": sheets[:12] if day.get("package_request") else sheets[:6],
     }
 
 
@@ -247,7 +247,7 @@ THE DAY'S PLAN:
 WARM-UP REVIEWS: {lesson['warm_up_reviews'] or 'not set'}
 SHEETS STUDENTS GET: {', '.join(lesson['sheets']) or 'none'}
 YOU ARE WRITING FOR: {lesson['phase']}, {lesson['minutes']} minutes{work_order.get('limits') or ''}"""
-    from src.lms_agents.tools import class_supports, lesson_collection, week_figures, week_story
+    from src.lms_agents.tools import class_supports, week_figures, week_story
     text += class_supports.guidance(work_order) + lesson_collection.guidance(work_order)
     text += week_figures.guide_block(work_order)        # the week's figures the class sees today (Phase 175)
     text += week_story.guide_block(work_order)          # the day's question in the week's story (Phase 176)
@@ -596,7 +596,7 @@ def judge(work_order: dict, guide: dict, *, client=None) -> list[dict]:
     user = (f"GRADE {work_order.get('grade_level')} {work_order.get('subject')}. LESSON: {lesson.get('title')}. TOPIC: "
             f"{work_order.get('topic') or lesson.get('topic')}. {lesson.get('minutes')} minutes of {lesson.get('phase')}.\n\n"
             f"THE GUIDE:\n{json.dumps({k: v for k, v in plain(guide).items() if k not in ('art', 'have_ready')}, ensure_ascii=False)}")
-    user += "\n" + create_catalog.teaching_direction(work_order)
+    user += "\n" + create_catalog.teaching_direction(work_order) + lesson_collection.reference(work_order)
     for _ in range(2):          # an empty or cut-off reply is asked for once more
         raw = _ask(QA_MODEL, _JUDGE, user, 4096, client=client, agent="teacher_guide_check")
         if isinstance(raw, dict) and isinstance(raw.get("problems"), list):
@@ -629,7 +629,7 @@ def confirmed(work_order: dict, guide: dict, found: list[dict], *, client=None) 
         return []
     reports = "\n".join(f"{i}. ({f['where']}) {f['what']} {f['right']}" for i, f in enumerate(found, start=1))
     user = (f"GRADE {work_order.get('grade_level')} {work_order.get('subject')}\n\nTHE GUIDE:\n{json.dumps(plain(guide), ensure_ascii=False)}\n\n"
-            f"THE REPORTS:\n{reports}")
+            f"THE REPORTS:\n{reports}" + lesson_collection.reference(work_order))
     try:
         raw = _ask(QA_MODEL, _CONFIRM, user, 1500, client=client, agent="teacher_guide_check")
         verdicts = {v.get("n"): v.get("untrue") for v in raw["verdicts"] if isinstance(v, dict)}

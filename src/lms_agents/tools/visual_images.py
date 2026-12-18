@@ -33,6 +33,11 @@ def drawing_description(visual: dict | None) -> str:
         return " ".join(str(value).split()) or "blank"
 
     kind = visual.get("type")
+    if kind == "specimen_photo":
+        from src.lms_agents.tools import specimen_photos
+        if entry := specimen_photos.get(visual.get("specimen")):
+            return f"{entry['name']}, {entry['view']}. {specimen_photos.credit(visual['specimen'])}"
+        return ""
     if kind in ("data_table", "function_table"):
         headers = visual.get("headers") or []
         keys = headers

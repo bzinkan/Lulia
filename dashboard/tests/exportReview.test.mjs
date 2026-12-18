@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { destinationReview, formGuidance } from '../src/lib/exportReview.mjs';
+import { destinationReview, formGuidance, instructorFiles } from '../src/lib/exportReview.mjs';
 import { googleResult } from '../src/lib/googleChoices.mjs';
 
 test('Forms shows the actual planned total, automatic and manual grading, and visual risk', () => {
@@ -40,6 +40,22 @@ test('a stale responder URL is never offered for drawings, fallback items or unc
     assert.equal(result.student, null);
     assert.equal(result.url, 'edit');
   }
+});
+
+test('Schoology and Teams distinguish one-point import from manual scoring', () => {
+  const review = { schoology: { questions: 2, points: 2 }, teams: { questions: 2, points: 5 } };
+  assert.match(destinationReview('schoology', { review }).detail, /One point each.*private Resources/);
+  assert.match(destinationReview('teams', { review }).detail, /5 points.*Microsoft Forms.*Set answers and points yourself/);
+  assert.equal(destinationReview('schoology', { review: { schoology: review.teams } }).blocked, true);
+  for (const kind of ['schoology', 'teams']) {
+    assert.equal(destinationReview(kind, { review: {} }).blocked, true);
+    assert.deepEqual(destinationReview(kind, { review: { [kind]: { blocked: 'Check the key.' } } }),
+      { blocked: true, detail: 'Check the key.' });
+  }
+  assert.match(instructorFiles.schoology.file, /instructor\.imscc$/);
+  assert.match(instructorFiles.schoology.message, /Common Cartridge 1\.3.*unpublished/);
+  assert.match(instructorFiles.teams.file, /instructor\.zip$/);
+  assert.match(instructorFiles.teams.message, /only Import into Forms\.docx.*private checklist/);
 });
 
 test('Moodle reports a private question bank and only counts confirmed by the server', () => {

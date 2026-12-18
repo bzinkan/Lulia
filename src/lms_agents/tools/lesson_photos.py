@@ -358,7 +358,7 @@ def _limiter(teacher_id: Optional[str]):
 
 
 def paint(shows: Iterable[Any], *, teacher_id: Optional[str], subject: Any, grade: Any = None, style: str = "photo",
-          client=None, image_client=None) -> dict[str, dict]:
+          client=None, image_client=None, library_only: bool = False) -> dict[str, dict]:
     """{description: {key, w, h}} for each description that could be painted and passed its check, painted at the
     same time, or {description: {photo, w, h}} where a real photo of the library fits it (``library_photo``). A
     description that could not be made is left out."""
@@ -368,7 +368,9 @@ def paint(shows: Iterable[Any], *, teacher_id: Optional[str], subject: Any, grad
     if not wanted:
         return {}
     photos_possible = style == "photo" and kind_of(subject) == "science" and any(specimen_photos.match(d) for d in wanted)
-    if image_client is None:
+    if library_only and not photos_possible:
+        return {}
+    if image_client is None and not library_only:
         if image_enabled():
             image_client = get_image_client(timeout=120)
         elif not photos_possible:
@@ -389,7 +391,7 @@ def paint(shows: Iterable[Any], *, teacher_id: Optional[str], subject: Any, grad
             with usage_context(**context):
                 if photo := library_photo(show, subject, grade, client=client, style=style):
                     return photo
-                if image_client is None:
+                if image_client is None or library_only:
                     return None
                 return make(show, subject, grade, client=client, image_client=image_client, may_paint=may_paint,
                             style=style)

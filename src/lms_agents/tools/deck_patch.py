@@ -12,7 +12,7 @@ import re
 from copy import deepcopy
 from typing import Any, Optional
 
-from src.lms_agents.tools import deck_check, reader_text
+from src.lms_agents.tools import deck_check, lesson_collection, reader_text
 from src.lms_agents.tools.math_notation import unreadable_fields
 
 log = logging.getLogger(__name__)
@@ -250,7 +250,7 @@ def lesson_head(content: dict, work_order: dict) -> str:
     return ("LESSON\n"
             f"- Grade: {work_order.get('grade_level') or '?'}  Subject: {work_order.get('subject') or '?'}\n"
             f"- TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or content.get('title') or ''}\n"
-            f"{teaching_direction(work_order)}").rstrip()
+            f"{teaching_direction(work_order)}{lesson_collection.reference(work_order)}").rstrip()
 
 
 def indexed(content: dict, *, own_questions: bool) -> str:

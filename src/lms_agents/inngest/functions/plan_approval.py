@@ -132,4 +132,4 @@ async def plan_approval(ctx: inngest.Context) -> dict:
         return finalize_plan(plan_id)
 
     final = await ctx.step.run("finalize-plan", _finalize)
-    return {"plan_id": plan_id, "status": "complete", "final": final}
+    return {"plan_id": plan_id, "status": final["status"], "final": final}

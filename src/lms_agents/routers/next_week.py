@@ -36,6 +36,7 @@ from src.lms_agents.tools.plan_reviser import (
     MAX_MESSAGE_CHARS, PlanProblem, revise_preview, set_day_standards, set_lesson_outline, set_question_counts, undo_preview,
 )
 from src.lms_agents.tools.rate_limit import limiter
+from src.lms_agents.tools.package_request import PackageRequest, check_available
 from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
 from src.lms_agents.tools.week_focus import MAX_NOTE_CHARS, FocusProblem, clean_note, focus_options, resolve_focus
 
@@ -128,6 +129,7 @@ class LessonOutlineRequest(BaseModel):
 
 
 class NextWeekPreviewRequest(BaseModel):
+    package_request: PackageRequest | None = None
     practice_preferences: class_supports.PracticePreferences | None = None
     collection_additions: list[CollectionMaterial] = Field(default_factory=list, max_length=6)
     assessment_plan: AssessmentPlanRequest | None = None
@@ -298,6 +300,7 @@ class WeekVersionRequest(BaseModel):
 
 
 class NextWeekApproveRequest(BaseModel):
+    print_look: PrintLook | None = None
     revision: int | None = Field(default=None, ge=0)
     collection_versions: list[WeekVersionRequest] | None = Field(default=None, max_length=40)
     sync_to_classroom: bool = False
@@ -307,7 +310,7 @@ class NextWeekApproveRequest(BaseModel):
 
     @model_validator(mode="after")
     def requires_preview(self):
-        if self.collection_versions is not None and self.revision is None:
+        if (self.collection_versions is not None or self.print_look is not None) and self.revision is None:
             raise ValueError("Review the current preview before choosing support copies.")
         return self
 
@@ -850,6 +853,17 @@ def preview_next_week(
 
     focus = None
     selected_days = DAY_IDS[: req.days]
+    if req.package_request:
+        try:
+            selected_days = req.package_request.schedule(req, week_start)
+            conn = get_connection()
+            try:
+                with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                    check_available(cur, teacher_id, req.class_id, req.expected_dates[0])
+            finally:
+                conn.close()
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
     if starts:
         selected_days = [day for index, day in enumerate(selected_days) if week_start + timedelta(days=index) >= starts]
         if not selected_days and req.pacing is None:
@@ -935,6 +949,7 @@ def preview_next_week(
     result = run_planner(
         class_id=req.class_id,
         **({"practice_preferences": once} if once else {}),
+        **({"package_request": req.package_request} if req.package_request else {}),
         **({"collection_additions": req.collection_additions} if req.collection_additions else {}),
         **({"assessment_plan": settings} if settings else {}),
         teacher_id=teacher_id,
@@ -1162,6 +1177,39 @@ async def change_built_pack(
             "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
 
 
+@router.post("/{plan_id}/pack/retry/{assignment_id}")
+@limiter.limit("10/minute")
+async def retry_package_material(request: Request, plan_id: UUID, assignment_id: UUID, class_id: UUID,
+                                 teacher_id: str = Depends(require_teacher)):
+    """Retry exactly one failed material with the work order already approved for this class."""
+    import inngest
+    from src.lms_agents.crews.assignment_crew import mark_assignment_failed
+    from src.lms_agents.inngest.client import inngest_client
+    from src.lms_agents.tools.teacher_guide import event_name
+
+    try:
+        result = await asyncio.to_thread(pack_changes.retry_failed_material, str(plan_id), str(teacher_id),
+                                         str(class_id), str(assignment_id))
+    except LookupError:
+        return JSONResponse({"error": "Plan not found."}, status_code=404)
+    except pack_changes.PackProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except DailyCapReached as exc:
+        return JSONResponse({"error": str(exc)}, status_code=429)
+    event = result.pop("event")
+    try:
+        await inngest_client.send(inngest.Event(
+            name=event_name(event["work_order"]), id=event["id"],
+            data={"assignment_id": event["assignment_id"], "work_order": event["work_order"]},
+        ))
+    except Exception:
+        # This ID is already selected. Finalize it as failed so the teacher can retry it again.
+        await asyncio.to_thread(mark_assignment_failed, event["assignment_id"], "Could not start this material.")
+        result["reply"] = "This material could not start. Try it again. The rest of your pack is unchanged."
+        result["applied"] = False
+    return {**result, "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
+
+
 @router.post("/{plan_id}/pack/undo")
 async def undo_built_pack(plan_id: UUID, teacher_id: str = Depends(require_teacher)):
     """The pack as it was before its last change by message."""
@@ -1286,7 +1334,8 @@ async def approve_next_week(
                                           f"Build the preview again so Lulia plans round {them}."}, status_code=409)
         # A Reader preview can never authorize a week replacement, even from an old tab.
         if (week_start and class_id and plan.get("duration_type") == "week"
-                and not (plan.get("plan_data") or {}).get("reader_lesson_date")):
+                and not (plan.get("plan_data") or {}).get("reader_lesson_date")
+                and not ((plan.get("plan_data") or {}).get("day_shape") or {}).get("package_request")):
             starts = week_replace.first_day(plan.get("plan_data") or {}, week_start)
             week = week_replace.built_week(cur, teacher_id, str(class_id), week_start, str(plan_id))
             if week_replace.replaces(week, starts):
@@ -1302,6 +1351,8 @@ async def approve_next_week(
             options["expected_revision"] = req.revision
         if req.collection_versions is not None:
             options["collection_versions"] = [r.model_dump() for r in req.collection_versions]
+        if req.print_look is not None:
+            options["print_look"] = req.print_look
         await start_plan_generation(str(plan_id), req.sync_to_classroom, teacher_id=teacher_id, **options)
         conn.commit()
     except humanities_sources.SourceError as exc:

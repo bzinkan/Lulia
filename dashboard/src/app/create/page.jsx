@@ -2,6 +2,10 @@
 import GoogleIcon from '@/components/GoogleIcon';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import PackagePicker from '@/components/create/PackagePicker';
+import PackageSample from '@/components/create/PackageSample';
+import { packageDraft, previewRequest } from '@/lib/packageRequest.mjs';
 import { Send, Loader2, Plus, FileText, FileUp, Upload, ChevronDown } from 'lucide-react';
 import MaterialIcon from '@/components/create/MaterialIcon';
 import StudioStandardPicker from '@/components/create/StudioStandardPicker';
@@ -112,6 +116,9 @@ export default function CreatePage() {
   const [usingDay, setUsingDay] = useState(null);
   // Made from the topic and the grade alone: no standard, subject or lesson plans (Phase 130). It stays with the thread.
   const [noStandards, setNoStandards] = useState(false);
+  const router = useRouter();
+  const [bundle, setBundle] = useState({});
+  const [preparing, setPreparing] = useState(false);
   const [driveOn, setDriveOn] = useState(false);
   const [googleRun, setGoogleRun] = useState(null);
   // Phase 128: a worksheet the teacher already has. It is kept as their own, never as this thread's sheet.
@@ -141,6 +148,7 @@ export default function CreatePage() {
     selection.current += 1;
     operationBusy.current = false;
     setSending(false); setOpening(false); setSheetOpen(false); setInput('');
+    setBundle({}); setPreparing(false);
     setVideoStatus('');
     setIntervention(null);
     setThreadId(null); setThreadTitle(null); setThreadClassId(null);
@@ -475,11 +483,35 @@ export default function CreatePage() {
     }
   }
 
+  async function previewPackage(text) {
+    if (draft.issue) return;
+    const token = selection.current;
+    operationBusy.current = true;
+    setPreparing(true); setError(null);
+    try {
+      const request = previewRequest(activeClassId, text, draft);
+      const preview = await apiFetch('/api/v1/next-week/preview', {
+        method: 'POST', body: JSON.stringify(request),
+      });
+      if (token !== selection.current) return;
+      if (!preview?.plan_id) throw new Error('No plan was saved. Please try the preview again.');
+      const params = new URLSearchParams({ plan: preview.plan_id, week: request.week_start });
+      router.push('/next-week?' + params.toString());
+    } catch (error) {
+      if (token === selection.current) {
+        setError(friendlyError(error, 'Could not prepare the plan. Check the school dates and try again.'));
+        operationBusy.current = false;
+        setPreparing(false);
+      }
+    }
+  }
+
   function submit(e) {
     e?.preventDefault?.();
     const text = input.trim() || skillTopic;
     const standard = fresh && selectedStandard;
     if ((!standard && !source && !canSend(text, pics.pictures)) || operationBusy.current || opening || (fresh && !firstTurn)) return;
+    if (draft) return previewPackage(text);
     if (source) {
       sendTurn({ ...source, ...firstTurn, no_standards: false });
       return;
@@ -499,6 +531,7 @@ export default function CreatePage() {
   }
 
   function chooseKind(kind) {
+    setBundle(kind === 'worksheet' && draft ? {mode:'off'} : {});
     setChoice((was) => (kind === was.kind ? was : { kind, studentSupport: was.studentSupport }));
     setMoreOpen(false);
   }
@@ -609,7 +642,7 @@ export default function CreatePage() {
 
   const currentArtifact = artifactId ? artifacts[artifactId] : null;
   const scope = (threadId ? threadClassId : activeClassId) || 'none';
-  const busy = sending || opening;
+  const busy = sending || opening || preparing;
   const fresh = !threadId && !messages.length && !sending;
   const viewing = !!artifactId && sheetOpen;
   const starters = classStarters(activeClass);
@@ -634,6 +667,8 @@ export default function CreatePage() {
   const canAdjust = fresh && choice.kind === 'worksheet' && activeClassId && !noStandards &&
     !pics.pictures.length && !selectedStandard && !/https?:\/\//i.test(input);
   const worksheetChoices = worksheetSizes(activeClass?.grade_level);
+  const offerPackage = canAdjust && !usingDay && !choice.studentSupport;
+  const draft = offerPackage ? packageDraft(input, bundle) : null;
   const practice = canAdjust && practiceChoices(choice.practice, { choices: worksheetChoices, studentSupport: choice.studentSupport });
   const turn = choiceTurn(photoClass ? { ...choice, imageStyle: 'photorealistic' } : choice, driveOn);
   const baseTurn = turn && practice ? { ...turn, practice_preferences: practice } : turn;
@@ -723,9 +758,9 @@ export default function CreatePage() {
           <h1 tabIndex={-1} ref={heading}><img src="/icons/chalkboard.svg" alt="" width="32" height="32" />{threadTitle || (fresh ? 'What are you making?' : 'What are you teaching?')}</h1>
           {fresh && <p className="cw-intro">{source
             ? 'Review the plan, then create the assessment when you’re ready.'
-            : 'Pick one, or just type what you need. Lulia makes it right away.'}</p>}
+            : 'Pick a format or describe what you need.'}</p>}
           {fresh && <div className="cw-kinds" role="group" aria-label="What to make">
-            <button type="button" className="cw-kind" aria-pressed={choice.kind === 'worksheet'} disabled={busy} onClick={() => chooseKind('worksheet')}>
+            <button type="button" className="cw-kind" aria-pressed={!draft && choice.kind === 'worksheet'} disabled={busy} onClick={() => chooseKind('worksheet')}>
               <MaterialIcon kind="worksheet" />
               <strong>{problemSet}</strong>
               <span>Print with an answer key</span>
@@ -747,6 +782,10 @@ export default function CreatePage() {
               <span>{moreItem ? `${moreItem.hint}. More to choose from` : studio ? 'Bell ringers, exit tickets…' : 'Warm-ups, exit tickets…'}</span>
             </button>
           </div>}
+          {offerPackage && <PackagePicker draft={draft} disabled={busy} change={values => {
+            setMoreOpen(false);
+            setBundle(current => ({ ...current, ...values }));
+          }} />}
           {fresh && moreOpen && <div id="cw-more" className="cw-more" role="group" aria-label="More to make">
             {moreItems(driveOn).map(item => (
               <button type="button" key={item.id} aria-pressed={choice.kind === item.id} disabled={busy}
@@ -773,10 +812,10 @@ export default function CreatePage() {
             draft={choice.plan} result={assessment} files={filesFor(itemFor('quiz_test'), driveOn)} file={delivery}
             onFile={file => setChoice(current => ({ ...current, file }))}
             onChange={plan => setChoice(current => ({ ...current, plan }))} />}
-          {fresh && !copying && canChooseSupport(choice.kind === 'slides' ? choice.slides : choice.kind) &&
+          {fresh && !draft && !copying && canChooseSupport(choice.kind === 'slides' ? choice.slides : choice.kind) &&
             <StudentSupportSelect value={choice.studentSupport} disabled={busy}
               onChange={studentSupport => setChoice(current => ({ ...current, studentSupport }))} />}
-          {canAdjust && <PracticePreferences value={practice} saved={activeClass?.template_prefs} choices={worksheetChoices}
+          {canAdjust && !draft && <PracticePreferences value={practice} saved={activeClass?.template_prefs} choices={worksheetChoices}
             disabled={busy} studentSupport={choice.studentSupport}
             change={next => setChoice(current => ({ ...current, practice: next }))} />}
           {fresh && choice.kind === 'slides' && choice.slides && <fieldset className="cw-slide-kinds">
@@ -790,10 +829,10 @@ export default function CreatePage() {
               </label>
             ))}</div>
           </fieldset>}
-          {fresh && !source && !hasTaughtCodes && studio && activeClass?.course_id && <StudioStandardPicker key={activeClassId}
+          {fresh && !draft && !source && !hasTaughtCodes && studio && activeClass?.course_id && <StudioStandardPicker key={activeClassId}
             section={activeClass} stateCode={teacher.state_code} selected={selectedStandard}
             onSelect={value => { setSelectedStandard(value); setNoStandards(false); setUsingDay(null); }} />}
-          {card && <section className="cw-today" aria-labelledby="cw-today-title">
+          {card && !draft && <section className="cw-today" aria-labelledby="cw-today-title">
             <p className="cw-today-when">{card.heading}</p>
             <h2 id="cw-today-title">{today.lesson.title}</h2>
             <p className="cw-today-meta">{card.standards.map(code => <span key={code} className="cw-chip">{code}</span>)}{card.source}</p>
@@ -842,33 +881,35 @@ export default function CreatePage() {
               replace={!!artifactId && !!assignment?.content_json?.sources?.length} busy={busy}
               onMake={body => sendTurn({ ...body, ...(selectedStandard ? { action: 'from_catalog',
                 catalog_standard_id:selectedStandard.row.standard_id, catalog_grade:selectedStandard.grade, no_standards:false } : {}) })} />}
-          <form onSubmit={submit} className={`cw-composer${pics.dropping ? ' chat-dropping' : ''}`} {...(source ? {} : pics.drop)}>
+          <form onSubmit={submit} className={`cw-composer${pics.dropping ? ' chat-dropping' : ''}`} {...(source || draft ? {} : pics.drop)}>
             {!source && <>
             {fresh && <label htmlFor="cw-topic" className="cw-topic-label">Topic</label>}
             <PictureTray pics={pics} disabled={busy} />
             <textarea id="cw-topic" ref={composer} aria-label={fresh ? undefined : 'Follow-up message'} value={input}
-              aria-describedby={videoEnabled ? 'cw-video-help' : undefined}
-              onChange={e => setInput(e.target.value)} disabled={busy} {...pics.paste}
+              aria-describedby={videoEnabled && !draft ? 'cw-video-help' : undefined}
+              onChange={e => setInput(e.target.value)} disabled={busy} {...(draft ? {} : pics.paste)}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
-              placeholder={fresh ? skillTopic || 'A topic, a standard code, or attach a sheet like the one you want'
+              placeholder={draft ? (draft.mode === 'unit' ? 'Five days on ecosystems with food webs, vocabulary cards and a Friday quiz' : 'Teach unit rates with a double number line and guided practice')
+                : fresh ? skillTopic || 'A topic, a standard code, or attach a sheet like the one you want'
                 : 'Ask a follow-up, say what to change, or attach a sheet'} />
-            {videoEnabled && <p id="cw-video-help" className="text-xs" style={{ color: 'var(--text-mid)' }}>
+            {videoEnabled && !draft && <p id="cw-video-help" className="text-xs" style={{ color: 'var(--text-mid)' }}>
               Paste a YouTube or NASA SVS link to make a worksheet, slides or a quiz from a video.
             </p>}
             </>}
-            {fresh && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
+            {fresh && !draft && teacher && firstTurn && <GenerationCost template={firstTurn.template_id || 'worksheet'}
               label={assessment && !sourceNote ? assessmentLabel(assessment.plan.purpose) : selectedItem?.label || (choice.kind === 'slides' ? 'Slides' : problemSet)} />}
             <div className="cw-composer-foot">
-              {fresh && !sourceNote && !source && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null, studio, selectedCode: selectedStandard?.row.code })}</span>}
-              {!source && <AttachPicture pics={pics} disabled={busy} className="cw-attach" />}
-              {!source && !hasTaughtCodes && <button type="button" className={`cw-none${noStandards ? ' cw-on' : ''}`} aria-pressed={noStandards} disabled={busy}
+              {draft && <span>{activeClass?.name} · {input.trim().length}/600</span>}
+              {fresh && !draft && !sourceNote && !source && <span>{choiceHint(choice, { noStandards, day: onDayNow ? usingDay.dayName : null, studio, selectedCode: selectedStandard?.row.code })}</span>}
+              {!source && !draft && <AttachPicture pics={pics} disabled={busy} className="cw-attach" />}
+              {!source && !draft && !hasTaughtCodes && <button type="button" className={`cw-none${noStandards ? ' cw-on' : ''}`} aria-pressed={noStandards} disabled={busy}
                 title="Make it from your topic and grade alone, with no standard, subject or lesson plans"
                 onClick={() => { setSelectedStandard(null); setNoStandards(v => !v); composer.current?.focus(); }}>No standards</button>}
-              <button type="submit" className="action-primary cw-submit" disabled={busy || (!source && !(fresh && selectedStandard) && !canSend(input.trim() || skillTopic, pics.pictures)) || (fresh && !firstTurn)}>
-                {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-                {fresh ? 'Create' : 'Send'}
+              <button type="submit" className="action-primary cw-submit" disabled={busy || !!draft?.issue || (!source && !(fresh && selectedStandard) && !canSend(input.trim() || skillTopic, pics.pictures)) || (fresh && !firstTurn)}>
+                {sending || preparing ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                {preparing ? 'Planning…' : draft ? 'Preview ' + draft.mode : fresh ? 'Create' : 'Send'}
               </button>
             </div>
           </form>
@@ -893,6 +934,8 @@ export default function CreatePage() {
         <aside className="cw-side" aria-label="Threads and worksheet">
           <ThreadRail studio={studio} scope={scope} revision={revision} compact={viewing} activeId={threadId} onSelect={openThread} classes={classes} disabled={busy} />
           <section className="cw-sheet">
+            {draft ? <PackageSample grade={activeClass?.grade_level} draft={draft}
+              onUse={input.trim() || busy ? null : topic => { setInput(topic); composer.current?.focus(); }} /> :
             <div className="cw-panel cw-preview-strip"><FileText size={24} aria-hidden="true" />
               <div><h2>{!currentArtifact ? 'Preview' : `${isSlides(currentArtifact) ? 'Slides' : currentArtifact.output_template_id === 'teacher_guide' ? 'Teacher guide' : currentArtifact.output_template_id === 'key_terms' ? 'Key terms' : currentArtifact.output_template_id === 'quiz_test' ? assessmentLabel(assignment?.work_order?.assessment_plan?.purpose || currentArtifact.assessment_plan?.purpose) : currentArtifact.output_template_id === 'study_guide' ? 'Study guide' : currentArtifact.output_template_id === 'exit_ticket' ? 'Exit ticket' : problemSet} ${currentArtifact.status !== 'complete' ? 'status' : 'preview'}`}</h2>
                 {artifactId ? <button type="button" className="cw-link" aria-expanded={viewing} onClick={() => setSheetOpen(open => !open)}>
@@ -901,6 +944,7 @@ export default function CreatePage() {
                   : `What you create appears here when it’s ready. Save it to ${driveOn ? 'Google, ' : ''}Word or PowerPoint from there.`}</p>}
               </div>
             </div>
+            }
             {statusError && <p role="status" className="cw-panel p-3 text-sm">{statusError}{' '}
               <button type="button" className="cw-link" onClick={() => setStatusRefresh(n => n + 1)}>Check again</button>
             </p>}

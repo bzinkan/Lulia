@@ -16,12 +16,13 @@ class LayoutError(ValueError):
     """The requested worksheet change is unavailable."""
 
 
-def _questions(row):
+def _questions(row, *, approved_pack=False):
     content = row.get("content_json") or {}
     order = row.get("work_order") or {}
     questions = content.get("questions") if isinstance(content, dict) else None
     if (row.get("status") != "complete" or row.get("output_template_id") != "worksheet"
-            or order.get("quarantined") or row.get("plan_id") or (row.get("file_paths") or {}).get("source")
+            or order.get("quarantined") or (row.get("plan_id") and not approved_pack)
+            or (row.get("file_paths") or {}).get("source")
             or not isinstance(questions, list) or not questions or not isinstance(row.get("answer_key"), dict)):
         raise LayoutError("Open a finished, editable Create worksheet to adjust its print layout.")
     numbers = [q.get("question_number") for q in questions if isinstance(q, dict)]
@@ -69,10 +70,6 @@ def items(row):
 
 def prepare(row, number, changes):
     """Apply a closed list of presentation settings to a private copy and render both views."""
-    from src.lms_agents.tools.answer_rules import grading_key
-    from src.lms_agents.tools.assignment_refiner import _work_order_from_row, render_views
-    from src.lms_agents.tools.visual_images import has_placeholder
-
     original = next((q for q in _questions(row) if q["question_number"] == number), None)
     if not original:
         raise LayoutError("Select a question on this worksheet.")
@@ -103,6 +100,15 @@ def prepare(row, number, changes):
         q.pop("print_layout", None)
     if original == q:
         raise LayoutError("Choose an adjustment before previewing.")
+    return content, render_copy(row, content)
+
+
+def render_copy(row, content):
+    """Render both reviewed copies with the current teacher corrections, without rewriting the rubric."""
+    from src.lms_agents.tools.answer_rules import grading_key
+    from src.lms_agents.tools.assignment_refiner import _work_order_from_row, render_views
+    from src.lms_agents.tools.visual_images import has_placeholder
+
     order = _work_order_from_row(row)
     rubric = row["answer_key"]
     if row.get("key_corrections"):
@@ -118,7 +124,7 @@ def prepare(row, number, changes):
     for name in ("student_html", "answer_key_html"):
         if not views[name] or has_placeholder(views[name]):
             raise LayoutError("A drawing could not be shown. Your original worksheet is unchanged.")
-    return content, views
+    return views
 
 
 def review_id(thread, row, content, views):
@@ -129,27 +135,48 @@ def review_id(thread, row, content, views):
     return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def save(conn, thread, row, number, content, views):
-    """Insert the new worksheet and append it to its Create thread in one transaction."""
+def store_copy(conn, thread, row, content, views, *, visual_review=None):
+    """Insert a new worksheet on the caller's transaction, without publishing or committing it."""
     from src.lms_agents.crews import assignment_crew as crew
-    from src.lms_agents.tools import create_orchestrator as orch
     from src.lms_agents.tools.assignment_refiner import _work_order_from_row
 
     source_id = str(row["assignment_id"])
     version = int(row.get("version") or 1) + 1
     order = _work_order_from_row(row)
-    order.update(work_order_id=f"LAYOUT-{source_id[:8]}-{uuid4().hex[:6]}", source_assignment_id=source_id,
+    kind = "VISUAL" if visual_review else "LAYOUT"
+    order.update(work_order_id=f"{kind}-{source_id[:8]}-{uuid4().hex[:6]}", source_assignment_id=source_id,
                  design_theme=row.get("design_theme") or order["design_theme"], output_template_id="worksheet",
-                 create_thread_id=thread["thread_id"], standards_ids=row.get("standards_ids") or [],
+                 standards_ids=row.get("standards_ids") or [],
                  question_count=len(content["questions"]))
+    order.pop("create_thread_id", None)
+    order.pop("visual_review", None)
+    if thread:
+        order["create_thread_id"] = thread["thread_id"]
+    if visual_review:
+        order["visual_review"] = visual_review
     if row.get("assigned_date"):
         order["_assigned_date"] = str(row["assigned_date"])
     new_id = crew._store_assignment(order, content, row["answer_key"], row["qa_report"] or {}, views,
                                    source_assignment_id=source_id, version=version, connection=conn,
                                    pack_id=row.get("pack_id"), key_corrections=row.get("key_corrections"))
+    return new_id, version
+
+
+def save(conn, thread, row, number, content, views, *, visual_review=None):
+    """Insert the worksheet and update its Create thread, if open, in one transaction."""
+    from src.lms_agents.tools import create_orchestrator as orch
+
+    if row.get("plan_id"):
+        raise LayoutError("Open the current pack worksheet to review this change.")
+    new_id, version = store_copy(conn, thread, row, content, views, visual_review=visual_review)
+    if not thread:
+        conn.commit()
+        return {"applied": True, "assignment_id": new_id, "version": version,
+                "summary": f"Updated the visual in question {number}. Earlier copies are saved."}
     thread["artifact_ids"].append(new_id)
     thread["context"].update(artifact_id=new_id, template_id="worksheet")
-    reply = orch._message("lulia", f"Adjusted the print layout of question {number} in version {version}. "
+    what = "visual" if visual_review else "print layout"
+    reply = orch._message("lulia", f"Adjusted the {what} of question {number} in version {version}. "
                            "The earlier worksheet and its answers are saved.", kind="look", artifact_id=new_id)
     thread["messages"].append(reply)
     from psycopg2.extras import RealDictCursor

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Complete lessons and units** (2026-12-18). Describe a lesson or a two-to-five-day unit in Create. Review the outline, appearance, teaching dates and support copies before approval. Download class files separately from teacher materials and retry an individual failed resource. [Walkthrough and limits](docs/CREATE_PACKAGES.md)
+
+- **Visual editing** (2026-12-18). Compare an eligible worksheet diagram, photo or replacement illustration before saving a revision. Save eligible unused package worksheets back to Week Plan with undo. The offline teaching review tool now includes 50 visual references across 48 subject and grade-band combinations.
+
+- **Teacher-directed export pilots** (2026-12-18). Added restricted Schoology and Teams handoffs with local file checks. Live compatibility testing remains open. [Pilot procedures](docs/ASSESSMENT_EXPORT_PILOT.md)
+
 - **Lesson planning and review.** Teachers can revise the outline before approving a Week Plan, include four more material types and save per-question worksheet layout changes in Create. Added separate educational, visual and checking models, independent activity review, diagram hit testing and source comparisons for selected Ohio and Florida standards. The [14-phase status](docs/K12_ROADMAP_STATUS.md) lists open work and release gates.
 
 - **K–12 classroom preview.** Added four public lesson collections, teacher-controlled worksheet appearances and class preferences, shared Week Plan teaching details and a Grades follow-up preview. Improved adaptation checks, standards scoping, export checks and the disabled-by-default QTI pilot. Active writing and review now use the shared OpenAI client. See [trial results, limitations and rollout gates](docs/K12_FIELD_TRIAL.md).

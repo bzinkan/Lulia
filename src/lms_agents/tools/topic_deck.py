@@ -372,6 +372,8 @@ def store(work_order: dict, content: dict, report: dict, assignment_id: str,
     content = deepcopy(content)
     theme = base_theme(work_order.get("design_theme") or "retro_earth")
     slides = deck_slides(content, work_order, theme, teacher=False)
+    if work_order.get("package_mode") and len(slides) != work_order.get("slide_count"):
+        raise SlidesProblem("The teaching deck is missing requested slides. Review this material.")
     content["deck"]["slide_count"] = len(slides)
     rubric = rubric_for(content["questions"])
     constraints = pack_constraints(str(work_order.get("grade_level") or ""), str(work_order.get("subject") or ""))

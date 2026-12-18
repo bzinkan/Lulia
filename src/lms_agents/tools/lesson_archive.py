@@ -1,0 +1,182 @@
+"""Build private, local, all-or-nothing lesson archives from approved structured materials."""
+from __future__ import annotations
+
+import io
+import logging
+import time
+from dataclasses import dataclass
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from src.lms_agents.tools import week_exports, week_materials
+from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
+from src.lms_agents.tools.lesson_downloads import Kit, Material, TOO_LARGE, Unavailable
+from src.lms_agents.tools.visual_images import BROKEN_IMAGE, has_placeholder
+
+log = logging.getLogger(__name__)
+MAX_BYTES = 48 * 1024 * 1024
+MAX_HTML = 72 * 1024 * 1024
+MAX_SECONDS = 42
+
+
+@dataclass
+class File:
+    path: str
+    material: Material
+    teacher: bool
+
+
+def files(kit: Kit, teacher: bool):
+    """Use only server-owned folder and filename components. A class ZIP contains no private index."""
+    version = 0
+    for index, m in enumerate(kit.materials, 1):
+        kind = m.template
+        name = f"{week_materials.DAY_NAMES[m.day]}/{index:02d} {week_materials.LABELS[kind].capitalize()}"
+        if m.profile:
+            if not teacher:
+                continue
+            version += 1
+            name = f"Version {version:02d}/{name}"
+        if kind != "teacher_guide":
+            folder = "Private/Separate copies" if m.profile else "Class files"
+            ext = "pptx" if kind in ("student_slides", "slide_deck") else "pdf"
+            yield File(f"{folder}/{name}.{ext}", m, False)
+        if teacher and kind != "vocab_cards":
+            if kind == "teacher_guide":
+                yield File(f"Private/Guides/{name}.pdf", m, True)
+            elif kind == "slide_deck":
+                yield File(f"Private/Teaching notes/{name} with answers.pptx", m, True)
+            else:
+                suffix = "filled" if kind == "key_terms" else "key"
+                yield File(f"Private/Keys/{name} {suffix}.pdf", m, True)
+
+
+def summary(kit: Kit):
+    items = list(files(kit, False))
+    return {"ready": True, "revision": kit.revision, "week": str(kit.plan["week_start_date"]),
+            "class_files": len(items), "handouts": sum(item.path.endswith(".pdf") for item in items),
+            "teaching_slides": sum(item.material.template == "slide_deck" for item in items),
+            "response_slides": sum(item.material.template == "student_slides" for item in items),
+            "support_copies": sum(bool(m.profile) for m in kit.materials),
+            "guides": sum(m.template == "teacher_guide" for m in kit.materials),
+            "keys": sum(f.teacher and f.material.template != "teacher_guide" for f in files(kit, True))}
+
+
+def _letter_pages(item: File):
+    from src.lms_agents.crews.assignment_crew import render_python_view
+    from src.lms_agents.tools.teacher_guide_pages import render_guide
+
+    row = item.material.row
+    if item.material.template == "teacher_guide":
+        if not item.teacher:
+            raise Unavailable("The guide belongs in the private kit.")
+        return render_guide(row["content_json"], row["work_order"])
+    return render_python_view(row["output_template_id"], row["content_json"], row["answer_key"],
+                              row["design_theme"], item.teacher, row["work_order"])
+
+
+def _slides(item: File):
+    from src.lms_agents.tools.assignment_pptx import build_editable_pptx_bytes
+    from src.lms_agents.tools.student_slides import build_student_slides_bytes
+
+    if item.material.template == "slide_deck":
+        data, count = build_editable_pptx_bytes(item.material.row, "teacher" if item.teacher else "student")
+    else:
+        data, count = build_student_slides_bytes(item.material.row)
+    if not count:
+        raise Unavailable(f"Check the slides for {item.material.label}.")
+    return data
+
+
+def _pdf(page, html: str, item: File):
+    # Reuse one offline Chromium session for a unit's Letter pages. Never navigate to stored URLs.
+    page.set_content(html, wait_until="load", timeout=6000)
+    if (has_placeholder(html) or page.locator("img").evaluate_all(BROKEN_IMAGE)
+            or page.locator("iframe, object, embed, script, meta[http-equiv=refresh]").count()):
+        raise Unavailable(f"Check the pictures and content in {item.material.label}.")
+    if not item.teacher and page.locator(".answer-key-answer, .key-answer, [data-kind=answer_key]").count():
+        raise Unavailable(f"Check the student copy of {item.material.label} before sharing.")
+    margin = "0" if "@page" in html else "0.3in"
+    return page.pdf(format="Letter", print_background=True, prefer_css_page_size=True,
+                    margin=dict.fromkeys(("top", "bottom", "left", "right"), margin))
+
+
+def _teacher_plan(kit: Kit):
+    made = [{"day": m.day, "template": m.template, "title": m.row["title"]}
+            for m in kit.materials if not m.profile]
+    return week_exports.week_docx(week_exports.week_view(kit.plan, {"name": kit.plan["name"]}, made))
+
+
+def _private_index(kit: Kit):
+    lines = ["Private teacher kit", "", "Share only the files you choose from Class files.",
+             "Review the keys before use. Keep this archive and the Private folder to yourself."]
+    extras = [m for m in kit.materials if m.profile]
+    if extras:
+        lines += ["", "Give separate copies individually. Match each version to the same folder in Keys.", ""]
+        for index, m in enumerate(extras, 1):
+            lines.append(f"Version {index:02d}  •  {m.label}  •  {DEFAULT_PROFILES[m.profile]['name']}")
+    return "\r\n".join(lines).encode("utf-8")
+
+
+def archive(kit: Kit, teacher: bool) -> bytes:
+    """Return only a finished ZIP. No uploads, temporary archive, model call or credit charge."""
+    from playwright.sync_api import sync_playwright
+
+    items = list(files(kit, teacher))
+    if not items:
+        raise Unavailable("This plan has no files for the whole class.")
+    buffer = io.BytesIO()
+    deadline = time.monotonic() + MAX_SECONDS
+    size = html_size = 0
+    pending = []
+
+    def check_time():
+        if time.monotonic() > deadline:
+            raise Unavailable("This pack took too long to build. Download individual materials below.")
+
+    def put(path, body):
+        nonlocal size
+        size += len(body)
+        if not body or size > MAX_BYTES:
+            raise Unavailable(TOO_LARGE)
+        result.writestr(path, body)
+        check_time()
+
+    try:
+        with ZipFile(buffer, "w", compression=ZIP_DEFLATED, compresslevel=2) as result:
+            if teacher:
+                put("Private/Teaching plan.docx", _teacher_plan(kit))
+                put("Read first - private.txt", _private_index(kit))
+            # Draw diagrams and slides before starting the PDF browser. Some renderers start Playwright.
+            for item in items:
+                check_time()
+                if item.path.endswith(".pptx"):
+                    put(item.path, _slides(item))
+                else:
+                    html = _letter_pages(item)
+                    if not html.strip():
+                        raise Unavailable(f"Check the printable copy of {item.material.label}.")
+                    html_size += len(html.encode())
+                    if html_size > MAX_HTML:
+                        raise Unavailable(TOO_LARGE)
+                    pending.append((item, html))
+            if pending:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(args=["--no-sandbox"], timeout=8000)
+                    try:
+                        page = browser.new_page(java_script_enabled=False, offline=True, service_workers="block")
+                        page.route("**/*", lambda route: route.abort())
+                        page.emulate_media(media="print")
+                        page.set_default_timeout(6000)
+                        for item, html in pending:
+                            check_time()
+                            put(item.path, _pdf(page, html, item))
+                    finally:
+                        browser.close()
+        if buffer.tell() > MAX_BYTES:
+            raise Unavailable(TOO_LARGE)
+        return buffer.getvalue()
+    except Unavailable:
+        raise
+    except Exception as exc:
+        log.warning("Lesson archive stopped (%s)", type(exc).__name__)
+        raise Unavailable("One file could not be made. Check the individual downloads and try again.") from exc
