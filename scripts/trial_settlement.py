@@ -28,6 +28,11 @@ _PRIOR_PROFILE = "prior-packages-125pct-v1"
 _PRIOR_CASES = {"pack-G5", "pack-T5", "pack-R5", "pack-L22", "pack-B8", "pack-PS19"}
 _PRIOR_COUNT = 429
 _FIELD_PROFILE = "pack-Field19-writing-v1"
+# This digest covers only the original 201 verified playground receipts, including
+# the last completed response awaiting settlement. Never learn it from a live run.
+_RETEST_COUNT = 201
+_RETEST_DIGEST = "930fbfc4e434dd2a260f1e29192ebb10f672a45f8f9c40758cfe6436def2fada"
+_RETEST_PROFILE = "pack-Field19-125pct-v1"
 _FIELD_LIMIT = 12_000_000
 _FIELD_VISUAL_LIMIT = 6_000_000
 _FIELD_CHECK = re.compile(r"checking/gpt-6\.2-sol/pack-Field19/[a-f0-9]{64}")
@@ -208,11 +213,37 @@ def _field_amount(used, field_writing, released):
                max(0, CAPS["checking"] - used["checking"]))
 
 
-def _exposure(db, *, record):
+def _reviewed_field_ids(db):
+    """Append order finds candidates only. Authenticate every ID, hold and receipt before use."""
+    candidates = db.execute(
+        """SELECT c.id, c.stage, c.reserved, p.result_digest, p.liability
+           FROM package_settlements p JOIN costs c ON c.id=p.id
+           WHERE c.id GLOB '*/pack-Field19/*' ORDER BY p.rowid LIMIT ?""", (_RETEST_COUNT,))
+    rows = sorted(tuple(row) for row in candidates)
+    digest = hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+    if len(rows) != _RETEST_COUNT or digest != _RETEST_DIGEST:
+        return frozenset()
+    return frozenset(row[0] for row in rows)
+
+
+def _retest_buffer(db, field_enabled):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_retest_buffer'").fetchone():
+        return frozenset()
+    marker = db.execute("SELECT profile, digest FROM trial_retest_buffer").fetchall()
+    if not field_enabled or [tuple(row) for row in marker] != [(_RETEST_PROFILE, _RETEST_DIGEST)]:
+        raise ValueError("Invalid field retest approval")
+    ids = _reviewed_field_ids(db)
+    if not ids:
+        raise ValueError("The reviewed field retest snapshot changed")
+    return ids
+
+
+def _exposure(db, *, record, allow_retest_buffer=True):
     totals = dict.fromkeys(CAPS, 0)
     unit_buffer = _unit_buffer_active(db)
     frozen = _prior_buffer(db, unit_buffer)
     field_enabled = _field_enabled(db, frozen)
+    reviewed = _retest_buffer(db, field_enabled)
     field_writing = released = 0
     receipts = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='package_settlements'").fetchone():
@@ -232,8 +263,8 @@ def _exposure(db, *, record):
         # Keep the receipt's original 2x liability immutable. _charge verifies
         # the exact stage/model/case/digest key before any adjustment. Use 5/8
         # of that 2x amount for a 125% hold, rounding each response upward.
-        if unit_buffer and charge is not None and (
-                key in frozen[1] if frozen else key.split("/")[2] == _UNIT_CASE):
+        earlier = key in frozen[1] if frozen else (charge is not None and key.split("/")[2] == _UNIT_CASE)
+        if unit_buffer and charge is not None and (earlier or (allow_retest_buffer and key in reviewed)):
             adjusted = (5 * charge + 7) // 8
             if field_enabled and stage == "checking" and key.split("/")[2] in _PRIOR_CASES:
                 released += charge - adjusted
@@ -268,7 +299,7 @@ def reserve_unit_checked(db: sqlite3.Connection, stage: str, key: str, amount: i
 
 
 def reserve_field_retest(db, stage, key, amount, available):
-    """Opt in per call to borrowing unused visual capacity for this one unit."""
+    """Use the frozen 125% reserve only when the ordinary field limits would refuse this hold."""
     pattern = {"writing": _FIELD_WRITE, "checking": _FIELD_CHECK}.get(stage)
     if not pattern or not isinstance(key, str) or not pattern.fullmatch(key):
         raise ValueError("Not an approved field retest request")
@@ -288,6 +319,33 @@ def field_visual_used(db):
     return _visual_amount(used, _field_amount(used, writing, released)) if released else 0
 
 
+class _LimitReached(ValueError):
+    """Only a budget refusal can trigger the conditional second check."""
+
+
+def _check_limits(current, caps, stage, key, amount, available, *, unit, retest):
+    used, field_writing, released = current
+    used[stage] += amount
+    if retest and not released:
+        raise ValueError("Field retest requires the verified field transfer")
+    if unit and released:
+        if stage == "writing" and _FIELD_WRITE.fullmatch(key):
+            field_writing += amount
+        shift = _field_amount(used, field_writing, released)
+        caps = caps | {"writing": CAPS["writing"] + shift, "checking": CAPS["checking"] - shift}
+        if retest:
+            extra = _visual_amount(used, shift)
+            if extra > min(_FIELD_VISUAL_LIMIT, max(0, CAPS["visual"] - used["visual"])):
+                raise _LimitReached("Unused visual allowance exhausted")
+            caps = caps | {"visual": CAPS["visual"] - extra}
+    transferred = sum(max(0, used[s] - cap) for s, cap in caps.items() if s != "calibration")
+    if retest:
+        transferred -= extra
+    if (used["calibration"] > caps["calibration"] or transferred > (_UNIT_TRANSFER if unit else 0)
+            or sum(used.values()) > min(available, 100_000_000)):
+        raise _LimitReached("Trial cap or verified promotional funds exhausted")
+
+
 def _reserve_checked(db, stage, key, amount, available, *, unit, retest=False):
     """Commit the maximum before dispatch. A duplicate must never dispatch again."""
     if (stage not in CAPS or not isinstance(key, str) or not key.strip() or
@@ -303,26 +361,19 @@ def _reserve_checked(db, stage, key, amount, available, *, unit, retest=False):
             caps = CAPS | {"calibration": CAPS["calibration"] - _UNIT_TRANSFER}
         db.execute("""CREATE TABLE IF NOT EXISTS package_settlements (
                    id TEXT PRIMARY KEY, result_digest TEXT NOT NULL, liability INTEGER NOT NULL)""")
-        used, field_writing, released = _exposure(db, record=True)
-        used[stage] += amount
-        if retest and not released:
-            raise ValueError("Field retest requires the verified field transfer")
-        if unit and released:
-            if stage == "writing" and _FIELD_WRITE.fullmatch(key):
-                field_writing += amount
-            shift = _field_amount(used, field_writing, released)
-            caps = caps | {"writing": CAPS["writing"] + shift, "checking": CAPS["checking"] - shift}
-            if retest:
-                extra = _visual_amount(used, shift)
-                if extra > min(_FIELD_VISUAL_LIMIT, max(0, CAPS["visual"] - used["visual"])):
-                    raise ValueError("Unused visual allowance exhausted")
-                caps = caps | {"visual": CAPS["visual"] - extra}
-        transferred = sum(max(0, used[s] - cap) for s, cap in caps.items() if s != "calibration")
-        if retest:
-            transferred -= extra
-        if (used["calibration"] > caps["calibration"] or transferred > (_UNIT_TRANSFER if unit else 0)
-                or sum(used.values()) > min(available, 100_000_000)):
-            raise ValueError("Trial cap or verified promotional funds exhausted")
+        # Freeze the latest completed receipt at its original double liability
+        # before checking the reviewed cohort. Never rewrite costs or receipts.
+        current = _exposure(db, record=True, allow_retest_buffer=retest)
+        try:
+            _check_limits(current, caps, stage, key, amount, available, unit=unit, retest=retest)
+        except _LimitReached:
+            if not retest or _retest_buffer(db, True) or not _reviewed_field_ids(db):
+                raise
+            # Only this retest can activate the extension. A second refusal,
+            # duplicate or failed insert must leave no new policy or hold.
+            db.execute("CREATE TABLE trial_retest_buffer (profile TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL)")
+            db.execute("INSERT INTO trial_retest_buffer VALUES (?, ?)", (_RETEST_PROFILE, _RETEST_DIGEST))
+            _check_limits(_exposure(db, record=False), caps, stage, key, amount, available, unit=unit, retest=retest)
         db.execute("INSERT INTO costs(id, stage, reserved, result) VALUES (?, ?, ?, NULL)", (key, stage, amount))
         if unit and not active:
             # Commit the marker and first hold together. No independent balance.

@@ -34,6 +34,7 @@ from src.lms_agents.tools.visual_renderer import (LABEL_TASK_TYPES, for_answer_k
                                                   natural_size, render_visual)
 from src.lms_agents.tools import sheet_looks as looks
 from src.lms_agents.tools import printed_support
+from src.lms_agents.tools import unit_references
 from src.lms_agents.tools import week_story
 from src.lms_agents.tools import subject_themes
 
@@ -1708,6 +1709,34 @@ body.look-cut_paper .page.sheet .question .answer-line { margin-top:5px; }
 </style>"""
 
 
+def _practice_record(template, config, content):
+    record = (config.get("work_order_meta") or {}).get("practice_record")
+    if not record:
+        return []
+    return unit_references.public_table(
+        dict(package_mode="unit", output_template_id=template, lesson_collection={"record": record}), content)
+
+
+def _practice_table(rows):
+    return render_visual({"type": "data_table", "headers": rows[0], "rows": rows[1:]}) if rows else ""
+
+
+def _night_table(record, questions):
+    rows = unit_references.night_rows(record, questions)
+    return f'<div class="night-record">{_practice_table(rows)}</div>' if rows else ""
+
+
+_NIGHT_TABLE_CSS = """<style>
+  .page.sheet .night-record > .question-visual { margin:0 0 9px; padding:0; }
+  .sheet .night-record .visual-table { width:100%; font-size:max(16px,var(--accommodation-font-min,0pt)) !important; }
+  .sheet .night-record .visual-table :is(th,td) { padding:3px 8px; line-height:1.25; }
+  .sheet .night-record { break-after:avoid; break-inside:avoid; }
+  .sheet.packet-key .night-record + .packet-grid .key-answer { margin:10px 0 0; font-size:13pt; }
+  .sheet.packet-key .night-key-title { break-after:avoid; margin:0 0 6px; color:var(--t-band);
+    font: bold max(15pt,var(--accommodation-font-min,0pt))/1.2 var(--t-heading-font); overflow-wrap:anywhere; }
+</style>"""
+
+
 def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render a worksheet template."""
     from src.lms_agents.tools import fraction_worksheet as fractions
@@ -1739,6 +1768,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
             shown = {**shown, "scaffolds": {k: v for k, v in scaffolds.items() if k != "worked_example"}}
     scaffolds_top, scaffolds_bottom = _render_scaffolds(shown, answer_key)
     passage_html = _passage_html(content)
+    record = _practice_record("worksheet", config, content)
+    repeat = content["reference_visual"]["repeat_with_questions"] if record else []
 
     standards_html = "".join(f'<span class="standard-badge">{s}</span>' for s in sorted(standards))
 
@@ -1773,6 +1804,9 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         if visual_html and item.get("labels") is True:
             # Emphasis only. _visual_for and render_visual still own every hidden label.
             visual_html = visual_html.replace('class="question-visual"', 'class="question-visual" data-print-labels="strong"', 1)
+        source_grid = num in repeat
+        if source_grid:
+            visual_html = f'<div class="measured-pair">{_practice_table(record)}{visual_html}</div>'
         if art and str(num) == str(image_request["question_number"]):
             from html import escape
             from src.lms_agents.tools.slide_artwork import QUESTION_ART_LABEL, artwork_caption
@@ -1800,6 +1834,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
                 answer_html = fractions.WORK_SPACE if fraction_layout else '<div class="answer-line"></div>'
                 if not fraction_layout and not grid and not item.get("space"):
                     sketch, lines = _practice_response(q)
+                    if source_grid and re.search(r"\bsketch\b", str(text), re.I):
+                        sketch = True
                     if sketch:
                         # A compact source table can sit beside the sketch. A wider one
                         # wraps to its own row without shrinking the type or losing a column.
@@ -1809,7 +1845,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
                             visual_html += _SKETCH_SPACE
                     if lines > 1:
                         answer_html = '<div class="answer-lines-multi">' + '<div class="line"></div>' * lines + '</div>'
-                        if (_visual_type(q) == "rectangle_grid" and not art
+                        if (_visual_type(q) == "rectangle_grid" and not art and not source_grid
                                 and not page_layout(content).get("work_space") and not content.get("_extra_answer_space")):
                             # Keep the full-sized grid next to the calculation when both fit.
                             visual_html = _paired_response(visual_html, answer_html, "3in")
@@ -1846,7 +1882,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
                     row(f'<div class="q-row">{"".join(pair)}</div>')
                     pair = []
                 waiting = head
-            if own_row(q) or (secondary_math and not answer_key and needs_written_work(q)):
+            if own_row(q) or q.get("question_number") in repeat or (secondary_math and not answer_key and needs_written_work(q)):
                 if pair:
                     row(f'<div class="q-row">{"".join(pair)}</div>')
                     pair = []
@@ -1880,8 +1916,15 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     marker = fractions.LAYOUT_MARKER if fraction_layout else ""
     layout_class = " fraction-sheet" if fraction_layout else ""
     css = fractions.CSS if fraction_layout or art else ""
-    if looks.current() == "cut_paper" and looks.meta().get("measured_unit") and not answer_key:
+    if looks.current() == "cut_paper" and looks.meta().get("measured_unit") and (not answer_key or record):
         css += _MEASURED_UNIT_CSS
+    if record:
+        css += """<style>
+        .sheet .measured-pair { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:12px; }
+        .page.sheet .measured-pair > .question-visual { margin:8px 0; padding:0; max-width:100%; }
+        .sheet .measured-pair :is(th,td) { padding:4px 7px; }
+        .sheet .measured-pair .visual-table { font-size:max(15px,var(--accommodation-font-min,0pt)) !important; }
+        </style>"""
     if any(q.get("print_layout") for q in questions):
         css += _ITEM_LAYOUT_CSS
     if secondary_math:
@@ -2081,6 +2124,14 @@ def _ticket_record(content, questions, record):
     return f'<div class="{kind}">{table}</div>', questions
 
 
+def warm_up_prompt(content: dict) -> str:
+    """A short oral extension for the teacher. Never turn a partial prompt into a question."""
+    from src.lms_agents.tools.lesson_collection import _field
+    sc = content.get("scaffolds")
+    prompt = _field(sc.get("teacher_prompt"), 201) if isinstance(sc, dict) else ""
+    return prompt if len(prompt) <= 200 else ""
+
+
 def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) -> str:
     """Exit ticket (half-page format): at most `max_questions` items under a
     slim band; two copies on a page with a cut line when they fit
@@ -2107,7 +2158,12 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     def ticket(is_key: bool) -> str:
         blocks = [_q_block(q, is_key, lines=2 if table else 1) for q in questions]
         if is_key and blocks:
-            blocks[-1] = _keep(blocks[-1], _print_footer(_code_badges(codes)))
+            oral = ""
+            if config.get("template_id") == "warm_up" and (prompt := warm_up_prompt(content)):
+                from html import escape
+                oral = ('<div style="font-size:10.5pt;line-height:1.2"><strong>Ask aloud · unscored</strong> '
+                        f'{escape(prompt)}</div>')
+            blocks[-1] = _keep(blocks[-1], oral + _print_footer(_code_badges(codes)))
         qs = "".join(blocks)
         instr = f'<div class="instructions">{instructions}</div>' if instructions and not twice else ""
         reading = _passage_html(content) if not twice else ""
@@ -3031,6 +3087,9 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
     glossary = standards_glossary(content)
     days = packet_days(questions, content.get("packet_nights"))
     n = len(days)
+    record = _practice_record("homework_packet", config, content)
+    if record:
+        content = {**content, "scaffolds": unit_references.packet_scaffolds(content, answer_key)}
     all_codes = _codes_in(questions)
     kicker = config.get("name") or "Homework Packet"
     scaffolds_top, scaffolds_bottom = _render_scaffolds(content, answer_key, packet=True)
@@ -3039,10 +3098,18 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
     chips_all = _code_chips(all_codes, [f"{len(questions)} questions", f"{n} night{'s' if n != 1 else ''}"])
 
     if answer_key:
-        body = _sheet_band(title, kicker, chips_all, answer_key=True)
+        # A two-column grid and the reference table can push a full-size banner
+        # onto its own page. Keep a compact, identifiable title with every key.
+        nightly_titles = record and days and all(len(d["questions"]) <= 2 for d in days)
+        body = "" if nightly_titles else _sheet_band(title, kicker, chips_all, answer_key=True)
+        if record:
+            body += _NIGHT_TABLE_CSS
         grand = 0.0
         for d in days:
             head = _day_head(d, _codes_in(d["questions"]), glossary)
+            if nightly_titles:
+                head = f'<h1 class="night-key-title">{title} — Answer Key</h1>' + head
+            head += _night_table(record, d["questions"])
             blocks = [_q_block(q, True, show_points=True) for q in d["questions"]]
             sub = _total_points(d["questions"])
             grand += sub
@@ -3050,7 +3117,11 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
             if d["index"] == n:
                 totals += f'<div class="section-total grand">Total: {_fmt_pts(grand)} point{"s" if grand != 1 else ""}</div>'
                 totals += _print_footer(_code_badges(all_codes))
-            body += head + "".join(blocks[:-1]) + _keep(blocks[-1], totals)
+            if record and len(blocks) <= 2:
+                grid = "packet-grid one" if len(blocks) == 1 else "packet-grid"
+                body += _keep(head, f'<div class="{grid}">{"".join(blocks)}</div>', totals)
+            else:
+                body += head + "".join(blocks[:-1]) + _keep(blocks[-1], totals)
         if not days:
             body += '<div class="instructions">No questions yet.</div>' + _print_footer("")
         return _sheet_doc(title, f'<div class="page sheet packet-key">{body}</div>', answer_key=True)
@@ -3081,14 +3152,19 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
               f'{standards}{word_bank_html}{scaffolds_top}</div>')
     cover += f'<div class="footer">Made with Lulia Lesson Lab · {title} · cover</div>'
     pages = f'<div class="page sheet multi packet-page packet-cover">{cover}</div>'
+    if record:
+        pages += _NIGHT_TABLE_CSS
 
     for d in days:
         codes = _codes_in(d["questions"])
         chips = _code_chips(codes, [f"{len(d['questions'])} questions", f"Night {d['index']} of {n}"])
         page = _sheet_band(title, f"{kicker} · {d['label']}", chips) + _NAMEBAR
-        page += _day_head(d, codes, glossary)
+        # This band already names the night. Keep any curriculum details in a separate heading.
+        if not record or codes or _day_topic(d) or d["review"] or looks.current() != "cut_paper":
+            page += _day_head(d, codes, glossary)
         if instructions:
             page += f'<div class="instructions">{instructions}</div>'
+        page += _night_table(record, d["questions"])
         grid_cls = "packet-grid one" if len(d["questions"]) == 1 else "packet-grid"
         # A single row leaves room for a model and its explanation. Preserve the closing
         # writing frame and avoid displacing another row on a busier night.

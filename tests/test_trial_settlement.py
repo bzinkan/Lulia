@@ -569,3 +569,125 @@ def test_field_retest_requires_identity_and_preserves_unverified_holds(db):
     assert guard.reserve_field_retest(db, "writing", FIELD, 12_000_050, BALANCE)
     assert guard.field_visual_used(db) == 50
     assert guard.exposure(db)["visual"] == 19_999_950
+
+
+def _field_receipt(stage, n):
+    model = {"writing": "gpt-6.2-astra", "checking": "gpt-6.2-sol", "visual": "gpt-6.3-astra"}[stage]
+    digest = f"{n:064x}"
+    key = f"{stage}/{model}/pack-Field19/{digest}"
+    raw = json.dumps({**RESPONSE, "case": "pack-Field19", "model": model,
+                      "resolved_model": model, "prompt_sha256": digest})
+    return key, stage, 10_000, raw
+
+
+def _reviewed_field(db, monkeypatch):
+    """Build the synthetic equivalent of the 201 reviewed calls plus one unknown hold."""
+    import hashlib
+
+    field_ready(db)
+    rows = [_field_receipt(stage, n + 1) for n, stage in enumerate(
+        ["visual"] + ["writing"] * 112 + ["checking"] * 87 + ["writing"])]
+    assert len(rows) == guard._RETEST_COUNT == 201
+    receipts = sorted((key, stage, hold, hashlib.sha256(raw.encode()).hexdigest(),
+                       BUFFERED if stage == "checking" else BUFFERED * 4)
+                      for key, stage, hold, raw in rows)
+    expected = hashlib.sha256(json.dumps(receipts, separators=(",", ":")).encode()).hexdigest()
+    monkeypatch.setattr(guard, "_RETEST_DIGEST", expected)
+    with db:
+        db.executemany("INSERT INTO costs VALUES (?,?,?,?)", rows[:-1])
+        db.execute("INSERT INTO costs VALUES (?,?,?,?)", (FIELD, "writing", 44_000, '{"http_status":503}'))
+        guard._exposure(db, record=True)
+        # The latest completed response may not have a settlement yet.
+        db.execute("INSERT INTO costs VALUES (?,?,?,?)", rows[-1])
+    return rows, receipts
+
+
+def _activated(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='trial_retest_buffer'").fetchone())
+
+
+def test_conditional_buffer_exact_boundary_and_no_reuse_for_new_responses(db, monkeypatch):
+    rows, receipts = _reviewed_field(db, monkeypatch)
+    before = guard.exposure(db)
+    extra = 18_000_000 - 44_000 - 113 * 4 * BUFFERED
+    later, _, hold, raw = _field_receipt("checking", 0)  # sorts before the reviewed checks
+    assert guard.reserve_field_retest(db, "checking", later, hold, BALANCE)
+    with db:
+        db.execute("UPDATE costs SET result=? WHERE id=?", (raw, later))
+    assert guard.reserve_field_retest(db, "writing", FIELD[:-1] + "1", extra, BALANCE)
+    assert guard.field_visual_used(db) == 6_000_000
+    assert not guard.reserve_field_retest(db, "writing", FIELD, 1, BALANCE)
+    assert not _activated(db)
+    for ordinary in (guard.reserve_checked, guard.reserve_unit_checked):
+        with pytest.raises(ValueError, match="exhausted"):
+            ordinary(db, "writing", FIELD[:-1] + "2", 1, BALANCE)
+        assert not _activated(db)
+
+    fresh, _, hold, raw = _field_receipt("writing", 0)
+    assert guard.reserve_field_retest(db, "writing", fresh, hold, BALANCE)
+    assert _activated(db)
+    assert guard._reviewed_field_ids(db) == {row[0] for row in rows}
+    after = guard.exposure(db)
+    # Only the frozen 201 change. A later completed check costs 2x. A new
+    # unanswered request and the original HTTP 503 retain their maximum holds.
+    for stage in ("writing", "checking", "visual"):
+        saved = sum(cost - (5 * cost + 7) // 8 for _, kind, _, _, cost in receipts if kind == stage)
+        added = {"writing": extra + hold, "checking": BUFFERED, "visual": 0}[stage]
+        assert after[stage] == before[stage] - saved + added
+    assert guard.field_transfer_used(db) == 12_000_000
+    assert 0 < guard.field_visual_used(db) < 6_000_000
+    with db:
+        db.execute("UPDATE costs SET result=? WHERE id=?", (raw, fresh))
+    assert guard.exposure(db)["writing"] == after["writing"] - hold + 4 * BUFFERED
+    assert guard.reserve_field_retest(db, "checking", CHECK, 1, BALANCE)
+    assert db.execute("SELECT liability FROM package_settlements WHERE id=?", (fresh,)).fetchone() == (4 * BUFFERED,)
+    assert all(db.execute("SELECT * FROM costs WHERE id=?", (row[0],)).fetchone() == row for row in rows)
+
+
+def test_conditional_buffer_commits_only_with_a_fitting_retest(db, monkeypatch):
+    rows, _ = _reviewed_field(db, monkeypatch)
+    before = guard.exposure(db)
+    maximum = 18_000_000 - 44_000 - 113 * ((5 * 4 * BUFFERED + 7) // 8)
+    key = FIELD[:-1] + "8"
+    for amount, available in ((maximum + 1, 5 * BALANCE), (maximum, 1)):
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_field_retest(db, "writing", key, amount, available)
+        assert not _activated(db)
+        assert not db.execute("SELECT 1 FROM costs WHERE id=?", (key,)).fetchone()
+        assert not db.execute("SELECT 1 FROM package_settlements WHERE id=?", (rows[-1][0],)).fetchone()
+        assert guard.exposure(db) == before
+    assert guard.reserve_field_retest(db, "writing", key, maximum, BALANCE)
+    assert _activated(db) and guard.field_visual_used(db) == 6_000_000
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_field_retest(db, "writing", key[:-1] + "9", 1, 5 * BALANCE)
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE costs SET reserved=reserved+1 WHERE id=?",
+    "UPDATE costs SET result=result||' ' WHERE id=?",
+    "DELETE FROM costs WHERE id=?",
+])
+def test_conditional_buffer_requires_the_exact_reviewed_tail(db, monkeypatch, change):
+    rows, _ = _reviewed_field(db, monkeypatch)
+    with db:
+        db.execute(change, (rows[-1][0],))
+        db.execute("INSERT INTO costs VALUES (?,?,?,?)", _field_receipt("writing", 202))
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_field_retest(db, "writing", FIELD[:-1] + "3", 17_650_000, BALANCE)
+    assert not _activated(db)
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE trial_retest_buffer SET digest='other'", "DELETE FROM trial_retest_buffer",
+    "UPDATE costs SET reserved=1 WHERE id LIKE 'visual/%/pack-Field19/%'",
+    "DELETE FROM package_settlements WHERE id LIKE 'visual/%/pack-Field19/%'",
+])
+def test_conditional_buffer_revalidates_snapshot_after_activation(db, monkeypatch, change):
+    _reviewed_field(db, monkeypatch)
+    assert guard.reserve_field_retest(db, "writing", FIELD[:-1] + "5", 17_650_000, BALANCE)
+    with db:
+        db.execute(change)
+    with pytest.raises(ValueError, match="field retest"):
+        guard.exposure(db)
+    with pytest.raises(ValueError, match="field retest"):
+        guard.reserve_field_retest(db, "checking", CHECK, 1, BALANCE)

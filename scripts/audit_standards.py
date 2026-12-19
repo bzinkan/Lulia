@@ -60,6 +60,7 @@ def inventory(rows, receipts=None):
     """Stream one state/discipline at a time. All inputs ordered by tier, state_code, subject."""
     receipts = reviews() if receipts is None else receipts
     observed, other = {}, []
+    excluded_state_rows = 0
     def group(row):
         return row["tier"], row.get("state_code"), row.get("subject")
 
@@ -68,7 +69,10 @@ def inventory(rows, receipts=None):
             continue
         if tier == "national":
             state = None
-        if state is not None and state not in STATE_NAMES:
+        elif state not in STATE_NAMES:
+            # None is reserved for national fallback. A state row with no
+            # jurisdiction must never fill this grade in every jurisdiction.
+            excluded_state_rows += sum(1 for _ in subset)
             continue
         by_grade = defaultdict(list)
         unassigned = Counter()
@@ -92,15 +96,18 @@ def inventory(rows, receipts=None):
         for grade in GRADES:
             for subject in SUBJECTS:
                 row = observed.get((state, grade, subject), {})
+                catalog = "state"
                 if not row.get("count"):
                     row = observed.get((None, grade, subject), {}) or row
-                cell = {"state": state, "grade": grade, "subject": subject,
+                    catalog = "national" if row.get("count") else "unavailable"
+                cell = {"state": state, "grade": grade, "subject": subject, "catalog": catalog,
                         "status": "unavailable", "count": 0, **row, "key": f"{state}/{grade}/{subject}"}
                 if (state, grade, subject) in REFERENCE and "publication" not in cell:
                     # A national fallback is useful but supplies no state codes.
                     cell["publication"] = comparison(state, grade, subject, ())
                 cells.append(cell)
     return {"total": len(cells), "summary": dict(Counter(r["status"] for r in cells)),
+            **({"excluded_state_rows": excluded_state_rows} if excluded_state_rows else {}),
             "cells": cells, "other_subjects_or_course_labels": other}
 
 
@@ -117,29 +124,59 @@ def publication_report(result):
             "cells": cells}
 
 
+def source_gap_report(result, *, catalog_inspected):
+    """List missing official references. A missing reference says nothing about local availability."""
+    gaps = [row for row in result["cells"] if "publication" not in row]
+    fields = ("state", "subject", "catalog", "status") if catalog_inspected else ("state", "subject")
+    groups = defaultdict(list)
+    for row in gaps:
+        groups[tuple(row[field] for field in fields)].append(row["grade"])
+    report = {"indexed_grade_subjects": result["total"] - len(gaps),
+              "unindexed_grade_subjects": len(gaps), "catalog_inspected": catalog_inspected,
+              "by_subject": dict(Counter(row["subject"] for row in gaps)),
+              "gaps": [{**dict(zip(fields, key)), "grades": grades} for key, grades in sorted(groups.items())]}
+    if catalog_inspected:
+        report["by_catalog"] = dict(Counter(row["catalog"] for row in gaps))
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Audit K–12 public catalog availability. No writes or model calls.")
-    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--database", action="store_true", help="read the configured database in a read-only transaction")
     inputs.add_argument("--fixture", type=Path, help="public catalog JSON rows for local verification")
     parser.add_argument("--candidate", help="inspect only this inactive state framework UUID with --database")
     parser.add_argument("--reviews", type=Path, help="preview proposed edition receipts without installing them")
-    parser.add_argument("--publications", action="store_true",
-                        help="show grade-level comparisons to pinned official publications only")
+    views = parser.add_mutually_exclusive_group()
+    views.add_argument("--publications", action="store_true",
+                       help="show grade-level comparisons to pinned official publications only")
+    views.add_argument("--source-gaps", action="store_true",
+                       help="group grades missing an official reference, optionally comparing a supplied catalog")
     parser.add_argument("--summary", action="store_true", help="print summary totals only")
     parser.add_argument("--require-verified", action="store_true", help="fail if any core cell lacks a valid state review")
     args = parser.parse_args(argv)
     if args.candidate and not args.database:
         parser.error("--candidate requires --database")
-    rows = catalog(args.candidate) if args.database else sorted(json.loads(args.fixture.read_text(encoding="utf-8")),
-        key=lambda r: (r["tier"], r.get("state_code") or "", r.get("subject") or "", r["code"], r["standard_id"]))
-    receipts = json.loads(args.reviews.read_text(encoding="utf-8")) if args.reviews else None
-    result = inventory(rows, receipts)
+    catalog_inspected = args.database or args.fixture is not None
+    if not catalog_inspected:
+        if not args.source_gaps or args.reviews or args.require_verified:
+            parser.error("Supply --database or --fixture for a catalog audit, or use --source-gaps alone.")
+        result = inventory((), receipts={})
+    else:
+        rows = catalog(args.candidate) if args.database else sorted(json.loads(args.fixture.read_text(encoding="utf-8")),
+            key=lambda r: (r["tier"], r.get("state_code") or "", r.get("subject") or "", r["code"], r["standard_id"]))
+        receipts = json.loads(args.reviews.read_text(encoding="utf-8")) if args.reviews else None
+        result = inventory(rows, receipts)
     if args.candidate and not any(r["count"] for r in result["cells"]):
         parser.error("No usable core standards found for that inactive framework.")
-    report = publication_report(result) if args.publications else result
+    if args.source_gaps:
+        report = source_gap_report(result, catalog_inspected=catalog_inspected)
+    else:
+        report = publication_report(result) if args.publications else result
+    if result.get("excluded_state_rows"):
+        report["excluded_state_rows"] = result["excluded_state_rows"]
     if args.summary:
-        report = {k: v for k, v in report.items() if k not in {"cells", "other_subjects_or_course_labels"}}
+        report = {k: v for k, v in report.items() if k not in {"cells", "gaps", "other_subjects_or_course_labels"}}
     print(json.dumps(report, sort_keys=True))
     return int(args.require_verified and result["summary"].get("verified", 0) != result["total"])
 

@@ -198,6 +198,11 @@ def meta_from(work_order) -> dict:
     subject = get("subject")
     measured = False
     cover = {}
+    if get("package_mode") == "unit" and get("output_template_id") in ("worksheet", "homework_packet"):
+        from src.lms_agents.tools import unit_references
+        context = {k: get(k) for k in ("package_mode", "output_template_id", "lesson_collection", "unit_sequence")}
+        if record := unit_references.approved(context):
+            cover = {"practice_record": record}
     if (get("package_mode") == "unit" and get("output_template_id") == "slide_deck"
             and not get("slide_image_style") and not get("art_subject")):
         from src.lms_agents.tools import lesson_collection

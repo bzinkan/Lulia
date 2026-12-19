@@ -15,7 +15,7 @@ def test_counting_edge_intervals_keeps_a_countable_grid_and_hides_the_answer():
         grid.bind(shared, {"questions": [q]}, order=order)
         desc = grid.describe(q["visual"])
         assert "7 columns" not in desc and "5 rows" not in desc
-        assert "6 horizontal and 8 vertical lines" in desc and "Dots mark unit intervals" in desc
+        assert "6 horizontal and 8 vertical lines" in desc and "Dots mark the endpoints of unit intervals" in desc
         assert grid.svg(q["visual"]).count("<circle") == 24
 
 

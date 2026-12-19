@@ -174,7 +174,7 @@ def _layout(row: dict) -> int:
     if (content.get(LESSON_FIELD) or {}).get("slides"):
         layout += TUTORIAL_LAYOUT_OFFSET
         if _record_slide(row.get("work_order")):
-            layout += 12  # new edition for native comparison grids and missing-scene wording
+            layout += 16  # refresh native measurement diagrams in cached student decks
     if encoded_art(content, TUTORIAL_FIELD) or content.get(TUTORIAL_PICTURES) or any(
         question_art(content, q.get("question_number")) for q in content.get("questions", []) if isinstance(q, dict)
     ) or week_figures.of_content(content):
@@ -266,7 +266,7 @@ def _record_slide(order):
 
     title = "Read one row"
     label((0.65, 1.0, 4.6, 0.9), title, 32, DARK, True)
-    prompt = "Choose a row. Read across it. What does each value tell you?"
+    prompt = "Read across one row. Think about what each value tells you."
     label((0.65, 2.0, 4.35, 2.0), prompt, 23, INK)
     if table["caption"]:
         # The shared record permits 180 characters. Use the free space below
@@ -311,11 +311,17 @@ def _unit_square(page, order, lines):
     """Use the free space under one teaching card to show the unit interval it names."""
     from src.lms_agents.tools import rectangle_plate
 
-    if (len(lines) != 1 or page["layout"] != "cards" or not re.search(r"\bnext dot\b", lines[0][1], re.I)
-            or not re.search(r"\bcell edge\b", lines[0][1], re.I)):
+    if len(lines) != 1 or page["layout"] != "cards":
+        return
+    line = lines[0][1]
+    text = f"{page['title']} {line}"
+    unit = re.search(r"\bedge\s+(?:is|represents|measures|equals)\s+(?:1|one)\s*([a-z]+)\b", line, re.I)
+    if not unit or "?" in line or not re.search(r"\bdots?\b", text, re.I) or not re.search(r"\b(?:grid|cell)\b", line, re.I):
         return
     shared = order.get("lesson_collection")
     if not isinstance(shared, dict) or shared.get("teacher_only") or not (dims := rectangle_plate.dimensions(shared)):
+        return
+    if rectangle_plate._unit(unit[1].lower()) != dims[0]:
         return
     x, y, side = 4.0, 4.08, 2.48
     page["panels"].extend([(x, y, side, side, DARK, "rect"), (x + .04, y + .04, side - .08, side - .08, SOFT, "rect"),
@@ -326,6 +332,60 @@ def _unit_square(page, order, lines):
     page["texts"].append(((6.92, 4.3, 5.4, 2.0), [("One grid square", 23, True, DARK),
                          (f"Each side measures 1 {dims[0]}.", 20, False, INK)], "middle"))
     page["keys"].append([])
+
+
+def _boundary_demo(page, order):
+    """Show a closed loop or two complementary paths, never a solution to a named exercise."""
+    from src.lms_agents.tools import rectangle_plate
+
+    lines = page["lines"]
+    if page["layout"] != "cards" or not 1 <= len(lines) <= 3 or any(len(v) > 104 for v in lines):
+        return
+    text = " ".join([page["title"], *lines]).casefold()
+    loop = ("ribbon" in text and "boundary" in text and "perimeter" in text
+            and re.search(r"\b(?:without a gap|no gaps?|once around)\b", text))
+    pair = (re.search(r"\btwo paths\b", text) and "corners" in text and "boundary" in text
+            and re.search(r"\blength and (?:a |the )?width\b", text))
+    if not (loop or pair) or re.search(r"[?\d]|\b(?:diagonal|shortcut|triangle|circle)\b", text):
+        return
+    dims = rectangle_plate.dimensions(order["lesson_collection"])
+    if not dims or any(re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", text)
+                       for name, _, _ in dims[1]):
+        return
+    # Reserve the right column for editable shapes. Keep all original line edit keys.
+    box = (.6, 2.05, 6.7, 4.9)
+    steps = ((52, 22), (78, 19), (104, 17))
+    panels, cards = _cards(*box, lines, steps)
+    page.update(panels=panels, texts=[page["texts"][0], *cards], text_box=box, sizes=(34, steps))
+    panels.append((7.56, 2.05, 5.17, 4.67, SOFT, "round"))
+
+    def path(label, y, height, edges):
+        x, width = 8.22, 3.85
+        page["texts"].append(((x, y - .54, width, .45), [(label, 18, True, DARK)], "middle"))
+        page["keys"].append([])
+        panels.append((x, y, width, height, WHITE, "rect"))
+        for name, dx, dy, horizontal in (("top", 0, 0, True), ("bottom", 0, height, True),
+                                         ("left", 0, 0, False), ("right", width, 0, False)):
+            marked = name in edges
+            t = .115 if marked else .035
+            panels.append((x + dx - t/2, y + dy - t/2, width + t if horizontal else t,
+                           t if horizontal else height + t, CORAL if marked else DARK, "rect"))
+        for dx, dy in ([(0, height), (width, 0)] if pair else [(0, height)]):
+            panels.append((x + dx - .115, y + dy - .115, .23, .23, DARK, "dot"))
+
+    if pair:
+        # Illustrate the grouping only when the explanation already gives this rule.
+        # Both paths contain one length and one width. Leave practice prompts alone.
+        show_sum = "perimeter" in text and re.search(
+            r"\bdouble (?:the )?(?:sum of (?:the )?)?length (?:plus|and) (?:the )?width\b", text)
+        height = 1.09 if show_sum else 1.27
+        path("Path A", 2.86, height, {"bottom", "right"})
+        path("Path B", 4.81 if show_sum else 5.06, height, {"left", "top"})
+        if show_sum:
+            page["texts"].append(((7.8, 6.12, 4.7, .47), [("2 × (length + width)", 21, True, DARK)], "middle"))
+            page["keys"].append([])
+    else:
+        path("Ribbon", 3.37, 2.51, {"left", "top", "right", "bottom"})
 
 
 def _comparison_grids(order, title, lines, source):
@@ -459,6 +519,7 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
                      "captions": captions, "photos": photos, "keys": keys, **page})
         if record and not shown and item.get("pictures"):
             _unit_square(plan[-1], order, lines)
+            _boundary_demo(plan[-1], order)
     return plan
 
 

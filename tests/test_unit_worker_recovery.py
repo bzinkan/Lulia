@@ -98,6 +98,19 @@ def test_only_one_pending_claim_across_workers(pending):
         assert sorted(pool.map(claim, range(3))) == [False, False, True]
 
 
+@pytest.mark.parametrize("recovered", [False, True])
+def test_review_claim_cannot_repeat_or_reopen_a_recovery(pending, recovered):
+    p = pending
+    with db.teacher_scope(str(uuid4())):
+        assert not unit_recovery.claim(p.order, p.aid, review=True)
+    with db.teacher_scope(p.teacher):
+        if recovered:
+            assert unit_recovery.claim(p.order, p.aid)
+        assert unit_recovery.claim(p.order, p.aid, review=True)
+        assert not unit_recovery.claim(p.order, p.aid, review=True)
+        assert not unit_recovery.claim(p.order, p.aid)
+
+
 def test_bad_approval_order_class_and_teacher_cannot_claim(pending):
     p = pending
     with db.teacher_scope(str(uuid4())):

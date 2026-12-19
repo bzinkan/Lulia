@@ -15,7 +15,12 @@ from src.lms_agents.tools.visual_images import BROKEN_IMAGE, has_placeholder, re
 log = logging.getLogger(__name__)
 MAX_BYTES = 48 * 1024 * 1024
 MAX_HTML = 72 * 1024 * 1024
-MAX_SECONDS = 42
+MAX_SECONDS = 120
+
+
+def render_budget(files_count: int) -> int:
+    """Keep short exports at 42 seconds. Leave a minute of the ALB idle limit for transit."""
+    return min(MAX_SECONDS, max(42, 3 * files_count))
 
 
 @dataclass
@@ -244,7 +249,7 @@ def archive(kit: Kit, teacher: bool) -> bytes:
     if not items:
         raise Unavailable("This plan has no files for the whole class.")
     buffer = io.BytesIO()
-    deadline = time.monotonic() + MAX_SECONDS
+    deadline = time.monotonic() + render_budget(len(items))
     size = html_size = 0
     pending = []
 
@@ -261,33 +266,34 @@ def archive(kit: Kit, teacher: bool) -> bytes:
         check_time()
 
     try:
-        with reuse_drawings(), ZipFile(buffer, "w", compression=ZIP_DEFLATED, compresslevel=2) as result:
-            if teacher:
-                put("Private/Teaching plan.docx", _teacher_plan(kit))
-                put("Read first - private.txt", _private_index(kit))
-            # Draw diagrams and slides before starting the PDF browser. Some renderers start Playwright.
-            for item in items:
-                check_time()
-                if item.rectangle_record:
-                    pending.append((item, None))
-                elif item.path.endswith(".pptx"):
-                    put(item.path, _slides(item))
-                else:
-                    html = _letter_pages(item)
-                    if not html.strip():
-                        raise Unavailable(f"Check the printable copy of {item.material.label}.")
-                    html_size += len(html.encode())
-                    if item.material.template == "teacher_guide":
-                        from src.lms_agents.tools.teacher_guide_pages import board_print_document, measured_guide
-                        board, count = board_print_document(measured_guide(
-                            item.material.row["content_json"], item.material.row["work_order"]))
-                        if count:
-                            companion = item.path.removesuffix(".pdf") + " - Board pictures.pdf"
-                            html_size += len(board.encode())
-                            pending.append((File(companion, item.material, True, board_pages=count), board))
-                    if html_size > MAX_HTML:
-                        raise Unavailable(TOO_LARGE)
-                    pending.append((item, html))
+        with ZipFile(buffer, "w", compression=ZIP_DEFLATED, compresslevel=2) as result:
+            with reuse_drawings():
+                if teacher:
+                    put("Private/Teaching plan.docx", _teacher_plan(kit))
+                    put("Read first - private.txt", _private_index(kit))
+                # Draw diagrams and slides before starting the PDF browser. Some renderers start Playwright.
+                for item in items:
+                    check_time()
+                    if item.rectangle_record:
+                        pending.append((item, None))
+                    elif item.path.endswith(".pptx"):
+                        put(item.path, _slides(item))
+                    else:
+                        html = _letter_pages(item)
+                        if not html.strip():
+                            raise Unavailable(f"Check the printable copy of {item.material.label}.")
+                        html_size += len(html.encode())
+                        if item.material.template == "teacher_guide":
+                            from src.lms_agents.tools.teacher_guide_pages import board_print_document, measured_guide
+                            board, count = board_print_document(measured_guide(
+                                item.material.row["content_json"], item.material.row["work_order"]))
+                            if count:
+                                companion = item.path.removesuffix(".pdf") + " - Board pictures.pdf"
+                                html_size += len(board.encode())
+                                pending.append((File(companion, item.material, True, board_pages=count), board))
+                        if html_size > MAX_HTML:
+                            raise Unavailable(TOO_LARGE)
+                        pending.append((item, html))
             if pending:
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(args=["--no-sandbox"], timeout=8000)

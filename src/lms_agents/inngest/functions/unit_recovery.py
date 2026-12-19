@@ -138,7 +138,7 @@ def warm_up_repair(order, latest):
     return latest, content
 
 
-def claim(order: dict, aid: str) -> bool:
+def claim(order: dict, aid: str, *, review=False) -> bool:
     """Commit before any recovery call. A crash after this point must never spend twice.
 
     Only a new untouched row has empty files. Both publication and the normal terminal
@@ -150,6 +150,10 @@ def claim(order: dict, aid: str) -> bool:
     actor, owner = db._principal.get()
     if not eligible(order) or actor != "teacher" or not owner or owner != order.get("teacher_id"):
         return False
+    # A successful structural recovery may still have minor findings. A review
+    # claim cannot be re-used by either step, even after a worker crash.
+    prior = Json({"unit_recovery_claim": 1} if review else {})
+    marker = {"unit_review_claim" if review else "unit_recovery_claim": 1}
     with transaction() as cur:
         cur.execute(
             """SELECT p.plan_data, a.work_order_id, a.work_order, a.assigned_date, a.output_template_id, a.status
@@ -162,9 +166,9 @@ def claim(order: dict, aid: str) -> bool:
                   AND a.version=1 AND a.source_assignment_id IS NULL AND a.prepared_at IS NULL
                   AND a.approved_at IS NULL AND a.approval_status='unreviewed' AND a.shared_at IS NULL
                   AND a.visibility='private' AND a.key_corrections='{}'::jsonb AND COALESCE(a.use_count,0)=0
-                  AND a.status='generating' AND COALESCE(a.file_paths,'{}'::jsonb)='{}'::jsonb
+                  AND a.status='generating' AND COALESCE(a.file_paths,'{}'::jsonb) IN ('{}'::jsonb,%s::jsonb)
                 FOR NO KEY UPDATE OF a FOR SHARE OF p,c""",
-            (aid, owner, order["class_id"], order["plan_id"], order["grade_level"], order["subject"]),
+            (aid, owner, order["class_id"], order["plan_id"], order["grade_level"], order["subject"], prior),
         )
         row = cur.fetchone()
         if not row or not pack_changes._matches_retry_order(row, order):
@@ -180,6 +184,6 @@ def claim(order: dict, aid: str) -> bool:
             return False
         cur.execute("""UPDATE assignments SET file_paths=%s
                        WHERE assignment_id=%s AND teacher_id=%s AND class_id=%s AND plan_id=%s
-                         AND status='generating' AND COALESCE(file_paths,'{}'::jsonb)='{}'::jsonb""",
-                    (Json({"unit_recovery_claim": 1}), aid, owner, order["class_id"], order["plan_id"]))
+                         AND status='generating' AND COALESCE(file_paths,'{}'::jsonb) IN ('{}'::jsonb,%s::jsonb)""",
+                    (Json(marker), aid, owner, order["class_id"], order["plan_id"], prior))
         return cur.rowcount == 1

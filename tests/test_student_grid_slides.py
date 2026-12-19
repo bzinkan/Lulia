@@ -114,3 +114,83 @@ def test_card_shows_the_actual_interval_and_never_requires_an_absent_start_dot()
     assert sum(s.auto_shape_type == MSO_SHAPE.OVAL for s in slides[2].shapes if s.shape_type == 1) == 4
     assert edits["lesson:slide:2:line:0"] == intro[2]["lines"][0]
     assert not any("Each side measures" in value for value in edits.values())
+
+
+def test_renamed_dots_slide_shows_a_single_cell_after_a_picture_cue_is_removed():
+    from pptx.enum.shapes import MSO_SHAPE
+
+    row = _lesson(["Notice the dot in the first picture.",
+                   "In the next picture, notice the two dots. On a court grid, each such edge is 1 meter."])
+    row["content_json"][ss.LESSON_FIELD]["slides"][1]["title"] = "A dot marks a spot. An edge is a distance."
+    markup, native, edits, slides = _render(row)
+    for text in (markup, native):
+        assert "Each side measures 1 m." in text and "in the first picture" not in text
+    assert sum(s.auto_shape_type == MSO_SHAPE.OVAL for s in slides[2].shapes if s.shape_type == 1) == 4
+    assert "lesson:slide:1:line:1" in edits and "lesson:slide:1:line:0" not in edits
+
+
+@pytest.mark.parametrize("line", ["Each cell edge is 1 foot.", "Is the cell edge 1 meter?",
+                                  "Each cell edge is 1 meter. How many dots do you need?"])
+def test_card_cannot_supply_a_conflicting_unit_or_an_answer_to_a_question(line):
+    row = _lesson([line])
+    row["content_json"][ss.LESSON_FIELD]["slides"][1]["title"] = "Where are the dots?"
+    plan = ss.tutorial_plan(row["content_json"], row["work_order"])
+    assert not any(part[5] == "dot" for page in plan for part in page["panels"])
+
+
+def _paths():
+    row = _lesson(["Look at the ribbon in each picture. Each path follows a length and a width.",
+                   "Opposite sides of a rectangle are equal, so the paths are equally long.",
+                   "Together the paths cover the boundary. Double the length plus width to find the perimeter."])
+    pages = row["content_json"][ss.LESSON_FIELD]["slides"]
+    pages[1]["title"] = "Compare two paths between corners"
+    pages.append(dict(kind="idea", title="Finish where you started", pictures=["Private art prompt"],
+                      lines=["Notice where the ribbon ends meet. The ribbon follows the boundary without a gap.",
+                             "Its length is the perimeter: the distance once around the court."]))
+    return row
+
+
+def test_native_ribbon_and_complementary_paths_are_visible_but_unmeasured():
+    from pptx.enum.shapes import MSO_SHAPE
+
+    row = _paths()
+    markup, native, edits, slides = _render(row)
+    for text in (markup, native):
+        assert "Path A" in text and "Path B" in text and "Ribbon" in text
+        assert text.count("2 × (length + width)") == 1
+    assert "Path A" not in edits.values() and "Ribbon" not in edits.values()
+    assert edits["lesson:slide:1:line:2"].startswith("Together")
+    for page, expected in [(slides[2], 4), (slides[3], 1)]:
+        circles = [s for s in page.shapes if s.shape_type == 1 and s.auto_shape_type == MSO_SHAPE.OVAL]
+        assert len(circles) == expected
+        assert not any(" m" in s.text and any(c.isdigit() for c in s.text)
+                       for s in page.shapes if s.has_text_frame)
+    plan = ss.tutorial_plan(row["content_json"], row["work_order"])
+    routes = [p for p in plan[1]["panels"] if p[4] == ss.CORAL]
+    assert len(routes) == 4
+    # Path A joins the lower left and upper right along the bottom and right. B uses the other two sides.
+    assert routes[0][1] > routes[1][1] and routes[1][0] > routes[0][0]
+    assert routes[2][:2] == routes[3][:2]
+    assert len([p for p in plan[2]["panels"] if p[4] == ss.CORAL]) == 4
+
+
+def test_path_diagram_does_not_answer_a_student_question_or_supply_an_untaught_formula():
+    row = _paths()
+    page = row["content_json"][ss.LESSON_FIELD]["slides"][1]
+    page["lines"][-1] = "Together the paths cover the boundary. How can we find the perimeter?"
+    markup, text, _, _ = _render(row)
+    assert all("Path A" not in x and "2 ×" not in x for x in (markup, text))
+    page["lines"][-1] = "Together the paths cover the boundary."
+    markup, text, _, _ = _render(row)
+    assert all("Path A" in x and "2 ×" not in x for x in (markup, text))
+
+
+def test_generic_diagram_never_supplies_a_named_route_or_relies_on_private_measurements():
+    row = _paths()
+    page = row["content_json"][ss.LESSON_FIELD]["slides"][1]
+    page["title"] += " on Willow"
+    _, text, _, _ = _render(row)
+    assert "Path A" not in text
+    row["work_order"]["lesson_collection"]["teacher_only"] = True
+    assert not any(p.get("layout") == "record" or any(part[5] == "dot" for part in p["panels"])
+                   for p in ss.tutorial_plan(row["content_json"], row["work_order"]))

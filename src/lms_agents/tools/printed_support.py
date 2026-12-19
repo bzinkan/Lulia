@@ -16,7 +16,8 @@ def scaffolds(value, teacher: bool) -> dict:
 
     def copy_public(item):
         if isinstance(item, dict):
-            return {k: copy_public(v) for k, v in item.items() if visible(v)}
+            # A missing or edited privacy flag must never turn a guided key into a student box.
+            return {k: copy_public(v) for k, v in item.items() if k != "guided_key" and visible(v)}
         if isinstance(item, list):
             return [copy_public(v) for v in item if visible(v)]
         return item
@@ -94,9 +95,36 @@ def _text_example(text, record):
     return example
 
 
+def guided_answers(value) -> list[str]:
+    """Validate the entire private key against the exact visible organizer or reject it as stale."""
+    if not isinstance(value, dict) or value.get("teacher_only"):
+        return []
+    key = value.get("guided_key")
+    organizer = value.get("graphic_organizer")
+    if (not isinstance(key, dict) or key.get("teacher_only") is not True
+            or not isinstance(organizer, dict) or organizer.get("teacher_only")):
+        return []
+    steps, answers = organizer.get("steps"), key.get("answers")
+    if (not isinstance(steps, list) or not steps or key.get("prompts") != steps
+            or not isinstance(answers, list) or len(answers) != len(steps)):
+        return []
+    for step, answer in zip(steps, answers):
+        if (not isinstance(step, str) or not re.fullmatch(r"[^_]*____[^_]*", step)
+                or not isinstance(answer, str) or not 1 <= len(answer) <= 80 or not answer.isprintable()
+                or not any(c.isalnum() for c in answer) or re.search(r"[<>\\{}\[\]_|`]", answer)):
+            return []
+    return [answer.strip() for answer in answers]
+
+
 def study_scaffolds(value, teacher: bool) -> dict:
     """Normalize older single-text study boxes without iterating a sentence as a list."""
-    sc = dict(scaffolds(value, teacher))
+    sc = dict(scaffolds(value, teacher is True))
+    sc.pop("guided_key", None)
+    if teacher is True and (answers := guided_answers(value)):
+        organizer = sc["graphic_organizer"]
+        # Replace both containers. A key preview must not change a later student render or the saved prompts.
+        steps = [prompt.replace("____", answer) for prompt, answer in zip(organizer["steps"], answers)]
+        sc["graphic_organizer"] = {**organizer, "steps": steps}
     sc.pop("record_table", None)
     record = _measurement_table(sc)
     if record:

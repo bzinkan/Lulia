@@ -96,6 +96,68 @@ def test_audit_compares_all_indexed_cells_without_counting_national_rows_as_stat
         "matching_code_lists": 1, "verified_catalogs": 0}
 
 
+def test_state_rows_without_a_known_jurisdiction_cannot_fill_national_gaps(monkeypatch, capsys):
+    row = dict(next(_rows()), grade_level="4", subject="Science", code="SC.4.1")
+    malformed = [dict(row, state_code=state) for state in (None, "", "ZZ")]
+    result = audit.inventory(malformed, receipts={})
+    assert result["summary"] == {"unavailable": 2652}
+    assert result["excluded_state_rows"] == 3
+    national = dict(row, state_code=None, tier="national", framework_id="national")
+    rows = [dict(row, tier="custom", state_code=None), national, *malformed]
+    monkeypatch.setattr(audit, "catalog", lambda _: iter(rows))
+    assert audit.main(["--database", "--summary"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["summary"] == {"national_fallback": 51, "unavailable": 2601}
+    assert summary["excluded_state_rows"] == 3
+    assert audit.main(["--database", "--publications", "--summary"]) == 0
+    published = json.loads(capsys.readouterr().out)
+    assert published["excluded_state_rows"] == 3 and published["matching_code_lists"] == 0
+
+
+def test_source_gaps_cover_only_the_unindexed_matrix_without_reading_a_catalog(monkeypatch, capsys):
+    monkeypatch.setattr(audit, "catalog", lambda _: pytest.fail("No database for the source index"))
+    monkeypatch.setattr(audit, "reviews", lambda: pytest.fail("No catalog receipts for the source index"))
+    assert audit.main(["--source-gaps"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["indexed_grade_subjects"] == 309
+    assert report["unindexed_grade_subjects"] == 2343
+    assert report["by_subject"] == {"ELA": 573, "Math": 609, "Science": 532, "Social Studies": 629}
+    assert report["catalog_inspected"] is False and "by_catalog" not in report
+    groups = report["gaps"]
+    assert all(set(group) == {"state", "subject", "grades"} for group in groups)
+    gaps = [(g["state"], grade, g["subject"]) for g in groups for grade in g["grades"]]
+    assert len(gaps) == len(set(gaps)) == 2343 and set(gaps).isdisjoint(REFERENCE)
+    assert sum(state == "DC" for state, _, _ in gaps) == 52
+    assert [g for g in groups if g["state"] == "OH" and g["subject"] == "Math"] == [
+        {"state": "OH", "subject": "Math", "grades": ["9", "10", "11", "12"]}]
+    assert audit.main(["--source-gaps", "--summary"]) == 0
+    assert json.loads(capsys.readouterr().out) == {k: v for k, v in report.items() if k != "gaps"}
+    for flags in (["--source-gaps", "--require-verified"], ["--source-gaps", "--publications"],
+                  ["--source-gaps", "--reviews", "unused.json"], ["--summary"]):
+        with pytest.raises(SystemExit) as error:
+            audit.main(flags)
+        assert error.value.code == 2
+
+
+def test_source_gap_fixture_separates_local_rows_fallback_conflicts_and_unavailable(tmp_path, capsys):
+    row = dict(next(_rows()), state_code="DC", subject="Science", code="SC.1", grade_level="3-4")
+    rows = [row, dict(row, tier="national", state_code=None, grade_level="4-5"),
+            dict(row, grade_level="4", framework_id="second", standard_id="B"),
+            dict(row, tier="custom", description="Private"), dict(row, state_code=None)]
+    path = tmp_path / "fixture.json"
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    assert audit.main(["--source-gaps", "--fixture", str(path), "--require-verified"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["catalog_inspected"] is True and report["excluded_state_rows"] == 1
+    assert report["by_catalog"]["state"] == 2 and sum(report["by_catalog"].values()) == 2343
+    grouped = {(g["catalog"], g["status"]): g["grades"] for g in report["gaps"]
+               if g["state"] == "DC" and g["subject"] == "Science"}
+    assert grouped == {("state", "unverified"): ["3"], ("state", "ambiguous"): ["4"],
+                       ("national", "national_fallback"): ["5"],
+                       ("unavailable", "unavailable"): ["K", "1", "2", "6", "7", "8", "9", "10", "11", "12"]}
+    assert "Private" not in json.dumps(report) and row["description"] not in json.dumps(report)
+
+
 def test_grade_labels_are_not_iterated_as_individual_digits():
     assert normalize_grade("KG") == "K"
     assert normalize_grade(["KG", "01", "02"]) == "K-2"

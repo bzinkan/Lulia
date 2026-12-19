@@ -21,6 +21,7 @@ import re
 from typing import Any
 
 from src.lms_agents.tools import printed_support
+from src.lms_agents.tools import unit_references
 from src.lms_agents.tools.assignment_pdf import bucket_name, normalize_variant
 
 log = logging.getLogger(__name__)
@@ -218,6 +219,8 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
             looks.deactivate(token)
     get_scaffolds = printed_support.study_scaffolds if template == "study_guide" else printed_support.scaffolds
     scaffolds = get_scaffolds(shown.get("scaffolds"), teacher)
+    if template == "homework_packet" and unit_references.public_table(_work_order(row), content):
+        scaffolds = unit_references.packet_scaffolds(content, teacher)
     glossary = content.get("standards_glossary") if isinstance(content.get("standards_glossary"), dict) else {}
     show_points = template == "quiz_test"
     from src.lms_agents.tools.assessment_flow import LABELS
@@ -380,7 +383,7 @@ def _blank(paragraph, width: int, size: int) -> None:
 
 
 def _write_lines(container, count: int, size: int, indent: float = 0.3, *,
-                 keep_with_check: bool = False, ruled: bool = False, room: float = 0) -> None:
+                 keep_with_check: bool = False, ruled: bool = False, room: float = 0, comparison: bool = False) -> None:
     from docx.shared import Inches, Pt
     for index in range(count):
         p = container.add_paragraph()
@@ -388,6 +391,12 @@ def _write_lines(container, count: int, size: int, indent: float = 0.3, *,
         # A stem and the first few lines should move to the next page together.
         if index < min(7 if room else 4, count) - 1 or (keep_with_check and count <= 6):
             p.paragraph_format.keep_with_next = True
+        if comparison and not room:
+            # Full-width paired diagrams need full-width ruling underneath.
+            p.paragraph_format.line_spacing = Pt(max(22, size * 1.65))
+            p.paragraph_format.space_after = Pt(0)
+            _bottom_rule(p, ruled=ruled and count > 1)
+            continue
         if room:
             # The PDF's single line is the requested height. On a ruled response the
             # extra blank area precedes the lines, so the pupil can also draw or calculate.
@@ -475,7 +484,7 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
                   *, indent: float = 0.3, room: float = 0, note_size: int | None = None) -> None:
     from docx.shared import Inches, Pt
     p = container.add_paragraph()
-    p.paragraph_format.space_before = Pt(size * 0.8)
+    p.paragraph_format.space_before = Pt(5 if q.get("comparison_work") else size * 0.8)
     p.paragraph_format.keep_with_next = True       # the stem stays with its drawing
     p.paragraph_format.left_indent = Inches(indent)
     p.paragraph_format.first_line_indent = Inches(-indent)
@@ -488,7 +497,21 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
         p.paragraph_format.keep_together = True
     if q.get("reference_table"):
         _reference_table(container, q["reference_table"], size, keep=True)
-    _picture(container, pictures.get(q.get("picture")), max_width_in, indent,
+    drawn = pictures.get(q.get("picture"))
+    if (q.get("paired_work") and drawn and drawn.width_in <= 3.3 and not room
+            and not teacher and not q.get("generated_image")):
+        # Give a short calculation its own column beside the full-size model.
+        # Keep both in one row so a page break never separates them.
+        from docx.oxml import OxmlElement
+        work = container.add_table(rows=1, cols=2)
+        work.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        left, right = work.rows[0].cells
+        for cell in (left, right):
+            cell.paragraphs[0].paragraph_format.line_spacing = Pt(1)
+        _picture(left, drawn, 3.3, indent=0, visual=q["visual"])
+        _write_lines(right, q["write_lines"], size, indent=0, ruled=q["ruled"])
+        return
+    _picture(container, drawn, max_width_in, indent,
              keep=teacher or q["write_lines"] > 0, visual=q.get("visual"), after_table=bool(q.get("reference_table")))
     if q.get("generated_image"):
         import base64
@@ -520,7 +543,7 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
                 explanation = re.sub(r"(?<=[^\s□]) +(?=□(?: +□)+\n)", "\n", explanation)
             _run(e, explanation, size=note_size or size - 1, italic=True, color=GREY)
     else:
-        _write_lines(container, q["write_lines"], size, indent, room=room,
+        _write_lines(container, q["write_lines"], size, indent, room=room, comparison=q.get("comparison_work", False),
                      keep_with_check=q.get("keep_with_check", False), ruled=q.get("ruled", False))
 
 
@@ -598,6 +621,27 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     # commentary uses body type so it stays on the same page as the answer.
     note_size = base if size > base and teacher and parts["template"] == "quiz_test" else None
     room = float(WORK_SPACES.get(layout.get("work_space"), "0in").removesuffix("in")) * 72
+    if record := unit_references.public_table(_work_order(row), content):
+        if parts["template"] == "worksheet":
+            for item in parts["groups"][0]["questions"]:
+                if item["number"] in content["reference_visual"]["repeat_with_questions"]:
+                    item["reference_table"] = record
+        elif parts["template"] == "homework_packet":
+            parts["reference_table"] = record
+            for group in parts["groups"]:
+                group["night_table"] = unit_references.night_rows(record, group["questions"])
+        if not teacher:
+            for group in parts["groups"]:
+                for q in group["questions"]:
+                    if not q["write_lines"] or (q.get("visual") or {}).get("type") != "rectangle_grid":
+                        continue
+                    if re.search(r"\bsketch\b", q["text"], re.I):
+                        q.update(write_lines=max(q["write_lines"], 4), ruled=False)
+                    elif re.search(r"\b(explain|justify|describe)\b", q["text"], re.I):
+                        q.update(write_lines=max(q["write_lines"], 3), ruled=True)
+                    q["paired_work"] = not q["visual"].get("compare") and q["write_lines"] <= 4
+                    q["comparison_work"] = (parts["template"] == "homework_packet" and bool(q["visual"].get("compare"))
+                                             and q["ruled"] and q["write_lines"] >= 2)
     if parts["template"] == "study_guide":
         parts["reference_table"] = parts["reference_table"] or _study_record(row, teacher)
         # In a single-topic guide, put the model before its guided practice.
@@ -712,6 +756,8 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     for group in parts["groups"]:
         if group.get("heading"):
             h = doc.add_paragraph()
+            if group.get("night_table"):
+                h.paragraph_format.page_break_before = True
             h.paragraph_format.space_before = Pt(12)
             h.paragraph_format.keep_with_next = True
             _run(h, group["heading"], size=size + 3, bold=True, color=TEAL)
@@ -721,6 +767,8 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
             n = doc.add_paragraph()
             n.paragraph_format.keep_with_next = True
             _run(n, group["note"], size=size - 1, italic=True, color=GREY)
+        if group.get("night_table"):
+            _reference_table(doc, group["night_table"], size, keep=True)
         if parts["cards"]:
             questions = group["questions"]
             table = doc.add_table(rows=(len(questions) + 1) // 2, cols=2)
@@ -806,6 +854,8 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
             suffix += ".public-boxes"
     from src.lms_agents.tools.template_renderer import page_layout
     content = row.get("content_json")
+    if unit_references.public_table(_work_order(row), content):
+        suffix += ".measurements1"
     if page_layout(content, template_of(row)).keys() & {"text_size", "work_space"}:
         suffix += ".spacing1"
     if (template_of(row) == "quiz_test" and normalize_variant(variant) == "teacher"

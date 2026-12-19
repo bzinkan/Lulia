@@ -16,7 +16,34 @@ An eligible new question sheet that still fails a structural or blocking check c
 
 The [trial guard](../tests/test_trial_settlement.py) freezes a reviewed set of 429 earlier completed receipts alongside the garden unit. The authorized 125% reserve applies only to those verified receipts. The playground test can borrow up to $12 of released checking capacity for writing while keeping the cumulative $100 ceiling and outstanding holds. These adjustments do not change teacher charges.
 
+#### Checking unit corrections
+
+The [unit worker](../src/lms_agents/inngest/functions/unit_review.py) can improve newly generated, approved measurement units that have a verified length and width table. It does not reopen old assignments, revised materials or accommodation copies. A teacher, class, plan, work order and credit check precede the single durable claim. A claim can cover a second targeted correction if the checker identifies another concrete problem. A scale clarification requires its own independent check. A failed edit cannot replace the earlier checked draft. Any unresolved finding stays visible. Only the teacher approves the plan, grades and sharing.
+
+- The [independent check](../src/lms_agents/tools/unit_review_view.py) considers the displayed evidence. It distinguishes teaching days from assigned homework nights and student tasks from separate partner activities. A private oral follow-up on a warm-up key does not add another scored question.
+- The [diagrams](../tests/test_rectangle_markings.py) use table values. The [print and Word tests](../tests/test_unit_references.py) cover repeated references and separate nightly rows. The [guided key](../tests/test_guided_study_key.py) requires an exact match for every original blank. Editing a prompt invalidates the fill.
+- The [archive tests](../tests/test_archive_browser.py) cover reuse within one download and separation across downloads. Every batch uses an isolated offline browser context. Small downloads retain the 42-second render budget. Large downloads receive three seconds per file, capped at 120 seconds within the load balancer’s 180-second idle limit. The byte limits are unchanged.
+- The [standards audit](STANDARDS_REVIEW.md) now reports 2,343 missing publication references in 189 jurisdiction and subject groups. Thirty-eight jurisdictions have no pinned core publication. Missing or unrecognized state identifiers cannot create a national fallback.
+
 #### Playground trial
+
+##### Retest of the 18 flagged materials
+
+**One request, five days, 36 completed materials and no open automated findings.** The original 18 materials had 35 comments. In a new fictional Grade 4 class, the browser submitted the original request and approved the unedited proposal once. The worker revised 13 materials once and five twice. The other 18 did not need this review step. No one edited or retried an individual material. The browser downloaded 32 class files and 74 private kit files. This checks the Create, Week Plan and Downloads components, local API and workers with a supplied class and navigation shell. No grade, external assignment or production data changed.
+
+The verification covered 81 question grids, the six terms shared with the vocabulary cards, the four assigned homework nights, the three private guided-note answers and the five-point untimed quiz. The day plan sets aside 19 minutes to start it. Friday’s practice deck uses some of the same measurements and results. Collect the practice materials before independent work. A successful automated check still needs a classroom review.
+
+The last live-assisted pass matched 147 saved OpenAI requests exactly and needed one new Sol check ($0.016 estimated). Across the correction attempts, 64 new Astra 6.2 and 84 Sol responses completed, with estimated usage of $3.24. The advanced visual plan reused the original Astra 6.3 response. This measures reproducibility on one unit. It does not measure the success rate on new requests.
+
+The trial needed the authorized 125% reserve for the 201 verified original playground receipts. Both unknown playground calls retained their full holds. The cumulative estimates were $52.00 of metered usage and $95.99 with reserves and holds against the $100 trial limit. These estimates do not establish a provider balance or authorization to spend the difference.
+
+Visual inspection caught a title-only homework key page and three missing introductory diagrams after the teaching text changed. The [four nightly keys](../tests/test_unit_references.py) now carry their own titles. The [editable slides](../tests/test_student_grid_slides.py) illustrate a unit edge, a closed ribbon and two equal paths. The last diagram shows the grouping in `2 × (length + width)` when the explanation teaches the rule. Practice questions do not get that formula.
+
+The final export test repeated the whole request in a separate empty class with provider calls disabled. All 148 requests matched prior inputs. The content, keys and review reports matched for all 36 materials. Both browser downloads succeeded. The class ZIP includes the quiz, so share the individual files at the appropriate time. The teacher kit includes answers and stays private.
+
+Local testing covered 490 regression tests, 697 planning cases and 5,889 synthetic delivery items. The final gallery contains 73 documents with 339 pages and slides, including 182 slides. The class PDFs grew from 42 to 47 pages. Compare the extra space and references against the printing cost during teacher review. Check the five additional pages in the vocabulary cards, Tuesday and Wednesday warm-ups, study guide and Thursday worksheet. Neither a visual score nor a teacher preference is inferred from page count.
+
+##### Original baseline
 
 **December 19 result — 36 of 36 jobs completed, with no hand edits or manual retries in the final run.** In a fresh isolated class, a single request produced five 40-minute plans. No assignments existed before the simulated teacher approved the unchanged outline. The authenticated API and real background workers then created 12 formats. Two jobs used their one automatic recovery. Tuesday's student deck now asks for a round trip because later questions already state the one-way distance. Friday's warm-up kept the corrected hint while repairing a unit cue. Independent checks and the download gate passed. No classroom publishing, grade changes or production deployment occurred.
 

@@ -248,6 +248,13 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
     client = client or crew._get_client()
     for attempt in range(2):
         retry = "\nReturn all the required fields within the length limits. Use different example problems." if attempt else ""
+        if attempt and math and work_order.get("package_mode") == "unit":
+            from src.lms_agents.tools import rectangle_plate
+            if rectangle_plate.dimensions(work_order.get("lesson_collection") or {}):
+                retry += ("\nThe approved dimensions table appears on its own slide. Never repeat the whole table "
+                          "in a tutorial line or worked example. Use one different row for each demonstration, "
+                          "choosing a rectangle other than the one asked about. Give only that row's dimensions. "
+                          "Do not work out, restate or hint at the assigned answers.")
         raw = crew._extract_json(crew._call_claude(client, DECK_MODEL, system, user + retry, max_tokens=3900))
         if support == "tutorial":
             lines = _lines(raw.get("tutorial") if isinstance(raw, dict) else None, limit=4, length=160)

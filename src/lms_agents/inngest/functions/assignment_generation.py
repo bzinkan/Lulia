@@ -149,7 +149,7 @@ async def _on_assignment_failure(ctx: inngest.Context) -> None:
 )
 @owned_job("material")
 async def assignment_generation(ctx: inngest.Context) -> dict:
-    from src.lms_agents.inngest.functions import unit_recovery
+    from src.lms_agents.inngest.functions import unit_recovery, unit_review
 
     wo = ctx.event.data["work_order"]
     aid = ctx.event.data["assignment_id"]
@@ -269,6 +269,25 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
 
         best = await ctx.step.run("unit-recovery-v1", _recover)
 
+    needs_review = approved and unit_review.wanted(approved, best)
+    # A missing-reference complaint about a deck needs the actual tutorial.
+    # Such a review is read-only once the tutorial examples have been written.
+    after_tutorial = (needs_review and wo.get("delivery") == "student_slides"
+                      and wo.get("student_support") != "questions_only" and best["qa"]["defects"]
+                      and all(d.get("question") is None for d in best["qa"]["defects"]))
+    if needs_review:
+        @in_thread
+        def _review_unit():
+            from src.lms_agents.crews.assignment_crew import set_stage
+            if not unit_recovery.claim(approved, aid, review=True) or check_funds_for(approved, aid):
+                raise inngest.NonRetriableError("The unit review is no longer pending or funded.")
+            set_stage(aid, "checking")
+            with _usage(approved, aid), usage_context(retry_call=True):
+                return unit_review.review(approved, best, curriculum_output, pedagogy_brief, strict)
+
+        if not after_tutorial:
+            best = await ctx.step.run("unit-review-v1", _review_unit)
+
     # Use the best attempt's work_order (it carries any content-agent template /
     # question-count mutations) for the remaining steps.
     eff_wo = best.get("work_order") or wo
@@ -301,6 +320,9 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
                 return student_slide_lesson.write(eff_wo, best["content"])
 
         slide_lesson = await ctx.step.run("teach-student-slides", _teach)
+        if after_tutorial and slide_lesson.get("slides"):
+            best = {**best, "content": {**best["content"], "student_slide_lesson": slide_lesson}}
+            best = await ctx.step.run("unit-review-v1", _review_unit)
     tutorial_pictures = {}
     if slide_lesson.get("slides"):
         @in_thread

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Five-day retest** (2026-12-19). The Grade 4 playground trial completed 36 materials with zero open automated findings after one unedited plan approval. The earlier 18 flagged materials received automatic corrections and independent checks. [Test scope, usage and teacher guidance](docs/K12_ROADMAP_STATUS.md#retest-of-the-18-flagged-materials).
+
+- **Checked unit corrections** (2026-12-19). Lulia can repair individual review findings in newly approved measurement units before teachers open their materials. The independent check uses the actual printed tables, grid markings, worksheet supports and assigned homework nights. It rechecks changed questions and scoring together. Guided-note keys can now fill blanks on the private copy. [Verification and limits](docs/K12_ROADMAP_STATUS.md#checking-unit-corrections).
+
+- **Visuals and exports** (2026-12-19). Measurement sheets can show a reference table alongside a grid, mark the first edge, illustrate a complete perimeter or leave a diagram unmarked. The ZIP builder reuses one browser across slide images, with a separate offline context per batch. The standards audit now lists publication gaps by state and excludes invalid state rows from national counts.
+
 - **Independent review and destination checks** (2026-12-19). Teachers can compare unlabeled versions offline. The [review tool](docs/TEACHER_VISUAL_AUDIT.md#collecting-independent-reviews) checks page versions and critical flags. Google Forms checks required grids and shared measurement tables before creating a draft. Word retains the approved study reference and respects large-print quiz settings.
 
 - **Five days from one approved request** (2026-12-19). In a Grade 4 trial, all 36 materials completed without a manual edit. Student slides can now repair a question whose answer appears elsewhere in the deck. The teacher can review notes by day and keep track of checks until leaving or refreshing the pack. [Trial details and limitations](docs/K12_ROADMAP_STATUS.md#playground-trial).

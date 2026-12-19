@@ -99,6 +99,18 @@ Curriculum and the state grade browser compare the whole list before filtering o
 
 For indexed cells the review receipt must use the exact edition and agency file URL in `PUBLICATIONS` and the code list must match in both directions. Each indexed receipt also binds the exact agency file fingerprint, so a replacement at the same address needs a new review. Where source statements are indexed, any wording discrepancy blocks verification even with a new review receipt. Automated matches always leave the human review pending. Changing the Ohio ELA reference requires a reviewed change to `REFERENCE` and new receipts. No passage of time changes the selected edition.
 
+## Find missing publication references
+
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The 2,343 gaps include 629 in Social Studies, 609 in Math, 573 in ELA and 532 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+
+```sh
+python -m scripts.audit_standards --source-gaps --summary
+python -m scripts.audit_standards --source-gaps
+python -m scripts.audit_standards --source-gaps --fixture public-rows.json
+```
+
+Supply a public fixture or `--database` to split those same groups by the catalog available after cleaning and its review status. Start with groups marked `state` to compare existing state entries against a new source. Keep `national` fallbacks and `unavailable` groups separate. A fixture or inactive candidate describes only the rows supplied. The `--reviews` and `--require-verified` options require a catalog. Use `--publications` separately to check the references already indexed.
+
 ## Inspect the catalog
 
 Run from the repository root in the API environment. The first two commands use the configured database in a read-only transaction. The third accepts a JSON array with the same public columns selected by `scripts.audit_standards.catalog_rows`.
@@ -110,6 +122,8 @@ python -m scripts.audit_standards --fixture public-rows.json --summary
 ```
 
 The strict check exits with status 1 while any cell lacks state verification. The full report lists available counts, conflicting codes, framework IDs and missing embeddings. Other subjects and unassigned grades appear separately. National fallback never counts as state verification. Keep custom teacher uploads out of the input. The application labels those materials as custom.
+
+If a public state row has a missing or unrecognized jurisdiction, the audit excludes it and reports the number of affected rows in `excluded_state_rows`. Check the framework’s state code before reviewing its coverage. Only national-tier rows can supply the fallback.
 
 ## Stage one state for review
 

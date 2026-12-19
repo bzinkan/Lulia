@@ -47,7 +47,23 @@ def _from_row(dimensions, name):
     return None
 
 
+# Only explicit visual fields set these markings. Guessing them from text
+# would change previously reviewed grids and can supply a pupil's answer.
+_OPTIONS = ("edge_dots", "count_rows", "unmarked", "edge_bracket", "boundary_arrows")
+
+
+def _valid_options(v):
+    if any(k in v and type(v[k]) is not bool for k in _OPTIONS):
+        return False
+    if v.get("unmarked"):
+        return not (v.get("edge_dots") or v.get("edge_bracket") or v.get("boundary_arrows"))
+    # Arrows need a unique starting dot and clear space above the top side.
+    return not (v.get("boundary_arrows") and (v.get("edge_dots") or v.get("edge_bracket")))
+
+
 def _bound(dimensions, visual):
+    if not _valid_options(visual):
+        return None
     exact = _from_row(dimensions, visual.get("name"))
     if not exact:
         return None
@@ -56,10 +72,7 @@ def _bound(dimensions, visual):
         if not other or other["name"] == exact["name"]:
             return None
         exact.update(compare=other["name"], other_columns=other["columns"], other_rows=other["rows"])
-    if visual.get("edge_dots") is True:
-        exact["edge_dots"] = True
-    if visual.get("count_rows") is True:
-        exact["count_rows"] = True
+    exact.update({k: True for k in _OPTIONS if visual.get(k)})
     return exact
 
 
@@ -133,7 +146,8 @@ def bind(shared, content, *, order=None):
             # notes here. Counting in a demonstration is not a scored prompt.
             if exact and (_COUNT_ROWS.search(text) or (kind != "slide_deck" and _COUNT_INTERVALS.search(text))):
                 exact["count_rows"] = True
-            if exact and infer and _EDGE_MARKS.search(text):
+            if (exact and infer and not (exact.get("unmarked") or exact.get("boundary_arrows"))
+                    and _EDGE_MARKS.search(text)):
                 exact["edge_dots"] = True
             item["visual"] = exact or {"type": "rectangle_grid"}
 
@@ -204,7 +218,7 @@ def issue(shared, content):
 
 
 def _valid(v):
-    if any(k in v and type(v[k]) is not bool for k in ("edge_dots", "count_rows")):
+    if not _valid_options(v):
         return False
     keys = ("rows", "columns")
     labels = ("name",)
@@ -234,27 +248,56 @@ def describe(v):
                            for label, cols, rows in _grids(v))
     if "compare" in v:
         details += " The two grids use the same scale."
+    if v.get("unmarked"):
+        return details + (" Both grids are unmarked." if "compare" in v else " The grid is unmarked.")
     if v.get("edge_dots"):
-        return details + " Dots mark unit intervals along the outside edges."
-    return details + (" A dot marks each top left corner." if "compare" in v else " A dot marks the top left corner.")
+        details += " Dots mark the endpoints of unit intervals along the outside edges."
+    else:
+        details += " A dot marks each top left corner." if "compare" in v else " A dot marks the top left corner."
+    if v.get("edge_bracket"):
+        details += " A bracket spans the first top interval from the left" + (" on each grid." if "compare" in v else ".")
+    if v.get("boundary_arrows"):
+        details += " Arrows point right across the top, down the right side, left along the bottom and up the left side."
+    return details
 
 
-def _panel(name, cols, rows, cell, left, box, edge_dots):
+def _arrows(width, height):
+    # Draw outside the border so each tick remains countable. Even a single
+    # cell in a tall grid has room for an arrowhead. No shared SVG marker IDs.
+    pieces = []
+    for x, y, angle, side in ((width/2, -10, 0, width), (width+10, height/2, 90, height),
+                              (width/2, height+10, 180, width), (-10, height/2, 270, height)):
+        half = max(6, min(20, side // 2 - 5))
+        pieces.append(
+            f'<path transform="translate({x},{y}) rotate({angle})" '
+            f'd="M{-half} 0H{half} M{half-5} -4L{half} 0L{half-5} 4" '
+            'stroke="#143b32" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>')
+    return "".join(pieces)
+
+
+def _panel(name, cols, rows, cell, left, box, top, v):
     width, height = cols * cell, rows * cell
     rules = "".join(f"M{x*cell} 0V{height}" for x in range(1, cols))
     rules += "".join(f"M0 {y*cell}H{width}" for y in range(1, rows))
     marks = '<circle r="4" fill="#102e2a"/>'
-    if edge_dots:
+    if v.get("unmarked"):
+        marks = ""
+    elif v.get("edge_dots"):
         # Count endpoints once, including all four corners.
         points = [(x * cell, y) for x in range(cols + 1) for y in (0, height)]
         points.extend((x, y * cell) for y in range(1, rows) for x in (0, width))
         marks = "".join(f'<circle cx="{x}" cy="{y}" r="3.5" fill="#102e2a"/>' for x, y in points)
+    if v.get("edge_bracket"):
+        marks += (f'<path d="M0 -7V-14H{cell}V-7" fill="none" stroke="#143b32" '
+                  'stroke-width="2.5" stroke-linejoin="round"/>')
+    if v.get("boundary_arrows"):
+        marks += _arrows(width, height)
     size = 12 if len(name) > 18 else 15
     fit = f' textLength="{box-16}" lengthAdjust="spacingAndGlyphs"' if len(name) * size > box - 16 else ""
     return (
         f'<text x="{left+box/2}" y="16" text-anchor="middle" font-size="{size}"{fit} '
         f'font-weight="bold" fill="#143b32">{html.escape(name)}</text>'
-        f'<g transform="translate({left+(box-width)/2},32)">'
+        f'<g transform="translate({left+(box-width)/2},{top})">'
         f'<path d="{rules}" stroke="#617773" stroke-width="1.3" fill="none"/>'
         f'<rect width="{width}" height="{height}" fill="none" stroke="#102e2a" stroke-width="2.5"/>'
         f'{marks}</g>'
@@ -269,9 +312,11 @@ def svg(v):
     cols = max(g[1] for g in grids)
     rows = max(g[2] for g in grids)
     cell = min(38, (220 if len(grids) == 2 else 292) // cols, 184 // rows)
-    box = max(cols * cell + 20, 232)
-    width, height = box * len(grids), rows * cell + 42
-    panels = "".join(_panel(*g, cell, i * box, box, v.get("edge_dots")) for i, g in enumerate(grids))
+    margin = 20 if v.get("boundary_arrows") else 10
+    top = 44 if v.get("edge_bracket") or v.get("boundary_arrows") else 32
+    box = max(cols * cell + 2 * margin, 232)
+    width, height = box * len(grids), rows * cell + top + margin
+    panels = "".join(_panel(*g, cell, i * box, box, top, v) for i, g in enumerate(grids))
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" role="img" aria-label="{html.escape(describe(v))}">{panels}</svg>'

@@ -98,7 +98,7 @@ def test_boundary_dots_define_five_horizontal_and_three_vertical_intervals():
     assert set(points) == {(x * cell, y * cell) for x in range(6) for y in range(4)
                            if x in (0, 5) or y in (0, 3)}
     cue = visual_images.drawing_description(picture)
-    assert "Dots mark unit intervals" in cue and "top left" not in cue
+    assert "Dots mark the endpoints of unit intervals" in cue and "top left" not in cue
     picture["edge_dots"] = 1
     assert "exactly matching" in lesson_tables.issue(work, content)
 
