@@ -281,25 +281,30 @@ def _grid_description(v):
     result = [f"Coordinate grid. {len(xs)} vertical lines from left, {len(ys)} horizontal lines from top. "
               "Count the first line as 1."]
     # Tick labels can be sparse and the vertical axis omits the zero. The
-    # renderer offsets the baseline of each y label 3 px below its grid line.
-    for anchor, label, ticks, delta in (("middle", "x", xs, 0), ("end", "y", ys, 3)):
+    # The projected tick numbers use a larger baseline offset.
+    projected = v.get("tick_size") == "large"
+    for anchor, label, ticks, delta in (("middle", "x", xs, 0), ("end", "y", ys, 7 if projected else 3)):
         labels = [(e.text, position(float(e.get(label)) - delta, ticks))
                   for e in svg.findall("{*}text")
-                  if e.get("font-size") == "10" and e.get("text-anchor") == anchor]
+                  if e.get("font-size") == ("22" if projected else "10") and e.get("text-anchor") == anchor]
         if labels:
             if [p for _, p in labels] == [str(i + 1) for i in range(len(ticks))]:
                 values = [text for text, _ in labels]
             else:
                 values = [f"{text} on line {p}" for text, p in labels]
             result.append(f"Printed {label} labels, " + ", ".join(values) + ".")
+    compared = any(e.get("stroke-width") == "2.5" and e.get("stroke-dasharray") for e in lines)
     for e in lines:
-        if e.get("stroke-width") == "2" or e.get("stroke-dasharray"):
+        if e.get("stroke-width") == "2.5":
+            name = "Segment"
+            if compared:
+                name = "Dashed segment" if e.get("stroke-dasharray") else "Solid segment"
+            result.append(f"{name} from {at(e.get('x1'), e.get('y1'))} to {at(e.get('x2'), e.get('y2'))}.")
+        elif e.get("stroke-width") == "2" or e.get("stroke-dasharray"):
             name = "Dashed line" if e.get("stroke-dasharray") else "Axis"
             where = ("column line " + position(e.get("x1"), xs) if e.get("x1") == e.get("x2")
                      else "row line " + position(e.get("y1"), ys))
             result.append(f"{name} at {where}.")
-        if e.get("stroke-width") == "2.5":
-            result.append(f"Segment from {at(e.get('x1'), e.get('y1'))} to {at(e.get('x2'), e.get('y2'))}.")
     for curve in svg.findall("{*}polyline"):
         points = [pair.split(",") for pair in curve.get("points").split()]
         # Include turns even on asymmetric plots. Only sample visible strokes,

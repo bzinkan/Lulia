@@ -64,13 +64,13 @@ test('only an independently reviewed edition is presented as verified', () => {
 
 
 test('a code comparison never claims an edition review or credits national fallback', () => {
-  const publication = { expected: 24, matched: 23, missing: ['7.SP.4'], unexpected: ['7.SP.99'] };
+  const publication = { expected: 23, matched: 22, missing: ['7.SP.5'], unexpected: ['7.SP.4'] };
   assert.equal(publicationLine({ publication, status: 'unverified' }),
-    '23 of 24 published codes appear in this list. 1 other code needs review.');
+    '22 of 23 published codes appear in this list. 1 other code needs review.');
   assert.equal(publicationLine({ publication, status: 'national_fallback' }), '');
   assert.equal(publicationLine({ publication, status: 'custom' }), '');
   assert.equal(publicationLine({ publication, status: 'unavailable' }), '');
-  assert.doesNotMatch(publicationLine({ publication: { ...publication, matched: 24, unexpected: [] },
+  assert.doesNotMatch(publicationLine({ publication: { ...publication, matched: 23, missing: [], unexpected: [] },
     status: 'unverified' }), /verified/i);
 });
 

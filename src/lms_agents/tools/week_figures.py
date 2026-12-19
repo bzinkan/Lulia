@@ -824,22 +824,23 @@ def content_plates(content: Any, *, size: str = "sheet", colour: bool = False) -
 def question_art(content: Any, text: Any) -> str:
     """The figures a question names, side by side with their letters (and a photo's credit), as one base64 JPEG for a
     slide or a Google Form. "" when it names none."""
-    return _side_by_side(named(content, text)[:MAX_PER_DAY])
+    return compose_figures(named(content, text)[:MAX_PER_DAY])[0]
 
 
 def sheet_art(content: Any) -> bytes:
     """Every figure the material prints, in grey with its letter and caption (and a photo's credit), as one JPEG for
     a Word copy. b"" when it has none."""
-    art = _side_by_side(of_content(content)[:MAX_PER_DAY], ink=True)
+    art, _ = compose_figures(of_content(content)[:MAX_PER_DAY], ink=True)
     return base64.b64decode(art) if art else b""
 
 
-def _side_by_side(shown: list[dict], *, ink: bool = False) -> str:
+def compose_figures(shown: list[dict], *, ink: bool = False) -> tuple[str, list[tuple[str, str, str]]]:
+    """JPEG and the letters, captions and credits actually drawn, in left-to-right order."""
     from src.lms_agents.tools import science_drawings as sd
     from src.lms_agents.tools import specimen_photos
 
     if not shown:
-        return ""
+        return "", []
     try:
         from PIL import Image, ImageDraw
 
@@ -867,7 +868,7 @@ def _side_by_side(shown: list[dict], *, ink: bool = False) -> str:
                     im.thumbnail((640, 460))
                     pictures.append((f, im.copy(), credit))
         if not pictures:
-            return ""
+            return "", []
         bold, plain, small = _font(26, bold=True), _font(22), _font(17)
         measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
         # A photo's credit goes with it into a slide, a Form or a Word copy, never cut short (Phase 177).
@@ -880,6 +881,7 @@ def _side_by_side(shown: list[dict], *, ink: bool = False) -> str:
         sheet = Image.new("RGB", (width, height), "white")
         draw = ImageDraw.Draw(sheet)
         x = pad
+        printed = []
         for (f, im, credit), slot in zip(pictures, slots):
             sheet.paste(im, (x + (slot - im.width) // 2, pad))
             y = pad + top + 10
@@ -892,13 +894,14 @@ def _side_by_side(shown: list[dict], *, ink: bool = False) -> str:
             draw.text((x + lw, y + 3), caption, fill=(40, 40, 40), font=plain)
             if credit:
                 draw.text((x, y + 36), credit, fill=(95, 95, 95), font=small)
+            printed.append((f["letter"], caption, credit))
             x += slot + gap
         buf = io.BytesIO()
         sheet.save(buf, format="JPEG", quality=86, optimize=True)
-        return base64.b64encode(buf.getvalue()).decode("ascii")
+        return base64.b64encode(buf.getvalue()).decode("ascii"), printed
     except Exception as exc:  # noqa: BLE001 - a question without its picture still reads
         log.warning("[WeekFigures] figures could not be put together (%s)", type(exc).__name__)
-        return ""
+        return "", []
 
 
 def _font(size: int, *, bold: bool = False):

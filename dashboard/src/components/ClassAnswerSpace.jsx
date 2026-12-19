@@ -3,9 +3,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
-import { answerSpacePatch, answerSpaces, printSizePatch, savedSpaceEdit, worksheetPrintSizes } from '@/lib/practicePreferences.mjs';
+import {
+  answerSpacePatch, answerSpaces, printSizePatch, savedSpaceEdit, worksheetColumns, worksheetColumnsPatch, worksheetPrintSizes,
+} from '@/lib/practicePreferences.mjs';
 import { useClassContext } from './ClassContext';
 import { WorksheetLayoutSelect } from './PracticePreferences';
+
+const patches = {
+  answer_space: answerSpacePatch,
+  worksheet_print_size: printSizePatch,
+  worksheet_columns: worksheetColumnsPatch,
+};
 
 function useSaveLayout(classId, field = 'answer_space') {
   const { refreshClasses } = useClassContext();
@@ -19,7 +27,7 @@ function useSaveLayout(classId, field = 'answer_space') {
   const [error, setError] = useState('');
 
   async function save(value, onSaved) {
-    const patch = field === 'worksheet_print_size' ? printSizePatch(classId, value) : answerSpacePatch(classId, value);
+    const patch = patches[field](classId, value);
     if (saving || !patch) return;
     setSaving(true);
     setError('');
@@ -51,6 +59,12 @@ export function ClassAnswerSpace(props) {
 export function ClassPrintSize(props) {
   return <ClassLayoutDefault {...props} field="worksheet_print_size" label="Print size" options={worksheetPrintSizes}>
     Enlarge directions and questions on new practice worksheets. This can add pages. Individual print supports still apply.
+  </ClassLayoutDefault>;
+}
+
+export function ClassWorksheetColumns(props) {
+  return <ClassLayoutDefault {...props} field="worksheet_columns" label="Question layout" options={worksheetColumns}>
+    Automatic layout pairs short questions where they fit. One question per row gives students the full width of the page and can add pages. Applies to new practice worksheets and their keys.
   </ClassLayoutDefault>;
 }
 

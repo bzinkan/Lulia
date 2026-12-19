@@ -19,7 +19,9 @@ import re
 from typing import Any
 
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
-from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, TUTORIAL_PICTURES, cover_for, encoded_art, question_art
+from src.lms_agents.tools.slide_artwork import (
+    QUESTION_ART_LABEL, TUTORIAL_FIELD, TUTORIAL_PICTURES, cover_for, encoded_art, question_art,
+)
 from src.lms_agents.tools import slide_layout, subject_themes, week_figures
 from src.lms_agents.tools.assignment_pdf import bucket_name
 from src.lms_agents.tools import slide_practice as practice
@@ -153,6 +155,9 @@ def _layout(row: dict) -> int:
     from src.lms_agents.tools.visual_images import structured_drawings
     if structured_drawings(row):
         layout += DRAWING_LAYOUT_OFFSET
+    from src.lms_agents.tools.office_pictures import uses_picture_descriptions
+    if uses_picture_descriptions(row):
+        layout += 4096  # separate edition for accessible figures and callouts
     from src.lms_agents.tools.sheet_text import secondary
     if secondary((row.get("work_order") or {}).get("grade_level")):
         layout += 1000
@@ -435,6 +440,9 @@ DRIVE_VARIANTS = r"^(chromebook|classroom)((-s)?[0-9]+(-a)?|-a|-r[0-9a-f]+a?)?$"
 def drive_variant(row: dict) -> str:
     """The name a Drive copy is kept under (``google_exports.variant``, 16 characters at most; ``DRIVE_VARIANTS``)."""
     layout = _layout(row)
+    if layout >= 4096:
+        # Four decimal digits leave room for the cover suffix in varchar(16).
+        return f"chromebook{layout}" + ("-a" if encoded_art(row.get("content_json")) else "")
     if layout >= 2000:
         return f"chromebook-r{layout:x}" + ("a" if encoded_art(row.get("content_json")) else "")
     variant = "chromebook" if layout == 1 else f"chromebook-s{layout}"
@@ -548,7 +556,15 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
         text = q.get("text") or ""
         picture = drawn.get(q.get("picture")) if q.get("picture") is not None else None
         # A question about the week's figures shows the ones it names (Phase 175).
-        scene = question_art(content, q.get("number")) or week_figures.question_art(content, text)
+        scene = question_art(content, q.get("number"))
+        figure_description = ""
+        if not (scene or picture):
+            from src.lms_agents.tools.office_pictures import MissingFigure, shared
+            try:
+                scene, figure_description = shared(content, text)
+            except MissingFigure as exc:
+                if pictures:
+                    raise StudentSlidesUnavailable(f"Question {q.get('number')}. {exc}") from None
         if math_work:
             text_w = practice.math_prompt_width(width, text, bool(picture or scene))
             layout = practice.math_work_layout(text, parts["title"], grade=grade, structured=not legacy_math)
@@ -562,8 +578,11 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
         _textbox(slide, *prompt, [(text, size, False, INK)])
         if picture:
             _place_picture(slide, picture, *media, visual=q.get("visual"))
+        elif figure_description:
+            _place_art(slide, scene, *media, description=figure_description)
         elif scene:
-            _place_art(slide, scene, *media, artwork_caption(order, (content.get("instructional_image") or {}).get("description", "")))
+            _place_art(slide, scene, *media, artwork_caption(order, (content.get("instructional_image") or {}).get("description", "")),
+                       description=QUESTION_ART_LABEL)
         if math_work:
             add_math_work(slide, layout, legacy=legacy_math == "steps")
         else:
@@ -801,7 +820,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
             except Exception as exc:  # noqa: BLE001 - one bad drawing is left out, as in the file
                 log.warning(f"[student_slides] preview drawing for question {q.get('number')} failed: {exc}")
         if not drawing:
-            drawing = _html_art(question_art(content, q.get("number")), "Illustration for this question",
+            drawing = _html_art(question_art(content, q.get("number")), QUESTION_ART_LABEL,
                                 artwork_caption(order, (content.get("instructional_image") or {}).get("description", "")))
         if not drawing:
             figures = week_figures.named(content, q.get("text"))

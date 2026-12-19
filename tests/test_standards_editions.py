@@ -21,7 +21,8 @@ def test_pinned_scope_and_exclusions():
         "co-math": 93, "co-ela": 110, "co-social": 90, "co-science": 117,
         "or-science": 220, "nd-science": 209, "ok-science": 128, "wy-science": 87,
         "ks-science": 208, "sd-science": 204, "sd-ela": 428,
-        "fl-math-best": 298, "fl-ela-best": 325}
+        "fl-math-best": 298, "fl-ela-best": 325,
+        "oh-math-2017": 227, "oh-ela-2017": 455}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -43,6 +44,59 @@ def test_pinned_scope_and_exclusions():
         assert [g for g in GRADES if code in nj.codes[g]] == list(grades)
     # A common code can have different wording in different jurisdictions.
     assert nj.wording["9"]["HS-ESS3-2"] != PUBLICATIONS["ca-science"].wording["9"]["HS-ESS3-2"]
+
+
+def _oh_row(page, x, text, size=10, flags=0):
+    return page, x, size, flags, [dict(text=text, size=size, flags=flags)]
+
+
+def test_ohio_grade_columns_bands_and_exclusions(monkeypatch):
+    from scripts import standards_editions as reader
+
+    lines = [
+        _oh_row(15, 36, "Introduction"),
+        _oh_row(15, 41, "RL.K. 7 Example text-"),
+        _oh_row(15, 59, "to-text task."),
+        _oh_row(16, 41, "RL.K.8 (Not applicable to literature)"),
+        _oh_row(26, 532, "RI.8 10 Example."),
+        _oh_row(29, 401, "RF.1.2 Example."),
+        _oh_row(32, 284, "W.1.4 (Begins in grade 3)"),
+        _oh_row(62, 401, "L.11-12.6 Example."),
+    ]
+    monkeypatch.setattr(reader, "_ohio_lines", lambda *_: lines)
+    assert statements("OH", "ELA", "", b"") == {
+        "K": {"RL.K.7": "Example text-to-text task."}, "1": {"RF.1.2": "Example."},
+        "8": {"RI.8.10": "Example."}, "11": {"L.11-12.6": "Example."}, "12": {"L.11-12.6": "Example."}}
+    lines.append(_oh_row(62, 41, "L.11-12.6 Wrong column."))
+    with pytest.raises(ValueError, match="grade column"):
+        statements("OH", "ELA", "", b"")
+    lines[-1] = _oh_row(62, 41, "Unrelated text.")
+    with pytest.raises(ValueError, match="continuation"):
+        statements("OH", "ELA", "", b"")
+
+
+def test_ohio_math_keeps_power_and_clauses_and_refuses_lost_answer_boxes(monkeypatch):
+    from scripts import standards_editions as reader
+
+    lines = [
+        _oh_row(23, 36, "3.OA.4 Example \x00  \x00  \x00 .", 11, 16),
+        _oh_row(50, 45, "7.SP.4 [Deleted standard]", 11, 16),
+        _oh_row(50, 36, "Heading", 11, 16),
+        _oh_row(50, 36, "7.SP.5 Example.", 11, 16),
+        _oh_row(50, 45, "a. Explain.", 11, 16),
+        _oh_row(53, 36, "8.EE.3 Example 10", 11, 16),
+    ]
+    lines[-1][-1].extend([dict(text="8", size=7, flags=3), dict(text=".", size=11, flags=0)])
+    monkeypatch.setattr(reader, "_ohio_lines", lambda *_: lines)
+    assert statements("OH", "Math", "", b"") == {
+        "3": {"3.OA.4": "Example □ □ □."}, "7": {"7.SP.5": "Example. a. Explain."},
+        "8": {"8.EE.3": "Example 10⁸."}}
+    lines[0] = _oh_row(23, 36, "3.OA.4 Example.", 11, 16)
+    with pytest.raises(ValueError, match="missing Ohio answer boxes"):
+        statements("OH", "Math", "", b"")
+    lines[0] = _oh_row(23, 36, "4.OA.4 Example.", 11, 16)
+    with pytest.raises(ValueError, match="wrong Ohio grade"):
+        statements("OH", "Math", "", b"")
 
 
 _CSV = ('Standard Identifier,Grade Range,Min Grade,Max Grade,Description\n'
@@ -188,7 +242,7 @@ def test_florida_pinned_wording_keeps_the_previous_grade_sets_and_cannot_certify
 def test_explicit_grade_placements_and_publication_gaps():
     assert len(REFERENCE) == 300
     assert len({s for s, _, _ in REFERENCE}) == 12
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 8242
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 9006
     assert comparison("CO", "9", "Math", []) is None
     assert "SC.MS.3.11" in PUBLICATIONS["co-science"].codes["8"] - PUBLICATIONS["co-science"].codes["9"]
     assert "1.ETS1.1" in PUBLICATIONS["or-science"].codes["1"] - PUBLICATIONS["or-science"].codes["K"]

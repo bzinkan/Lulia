@@ -97,7 +97,7 @@ Return ONLY a JSON object with this shape:
                      "visual": {"type": "...", "...": "..."}, "notes": "what to say while working it"},
   "questions": [{"question_text": "one question the class answers", "answer": "the key, short", "visual": {"type": "..."},
                  "note": "one sentence: the common mistake or what to listen for"}],
-  "closing": {"title": "at most 6 words", "prompt": "one exit question students answer, at most 20 words"}
+  "closing": {"title": "at most 6 words", "prompt": "one explicit exit question aligned to the lesson objective, at most 20 words", "notes": "brief expected response for the teacher"}
 }
 
 RULES

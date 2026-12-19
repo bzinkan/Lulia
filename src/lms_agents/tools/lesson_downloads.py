@@ -8,7 +8,7 @@ from uuid import UUID
 
 from psycopg2.extras import RealDictCursor
 
-from src.lms_agents.tools import assessment_flow, key_terms, lesson_collection, lesson_tables, quiz_key, week_figures, week_materials
+from src.lms_agents.tools import assessment_flow, assessment_quality, key_terms, lesson_collection, lesson_tables, quiz_key, week_figures, week_materials
 from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
 from src.lms_agents.tools.answer_rules import grading_key, has_key
 from src.lms_agents.tools.db import get_connection
@@ -168,6 +168,9 @@ def _check(material, owner):
     if (not lesson_tables.matches_plan(order, owner["plan_data"], reference, kind)
             or lesson_tables.issue(order, content)):
         raise Unavailable(f"{label} needs a table that matches the approved lesson. Check its rows and values.")
+    if not material.profile and assessment_flow.ordinary(order):
+        if conflict := assessment_quality.duration_issue(content, order.get("assessment_plan")):
+            raise Unavailable(f"{label}. {conflict}")
     if assessment_hold(row):
         raise Unavailable(f"{label} needs review. Open the assessment and check the flagged questions and key.")
     _check_review(material)

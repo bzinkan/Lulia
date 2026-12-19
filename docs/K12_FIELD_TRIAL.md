@@ -2,6 +2,18 @@
 
 December 19, 2026 · Development branch · No production rollout
 
+## Grade 8 math with a compact writing request
+
+The fictional class compares Pine ($6 to unlock, $1 per hour) with Cove ($2 to unlock, $2 per hour) from zero through six hours, including fractional hours. Students read tables, measure change, write rules, interpret segments and justify a recommendation. Both cost $10 at four hours. Friday's separate five-point quiz uses different prices and a new break-even point. The exit reflection is ungraded.
+
+The previous trials left less than $1 in each of the writing and checking allocations. This development experiment used fresh OpenAI responses for a whole-unit draft and a batch of 20 parallel examples. Astra 6.3 planned the visuals, Astra 6.2 wrote the content and Sol independently checked the math. A response that reached the visual token limit retained its full hold. All calls used fictional data, standard text pricing and the same cumulative reservation ledger. No new art was purchased.
+
+The local adapter converted the reviewed text to structured inputs and used the [clean database harness](../tests/test_durable_package.py) for teacher preview, simulated approval, all 36 work handlers, five separate shortened worksheets and both authenticated ZIP downloads. The harness supplied the batched content and keys in place of individual writer responses. The individual model judges and external queue were simulated. The independent live assessments occurred separately. A clear status inside the harness is insufficient evidence of correctness. Production still uses its normal per-material calls.
+
+Opening the files exposed problems beyond the structured checks. The first math slide attempt correctly refused missing companion examples. A printed quiz time disagreed with the normalized plan. The writer also put a competing timetable in a lesson's evidence field. The revised schedule gives the quiz 15 minutes within the 40-minute period. The [timing check](../tests/test_package_activity_guidance.py) covers explicit assessment limits and leaves section instructions alone. A contradictory time in ordinary quiz directions now blocks both package downloads. Conflicts buried in narrative text still need review.
+
+The [comparison graph](../tests/test_comparison_grid.py) uses a dashed and a solid segment, room for intercept labels and a projection option for larger tick numbers. Each final deck asks a direct exit question. Its sample response belongs in [private speaker notes](../tests/test_deck_exit_notes.py). Check the native vector paths and tables as well as the embedded image count. A valid printed vector often counts as zero raster images. No classroom sign-off, external publishing or state standards activation is implied.
+
 ## Five days of Grade 3 science
 
 A fictional class studied one garden spot for ten minutes each morning. The evidence was Monday 3, Tuesday 5 and Wednesday 4 butterfly sightings. The five-day request included a Friday quiz, short practice with checklists and consistent tables. Sightings can include a repeated visitor.

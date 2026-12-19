@@ -13,6 +13,7 @@ from tests.test_chat_first_phase2 import CLASS_ID, turn, world  # noqa: F401
 @pytest.mark.parametrize("bad", [
     {"question_count": 3}, {"question_count": 25}, {"question_count": 6.5},
     {"worked_example": "yes"}, {"level": "unknown"}, {"student_name": "unwanted"},
+    {"worksheet_columns": "force_two"}, {"worksheet_columns": 1}, {"worksheet_columns": ["single"]},
     {"worksheet_print_size": "12px"}, {"worksheet_print_size": True}, {"worksheet_print_size": ["large"]},
     {"answer_space": "free text"}, {"answer_space": True}, {"answer_space": ["box"]},
 ])
@@ -71,7 +72,7 @@ def test_preview_overrides_are_grade_capped_and_do_not_change_saved_settings(mon
     monkeypatch.setattr(next_week, "run_planner", lambda **kw: seen.append(kw) or {"daily_plans": []})
     body = {"class_id": cid, "week_start": "2026-11-30", "note": "Fractions"}
     once = {"level": "challenge", "question_count": 16, "worked_example": False,
-            "answer_space": "box", "worksheet_print_size": "extra_large"}
+            "answer_space": "box", "worksheet_print_size": "extra_large", "worksheet_columns": "single"}
     for data in ({**body, "practice_preferences": once}, body):
         assert client.post("/api/v1/next-week/preview", json=data).status_code == 200
     first, second = seen
@@ -81,7 +82,7 @@ def test_preview_overrides_are_grade_capped_and_do_not_change_saved_settings(mon
     assert "practice_preferences" not in second
     saved = client.get("/api/v1/next-week/focus", params={"class_id": cid}).json()["class_settings"]
     assert saved["instructional_supports"] == initial["instructional_supports"]
-    assert saved["answer_space"] == "normal" and saved["worksheet_print_size"] == "normal"
+    assert saved["answer_space"] == saved["worksheet_print_size"] == saved["worksheet_columns"] == "normal"
 
 
 def test_saved_answer_space_is_private_to_the_class_and_clearable():
@@ -195,10 +196,11 @@ def test_space_exclusions_cover_picture_responses_sources_and_assessments():
                      {"reader_source": True}, {"sources": ["text"]}, {"assessment_plan": {"purpose": "quiz"}},
                      {"no_standards": True}, {"shape_reference": {"questions": [1]}}):
         order = {"output_template_id": "worksheet", **isolated}
-        class_supports.apply(order, {"answer_space": "lines", "worksheet_print_size": "large"})
-        assert "answer_space" not in order and "worksheet_print_size" not in order
+        class_supports.apply(order, {"answer_space": "lines", "worksheet_print_size": "large", "worksheet_columns": "single"})
+        assert not any(key in order for key in class_supports.LAYOUT_FIELDS)
         content = {"questions": [question(1)]}
-        worksheet_layout.apply_answer_space({**order, "answer_space": "box", "worksheet_print_size": "large"}, content)
+        worksheet_layout.apply_answer_space(
+            {**order, "answer_space": "box", "worksheet_print_size": "large", "worksheet_columns": "single"}, content)
         assert "print_layout" not in content["questions"][0] and "layout" not in content
     order = {"output_template_id": "worksheet", "answer_space": "box"}
     for content in ({"questions": [question(1)], "figures": [{}]}, {"questions": [question(1)], "sources": [{}]},
@@ -208,12 +210,16 @@ def test_space_exclusions_cover_picture_responses_sources_and_assessments():
         assert "print_layout" not in content["questions"][0]
 
 
-def test_reduced_copy_keeps_actual_retained_layout_and_rejects_model_layouts(monkeypatch):
+@pytest.mark.parametrize("extra", [True, False])
+def test_reduced_copy_keeps_actual_retained_layout_and_rejects_model_layouts(monkeypatch, extra):
     from src.lms_agents.tools import accommodation_engine as engine
 
-    source = {"questions": [question(1, print_layout={"space": "lines"}), question(2),
+    source = {"layout": {"text_size": "large", "columns": "single"}, "_font_size_min": 18,
+              "questions": [question(1, print_layout={"space": "lines"}), question(2),
                             question(3, print_layout={"space": "box"}), question(4)]}
-    replies = iter([{"questions": [question(3), question(2, print_layout={"space": "box"})]},
+    replies = iter([{"questions": [question(3), question(2, print_layout={"space": "box"})],
+                     "layout": {"text_size": "normal"}, "_font_size_min": 10,
+                     "_extra_answer_space": not extra, "_checklist_format": True},
                     {"supports_ok": True, "verified_numbers": [3, 2]}])
 
     def respond(**_):
@@ -221,7 +227,11 @@ def test_reduced_copy_keeps_actual_retained_layout_and_rejects_model_layouts(mon
 
     monkeypatch.setattr(engine, "llm_api_key", lambda: "stub")
     monkeypatch.setattr(engine, "get_client", lambda **_: SimpleNamespace(messages=SimpleNamespace(create=respond)))
-    result = engine.apply_modifications(source, {"modifications": {"reduce_questions_pct": 50}}, grade="4")
+    profile = {"modifications": {"reduce_questions_pct": 50, "extra_answer_space": extra}}
+    result = engine.apply_modifications(source, profile, grade="4")
+    assert result["layout"] == {"text_size": "large", "columns": "single"}
+    assert result["_font_size_min"] == 18 and "_checklist_format" not in result
+    assert result.get("_extra_answer_space", False) is extra
     assert result["questions"] == [source["questions"][2], source["questions"][1]]
     assert source["questions"][0]["print_layout"] == {"space": "lines"}
 
@@ -305,3 +315,106 @@ def test_approved_print_size_requires_a_fresh_worksheet_and_preserves_key_and_su
     worksheet_layout.apply_answer_space(order, supported)
     assert supported == before
     assert 'zoom: 1.45;' in render_template("worksheet", supported)
+
+
+@pytest.mark.parametrize("phrase,expected", [
+    ("Use a single-column worksheet", "single"), ("use one question per row", "single"),
+    ("print 1 problem on each line", "single"), ("questions in a single column", "single"),
+    ("no side-by-side questions", "single"), ("don't use a single column", "normal"),
+    ("two-column worksheet", "normal"), ("use automatic columns", "normal"),
+    ("skip my class defaults", "normal"), ("skip my defaults, use a single-column worksheet", "single"),
+    ("do not print 1 question per row", "normal"), ("avoid two items on each row", "single"),
+])
+def test_worksheet_columns_resolve_explicit_layout(phrase, expected):
+    from src.lms_agents.tools.class_supports import worksheet_columns
+
+    for saved in ("single", "normal"):
+        assert worksheet_columns({"worksheet_columns": saved}, phrase) == expected
+
+
+@pytest.mark.parametrize("phrase", [
+    "a data table with two columns", "read one column of a table", "use column graphs",
+    "use a single column of numbers", "1 question per line graph",
+])
+def test_worksheet_columns_ignore_table_data(phrase):
+    from src.lms_agents.tools.class_supports import worksheet_columns
+
+    assert worksheet_columns({"worksheet_columns": "single"}, phrase) == "single"
+    assert worksheet_columns({}, phrase) == "normal"
+    assert worksheet_columns({"worksheet_columns": ["single"]}) == "normal"
+
+
+def test_row_instruction_is_not_the_total_question_count(monkeypatch):
+    from src.lms_agents.tools import create_orchestrator as create
+
+    monkeypatch.setattr(create, "_call_claude", lambda *_args, **_kw: '{"question_count":1}')
+    for message, count in (("1 question per row, 12 problems", 12),
+                           ("1 question per row", None), ("1 question per line graph", 1)):
+        assert create.count_from_text(message) == count
+        assert create.intent_llm(None, message, {}, None)["question_count"] == count
+
+
+def test_column_choice_is_private_reversible_and_separate_from_print_size():
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher = _register("class-columns")
+    cid, sibling = _new_class(teacher), _new_class(teacher)
+    client = TestClient(app, headers=_auth(teacher))
+    other = TestClient(app, headers=_auth(_register("other-columns")))
+    settings = "/api/v1/next-week/class-settings"
+    focus = "/api/v1/next-week/focus"
+    payload = {"class_id": cid, "worksheet_columns": "single"}
+    saved = client.put(settings, json={**payload, "worksheet_print_size": "large"}).json()
+    assert saved["worksheet_columns"] == "single"
+    assert other.put(settings, json=payload).status_code in (403, 404)
+    assert client.put(settings, json={**payload, "worksheet_columns": "force_two"}).status_code == 422
+    assert client.get(focus, params={"class_id": sibling}).json()["class_settings"]["worksheet_columns"] == "normal"
+    assert client.get(focus, params={"class_id": cid}).json()["class_settings"]["worksheet_columns"] == "single"
+    removed = client.put(settings, json={**payload, "worksheet_columns": "normal"}).json()
+    assert removed["worksheet_columns"] == "normal" and removed["worksheet_print_size"] == "large"
+    assert _sql("SELECT template_prefs ? 'worksheet_columns' FROM classes WHERE class_id=%s::uuid "
+                "AND teacher_id=%s::uuid", cid, teacher["teacher_id"]) == [(False,)]
+
+
+def test_column_choice_respects_current_request_and_retains_question_count(world):  # noqa: F811
+    world["cls"].update(worksheet_columns="single", question_counts={"worksheet": 8})
+    auto = PracticePreferences(worksheet_columns="normal")
+    turn(message="comparing fractions", class_id=CLASS_ID, practice_preferences=auto)
+    turn(message="comparing fractions, 1 question per row", class_id=CLASS_ID, practice_preferences=auto)
+    turn(message="comparing fractions, use automatic columns", class_id=CLASS_ID)
+    turn(message="comparing fractions", class_id=CLASS_ID, student_support="questions_only")
+    turn(message="comparing fractions", class_id=CLASS_ID, template_id="exit_ticket")
+    orders = [job for _, job in world["enqueued"]]
+    assert [job.get("worksheet_columns") for job in orders] == [None, "single", None, "single", None]
+    assert [job["question_count"] for job in orders[:4]] == [8, 8, 8, 8]
+    assert world["cls"]["worksheet_columns"] == "single"
+
+
+def test_approved_columns_render_for_question_and_key_and_preserve_adapted_layout():
+    from src.lms_agents.crews.planning_crew import _build_plan_work_orders
+    from src.lms_agents.tools import worksheet_layout
+    from src.lms_agents.tools.template_renderer import render_template
+
+    day = {"day": "mon", "date": "2027-01-11", "topic": "Fractions",
+           "work_orders": [dict(output_template_id=t, variant=t, question_count=8, config={})
+                           for t in ("worksheet", "student_slides")]}
+    plan = {"daily_plans": [day], "day_shape": {"worksheet_columns": "single"}}
+    job, slides = _build_plan_work_orders(str(uuid4()), plan, "class", "teacher", "Math", "5")
+    order = job["work_order"]
+    assert job["fresh"] and order["worksheet_columns"] == "single"
+    assert "worksheet_columns" not in slides["work_order"]
+    sheet = {"title": "Practice", "questions": [question(n) for n in range(1, 9)],
+             "layout": {"text_size": "extra_large"}, "_font_size_min": 18}
+    before = deepcopy(sheet)
+    assert render_template("worksheet", sheet).count('<div class="q-row">') == 4
+    worksheet_layout.apply_answer_space(order, sheet)
+    worksheet_layout.apply_answer_space(order, sheet)
+    assert sheet == {**before, "layout": {"text_size": "extra_large", "columns": "single"}}
+    for key in (False, True):
+        html = render_template("worksheet", sheet, answer_key=key)
+        assert '<div class="q-row">' not in html and 'zoom: 1.45;' in html
+        assert html.count('class="qnum"') == 8
+        assert ("PRIVATE_8" in html) == key

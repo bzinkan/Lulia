@@ -76,7 +76,7 @@ Return ONLY a JSON object with this shape:
                      "steps": ["the moves a student makes", "3 to 6 steps"], "answer": "the result",
                      "visual": {"type": "...", "...": "..."}, "notes": "what to say while working it"},
   "practice_notes": {"1": "one sentence: the common mistake or what to listen for", "2": "..."},
-  "closing": {"title": "at most 6 words", "prompt": "one exit question students answer, at most 20 words"}
+  "closing": {"title": "at most 6 words", "prompt": "one explicit exit question students answer, at most 20 words", "notes": "brief expected response for the teacher"}
 }
 
 RULES
@@ -275,7 +275,10 @@ def normalize_deck(raw, content: dict, *, teach_range: tuple[int, int] = (TEACH_
 
     closing = deck.get("closing")
     if isinstance(closing, dict) and str(closing.get("prompt") or "").strip():
+        note = closing.get("notes")
         closing = {"title": str(closing.get("title") or "").strip(), "prompt": str(closing["prompt"]).strip()}
+        if isinstance(note, str) and note.strip():
+            closing["notes"] = note.strip()
         if _words(closing["prompt"]) > OBJECTIVE_SLACK:
             errors.append(f"closing prompt must be at most {OBJECTIVE_WORDS} words")
         deck["closing"] = closing

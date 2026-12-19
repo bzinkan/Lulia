@@ -4,7 +4,7 @@ import PlannedHumanities from '@/components/next-week/PlannedHumanities';
 import { CollectionChoices, LessonOutline, SharedDetails, SupportChoices } from '@/components/next-week/LessonOutline';
 import LessonDownloads from '@/components/next-week/LessonDownloads';
 import PracticePreferences from '@/components/PracticePreferences';
-import { ClassAnswerSpace, ClassPrintSize } from '@/components/ClassAnswerSpace';
+import { ClassAnswerSpace, ClassPrintSize, ClassWorksheetColumns } from '@/components/ClassAnswerSpace';
 import { practiceChoices } from '@/lib/practicePreferences.mjs';
 import { extras, supportProfiles, versionTargets, versionPayload } from '@/lib/lessonCollection.mjs';
 import { packageDefaults, reschedulePackage } from '@/lib/packageRequest.mjs';
@@ -1532,6 +1532,12 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             <ClassSupports key={activeClassId} classId={activeClassId} settings={focus.class_settings}
               disabled={planningBusy} onSaved={instructional_supports => setFocus(current => current && ({
                 ...current, class_settings: { ...current.class_settings, instructional_supports },
+              }))} />
+          )}
+          {activeClassId && focus?.class_settings?.worksheet_columns && (
+            <ClassWorksheetColumns key={`columns-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.worksheet_columns}
+              disabled={planningBusy} onSaved={worksheet_columns => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, worksheet_columns },
               }))} />
           )}
           {activeClassId && focus?.class_settings?.worksheet_print_size && (

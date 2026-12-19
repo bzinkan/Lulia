@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 Support = Literal["clear_steps", "worked_example", "everyday_context", "reasoning"]
 AnswerSpace = Literal["normal", "lines", "box"]
 PrintSize = Literal["normal", "large", "extra_large"]
+WorksheetColumns = Literal["normal", "single"]
+LAYOUT_FIELDS = ("answer_space", "worksheet_print_size", "worksheet_columns")
 FIELD = "instructional_supports"
 _LABELS = {
     "clear_steps": "Give directions one step at a time",
@@ -47,15 +49,16 @@ class PracticePreferences(BaseModel):
     worked_example: StrictBool | None = None
     answer_space: AnswerSpace | None = None
     worksheet_print_size: PrintSize | None = None
+    worksheet_columns: WorksheetColumns | None = None
 
     def applied(self, prefs: dict, grade, subject) -> dict:
         from src.lms_agents.tools import sheet_counts
 
         result = dict(prefs)
-        if self.answer_space is not None:
-            result["answer_space"] = self.answer_space
-        if self.worksheet_print_size is not None:
-            result["worksheet_print_size"] = self.worksheet_print_size
+        for field in LAYOUT_FIELDS:
+            value = getattr(self, field)
+            if value is not None:
+                result[field] = value
         if self.level:
             result["level"] = self.level
         if self.question_count:
@@ -125,6 +128,38 @@ def worksheet_print_size(prefs, request="") -> PrintSize:
     return saved if saved in ("large", "extra_large") else "normal"
 
 
+# Keep a row count out of the total number of problems requested in Create.
+ROW_INSTRUCTION = re.compile(
+    r"\b(?P<count>1|one|2|two) (?:questions?|problems?|items?) "
+    r"(?:per|(?:on|in|to) (?:a|each)|each) (?:line|row)\b(?! (?:of|chart|plot|graph)\b)", re.I)
+
+
+def worksheet_columns(prefs, request="") -> WorksheetColumns:
+    """Automatic allows pairing only when it fits. Never force two columns."""
+    words = " ".join(str(request or "").lower().split())
+    row = ROW_INSTRUCTION.search(words)
+    if row:
+        negated = re.search(r"\b(?:no|without|avoid|skip|do not|don['’]t) (?:(?:use|put|print) )?$", words[:row.start()])
+        single = row["count"] in ("1", "one")
+        return "single" if single != bool(negated) else "normal"
+    # Anchor column instructions to the page or questions. A table's columns
+    # and a graph's data are unrelated to the layout of the sheet.
+    if re.search(r"\b(?:no|without|avoid|skip) (?:side[ -]by[ -]side questions|two[ -]column layout)\b", words):
+        return "single"
+    if re.search(r"\b(?:no|without|avoid|skip|do not use|don['’]t use) (?:a )?(?:one|single)[ -]column\b"
+                 r"|\b(?:automatic|standard|normal|default) columns\b", words):
+        return "normal"
+    setting = re.search(
+        r"\b(?P<kind>single|one|1|two|2)[ -]columns?\b(?= (?:worksheet|layout|format|practice sheet)\b)"
+        r"|\b(?:questions|problems|items|worksheet|print|use|layout) (?:in )?(?:a )?"
+        r"(?P<columns>single|one|1|two|2)[ -]columns?\b(?! (?:of|for|table|graph|chart)\b)", words)
+    if setting:
+        return "single" if (setting["kind"] or setting["columns"]) in ("one", "single", "1") else "normal"
+    if re.search(r"\b(?:ignore|skip|without|no) (?:the |my )?(?:class )?(?:defaults|preferences|supports)\b", words):
+        return "normal"
+    return "single" if isinstance(prefs, dict) and prefs.get("worksheet_columns") == "single" else "normal"
+
+
 def apply(order: dict, prefs, request: str = "") -> None:
     """Attach only validated IDs. Preserve explicit choices, assessments and isolated source jobs."""
     template = order.get("output_template_id")
@@ -142,6 +177,9 @@ def apply(order: dict, prefs, request: str = "") -> None:
         size = worksheet_print_size(prefs, words)
         if size != "normal":
             order.setdefault("worksheet_print_size", size)
+        columns = worksheet_columns(prefs, request or order.get("original_prompt"))
+        if columns != "normal":
+            order.setdefault("worksheet_columns", columns)
     # Questions-only suppresses instruction and hints, not space to write an answer.
     if order.get("student_support") == "questions_only":
         return

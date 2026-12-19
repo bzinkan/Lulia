@@ -424,7 +424,109 @@ def _florida(body, subject):
             yield (grade,), code, text
 
 
+# Ohio's 2017 PDFs use different layouts. Read only the grade sections, including
+# lettered clauses, inline examples and printed equations. Skip running heads.
+_OH_MATH_PAGES = ((10, 11), (14, 15), (18, 20), (23, 26), (29, 32), (35, 38), (41, 44), (47, 50), (53, 55))
+_OH_ELA_CODE = re.compile(r"^((?:RL|RI|RF|W|SL|L)\. *(K|[1-8]|9-10|11-12)\. *\d+)\b\s*(.*)")
+_OH_MATH_CODE = re.compile(r"^(([K1-8])\.[A-Z]+\.\d+)\b\s*(.*)")
+
+
+def _ohio_lines(body, pages):
+    import pymupdf
+
+    flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for number in pages:
+            for block in doc[number - 1].get_text("dict", flags=flags)["blocks"]:
+                for line in block.get("lines", []):
+                    spans = line["spans"]
+                    first = next((s for s in spans if s["text"].strip()), None)
+                    if first:
+                        yield number, round(line["bbox"][0]), round(first["size"], 1), first["flags"], spans
+
+
+def _ohio_statement(code, lines):
+    text = " ".join(" ".join(lines).split())
+    # Hyphenated line breaks, unlike suspended compounds ("two- or three-").
+    text = re.sub(r"(?<=\w)- (?!and |or )(?=\w)", "-", text)
+    if not text or "\x00" in text or (code != "SL.6.2" and not text.endswith((".", "?", ")", "”", '"'))):
+        raise ValueError(f"{code}: incomplete Ohio statement")
+    return text
+
+
+def _ohio_ela(body):
+    """A table cell follows its code in PDF reading order, including indented subparts."""
+    columns = {41: ("K", "3", "6", "9-10"), 284: ("1", "4", "7"), 532: ("2", "5", "8"), 401: ("11-12",)}
+    groups = []
+    for page, x, size, _, spans in _ohio_lines(body, range(15, 63)):
+        if size != 10 or x == 36:
+            continue  # Section headings, introductions, page numbers and notes.
+        line = "".join(s["text"] for s in spans).strip()
+        if page == 26:
+            line = line.replace("RI.8 10 ", "RI.8.10 ")
+        if match := _OH_ELA_CODE.match(line):
+            code, grade, start = match.groups()
+            # The foundational skills table on p. 29 has only K and grade 1.
+            expected = ("1",) if page == 29 and x == 401 else columns.get(x, ())
+            if grade not in expected:
+                raise ValueError(f"{code}: unexpected Ohio grade column on page {page}")
+            groups.append((page, x, grade, code.replace(" ", ""), [start]))
+        else:
+            if not groups or page != groups[-1][0] or x - groups[-1][1] not in (0, 10, 18, 23, 36):
+                raise ValueError(f"Unexpected Ohio ELA continuation on page {page}")
+            groups[-1][4].append(line)
+    for _, _, grade, code, parts in groups:
+        text = _ohio_statement(code, parts)
+        if not text.startswith(("(Begins in grade ", "(Not applicable to literature")):
+            yield _BANDS.get(grade, (grade,)), code, text
+
+
+def _ohio_math_line(page, spans):
+    parts = []
+    for span in spans:
+        text = span["text"]
+        if round(span["size"]) == 7 and text.strip() == "G":
+            continue  # Glossary marker, not a variable. Beside fractions its flag can be missing.
+        if page == 53 and span["flags"] & 1 and text.strip() in {"-5", "-3", "8", "9"}:
+            # Exponents in 8.EE.1 and 8.EE.3. Keep fraction numerators on the baseline.
+            text = text.translate(str.maketrans("-3589", "⁻³⁵⁸⁹"))
+        parts.append(text)
+    return "".join(parts).strip()
+
+
+def _ohio_math(body):
+    pages = {n: g for g, (first, last) in zip(GRADES, _OH_MATH_PAGES) for n in range(first, last + 1)}
+    groups = []
+    active = None
+    for page, _, size, flags, spans in _ohio_lines(body, pages):
+        line = _ohio_math_line(page, spans)
+        if match := _OH_MATH_CODE.match(line):
+            code, grade, start = match.groups()
+            if grade != pages[page]:
+                raise ValueError(f"{code}: wrong Ohio grade on page {page}")
+            active = [start]
+            groups.append((grade, code, active))
+        elif size == 9 or (flags & 16 and not re.match(r"^[a-z]\.\s", line)):
+            active = None  # A bold heading ends the standard. Bold subpart labels continue it.
+        elif active is not None:
+            active.append(line)
+    for grade, code, parts in groups:
+        if code == "7.SP.4" and parts == ["[Deleted standard]"]:
+            continue
+        # Empty answer boxes are vector paths on p. 14 and unmapped glyphs on p. 23.
+        if code == "1.OA.8":
+            parts = [" ".join(parts).replace("8 + = 11; 5 = − 3; 6 + 6 = .", "8 + □ = 11; 5 = □ − 3; 6 + 6 = □.")]
+        if code == "3.OA.4":
+            parts = [part.replace("\x00=", "□ =").replace("\x00", "□").replace("□ .", "□.") for part in parts]
+        text = _ohio_statement(code, parts)
+        if code in ("1.OA.8", "3.OA.4") and text.count("□") != 3:
+            raise ValueError(f"{code}: missing Ohio answer boxes")
+        yield (grade,), code, text
+
+
 _SUBJECT_READERS = {
+    ("OH", "Math"): _ohio_math,
+    ("OH", "ELA"): _ohio_ela,
     ("OR", "Math"): _oregon,
     ("OR", "Science"): _oregon_science,
     ("ND", "Science"): _north_dakota_science,

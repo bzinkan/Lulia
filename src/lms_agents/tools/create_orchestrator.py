@@ -239,7 +239,7 @@ def only_google_request(text: str) -> bool:
 
 
 def count_from_text(text: str) -> int | None:
-    m = _COUNT_RE.search(text or "")
+    m = _COUNT_RE.search(class_supports.ROW_INSTRUCTION.sub("", " ".join((text or "").split())))
     if not m:
         return None
     n = int(m.group(1))
@@ -496,7 +496,7 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: 
         "- none: the message asks for nothing to be made or changed (a thank you, a comment, a question about Lulia). "
         "Naming a topic is always a request, so it is never none.\n"
         "- grade and subject only when the message states them; template_id only when the message names a "
-        "format; question_count only when stated.\n"
+        "format; question_count only for an explicit total, never a number of problems per row.\n"
         "- key_terms: the teacher asks for key terms, vocabulary, a word list or terms and definitions. topic = what "
         "they are for (the unit, the lesson or the topic), never the words \"key terms\" or \"definitions\"."
         + ("\n- A picture shows what they want made or how it should look. topic = what their words name; when "
@@ -517,6 +517,8 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: 
         parsed["question_count"] = int(parsed["question_count"]) if parsed.get("question_count") else None
     except (TypeError, ValueError):
         parsed["question_count"] = None
+    if parsed["question_count"] in (1, 2) and class_supports.ROW_INSTRUCTION.search(" ".join(message.split())):
+        parsed["question_count"] = count_from_text(message)
     return parsed
 
 
@@ -532,6 +534,7 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
         "c.template_prefs->'instructional_supports' AS instructional_supports, "
         "c.template_prefs->>'answer_space' AS answer_space, "
         "c.template_prefs->>'worksheet_print_size' AS worksheet_print_size, "
+        "c.template_prefs->>'worksheet_columns' AS worksheet_columns, "
         "c.template_prefs->>'level' AS level, c.template_prefs->'question_counts' AS question_counts "
         "FROM classes c JOIN teachers t ON t.teacher_id = c.teacher_id "
         "LEFT JOIN teacher_courses co ON co.course_id = c.course_id AND co.teacher_id = c.teacher_id "

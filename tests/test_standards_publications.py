@@ -1,4 +1,5 @@
 """Public identifiers with fictional descriptions, isolated from any production catalog."""
+from dataclasses import replace
 import json
 
 import pytest
@@ -7,7 +8,7 @@ from scripts import audit_standards as audit
 from scripts.check_standards_sources import check
 from scripts.import_standards import normalize_grade
 from src.lms_agents.tools.standards_coverage import coverage_for, digest
-from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison, wording_digest
 
 
 def _rows():
@@ -16,11 +17,12 @@ def _rows():
                    state_code="OH", grade_level="7", subject="Math", description="Fictional wording.", embedded=True)
 
 
-def test_code_only_references_cover_ohio_and_keep_next_year_separate():
-    assert sum(PUBLICATIONS[v].wording is None for v in REFERENCE.values()) == 22
+def test_all_current_references_check_wording_and_keep_next_year_separate():
+    assert all(PUBLICATIONS[v].wording for v in REFERENCE.values())
     assert {name: len(set().union(*p.codes.values())) for name, p in PUBLICATIONS.items() if p.wording is None} == {
-        "oh-math-2017": 228, "oh-ela-2017": 455, "oh-ela-2026": 402}
-    assert "7.SP.4" in PUBLICATIONS["oh-math-2017"].codes["7"]
+        "oh-ela-2026": 402}
+    assert "7.SP.4" not in PUBLICATIONS["oh-math-2017"].codes["7"]  # Deleted on PDF page 50.
+    assert comparison("OH", "7", "Math", ["7.SP.4"])["unexpected"] == ["7.SP.4"]
     current = PUBLICATIONS["oh-ela-2017"].codes
     assert {"RL.K.7", "RL.K.9"} <= current["K"] and {"RL.K.8", "W.K.9"}.isdisjoint(current["K"])
     assert "RI.8.10" in current["8"] and "RL.9-10.1" in current["9"] == current["10"]
@@ -40,8 +42,6 @@ def test_untrusted_publication_is_rejected_before_pdf_extraction(tmp_path):
 
 
 def test_replacing_an_agency_pdf_at_the_same_url_invalidates_existing_receipts(monkeypatch):
-    from dataclasses import replace
-
     rows = list(_rows())
     source = PUBLICATIONS["oh-math-2017"]
     def fingerprint():
@@ -51,7 +51,7 @@ def test_replacing_an_agency_pdf_at_the_same_url_invalidates_existing_receipts(m
     assert fingerprint() != before
 
 
-def test_code_presence_is_not_verification_and_a_receipt_cannot_certify_a_missing_code():
+def test_code_presence_is_not_verification_and_a_receipt_cannot_certify_wrong_wording_or_codes(monkeypatch):
     rows = list(_rows())
     pub = PUBLICATIONS["oh-math-2017"]
     def status(items, source=pub.url, edition=pub.edition):
@@ -60,12 +60,19 @@ def test_code_presence_is_not_verification_and_a_receipt_cannot_certify_a_missin
         return coverage_for("OH", "Grade 7", "Math", items, receipts={"OH/7/Math": review})
 
     assert coverage_for("OH", "7", "Math", rows, receipts={})["status"] == "unverified"
+    checked = status(rows)
+    assert checked["status"] == "unverified"
+    assert checked["publication"]["different_wording"] == sorted(r["code"] for r in rows)
+    # Use a fictional publication with matching prose to isolate receipt validation.
+    wording = {**pub.wording, "7": {r["code"]: wording_digest(r["description"]) for r in rows}}
+    monkeypatch.setitem(PUBLICATIONS, "oh-math-2017", replace(pub, wording=wording))
     assert status(rows)["status"] == "verified"
+    assert status(rows + [dict(rows[0], code="7.SP.4")])["status"] == "unverified"
     assert status(rows, edition="2025")["status"] == "unverified"
     assert status(rows, source="https://example.org/")["status"] == "unverified"
-    missing = [r for r in rows if r["code"] != "7.SP.4"]
+    missing = [r for r in rows if r["code"] != "7.SP.5"]
     review = status(missing)
-    assert review["status"] == "unverified" and review["publication"]["missing"] == ["7.SP.4"]
+    assert review["status"] == "unverified" and review["publication"]["missing"] == ["7.SP.5"]
     assert status(missing + [dict(rows[0], code="7.SP.99")])["status"] == "unverified"
     assert "publication" not in coverage_for("OH", "7", "Math", rows, course="Algebra")
     assert "publication" not in coverage_for("OH", "7", "Math", [dict(rows[0], tier="custom")])
@@ -85,7 +92,7 @@ def test_audit_compares_all_indexed_cells_without_counting_national_rows_as_stat
     assert audit.main(["--database", "--summary", "--publications"]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "indexed_grade_subjects": 300, "unindexed_grade_subjects": 2352,
-        "indexed_wording_lists": 278, "matching_wording_lists": 0,
+        "indexed_wording_lists": 300, "matching_wording_lists": 0,
         "matching_code_lists": 1, "verified_catalogs": 0}
 
 

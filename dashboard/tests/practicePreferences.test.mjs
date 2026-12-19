@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  answerSpacePatch, practiceChoices, printSizePatch, savedSpaceEdit, worksheetSizes,
+  answerSpacePatch, practiceChoices, printSizePatch, savedSpaceEdit, worksheetColumnsPatch, worksheetSizes,
 } from '../src/lib/practicePreferences.mjs';
 
 test('a single-use choice retains false, omits unset fields and observes the grade ceiling', () => {
@@ -60,5 +60,19 @@ test('a class print save sends only one option and a worksheet can override it j
   for (const worksheet_print_size of [null, 11, '', 'small', 'constructor', ['large']]) {
     assert.equal(printSizePatch('room', worksheet_print_size), null);
     assert.equal(practiceChoices({ worksheet_print_size }), undefined);
+  }
+});
+
+test('worksheet columns support one-time overrides and a narrow class patch', () => {
+  for (const worksheet_columns of ['normal', 'single']) {
+    const option = { worksheet_columns };
+    assert.deepEqual(worksheetColumnsPatch('room', worksheet_columns), { class_id: 'room', ...option });
+    assert.deepEqual(practiceChoices({ ...option, class_id: 'room' }), option);
+    assert.equal(practiceChoices(option, { worksheet: false }), undefined);
+  }
+  assert.equal(worksheetColumnsPatch('', 'single'), null);
+  for (const worksheet_columns of [null, 1, '', 'double', 'constructor', ['single']]) {
+    assert.equal(worksheetColumnsPatch('room', worksheet_columns), null);
+    assert.equal(practiceChoices({ worksheet_columns }), undefined);
   }
 });

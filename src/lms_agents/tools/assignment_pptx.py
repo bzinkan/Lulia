@@ -60,6 +60,9 @@ def slides_export_variant(row: dict, variant: str) -> str:
     from src.lms_agents.tools.math_notation import contains_math
     from src.lms_agents.tools.visual_images import structured_drawings
     edition = variant + ("-drawing3" if structured_drawings(row) else "")
+    from src.lms_agents.tools.office_pictures import uses_picture_descriptions
+    if uses_picture_descriptions(row):
+        edition += "-pictures1"
     math_work = variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row))
     if math_work:
         edition += practice.MATH_DRIVE_SUFFIX
@@ -229,7 +232,7 @@ def deck_outline(content: dict, work_order: dict, *, teacher: bool = False) -> l
         prompt = " ".join(sp) if isinstance(sp, list) else (sp or "")
     if prompt:
         add("closing", title=closing.get("title") or "Before you go", chip=f"Before you go · {chip_meta}".strip(" ·"),
-            text=str(prompt), notes=closing.get("notes") or "")
+            text=str(prompt), notes=closing.get("notes") if teacher else "")
 
     if teacher and questions:
         for start in range(0, len(questions), ANSWERS_PER_KEY_SLIDE):
@@ -374,15 +377,15 @@ def _place_picture(slide, picture, x, y, w, h, *, visual=None) -> None:
         return
     scale = min(w / picture.width_in, h / picture.height_in, 2.2)
     pw, ph = picture.width_in * scale, picture.height_in * scale
-    from src.lms_agents.tools.visual_images import drawing_description
+    from src.lms_agents.tools.office_pictures import describe
     from src.lms_agents.tools.deck_assembler import set_picture_description
     shape = slide.shapes.add_picture(io.BytesIO(picture.png), Inches(x + (w - pw) / 2), Inches(y + (h - ph) / 2),
                                      Inches(pw), Inches(ph))
-    set_picture_description(shape, drawing_description(visual))
+    set_picture_description(shape, describe(visual))
 
 
 def _place_art(slide, art: str, x: float, y: float, w: float, h: float, caption: str = "", *, top: bool = False,
-               caption_colour: str = ""):
+               caption_colour: str = "", description: str = ""):
     """A base64 JPEG as large as fits the box, whole and centred (at the box's top when ``top``), with ``caption`` in a
     line just under it. Returns the picture's shape."""
     import base64
@@ -401,6 +404,9 @@ def _place_art(slide, art: str, x: float, y: float, w: float, h: float, caption:
     py = y if top else y + (room - ph) / 2
     shape = slide.shapes.add_picture(io.BytesIO(raw), Inches(x + (w - pw) / 2), Inches(py),
                                      width=Inches(pw), height=Inches(ph))
+    if description:
+        from src.lms_agents.tools.deck_assembler import set_picture_description
+        set_picture_description(shape, description)
     if caption:
         _textbox(slide, x, py + ph + 0.02, w, 0.4, [(caption, 12, False, caption_colour or GREY)], align="center")
     return shape
@@ -517,7 +523,7 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
     content = row.get("content_json")
     if (row.get("output_template_id") or "") != DECK_TEMPLATE or not isinstance(content, dict) or not content.get("deck"):
         raise PptxUnavailable("Only a slide deck has a PowerPoint export. Say \"make slides for this\" on a sheet first.")
-    from src.lms_agents.tools.slide_artwork import cover_for, painted_caption
+    from src.lms_agents.tools.slide_artwork import QUESTION_ART_LABEL, cover_for, painted_caption
     teacher = normalize_variant(variant) == "teacher"
     work_order = deck_work_order(row)
     outline = deck_outline(content, work_order, teacher=teacher)
@@ -543,6 +549,13 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
             _textbox(slide, margin, 0.3, width, 0.5, [(s["chip"], 14, True, GREY)])
         picture = drawn.get(index)
         art = s.get("artwork")
+        figure_description = ""
+        if pictures and s["kind"] == "practice" and not (picture or art):
+            from src.lms_agents.tools.office_pictures import MissingFigure, shared
+            try:
+                art, figure_description = shared(content, s["text"])
+            except MissingFigure as exc:
+                raise PptxUnavailable(f"Slide {index + 1}. {exc}") from None
         media = None
         kind = s["kind"]
         show_work = math_work and kind in ("practice", "closing")
@@ -593,8 +606,11 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
                      [(s["text"], _size_for(s["text"], ((90, 40), (180, 32), (999, 26))), True, INK)], align="center", anchor="middle")
         if picture:
             _place_picture(slide, picture, *media, visual=s.get("visual"))
+        elif figure_description:
+            _place_art(slide, art, *media, description=figure_description)
         elif art:
-            _place_art(slide, art, *media, s.get("artwork_caption") or painted_caption(work_order, s.get("image_description", "")))
+            _place_art(slide, art, *media, s.get("artwork_caption") or painted_caption(work_order, s.get("image_description", "")),
+                       description=QUESTION_ART_LABEL if kind == "practice" else "")
         if teacher and s["notes"]:
             from src.lms_agents.tools.math_notation import plain_math
             slide.notes_slide.notes_text_frame.text = plain_math(s["notes"])
@@ -657,6 +673,8 @@ def ensure_pptx(
     export_variant = slides_export_variant(row, variant)
     if "-drawing3" in export_variant:
         key = key.removesuffix(".pptx") + ".drawing3.pptx"
+    if "-pictures1" in export_variant:
+        key = key.removesuffix(".pptx") + ".pictures1.pptx"
     if practice.MATH_DRIVE_SUFFIX in export_variant:
         key = key.removesuffix(".pptx") + ".math2.pptx"
     if "-evidence" in export_variant:

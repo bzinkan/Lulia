@@ -776,18 +776,21 @@ _LAYOUT_WORDS = {
                   "extra_large": "extra_large", "extra large": "extra_large", "xl": "extra_large", "largest": "extra_large"},
     "work_space": {"medium": "medium", "more": "medium", "some": "medium", "large": "large", "most": "large", "lots": "large"},
     "copies": {"one": "one", "1": "one", "single": "one"},
+    "columns": {"single": "single"},
 }
 
 
 def page_layout(content, template_id: str = "worksheet") -> dict:
     """The page settings a sheet carries, cleaned: {"text_size": large | extra_large, "work_space": medium | large,
-    "copies": one} with only the keys that are set. `copies` is a warm-up's or an exit ticket's only. Empty for a
-    template whose page has no room to give (a packet's boxes, task cards) and for anything not on the lists."""
+    "columns": single (worksheets only), "copies": one (warm-ups and exit tickets only)}.
+    Empty for an unsupported template. Omit unset keys and values outside the allowed lists."""
     layout = content.get("layout") if isinstance(content, dict) else None
     if not isinstance(layout, dict) or template_id not in LAYOUT_TEMPLATES:
         return {}
     out = {}
     for key, words in _LAYOUT_WORDS.items():
+        if key == "columns" and template_id != "worksheet":
+            continue
         if key == "copies" and template_id not in TICKET_TEMPLATES:
             continue
         value = words.get(str(layout.get(key) or "").strip().lower().replace("-", "_"))
@@ -1405,7 +1408,7 @@ def _visual_for(q: dict, answer_key: bool):
     """The question's visual; a labeled diagram becomes a labeling task (numbered
     lines + word bank) on the student copy and shows its labels on the key."""
     v = q.get("visual") if isinstance(q, dict) else None
-    if isinstance(v, dict) and str(v.get("type") or "").lower() in LABEL_TASK_TYPES and v.get("labels") and not answer_key:
+    if isinstance(v, dict) and str(v.get("type") or "").strip().lower() in LABEL_TASK_TYPES and v.get("labels") and not answer_key:
         return {**v, "hide_labels": True}
     # Mermaid diagrams hide their `blanks` by default (student-safe everywhere);
     # the key shows them.
@@ -1703,12 +1706,12 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
             visual_html = visual_html.replace('class="question-visual"', 'class="question-visual" data-print-labels="strong"', 1)
         if art and str(num) == str(image_request["question_number"]):
             from html import escape
-            from src.lms_agents.tools.slide_artwork import artwork_caption
+            from src.lms_agents.tools.slide_artwork import QUESTION_ART_LABEL, artwork_caption
             description = image_request["description"]
             caption = artwork_caption(config.get("work_order_meta") or looks.meta(), description)
             size = item.get("art")
             attr = f' data-print-art="{size}"' if size in ("larger", "compact") else ""
-            visual_html += f'<img class="worksheet-artwork"{attr} alt="{escape(description)}" src="data:image/jpeg;base64,{art}">'
+            visual_html += f'<img class="worksheet-artwork"{attr} alt="{QUESTION_ART_LABEL}" src="data:image/jpeg;base64,{art}">'
             if caption:
                 visual_html += f'<small class="artwork-caption">{escape(caption)}</small>'
 
@@ -1744,7 +1747,7 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
         </div>""")
 
     heads = section_heads(questions)
-    if two_column(questions, secondary_math=secondary_math):
+    if page_layout(content).get("columns") != "single" and two_column(questions, secondary_math=secondary_math):
         rows, pair, waiting = [], [], ""
 
         def row(html: str) -> None:

@@ -361,8 +361,10 @@ Respond with ONLY the JSON object."""
         definitions = " • ".join(t["term"] + " — " + t["definition"] for t in terms)
         result["instructions"] = (str(result.get("instructions") or content.get("instructions") or "")
                                   + "\nWord help: " + definitions).strip()
-    # The renderer takes format choices only from the requested profile.
-    result.pop("_checklist_format", None)
+    # Only the source worksheet and the requested profile control the page.
+    # Apply profile additions (e.g. extra writing space) after retaining class layout.
+    for field in ("layout", "_font_size_min", "_extra_answer_space", "_checklist_format"):
+        result.pop(field, None)
     modified = humanities_work.preserve_sources(content, {**content, **result, **layout})
     if content.get("student_support"):
         student_support.omit_extra_scaffolds(modified)

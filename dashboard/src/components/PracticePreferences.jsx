@@ -1,6 +1,6 @@
 'use client';
 import { LEVELS } from '@/lib/makeChoices.mjs';
-import { answerSpaces, worksheetPrintSizes } from '@/lib/practicePreferences.mjs';
+import { answerSpaces, worksheetColumns, worksheetPrintSizes } from '@/lib/practicePreferences.mjs';
 
 const control = 'mt-1 block w-full min-w-0 rounded-lg border border-[var(--control-border)] bg-white p-2 text-sm font-normal text-stone-900';
 
@@ -18,7 +18,7 @@ export default function PracticePreferences({ pack = false, value = {}, saved, c
   const chosen = LEVELS.find(l => l.id === value.level);
   const savedExample = saved?.instructional_supports?.includes('worked_example');
   const summary = [chosen?.label, value.question_count && `${value.question_count} questions`,
-    answerSpaces[value.answer_space], worksheetPrintSizes[value.worksheet_print_size],
+    answerSpaces[value.answer_space], worksheetPrintSizes[value.worksheet_print_size], worksheetColumns[value.worksheet_columns],
     value.worked_example === true ? 'With example' : value.worked_example === false ? 'Skip class example' : null].filter(Boolean);
   return (
     <details className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--cream)] p-3 text-left text-[var(--text-dark)]">
@@ -52,10 +52,13 @@ export default function PracticePreferences({ pack = false, value = {}, saved, c
           {choices?.length > 0 && <WorksheetLayoutSelect label="Print size" options={worksheetPrintSizes}
             value={value.worksheet_print_size} saved={saved?.worksheet_print_size || 'normal'}
             onChange={worksheet_print_size => change({ ...value, worksheet_print_size })} />}
+          {choices?.length > 0 && <WorksheetLayoutSelect label="Question layout" options={worksheetColumns}
+            value={value.worksheet_columns} saved={saved?.worksheet_columns || 'normal'}
+            onChange={worksheet_columns => change({ ...value, worksheet_columns })} />}
           {choices?.length > 0 && <WorksheetLayoutSelect label="Answer space" options={answerSpaces} value={value.answer_space} saved={saved?.answer_space || 'normal'}
             onChange={answer_space => change({ ...value, answer_space })} />}
         </div>
-        {choices?.length > 0 && <p className="mt-2">Larger print and extra writing space can add pages. Writing space applies to open responses where it fits.</p>}
+        {choices?.length > 0 && <p className="mt-2">Automatic layout pairs short questions where they fit. One question per row, larger print or extra writing space can add pages. Writing space applies to open responses.</p>}
         {studentSupport && <p className="mt-2">Your introduction choice takes priority over the class example.</p>}
         {summary.length > 0 && <button type="button" className="mt-2 py-1 font-bold underline" onClick={() => change({})}>Use class defaults</button>}
       </fieldset>

@@ -15,6 +15,9 @@ from src.lms_agents.tools.model_roles import IMAGE as MODEL
 FIELD = "slide_artwork"
 WORKSHEET_FIELD = "worksheet_artwork"
 QUESTION_FIELD = "question_artwork"
+# The scene description is an internal request to the painter, not reviewed
+# student text. Keep the same neutral context label on the sheet and in Office.
+QUESTION_ART_LABEL = "Illustration for this question"
 TUTORIAL_FIELD = "tutorial_artwork"
 TEACHING_FIELD = "teaching_artwork"
 TUTORIAL_PICTURES = "tutorial_pictures"     # {description: {key, w, h}}: the slides tutorial's pictures (Phase 174)

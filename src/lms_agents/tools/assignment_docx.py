@@ -386,9 +386,9 @@ def _picture(container, picture, max_width_in: float, indent: float = 0.3, *, ke
     p = container.add_paragraph()
     p.paragraph_format.left_indent = Inches(indent)
     p.paragraph_format.keep_with_next = keep
-    from src.lms_agents.tools.visual_images import drawing_description
+    from src.lms_agents.tools.office_pictures import describe
     image = p.add_run().add_picture(io.BytesIO(picture.png), width=Inches(width))
-    if description := drawing_description(visual):
+    if description := describe(visual):
         image._inline.docPr.set("descr", description)
 
 
@@ -410,7 +410,10 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
     if q.get("generated_image"):
         import base64
         image = container.add_paragraph()
-        image.add_run().add_picture(io.BytesIO(base64.b64decode(q["generated_image"])), width=Inches(min(max_width_in, 3)))
+        from src.lms_agents.tools.slide_artwork import QUESTION_ART_LABEL
+        picture = image.add_run().add_picture(io.BytesIO(base64.b64decode(q["generated_image"])),
+                                              width=Inches(min(max_width_in, 3)))
+        picture._inline.docPr.set("descr", QUESTION_ART_LABEL)
         if q.get("caption"):
             image.paragraph_format.keep_with_next = True
             _run(container.add_paragraph(), q["caption"], size=size - 2, italic=True, color=GREY)
@@ -524,15 +527,23 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
         p.paragraph_format.space_before = Pt(8)
         _run(p, parts["instructions"], size=size, italic=True)
     if pictures:        # the week's figures, in grey with their letters, as the sheet prints them (Phase 175)
-        from src.lms_agents.tools import week_figures
-        if figures := week_figures.sheet_art(row.get("content_json") or {}):
+        from src.lms_agents.tools.office_pictures import MissingFigure, shared
+        try:
+            art, description = shared(content)
+        except MissingFigure as exc:
+            raise DocxUnavailable(str(exc)) from None
+        if art:
+            import base64
             from PIL import Image
+            figures = base64.b64decode(art)
             with Image.open(io.BytesIO(figures)) as im:
                 wide = im.width
             p = doc.add_paragraph()
             p.paragraph_format.space_before = Pt(6)
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p.add_run().add_picture(io.BytesIO(figures), width=Inches(min(6.5, wide / 210)))
+            shape = p.add_run().add_picture(io.BytesIO(figures), width=Inches(min(6.5, wide / 210)))
+            if description:
+                shape._inline.docPr.set("descr", description)
 
     from src.lms_agents.tools.humanities_export import source_credit, source_heading
     for source in parts["sources"]:
@@ -639,6 +650,9 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     suffix = ".secondary" if secondary(_work_order(row).get("grade_level")) else ""
     if structured_drawings(row):
         suffix += ".drawing3"
+    from src.lms_agents.tools.office_pictures import uses_picture_descriptions
+    if uses_picture_descriptions(row):
+        suffix += ".pictures1"
     if row.get("output_template_id") == "quiz_test":
         suffix += ".assessment2"
     from src.lms_agents.tools.math_notation import contains_math

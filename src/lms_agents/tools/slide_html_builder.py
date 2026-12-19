@@ -640,7 +640,8 @@ def _deck_slides(content: dict, work_order: dict, *, teacher: bool) -> list[dict
         body = (_math_practice_body("Before you go", chip_meta, str(prompt), "", str(content.get("title") or ""), grade)
                 if math_work else f'<div class="wrap">{_chip("Before you go", chip_meta)}'
                 f'<div class="body center"><div class="closing">{_esc(prompt)}</div></div></div>')
-        add("closing", body, title=closing.get("title") or "Before you go", notes=closing.get("notes") or "")
+        add("closing", body, title=closing.get("title") or "Before you go",
+            notes=closing.get("notes") if teacher else "")
 
     # Teacher-only answer key
     if teacher and questions:

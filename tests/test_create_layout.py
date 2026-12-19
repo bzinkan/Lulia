@@ -62,7 +62,8 @@ def test_print_art_changes_size_only_and_keeps_caption_and_grayscale():
     assert '<div data-extra-space="box"' in views["student_html"]
     for name in ("student_html", "answer_key_html"):
         assert 'class="worksheet-artwork" data-print-art="larger"' in views[name]
-        assert 'alt="An hourglass sitting beside an open book."' in views[name]
+        assert 'alt="Illustration for this question"' in views[name]
+        assert original["instructional_image"]["description"] not in views[name]
         assert "filter:grayscale(1)" in views[name]
 
 

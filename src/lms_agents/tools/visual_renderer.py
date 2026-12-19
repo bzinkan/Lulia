@@ -1096,8 +1096,9 @@ def _render_coordinate_grid(v: dict) -> str:
     Coordinate grid with optional points and lines.
     Optional: x_min, x_max, y_min, y_max (defaults -10..10),
               points (list of [x, y] or {x, y, label}),
-              lines (list of {from: [x,y], to: [x,y]}),
-              size ("large" or "full": a bigger drawing; see GRID_SIDES).
+              lines (list of {from: [x,y], to: [x,y], style?: "solid" or "dashed"}),
+              size ("large" or "full": a bigger drawing; see GRID_SIDES),
+              tick_size ("large": projection labels spaced for a classroom screen).
     """
     try:
         x_min, x_max, y_min, y_max = function_graphs.bounds(v)
@@ -1166,17 +1167,29 @@ def _render_coordinate_grid(v: dict) -> str:
             f'stroke="{TEXT}" stroke-width="2"/>'
         )
 
+    left_gutter = bottom_gutter = 0
     if v.get("show_axis_labels", any(k in v for k in ("functions", "answer_functions", "answer_points", "answer_lines"))):
         axis_x, axis_y = to_px(min(x_max, max(x_min, 0)), min(y_max, max(y_min, 0)))
-        label_y = min(height - 3, axis_y + 13)
+        projected = v.get("tick_size") == "large"
+        font = 22 if projected else 10
+        bottom_gutter = 12 if projected else 0
+        label_y = min(height + bottom_gutter - 3, axis_y + font + 3)
         label_x = max(3, axis_x - 4)
-        for x in function_graphs.ticks(x_min, x_max, max(1, plot_w // 32)):
+        # A point at a y-intercept can obscure the tick value. Keep the grid
+        # and square sizes identical on both copies, including a blank student
+        # graph with endpoints only on the key. Never inspect hidden coordinates.
+        if projected or v.get("points") or v.get("answer_points"):
+            label_x = axis_x - dot - 3
+            digits = max(len(str(y_min)), len(str(y_max)))
+            left_gutter = max(0, math.ceil(.62 * font * digits + 1 - label_x))
+        x_spacing = max(40, 15 * max(len(str(x_min)), len(str(x_max)))) if projected else 32
+        for x in function_graphs.ticks(x_min, x_max, max(1, plot_w // x_spacing)):
             sx, _ = to_px(x, 0)
-            pieces.append(f'<text x="{sx:.1f}" y="{label_y:.1f}" text-anchor="middle" font-size="10" fill="{TEXT}">{x}</text>')
-        for y in function_graphs.ticks(y_min, y_max, max(1, plot_h // 25)):
+            pieces.append(f'<text x="{sx:.1f}" y="{label_y:.1f}" text-anchor="middle" font-size="{font}" fill="{TEXT}">{x}</text>')
+        for y in function_graphs.ticks(y_min, y_max, max(1, plot_h // (36 if projected else 25))):
             if y != 0:
                 _, sy = to_px(0, y)
-                pieces.append(f'<text x="{label_x:.1f}" y="{sy+3:.1f}" text-anchor="end" font-size="10" fill="{TEXT}">{y}</text>')
+                pieces.append(f'<text x="{label_x:.1f}" y="{sy + (7 if projected else 3):.1f}" text-anchor="end" font-size="{font}" fill="{TEXT}">{y}</text>')
         pieces.append(f'<text x="{width-4}" y="{max(12,axis_y-3):.1f}" text-anchor="end" font-size="12" fill="{TEXT}">x</text>')
         pieces.append(f'<text x="{min(width-12,axis_x+4):.1f}" y="12" font-size="12" fill="{TEXT}">y</text>')
     for spec in functions:
@@ -1189,9 +1202,15 @@ def _render_coordinate_grid(v: dict) -> str:
             t_pt = line.get("to")
             x1, y1 = to_px(*function_graphs.point(f_pt))
             x2, y2 = to_px(*function_graphs.point(t_pt))
+            # Two data series must remain distinct after photocopying. Only
+            # explicit finite segments use this option. Function boundaries
+            # keep the solid/strict inequality semantics of draw_function.
+            dashed = line.get("style") == "dashed"
+            pen = TEXT if dashed else PRIMARY
+            pattern = ' stroke-dasharray="8 5"' if dashed else ""
             pieces.append(
                 f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
-                f'stroke="{PRIMARY}" stroke-width="2.5"/>'
+                f'stroke="{pen}" stroke-width="2.5"{pattern}/>'
             )
         except Exception:
             continue
@@ -1217,9 +1236,11 @@ def _render_coordinate_grid(v: dict) -> str:
     # A bigger grid never pushes past the box it sits in (a packet cell, a task card): it scales down, square.
     # The style opens with max-width so a slide strips it the way it strips Mermaid's (`slide_html_builder._fit_svg`).
     fit = ' style="max-width:100%;height:auto"' if size else ""
+    width += left_gutter
+    height += bottom_gutter
     return (
         f'<svg width="{width}" height="{height}"{fit} '
-        f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
+        f'viewBox="{-left_gutter} 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
         + "".join(pieces)
         + "</svg>"
     )

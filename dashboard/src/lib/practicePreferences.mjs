@@ -12,6 +12,12 @@ export const worksheetPrintSizes = {
   extra_large: 'Extra-large print',
 };
 
+export const worksheetColumns = {
+  normal: 'Automatic columns',
+  single: 'One question per row',
+};
+
+const validColumns = value => typeof value === 'string' && Object.hasOwn(worksheetColumns, value);
 const validPrintSize = value => typeof value === 'string' && Object.hasOwn(worksheetPrintSizes, value);
 const validSpace = value => typeof value === 'string' && Object.hasOwn(answerSpaces, value);
 
@@ -23,6 +29,10 @@ export function answerSpacePatch(classId, value) {
 
 export function printSizePatch(classId, value) {
   return classId && validPrintSize(value) ? { class_id: classId, worksheet_print_size: value } : null;
+}
+
+export function worksheetColumnsPatch(classId, value) {
+  return classId && validColumns(value) ? { class_id: classId, worksheet_columns: value } : null;
 }
 
 export function savedSpaceEdit(body, original, version) {
@@ -43,6 +53,7 @@ export function practiceChoices(draft = {}, { worksheet = true, studentSupport, 
   const result = {};
   if (LEVELS.some(l => l.id === draft.level)) result.level = draft.level;
   if (worksheet && choices?.includes(draft.question_count)) result.question_count = draft.question_count;
+  if (worksheet && validColumns(draft.worksheet_columns)) result.worksheet_columns = draft.worksheet_columns;
   if (worksheet && validPrintSize(draft.worksheet_print_size)) result.worksheet_print_size = draft.worksheet_print_size;
   if (worksheet && validSpace(draft.answer_space)) result.answer_space = draft.answer_space;
   if (worksheet && !studentSupport && typeof draft.worked_example === 'boolean') result.worked_example = draft.worked_example;

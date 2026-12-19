@@ -49,6 +49,8 @@ _OH_MATH = _math("", (
     dict(RP=3, NS=3, EE=4, G=6, SP=8),
     dict(NS=2, EE=8, F=5, G=9, SP=4),
 ))
+# The publication reserves this number but explicitly marks it deleted on page 50.
+_OH_MATH["7"] -= {"7.SP.4"}
 
 
 def _fl_counts(**strands):
@@ -124,7 +126,7 @@ PUBLICATIONS = {
     "fl-math-best": Publication("FL", "Math", "B.E.S.T. 2020",
         "https://cpalmsmediaprod.blob.core.windows.net/uploads/docs/standards/best/ma/mathbeststandardsfinal.pdf",
         "8767ed58e5c5b94992c444391c217f6ce121f03a36007deba0566ed3d7e0b0fc", (18, 100), _FL_MATH),
-    "fl-ela-best": Publication("FL", "ELA", "B.E.S.T.",
+    "fl-ela-best": Publication("FL", "ELA", "B.E.S.T. 2025",
         "https://cdn.fldoe.org/core/fileparse.php/7539/urlt/elabeststandardsfinal.pdf",
         "27c1ee5138c07d8185bfc959b762b1c975f9667c23fbbd56aa507489f6e5332a", (27, 142),
         {g: _fl_ela(g) for g in _GRADES}),
@@ -147,7 +149,15 @@ def _editions():
     for name, data in json.loads(path.read_text(encoding="utf-8")).items():
         wording = data.pop("wording")
         codes = {grade: frozenset(rows) for grade, rows in wording.items()}
-        yield name, Publication(**data, pages=None, codes=codes, wording=wording)
+        # For editions with a separately enumerated code list, require the wording
+        # index to match it exactly. Retain the transition notice and source pages.
+        previous = PUBLICATIONS.get(name)
+        if previous:
+            if previous.codes != codes or any(getattr(previous, key) != data[key]
+                                              for key in ("state", "subject", "edition", "url", "sha256")):
+                raise ValueError(f"{name}: publication metadata or grade codes changed")
+            data.update(transition=previous.transition, guidance=previous.guidance)
+        yield name, Publication(**data, pages=previous.pages if previous else None, codes=codes, wording=wording)
 
 
 PUBLICATIONS.update(_editions())
