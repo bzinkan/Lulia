@@ -164,7 +164,7 @@ def test_word_study_guide_includes_the_legacy_example_drawing_and_editable_table
     assert doc.tables[0].cell(0, 1).text == "Length in meters" and doc.tables[0].cell(2, 1).text == "7"
     assert len(doc._element.xpath(".//w:pBdr/w:between")) == 2
     assert next(p for p in doc.paragraphs if "Explain your answer." in p.text).paragraph_format.keep_together
-    assert ".study2" in assignment_docx.docx_key("a", row, "student")
+    assert ".study3" in assignment_docx.docx_key("a", row, "student")
     assert row == original
 
 
@@ -177,3 +177,45 @@ def test_quiz_keeps_final_response_with_self_check():
         assert doc.paragraphs[i + 1].paragraph_format.keep_with_next
         heading, check = doc.tables[-1].cell(0, 0).paragraphs
         assert heading.paragraph_format.keep_with_next and check.text == "Check for units."
+
+
+def test_word_respects_large_print_and_writing_room_and_private_guide():
+    row = _row()
+    old = assignment_docx.docx_key("a", row, "student")
+    row["content_json"].update(layout={"text_size": "large", "work_space": "large"},
+                               teacher_scoring_notes="Private scoring details")
+    original = deepcopy(row)
+    for variant in ("student", "teacher"):
+        doc = Document(BytesIO(assignment_docx.build_docx_bytes(row, variant, pictures=False)))
+        text = "\n".join(cell.text for table in doc.tables for cell in table._cells)
+        assert ("Private scoring details" in text) == (variant == "teacher")
+        prompt = next(p for p in doc.paragraphs if "Write three." in p.text)
+        assert prompt.runs[1].font.size.pt == 16
+        spaces = [p.paragraph_format.line_spacing for p in doc.paragraphs if p._p.xpath("./w:pPr/w:pBdr")]
+        if variant == "student":
+            assert len(spaces) == 8 and max(v.inches for v in spaces) >= 2.4
+        else:
+            assert not spaces
+    assert row == original and old != assignment_docx.docx_key("a", row, "student")
+    row["key_corrections"] = {"3": "Different answer"}
+    doc = Document(BytesIO(assignment_docx.build_docx_bytes(row, "teacher", pictures=False)))
+    assert "Private scoring details" not in doc._element.xml
+
+
+def test_study_model_precedes_guided_notes_and_record_must_agree_with_the_unit():
+    row = _row()
+    row["output_template_id"] = "study_guide"
+    record = [["Site", "Length in meters", "Width in meters"], ["Park", 7, 3], ["Gate", 5, 2]]
+    row["work_order"].update(package_mode="unit", lesson_collection=dict(record=record))
+    row["content_json"]["scaffolds"] = dict(
+        site_record=dict(columns=record[0], rows=deepcopy(record[1:]), caption="Private caption"),
+        worked_examples=[dict(problem="Count the sides.", steps=["Start at the dot."])],
+        graphic_organizer=dict(title="Guided notes", steps=["One side is __ meters."]))
+    doc = Document(BytesIO(assignment_docx.build_docx_bytes(row, pictures=False)))
+    assert [t.cell(0, 0).paragraphs[0].text for t in doc.tables] == ["Site", "How to", "Guided notes"]
+    assert doc.tables[0].cell(1, 1).text == "7" and "Private caption" not in doc._element.xml
+    source = row["content_json"]["scaffolds"]["site_record"]
+    source["teacher_only"] = True
+    assert not assignment_docx._study_record(row, False)
+    source.update(teacher_only=False, rows=[["Park", 70, 3], ["Gate", 5, 2]])
+    assert not assignment_docx._study_record(row, False)

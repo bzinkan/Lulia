@@ -26,6 +26,16 @@ The final pass reused 105 exact OpenAI responses and made three new live calls. 
 
 The [exit tickets](../tests/test_exit_ticket_record.py) print a named reference row or a blank comparison chart from verified dimensions. [Teacher board drawings](../tests/test_measured_boards.py) show real edges and corners for measured grids. [Large-print quiz checks](../tests/test_quiz_large_print_pages.py) keep the comparison organizer and final total on their intended pages. The private kit cautions teachers about worked examples. In a separate, rolled-back follow-up exercise, five of six fictional students missed the question about equal area and different perimeter. These simulated results cannot establish learning gains.
 
+##### Browser and export verification
+
+A separate browser test connected the actual Create, Week Plan and Downloads components to a local authenticated API. Its class context and navigation shell were supplied by the test. One preview and one approval created all 36 materials in a new class. All 108 requests matched saved OpenAI responses, with external model access disabled. The browser downloaded both ZIPs. The daily plans, content, answer keys and archive paths matched the live-assisted test. The new class had its own download revision.
+
+The final PDF, Word plan and PowerPoint inspection covered 73 documents with 331 pages and slides, including 183 slides. The two large-print quiz files each have six pages. The first version used seven for students and eight for the teacher. The gallery was checked at five widths from 320 to 1366 pixels. A [local Forms draft](../tests/test_google_forms_unit_sources.py) kept five diagrams, six copies of the reference table and five manually graded points. Removing a required diagram or changing an approved dimension blocked the draft. The four direct LMS pilots declined this illustrated quiz because they could not preserve its supporting material. No remote draft or import was attempted.
+
+Separately, four [editable Word exports](../tests/test_quiz_word_reference.py) preserved 11 prompts, matching answers, the study table and the private scoring guide. The two six-page quiz files and two four-page study guides were inspected in Word. The student quiz keeps the larger type and working area. These are additional exports outside the package ZIP.
+
+Eight randomized pairs are prepared for [blinded visual review](TEACHER_VISUAL_AUDIT.md#collecting-independent-reviews). Browser tests used synthetic responses with no teacher scores retained. No classroom quality grade has been inferred from the file checks.
+
 ##### Earlier attempts
 
 One Grade 4 request specified rectangular playground courts, a fixed table of four measurements, five illustrated worksheets and four homework nights. The browser component and authenticated API were tested separately using the same request and unchanged approval. The first attempt stopped after an OpenAI 503. A clean repeat used previously completed exact requests and new live calls. It completed 33 of 36 jobs. One deck still needed review and three question sheets failed. Download remained blocked. No teacher edited the generated content.

@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -379,15 +380,21 @@ def _blank(paragraph, width: int, size: int) -> None:
 
 
 def _write_lines(container, count: int, size: int, indent: float = 0.3, *,
-                 keep_with_check: bool = False, ruled: bool = False) -> None:
+                 keep_with_check: bool = False, ruled: bool = False, room: float = 0) -> None:
     from docx.shared import Inches, Pt
     for index in range(count):
         p = container.add_paragraph()
         p.paragraph_format.left_indent = Inches(indent)
         # A stem and the first few lines should move to the next page together.
-        if index < min(4, count) - 1 or (keep_with_check and count <= 6):
+        if index < min(7 if room else 4, count) - 1 or (keep_with_check and count <= 6):
             p.paragraph_format.keep_with_next = True
-        p.paragraph_format.space_before = Pt(size)
+        if room:
+            # The PDF's single line is the requested height. On a ruled response the
+            # extra blank area precedes the lines, so the pupil can also draw or calculate.
+            height = (room if not index else 0) + (max(24, size * 1.5) if count > 1 else 0)
+            p.paragraph_format.line_spacing = Pt(height)
+        else:
+            p.paragraph_format.space_before = Pt(size)
         p.paragraph_format.space_after = Pt(2)
         _bottom_rule(p, ruled=ruled and count > 1)
 
@@ -465,7 +472,7 @@ def _picture(container, picture, max_width_in: float, indent: float = 0.3, *,
 
 
 def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, max_width_in: float,
-                  *, indent: float = 0.3) -> None:
+                  *, indent: float = 0.3, room: float = 0, note_size: int | None = None) -> None:
     from docx.shared import Inches, Pt
     p = container.add_paragraph()
     p.paragraph_format.space_before = Pt(size * 0.8)
@@ -511,9 +518,9 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
             if "□" in explanation:
                 e.paragraph_format.keep_together = True
                 explanation = re.sub(r"(?<=[^\s□]) +(?=□(?: +□)+\n)", "\n", explanation)
-            _run(e, explanation, size=size - 1, italic=True, color=GREY)
+            _run(e, explanation, size=note_size or size - 1, italic=True, color=GREY)
     else:
-        _write_lines(container, q["write_lines"], size, indent,
+        _write_lines(container, q["write_lines"], size, indent, room=room,
                      keep_with_check=q.get("keep_with_check", False), ruled=q.get("ruled", False))
 
 
@@ -554,6 +561,23 @@ def _pictures_for(parts: dict, row: dict) -> dict:
     return {n: pic for n, pic in enumerate(drawn) if pic is not None}
 
 
+def _study_record(row: dict, teacher: bool) -> list:
+    """Only show an explicit measurement table matching the approved unit, never its notes."""
+    from src.lms_agents.tools import lesson_collection, rectangle_plate
+    order = _work_order(row)
+    shared = order.get("lesson_collection")
+    if (order.get("package_mode") != "unit" or not isinstance(shared, dict)
+            or shared.get("teacher_only") or not rectangle_plate.supports(shared)):
+        return []
+    record = lesson_collection.table_fields(shared)["record"]
+    sc = printed_support.scaffolds(row["content_json"].get("scaffolds"), teacher)
+    for key, value in sc.items():
+        if (key.endswith(("_record", "_table")) and isinstance(value, dict)
+                and value.get("columns") == record[0] and value.get("rows") == record[1:]):
+            return record
+    return []
+
+
 def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = True) -> bytes:
     """The Word file for a sheet row. SYNC: call via asyncio.to_thread."""
     from docx import Document
@@ -565,11 +589,30 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
         return docx_bytes(row, variant)
     parts = sheet_parts(row, variant)
     teacher = parts["answer_key"]
-    size = SIZES.get(parts["band"] or "", 12)
+    from src.lms_agents.tools.template_renderer import TEXT_SIZES, WORK_SPACES, page_layout
+    content = row["content_json"]
+    layout = page_layout(content, parts["template"])
+    base = SIZES.get(parts["band"] or "", 12)
+    size = math.ceil(base * TEXT_SIZES.get(layout.get("text_size"), 1))
+    # Enlarge the tasks and correct answers on both copies. Long private grading
+    # commentary uses body type so it stays on the same page as the answer.
+    note_size = base if size > base and teacher and parts["template"] == "quiz_test" else None
+    room = float(WORK_SPACES.get(layout.get("work_space"), "0in").removesuffix("in")) * 72
+    if parts["template"] == "study_guide":
+        parts["reference_table"] = parts["reference_table"] or _study_record(row, teacher)
+        # In a single-topic guide, put the model before its guided practice.
+        if len(parts["groups"]) == 1 and parts["before"]:
+            boxes = parts["groups"][0]["boxes"]
+            organizer = parts["before"][-1]
+            if organizer["steps"] and any(b["title"] == "How to" for b in boxes):
+                boxes.append(parts["before"].pop())
+    if teacher and parts["template"] == "quiz_test" and not row.get("key_corrections"):
+        notes = content.get("teacher_scoring_notes")
+        if isinstance(notes, str) and notes.strip():
+            parts["before"].append(_box("Scoring guidance", lines=[_text(notes)]))
     drawn = _pictures_for(parts, row) if pictures else {}
     if pictures:
         from src.lms_agents.tools.slide_artwork import artwork_caption, question_art
-        content = row["content_json"]
         for group in parts["groups"]:
             for question in group["questions"]:
                 if image := question_art(content, question["number"]):
@@ -596,7 +639,7 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     kicker = doc.add_paragraph()
     _run(kicker, f"LULIA LESSON LAB · {parts['kicker'].upper()}", size=9, bold=True, color=TEAL)
     title = doc.add_paragraph()
-    _run(title, parts["title"] + (" - Answer Key" if teacher else ""), size=size + 10, bold=True)
+    _run(title, parts["title"] + (" - Answer Key" if teacher else ""), size=base + 10, bold=True)
     chips = [b for b in (f"Grade {parts['grade']}" if parts["grade"] else "", parts["course"] or parts["subject"],
                          " · ".join(parts["standards"][:4])) if b]
     if chips:
@@ -605,9 +648,9 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
         name = doc.add_paragraph()
         name.paragraph_format.space_before = Pt(6)
         _run(name, "Name ", size=size)
-        _blank(name, 40, size)
+        _blank(name, max(12, 40 - 4 * (size - base)), size)
         _run(name, "   Date ", size=size)
-        _blank(name, 16, size)
+        _blank(name, max(8, 16 - 2 * (size - base)), size)
         if parts["score_total"]:
             _run(name, "   Score ", size=size)
             _blank(name, 6, size)
@@ -663,7 +706,7 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     if parts["word_bank"]:
         _add_box(doc, _box("Word Bank", lines=["     ".join(parts["word_bank"])]), size, teacher)
     for box in parts["before"]:
-        _add_box(doc, box, size, teacher)
+        _add_box(doc, box, note_size or size, teacher)
 
     max_width = 6.8
     for group in parts["groups"]:
@@ -689,7 +732,7 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
                 _add_question(cell, {**q, "number": "", "write_lines": 0}, drawn, size, teacher, 3.0, indent=0)
         else:
             for q in group["questions"]:
-                _add_question(doc, q, drawn, size, teacher, max_width)
+                _add_question(doc, q, drawn, size, teacher, max_width, room=room, note_size=note_size)
 
     if parts["cards"] and not teacher:
         p = doc.add_paragraph()
@@ -710,6 +753,12 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
 
     for box in parts["after"]:
         _add_box(doc, box, size, teacher)
+    if parts["after"] and size > base:
+        # Word requires a paragraph after the last table. Its empty line must
+        # not grow with large print and carry just the footer onto a new page.
+        end = doc.paragraphs[-1].paragraph_format
+        end.line_spacing = Pt(1)
+        end.space_after = Pt(0)
     if parts["signature"]:
         s = doc.add_paragraph()
         s.paragraph_format.space_before = Pt(14)
@@ -750,11 +799,18 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     if template_of(row) == "quiz_test":
         suffix += ".assessment3"
     elif template_of(row) == "study_guide":
-        suffix += ".study2"
+        suffix += ".study3"
     elif normalize_variant(variant) == "student" and isinstance(row.get("content_json"), dict):
         sc = row["content_json"].get("scaffolds")
         if isinstance(sc, dict) and sc != printed_support.scaffolds(sc, False):
             suffix += ".public-boxes"
+    from src.lms_agents.tools.template_renderer import page_layout
+    content = row.get("content_json")
+    if page_layout(content, template_of(row)).keys() & {"text_size", "work_space"}:
+        suffix += ".spacing1"
+    if (template_of(row) == "quiz_test" and normalize_variant(variant) == "teacher"
+            and isinstance(content, dict) and content.get("teacher_scoring_notes")):
+        suffix += ".guidance1"
     if template_of(row) == "homework_packet" and isinstance(row.get("content_json"), dict):
         from src.lms_agents.tools.template_renderer import PACKET_WEEK, packet_night_codes
         nights = packet_night_codes(row["content_json"].get("packet_nights"))

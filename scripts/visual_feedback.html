@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none'">
+<title>Lulia · Blind classroom materials review</title><style>
+*{box-sizing:border-box}body{margin:auto;max-width:1536px;padding:12px 3% 38px;background:#f8f6eb;color:#163b31;font:16px/1.47 system-ui,sans-serif}
+header,footer,.row,.pages{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}header{border-bottom:1px solid #b1bfb0;padding:10px 0 16px}
+h1,h2,header b{font-family:Georgia,serif;line-height:1.1;margin:14px 0 8px;font-weight:600;letter-spacing:-.8px}header b{font-size:30px;margin:0}h1{font-size:clamp(25px,4vw,40px)}h2{font-size:26px}p{margin:5px 0 16px}small{font-size:14px;color:#475f54}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}article{background:#fff;padding:15px;border-radius:14px;border:1px solid #cdd1c4}button,select,input,textarea{font:inherit;background:#fff;color:inherit;border:1px solid #819b8d;border-radius:7px;min-height:40px;padding:7px 10px;max-width:100%}button,select{cursor:pointer}button:disabled{opacity:.4;cursor:default}button:enabled:hover,.primary{background:#164838;color:white}.page{width:100%;background:#e6e9df;min-height:335px;display:grid;place-items:center;margin:15px 0;border:none}.page:hover{background:#d7e2d5!important}.page img{width:auto;height:auto;max-height:65vh;max-width:100%;box-shadow:0 4px 14px #12231522}details{border-top:1px solid #dfe4db;margin:10px 0;padding-top:8px}summary{cursor:pointer;font-weight:700}label{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;margin:8px 0;font-size:15px}
+.pad{min-width:0;flex:1 1 160px}.score select{min-width:76px}.verdict{background:#edf3eb;border-radius:8px;padding:12px;font-weight:600}.block{background:#fff0d9;color:#6b310f}.score small{display:block;margin-top:7px}footer{margin-top:18px}textarea{width:100%}dialog{border:0;padding:12px;max-width:97vw;max-height:96vh}dialog::backdrop{background:#092b24cc}dialog img{display:block;max-width:100%;margin-top:8px}dialog button{position:sticky;top:0}
+:focus-visible{outline:3px solid #b84829;outline-offset:2px}@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}article{padding:12px}.page{min-height:210px}}
+</style></head><body>
+<header><b>Lulia</b><select id="resource" aria-label="Choose a comparison"></select><button id="download" class="primary">Download notes</button></header>
+<main><h1 id="title"></h1><p id="prompt"></p>
+<p><small>Private teacher review. Both versions are drafts. Inspect each version. Use the arrows for additional pages and select a page to enlarge. Score each version using the points available for each category. Choose a preference after scoring.</small></p>
+<div class="grid" id="panels"></div>
+<footer><label>Which would you use? <select id="prefer"><option value="">Choose</option><option>A</option><option>B</option><option>Either</option><option>Neither</option></select></label>
+<div id="count" aria-live="polite"></div><button id="next">Next comparison →</button></footer>
+<label for="reason">What influenced your choice? Leave out identifying or student information.</label>
+<textarea id="reason" rows="3" maxlength="1200"></textarea>
+<p id="notice" role="status"></p><small>These are screen previews. Check a physical print before marking print or accessibility quality as verified. Classroom target 85, featured example target 90. Flag factual, answer-key or accessibility failures as critical. A critical defect blocks either rating. Your notes remain in this window until downloaded. This offline review does not publish or approve anything.</small>
+</main><dialog id="dialog" aria-label="Enlarged page"><button id="close">Close</button><img id="zoom" alt=""></dialog>
+<script>
+const pairs=__PAIRS__, $=id=>document.getElementById(id);
+const rubric=__RUBRIC__;
+const state=pairs.map(p=>{
+ if(crypto.getRandomValues(new Uint8Array(1))[0]%2)p.variants.reverse();
+ $('resource').add(new Option(p.title,p.title));
+ return {resource:p.title,preference:'',reason:'',choices:p.variants.map(v=>({id:v.id,scores:Array(7).fill(null),critical:'',viewed:[],pages:v.frames.length}))}
+});
+let pos=0,dirty=false;
+function edited(){dirty=true;$('notice').textContent='';count()}
+function verdict(v){
+ if(v.critical==='yes')return 'Blocked by a critical defect';
+ if(v.critical!=='no'||v.scores.includes(null)||v.viewed.length!==v.pages)return 'Review incomplete';
+ const n=v.scores.reduce((sum,t)=>sum+t,0);return n+' / 100 · '+(n>=90?'Meets featured score target':n>=85?'Meets classroom score target':'Below classroom target')
+}
+function complete(s){return s.choices.every(c=>c.viewed.length===c.pages&&!c.scores.includes(null)&&['no','yes'].includes(c.critical))&&s.preference&&s.reason.trim()}
+function count(){$('count').textContent=state.filter(complete).length+' of '+state.length+' comparisons reviewed'}
+function panel(v,c,key){
+ const a=document.createElement('article');let i=0;
+ a.innerHTML='<div class="row"><h2>Version '+key+'</h2><div class="pages"><button class="left" aria-label="Previous page '+key+'">←</button><span></span><button class="right" aria-label="Next page '+key+'">→</button></div></div><button class="page"><img alt=""></button><details open><summary>Score version '+key+'</summary><div class="score"></div><label>Critical defect? <select class="critical"><option value="">Check</option><option value="no">None found</option><option value="yes">Yes</option><option value="unsure">Unsure</option></select></label></details><div class="verdict" role="status"></div>';
+ const q=x=>a.querySelector(x);
+ function update(){q('.verdict').textContent=verdict(c);q('.verdict').classList.toggle('block',c.critical==='yes');count()}
+ function paint(){const im=q('img');const page=i;im.alt=key+' · Page '+(i+1)+' · '+pairs[pos].title;
+  q('.pages span').textContent=(i+1)+' / '+v.frames.length;q('.left').disabled=i===0;q('.right').disabled=i===v.frames.length-1;
+  im.onload=()=>{if(!c.viewed.includes(page))c.viewed.push(page);update()};
+  im.onerror=()=>{q('.verdict').textContent='Page unavailable. Check the file before scoring.'};im.src=v.frames[page];update()}
+ q('.left').onclick=()=>{i--;paint()};q('.right').onclick=()=>{i++;paint()};
+ q('.page').onclick=()=>{$('zoom').src=v.frames[i];$('zoom').alt=q('img').alt;$('dialog').showModal();$('dialog').scrollTop=0}
+ rubric.forEach(([text,max],j)=>{let label=document.createElement('label'),s=document.createElement('select'),span=document.createElement('span');span.textContent=text+' / '+max;span.className='pad';label.append(span,s);s.add(new Option('—',''));for(let n=0;n<=max;n++)s.add(new Option(n,n));s.value=c.scores[j]??'';s.onchange=()=>{c.scores[j]=s.value===''?null:Number(s.value);edited();update()};q('.score').append(label)});
+ q('.critical').value=c.critical;q('.critical').onchange=e=>{c.critical=e.target.value;edited();update()};paint();return a;
+}
+function show(i){pos=i;const p=pairs[i],s=state[i];$('title').textContent=p.title;$('prompt').textContent=p.prompt;$('resource').selectedIndex=i;$('panels').replaceChildren(...p.variants.map((v,j)=>panel(v,s.choices[j],'AB'[j])));
+ $('prefer').value=s.preference;$('reason').value=s.reason;$('next').disabled=i===pairs.length-1;window.scrollTo(0,0)}
+$('resource').onchange=e=>show(e.target.selectedIndex);$('next').onclick=()=>show(pos+1);$('close').onclick=()=>$('dialog').close();
+$('prefer').onchange=e=>{state[pos].preference=e.target.value;edited()};$('reason').oninput=e=>{state[pos].reason=e.target.value;edited()};
+$('download').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({schema:'lulia-print-feedback-v1',rubric,comparisons:state.map(s=>({...s,complete:!!complete(s),ratings:s.choices.map(verdict)}))},null,2)],{type:'application/json'}));a.download='Lulia-visual-notes.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);dirty=false;$('notice').textContent='Save your downloaded file. Unfinished comparisons are marked incomplete.'}
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}});show(0)
+</script></body></html>

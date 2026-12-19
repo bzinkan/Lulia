@@ -1,5 +1,15 @@
 # Teacher visual audit
 
+## Collecting independent reviews
+
+Use [the offline comparison tool](../scripts/visual_feedback.py) with approved, fictional PNG pages. Pass a list of cases to `render(cases)`. Each case has a unique neutral `title`, a `prompt` and two lists of PNG data URLs called `original` and `revised`. The function returns a standalone HTML review and a facilitator key. Save the key as JSON separately. Give teachers only the review page, without labels, previous scores or the key.
+
+Teachers can inspect each page, enlarge it, score both variants out of 100, flag critical defects and explain their preference. They can download their own notes. Keep the source material and returns private. Leave out names, class details and student data. A physical printing or accessibility judgment still requires checking the actual output.
+
+To summarize separate returns locally, run `python -m scripts.visual_feedback key.json notes-a.json notes-b.json`. The [validator](../tests/test_visual_feedback.py) matches page versions, restores the random A/B order, checks the rubric and recomputes results without printing comments. It rejects duplicate ballots, excludes incomplete preferences and keeps critical flags even on incomplete returns. A score label requires every scored return to reach the threshold and no pending score. One critical flag blocks the variant. Counts describe returned forms. Confirm unique, independent reviewers and examine any disagreement before deciding whether to use a resource. Nothing is sent to a model, activated or published.
+
+## Screen audit
+
 December 18, 2026 · Local production build · Chromium
 
 **The clearest improvement is how quickly teachers can judge a lesson.** The previous homepage led with a globe and placed one Grade 5 worksheet below the workflow explanation. A visitor can now see the actual worksheet in the first screen and switch among four grade bands before opening an account. The largest remaining usability issue is the distance between starting a lesson and seeing its preview on a phone.

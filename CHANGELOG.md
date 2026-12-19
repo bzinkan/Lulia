@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Independent review and destination checks** (2026-12-19). Teachers can compare unlabeled versions offline. The [review tool](docs/TEACHER_VISUAL_AUDIT.md#collecting-independent-reviews) checks page versions and critical flags. Google Forms checks required grids and shared measurement tables before creating a draft. Word retains the approved study reference and respects large-print quiz settings.
+
 - **Five days from one approved request** (2026-12-19). In a Grade 4 trial, all 36 materials completed without a manual edit. Student slides can now repair a question whose answer appears elsewhere in the deck. The teacher can review notes by day and keep track of checks until leaving or refreshing the pack. [Trial details and limitations](docs/K12_ROADMAP_STATUS.md#playground-trial).
 
 - **Measured diagrams and legible print** (2026-12-19). Use the approved dimensions for board grids, paired student diagrams and missing exit-ticket references. Keep the large-print quiz organizer with its introduction and the point total with the last answer.

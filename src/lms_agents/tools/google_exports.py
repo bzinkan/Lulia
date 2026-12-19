@@ -376,6 +376,41 @@ def _match_parts(q: dict) -> tuple[list[str], list[str]] | None:
     return rows, options
 
 
+def _check_unit_quiz_sources(order, content):
+    """Readback can only detect changes after export. Check the public givens before planning."""
+    from src.lms_agents.tools import lesson_tables
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+
+    shared = order.get("lesson_collection")
+    if order.get("package_mode") != "unit" or not isinstance(shared, dict) or not shared.get("record"):
+        return
+    order = {**order, "output_template_id": "quiz_test"}
+    # Inspect only what a student will see. Drawings in private solutions and
+    # teacher corrections do not require an additional diagram on the Form.
+    tasks = []
+    for q in content.get("questions") or []:
+        if isinstance(q, dict):
+            # "On the paper grid" has the same dependency as "on the grid".
+            text = re.sub(r"\bpaper\s+(?=grids?\b)", "", str(q.get("question_text") or ""), flags=re.I)
+            tasks.append({"question_text": text, "visual": q.get("visual")})
+    public = {"questions": tasks}
+    reference = content.get("reference_visual")
+    if isinstance(reference, dict) and not reference.get("teacher_only"):
+        public["reference_visual"] = reference
+    if reason := lesson_tables.authoring_issue(order, public):
+        raise DocxUnavailable(reason)
+
+    # A shared record alone does not require an overview on every quiz. When
+    # explicitly requested, the full original must survive, including its units.
+    if re.search(r"\b(?:give|show|include|provide|print|repeat|keep|display|use)\s+(?:the\s+)?"
+                 r"(?:original|unchanged|full|complete|shared|same)\s+(?:\w+\s+){0,2}table\b",
+                 str(shared.get("visual") or ""), re.I):
+        probe = {"shared_visual": public.get("reference_visual")}
+        lesson_tables.quiz_reference(order, probe)
+        if "reference_visual" not in probe:
+            raise DocxUnavailable("Restore the approved quiz reference table before saving it to Google Forms.")
+
+
 def form_plan(row: dict, *, preview=False) -> dict:
     """What the Form holds, in order, with image sources keyed by question position.
 
@@ -413,6 +448,7 @@ def form_plan(row: dict, *, preview=False) -> dict:
         if guide.get("record_table") or any(isinstance(e, dict) and e.get("visual") for e in examples):
             raise DocxUnavailable("This study guide needs a worked diagram or shared table. Use Word or PDF to keep it with the example.")
     if row.get("output_template_id") == "quiz_test":
+        _check_unit_quiz_sources(row.get("work_order") or {}, content)
         if duration := printed_support.duration_label(content):
             instructions = " · ".join(filter(None, (duration, instructions)))
         record, repeat = printed_support.quiz_table(content, False)
