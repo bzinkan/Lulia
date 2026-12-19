@@ -87,6 +87,7 @@ async def plan_approval(ctx: inngest.Context) -> dict:
     # the event sends stay on the loop because the client's send is async.
     async def _prepare_and_dispatch():
         from src.lms_agents.crews.planning_crew import prepare_plan_materials
+        from src.lms_agents.inngest.functions import unit_recovery
         from src.lms_agents.tools.teacher_guide import event_name
         prep = await asyncio.to_thread(prepare_plan_materials, plan_id, sync_to_classroom)
         materials = prep.get("materials", [])
@@ -96,14 +97,15 @@ async def plan_approval(ctx: inngest.Context) -> dict:
             if any(m["work_order"].get(key) != ctx.event.data.get(key)
                    for key in ("plan_id", "teacher_id", "class_id")):
                 raise inngest.NonRetriableError("Material owner or class differs from the plan")
+            # Version the event, not the approved work order. Older runs keep their original step histories.
+            data = {"assignment_id": m["assignment_id"], "work_order": m["work_order"]}
+            if m.get("source") in ("generate", "generate_fallback") and unit_recovery.eligible(m["work_order"]):
+                data["unit_recovery"] = 1
             # Deterministic id → Inngest dedupes if this step ever re-runs.
             await inngest_client.send(
                 inngest.Event(
                     name=event_name(m["work_order"]),
-                    data={
-                        "assignment_id": m["assignment_id"],
-                        "work_order": m["work_order"],
-                    },
+                    data=data,
                     id=f"plan-{plan_id}-gen-{m['assignment_id']}",
                 )
             )

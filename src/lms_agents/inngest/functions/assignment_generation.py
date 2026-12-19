@@ -13,6 +13,7 @@ This mirrors run_assignment_crew's flow using its phase helpers
 keep them in sync.
 """
 import logging
+from copy import deepcopy
 from uuid import UUID
 
 import inngest
@@ -148,9 +149,16 @@ async def _on_assignment_failure(ctx: inngest.Context) -> None:
 )
 @owned_job("material")
 async def assignment_generation(ctx: inngest.Context) -> dict:
+    from src.lms_agents.inngest.functions import unit_recovery
+
     wo = ctx.event.data["work_order"]
     aid = ctx.event.data["assignment_id"]
     skip_format = ctx.event.data.get("skip_format", False)
+    version = ctx.event.data.get("unit_recovery")
+    approved = None
+    if type(version) is int and version == 1 and not skip_format and unit_recovery.eligible(wo):
+        # Preparation and writing may normalize the working copy in place.
+        approved, wo = wo, deepcopy(wo)
 
     # Preserve the step name so in-flight runs retain their historical reservation.
     @in_thread
@@ -216,6 +224,38 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
         prior_content = result.get("content")
         prior_qa = result.get("qa")
         revision_notes = (result.get("qa") or {}).get("revision_notes")
+
+    # Only a failed draft can enter this step. Never retry the whole job, a provider
+    # exception, a credit failure, a rendering operation or a publication side effect.
+    if approved and (reason := unit_recovery.problem(approved, best)):
+        @in_thread
+        def _recover():
+            from src.lms_agents.crews import assignment_crew as crew
+
+            if not unit_recovery.claim(approved, aid):
+                raise inngest.NonRetriableError("Unit recovery was already claimed or the approval changed.")
+            if check_funds_for(approved, aid):
+                raise inngest.NonRetriableError("Unit recovery is no longer funded or pending.")
+            # Structural failures need a clean response. For a named QA defect keep
+            # the same surgical revision constraints as the main content loop.
+            scoped = reason in ("blocking", "fixed_check")
+            qa = best.get("qa") or {}
+            notes = qa.get("revision_notes") or "Recheck every item against the approved lesson and its key."
+            with _usage(approved, aid), usage_context(retry_call=True):
+                crew.set_stage(aid, "writing")
+                candidate = crew.run_one_attempt(
+                    deepcopy(approved), curriculum_output, pedagogy_brief, teacher_style,
+                    best["content"] if scoped else None, notes,
+                    assignment_id=aid, prior_qa=qa if scoped else None,
+                )
+            checked = candidate.get("qa") or {}
+            if (unit_recovery.problem(approved, candidate) or checked.get("approved") is not True
+                    or not crew.qa_verdict_passes(checked, strict_standards=strict)):
+                raise inngest.NonRetriableError("The unit material still needs review after one recovery.")
+            candidate["qa"] = {**checked, "unit_recovery": {"attempts": 1, "reason": reason}}
+            return candidate
+
+        best = await ctx.step.run("unit-recovery-v1", _recover)
 
     # Use the best attempt's work_order (it carries any content-agent template /
     # question-count mutations) for the remaining steps.

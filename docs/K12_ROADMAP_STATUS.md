@@ -8,6 +8,16 @@ Development branch · December 19, 2026 · [Draft PR 229](https://github.com/bzi
 
 ### Five-day generation check
 
+#### Automatic recovery during generation
+
+New approved units [check measured drawings](../tests/test_unit_grid_authoring.py) before independent review. A clear reference to a named grid can use the approved table directly. Ambiguous, mismatched or unprintable drawings go back to the writer. The [preflight](../tests/test_unit_visual_preflight.py) can target a single broken question without rewriting the others.
+
+An eligible new question sheet that still fails a structural or blocking check can use one additional [worker attempt](../tests/test_unit_worker_recovery.py) before publication. The worker checks the original teacher, class, plan, work order and funds, claims that attempt once and requires a passing independent check. This does not retry exports, provider outages or billing failures. A synthetic five-day approval with six injected defects recovered those six slots in place across 36 jobs. The other 30 needed no recovery. These tests do not score the educational content of a live run.
+
+The [trial guard](../tests/test_trial_settlement.py) freezes a reviewed set of 429 earlier completed receipts alongside the garden unit. The authorized 125% reserve applies only to those verified receipts. The playground test can borrow up to $12 of released checking capacity for writing while keeping the cumulative $100 ceiling and outstanding holds. These adjustments do not change teacher charges.
+
+#### Earlier garden trial
+
 A fictional fourth-grade class requested a complete garden measurement unit. Desktop and phone browser tests captured matching request and approval bodies with simulated responses. The captured bodies went separately through an authenticated local API, real Inngest queue and grant-limited OpenAI transport. The planner preserved the four measurements on all five days. Before approval there were zero assignments. Approval started 36 jobs across 12 formats. The live run reached 31 completed jobs, including one with a blocking review. Five writing jobs remained unresolved at the spending stop. No live package was released.
 
 The check exposed a five-meter edge drawn with four intervals, a quiz timing mismatch and a homework schedule that extended past Thursday. Regression tests cover [exact named grids](../tests/test_rectangle_grid.py), [the shared printable](../tests/test_rectangle_plate.py), [approval and timing](../tests/test_package_activity_guidance.py), [homework nights](../tests/test_packet_selected_nights.py) and [retrying a blocked original](../tests/test_pack_retry_blocked.py). A separate local rendering exercise used corrected content, five test fixtures and simulated model checks. It is evidence for file delivery only. A fully live repeat and independent teacher review are still required.

@@ -91,12 +91,20 @@ def instructions(order):
         role += (" When assessing how students choose an action, describe the available actions neutrally. "
                  "Leave which action fits each purpose for students to decide. Keep directions and vocabulary "
                  "free of solution hints. If referring to a grid, include its visual with that question.")
-    if kind in ("warm_up", "exit_ticket", "worksheet", "student_slides"):
-        if detail := rectangle_grid.guidance(order.get("lesson_collection")):
-            if kind != "worksheet":
-                role = role.replace("Use self-contained text only.", "Write a self-contained task.")
-            role += detail
-    else:
+    if kind in rectangle_grid.GRID_TASKS and (detail := rectangle_grid.guidance(order.get("lesson_collection"))):
+        if kind != "worksheet":
+            role = role.replace("Use self-contained text only.", "Write a self-contained task.")
+        role += detail
+        if kind in ("homework_packet", "task_cards"):
+            role += (" Keep every card or nightly problem short. Prefer plain measurements. "
+                     "A task that needs a diagram may use one small named grid with the question.")
+        if kind == "study_guide":
+            role += (" In scaffolds, use vocabulary_box as a list, worked_examples as a list of "
+                     "problem and steps objects, and graphic_organizer with title and steps. "
+                     "Use words and measurements for the example. Put any grids on practice questions.")
+        if kind == "student_slides":
+            role += " Use no paper tasks. Students must be able to answer entirely by typing."
+    elif kind not in ("warm_up", "exit_ticket", "worksheet", "student_slides"):
         role += (" Use words and numbers only, no text diagrams, typed tables or repeated squares. "
                  "Never refer to maps, grids or figures that are not printed. Keep each answer and scoring note brief.")
     return (

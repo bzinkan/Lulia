@@ -94,6 +94,16 @@ def _tables(value):
             yield from _tables(child)
 
 
+def authoring_issue(order, content):
+    """Check new measured-unit drafts before a model is asked to judge them."""
+    if not order or order.get("package_mode") != "unit" or not isinstance(content, dict):
+        return None
+    from src.lms_agents.tools import rectangle_grid
+    shared = order.get("lesson_collection")
+    kind = order.get("delivery") or order.get("output_template_id")
+    return rectangle_grid.authoring_issue(shared, content, kind) or issue(order, content)
+
+
 def issue(order, content):
     """A cumulative item may use any approved day, but never mix conflicting rows within a table."""
     if not order or not order.get("package_mode"):

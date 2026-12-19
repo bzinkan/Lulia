@@ -352,3 +352,184 @@ def test_unit_buffer_marker_requires_known_policy_and_unit_allocation(db, sql):
         guard.exposure(db)
     with pytest.raises(ValueError, match="Unknown trial"):
         guard.authorize_unit_buffer(db)
+
+
+# The earlier package cohort has its own explicit opt-in. All test receipts
+# below are synthetic, including their prompt IDs and reported token counts.
+FIELD = "writing/gpt-6.2-astra/pack-Field19/" + "f" * 64
+PREVIOUS = IDENTIFIER.replace("pack-test", "pack-G5")[:-64]
+EARLIER = BUFFERED + 80_000
+EARLIER_ADJUSTED = (EARLIER * 5 + 7) // 8
+
+
+def earlier(db, count=429, extra=20_000):
+    garden(db)
+    rows = []
+    for number in range(count):
+        digest = f"{number:064x}"
+        data = deepcopy(RESPONSE)
+        data.update(case="pack-G5", prompt_sha256=digest, input=101 + extra)
+        data["usage"].update(input_tokens=101 + extra, total_tokens=121 + extra)
+        rows.append((PREVIOUS + digest, "checking", 100_000, json.dumps(data)))
+    with db:
+        db.executemany("INSERT INTO costs(id,stage,reserved,result) VALUES (?,?,?,?)", rows)
+    guard.authorize_unit_buffer(db)
+
+
+def freeze(db):
+    earlier(db)
+    digest = guard.prior_package_digest(db)
+    guard.authorize_prior_package_buffer(db, expected_digest=digest)
+    return digest
+
+
+def test_prior_package_review_is_explicit_idempotent_and_read_only(db):
+    earlier(db)
+    with db:
+        db.execute("INSERT INTO costs VALUES (?,?,?,NULL)", (PREVIOUS + "b" * 64, "checking", 9_000))
+        db.execute("INSERT INTO costs VALUES (?,?,?,?)", (PREVIOUS + "c" * 64, "checking", 8_000, "{}"))
+    before = db.execute("SELECT * FROM costs ORDER BY id").fetchall()
+    settlements = db.execute("SELECT * FROM package_settlements ORDER BY id").fetchall()
+    db.execute("PRAGMA query_only=ON")
+    digest = guard.prior_package_digest(db)
+    assert guard.exposure(db)["checking"] == EARLIER * 429 + GARDEN_BUFFERED + 17_000
+    db.execute("PRAGMA query_only=OFF")
+    with pytest.raises(ValueError, match="fingerprint"):
+        guard.authorize_prior_package_buffer(db, expected_digest="0" * 64)
+    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='trial_prior_buffer'").fetchone()
+    guard.authorize_prior_package_buffer(db, expected_digest=digest)
+    guard.authorize_prior_package_buffer(db, expected_digest=digest)
+    assert guard.exposure(db)["checking"] == EARLIER_ADJUSTED * 429 + GARDEN_BUFFERED + 17_000
+    assert db.execute("SELECT * FROM costs ORDER BY id").fetchall() == before
+    assert db.execute("SELECT * FROM package_settlements ORDER BY id").fetchall() == settlements
+    # A receipt that arrives after the snapshot keeps 2x, even for the garden.
+    with db:
+        data = dict(RESPONSE, case="pack-G5", prompt_sha256="b" * 64)
+        db.execute("UPDATE costs SET result=? WHERE id=?", (json.dumps(data), PREVIOUS + "b" * 64))
+    garden(db, dict(GARDEN, prompt_sha256="d" * 64), GARDEN_ID[:-64] + "d" * 64)
+    guard.authorize_prior_package_buffer(db, expected_digest=digest)
+    assert guard.exposure(db)["checking"] == EARLIER_ADJUSTED * 429 + GARDEN_BUFFERED + 8_000 + 2 * BUFFERED
+
+
+@pytest.mark.parametrize("count", [428, 430])
+def test_prior_cohort_requires_exactly_429_previously_verified_receipts(db, count):
+    earlier(db, count)
+    with pytest.raises(ValueError, match="unexpected"):
+        guard.prior_package_digest(db)
+
+
+def test_prior_approval_is_atomic_when_a_hold_changes_after_review(db):
+    earlier(db)
+    digest = guard.prior_package_digest(db)
+    with db:
+        db.execute("UPDATE costs SET reserved=90000 WHERE id=?", (PREVIOUS + "0" * 64,))
+    with pytest.raises(ValueError, match="fingerprint"):
+        guard.authorize_prior_package_buffer(db, expected_digest=digest)
+    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='trial_prior_buffer'").fetchone()
+
+
+@pytest.mark.parametrize("sql", [
+    "UPDATE costs SET reserved=1 WHERE id LIKE '%pack-G5%'",
+    "UPDATE costs SET result='{}' WHERE id LIKE '%pack-G5%'",
+    "DELETE FROM costs WHERE id LIKE '%pack-G5%'",
+    "UPDATE package_settlements SET liability=1 WHERE id LIKE '%pack-G5%'",
+    "DELETE FROM package_settlements WHERE id LIKE '%pack-G5%'",
+    "DELETE FROM trial_unit_buffer", "DELETE FROM trial_prior_buffer",
+    "UPDATE trial_prior_buffer SET ids='[]'", "UPDATE trial_prior_buffer SET digest='changed'",
+    "UPDATE trial_prior_buffer SET profile='changed'", "UPDATE trial_prior_buffer SET ids='{}'",
+])
+def test_damaged_prior_evidence_blocks_the_next_dispatch(db, sql):
+    digest = freeze(db)
+    with db:
+        db.execute(sql)
+    with pytest.raises(ValueError):
+        guard.reserve_unit_checked(db, "writing", FIELD, 1, BALANCE)
+    with pytest.raises(ValueError):
+        guard.authorize_prior_package_buffer(db, expected_digest=digest)
+    assert db.execute("SELECT 1 FROM costs WHERE id=?", (FIELD,)).fetchone() is None
+
+
+def test_field_requires_separate_approval_before_the_first_field_hold(db):
+    earlier(db)
+    digest = guard.prior_package_digest(db)
+    with pytest.raises(ValueError, match="approved"):
+        guard.authorize_field_transfer(db, expected_digest=digest)
+    guard.authorize_prior_package_buffer(db, expected_digest=digest)
+    with pytest.raises(ValueError, match="approved"):
+        guard.authorize_field_transfer(db, expected_digest="wrong")
+    assert guard.reserve_unit_checked(db, "writing", FIELD, 500, BALANCE)
+    with pytest.raises(ValueError, match="retroactively"):
+        guard.authorize_field_transfer(db, expected_digest=digest)
+    assert guard.field_transfer_used(db) == 0
+
+
+def field_ready(db):
+    digest = freeze(db)
+    # Previous writing holds already use the entire shared calibration transfer.
+    assert guard.reserve_unit_checked(db, "writing", "older", trial.CAPS["writing"] + 9_500_000, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", FIELD, 1, BALANCE)
+    guard.authorize_field_transfer(db, expected_digest=digest)
+    return digest
+
+
+def test_field_transfer_is_dynamic_case_specific_and_never_expands_grant(db):
+    digest = field_ready(db)
+    baseline = guard.exposure(db)
+    assert guard.field_transfer_used(db) == 0
+    for key in ("other", FIELD.replace("Field19", "Field190"), FIELD[:-1], FIELD.replace("astra", "sol")):
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_unit_checked(db, "writing", key, 1, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", FIELD, 12_000_001, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", FIELD, 12_000_000, sum(baseline.values()) + 11_999_999)
+    assert guard.reserve_unit_checked(db, "writing", FIELD, 12_000_000, BALANCE)
+    guard.authorize_field_transfer(db, expected_digest=digest)
+    assert guard.field_transfer_used(db) == 12_000_000
+    assert guard.exposure(db)["writing"] == baseline["writing"] + 12_000_000
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "checking", "conflict", CAP - baseline["checking"] - 11_999_999, BALANCE)
+    with db:
+        data = dict(RESPONSE, case="pack-Field19", model="gpt-6.2-astra", resolved_model="gpt-6.2-astra",
+                    prompt_sha256="f" * 64)
+        db.execute("UPDATE costs SET result=? WHERE id=?", (json.dumps(data), FIELD))
+    # Fresh Astra receipts keep 2x, and unused transfer immediately returns to checking.
+    assert guard.field_transfer_used(db) == BUFFERED * 4
+    assert guard.reserve_unit_checked(db, "checking", "conflict", CAP - baseline["checking"] - BUFFERED * 4, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "checking", "one-too-many", 1, BALANCE)
+
+
+def test_existing_checking_holds_cannot_be_spent_twice(db):
+    field_ready(db)
+    assert guard.reserve_unit_checked(db, "checking", "other", CAP - guard.exposure(db)["checking"] - 400, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", FIELD, 401, BALANCE)
+    assert guard.reserve_unit_checked(db, "writing", FIELD, 400, BALANCE)
+    assert guard.field_transfer_used(db) == 400
+
+
+def test_field_cannot_borrow_more_than_actual_prior_checking_release(db):
+    earlier(db, extra=0)
+    digest = guard.prior_package_digest(db)
+    guard.authorize_prior_package_buffer(db, expected_digest=digest)
+    guard.authorize_field_transfer(db, expected_digest=digest)
+    assert guard.reserve_unit_checked(db, "writing", "older", trial.CAPS["writing"] + 9_500_000, BALANCE)
+    released = 429 * (BUFFERED - GARDEN_BUFFERED)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", FIELD, released + 1, BALANCE)
+    assert guard.reserve_unit_checked(db, "writing", FIELD, released, BALANCE)
+    assert guard.field_transfer_used(db) == released
+
+
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM trial_field_transfer", "UPDATE trial_field_transfer SET digest='changed'",
+    "UPDATE trial_field_transfer SET profile='changed'", "DROP TABLE trial_prior_buffer",
+])
+def test_field_marker_is_bound_to_previous_approval(db, sql):
+    field_ready(db)
+    with db:
+        db.execute(sql)
+    with pytest.raises(ValueError, match="field transfer"):
+        guard.reserve_unit_checked(db, "writing", FIELD, 1, BALANCE)

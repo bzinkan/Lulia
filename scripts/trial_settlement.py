@@ -3,7 +3,8 @@
 The original ledger retains every maximum reservation. Only completed package
 responses with a consistent provider receipt can replace a hold in the exposure
 calculation. Keep twice the uncached price including cache write premiums
-by default. Only the explicitly authorized garden unit can use 125% instead.
+by default. A separate opt-in can freeze the 125% garden policy and extend it
+to an explicitly reviewed snapshot of prior package responses.
 Verify the linked project and promotional balance before running a trial.
 Never infer an account balance from this local spending limit.
 """
@@ -23,6 +24,12 @@ from src.lms_agents.config.pricing import llm_price_per_mtok
 _UNIT_TRANSFER = 9_500_000
 _UNIT_CASE = "pack-AU19"
 _BUFFER_PROFILE = f"{_UNIT_CASE}-125pct-v1"
+_PRIOR_PROFILE = "prior-packages-125pct-v1"
+_PRIOR_CASES = {"pack-G5", "pack-T5", "pack-R5", "pack-L22", "pack-B8", "pack-PS19"}
+_PRIOR_COUNT = 429
+_FIELD_PROFILE = "pack-Field19-writing-v1"
+_FIELD_LIMIT = 12_000_000
+_FIELD_WRITE = re.compile(r"writing/gpt-6\.2-astra/pack-Field19/[a-f0-9]{64}")
 
 # The package broker uses standard text pricing, no tools or service-tier premium.
 # A change to the price table requires an explicit review of historical costs.
@@ -100,9 +107,111 @@ def authorize_unit_buffer(db: sqlite3.Connection) -> None:
             db.execute("INSERT INTO trial_unit_buffer(profile) VALUES (?)", (_BUFFER_PROFILE,))
 
 
+def _package_snapshot(db, membership=None):
+    """Bind IDs, original holds, receipt hashes and immutable 2x liabilities together."""
+    records = []
+    prior_count = 0
+    selected = set(membership) if membership is not None else None
+    for row in db.execute("""SELECT c.id, c.stage, c.reserved, p.result_digest, p.liability
+                             FROM costs c JOIN package_settlements p ON c.id=p.id ORDER BY c.id"""):
+        key = row[0]
+        if selected is not None and key not in selected:
+            continue
+        parts = key.split("/") if isinstance(key, str) else []
+        if len(parts) != 4:
+            raise ValueError("Invalid settled package ID")
+        if parts[2] in _PRIOR_CASES:
+            prior_count += 1
+        elif parts[2] != _UNIT_CASE:
+            continue
+        records.append(tuple(row))
+    ids = [r[0] for r in records]
+    if prior_count != _PRIOR_COUNT or (membership is not None and ids != membership):
+        raise ValueError("Missing or unexpected prior package receipts")
+    digest = hashlib.sha256(json.dumps(records, separators=(",", ":")).encode()).hexdigest()
+    return digest, ids
+
+
+def _prior_buffer(db, unit_buffer):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_prior_buffer'").fetchone():
+        return None
+    marker = db.execute("SELECT profile, digest, ids FROM trial_prior_buffer").fetchall()
+    if not unit_buffer or len(marker) != 1 or marker[0][0] != _PRIOR_PROFILE:
+        raise ValueError("Unknown prior package buffer. Review the ledger.")
+    _, expected, raw = marker[0]
+    ids = json.loads(raw) if isinstance(raw, str) else None
+    if not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
+        raise ValueError("Invalid prior package receipt list")
+    digest, _ = _package_snapshot(db, ids)
+    if digest != expected:
+        raise ValueError("A frozen prior package receipt changed. Review the ledger.")
+    return digest, set(ids)
+
+
+def prior_package_digest(db: sqlite3.Connection) -> str:
+    """Read-only fingerprint for independent review before authorizing the one-time extension."""
+    if not _unit_buffer_active(db):
+        raise ValueError("The prior package buffer requires the original garden unit buffer.")
+    # Validate every receipt against raw results, including any not in the snapshot.
+    exposure(db)
+    frozen = _prior_buffer(db, True)
+    return frozen[0] if frozen else _package_snapshot(db)[0]
+
+
+def authorize_prior_package_buffer(db: sqlite3.Connection, *, expected_digest: str) -> None:
+    """Freeze previously settled calls only. All subsequent calls keep the default 2x buffer."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not isinstance(expected_digest, str) or expected_digest != prior_package_digest(db):
+            raise ValueError("Prior package review fingerprint mismatch")
+        if _prior_buffer(db, True):
+            return
+        _, ids = _package_snapshot(db)
+        db.execute("""CREATE TABLE trial_prior_buffer (
+                   profile TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL, ids TEXT NOT NULL)""")
+        db.execute("INSERT INTO trial_prior_buffer VALUES (?, ?, ?)",
+                   (_PRIOR_PROFILE, expected_digest, json.dumps(ids)))
+
+
+def _field_enabled(db, frozen):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_field_transfer'").fetchone():
+        return False
+    rows = db.execute("SELECT profile, digest FROM trial_field_transfer").fetchall()
+    if not frozen or len(rows) != 1 or tuple(rows[0]) != (_FIELD_PROFILE, frozen[0]):
+        raise ValueError("Unknown field transfer or missing prior receipt approval")
+    return True
+
+
+def authorize_field_transfer(db: sqlite3.Connection, *, expected_digest: str) -> None:
+    """Allow only new Field19 writing to borrow up to $12 of released prior checking exposure."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        frozen = _prior_buffer(db, _unit_buffer_active(db))
+        if not frozen or expected_digest != frozen[0]:
+            raise ValueError("Field transfer requires the approved prior receipt fingerprint")
+        exposure(db)
+        if _field_enabled(db, frozen):
+            return
+        if db.execute("SELECT 1 FROM costs WHERE id LIKE '%/pack-Field19/%'").fetchone():
+            raise ValueError("Cannot retroactively transfer funds to existing field reservations")
+        db.execute("CREATE TABLE trial_field_transfer (profile TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL)")
+        db.execute("INSERT INTO trial_field_transfer VALUES (?, ?)", (_FIELD_PROFILE, expected_digest))
+
+
+def _field_amount(used, field_writing, released):
+    # Never spend the same headroom twice. Only subtract from genuinely unused
+    # checking capacity. The shared $9.50 transfer is accounted for separately.
+    return min(field_writing, released, _FIELD_LIMIT,
+               max(0, used["writing"] - CAPS["writing"]),
+               max(0, CAPS["checking"] - used["checking"]))
+
+
 def _exposure(db, *, record):
     totals = dict.fromkeys(CAPS, 0)
     unit_buffer = _unit_buffer_active(db)
+    frozen = _prior_buffer(db, unit_buffer)
+    field_enabled = _field_enabled(db, frozen)
+    field_writing = released = 0
     receipts = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='package_settlements'").fetchone():
         receipts = {key: (digest, liability) for key, digest, liability in
@@ -121,17 +230,29 @@ def _exposure(db, *, record):
         # Keep the receipt's original 2x liability immutable. _charge verifies
         # the exact stage/model/case/digest key before any adjustment. Use 5/8
         # of that 2x amount for a 125% hold, rounding each response upward.
-        if unit_buffer and charge is not None and key.split("/")[2] == _UNIT_CASE:
-            charge = (5 * charge + 7) // 8
-        totals[stage] += held if charge is None else charge
+        if unit_buffer and charge is not None and (
+                key in frozen[1] if frozen else key.split("/")[2] == _UNIT_CASE):
+            adjusted = (5 * charge + 7) // 8
+            if field_enabled and stage == "checking" and key.split("/")[2] in _PRIOR_CASES:
+                released += charge - adjusted
+            charge = adjusted
+        cost = held if charge is None else charge
+        totals[stage] += cost
+        if field_enabled and stage == "writing" and _FIELD_WRITE.fullmatch(key):
+            field_writing += cost
     if receipts:
         raise ValueError("A settled package reservation is missing from the trial ledger")
-    return totals
+    return totals, field_writing, released
 
 
 def exposure(db: sqlite3.Connection) -> dict[str, int]:
     """Current exposure by stage, in integer microdollars. Does not write."""
-    return _exposure(db, record=False)
+    return _exposure(db, record=False)[0]
+
+
+def field_transfer_used(db: sqlite3.Connection) -> int:
+    """Read-only amount currently borrowed from checking, in microdollars."""
+    return _field_amount(*_exposure(db, record=False))
 
 
 def reserve_checked(db: sqlite3.Connection, stage: str, key: str, amount: int, available: int) -> bool:
@@ -159,8 +280,13 @@ def _reserve_checked(db, stage, key, amount, available, *, unit):
             caps = CAPS | {"calibration": CAPS["calibration"] - _UNIT_TRANSFER}
         db.execute("""CREATE TABLE IF NOT EXISTS package_settlements (
                    id TEXT PRIMARY KEY, result_digest TEXT NOT NULL, liability INTEGER NOT NULL)""")
-        used = _exposure(db, record=True)
+        used, field_writing, released = _exposure(db, record=True)
         used[stage] += amount
+        if unit and released:
+            if stage == "writing" and _FIELD_WRITE.fullmatch(key):
+                field_writing += amount
+            shift = _field_amount(used, field_writing, released)
+            caps = caps | {"writing": CAPS["writing"] + shift, "checking": CAPS["checking"] - shift}
         transferred = sum(max(0, used[s] - cap) for s, cap in caps.items() if s != "calibration")
         if (used["calibration"] > caps["calibration"] or transferred > (_UNIT_TRANSFER if unit else 0)
                 or sum(used.values()) > min(available, 100_000_000)):

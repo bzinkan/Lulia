@@ -1,0 +1,84 @@
+"""One pre-publication repair for original, approved unit question sheets."""
+from __future__ import annotations
+
+from psycopg2.extras import Json
+
+
+def eligible(order: dict) -> bool:
+    from src.lms_agents.tools.lesson_collection import ADAPTABLE
+
+    return (order.get("package_mode") == "unit" and bool(order.get("lesson_collection"))
+            and order.get("output_template_id") in ADAPTABLE | {"vocab_cards"}
+            and not any(order.get(k) for k in (
+                "prepared", "quarantined", "source_assignment_id", "week_version_profile",
+                "browser_material", "interactive_template_id", "reader_source", "humanities_activity")))
+
+
+def problem(order: dict, result: dict) -> str | None:
+    """Catch structural store failures and hard QA holds, never minor review notes."""
+    from src.lms_agents.crews import assignment_crew as crew
+    from src.lms_agents.tools import lesson_tables, week_figures
+
+    content, key, qa = result.get("content") or {}, result.get("rubric") or {}, result.get("qa") or {}
+    questions = content.get("questions")
+    if not isinstance(questions, list) or len(questions) != order["question_count"]:
+        return "question_count"
+    if crew._package_key_issues(order, content, key):
+        return "assessment_key"
+    if lesson_tables.issue(order, content):
+        return "lesson_record"
+    if week_figures.letter_problems(content)[0]:
+        return "figure_letters"
+    if any(isinstance(d, dict) and d.get("severity") == "blocking" for d in qa.get("defects") or ()):
+        return "blocking"
+    checks = qa.get("checks") or {}
+    if any(isinstance(checks.get(k), dict) and checks[k].get("pass") is False for k in crew.QA_FIXED_CHECKS):
+        return "fixed_check"
+    return None
+
+
+def claim(order: dict, aid: str) -> bool:
+    """Commit before any recovery call. A crash after this point must never spend twice.
+
+    Only a new untouched row has empty files. Both publication and the normal terminal
+    failure callback replace this temporary marker with their actual result.
+    """
+    from src.lms_agents.tools import db, pack_changes, unit_brief
+    from src.lms_agents.tools.google_integration_sync import transaction
+
+    actor, owner = db._principal.get()
+    if not eligible(order) or actor != "teacher" or not owner or owner != order.get("teacher_id"):
+        return False
+    with transaction() as cur:
+        cur.execute(
+            """SELECT p.plan_data, a.work_order_id, a.work_order, a.assigned_date, a.output_template_id, a.status
+                 FROM assignments a JOIN lesson_plans p
+                   ON a.plan_id=p.plan_id AND a.teacher_id=p.teacher_id AND a.class_id=p.class_id
+                 JOIN classes c ON c.class_id=p.class_id AND c.teacher_id=p.teacher_id
+                WHERE a.assignment_id=%s AND p.teacher_id=%s AND p.class_id=%s AND p.plan_id=%s
+                  AND p.status='generating' AND p.approved_at IS NOT NULL
+                  AND c.archived_at IS NULL AND c.grade_level=%s AND c.subject=%s
+                  AND a.version=1 AND a.source_assignment_id IS NULL AND a.prepared_at IS NULL
+                  AND a.approved_at IS NULL AND a.approval_status='unreviewed' AND a.shared_at IS NULL
+                  AND a.visibility='private' AND a.key_corrections='{}'::jsonb AND COALESCE(a.use_count,0)=0
+                  AND a.status='generating' AND COALESCE(a.file_paths,'{}'::jsonb)='{}'::jsonb
+                FOR NO KEY UPDATE OF a FOR SHARE OF p,c""",
+            (aid, owner, order["class_id"], order["plan_id"], order["grade_level"], order["subject"]),
+        )
+        row = cur.fetchone()
+        if not row or not pack_changes._matches_retry_order(row, order):
+            return False
+        data = row["plan_data"]
+        try:
+            if not unit_brief._verified(data, order, aid):
+                return False
+            slot = next(m for m in data["generation_progress"]["materials"] if m["assignment_id"] == aid)
+            if slot.get("source") not in ("generate", "generate_fallback") or slot.get("revision_action"):
+                return False
+        except (KeyError, ValueError, TypeError, AttributeError, IndexError, StopIteration):
+            return False
+        cur.execute("""UPDATE assignments SET file_paths=%s
+                       WHERE assignment_id=%s AND teacher_id=%s AND class_id=%s AND plan_id=%s
+                         AND status='generating' AND COALESCE(file_paths,'{}'::jsonb)='{}'::jsonb""",
+                    (Json({"unit_recovery_claim": 1}), aid, owner, order["class_id"], order["plan_id"]))
+        return cur.rowcount == 1

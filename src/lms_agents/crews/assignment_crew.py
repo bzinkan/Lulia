@@ -265,6 +265,10 @@ def revision_targets(qa: dict | None) -> set[int] | None:
     checks = qa.get("checks") or {}
     failed = {n for n in QA_FIXED_CHECKS if isinstance(checks.get(n), dict) and checks[n].get("pass") is False}
     targets = set()
+    # A preflight rejection names the single unrenderable question before the
+    # independent review. Leave all other questions alone during that repair.
+    if failed == {"structured_visual"} and qa.get("visual_preflight") is True:
+        failed = set()
     if failed:
         if failed != {"assessment_plan"}:
             return None
@@ -2183,7 +2187,7 @@ Use an actual supported visual only where the format can print it. Return only t
         result = {"title": _fallback_title, "raw_content": str(response)}
 
     if work_order.get("package_mode") == "unit" and shared:
-        rectangle_grid.bind(shared, result)
+        rectangle_grid.bind(shared, result, order=work_order)
     # Derive count pictures from the visible table before it goes to the checker.
     if template_id == "worksheet":
         from src.lms_agents.tools.visual_renderer import table_quantities
@@ -2504,6 +2508,25 @@ def _video_evidence_failed(qa: dict) -> bool:
                for defect in qa.get("defects") or [])
 
 
+def _unit_visual_rejection(work_order, content):
+    """Route an impossible drawing back to the writer without paying a judge for that draft."""
+    if work_order.get("package_mode") != "unit" or not isinstance(content, dict):
+        return None
+    issue = lesson_tables.authoring_issue(work_order, content)
+    if not issue:
+        return None
+    match = re.match(r"Question ([1-9]\d*)\b", issue)
+    number = int(match[1]) if match else None
+    fix = ("Use the exact approved record. " + issue
+           + " Keep the learning goal, correct the affected key, and remove unsupported typed drawings.")
+    defect = {"kind": "picture_mismatch", "severity": "blocking", "question": number,
+              "what": issue, "fix": fix}
+    return {"score": 0, "approved": False, "visual_preflight": True, "defects": [defect],
+            "summary": "Drawing needs repair before independent review.",
+            "checks": {"structured_visual": {"pass": False, "notes": issue}},
+            "issues": [issue], "revision_notes": fix}
+
+
 def run_qa_agent(
     client: OpenAIMessagesClient,
     work_order: dict,
@@ -2524,6 +2547,8 @@ def run_qa_agent(
     `topic_scope` is passed on.
     """
     log.info("[QA Agent] Auditing content...")
+    if rejection := _unit_visual_rejection(work_order, content_output):
+        return rejection
 
     grade = work_order.get("grade_level")
     subject = work_order.get("subject")

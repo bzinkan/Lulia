@@ -6,9 +6,14 @@ import re
 
 from src.lms_agents.tools import rectangle_plate
 
+# Keep the existing download contract for older approved copies. Only new drafts
+# can be sent back to the writer for spaced tiles, solution text and scaffolds.
 _DRAWING = re.compile(r"[\u2500-\u257f]{2}|[□▢]{2}|[+|][-=]{2,}[+|]")
+_SQUARE = r"[□▢■▣▪▫◻◼⬜⬛]"
+_TYPED_GRID = re.compile(_DRAWING.pattern + "|" + _SQUARE + r"[\s\ufe0f]*" + _SQUARE)
 _COUNT_ROWS = re.compile(
-    r"\b(?:how many|number of|count(?: the)?)(?: (?:full|complete|equal|horizontal))? rows\b", re.I)
+    r"\b(?:how many|number of|count(?: the)?)(?: (?:full|complete|equal|horizontal|vertical))? (?:rows|columns)\b",
+    re.I)
 
 
 def guidance(shared):
@@ -22,7 +27,9 @@ def guidance(shared):
         'When pupils must count the rows, set "count_rows":true to give a countable description. '
         'No arrows, numbers or side labels are printed. State the unit and all other givens in words. '
         'Ask about the visible grid or explicitly ask for a sketch on paper. Do not ask pupils to draw on a typed slide. '
-        'Do not use character art, repeated squares, typed tables or Markdown even if the plan asks for a diagram.'
+        'Use the visual field on the same question, never a picture in the prompt or scaffolds. '
+        'For sketch tasks state the measurements and ask pupils to make their own model instead of showing it. '
+        'Do not use character art, repeated squares, typed tables or Markdown in questions, keys or examples.'
     )
 
 
@@ -52,15 +59,128 @@ def _bound(dimensions, visual):
     return exact
 
 
-def bind(shared, content):
-    """Derive named measurements before independent review, ignoring authored geometry and labels."""
-    for question in content.get("questions") or []:
-        visual = question.get("visual") if isinstance(question, dict) else None
+GRID_TASKS = {"worksheet", "warm_up", "exit_ticket", "study_guide", "task_cards",
+              "homework_packet", "student_slides", "quiz_test", "slide_deck"}
+# A request to sketch is not a reference to an existing picture. Only infer
+# geometry from an explicit reference, never from the lesson title or answer.
+_DRAW_OWN = re.compile(r"\b(?:draw|sketch|make|create|construct) (?:[\w’'-]+ ){0,4}grids?\b", re.I)
+_READ_GRID = re.compile(
+    r"\b(?:(?:this|the|these|both|shown|given|printed|unit|square) grids?|"
+    r"grids? (?:for|of|below|above|shown)|[\w.-]+['’]s grids?)\b", re.I)
+_EDGE_MARKS = re.compile(
+    r"\b(?:neighboring|consecutive|adjacent) (?:dots|marks)|\b(?:dots|marks) (?:at|along) (?:each|every)\b", re.I)
+
+
+def _mentions(dimensions, stem):
+    # Keep mention order. Do not silently disambiguate overlapping row names.
+    found = []
+    for name, _, _ in dimensions[1]:
+        if match := re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", stem, re.I):
+            found.append((match.start(), name))
+    return [name for _, name in sorted(found)]
+
+
+def _named_grid(text, name):
+    label = re.escape(name)
+    return re.search(rf"\b(?:{label}(?:['’]s)? (?:unit )?grids?|grids? (?:for|of) {label})\b", text, re.I)
+
+
+def _needs_grid(text, names):
+    if _DRAW_OWN.search(text) and not re.search(r"\b(?:on|in|using) (?:the |\w+['’]s )?grid\b", text, re.I):
+        return False
+    return _READ_GRID.search(text) or any(_named_grid(text, name) for name in names)
+
+
+def _implied(dimensions, text):
+    names = _mentions(dimensions, text)
+    if (not names or not _needs_grid(text, names) or re.search(r"\b(?:or|either)\b", text, re.I)
+            or not _named_grid(text, names[0])):
+        return None
+    if len(names) == 1 and re.search(r"\bgrid\b", text, re.I):
+        return {"type": "rectangle_grid", "name": names[0]}
+    if len(names) == 2 and re.search(rf"\bgrids (?:for|of) {re.escape(names[0])} and {re.escape(names[1])}\b",
+                                     text, re.I):
+        return {"type": "rectangle_grid", "name": names[0], "compare": names[1]}
+
+
+def _slots(content, kind):
+    for n, q in enumerate(content.get("questions") or [], 1):
+        if isinstance(q, dict):
+            yield f"Question {n}", q, str(q.get("question_text") or "")
+    sc = content.get("scaffolds")
+    if kind == "study_guide" and isinstance(sc, dict) and isinstance(sc.get("worked_examples"), list):
+        for n, item in enumerate(sc["worked_examples"], 1):
+            if isinstance(item, dict):
+                yield f"The worked example {n}", item, str(item.get("problem") or "")
+
+
+def bind(shared, content, *, order=None):
+    """Build exact diagrams before review. Leave questions, answers and external art intact."""
+    dimensions = rectangle_plate.dimensions(shared)
+    kind = (order or {}).get("delivery") or (order or {}).get("output_template_id")
+    infer = dimensions and kind in GRID_TASKS and order.get("package_mode") == "unit"
+    for _, item, text in _slots(content, kind):
+        visual = item.get("visual")
+        if infer and visual is None:
+            visual = _implied(dimensions, text)
         if isinstance(visual, dict) and visual.get("type") == "rectangle_grid":
-            exact = _bound(rectangle_plate.dimensions(shared), visual)
-            if exact and _COUNT_ROWS.search(str(question.get("question_text") or "")):
+            exact = _bound(dimensions, visual)
+            if exact and _COUNT_ROWS.search(text):
                 exact["count_rows"] = True
-            question["visual"] = exact or {"type": "rectangle_grid"}
+            if exact and infer and _EDGE_MARKS.search(text):
+                exact["edge_dots"] = True
+            item["visual"] = exact or {"type": "rectangle_grid"}
+
+
+def _typed(value):
+    if isinstance(value, str):
+        return bool(_TYPED_GRID.search(value))
+    if isinstance(value, dict):
+        return any(_typed(v) for v in value.values())
+    return isinstance(value, list) and any(_typed(v) for v in value)
+
+
+def authoring_issue(shared, content, kind):
+    """One problem permits a targeted repair. Report multiple problems together
+    so the writer's repair of a second broken question is never overwritten."""
+    dimensions = rectangle_plate.dimensions(shared)
+    if not dimensions:
+        return None
+
+    def problem(where, item, text):
+        if _typed(item):
+            fix = ("Place the named grid in the question visual or describe the measurements."
+                   if kind in GRID_TASKS else "Describe the measurements in words.")
+            return f"{where} uses typed drawing characters. {fix}"
+        visual = item.get("visual")
+        is_grid = isinstance(visual, dict) and visual.get("type") == "rectangle_grid"
+        if kind == "vocab_cards":
+            text += " " + str(item.get("explanation") or "")
+        names = _mentions(dimensions, text)
+        if is_grid:
+            if kind not in GRID_TASKS:
+                return f"{where} has no printable grid slot. State the measurements in words."
+            if visual != _bound(dimensions, visual) or not _valid(visual):
+                return f"{where} needs exactly matching dimensions from the approved table."
+            if re.search(r"\bgrids\b", text, re.I) and "compare" not in visual:
+                return f"{where} asks for two grids. Name both approved rows in the visual."
+            shown = {g[0] for g in _grids(visual)}
+            requested = {name for name in names if _named_grid(text, name)}
+            if re.search(r"\bgrids\b", text, re.I) and len(names) == 2:
+                requested = set(names)
+            if names and _needs_grid(text, names) and (requested - shown or not shown.intersection(names)):
+                return f"{where} names a different grid. Match the visual to the task."
+        elif _needs_grid(text, names):
+            if kind in GRID_TASKS:
+                return f"{where} needs a named grid with the task or a self-contained description in words."
+            if kind in {"vocab_cards", "key_terms"}:
+                return f"{where} has no printable grid slot. State the measurements in words."
+    issues = [message for slot in _slots(content, kind) if (message := problem(*slot))]
+    if _typed(content.get("scaffolds")) or _typed(content.get("instructions")):
+        issues.append("The lesson support uses typed drawing characters. Give measurements in words or use a supported grid.")
+    if len(issues) > 1:
+        return "The following items need visual repairs. " + " ".join(issues)
+    return issues[0] if issues else None
 
 
 def issue(shared, content):
