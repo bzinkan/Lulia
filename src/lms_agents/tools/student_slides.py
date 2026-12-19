@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+import textwrap
 from typing import Any
 
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
@@ -246,9 +247,17 @@ def _record_slide(order):
         return None
     table = table_fields(order.get("lesson_collection"))
     rows = table.get("record")
-    if (not rows or len(rows) > 6 or len(rows[0]) > 3 or len(table["caption"]) > 112
-            or any(len(str(v)) > (13 if len(rows[0]) == 2 else 9) for row in rows for v in row)):
+    if not rows or len(rows) > 6 or len(rows[0]) > 3 or len(table["caption"]) > 112:
         return None
+    # A unit often needs a second line ("Length in meters"). Keep the approved
+    # heading whole, without splitting a word or wrapping a measurement.
+    limit = 13 if len(rows[0]) == 2 else 9
+    headings = [textwrap.wrap(cell, width=limit, break_long_words=False, break_on_hyphens=False)
+                for cell in rows[0]]
+    if (any(len(lines) > 2 or any(len(line) > limit for line in lines) for lines in headings)
+            or any(len(str(v)) > limit for row in rows[1:] for v in row)):
+        return None
+    rows = [["\n".join(lines) for lines in headings], *rows[1:]]
     panels, texts = [], []
 
     def label(box, value, pt, color, bold=False):
@@ -279,7 +288,8 @@ def _without_scene(line):
     return " ".join(s for s in sentences if not (
         _POINTS_AT.search(s) or re.search(
             r"^(?:(?:on|at|to) (?:the )?(?:left|right)\b|(?:notice|look|observe|point to)\b"
-            r"|(?:seeing it|it helps)\b)|\b(?:picture|illustration|photo) (?:shows|on)\b", s, re.I)))
+            r"|(?:seeing it|it helps)\b)|\b(?:picture|illustration|photo) (?:shows|on)\b"
+            r"|\bon the (?:left|right)\b.*\bon the (?:left|right)\b", s, re.I)))
 
 
 def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:

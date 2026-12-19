@@ -22,6 +22,8 @@ The original package still failed the download check because 12 older materials 
 
 The revised package passed the normal download validator inside a rolled-back transaction. It has 22 class PDFs, 10 presentations, 5 teacher guides and 30 keys or teaching notes. There are still 46 minor suggestions across 23 materials for teacher review. This was a resumed run followed by edited copies. A fresh uninterrupted run, teacher sign-off, physical printing and external platform checks remain open.
 
+Local export checks covered 143 PDF pages, six Word plan pages and 181 slides. Separate [editable quiz and guide checks](../tests/test_quiz_word_reference.py) covered another 20 Word pages. The final versions keep full table headings on student slides, preserve the study guide’s worked diagram and [check printed text](../tests/test_printed_support.py) for split paragraphs and stranded credit lines. Friday’s existing directions still refer to question numbers as slide numbers. Review them before teaching, and use the printable grids where a tutorial needs a visual.
+
 The recovery used 11 Astra writing and 32 Sol review calls. The estimated incremental cost was $1.60. Cumulative estimated usage reached $38.99 and the conservative total including reserves was $97.80 of $100. Only [verified completed calls](../tests/test_trial_settlement.py) in this unit qualified for the authorized 125% uncached cost reserve. All prior ledger records and the incomplete call’s full hold were preserved. These are local estimates, independent of the account balance.
 
 ### Teacher walkthrough

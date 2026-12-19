@@ -624,6 +624,8 @@ def _detect_unreadable_math(content_output: dict, rubric_output: dict | None, te
 
 
 def _printed_source(content_output: dict, rubric_output: dict | None, template_id: str = "worksheet") -> dict:
+    from src.lms_agents.tools import printed_support
+
     content = content_output if isinstance(content_output, dict) else {}
     key = {}
     answer_key = rubric_output.get("answer_key") if isinstance(rubric_output, dict) else None
@@ -681,6 +683,16 @@ def _printed_source(content_output: dict, rubric_output: dict | None, template_i
         view["analytic_rubric"] = content["analytic_rubric"]
     if content.get("instructions"):
         view["instructions"] = content["instructions"]
+    if template_id == "quiz_test":
+        if duration := printed_support.duration_label(content):
+            view["duration_on_page"] = duration
+        table, repeat = printed_support.quiz_table(content, False)
+        if table:
+            view["reference_table_on_page"] = {
+                "headers": table[0], "rows": table[1:],
+                "repeat_with_questions": sorted(repeat.intersection(
+                    row.get("question_number") for row in questions if type(row.get("question_number")) is int)),
+            }
     passage = content.get("passage")
     if passage:
         from src.lms_agents.tools.template_renderer import passage_paragraphs
@@ -689,7 +701,12 @@ def _printed_source(content_output: dict, rubric_output: dict | None, template_i
             view["passage"] = {"title": title, "paragraphs": {str(i): p for i, p in enumerate(paragraphs, 1)}}
             if source:
                 view["passage"]["source"] = source
-    scaffolds = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+    if template_id == "study_guide":
+        scaffolds = printed_support.study_scaffolds(content.get("scaffolds"), False)
+        if scaffolds.get("record_table"):
+            view["reference_table_on_page"] = scaffolds["record_table"]
+    else:
+        scaffolds = printed_support.scaffolds(content.get("scaffolds"), False)
     boxes = {k: scaffolds[k] for k in _PRINTED_SCAFFOLDS if scaffolds.get(k)}
     if isinstance(boxes.get("cer_frame"), dict) and "exemplar" in boxes["cer_frame"]:
         frame = dict(boxes["cer_frame"])            # the model answer is on the key, never the student copy

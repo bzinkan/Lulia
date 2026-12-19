@@ -16,8 +16,10 @@ import hashlib
 import io
 import json
 import logging
+import re
 from typing import Any
 
+from src.lms_agents.tools import printed_support
 from src.lms_agents.tools.assignment_pdf import bucket_name, normalize_variant
 
 log = logging.getLogger(__name__)
@@ -139,7 +141,8 @@ def uses_alternate_question_text(row: dict) -> bool:
                for q in questions)
 
 
-def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=None, math_work: bool = False) -> dict:
+def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=None,
+              math_work: bool = False, study: bool = False) -> dict:
     from src.lms_agents.tools.template_renderer import _visual_for, answers_on_picture
 
     from src.lms_agents.tools.sheet_text import needs_written_work
@@ -154,6 +157,8 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=Non
     if (lines and q.get("question_type") == "short_answer"
             and _text(q.get("question_text")).lower().startswith(("draw ", "sketch "))):
         lines = max(lines, 4)
+    if study and lines and re.search(r"\b(explain|justify|describe)\b", _text(q.get("question_text")), re.I):
+        lines = max(lines, 2)
     if entry.get("analytic_rubric") and not teacher:
         lines = 8
     return {
@@ -161,6 +166,8 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=Non
         "text": _text(q.get("question_text")) or _text(q.get("text")),
         "visual": visual,
         "write_lines": lines,
+        "ruled": bool((study or show_points) and q.get("response_mode") not in ("draw", "model")
+                      and not re.search(r"\b(draw|sketch)\b", _text(q.get("question_text")), re.I)),
         "answer": _text(q.get("answer")) if teacher else "",
         "explanation": " ".join(filter(None, (_text(q.get("explanation")), scoring_guide(q) if show_points else "",
                                                key_notes(q, entry) if show_points else ""))) if teacher else "",
@@ -200,7 +207,7 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
     questions = [q for q in content.get("questions") or [] if isinstance(q, dict)]
 
     shown = content
-    if not teacher and template == "worksheet":     # as render_worksheet: only the worksheet hides the teacher's helps
+    if not teacher and template == "worksheet":     # grade-specific worksheet supports
         sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
         organizer = sc.get("graphic_organizer") if isinstance(sc.get("graphic_organizer"), dict) else {}
         token = looks.activate(meta, looks.base_theme(row.get("design_theme") or "retro_earth"))
@@ -208,7 +215,8 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
             shown = looks.student_view(content, organizer_wants_lines(organizer.get("steps")))
         finally:
             looks.deactivate(token)
-    scaffolds = shown.get("scaffolds") if isinstance(shown.get("scaffolds"), dict) else {}
+    get_scaffolds = printed_support.study_scaffolds if template == "study_guide" else printed_support.scaffolds
+    scaffolds = get_scaffolds(shown.get("scaffolds"), teacher)
     glossary = content.get("standards_glossary") if isinstance(content.get("standards_glossary"), dict) else {}
     show_points = template == "quiz_test"
     from src.lms_agents.tools.assessment_flow import LABELS
@@ -250,13 +258,17 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
                 if isinstance(example, dict) and str(example.get("standard_code") or "").strip() == code:
                     box = _example_box(example, "How to", teacher)
                     if box:
+                        visual = example.get("visual")
+                        if isinstance(visual, dict) and visual.get("type") == "rectangle_grid":
+                            box["visual"] = visual
                         boxes.append(box)
             if not in_section and not boxes:
                 continue
             heading = (f"{_short(code)}: {_text(glossary.get(code))}" if glossary.get(code) else _short(code)) if code \
                 else "More practice"
             groups.append({"heading": heading, "note": "Try it" if in_section else "", "boxes": boxes,
-                           "questions": [_question(q, key, teacher, False, grade=meta.get("grade")) for q in in_section]})
+                           "questions": [_question(q, key, teacher, False, grade=meta.get("grade"), study=True)
+                                         for q in in_section]})
     else:
         groups.append({"heading": "", "note": "", "questions": [_question(q, key, teacher, show_points, grade=meta.get("grade"), math_work=math_course(meta)) for q in questions]})
 
@@ -268,6 +280,27 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
         after.append(_box(prompt, write_lines=2))
     for criterion in rubric_criteria(content):
         after.append(_box(rubric_title(content) + " — " + criterion["label"], lines=rubric_lines(criterion)))
+    instructions = _text(content.get("instructions"))
+    reference = []
+    if template == "study_guide" and isinstance(scaffolds.get("record_table"), dict):
+        reference, _ = printed_support.quiz_table({"reference_visual": scaffolds["record_table"]}, teacher)
+    if template == "quiz_test":
+        if duration := printed_support.duration_label(content):
+            instructions = " · ".join(filter(None, (duration, instructions)))
+        reference, repeat = printed_support.quiz_table(content, teacher)
+        # Keep each question's own drawing. Its table can already be the required reference.
+        for item in groups[0]["questions"]:
+            number = item["number"]
+            if type(number) is int and number in repeat:
+                visual = item.get("visual") or {}
+                if not (visual.get("type") == "data_table" and visual.get("headers") == reference[0]
+                        and visual.get("rows") == reference[1:]):
+                    item["reference_table"] = reference
+    if template in ("quiz_test", "study_guide") and after and after[0]["title"] == "Check Yourself":
+        for group in reversed(groups):
+            if group["questions"]:
+                group["questions"][-1]["keep_with_check"] = True
+                break
     total = sum(float(key.get(str(q.get("question_number")), {}).get("points") or 1) for q in questions) if show_points else None
     return {
         "template": template,
@@ -278,7 +311,8 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
         "grade": _text(meta.get("grade")),
         "subject": _text(meta.get("subject")),
         "course": looks.course_label(meta),
-        "instructions": _text(content.get("instructions")),
+        "instructions": instructions,
+        "reference_table": reference,
         "score_total": total if not teacher else None,
         "passage": {"title": _text(title), "source": _text(source), "paragraphs": paragraphs} if paragraphs else None,
         "sources": read_sources(content),
@@ -310,7 +344,7 @@ def _shade(cell, hex_color: str) -> None:
     cell._tc.get_or_add_tcPr().append(shading)
 
 
-def _bottom_rule(paragraph) -> None:
+def _bottom_rule(paragraph, *, ruled: bool = False) -> None:
     """A write-on line: the paragraph's bottom border, as wide as the column."""
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
@@ -320,6 +354,10 @@ def _bottom_rule(paragraph) -> None:
     for attr, value in (("w:val", "single"), ("w:sz", "6"), ("w:space", "1"), ("w:color", "8C847C")):
         bottom.set(qn(attr), value)
     borders.append(bottom)
+    if ruled:     # Word otherwise merges identical adjacent borders into a single bottom line.
+        between = OxmlElement("w:between")
+        between.attrib.update(bottom.attrib)
+        borders.append(between)
     p_pr.append(borders)
 
 
@@ -340,29 +378,33 @@ def _blank(paragraph, width: int, size: int) -> None:
     _run(paragraph, " " * width, size=size, underline=True)
 
 
-def _write_lines(container, count: int, size: int, indent: float = 0.3) -> None:
+def _write_lines(container, count: int, size: int, indent: float = 0.3, *,
+                 keep_with_check: bool = False, ruled: bool = False) -> None:
     from docx.shared import Inches, Pt
     for index in range(count):
         p = container.add_paragraph()
         p.paragraph_format.left_indent = Inches(indent)
         # A stem and the first few lines should move to the next page together.
-        if index < min(4, count) - 1:
+        if index < min(4, count) - 1 or (keep_with_check and count <= 6):
             p.paragraph_format.keep_with_next = True
         p.paragraph_format.space_before = Pt(size)
         p.paragraph_format.space_after = Pt(2)
-        _bottom_rule(p)
+        _bottom_rule(p, ruled=ruled and count > 1)
 
 
-def _add_box(doc, box: dict, size: int, teacher: bool) -> None:
+def _add_box(doc, box: dict, size: int, teacher: bool, *, pictures=None) -> None:
     from docx.shared import Inches, Pt
     table = doc.add_table(rows=1, cols=1)
     table.autofit = True
     cell = table.cell(0, 0)
     _shade(cell, PAPER)
     first = cell.paragraphs[0]
+    first.paragraph_format.keep_with_next = True
     _run(first, box["title"], size=size, bold=True, color=TEAL)
     for line in box["lines"]:
         _run(cell.add_paragraph(), line, size=size)
+    if pictures and "picture" in box:
+        _picture(cell, pictures.get(box["picture"]), 5.8, keep=bool(box["steps"]), visual=box.get("visual"))
     for item in box["items"]:
         p = cell.add_paragraph()
         p.paragraph_format.left_indent = Inches(0.2)
@@ -382,16 +424,39 @@ def _add_box(doc, box: dict, size: int, teacher: bool) -> None:
     doc.add_paragraph().paragraph_format.space_after = Pt(2)
 
 
-def _picture(container, picture, max_width_in: float, indent: float = 0.3, *, keep: bool = False, visual=None) -> None:
+def _reference_table(container, record: list, size: int, *, keep: bool = False) -> None:
+    """Editable measurements, kept together with the question and its diagram or response."""
+    from docx.oxml import OxmlElement
+    from docx.shared import Pt
+    table = container.add_table(rows=len(record), cols=len(record[0]))
+    table.style = "Table Grid"
+    for i, (row, values) in enumerate(zip(table.rows, record)):
+        props = row._tr.get_or_add_trPr()
+        props.append(OxmlElement("w:cantSplit"))
+        if not i:
+            props.append(OxmlElement("w:tblHeader"))
+        for cell, value in zip(row.cells, values):
+            if not i:
+                _shade(cell, PAPER)
+            p = cell.paragraphs[0]
+            p.paragraph_format.space_before = Pt(2)
+            p.paragraph_format.keep_with_next = keep or i < len(record) - 1
+            _run(p, str(value), size=max(11, size - 1), bold=not i, color=TEAL if not i else INK)
+
+
+def _picture(container, picture, max_width_in: float, indent: float = 0.3, *,
+             keep: bool = False, visual=None, after_table: bool = False) -> None:
     """``keep`` holds the drawing on the page of what follows it in the same question
     (the answer, or a write-on line). Never across questions: a chain of kept
     paragraphs pushes a whole sheet off its first page."""
-    from docx.shared import Inches
+    from docx.shared import Inches, Pt
     if picture is None:
         return
     width = min(picture.width_in, max_width_in)
     p = container.add_paragraph()
     p.paragraph_format.left_indent = Inches(indent)
+    if after_table:
+        p.paragraph_format.space_before = Pt(6)
     p.paragraph_format.keep_with_next = keep
     from src.lms_agents.tools.office_pictures import describe
     image = p.add_run().add_picture(io.BytesIO(picture.png), width=Inches(width))
@@ -412,8 +477,12 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
     if q.get("points") is not None:
         points = float(q["points"])
         _run(p, f"  ({points:g} pt{'s' if points != 1 else ''})", size=size - 2, color=GREY)
+    if q.get("ruled") or q.get("reference_table"):
+        p.paragraph_format.keep_together = True
+    if q.get("reference_table"):
+        _reference_table(container, q["reference_table"], size, keep=True)
     _picture(container, pictures.get(q.get("picture")), max_width_in, indent,
-             keep=teacher or q["write_lines"] > 0, visual=q.get("visual"))
+             keep=teacher or q["write_lines"] > 0, visual=q.get("visual"), after_table=bool(q.get("reference_table")))
     if q.get("generated_image"):
         import base64
         image = container.add_paragraph()
@@ -427,14 +496,25 @@ def _add_question(container, q: dict, pictures: dict, size: int, teacher: bool, 
     if teacher:
         a = container.add_paragraph()
         a.paragraph_format.left_indent = Inches(indent)
+        if q.get("keep_with_check"):
+            a.paragraph_format.keep_with_next = True
+        if "□" in q["answer"]:
+            a.paragraph_format.keep_together = True
         _run(a, "Answer: ", size=size, bold=True, color=TEAL)
         _run(a, q["answer"] or "(no answer in the key)", size=size)
         if q.get("explanation"):
             e = container.add_paragraph()
             e.paragraph_format.left_indent = Inches(indent)
-            _run(e, q["explanation"], size=size - 1, italic=True, color=GREY)
+            if q.get("keep_with_check"):
+                e.paragraph_format.keep_with_next = True
+            explanation = q["explanation"]
+            if "□" in explanation:
+                e.paragraph_format.keep_together = True
+                explanation = re.sub(r"(?<=[^\s□]) +(?=□(?: +□)+\n)", "\n", explanation)
+            _run(e, explanation, size=size - 1, italic=True, color=GREY)
     else:
-        _write_lines(container, q["write_lines"], size, indent)
+        _write_lines(container, q["write_lines"], size, indent,
+                     keep_with_check=q.get("keep_with_check", False), ruled=q.get("ruled", False))
 
 
 def _pictures_for(parts: dict, row: dict) -> dict:
@@ -446,6 +526,7 @@ def _pictures_for(parts: dict, row: dict) -> dict:
     from src.lms_agents.tools.visual_renderer import render_visual
 
     asked = [q for g in parts["groups"] for q in g["questions"] if q.get("visual")]
+    asked.extend(box for g in parts["groups"] for box in g.get("boxes", []) if box.get("visual"))
     if not asked:
         return {}
     meta = looks.meta_from(_work_order(row))
@@ -466,9 +547,8 @@ def _pictures_for(parts: dict, row: dict) -> dict:
     drawn = draw(htmls, css=css, body_class=body)
     for i, q in enumerate(asked):
         if i >= len(drawn) or drawn[i] is None or not htmls[i].strip() or has_placeholder(htmls[i]):
-            raise DocxUnavailable(
-                f"The drawing on question {q.get('number') or i + 1} could not be included. Check the drawing and try again."
-            )
+            location = "the worked example" if "title" in q else f"question {q.get('number') or i + 1}"
+            raise DocxUnavailable(f"The drawing on {location} could not be included. Check the drawing and try again.")
     for n, q in enumerate(asked):
         q["picture"] = n
     return {n: pic for n, pic in enumerate(drawn) if pic is not None}
@@ -535,7 +615,11 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     if parts["instructions"]:
         p = doc.add_paragraph()
         p.paragraph_format.space_before = Pt(8)
+        if parts["reference_table"]:
+            p.paragraph_format.keep_with_next = True
         _run(p, parts["instructions"], size=size, italic=True)
+    if parts["reference_table"]:
+        _reference_table(doc, parts["reference_table"], size)
     if pictures:        # the week's figures, in grey with their letters, as the sheet prints them (Phase 175)
         from src.lms_agents.tools.office_pictures import MissingFigure, shared
         try:
@@ -589,7 +673,7 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
             h.paragraph_format.keep_with_next = True
             _run(h, group["heading"], size=size + 3, bold=True, color=TEAL)
         for box in group.get("boxes") or []:      # a study guide's words and example come before "Try it"
-            _add_box(doc, box, size, teacher)
+            _add_box(doc, box, size, teacher, pictures=drawn)
         if group.get("note"):
             n = doc.add_paragraph()
             n.paragraph_format.keep_with_next = True
@@ -663,8 +747,14 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     from src.lms_agents.tools.office_pictures import uses_picture_descriptions
     if uses_picture_descriptions(row):
         suffix += ".pictures1"
-    if row.get("output_template_id") == "quiz_test":
-        suffix += ".assessment2"
+    if template_of(row) == "quiz_test":
+        suffix += ".assessment3"
+    elif template_of(row) == "study_guide":
+        suffix += ".study2"
+    elif normalize_variant(variant) == "student" and isinstance(row.get("content_json"), dict):
+        sc = row["content_json"].get("scaffolds")
+        if isinstance(sc, dict) and sc != printed_support.scaffolds(sc, False):
+            suffix += ".public-boxes"
     if template_of(row) == "homework_packet" and isinstance(row.get("content_json"), dict):
         from src.lms_agents.tools.template_renderer import PACKET_WEEK, packet_night_codes
         nights = packet_night_codes(row["content_json"].get("packet_nights"))

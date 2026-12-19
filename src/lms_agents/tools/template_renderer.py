@@ -33,6 +33,7 @@ from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
 from src.lms_agents.tools.visual_renderer import (LABEL_TASK_TYPES, for_answer_key, get_visual_css, grid_floor, is_grid,
                                                   natural_size, render_visual)
 from src.lms_agents.tools import sheet_looks as looks
+from src.lms_agents.tools import printed_support
 from src.lms_agents.tools import week_story
 from src.lms_agents.tools import subject_themes
 
@@ -400,6 +401,7 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .ticket .sheet-namebar.slim { margin: 0 0 8px; padding: 5px 16px; font-size: 12px; }
       .sheet .ticket .instructions { padding: 6px 12px; font-size: max(12.5px, var(--accommodation-font-min, 0pt)); margin-bottom: 8px; }
       .sheet .ticket .question { margin: 0 0 6px; padding: 0 0 6px; }
+      .sheet .ticket .keep > .footer { margin-top: 4px; padding-top: 2px; }
       .sheet .ticket .question-text { font-size: max(13.5px, var(--accommodation-font-min, 0pt)); }
       .sheet .ticket .qnum { width: 25px; height: 25px; font-size: 13px; }
       .sheet .ticket .answer-line { height: 22px; margin-top: 6px; }
@@ -1035,13 +1037,9 @@ def _render_scaffolds(content: dict, answer_key: bool = False, *, packet=False) 
     Returns (before_questions_html, after_questions_html)."""
     from html import escape as _esc
 
-    sc = content.get("scaffolds")
-    if not isinstance(sc, dict):
+    sc = printed_support.scaffolds(content.get("scaffolds"), answer_key)
+    if not sc:
         return "", ""
-    if not answer_key:
-        if sc.get("teacher_only"):
-            return "", ""
-        sc = {k: v for k, v in sc.items() if not (isinstance(v, dict) and v.get("teacher_only"))}
     before = []
     we = sc.get("worked_example")
     if isinstance(we, dict) and (we.get("problem") or we.get("steps")):
@@ -1058,7 +1056,7 @@ def _render_scaffolds(content: dict, answer_key: bool = False, *, packet=False) 
     if isinstance(vb, list) and vb:
         items = []
         for entry in vb:
-            if isinstance(entry, dict) and entry.get("term") and (answer_key or not entry.get("teacher_only")):
+            if isinstance(entry, dict) and entry.get("term"):
                 items.append(f'<li><span class="vocab-term">{_esc(str(entry["term"]))}</span>'
                              + (f": {_esc(str(entry.get('definition')))}" if entry.get("definition") else "") + "</li>")
             elif isinstance(entry, str) and entry:
@@ -1639,7 +1637,7 @@ def _example_box(example: dict, title: str = "How to") -> str:
     return (f'<div class="study-box example"><div class="box-title">{title}</div>'
             f'<div>{example.get("problem") or ""}</div>'
             + (render_visual(example["visual"]) if isinstance(example.get("visual"), dict)
-               and example["visual"].get("type") == "data_table" else "")
+               and example["visual"].get("type") in ("data_table", "rectangle_grid") else "")
             + (f"<ol>{steps}</ol>" if steps else "")
             + (f'<div class="scaffold-answer">Answer: {example["answer"]}</div>' if example.get("answer") else "")
             + "</div>")
@@ -1707,6 +1705,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     fraction_layout = (secondary_math or not secondary(looks.meta().get("grade"))) and fractions.uses_fraction_layout(content)
     image_request = worksheet_image_request(content)
     art = encoded_art(content, WORKSHEET_FIELD) if image_request else ""
+    if not answer_key and content.get("scaffolds"):
+        content = {**content, "scaffolds": printed_support.scaffolds(content["scaffolds"], False)}
     shown = content
     if not answer_key and looks.current():      # helps that are for the teacher stay on the key
         sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
@@ -2030,7 +2030,10 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     room = ticket_room(content, questions, figures=bool(plates), look=looks.current()) if once and not answer_key else 0.0
 
     def ticket(is_key: bool) -> str:
-        qs = "".join(_q_block(q, is_key) for q in questions)
+        blocks = [_q_block(q, is_key) for q in questions]
+        if is_key and blocks:
+            blocks[-1] = _keep(blocks[-1], _print_footer(_code_badges(codes)))
+        qs = "".join(blocks)
         instr = f'<div class="instructions">{instructions}</div>' if instructions and not twice else ""
         reading = _passage_html(content) if not twice else ""
         if room and not is_key:
@@ -2041,7 +2044,7 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
                 f'{_NAMEBAR_SLIM}{instr}{plates}{reading}{qs}</div>')
 
     if answer_key:
-        body = ticket(True) + _print_footer(_code_badges(codes))
+        body = ticket(True)
     elif twice:
         body = ticket(False) + '<div class="cut-line sheet-cut"></div>' + ticket(False)
     else:
@@ -2051,17 +2054,9 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
 
 def _quiz_table(content: dict, answer_key: bool):
     """Keep a bounded reference table with the directions and requested individual tasks."""
-    from src.lms_agents.tools.lesson_collection import table_rows
-
-    visual = content.get("reference_visual")
-    if (not isinstance(visual, dict) or visual.get("type") != "data_table"
-            or (visual.get("teacher_only") and not answer_key) or not isinstance(visual.get("rows"), list)):
-        return "", set()
-    record = table_rows([visual.get("headers"), *visual["rows"]])
+    record, numbers = printed_support.quiz_table(content, answer_key)
     if not record:
         return "", set()
-    repeat = visual.get("repeat_with_questions")
-    numbers = {n for n in repeat if type(n) is int and n > 0} if isinstance(repeat, list) else set()
     return render_visual({"type": "data_table", "headers": record[0], "rows": record[1:]}), numbers
 
 
@@ -2079,10 +2074,8 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
     from html import escape
     title = content.get("title", "Quiz")
     instructions = content.get("instructions", "Read each question carefully. Show all work.")
-    minutes = content.get("minutes")
-    if type(minutes) is int and 1 <= minutes <= 240 and not re.search(
-            rf"\b{minutes}\s*min(?:ute)?s?\b", str(instructions), re.I):
-        instructions = f'<strong>{minutes} {"minute" if minutes == 1 else "minutes"}</strong> · {instructions}'
+    if duration := printed_support.duration_label(content):
+        instructions = f'<strong>{duration}</strong> · {instructions}'
     questions = content.get("questions", []) or []
     codes = _codes_in(questions)
     total = _total_points(questions)
@@ -2325,7 +2318,7 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
     instructions = content.get("instructions", "")
     questions = content.get("questions", []) or []
     glossary = standards_glossary(content)
-    sc = content.get("scaffolds") if isinstance(content.get("scaffolds"), dict) else {}
+    sc = printed_support.study_scaffolds(content.get("scaffolds"), answer_key)
 
     vocab = [e for e in (sc.get("vocabulary_box") or []) if (isinstance(e, dict) and e.get("term")) or (isinstance(e, str) and e)]
     examples = [e for e in (sc.get("worked_examples") or []) if isinstance(e, dict) and (e.get("problem") or e.get("steps"))]
@@ -2360,6 +2353,8 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
         body += f'<div class="instructions">{instructions}</div>'
     body += _passage_html(content)
     body += _vocab_box(general_vocab)
+    if sc.get("record_table"):
+        body += render_visual(sc["record_table"])
     body += "".join(_example_box(e, "Worked Example") for e in general_examples)
     if sc.get("graphic_organizer"):
         notes, _ = _render_scaffolds({"scaffolds": {"graphic_organizer": sc["graphic_organizer"]}}, packet=True)

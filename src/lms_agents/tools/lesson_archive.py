@@ -180,7 +180,28 @@ def _pdf(page, html: str, item: File):
         with pymupdf.open(stream=data, filetype="pdf") as pdf:
             if len(pdf) != item.board_pages or any(abs(p.rect.width / p.rect.height - 16 / 9) > .01 for p in pdf):
                 raise Unavailable(board_error)
+    elif item.material.template in ("study_guide", "exit_ticket"):
+        import pymupdf
+        with pymupdf.open(stream=data, filetype="pdf") as pdf:
+            for sheet in pdf:
+                if _broken_text_page(sheet.get_text()):
+                    raise Unavailable(f"Review the printed layout of {item.material.label} on page {sheet.number + 1}.")
     return data
+
+
+def _broken_text_page(text: str) -> bool:
+    """A stranded credit line or a paragraph rendered as single-letter vocabulary bullets."""
+    if " ".join(text.split()) == "Made with Lulia Lesson Lab":
+        return True
+    run = 0
+    for line in text.splitlines():
+        word = line.strip(" \t•·")
+        if not word:
+            continue
+        run = run + 1 if len(word) == 1 and word.isalpha() else 0
+        if run >= 12:
+            return True
+    return False
 
 
 def _teacher_plan(kit: Kit):

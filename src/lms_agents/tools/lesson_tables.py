@@ -112,6 +112,12 @@ def issue(order, content):
         from src.lms_agents.tools import rectangle_grid
         if problem := rectangle_grid.issue(order.get("lesson_collection"), content):
             return problem
+        if order.get("output_template_id") == "study_guide":
+            from src.lms_agents.tools import printed_support
+            guide = printed_support.study_scaffolds(content.get("scaffolds"), True)
+            if (table := guide.get("record_table")) and not any(
+                    [table["headers"], *table["rows"]] == [[str(v) for v in row] for row in r] for r in records):
+                return "The study guide measurements do not match the approved record."
         for index, table in enumerate(_tables(content), 1):
             results = [_agrees(table, record) for record in records]
             if False in results and True not in results:

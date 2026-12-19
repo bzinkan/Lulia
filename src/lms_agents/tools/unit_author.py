@@ -84,7 +84,9 @@ def instructions(order):
         role = table + (" Include the approved table on the first item. Let students interpret it."
                         if order.get("illustrate_worksheet") else "")
     if kind == "student_slides":
-        role += " Each slide is independent, with a typed response. Use short prompts and include all givens."
+        role += (" Each slide is independent, with a typed response. Use short prompts and include all givens. "
+                 "Use question numbers in directions, never slide numbers. The cover, reference and tutorial "
+                 "can change the position of each question. Name any object the student needs to identify.")
     if kind == "warm_up":
         role += (" When assessing how students choose an action, describe the available actions neutrally. "
                  "Leave which action fits each purpose for students to decide. Keep directions and vocabulary "

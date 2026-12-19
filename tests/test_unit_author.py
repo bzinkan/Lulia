@@ -139,6 +139,7 @@ def test_delivery_directives_and_vocabulary_keep_their_own_contract():
     order = _order(delivery="student_slides")
     assert unit_author.structured(order)
     assert "Each slide is independent" in unit_author.instructions(order)
+    assert "Use question numbers" in unit_author.instructions(order)
     assert "data_table" not in unit_author.instructions(order)
     cards = _order(output_template_id="vocab_cards", collection_item="vocab_cards")
     assert unit_author.structured(cards)
