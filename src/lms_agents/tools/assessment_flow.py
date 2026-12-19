@@ -211,6 +211,10 @@ def adaptation(order, original_qa, content, key, *, changed):
 
 def printed_lines(question):
     kind = question.get("question_type")
+    # Only an explicit oral short response can omit the writing area.
+    # A performance can still require a drawing, rubric or written evidence.
+    if kind == "short_answer" and question.get("response_mode") == "oral" and not question.get("criteria"):
+        return 0
     if kind in ("multiple_choice", "multi_select"):
         return 1
     if kind == "performance" or question.get("response_mode") in ("draw", "model"):

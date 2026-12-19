@@ -47,6 +47,18 @@ def test_learning_objectives_are_i_can_statements_for_the_board():
     assert day_shape.learning_objectives({"title": "No objective"}) == []
 
 
+def test_spanish_can_do_statements_survive_planning_and_revisions():
+    day = {"pacing_lesson": {"i_can": "Puedo leer un horario."},
+           "learning_objectives": ["puedo leer un horario", "Yo puedo decir a qué hora empieza."]}
+    goals = ["Puedo leer un horario.", "Yo puedo decir a qué hora empieza."]
+    assert day_shape.learning_objectives(day) == goals
+    assert day_shape.learning_objectives({"learning_objectives": goals}) == goals
+    assert day_shape.learning_objectives({"objective": "I can puedo invitar a mi pareja."}) == [
+        "Puedo invitar a mi pareja."]
+    assert day_shape.learning_objectives({"objective": "Identify the verb puedo."}) == [
+        "I can identify the verb puedo."]
+
+
 def _paced(day, lesson_id, kind="lesson", orders=None):
     return {"day": day, "standards": ["6.NS.8"], "pacing_lesson": {"lesson_id": lesson_id, "kind": kind},
             "procedures": [], "work_orders": orders or []}

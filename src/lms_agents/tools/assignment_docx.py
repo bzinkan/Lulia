@@ -149,7 +149,8 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=Non
     lines = 0 if teacher or answers_on_picture(q, grade=grade) else (4 if math_work and needs_written_work(q) else 1)
     from src.lms_agents.tools.assessment_flow import printed_lines, scoring_guide, key_notes
     if show_points and lines:
-        lines = max(lines, printed_lines(q))
+        required = printed_lines(q)
+        lines = max(lines, required) if required else 0
     if entry.get("analytic_rubric") and not teacher:
         lines = 8
     return {

@@ -106,6 +106,22 @@ def test_listening_cue_reaches_only_teacher_copies():
     assert mark(row, "Higher")["needs_review"]
 
 
+def test_short_oral_quiz_has_no_written_response_lines_in_print_or_word():
+    from src.lms_agents.tools.assignment_docx import _question
+    from src.lms_agents.tools.template_renderer import render_quiz_test
+
+    oral = dict(question_number=1, question_type="short_answer", response_mode="oral",
+                question_text="Read the word aloud. kit", answer="Listen for three sounds.", points=1)
+    written = dict(oral, question_number=2, response_mode="write", question_text="Write a word.")
+    student = render_quiz_test({"questions": [oral, written]}, {})
+    assert student.count('class="answer-lines-multi"') == 1
+    assert 'class="answer-line"' not in student and oral["answer"] not in student
+    assert oral["answer"] in render_quiz_test({"questions": [oral]}, {}, True)
+    assert _question(oral, {}, False, True)["write_lines"] == 0
+    assert _question(written, {}, False, True)["write_lines"] == 2
+    assert _question(dict(oral, response_mode="draw"), {}, False, True)["write_lines"] == 7
+
+
 def test_unit_test_heading_and_multiline_prompts_on_both_copies():
     from src.lms_agents.tools.template_renderer import render_template
 

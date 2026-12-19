@@ -54,7 +54,8 @@ def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson:
         f"is longer than {MAX_ACTIVITY} minutes. A {period}-minute class has about {blocks} activities after the warm-up "
         "(for example teach and model, guided or partner practice, independent practice, a closing check).",
         "- LEARNING OBJECTIVES: every day has \"learning_objectives\": 1 or 2 student-facing statements that start with "
-        "\"I can\", tied to that day's lesson and standards, short enough to post on the board.",
+        "\"I can\" (\"Puedo\" for objectives written in Spanish), tied to that day's lesson and standards, "
+        "short enough to post on the board.",
     ]
     chosen = [GROUPINGS[g] for g in grouping or [] if g in GROUPINGS]
     if chosen:
@@ -97,7 +98,9 @@ def _i_can(text: str) -> str:
     text = re.sub(r"^(students will( be able to)?|swbat|we will|learners will)\s+", "", text, flags=re.I)
     if not text:
         return ""
-    if re.match(r"i can\b", text, re.I):
+    # Revisions may contain the English prefix previously added to a Spanish objective.
+    text = re.sub(r"^i can (?=(?:yo )?puedo )", "", text, flags=re.I)
+    if re.match(r"(?:i can|(?:yo )?puedo)\b", text, re.I):
         return text[0].upper() + text[1:] + "."
     return f"I can {text[0].lower() + text[1:]}."
 

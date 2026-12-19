@@ -1561,7 +1561,7 @@ def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = F
         exp = q.get("explanation", "") if explanation else ""
         tail = (f'<div class="key-answer"><span class="answer-key-answer">{ans}</span>'
                 + (f'<span class="key-why"> — {exp}</span>' if exp else "") + "</div>")
-    elif answers_on_picture(q):
+    elif not lines or answers_on_picture(q):
         tail = ""
     elif lines <= 1:
         tail = '<div class="answer-line"></div>'
