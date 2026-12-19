@@ -1068,7 +1068,7 @@ def _render_scaffolds(content: dict, answer_key: bool = False, *, packet=False) 
         )
     after = ""
     sp = sc.get("self_check_prompt")
-    if isinstance(sp, (str, list)) and sp:
+    if not answer_key and isinstance(sp, (str, list)) and sp:
         text = "<br>".join(_esc(str(s)) for s in sp) if isinstance(sp, list) else _esc(sp)
         after = f'<div class="scaffold"><div class="scaffold-title">Check Yourself</div><div>{text}</div></div>'
     cer = sc.get("cer_frame")
@@ -2664,6 +2664,25 @@ def render_vocab_cards(content: dict, config: dict, answer_key: bool = False) ->
                    for q in questions), default=0)
     wide = longest > (165 if junior else 240)
     count = (2 if longest > 480 else 3) if wide else (4 if junior else 6)
+    # A shared table at the top of the page would be lost when the cards are cut.
+    # Reserve one full-width strip per term, with the record beside the example.
+    # Give longer text, pictographs and larger tables a page to themselves.
+    tables = [q["visual"] for q in questions if isinstance(q.get("visual"), dict)
+              and q["visual"].get("type") == "data_table"]
+    stacked = longest > (250 if junior else 340)
+    for table in tables:
+        headers, rows = table.get("headers"), table.get("rows")
+        if not isinstance(headers, list) or not headers or not isinstance(rows, list) or not rows:
+            raise ValueError("A vocabulary card needs a complete data table.")
+        if any(not (isinstance(row, list) and len(row) == len(headers)
+                    or isinstance(row, dict) and all(h in row for h in headers)) for row in rows):
+            raise ValueError("A vocabulary card row does not match the table headings.")
+        stacked |= (len(headers) > 2 or len(rows) > 4 or bool(table.get("picture_counts"))
+                    or len(str(table.get("label") or "")) > 100
+                    or any(len(str(value)) > 16 for row in [headers, *rows]
+                           for value in (row.values() if isinstance(row, dict) else row)))
+    if tables:
+        wide, count = True, 1 if stacked else 2
     groups = [questions[start:start + count] for start in range(0, len(questions), count)] or [[]]
     css = """
       .page.sheet.lexicon { color:#1e332e; --accent:#174e42; --paper:#f1f5ed; --line:#82958e;
@@ -2695,6 +2714,19 @@ def render_vocab_cards(content: dict, config: dict, answer_key: bool = False) ->
       .page.sheet.lexicon.advanced { --accent:#203d61; --paper:#f1f4fa; }
       .lexicon.advanced h2 span { border-radius:0; }
       .lexicon header,.lexicon .edition { overflow-wrap:anywhere; }
+      .lexicon .entry { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);
+          gap:16px; align-items:start; }
+      .lexicon .entry.stacked { grid-template-columns:minmax(0,1fr); }
+      .lexicon .entry .copy { display:flex; flex-direction:column; gap:10px; }
+      .lexicon .entry .question-visual { margin:0; padding:0; min-width:0; }
+      .lexicon .entry .visual-table { width:100%; table-layout:fixed; font-size:11pt !important;
+          font-variant-numeric:tabular-nums; line-height:1.2; }
+      .lexicon.early .entry .visual-table { font-size:13pt !important; }
+      .lexicon .entry .visual-table[data-counts] { table-layout:auto; }
+      .lexicon .entry .visual-table :is(th,td) { border:1px solid var(--line); padding:6px 8px; }
+      .lexicon .entry .visual-table th { background:var(--paper); color:var(--accent); }
+      .lexicon .entry .visual-label { color:inherit; font:10.5pt/1.28 Arial,sans-serif; }
+      @media screen and (max-width:600px) { .lexicon .entry { grid-template-columns:minmax(0,1fr); } }
     """
     # Match the source lesson’s heading, rule and callout colors across the package.
     if palette := looks.subject_theme(meta, config.get("print_theme"), content.get("title")):
@@ -2711,8 +2743,14 @@ def render_vocab_cards(content: dict, config: dict, answer_key: bool = False) ->
             detail = f'<div class="example"><b>Example</b>{example}</div>' if example else ""
             if not answer_key and (junior or not example):
                 detail += '<div class="draw">Draw an example</div>'
-            cards.append(f'<article><h2><span>{number}</span>{word}</h2>'
-                         f'<p class="meaning">{definition}</p>{detail}</article>')
+            body = f'<p class="meaning">{definition}</p>{detail}'
+            if isinstance(q.get("visual"), dict) and q["visual"].get("type") == "data_table":
+                table_html = render_visual(_visual_for(q, answer_key))
+                if '<table class="visual-table"' not in table_html:
+                    raise ValueError("The vocabulary card table could not be printed.")
+                layout = "entry stacked" if stacked else "entry"
+                body = f'<div class="{layout}"><div class="copy">{body}</div>{table_html}</div>'
+            cards.append(f'<article><h2><span>{number}</span>{word}</h2>{body}</article>')
         study = escape(str(content.get("instructions") or "Cover each definition and explain the word in your own words."))
         label = "Teacher reference" if answer_key else f"Cut along the dashed lines. {study}"
         pages.append(f'<div class="page sheet multi lexicon {style}"><header><div class="edition">'

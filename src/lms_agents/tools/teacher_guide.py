@@ -157,7 +157,7 @@ WHAT A GUIDE IS
  "mistake": {"wrong": "the mistake most students make, as they would write or say it, at most 90 characters",
              "why": "why they make it, one sentence", "say": "what the teacher says", "ask": "what the teacher asks",
              "listen": "what shows they see it", "pictures": [at most 2 pictures that let students see it is wrong]},
- "practice": {"who": "how students work in the plan's guided practice, for example groups of three",
+ "practice": {"who": "how students work in the plan's guided practice, for example groups of three. Keep under 240 characters.",
               "items": [{"problem": "...", "answer": "...", "note": "one line: what to watch for or accept", "picture": null}]},
  "stuck": ["2 short moves for a student who is stuck"],
  "ready": [{"ask": "a question for a student who has it", "answer": "..."}],
@@ -386,6 +386,9 @@ def clean(raw: Any) -> dict:
                "pictures": [p for p in (clean_picture(p) for p in (mistake.get("pictures") or [])[:2]
                                         if isinstance(mistake.get("pictures"), list)) if p and p["type"] != "illustration"]}
     practice = raw.get("practice") if isinstance(raw.get("practice"), dict) else {}
+    direction = _text(practice.get("who"), 301)
+    if len(direction) > 300:
+        raise ValueError("Shorten the directions for guided practice so the complete instruction fits.")
     check = raw.get("check") if isinstance(raw.get("check"), dict) else {}
     art = raw.get("art") if isinstance(raw.get("art"), dict) else {}
     piece = art.get("piece") if isinstance(art.get("piece"), dict) else {}
@@ -398,7 +401,7 @@ def clean(raw: Any) -> dict:
         "have_ready": _strings(raw.get("have_ready"), 3, 120),
         "steps": steps,
         "mistake": mistake if mistake["wrong"] and (mistake["say"] or mistake["why"]) else None,
-        "practice": {"who": _text(practice.get("who"), 80), "items": [
+        "practice": {"who": direction, "items": [
             i for i in (_problem_answer(v, note=True) for v in (practice.get("items") or [])[:4]
                         if isinstance(practice.get("items"), list)) if i]},
         "stuck": _strings(raw.get("stuck"), 3, 200),

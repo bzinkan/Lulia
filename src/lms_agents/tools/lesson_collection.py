@@ -235,6 +235,36 @@ def snapshot(day, order):
     return {**core, "version": version}
 
 
+_PROCEDURE = {
+    "warm_up": r"\bwarm[ -]?up\b",
+    "exit_ticket": r"\bexit ticket\b|\bcheck for learning\b",
+    "worksheet": r"\bworksheet\b",
+    "student_slides": r"\bstudent slides?\b",
+    "slide_deck": r"\b(?:slide deck|teaching slides?)\b",
+    "quiz_test": r"\b(?:quiz|test|assessment)\b",
+}
+
+
+def activity_directions(day, template):
+    """Use today's procedure for the activity, even if its content reviews yesterday's work."""
+    pattern = _PROCEDURE.get(template)
+    if not pattern or not day.get("package_request") or not isinstance(day.get("procedures"), list):
+        return []
+    matches = []
+    for step in day["procedures"][:10]:
+        if not isinstance(step, dict):
+            continue
+        phase = _field(step.get("phase"), 100)
+        detail = _field(step.get("description"), 501)
+        if not detail or len(detail) > 500:
+            continue
+        # Prefer the named activity to passing references like "collect quizzes".
+        named = bool(re.search(pattern, phase, re.I))
+        if named or re.search(pattern, detail, re.I):
+            matches.append((named, detail))
+    return [detail for named, detail in matches if named == any(m[0] for m in matches)][:2]
+
+
 def unit_sequence(data, current_day, template):
     """Only cumulative materials need other days. An early quiz must not test future learning."""
     if template not in ("quiz_test", "homework_packet", "study_guide", "key_terms", "vocab_cards"):
@@ -277,6 +307,11 @@ def reference(order):
     if order.get("output_template_id") == "warm_up":
         reminder = "Use these goals only to identify prerequisite skills. Do not assess today's new content yet. "
     example_rule = "Use a parallel example on an assessment. "
+    if order.get("package_mode") and isinstance(order.get("activity_directions"), list):
+        keep["activity"] = [s for v in order["activity_directions"][:2] if (s := _field(v, 500))]
+        reminder += ("Match today's approved activity, including the exact comparison, whether this is practice "
+                     "or an unscored reflection, and the evidence requested. Honor the selected item count. "
+                     "Do not rehearse an upcoming quiz verbatim or repeat its answers in examples. ")
     table = table_fields(record)
     if order.get("package_mode") and (table or any(s.get("record") for s in keep.get("sequence", []))):
         keep.update(table)

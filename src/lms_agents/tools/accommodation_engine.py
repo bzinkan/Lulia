@@ -388,8 +388,53 @@ Respond with ONLY the JSON object."""
         changed = [q for q in modified["questions"] if q.get("question_text") != originals[q["question_number"]].get("question_text")]
         if changed and not check_changed_answers(client, changed, grade, subject, documents=content["sources"])["ok"]:
             raise ValueError("The accommodated question and its original evidence could not be verified.")
+    if mods.get("reduce_questions_pct") and len(modified["questions"]) < len(content["questions"]):
+        modified = reduced_scaffolds(modified)
     _verify_support(client, content, modified, mods, instructions, subject, grade, lesson_reference)
     return modified
+
+
+def reduced_scaffolds(content: dict) -> dict:
+    """Drop inherited coaching for discarded tasks, leaving stored questions and answers untouched."""
+    original = content.get("scaffolds")
+    if not isinstance(original, dict) or not original:
+        return content
+    questions = [q for q in content.get("questions") or [] if isinstance(q, dict)]
+    numbers = {str(q.get("question_number", i)) for i, q in enumerate(questions, 1)}
+    prompts = " ".join(str(q.get("question_text", "")) for q in questions)
+    adds = re.search(r"\b(?:totals?|sums?|altogether|in all|combined|add(?:ing|ed)?|together)\b", prompts, re.I)
+
+    def days(text):
+        return {d[:3].lower() for d in re.findall(
+            r"\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b",
+            text, re.I)}
+
+    kept_days = days(prompts)
+
+    def supported(text, *, example=False):
+        refs = re.findall(r"\b(?:question|problem|item|q)\s*#?\s*(\d+)\b", text, re.I)
+        if set(refs) - numbers:
+            return False
+        # A worked example can introduce its own data. A response frame cannot.
+        if example:
+            return True
+        if not adds and re.search(r"\b(?:the|your|my|full|a)\s+(?:total|sum)\b", text, re.I):
+            return False
+        return not (kept_days and days(text) - kept_days)
+
+    kept = dict(original)
+    for field in ("graphic_organizer", "cer_frame", "worked_example"):
+        if field in kept and not supported(json.dumps(kept[field]), example=field == "worked_example"):
+            del kept[field]
+    prompt = kept.get("self_check_prompt")
+    if isinstance(prompt, (str, list)):
+        parts = re.split(r"(?<=[?!.])\s+", prompt) if isinstance(prompt, str) else prompt
+        remaining = [part for part in parts if isinstance(part, str) and supported(part)]
+        if remaining:
+            kept["self_check_prompt"] = " ".join(remaining) if isinstance(prompt, str) else remaining
+        else:
+            del kept["self_check_prompt"]
+    return {**content, "scaffolds": kept}
 
 
 def _verify_support(client, original, modified, mods, instructions, subject, grade, lesson_reference=""):

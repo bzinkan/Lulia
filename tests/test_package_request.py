@@ -31,6 +31,28 @@ def outline(count=1, **options):
     return {"day_shape": shape, "daily_plans": package_request.prepare(days, shape, req)}
 
 
+def test_planned_activity_reaches_its_writer_without_other_assignments_or_contact_data():
+    plan = outline(5)
+    plan["daily_plans"][-1]["procedures"] = [
+        {"phase": "Warm-up", "description": "Review yesterday’s row."},
+        {"phase": "Independent application: Friday quiz", "description": "Compare Wed with Mon."},
+        {"phase": "Check for learning", "description": "After the quiz, collect two unscored reflections."},
+        {"phase": "Warm-up", "description": "Contact test@example.org."},
+    ]
+    refs = {o["template"]: collection.reference(o["work_order"]) for o in _orders(plan) if o["day"] == "fri"}
+    assert "Review yesterday" in refs["warm_up"] and "example.org" not in refs["warm_up"]
+    assert "Compare Wed with Mon." in refs["quiz_test"] and "two unscored" not in refs["quiz_test"]
+    assert "two unscored" in refs["exit_ticket"] and "Compare Wed with Mon." not in refs["exit_ticket"]
+
+
+def test_key_skips_the_student_reflection():
+    from src.lms_agents.tools.template_renderer import _render_scaffolds
+
+    data = {"scaffolds": {"self_check_prompt": "Did I check the row?"}}
+    assert "Did I check the row?" in _render_scaffolds(data)[1]
+    assert not _render_scaffolds(data, answer_key=True)[1]
+
+
 def test_source_table_reaches_every_writer_including_review_and_assessment():
     plan = outline(5)
     source = [["Day", "Sightings"], ["Mon", 3], ["Tue", 5], ["Wed", 4]]

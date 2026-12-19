@@ -3342,6 +3342,11 @@ def render_python_view(template_id: str, content_output: dict, rubric_output: di
     from copy import deepcopy
     from src.lms_agents.tools.template_renderer import render_template
     render_content = content_output
+    if template_id == "worksheet" and (profile_id := (work_order or {}).get("week_version_profile")):
+        # Reopening a saved reduced copy must not resurrect obsolete coaching.
+        from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES, reduced_scaffolds
+        if DEFAULT_PROFILES.get(profile_id, {}).get("modifications", {}).get("reduce_questions_pct"):
+            render_content = reduced_scaffolds(content_output)
     if template_id == "quiz_test":
         render_content = {**content_output, "assessment_purpose":
                           ((work_order or {}).get("assessment_plan") or {}).get("purpose")}

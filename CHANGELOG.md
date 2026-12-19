@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Lesson follow-through** (2026-12-19). Print a source table on each cut-apart vocabulary card. Keep guided practice directions intact, suppress obsolete prompts on reduced worksheets and give each package writer the related steps from the approved lesson.
+
 - **Complete units and visual editing** (2026-12-19). Review shared observation tables before generation. Keep the same rows available to writers and independent checkers through Friday. Compare color and line art across an unused science pack, update linked copies together and undo the change. Save writing space for one worksheet or remember it for the class.
 
 - **Package review** (2026-12-18). Check printed homework schedules during generation and again at download. Compare student-facing descriptions alongside worksheet previews, verify the selected question on every linked copy and restrict Library excerpts to approved packages.

@@ -1463,6 +1463,8 @@ def _build_plan_work_orders(
                 fresh = True
             if package:
                 work_order["package_mode"] = mode
+                if directions := lesson_collection.activity_directions(dp, template):
+                    work_order["activity_directions"] = directions
                 if mode == "unit" and (sequence := lesson_collection.unit_sequence(plan_data, day, template)):
                     work_order["unit_sequence"] = sequence
                 fresh = True

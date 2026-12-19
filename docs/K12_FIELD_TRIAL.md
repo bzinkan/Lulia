@@ -19,6 +19,14 @@ Ten materials received minor review notes. In particular the Tuesday worksheet a
 
 The two runs together added about $20.79 to the earlier $9.21 estimate. The local ledger retains each original reservation. [Settlement](../scripts/trial_settlement.py) recognizes only completed text responses with matching standard-tier usage receipts. It keeps twice the uncached cost including any cache-write premium for those receipts. Other reservations remain held. Cumulative guarded amounts are $0.2190 for calibration, $23.9468 for writing, $16.8381 for visuals and $43.0215 for checking, or $84.0254 against $100. The comparison used the visual allocation for planning and presenting the common table, with rubrics, adapted copies and independent checks in repeated trials. No stage limit moved. These estimates cannot establish the invoice or grant balance. Reconfirm linked project, credit availability and stage limits before any further trial.
 
+### What opening the files revealed
+
+The projected tutorial still pointed at an absent illustration. It now uses the approved record as a projection slide when it fits. Each cut-apart vocabulary card now prints its own table. Shortened worksheets drop certain prompts referring to removed questions. The guide parser clipped one instruction in the middle of “without”. The local fixture recovered the complete sentence from its original response. No further model calls were needed for these rendering corrections.
+
+The generated lesson agenda and assignments still need a teacher comparison. Tuesday and Thursday exit questions use different pairs of days from the agenda. Thursday’s warm-up asks for a subtotal. Friday’s practice rehearses a quiz comparison, and the last exit asks for calculations instead of two reflections. Future jobs include the approved activity directions in writer and checker context. Those changes have automated coverage and await another independent live evaluation. Do not assume an agenda and assessment match merely because the source rows agree.
+
+The illustrated quiz was correctly declined by all four plain-text LMS exporters. The Word export preserved the tables on the student copy and teacher key. These were local file checks. No external course received an assignment or grade.
+
 ## What a teacher can try
 
 1. Use the homepage tabs to change grade and switch between the student copy, key, slides, plan, exit ticket, print and supported versions. All four collections are static. No visitor model calls are needed.

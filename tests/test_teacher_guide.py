@@ -156,6 +156,13 @@ def test_a_sound_guide_has_nothing_wrong():
         "type": "tiles", "rows": 1, "columns": 8, "filled": 3, "removed": 2, "added": 0}
 
 
+def test_complete_practice_direction_is_preserved_or_rejected_never_cut_midword():
+    text = "Read the four choices aloud. Students choose one and check it independently without discussing answers."
+    assert tg.clean({"practice": {"who": text}})["practice"]["who"] == text
+    with pytest.raises(ValueError, match="guided practice"):
+        tg.clean({"practice": {"who": "Long " * 65}})
+
+
 def _with_step(**changes):
     raw = _raw()
     raw["steps"][1].update(changes)
