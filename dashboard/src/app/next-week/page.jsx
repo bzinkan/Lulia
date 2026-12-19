@@ -4,7 +4,7 @@ import PlannedHumanities from '@/components/next-week/PlannedHumanities';
 import { CollectionChoices, LessonOutline, SharedDetails, SupportChoices } from '@/components/next-week/LessonOutline';
 import LessonDownloads from '@/components/next-week/LessonDownloads';
 import PracticePreferences from '@/components/PracticePreferences';
-import { ClassAnswerSpace, ClassPrintSize, ClassWorksheetColumns } from '@/components/ClassAnswerSpace';
+import { ClassAnswerSpace, ClassPrintSize, ClassWorksheetColumns, ClassSlideIntro } from '@/components/ClassAnswerSpace';
 import { practiceChoices } from '@/lib/practicePreferences.mjs';
 import { extras, supportProfiles, versionTargets, versionPayload } from '@/lib/lessonCollection.mjs';
 import { packageDefaults, reschedulePackage } from '@/lib/packageRequest.mjs';
@@ -582,7 +582,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const testDays = include.includes('quiz_test');
   const showPractice = !plan && !pack && counts && !Object.keys(sourceDays).length;
   const practiceChoicesForWeek = include.includes('worksheet') ? countChoices.worksheet : undefined;
-  const once = showPractice ? practiceChoices(practiceDraft, { worksheet: include.includes('worksheet'), choices: practiceChoicesForWeek }) : undefined;
+  const hasStudentSlides = include.includes('student_slides');
+  const once = showPractice ? practiceChoices(practiceDraft, { worksheet: include.includes('worksheet'), slides: hasStudentSlides, choices: practiceChoicesForWeek }) : undefined;
   const assessment = assessmentPlan(assessmentDraft, { grade: activeClass?.grade_level, level: once?.level || level, quizCount: counts?.quiz_test });
   const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady && !(testDays && assessment.error);
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
@@ -1534,6 +1535,12 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 ...current, class_settings: { ...current.class_settings, instructional_supports },
               }))} />
           )}
+          {activeClassId && focus?.class_settings?.student_slide_intro && (
+            <ClassSlideIntro key={`intro-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.student_slide_intro}
+              disabled={planningBusy} onSaved={student_slide_intro => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, student_slide_intro },
+              }))} />
+          )}
           {activeClassId && focus?.class_settings?.worksheet_columns && (
             <ClassWorksheetColumns key={`columns-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.worksheet_columns}
               disabled={planningBusy} onSaved={worksheet_columns => setFocus(current => current && ({
@@ -1667,7 +1674,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               {(LEVELS.find(l => l.id === level) || LEVELS[1]).hint}. Saved for this class.
             </span>
           </label>
-          {showPractice && <PracticePreferences pack value={once} choices={practiceChoicesForWeek}
+          {showPractice && <PracticePreferences pack slides={hasStudentSlides} value={once} choices={practiceChoicesForWeek}
             saved={{ ...focus?.class_settings, level, question_counts: counts }} change={setPracticeDraft} disabled={planningBusy} />}
           <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
             Printing

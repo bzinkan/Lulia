@@ -10,7 +10,8 @@ Support = Literal["clear_steps", "worked_example", "everyday_context", "reasonin
 AnswerSpace = Literal["normal", "lines", "box"]
 PrintSize = Literal["normal", "large", "extra_large"]
 WorksheetColumns = Literal["normal", "single"]
-LAYOUT_FIELDS = ("answer_space", "worksheet_print_size", "worksheet_columns")
+SlideIntro = Literal["normal", "tutorial", "reading", "questions_only"]
+LAYOUT_FIELDS = ("answer_space", "worksheet_print_size", "worksheet_columns", "student_slide_intro")
 FIELD = "instructional_supports"
 _LABELS = {
     "clear_steps": "Give directions one step at a time",
@@ -50,6 +51,7 @@ class PracticePreferences(BaseModel):
     answer_space: AnswerSpace | None = None
     worksheet_print_size: PrintSize | None = None
     worksheet_columns: WorksheetColumns | None = None
+    student_slide_intro: SlideIntro | None = None
 
     def applied(self, prefs: dict, grade, subject) -> dict:
         from src.lms_agents.tools import sheet_counts
@@ -160,6 +162,23 @@ def worksheet_columns(prefs, request="") -> WorksheetColumns:
     return "single" if isinstance(prefs, dict) and prefs.get("worksheet_columns") == "single" else "normal"
 
 
+def student_slide_intro(prefs, request="") -> SlideIntro:
+    """Resolve only introduction instructions. A reading topic is not a format request."""
+    words = " ".join(str(request or "").casefold().split())
+    if re.search(r"\b(?:ignore|skip|without|no) (?:the |my )?(?:class )?(?:preferences|defaults|supports)\b"
+                 r"|\bautomatic (?:slide )?intro(?:duction)?s?\b", words):
+        return "normal"
+    if re.search(r"\b(?:questions|problems) only\b|\b(?:only|just) (?:the )?(?:questions|problems)\b"
+                 r"|\b(?:skip|without|no|omit) (?:a |the )?(?:short )?(?:slide )?(?:intros?|introductions?|tutorials?)\b", words):
+        return "questions_only"
+    for kind in ("tutorial", "reading"):
+        if re.search(rf"\b(?:student slides? with (?:a )?|(?:start|begin) (?:the )?slides? with (?:a )?)"
+                     rf"(?:short )?{kind}\b|\b{kind} (?:before (?:the )?questions|first on (?:the )?slides)\b", words):
+            return kind
+    saved = prefs.get("student_slide_intro") if isinstance(prefs, dict) else None
+    return saved if saved in ("tutorial", "reading", "questions_only") else "normal"
+
+
 def apply(order: dict, prefs, request: str = "") -> None:
     """Attach only validated IDs. Preserve explicit choices, assessments and isolated source jobs."""
     template = order.get("output_template_id")
@@ -170,6 +189,15 @@ def apply(order: dict, prefs, request: str = "") -> None:
             or (not extra and template not in ("teacher_guide", "worksheet", "warm_up", "exit_ticket", "student_slides"))):
         return
     words = request or order.get("original_prompt") or order.get("topic")
+    if (order.get("delivery") == "student_slides" and template in ("worksheet", "student_slides")
+            and not order.get("sources")
+            and not order.get("humanities_activity") and not order.get("humanities_map_id")):
+        intro = order.get("student_support") or student_slide_intro(prefs, request or order.get("original_prompt"))
+        if intro != "normal":
+            order["student_support"] = intro
+            if intro in ("reading", "questions_only"):
+                # Removing a tutorial must never remove the shared data students need.
+                order["retain_slide_record"] = True
     if template == "worksheet" and not order.get("delivery") and not order.get("sources"):
         space = answer_space(prefs, words)
         if space != "normal":

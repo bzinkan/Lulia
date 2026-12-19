@@ -535,6 +535,7 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
         "c.template_prefs->>'answer_space' AS answer_space, "
         "c.template_prefs->>'worksheet_print_size' AS worksheet_print_size, "
         "c.template_prefs->>'worksheet_columns' AS worksheet_columns, "
+        "c.template_prefs->>'student_slide_intro' AS student_slide_intro, "
         "c.template_prefs->>'level' AS level, c.template_prefs->'question_counts' AS question_counts "
         "FROM classes c JOIN teachers t ON t.teacher_id = c.teacher_id "
         "LEFT JOIN teacher_courses co ON co.course_id = c.course_id AND co.teacher_id = c.teacher_id "

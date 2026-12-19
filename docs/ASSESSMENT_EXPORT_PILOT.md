@@ -16,6 +16,14 @@ python -m pytest tests/test_qti.py tests/test_export_fidelity.py tests/test_quiz
 
 Run the complete suite in the local Compose stack for the route tests.
 
+## Student reference tables
+
+The Canvas, Moodle, Schoology and Teams pilots preserve a small public quiz table as labeled rows in the directions. A row might read “Station: North & West · Temperature in °C: −4”. The same text appears before each question marked to repeat the table. Google Forms uses separate text blocks for these rows. No rows become graded items. The directions carry the printed time allowance when present. Confirm any timer setting separately in the destination.
+
+The [shared reference checks](../src/lms_agents/tools/google_exports.py) reject malformed public tables, missing required unit records and references to nonexistent questions. Private tables stay private. If the lesson requires the table, hiding it blocks export. The four text-only pilots still decline diagrams. When a destination limit would cut off the expanded directions or question, shorten the text or use Word or PDF. Never remove required measurements to make a quiz fit.
+
+The [offline tests](../tests/test_quiz_transfer_references.py) compare the Google Forms plan with the actual QTI, Moodle XML, Schoology cartridge and Microsoft Forms Word files. For sandbox review, preview the instructions and each repeated row on a student-sized screen. Verify the units, signs, question numbering, corrected answer and total. Check that the import kept the table with its questions. Record the result for each destination before enabling broader use.
+
 ## Moodle question bank
 
 The separate Moodle XML download is disabled by default. In an authorized test environment, set `LULIA_MOODLE_PILOT_TEACHERS` to the comma-separated IDs of participating teachers. The Canvas setting does not grant Moodle access. Removing access stops new downloads. Keep existing files private because they include answers.
@@ -53,6 +61,6 @@ The [Teams exporter](../src/lms_agents/tools/teams_quiz.py) creates a private ZI
 [Local tests](../tests/test_assessment_handoffs.py) read back the manifest, choices and scoring rules, parse the import document separately from its key and check access and quiz holds. They do not exercise either provider. For each sandbox, record the date, product version where shown, supported import options, warnings and any lost formatting or scoring. Repeat after correcting an answer and verify that only the fresh download has the new key. Keep identifying information and private keys out of the report. Leave the pilot disabled where any required check fails.
 
 ```sh
-python -m pytest tests/test_assessment_handoffs.py tests/test_qti.py tests/test_moodle_xml.py tests/test_export_fidelity.py -p no:cacheprovider
+python -m pytest tests/test_assessment_handoffs.py tests/test_qti.py tests/test_moodle_xml.py tests/test_export_fidelity.py tests/test_quiz_transfer_references.py tests/test_google_forms_unit_sources.py -p no:cacheprovider
 node --test dashboard/tests/exportReview.test.mjs
 ```

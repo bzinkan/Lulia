@@ -1,11 +1,11 @@
-"""One loss-checked view of an instructor quiz for the text-only Canvas and Moodle pilots."""
+"""One loss-checked view of an instructor quiz for the four text-only LMS pilots."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from src.lms_agents.tools.answer_rules import grading_key
-from src.lms_agents.tools.google_exports import _named_choice, valid_export_points
+from src.lms_agents.tools.google_exports import _named_choice, quiz_reference_lines, valid_export_points
 from src.lms_agents.tools.quiz_key import _positive, ambiguous_labels, teacher_scored
 from src.lms_agents.tools.sheet_text import lettered_choices, question_lines
 
@@ -112,4 +112,32 @@ def checked_quiz(row: dict) -> Quiz:
     if ((expected is not None and _positive(expected) != total) or
             (isinstance(saved, dict) and "total_points" in saved and _positive(saved["total_points"]) != total)):
         raise QuizUnavailable("The key and assessment plan have different point totals. Check the quiz first.")
-    return Quiz(title, instructions or "", tuple(_choice(entry, i) for i, entry in enumerate(entries, 1)))
+    items = tuple(_choice(entry, i) for i, entry in enumerate(entries, 1))
+    return _with_references(row, Quiz(title, instructions or "", items))
+
+
+def _with_references(row: dict, quiz: Quiz) -> Quiz:
+    """Preserve public givens without creating extra scored items or moving the key."""
+    from src.lms_agents.tools import printed_support
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+
+    content = row["content_json"]
+    directions = quiz.instructions
+    if duration := printed_support.duration_label(content):
+        directions = " · ".join(filter(None, (duration, directions)))
+    try:
+        rows, repeat = quiz_reference_lines(row.get("work_order") or {}, content)
+    except DocxUnavailable as exc:
+        raise QuizUnavailable(str(exc)) from exc
+    if not rows:
+        return replace(quiz, instructions=directions)
+
+    if not all(_plain(line) for line in rows):
+        raise QuizUnavailable("Use plain text in the quiz reference table before exporting.")
+    # Use visible separators even if an importer collapses line breaks. Teams
+    # requires a single line per prompt. Each pilot checks its final field sizes.
+    reference = "Reference table — " + " | ".join(rows)
+    directions = "\n".join(filter(None, (directions, reference)))
+    items = tuple(replace(item, stem=f"{reference} — {item.stem}") if n in repeat else item
+                  for n, item in enumerate(quiz.items, 1))
+    return Quiz(quiz.title, directions, items)

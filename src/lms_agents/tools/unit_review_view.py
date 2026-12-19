@@ -97,6 +97,9 @@ def _slides(order, content, view, scope):
     from src.lms_agents.tools import student_slides as slides
     lesson = printed_support.scaffolds(content.get(slides.LESSON_FIELD), False)
     if order.get("student_support") in ("reading", "questions_only"):
+        if order.get("retain_slide_record") is True and (record := slides._record_slide(order)):
+            table = lesson_collection.table_fields(order["lesson_collection"])
+            view["introductory_record_slide"] = {**table, **_fields(record, "title", "lines")}
         return
     if record := slides._record_slide(order):
         table = lesson_collection.table_fields(order["lesson_collection"])

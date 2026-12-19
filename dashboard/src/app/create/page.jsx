@@ -816,6 +816,7 @@ export default function CreatePage() {
             onChange={plan => setChoice(current => ({ ...current, plan }))} />}
           {fresh && !draft && !copying && canChooseSupport(choice.kind === 'slides' ? choice.slides : choice.kind) &&
             <StudentSupportSelect value={choice.studentSupport} disabled={busy}
+              saved={choice.kind === 'slides' && choice.slides === 'student_slides' ? activeClass?.template_prefs?.student_slide_intro : undefined}
               onChange={studentSupport => setChoice(current => ({ ...current, studentSupport }))} />}
           {canAdjust && !draft && <PracticePreferences value={practice} saved={activeClass?.template_prefs} choices={worksheetChoices}
             disabled={busy} studentSupport={choice.studentSupport}

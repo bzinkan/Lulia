@@ -408,7 +408,35 @@ def _check_unit_quiz_sources(order, content):
         probe = {"shared_visual": public.get("reference_visual")}
         lesson_tables.quiz_reference(order, probe)
         if "reference_visual" not in probe:
-            raise DocxUnavailable("Restore the approved quiz reference table before saving it to Google Forms.")
+            raise DocxUnavailable("Restore the approved quiz reference table before exporting.")
+
+
+def quiz_reference_lines(order: dict, content: dict) -> tuple[list[str], set[int]]:
+    """Give Forms and text-only LMS exports the same student-visible rows and units."""
+    from src.lms_agents.tools import printed_support
+    from src.lms_agents.tools.answer_rules import _question_number
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+
+    _check_unit_quiz_sources(order, content)
+    requested = content.get("reference_visual")
+    shared = content.get("shared_visual")
+    if shared and not (isinstance(shared, dict) and shared.get("teacher_only")):
+        raise DocxUnavailable("Check the shared quiz visual before exporting. Use Word or PDF for diagrams.")
+    if requested is None or (isinstance(requested, dict) and requested.get("teacher_only")):
+        return [], set()
+    record, repeat = printed_support.quiz_table(content, False)
+    if not record:
+        raise DocxUnavailable("Check the quiz reference table before exporting.")
+    # Print tolerates invalid repeat markers on older copies. Transfers must
+    # preserve each requested repetition, including on a nonconsecutive key.
+    markers = requested.get("repeat_with_questions", [])
+    tasks = (q for q in content.get("questions") or [] if isinstance(q, dict))
+    numbers = {_question_number(q.get("question_number", i)) for i, q in enumerate(tasks, 1)}
+    if not isinstance(markers, list) or any(type(n) is not int or n <= 0 or n not in numbers for n in markers):
+        raise DocxUnavailable("Review the reference table’s question numbers before exporting.")
+    # Keep every label beside its value, even when a narrow display wraps a row.
+    return ["  ·  ".join(f"{label}: {value}" for label, value in zip(record[0], cells))
+            for cells in record[1:]], repeat
 
 
 def form_plan(row: dict, *, preview=False) -> dict:
@@ -448,20 +476,13 @@ def form_plan(row: dict, *, preview=False) -> dict:
         if guide.get("record_table") or any(isinstance(e, dict) and e.get("visual") for e in examples):
             raise DocxUnavailable("This study guide needs a worked diagram or shared table. Use Word or PDF to keep it with the example.")
     if row.get("output_template_id") == "quiz_test":
-        _check_unit_quiz_sources(row.get("work_order") or {}, content)
         if duration := printed_support.duration_label(content):
             instructions = " · ".join(filter(None, (duration, instructions)))
-        record, repeat = printed_support.quiz_table(content, False)
         requested = content.get("reference_visual")
-        if isinstance(requested, dict) and requested.get("type") == "data_table" and not requested.get("teacher_only"):
-            if not record:
-                raise DocxUnavailable("Check the quiz reference table before saving it to Google Forms.")
-            # Keep the diagram slot available for the task. Read each row as labeled text
-            # so the association between numbers and units survives narrow phone layouts.
-            reference = "\n".join("  ·  ".join(f"{label}: {value}" for label, value in zip(record[0], cells))
-                                  for cells in record[1:])
-            if len(reference) > TEXT_LIMIT:
-                raise DocxUnavailable("The complete reference table is too long for this Google Form.")
+        rows, repeat = quiz_reference_lines(row.get("work_order") or {}, content)
+        reference = "\n".join(rows)
+        if len(reference) > TEXT_LIMIT:
+            raise DocxUnavailable("The complete reference table is too long for this Google Form.")
     for start in range(TEXT_LIMIT, len(instructions), TEXT_LIMIT):
         items.append({"title": "Directions (continued)", "textItem": {},
                       "description": instructions[start:start + TEXT_LIMIT]})

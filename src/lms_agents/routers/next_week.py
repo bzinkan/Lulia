@@ -93,6 +93,7 @@ class ClassSettingsRequest(BaseModel):
     answer_space: class_supports.AnswerSpace | None = None
     worksheet_print_size: class_supports.PrintSize | None = None
     worksheet_columns: class_supports.WorksheetColumns | None = None
+    student_slide_intro: class_supports.SlideIntro | None = None
     print_look: PrintLook | None = None
     # Phase 108: which HMH pieces Lulia suggests; "lulia" is Lulia's own sheets in their place (Phase 127)
     hmh_use: Literal["print", "online", "both", "lulia"] | None = None
@@ -642,6 +643,7 @@ def _class_settings(cls: dict) -> dict:
         "answer_space": class_supports.answer_space(prefs),
         "worksheet_print_size": class_supports.worksheet_print_size(prefs),
         "worksheet_columns": class_supports.worksheet_columns(prefs),
+        "student_slide_intro": class_supports.student_slide_intro(prefs),
         "support_choices": class_supports.choices(),
         "materials": [m for m in prefs.get("week_materials") or [] if m in ("warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides")],
     }

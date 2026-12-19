@@ -566,7 +566,37 @@ def _nebraska_science(body):
             yield (match[1],), code, text
 
 
+# Kentucky gives each performance expectation its own page. Page 224 continues
+# the supporting material for HS-ESS2-4. The other gaps are section overviews.
+_KY_SECTIONS = (
+    ("K", 16, 25), ("1", 27, 35), ("2", 37, 47), ("K-2", 49, 51),
+    ("3", 53, 66), ("4", 68, 82), ("5", 84, 96), ("3-5", 98, 100),
+    ("6", 102, 118), ("7", 120, 138), ("8", 140, 158), ("MS", 160, 163),
+    ("HS", 166, 223), ("HS", 225, 237),
+)
+
+
+def _kentucky_expectation(page, raw, band):
+    heading, marker, _ = raw.partition("Clarification Statement:")
+    # Preserve the hyphen in the line-wrapped compound on PDF page 229.
+    heading = " ".join(re.sub(r"-[ \t]*\r?\n\s*", "-", heading).split())
+    match = re.fullmatch(r"(\d+) ([\w-]+-(?:PS|LS|ESS|ETS)\d-\d+)\. (.+\.)\s*\*?", heading)
+    if not marker or not match or int(match[1]) != page - 1 or match[2].rsplit("-", 2)[0] != band:
+        raise ValueError(f"Kentucky science page {page}: incomplete expectation or conflicting grade")
+    return _BANDS.get(band, (band,)), match[2], match[3]
+
+
+def _kentucky_science(body):
+    import pymupdf
+
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for band, first, last in _KY_SECTIONS:
+            for page in range(first, last + 1):
+                yield _kentucky_expectation(page, doc[page - 1].get_text(), band)
+
+
 _SUBJECT_READERS = {
+    ("KY", "Science"): _kentucky_science,
     ("NE", "Science"): _nebraska_science,
     ("OH", "Math"): _ohio_math,
     ("OH", "ELA"): _ohio_ela,

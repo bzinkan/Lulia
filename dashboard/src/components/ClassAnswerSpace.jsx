@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import {
   answerSpacePatch, answerSpaces, printSizePatch, savedSpaceEdit, worksheetColumns, worksheetColumnsPatch, worksheetPrintSizes,
+  slideIntros, slideIntroPatch,
 } from '@/lib/practicePreferences.mjs';
 import { useClassContext } from './ClassContext';
 import { WorksheetLayoutSelect } from './PracticePreferences';
@@ -13,6 +14,7 @@ const patches = {
   answer_space: answerSpacePatch,
   worksheet_print_size: printSizePatch,
   worksheet_columns: worksheetColumnsPatch,
+  student_slide_intro: slideIntroPatch,
 };
 
 function useSaveLayout(classId, field = 'answer_space') {
@@ -59,6 +61,12 @@ export function ClassAnswerSpace(props) {
 export function ClassPrintSize(props) {
   return <ClassLayoutDefault {...props} field="worksheet_print_size" label="Print size" options={worksheetPrintSizes}>
     Enlarge directions and questions on new practice worksheets. This can add pages. Individual print supports still apply.
+  </ClassLayoutDefault>;
+}
+
+export function ClassSlideIntro(props) {
+  return <ClassLayoutDefault {...props} field="student_slide_intro" label="Student slide introduction" options={slideIntros}>
+    Choose how new student decks begin. Required readings and data stay with the questions. Teaching slides and existing decks stay the same.
   </ClassLayoutDefault>;
 }
 

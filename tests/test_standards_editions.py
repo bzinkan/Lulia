@@ -22,7 +22,7 @@ def test_pinned_scope_and_exclusions():
         "or-science": 220, "nd-science": 209, "ok-science": 128, "wy-science": 87,
         "ks-science": 208, "sd-science": 204, "sd-ela": 428,
         "fl-math-best": 298, "fl-ela-best": 325,
-        "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39}
+        "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -345,10 +345,26 @@ def test_nebraska_guard_checks_each_heading_with_its_own_indicator(tmp_path, mon
         review.nebraska_guide(guide, "Fictional.")
 
 
+def test_kentucky_preserves_numbered_middle_grades_and_engineering_bands():
+    from scripts.standards_editions import _kentucky_expectation
+
+    codes = PUBLICATIONS["ky-science-2022"].codes
+    assert [len(codes[g]) for g in GRADES] == [13, 12, 14, 17, 18, 16, 21, 23, 23, 71, 71, 71, 71]
+    for code, grades in (("6-ESS1-1", ("6",)), ("MS-ETS1-1", GRADES[6:9]), ("K-2-ETS1-3", GRADES[:3]),
+                         ("3-5-ETS1-1", GRADES[3:6]), ("HS-PS1-1", GRADES[9:])):
+        assert tuple(g for g in GRADES if code in codes[g]) == grades
+    page = "228\nHS-ESS3-2. Compare mock-\nups. *\nClarification Statement: Example."
+    assert _kentucky_expectation(229, page, "HS") == (GRADES[9:], "HS-ESS3-2", "Compare mock-ups.")
+    for invalid in (page.replace("228", "227"), page.replace("HS-", "MS-"),
+                    page.replace("Clarification Statement:", ""), page.replace("ups.", "ups")):
+        with pytest.raises(ValueError, match="Kentucky"):
+            _kentucky_expectation(229, invalid, "HS")
+
+
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 309
-    assert len({s for s, _, _ in REFERENCE}) == 13
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 9045
+    assert len(REFERENCE) == 322
+    assert len({s for s, _, _ in REFERENCE}) == 14
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 9486
     assert comparison("CO", "9", "Math", []) is None
     assert "SC.MS.3.11" in PUBLICATIONS["co-science"].codes["8"] - PUBLICATIONS["co-science"].codes["9"]
     assert "1.ETS1.1" in PUBLICATIONS["or-science"].codes["1"] - PUBLICATIONS["or-science"].codes["K"]

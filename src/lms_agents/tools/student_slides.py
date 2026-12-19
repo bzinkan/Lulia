@@ -465,7 +465,8 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
     from src.lms_agents.tools.slide_artwork import painted_caption
 
     if (order or {}).get("student_support") in ("questions_only", "reading"):
-        return []
+        record = _record_slide(order) if order.get("retain_slide_record") is True else None
+        return [record] if record else []
     lesson = content.get(LESSON_FIELD) or {}
     painted = content.get(TUTORIAL_PICTURES) if isinstance(content.get(TUTORIAL_PICTURES), dict) else {}
     plan, with_picture = [], 0

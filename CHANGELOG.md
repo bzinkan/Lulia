@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Student slide preferences** (2026-12-19). Choose a short tutorial, reading or questions only for new student decks. Save the choice for a class or override it for one pack. Printed practice and teaching slides keep their own settings.
+- **Classroom printing and transfers** (2026-12-19). Eligible illustrated warm-ups keep two short tasks and their diagrams on one student page. The four assessment export pilots retain timing instructions and supported public tables. Invalid table references stop export.
+- **Kentucky science** (2026-12-19). The offline standards index now checks 208 identifiers from Kentucky’s 2022 publication. Activation remains separate from source verification.
+
 - **Five-day retest** (2026-12-19). The Grade 4 playground trial completed 36 materials with zero open automated findings after one unedited plan approval. The earlier 18 flagged materials received automatic corrections and independent checks. [Test scope, usage and teacher guidance](docs/K12_ROADMAP_STATUS.md#retest-of-the-18-flagged-materials).
 
 - **Checked unit corrections** (2026-12-19). Lulia can repair individual review findings in newly approved measurement units before teachers open their materials. The independent check uses the actual printed tables, grid markings, worksheet supports and assigned homework nights. It rechecks changed questions and scoring together. Guided-note keys can now fill blanks on the private copy. [Verification and limits](docs/K12_ROADMAP_STATUS.md#checking-unit-corrections).

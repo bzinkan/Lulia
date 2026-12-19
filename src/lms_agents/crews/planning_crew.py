@@ -585,6 +585,7 @@ def run_planner(
     answer_space = "normal"
     print_size = "normal"
     columns = "normal"
+    slide_intro = "normal"
     once = {}
     if not reader and teacher_id and str(class_info.get("teacher_id")) == str(teacher_id):
         prefs = class_info.get("template_prefs") or {}
@@ -596,6 +597,7 @@ def run_planner(
         answer_space = class_supports.answer_space(prefs, requested_topic)
         print_size = class_supports.worksheet_print_size(prefs, requested_topic)
         columns = class_supports.worksheet_columns(prefs, requested_topic)
+        slide_intro = class_supports.student_slide_intro(prefs, requested_topic)
         system += class_supports.guidance({class_supports.FIELD: supports}, planning=True)
     level = sheet_level.clean(level) or sheet_level.DEFAULT
     if level_line := sheet_level.planner_line(level):
@@ -918,6 +920,8 @@ materials_needed, differentiation, homework and work_orders (empty array)."""
         shape["worksheet_print_size"] = print_size
     if columns != "normal":
         shape["worksheet_columns"] = columns
+    if slide_intro != "normal":
+        shape["student_slide_intro"] = slide_intro
     if once:
         shape["practice_preferences"] = once
     if materials_by_lesson:
@@ -1449,7 +1453,7 @@ def _build_plan_work_orders(
             if (not source_fields and not wo_config.get("teacher_changed")
                     and template in ("worksheet", "warm_up", "teacher_guide", "student_slides", "exit_ticket")):
                 class_supports.apply(work_order, plan_data.get("day_shape"))
-                fresh = fresh or bool(work_order.get(class_supports.FIELD)) or any(
+                fresh = fresh or bool(work_order.get("student_support") or work_order.get(class_supports.FIELD)) or any(
                     work_order.get(field) for field in class_supports.LAYOUT_FIELDS)
             if source_fields:
                 source_template = "quiz_test" if template == "quiz_test" else "worksheet"
@@ -2231,6 +2235,7 @@ def approve_plan(plan_id: str, sync_to_classroom: bool = False) -> dict:
                 needs_new_quiz = _prepare_week_assessment(work_order, dp, plan_data.get("day_shape") or {}, wo)
             if (not generation_enabled() and not source_fields and not needs_new_quiz
                     and not work_order.get("lesson_collection") and not work_order.get(class_supports.FIELD)
+                    and not work_order.get("student_support")
                     and not any(work_order.get(field) for field in class_supports.LAYOUT_FIELDS)):
                 library_entry = _attach_library_material(work_order, day, plan_id)
                 if library_entry.get("assignment_id"):

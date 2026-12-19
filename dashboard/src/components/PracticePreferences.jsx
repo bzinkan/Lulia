@@ -1,6 +1,6 @@
 'use client';
 import { LEVELS } from '@/lib/makeChoices.mjs';
-import { answerSpaces, worksheetColumns, worksheetPrintSizes } from '@/lib/practicePreferences.mjs';
+import { answerSpaces, worksheetColumns, worksheetPrintSizes, slideIntros } from '@/lib/practicePreferences.mjs';
 
 const control = 'mt-1 block w-full min-w-0 rounded-lg border border-[var(--control-border)] bg-white p-2 text-sm font-normal text-stone-900';
 
@@ -13,11 +13,12 @@ export function WorksheetLayoutSelect({ value, onChange, saved, label, options }
   </label>;
 }
 
-export default function PracticePreferences({ pack = false, value = {}, saved, choices, change, disabled, studentSupport }) {
+export default function PracticePreferences({ pack = false, slides = false, value = {}, saved, choices, change, disabled, studentSupport }) {
   const level = LEVELS.find(l => l.id === saved?.level) || LEVELS[1];
   const chosen = LEVELS.find(l => l.id === value.level);
   const savedExample = saved?.instructional_supports?.includes('worked_example');
   const summary = [chosen?.label, value.question_count && `${value.question_count} questions`,
+    slides && value.student_slide_intro && `Slides · ${slideIntros[value.student_slide_intro]}`,
     answerSpaces[value.answer_space], worksheetPrintSizes[value.worksheet_print_size], worksheetColumns[value.worksheet_columns],
     value.worked_example === true ? 'With example' : value.worked_example === false ? 'Skip class example' : null].filter(Boolean);
   return (
@@ -26,7 +27,7 @@ export default function PracticePreferences({ pack = false, value = {}, saved, c
         {summary.length > 0 && <span className="ml-2 text-xs font-normal">{summary.join(' · ')}</span>}
       </summary>
       <fieldset className="mt-2 min-w-0 text-xs leading-relaxed" disabled={disabled}>
-        <p>{pack ? 'The level applies to the whole pack. Other choices apply to practice worksheets.' :
+        <p>{pack ? 'The level applies to the whole pack. Slide introductions apply only to student decks. Other choices apply to practice worksheets.' :
           'For new practice worksheets. A count in your message takes priority.'} Class defaults stay the same.</p>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <label className="min-w-0 font-semibold">Level
@@ -35,6 +36,9 @@ export default function PracticePreferences({ pack = false, value = {}, saved, c
               {LEVELS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
           </label>
+          {slides && <WorksheetLayoutSelect label="Student slide introduction" options={slideIntros}
+            value={value.student_slide_intro} saved={saved?.student_slide_intro || 'normal'}
+            onChange={student_slide_intro => change({ ...value, student_slide_intro })} />}
           {choices?.length > 0 && <label className="min-w-0 font-semibold">Questions per worksheet
             <select className={control} value={value.question_count || ''} onChange={e => change({ ...value, question_count: Number(e.target.value) })}>
               <option value="">Class{saved?.question_counts?.worksheet ? ` · ${saved.question_counts.worksheet}` : ' default'}</option>

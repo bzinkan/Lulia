@@ -1,4 +1,11 @@
-import { LEVELS } from './makeChoices.mjs';
+import { LEVELS, STUDENT_SUPPORT } from './makeChoices.mjs';
+
+export const slideIntros = Object.fromEntries(STUDENT_SUPPORT.map(item => [item.id || 'normal', item.label]));
+const validIntro = value => typeof value === 'string' && Object.hasOwn(slideIntros, value);
+
+export function slideIntroPatch(classId, value) {
+  return classId && validIntro(value) ? { class_id: classId, student_slide_intro: value } : null;
+}
 
 export const answerSpaces = {
   normal: 'Standard space',
@@ -49,8 +56,9 @@ export function worksheetSizes(grade) {
   return [4, 5, 6, 8, 10, 12, 15, 16, 20, 24].filter(n => n <= limit);
 }
 
-export function practiceChoices(draft = {}, { worksheet = true, studentSupport, choices } = {}) {
+export function practiceChoices(draft = {}, { worksheet = true, slides = false, studentSupport, choices } = {}) {
   const result = {};
+  if (slides && validIntro(draft.student_slide_intro)) result.student_slide_intro = draft.student_slide_intro;
   if (LEVELS.some(l => l.id === draft.level)) result.level = draft.level;
   if (worksheet && choices?.includes(draft.question_count)) result.question_count = draft.question_count;
   if (worksheet && validColumns(draft.worksheet_columns)) result.worksheet_columns = draft.worksheet_columns;

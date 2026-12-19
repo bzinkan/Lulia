@@ -2132,6 +2132,25 @@ def warm_up_prompt(content: dict) -> str:
     return prompt if len(prompt) <= 200 else ""
 
 
+def _grid_responses(content, questions):
+    """Use the space beside two compact single grids for ruled responses."""
+    if (len(questions) != 2 or looks.current() != "cut_paper" or _accommodation_font_min(content)
+            or content.get("_extra_answer_space") or content.get("student_intro")
+            or content.get("sources") or content.get("passage")):
+        return False
+    for q in questions:
+        v = q.get("visual")
+        if (not isinstance(v, dict) or v.get("type") != "rectangle_grid" or v.get("compare")
+                or v.get("size") or v.get("label") or q.get("question_type") != "short_answer"
+                or q.get("response_mode") == "oral" or answers_on_picture(q)):
+            return False
+        size = natural_size(v)
+        # Leave at least 340 px of the 720 px printable width for writing.
+        if not size or size[0] > 332 or size[1] < 136:
+            return False
+    return True
+
+
 def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) -> str:
     """Exit ticket (half-page format): at most `max_questions` items under a
     slim band; two copies on a page with a cut line when they fit
@@ -2156,7 +2175,10 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
             if once and not answer_key and not table else 0.0)
 
     def ticket(is_key: bool) -> str:
-        blocks = [_q_block(q, is_key, lines=2 if table else 1) for q in questions]
+        beside = (config.get("template_id") == "warm_up" and not (is_key or once or twice or table or plates)
+                  and _grid_responses(content, questions))
+        lines = 4 if beside else 2 if table else 1
+        blocks = [_q_block(q, is_key, lines=lines) for q in questions]
         if is_key and blocks:
             oral = ""
             if config.get("template_id") == "warm_up" and (prompt := warm_up_prompt(content)):
@@ -2165,6 +2187,8 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
                         f'{escape(prompt)}</div>')
             blocks[-1] = _keep(blocks[-1], oral + _print_footer(_code_badges(codes)))
         qs = "".join(blocks)
+        if beside:
+            qs = f'<div class="grid-responses">{qs}</div>'
         instr = f'<div class="instructions">{instructions}</div>' if instructions and not twice else ""
         reading = _passage_html(content) if not twice else ""
         if room and not is_key:
