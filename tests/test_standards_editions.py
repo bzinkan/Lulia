@@ -22,7 +22,7 @@ def test_pinned_scope_and_exclusions():
         "or-science": 220, "nd-science": 209, "ok-science": 128, "wy-science": 87,
         "ks-science": 208, "sd-science": 204, "sd-ela": 428,
         "fl-math-best": 298, "fl-ela-best": 325,
-        "oh-math-2017": 227, "oh-ela-2017": 455}
+        "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -239,10 +239,59 @@ def test_florida_pinned_wording_keeps_the_previous_grade_sets_and_cannot_certify
     assert result["different_wording"] == sorted(codes)
 
 
+def test_nebraska_parent_standards_only_and_grade_sections(monkeypatch):
+    from scripts import standards_editions as reader
+
+    publication = PUBLICATIONS["ne-science-2024"]
+    assert [len(publication.codes[g]) for g in GRADES[:9]] == [3, 3, 3, 4, 4, 4, 5, 6, 7]
+    assert comparison("NE", "9", "Science", []) is None
+    assert comparison("NE", "4", "Math", []) is None
+    assert comparison("NE", "4", "Science", ["SC.4.4", "SC.4.4.2", "SC.4.4.2.a"])["matched"] == 1
+    lines = [(20, ["SC.4.4 Topic", "SC.4.4.2 First line", "and continuation.",
+                   "SC.4.4.2.a Indicator.", "Other guidance."])]
+    monkeypatch.setattr(reader, "_nebraska_pages", lambda _: lines)
+    assert statements("NE", "Science", "", b"") == {"4": {"SC.4.4.2": "First line and continuation."}}
+    lines[0] = (20, ["SC.5.4.2 Another grade."])
+    with pytest.raises(ValueError, match="grade"):
+        statements("NE", "Science", "", b"")
+    lines[0] = (20, ["SC.4.4.2 Missing continuation", "SC.4.4.2.a Indicator."])
+    with pytest.raises(ValueError, match="incomplete"):
+        statements("NE", "Science", "", b"")
+
+
+def test_nebraska_comparison_keeps_pdf_punctuation_and_rejects_unknown_changes(tmp_path, monkeypatch):
+    from openpyxl import Workbook
+    from scripts import preview_standards_editions as review
+
+    companion = tmp_path / "ne-science-2024.xlsx"
+    rows = {"4": {"SC.4.4.2": "Fictional.", "SC.4.2.1": "Example."}}
+    assert review.nebraska_workbook(companion, rows)["status"] == "not_checked"
+    book = Workbook()
+    book.active.title = "Sheet1"
+    book.active.append(["SC.4.2.1", "Example."])
+    book.active.append(["SC.4.4.2 ", "Fictional"])
+    book.active.append(["SC.4.4.2.a", "Indicator."])
+    book.active.append(["SC.HS.1.1", "High school."])
+    book.save(companion)
+    with pytest.raises(ValueError, match="changed"):
+        review.nebraska_workbook(companion, rows)
+    monkeypatch.setattr(review, "_NE_WORKBOOK_SHA256", hashlib.sha256(companion.read_bytes()).hexdigest())
+    result = review.nebraska_workbook(companion, rows)
+    assert result["status"] == "needs_review" and result["matching_wording"] == 1
+    assert result["different_wording"] == ["SC.4.4.2"]
+    assert "Fictional" not in json.dumps(result) and rows["4"]["SC.4.4.2"] == "Fictional."
+    rows["4"]["SC.4.4.2"] = "Other."
+    with pytest.raises(ValueError, match="wording"):
+        review.nebraska_workbook(companion, rows)
+    del rows["4"]["SC.4.2.1"]
+    with pytest.raises(ValueError, match="identifiers"):
+        review.nebraska_workbook(companion, rows)
+
+
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 300
-    assert len({s for s, _, _ in REFERENCE}) == 12
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 9006
+    assert len(REFERENCE) == 309
+    assert len({s for s, _, _ in REFERENCE}) == 13
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 9045
     assert comparison("CO", "9", "Math", []) is None
     assert "SC.MS.3.11" in PUBLICATIONS["co-science"].codes["8"] - PUBLICATIONS["co-science"].codes["9"]
     assert "1.ETS1.1" in PUBLICATIONS["or-science"].codes["1"] - PUBLICATIONS["or-science"].codes["K"]

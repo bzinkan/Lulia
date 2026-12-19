@@ -3,13 +3,49 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 
 from scripts.audit_standards import inventory
 from scripts.check_standards_sources import checked_statements
-from scripts.standards_editions import GRADES
-from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
+from scripts.standards_editions import GRADES, NE_PARENT
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, wording_digest
+
+
+_NE_WORKBOOK_SHA256 = "8b9ac19efcb1e1c112e3e95465edb97e3c4f1a74b8b93afa10ec3029616f771f"
+
+
+def nebraska_workbook(path, rows):
+    """Compare the import companion independently. Never replace the pinned PDF text."""
+    if not path.exists():
+        return {"status": "not_checked"}
+    body = path.read_bytes()
+    if hashlib.sha256(body).hexdigest() != _NE_WORKBOOK_SHA256:
+        raise ValueError("Nebraska science workbook changed. Review the new file first.")
+    from openpyxl import load_workbook
+
+    book = load_workbook(BytesIO(body), read_only=True)
+    companion = {}
+    try:
+        for key, value in book["Sheet1"].values:
+            code = key.strip()
+            if NE_PARENT.fullmatch(code):
+                if code in companion or not value:
+                    raise ValueError(f"{code}: duplicate or empty Nebraska workbook standard")
+                companion[code] = value.strip()
+    finally:
+        book.close()
+    pdf = {code: text for grade in rows.values() for code, text in grade.items()}
+    if pdf.keys() != companion.keys():
+        raise ValueError("Nebraska K–8 science identifiers differ between publications")
+    changed = [key for key in pdf if wording_digest(pdf[key]) != wording_digest(companion[key])]
+    # Workbook row 81 lacks the terminal period printed on PDF page 20.
+    if changed != ["SC.4.4.2"] or wording_digest(companion["SC.4.4.2"] + ".") != wording_digest(pdf["SC.4.4.2"]):
+        raise ValueError("Unexpected Nebraska K–8 science wording differences")
+    return {"status": "needs_review", "sha256": _NE_WORKBOOK_SHA256, "matching_wording": len(pdf) - 1,
+            "different_wording": changed, "note": "Workbook row 81 omits the period on PDF page 20."}
 
 
 def catalog_rows(name, rows):
@@ -68,7 +104,10 @@ def main(argv=None):
         try:
             source = PUBLICATIONS[name]
             rows = checked_statements(name, args.directory / f"{name}.{source.suffix}")
-            result.append(preview(name, catalog_rows(name, rows)))
+            record = preview(name, catalog_rows(name, rows))
+            if name == "ne-science-2024":
+                record["workbook"] = nebraska_workbook(args.directory / f"{name}.xlsx", rows)
+            result.append(record)
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
     print(json.dumps({"total_grade_subjects": sum(len(r["grades"]) for r in result),

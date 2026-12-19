@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **300 of 2,652** jurisdiction, grade and subject combinations across 12 states. The 26 reference publications contain 6,277 codes counted once per publication. Of these, 1,305 come from the four Florida and Ohio references below. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. A fifth publication covers the upcoming Ohio K–8 ELA edition separately. No classroom catalog has been approved by adding these references.
+The index covers **309 of 2,652** jurisdiction, grade and subject combinations across 13 states. The 27 reference publications contain 6,316 codes counted once per publication. Of these, 1,305 come from the four Florida and Ohio references below. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. A fifth publication covers the upcoming Ohio K–8 ELA edition separately. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -48,8 +48,9 @@ Both Florida PDFs now support wording checks for their 623 benchmarks. The [Flor
 | `ks-science.pdf` | [Kansas science, NGSS by topic](https://www.ksde.gov/docs/default-source/csas/topic-arrangement-of-ngss.pdf?Status=Master) | K–12 | 208 |
 | `sd-science.pdf` | [South Dakota science, 2024](https://doe.sd.gov/ContentStandards/documents/24-SciStandards.pdf) | K–12 | 204 |
 | `sd-ela.pdf` | [South Dakota ELA, 2025](https://doe.sd.gov/ContentStandards/documents/ELAStandards-25.pdf) | K–5, 7–12 | 428 |
+| `ne-science-2024.pdf` | [Nebraska Department of Education science, adopted 2024](https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf) | K–8 | 39 |
 
-The 26 structured references include Ohio’s 2017 publications and both Florida PDFs above. They cover **300** combinations and **6,277** publication codes. Each statement is compared by its code and grade with a SHA-256 fingerprint of the source wording. Unicode NFC and repeated whitespace are normalized. Case, punctuation and mathematical symbols in the wording are preserved. Only identifiers, hashes and source metadata are stored in `src/lms_agents/config/standards_editions.json`. Review content permissions before any redistribution. The import preview reads source statements in memory and never saves their text to the application.
+The 27 structured references include Ohio’s 2017 publications and both Florida PDFs above. They cover **309** combinations and **6,316** publication codes. Each statement is compared by its code and grade with a SHA-256 fingerprint of the source wording. Unicode NFC and repeated whitespace are normalized. Case, punctuation and mathematical symbols in the wording are preserved. Only identifiers, hashes and source metadata are stored in `src/lms_agents/config/standards_editions.json`. Review content permissions before any redistribution. The import preview reads source statements in memory and never saves their text to the application.
 
 - [California](https://www.cde.ca.gov/BE/st/ss/) publishes CSV results in its content standards browser. Match the exact grade range, omit course pathways and ELA cross-disciplinary literacy strands, and skip codes marked inapplicable or reserved for later grades. History includes separately identified substandards and both grade 12 courses. Grade 9 has no history rows. For science, compare the performance expectation paragraph.
 - [Georgia](https://case.georgiastandards.org/) supplies adopted CASE packages. Dates above identify document snapshots by last change, not implementation years. The parser walks each item's ancestry to a specific general course and checks the stated grade. It uses standard-level items, omits separate skills, practice headings and accelerated course copies, and never infers high school grade assignments from course names. These packages specify CC BY-NC-SA. Keep the comparison separate from reuse or publication of the prose.
@@ -63,18 +64,25 @@ The 26 structured references include Ohio’s 2017 publications and both Florida
 - [Oklahoma](https://oklahoma.gov/education/services/standards-learning/science.html) compares the 2026 K–8 expectations above their clarification statements on pages 11–118. The [state index](https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards.html) also lists 2020. Check the version in use for the class before reviewing a catalog.
 - [South Dakota science](https://doe.sd.gov/ContentStandards/Science.aspx) uses the left-column codes on pages 11–40. Exclude references in alignment notes. Require three matching copies of each elementary engineering expectation. [ELA](https://doe.sd.gov/ContentStandards/ELA.aspx) uses pages 7–62, including lettered clauses. Exclude inapplicable and future-grade entries. Grade 6 remains unindexed because page 37 repeats `5.RI.5` from page 31 in the grade 6 sequence. Confirm the intended identifier with the publisher before adding that grade. The [2026 math PDF](https://doe.sd.gov/ContentStandards/documents/0526-MathStandards.pdf) needs another extraction check because some variable glyphs appear twice in the text layer, including on page 28.
 
+### Nebraska science review
+
+The [Nebraska Department of Education](https://www.education.ne.gov/science/standards-and-supporting-documents/) identifies September 6, 2024 as the adoption date. The comparison uses the 39 numbered parent standards on PDF pages 10–32, from kindergarten through grade 8. Exclude topic headings, the 138 lettered indicators, assessment guidance and local examples. High school and advanced courses need separate review. The department’s [linking guidance](https://www.education.ne.gov/external-link-disclaimer/) asks for attribution. Only identifiers, document metadata and fingerprints are kept here. Confirm permissions for any later publication of source text.
+
+For a second check, save the department’s [import workbook](https://www.education.ne.gov/wp-content/uploads/2024/11/2024-Science-Standards-Importable.xlsx) beside the PDF as `ne-science-2024.xlsx`. The preview compares the 39 parent codes separately. All match, and 38 statements agree. **Review `SC.4.4.2`**. Workbook row 81 omits the terminal period on [PDF page 20](https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf#page=20). Keep the PDF period in the wording fingerprint. The preview reports `workbook.status` as `needs_review` for this difference or `not_checked` if the companion is missing. A changed workbook fails the comparison. Neither result grants classroom approval.
+
 ### Offline evidence
 
-On December 19, 2026, all 27 pinned file digests and identifier checks passed offline. The 26 structured publications also passed **9,006 grade-specific wording checks**, counting a shared statement in every applicable grade. All 26 previews passed cleaning and remained unverified. The index covers California, Colorado, Florida, Georgia, Kansas, New Jersey, North Dakota, Ohio, Oklahoma, Oregon, South Dakota and Wyoming. **2,352 combinations lack a reference**. Only the separate Ohio 2026 transition document remains an identifier-only check. No teacher review, production catalog comparison, import or activation took place.
+On December 19, 2026, all 28 pinned publication digests and identifier checks passed offline. The 27 structured publications also passed **9,045 grade-specific wording checks**, counting a shared statement in every applicable grade. All 27 previews passed cleaning and remained unverified. The index covers California, Colorado, Florida, Georgia, Kansas, Nebraska, New Jersey, North Dakota, Ohio, Oklahoma, Oregon, South Dakota and Wyoming. **2,343 combinations lack a reference**. Only the separate Ohio 2026 transition document remains an identifier-only check. No teacher review, production catalog comparison, import or activation took place.
 
 ### Reproduce the source check
 
-Place local copies of the 27 public documents in a single directory outside the checkout. Run the following commands in the API environment, substituting the directory available there. The first three commands read only local files. They make no downloads, paid model calls, or database connections.
+Place local copies of the 28 public documents in a single directory outside the checkout. Include the separate Nebraska workbook to reproduce its comparison. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
 
 ```sh
 python -m scripts.check_standards_sources /path/to/publications
 python -m scripts.check_standards_sources /path/to/publications --only oh-ela-2026
 python -m scripts.preview_standards_editions /path/to/publications
+python -m scripts.preview_standards_editions /path/to/publications --only ne-science-2024
 python -m scripts.audit_standards --database --publications --summary
 python -m scripts.audit_standards --database --publications --candidate FRAMEWORK_UUID
 ```

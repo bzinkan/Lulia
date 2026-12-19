@@ -524,7 +524,50 @@ def _ohio_math(body):
         yield (grade,), code, text
 
 
+# Nebraska prints topics, standards and lettered indicators together. Compare
+# only the numbered parent standards from the K–8 grade sections of the PDF.
+_NE_GRADES = {page: grade for grade, (first, last) in zip(
+    GRADES[:9], ((10, 11), (12, 13), (14, 15), (16, 18), (19, 21), (22, 23), (24, 26), (27, 29), (30, 32)),
+    strict=True) for page in range(first, last + 1)}
+NE_PARENT = re.compile(r"SC\.([K1-8])\.\d+\.\d+")
+
+
+def _nebraska_pages(body):
+    import pymupdf
+
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for number in _NE_GRADES:
+            # Page 12 stores introductory text after the standards in file order.
+            flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+            blocks = doc[number - 1].get_text("dict", flags=flags)["blocks"]
+            lines = [line for block in blocks for line in block.get("lines", ())]
+            rows = []
+            for line in sorted(lines, key=lambda row: (row["bbox"][1], row["bbox"][0])):
+                text = "".join(s["text"] for s in line["spans"] if round(s["size"]) == 11 and s["color"] == 0)
+                if text.strip():
+                    rows.append(" ".join(text.split()))
+            yield number, rows
+
+
+def _nebraska_science(body):
+    for page, lines in _nebraska_pages(body):
+        for i, line in enumerate(lines):
+            code, _, text = line.partition(" ")
+            if not (match := NE_PARENT.fullmatch(code)):
+                continue
+            if match[1] != _NE_GRADES[page]:
+                raise ValueError(f"{code}: conflicting Nebraska grade on page {page}")
+            for tail in lines[i+1:]:
+                if tail.startswith("SC."):
+                    break
+                text += ("" if text.endswith("-") else " ") + tail
+            if not text.endswith("."):
+                raise ValueError(f"{code}: incomplete Nebraska science standard")
+            yield (match[1],), code, text
+
+
 _SUBJECT_READERS = {
+    ("NE", "Science"): _nebraska_science,
     ("OH", "Math"): _ohio_math,
     ("OH", "ELA"): _ohio_ela,
     ("OR", "Math"): _oregon,

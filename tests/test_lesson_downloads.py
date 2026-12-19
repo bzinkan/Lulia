@@ -369,17 +369,18 @@ def test_homework_schedule_follows_actual_pages():
     assert not packet_schedule_issues(packet)
 
 
-def test_conflicting_quiz_duration_blocks_distribution_until_corrected(built):
+@pytest.mark.parametrize("directions", ["15 minutes. Show your work.", "Tiempo límite: 15 minutos. Responde."])
+def test_conflicting_quiz_duration_blocks_distribution_until_corrected(built, directions):
     quiz = built.ids["quiz_test"]
     built.update("UPDATE assignments SET work_order = work_order || %s, "
                  "content_json=jsonb_set(content_json,'{instructions}',%s) WHERE assignment_id=%s",
-                 Json({"assessment_plan": {"minutes": 13}}), Json("15 minutes. Show your work."), quiz)
+                 Json({"assessment_plan": {"minutes": 13}}), Json(directions), quiz)
     status = built.get().json()
     assert not status["ready"] and "13" in str(status) and "15" in str(status)
     assert built.get("/class.zip").status_code == 409
     assert built.get("/teacher.zip").status_code == 409
     built.update("UPDATE assignments SET content_json=jsonb_set(content_json,'{instructions}',%s) "
-                 "WHERE assignment_id=%s", Json("13 minutes. Show your work."), quiz)
+                 "WHERE assignment_id=%s", Json(directions.replace("15", "13")), quiz)
     assert built.get().json()["ready"]
 
 

@@ -12,16 +12,26 @@ def test_quiz_timing_checks_the_printed_limit_without_retiming_tasks():
     from src.lms_agents.tools import assessment_quality
     plan = {"purpose": "quiz", "minutes": 13, "question_count": 0, "skills": []}
     for line in ["15 minutes. Show your reasoning.", "Time allowed: 15 min.", "You have 15 minutes to finish the quiz.",
-                 "Show your work. Time limit: 15 minutes.", "15-minute quiz"]:
+                 "Show your work. Time limit: 15 minutes.", "15-minute quiz",
+                 "15 minutos. Contesta en español.", "Tiempo límite: 15 minutos.",
+                 "Lee las indicaciones. Tienes 15 minutos para completar la prueba.",
+                 "Duración del examen: 15 min.", "Dispones de 15 minutos.", "Prueba de 15 minutos.",
+                 "Tienes 15 minutos para terminar el examen."]:
         content = {"instructions": line, "questions": []}
         issue = assessment_quality.duration_issue(content, plan)
         assert "13" in issue and "15" in issue
         assert issue in assessment_quality.assess(content, plan)["issues"]
         assert not assessment_quality.duration_issue(content, {**plan, "minutes": 15})
         assert not assessment_quality.duration_issue(content, {})
+    inconsistent = {"instructions": "Tiempo: 13 minutos. Tienes 15 minutos para terminar el examen."}
+    for limit in (13, 15):
+        assert assessment_quality.duration_issue(inconsistent, {**plan, "minutes": limit})
     for line in ["Allow 5 minutes for part A.", "After 15 minutes, the tank is full.",
                  "15 minutes of parking costs $2.", "You have 5 minutes to check your work.",
-                 "You have 15 minutes per section.", "Time limit: 13 minutes. Check for 2 minutes."]:
+                 "You have 15 minutes per section.", "Time limit: 13 minutes. Check for 2 minutes.",
+                 "Tienes 15 minutos para la primera parte.", "El taller dura 15 minutos.",
+                 "Tiempo de lectura: 15 minutos.", "15 minutos por sección.",
+                 "Escribe una invitación. Duración del concierto: 15 minutos."]:
         assert not assessment_quality.duration_issue({"instructions": line}, plan)
 
 

@@ -9890,5 +9890,73 @@
         "W.11-12.9": "a383d20f6363fe2381c595813e2bbaa6649f0b2f0537a067df321138cf3499b0"
       }
     }
+  },
+  "ne-science-2024": {
+    "state": "NE",
+    "subject": "Science",
+    "edition": "2024",
+    "url": "https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf",
+    "sha256": "cf7c5abed8fcb3d678f1ff55f5794ac6fa639de2bf4c18992d6725dd8b38bf63",
+    "suffix": "pdf",
+    "info_url": "https://www.education.ne.gov/science/standards-and-supporting-documents/",
+    "wording": {
+      "1": {
+        "SC.1.2.1": "20cc079604be3b29e9e18fad67cbbbff26104299d77b978911e1ee630765e196",
+        "SC.1.6.2": "57b395a97de1bcd7996b189a7891c8136a152dcb58fd07c6665ee8e75892c4a1",
+        "SC.1.11.3": "37738a45ea89cd4e9fc2d2eb8fe8e1207c35e4c2046d47e7ac3e1c8a44431ff8"
+      },
+      "2": {
+        "SC.2.3.1": "ab23fc4eb146394898c0642ff23dd79da3d02e8774e79364df8da2921528dba5",
+        "SC.2.7.2": "dd6e57d5cd83af8028a6736d049d0853f5538f8fc4a809255516ebe4e490eb10",
+        "SC.2.13.3": "d0fc14080d80e6019d432f3ba15c38994380f3885b6c6834f5530766fc2ad708"
+      },
+      "3": {
+        "SC.3.1.1": "e069885cebfdb02b9ca43978d204451eed6d212ef8db53d70c9516cfc2421552",
+        "SC.3.7.2": "570f2b9ef4fcba1d70e1682511a142ae3c92a665390e158db55a56903672f2f3",
+        "SC.3.9.3": "5b36a317a85ceb4c34c3e0b0eef6c204148e2f07252d743c461944f377d3292f",
+        "SC.3.12.4": "89b4dbf525c6defb295b2920d07f80dd7840920315f3614e312f59e428a8d9fb"
+      },
+      "4": {
+        "SC.4.2.1": "02c7ca0d6f10313da08c2cc26e38bb8621df4a08c9da0aec66f2f9f5150fd4f2",
+        "SC.4.4.2": "357a451baf9d04944ff14b43810ded41a04a296cbbf78f34648eabf0d06e392d",
+        "SC.4.6.3": "4cfbede94939e859f777847e82b19eab115a7088cd3c339386b5a3998f387a75",
+        "SC.4.13.4": "952ed03fd14ae1801c3acba35791244dc54667b835b1b05623b386c1a0c9af8c"
+      },
+      "5": {
+        "SC.5.3.1": "2e197305cdbe7000c095b3a350890c74a36f0ae0558a4cfa7176ece371b38973",
+        "SC.5.8.2": "5532f97f1028b9b91e0b4a46e8e4b19ce5a2ddaba04a552cc365ffcea4ed1c32",
+        "SC.5.11.3": "7d614207c417df0ae682964394bf8b0828c1a3b82146951e48fe66010aca40ea",
+        "SC.5.13.4": "213b0eb07a0259918658a145b5649a97584cbe76ad08783a40392f65e8c80341"
+      },
+      "6": {
+        "SC.6.4.1": "90ad19f0852576a154cf37cdb60ba9335694c462ca5796fdffef1808048767f9",
+        "SC.6.6.2": "494a36b9be073f6524f2628febd39bed515ca452dd350033b9480d1412bf93cd",
+        "SC.6.9.3": "61abe7061d9917cebeebf4286000841ebdef2619e816250e1fd68fec6f025f78",
+        "SC.6.12.4": "c06c0a6f3a38c41d5a74e6bbb999ebfbcdf2a7d57503ecad8eff3d67196615f6",
+        "SC.6.13.5": "9f39f4230e0448954b0ae4d347eabd3073c583b010461c6444f77503f7ae5e67"
+      },
+      "7": {
+        "SC.7.3.1": "ab23fc4eb146394898c0642ff23dd79da3d02e8774e79364df8da2921528dba5",
+        "SC.7.5.2": "c8b8a3b03cdd053c4a35a56e433a89611026711eb4140ce290f7943be423e1a6",
+        "SC.7.7.3": "dd6e57d5cd83af8028a6736d049d0853f5538f8fc4a809255516ebe4e490eb10",
+        "SC.7.8.4": "494e5763b87bca51f2db53d1f2fb7b3c79b6cdb70a0647000f92833b3220c2e0",
+        "SC.7.13.5": "9f39f4230e0448954b0ae4d347eabd3073c583b010461c6444f77503f7ae5e67",
+        "SC.7.14.6": "09cb6f98d228b8dd2d77ec0594261d08698a010fb1088dbab25c5686304a9089"
+      },
+      "8": {
+        "SC.8.1.1": "8ee6a2aa0faa040053f2a535771b702bc18c9b178eb678c882ee1904a20fe338",
+        "SC.8.2.2": "53b54ee67f03453f0d33dfa6fe3a33981d7b763c3e08b8d0dc715c86732e2594",
+        "SC.8.4.3": "90ad19f0852576a154cf37cdb60ba9335694c462ca5796fdffef1808048767f9",
+        "SC.8.9.4": "61abe7061d9917cebeebf4286000841ebdef2619e816250e1fd68fec6f025f78",
+        "SC.8.10.5": "fa63e48115eed33d81adad9d512e43bb62fe15885e5d38c660ee6f5d4da4cc21",
+        "SC.8.11.6": "a4d9021dd41645a3e6e7043c8ac7076d8ac7c1d2de9c35bdd773730cd36416f3",
+        "SC.8.14.7": "09cb6f98d228b8dd2d77ec0594261d08698a010fb1088dbab25c5686304a9089"
+      },
+      "K": {
+        "SC.K.1.1": "e069885cebfdb02b9ca43978d204451eed6d212ef8db53d70c9516cfc2421552",
+        "SC.K.7.2": "dd6e57d5cd83af8028a6736d049d0853f5538f8fc4a809255516ebe4e490eb10",
+        "SC.K.12.3": "4f129fbad07dd29d0475a79ff0f8e49470255bda683f131ff9faabd038571421"
+      }
+    }
   }
 }
