@@ -113,6 +113,8 @@ def query_history(
     freshness_months: int = 6,
     output_template_id: str | None = None,
     class_id: str | None = None,
+    *,
+    exclude_plan_id: str | None = None,
 ) -> list[dict]:
     """
     Query generation history within the freshness window for the no-repeat
@@ -134,6 +136,18 @@ def query_history(
     if class_id:
         conditions.append("class_id = %s::uuid")
         params.append(class_id)
+
+    # A sibling can finish between two attempts. It is part of the same
+    # approved lesson, not an earlier worksheet to exclude on retry.
+    if exclude_plan_id and class_id:
+        conditions.append("""NOT EXISTS (
+            SELECT 1 FROM assignments sibling
+            WHERE sibling.assignment_id = generation_history.assignment_id
+              AND sibling.teacher_id = generation_history.teacher_id
+              AND sibling.class_id = generation_history.class_id
+              AND sibling.plan_id = %s::uuid
+        )""")
+        params.append(exclude_plan_id)
 
     if standard_codes:
         # Match any overlap between stored codes and query codes
@@ -164,7 +178,7 @@ def query_history(
     return rows
 
 
-def build_exclusion_prompt(history: list[dict]) -> str:
+def build_exclusion_prompt(history: list[dict], *, shared_record=False) -> str:
     """
     Build a prompt section that tells the Content Agent what NOT to generate.
     """
@@ -184,7 +198,11 @@ def build_exclusion_prompt(history: list[dict]) -> str:
             lines.append(f"  ... and {len(prev_questions) - 5} more questions")
         lines.append("")
 
-    lines.append("Generate COMPLETELY DIFFERENT questions with different scenarios, numbers, and contexts.")
+    if shared_record:
+        lines.append("Keep the approved lesson record, labels, units and values exactly as given. "
+                     "Vary what students do with the data instead of changing it.")
+    else:
+        lines.append("Generate COMPLETELY DIFFERENT questions with different scenarios, numbers, and contexts.")
     return "\n".join(lines)
 
 

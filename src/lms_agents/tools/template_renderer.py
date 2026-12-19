@@ -457,6 +457,8 @@ def _base_css(theme: str | None = None) -> str:
       .sheet .card.task-card .qnum { position: absolute; top: 10px; right: 10px; margin: 0; }
       .sheet .card.task-card .answer-line { margin-left: 0; height: 26px; }
       .sheet .card.task-card .key-answer { margin-left: 0; }
+      .sheet .card-grid-6 + .keep { margin-top: 12px; }
+      .sheet .card-grid-6.cut-six + .keep { margin-top: 14px; }
       .sheet .card-grid.cut-six { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
       .page.sheet .card-grid.cut-six .card.task-card { min-height: 2.14in; padding: 19px 46px 14px 16px;
           display: flex; flex-direction: column; overflow-wrap: anywhere; border-style: dashed; }
@@ -1911,7 +1913,7 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
     kicker = config.get("name") or "Task Cards"
     chips = _code_chips(codes, [f"{len(questions)} cards"])
 
-    cards = ""
+    cards = []
     for q in questions:
         num = q.get("question_number", "")
         text = q.get("question_text", "")
@@ -1920,16 +1922,23 @@ def render_task_cards(content: dict, config: dict, answer_key: bool = False) -> 
             tail = f'<div class="key-answer"><span class="answer-key-answer">{q.get("answer", "")}</span></div>'
         else:
             tail = '<div class="answer-line"></div>'
-        cards += (f'<div class="card task-card"><span class="qnum">{num}</span>'
-                  f'<div class="question-text">{text}</div>{visual_html}{tail}</div>')
+        cards.append(f'<div class="card task-card"><span class="qnum">{num}</span>'
+                     f'<div class="question-text">{text}</div>{visual_html}{tail}</div>')
 
     note = instructions or "Cut along the borders. Work each card and write your answer on the recording sheet."
     card_style = " cut-six" if len(questions) <= 6 and not any(q.get("visual") for q in questions) else ""
+
+    def grid(items):
+        return f'<div class="card-grid card-grid-6{card_style}">{"".join(items)}</div>'
+
+    # Chromium can push the cutting directions onto an empty page when a grid
+    # fragments. Keep the final row (a single card for odd counts) with them.
+    last = len(cards) % 2 or 2
+    body = grid(cards[:-last]) if len(cards) > last else ""
+    body += _keep(grid(cards[-last:]), _print_footer(_code_badges(codes), cut=True))
     page1 = (f'<div class="page sheet multi">{_sheet_band(title, kicker, chips, answer_key=answer_key)}'
              f'<div class="instructions">{note}</div>'
-             f'{_passage_html(content)}'
-             f'<div class="card-grid card-grid-6{card_style}">{cards}</div>'
-             f'{_print_footer(_code_badges(codes), cut=True)}</div>')
+             f'{_passage_html(content)}{body}</div>')
     if answer_key:
         return _sheet_doc(title, page1, answer_key=True)
 

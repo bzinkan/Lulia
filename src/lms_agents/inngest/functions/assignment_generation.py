@@ -239,15 +239,26 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
             # Structural failures need a clean response. For a named QA defect keep
             # the same surgical revision constraints as the main content loop.
             scoped = reason in ("blocking", "fixed_check")
-            qa = best.get("qa") or {}
+            targeted = unit_recovery.warm_up_repair(approved, result) if reason == "blocking" else None
+            prior, repaired = targeted or (best, None)
+            qa = prior.get("qa") or {}
             notes = qa.get("revision_notes") or "Recheck every item against the approved lesson and its key."
             with _usage(approved, aid), usage_context(retry_call=True):
-                crew.set_stage(aid, "writing")
-                candidate = crew.run_one_attempt(
-                    deepcopy(approved), curriculum_output, pedagogy_brief, teacher_style,
-                    best["content"] if scoped else None, notes,
-                    assignment_id=aid, prior_qa=qa if scoped else None,
-                )
+                if repaired is not None:
+                    crew.set_stage(aid, "checking")
+                    review = crew.run_qa_agent(crew._get_client(), prior.get("work_order") or approved,
+                                               curriculum_output, repaired, prior["rubric"], pedagogy_brief)
+                    candidate = {**prior, "content": repaired, "qa": review}
+                else:
+                    if targeted:
+                        notes += ("\nGive required units on the supplied side lengths. If unit choice is assessed, "
+                                  "leave the choice of linear or square units to the student. Keep prior fixes.")
+                    crew.set_stage(aid, "writing")
+                    candidate = crew.run_one_attempt(
+                        deepcopy(approved), curriculum_output, pedagogy_brief, teacher_style,
+                        prior["content"] if scoped else None, notes,
+                        assignment_id=aid, prior_qa=qa if scoped else None,
+                    )
             checked = candidate.get("qa") or {}
             if (unit_recovery.problem(approved, candidate) or checked.get("approved") is not True
                     or not crew.qa_verdict_passes(checked, strict_standards=strict)):

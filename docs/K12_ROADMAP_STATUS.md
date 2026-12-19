@@ -16,6 +16,14 @@ An eligible new question sheet that still fails a structural or blocking check c
 
 The [trial guard](../tests/test_trial_settlement.py) freezes a reviewed set of 429 earlier completed receipts alongside the garden unit. The authorized 125% reserve applies only to those verified receipts. The playground test can borrow up to $12 of released checking capacity for writing while keeping the cumulative $100 ceiling and outstanding holds. These adjustments do not change teacher charges.
 
+#### Playground trial
+
+One Grade 4 request specified rectangular playground courts, a fixed table of four measurements, five illustrated worksheets and four homework nights. The browser component and authenticated API were tested separately using the same request and unchanged approval. The first attempt stopped after an OpenAI 503. A clean repeat used previously completed exact requests and new live calls. It completed 33 of 36 jobs. One deck still needed review and three question sheets failed. Download remained blocked. No teacher edited the generated content.
+
+The [deck checks](../tests/test_deck_measures.py) now catch references to unprinted brackets and drawings. A table can keep its [full caption](../tests/test_slide_edits.py) on a student slide. A [worksheet repair](../tests/test_unit_response_tables.py) can restore approved blank rows in a second question's chart without changing its key. A quiz can share a verified reference table with the checker and print renderer. The scheduled work block on an untimed quiz is a planning estimate. The [warm-up repair](../tests/test_unit_warm_up_recovery.py) keeps a corrected scaffold and asks for fresh review after removing a verified answer hint.
+
+The next repeat passed the Monday deck check but stopped at the writing limit. One slide retry changed a layout unnecessarily. Also, a sibling assignment finishing earlier could tell the next writer to replace the teacher's fixed numbers. The [history tests](../tests/test_unit_generation_history.py) keep prior class work while excluding the current unit from that instruction. The trial still needs an end-to-end passing download and classroom review.
+
 #### Earlier garden trial
 
 A fictional fourth-grade class requested a complete garden measurement unit. Desktop and phone browser tests captured matching request and approval bodies with simulated responses. The captured bodies went separately through an authenticated local API, real Inngest queue and grant-limited OpenAI transport. The planner preserved the four measurements on all five days. Before approval there were zero assignments. Approval started 36 jobs across 12 formats. The live run reached 31 completed jobs, including one with a blocking review. Five writing jobs remained unresolved at the spending stop. No live package was released.

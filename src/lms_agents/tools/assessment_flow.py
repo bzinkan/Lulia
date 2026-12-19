@@ -140,7 +140,9 @@ def _quiz_block(day):
             continue
         phase = str(step.get("phase") or "").strip()
         if day.get("package_schedule") == 1:
-            phase = re.sub(r"\b(?:illustrated|written|individual|independent|cumulative)\s+(?=quiz$)",
+            # The scheduled block is a planning estimate, including when the
+            # teacher permits later completion. It never starts a countdown.
+            phase = re.sub(r"\b(?:illustrated|written|individual|independent|cumulative|untimed)\s+(?=quiz$)",
                            "", phase, flags=re.I)
         if re.fullmatch(r"(?:independent(?: application| practice)?[\s:–-]+)?"
                         r"(?:(?:monday|tuesday|wednesday|thursday|friday|short|unit|weekly) )?quiz", phase, re.I):

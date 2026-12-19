@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One shared record for a week of math** (2026-12-19). Keep the original measurements through parallel jobs, restore missing blank rows in a response chart, and check exact teaching grids and quiz tables. The student presentation now fits longer table captions. Keep task-card footers with the last cards. [Playground trial](docs/K12_ROADMAP_STATUS.md#playground-trial).
+
 - **Automatic checks during unit generation** (2026-12-19). Check measured diagrams against the approved table before sending a draft for review. Give an eligible blocked question sheet one additional attempt within its original job and teacher charge. Stop if the approval, funding or class has changed. [Scope and tests](docs/K12_ROADMAP_STATUS.md#automatic-recovery-during-generation).
 
 - **Student copies across destinations** (2026-12-19). Preserve measurement units in student presentations. Keep the study guide’s vocabulary and worked diagram together. Apply quiz timing and teacher-only visibility to PDF, Word and Google Forms. A Forms draft now includes accessible reference rows before the questions that need them. Unsupported worked diagrams in a guide need Word or PDF.

@@ -204,6 +204,9 @@ def problems(content: dict, work_order: dict, *, own_questions: bool = True) -> 
         if not any(f["path"] == path and f["what"] == what for f in found):
             found.append({"path": path, "kind": kind, "what": what, "right": "", "fix": fix, "sure": sure})
 
+    from src.lms_agents.tools import deck_measures
+    for path, issue, sure in deck_measures.problems(work_order, content):
+        add(path, "picture_mismatch", issue, "Show an exact named grid here or teach from the table alone.", sure=sure)
     deck = content.get("deck") or {}
     shown = _student_text(content, own_questions=own_questions)
     for path, text in shown:

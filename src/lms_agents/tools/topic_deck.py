@@ -166,6 +166,10 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
         # grade limits, without requesting a synthetic image on the other slides.
         system[0]["text"] = unit_author.TABLE_SCHEMA
         system[1]["text"] = system[1]["text"].replace(TEACHING_IMAGE_RULE, "")
+        if revision_notes:
+            from src.lms_agents.tools import deck_measures
+            if deck_measures.visual_retry(revision_notes) and deck_measures.enabled(work_order):
+                system[1]["text"] += "\n" + deck_measures.REPAIR
     codes = [str(c) for c in work_order.get("standards_ids") or []]
     sections = [
         f"SLIDES\n- TOPIC: {work_order.get('topic')}\n- Grade: {grade or '?'}",
@@ -290,6 +294,8 @@ def build_content(raw: Any, work_order: dict, counts: dict) -> tuple[dict, list[
     if work_order.get("no_standards") and not counts["goal"]:
         deck["meta"].update(plain=True, subject="")
     content["deck"] = deck
+    from src.lms_agents.tools import deck_measures
+    errors += deck_measures.bind(work_order, content)
     content["title"] = deck["title"] if deck["title"].lower().endswith("slides") else f"{deck['title']} — Slides"
     if work_order.get("reader_source"):
         from src.lms_agents.tools import reader_text

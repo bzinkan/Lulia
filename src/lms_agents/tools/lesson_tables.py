@@ -94,6 +94,82 @@ def _tables(value):
             yield from _tables(child)
 
 
+def quiz_reference(order, content, prior=None):
+    """Normalize an explicitly requested shared quiz table before grading and print.
+
+    Use only the approved record, never a model's new rows or a private table.
+    A revision cannot silently remove a verified shared reference.
+    """
+    if order.get("package_mode") != "unit" or order.get("output_template_id") != "quiz_test":
+        return
+    record = lesson_collection.table_fields(order.get("lesson_collection")).get("record")
+    if not record:
+        return
+    visual = prior.get("reference_visual") if isinstance(prior, dict) else None
+    if visual is None:
+        visual = content.get("reference_visual")
+    if visual is None:
+        visual = content.get("shared_visual")
+    if (not isinstance(visual, dict) or visual.get("type") != "data_table"
+            or visual.get("teacher_only") or not isinstance(visual.get("rows"), list)):
+        return
+    rows = lesson_collection.table_rows([visual.get("headers"), *visual["rows"]])
+    if not rows or [[str(v) for v in row] for row in rows] != [[str(v) for v in row] for row in record]:
+        return
+    repeat = visual.get("repeat_with_questions")
+    count = len(content.get("questions") or []) if isinstance(content.get("questions"), list) else 0
+    valid = sorted({n for n in repeat if type(n) is int and 1 <= n <= count}) if isinstance(repeat, list) else []
+    content["reference_visual"] = dict(type="data_table", headers=record[0], rows=record[1:],
+                                       repeat_with_questions=valid)
+    if content.get("shared_visual") is visual:
+        content.pop("shared_visual")
+
+
+def repair_response_chart(order, prior, proposed, targets, blockers):
+    """Permit a chart repair from another question without releasing its stem or answer."""
+    if (not targets or not isinstance(prior, dict) or order.get("package_mode") != "unit"
+            or order.get("output_template_id") != "worksheet"
+            or order.get("delivery") or not any(d.get("kind") == "cannot_answer" and
+                re.search(r"\b(?:chart|table|rows?)\b", str(d.get("fix") or ""), re.I) for d in blockers)):
+        return prior
+    record = lesson_collection.table_fields(order.get("lesson_collection")).get("record")
+    if not record or not all(isinstance(row[0], str) for row in record):
+        return prior
+    old, new = prior.get("questions"), proposed.get("questions")
+    if not isinstance(old, list) or not isinstance(new, list) or len(old) != len(new):
+        return prior
+    labels = [row[0] for row in record[1:]]
+    if len(set(labels)) != len(labels):
+        return prior
+    changes = []
+    for i, (before, after) in enumerate(zip(old, new), 1):
+        if (not isinstance(before, dict) or not isinstance(after, dict)
+                or before.get("question_number") != i or after.get("question_number") != i):
+            return prior
+        if i in targets:
+            continue
+        table, updated = before.get("visual"), after.get("visual")
+        if (not isinstance(table, dict) or table.get("type") != "data_table" or table.get("teacher_only")
+                or not isinstance(updated, dict) or updated.get("type") != "data_table" or updated.get("teacher_only")):
+            continue
+        headers = table.get("headers")
+        if (not isinstance(headers, list) or not 2 <= len(headers) <= 5 or headers != updated.get("headers")
+                or headers[0] != record[0][0]):
+            continue
+        complete = [[label] + [""] * (len(headers) - 1) for label in labels]
+        existing = table.get("rows")
+        if (updated.get("rows") != complete or not isinstance(existing, list)
+                or not 0 < len(existing) < len(complete) or [row for row in complete if row in existing] != existing):
+            continue
+        changes.append((i - 1, {**before, "visual": {**table, "rows": complete}}))
+    if len(changes) != 1:
+        return prior
+    questions = list(old)
+    index, question = changes[0]
+    questions[index] = question
+    return {**prior, "questions": questions}
+
+
 def authoring_issue(order, content):
     """Check new measured-unit drafts before a model is asked to judge them."""
     if not order or order.get("package_mode") != "unit" or not isinstance(content, dict):

@@ -247,7 +247,7 @@ def _record_slide(order):
         return None
     table = table_fields(order.get("lesson_collection"))
     rows = table.get("record")
-    if not rows or len(rows) > 6 or len(rows[0]) > 3 or len(table["caption"]) > 112:
+    if not rows or len(rows) > 6 or len(rows[0]) > 3:
         return None
     # A unit often needs a second line ("Length in meters"). Keep the approved
     # heading whole, without splitting a word or wrapping a measurement.
@@ -268,8 +268,11 @@ def _record_slide(order):
     prompt = "Choose a row. Read across it. What does each value tell you?"
     label((0.65, 2.0, 4.35, 2.0), prompt, 23, INK)
     if table["caption"]:
-        panels.extend([(0.65, 4.45, 4.45, 2.25, SURFACE, "round"), (0.65, 4.45, .09, 2.25, TEAL, "rect")])
-        label((0.88, 4.52, 4.1, 2.1), table["caption"], 17, DARK)
+        # The shared record permits 180 characters. Use the free space below
+        # the prompt for longer legends without shrinking or losing the table.
+        top, height = (4.12, 2.88) if len(table["caption"]) > 112 else (4.45, 2.25)
+        panels.extend([(0.65, top, 4.45, height, SURFACE, "round"), (0.65, top, .09, height, TEAL, "rect")])
+        label((0.88, top + .07, 4.1, height - .15), table["caption"], 17, DARK)
     step, width = min(1.24, 5.64 / len(rows)), 7.1 / len(rows[0])
     for i, row in enumerate(rows):
         top = 3.87 + step * (i - len(rows) / 2)

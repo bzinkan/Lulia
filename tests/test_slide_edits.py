@@ -67,6 +67,39 @@ def test_missing_art_uses_projectable_source_data_with_no_missing_picture_direct
     assert not tutorial_plan(content, order)
 
 
+@pytest.mark.parametrize("caption", [
+    "Rectangular playground courts. Length and width are in meters. Each cell edge represents 1 m. "
+    "Each cell represents 1 m².",
+    "Read the measurements in meters. Each tile is a square measuring one meter on each side. "
+    "Use the first column to locate the court and the next two to read its side lengths.",
+])
+def test_long_legend_preserves_the_record_and_skips_missing_scene_directions(caption):
+    import io
+    from pptx import Presentation
+    from src.lms_agents.tools.student_slides import build_student_slides_bytes
+
+    assert 112 < len(caption) <= 180
+    row = _row()
+    row["work_order"].update(subject="Math", package_mode="unit", lesson_collection={
+        "record": [["Court", "Length in meters", "Width in meters"], ["Maple", 6, 3], ["Pine", 9, 2]],
+        "caption": caption})
+    row["content_json"][student_slide_lesson.FIELD] = {"slides": [dict(
+        kind="compare", title="Check both courts", pictures=["first picture", "second picture"],
+        lines=["On the left, notice the tiles. Read each length.", "On the right, point to the arrows."])]}
+    html, count = student_slides_html(row)
+    native, slide_count = build_student_slides_bytes(row, pictures=False)
+    slides = Presentation(io.BytesIO(native)).slides
+    assert count == slide_count == len(slides)
+    for document in (html, " ".join(s.text for slide in slides for s in slide.shapes if s.has_text_frame)):
+        assert "Read one row" in document and "Maple" in document and "Pine" in document
+        assert caption in document and "Read each length." in document
+        assert "On the left" not in document and "On the right" not in document
+    record = tutorial_plan(row["content_json"], row["work_order"])[0]
+    assert record["layout"] == "record"
+    _, y, _, height = record["texts"][2][0]
+    assert y >= 4 and y + height <= 7
+
+
 def test_projected_measurements_keep_units_without_dangling_picture_references():
     import io
     from pptx import Presentation

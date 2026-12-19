@@ -1749,11 +1749,14 @@ def run_content_agent(
     history_exclusion = ""
     if teacher_id:
         standards_codes = [s["code"] for s in curriculum_output.get("standards", [])]
+        unit = work_order.get("package_mode") == "unit" and bool(work_order.get("lesson_collection"))
         history = query_history(
             teacher_id, standards_codes, freshness_months=6,
             output_template_id=template_id, class_id=work_order.get("class_id"),
+            exclude_plan_id=work_order.get("plan_id") if unit else None,
         )
-        history_exclusion = build_exclusion_prompt(history)
+        history_exclusion = build_exclusion_prompt(
+            history, shared_record=unit and bool(lesson_collection.table_fields(work_order["lesson_collection"])))
 
     # RAG search if KB coverage available.
     # When the teacher gave an authoritative topic, query the KB by TOPIC
@@ -2162,7 +2165,12 @@ Use an actual supported visual only where the format can print it. Return only t
     elif template_id == "quiz_test" and work_order.get("package_mode") == "unit":
         # Keep the full assessment contract. Named rows can supply the geometry,
         # but never place computed measurements on the student's quiz.
-        user += rectangle_grid.guidance(shared)
+        if grid_help := rectangle_grid.guidance(shared):
+            user += (grid_help + " If the quiz uses the source table, include it once as a top-level "
+                     "reference_visual with type data_table, the exact approved headers and rows, and "
+                     "repeat_with_questions listing the question numbers that use the table. "
+                     "Each question can still have its own named grid. Do not reference a grid on a different item. "
+                     "Honor directions for untimed completion. A scheduled work block is not a deadline.")
     if template_id == "homework_packet" and (nights := work_order.get("packet_nights")):
         from src.lms_agents.tools.template_renderer import packet_day_plan
         distribution = dict(zip(nights, packet_day_plan(question_count, len(nights))))
@@ -2210,9 +2218,11 @@ Use an actual supported visual only where the format can print it. Return only t
                 targets -= {d["question"] for d in repairs} - {d.get("question") for d in blockers if not d.get("repair_fields")}
             result = carry_through(repaired, result, targets) if targets else repaired
         else:
-            result = carry_through(prior_content, result, targets)
+            restored = lesson_tables.repair_response_chart(work_order, prior_content, result, targets, blockers)
+            result = carry_through(restored, result, targets)
     if not interactive_template_id and (extra := hold_question_count(result, question_count)):
         log.info(f"[Content Agent] {extra} questions past the {question_count} asked for were left out")
+    lesson_tables.quiz_reference(work_order, result, prior_content)
     if work_order.get("standards_origin") == "catalog" and len(curriculum_output.get("standards", [])) == 1:
         # The teacher chose this skill. Keep its exact code on the questions used for grading.
         # QA separately judges whether the content actually assesses the selected wording.

@@ -1,6 +1,9 @@
 """One pre-publication repair for original, approved unit question sheets."""
 from __future__ import annotations
 
+import re
+from copy import deepcopy
+
 from psycopg2.extras import Json
 
 
@@ -35,6 +38,68 @@ def problem(order: dict, result: dict) -> str | None:
     if any(isinstance(checks.get(k), dict) and checks[k].get("pass") is False for k in crew.QA_FIXED_CHECKS):
         return "fixed_check"
     return None
+
+
+def _stem_leaks(draft):
+    blockers = [d for d in (draft.get("qa") or {}).get("defects") or []
+                if isinstance(d, dict) and d.get("severity") == "blocking"]
+    if not blockers or any(d.get("kind") != "answer_given_away" or type(d.get("question")) is not int
+                           or d.get("repair_fields") or d.get("help_field") for d in blockers):
+        return []
+    return blockers
+
+
+def warm_up_repair(order, latest):
+    """The best score may predate a successful scaffold repair and its new stem findings.
+
+    Only remove a redundant scale from a unit-choice task. The two lengths, the approved
+    source and the exact grid must independently agree. The resulting draft still needs QA.
+    """
+    from src.lms_agents.crews import assignment_crew as crew
+    from src.lms_agents.tools import rectangle_plate
+
+    if (order.get("output_template_id") != "warm_up" or order.get("delivery")
+            or not (leaks := _stem_leaks(latest)) or problem(order, latest) != "blocking"):
+        return None
+    checks = latest["qa"].get("checks") or {}
+    if any(isinstance(checks.get(k), dict) and checks[k].get("pass") is False for k in crew.QA_FIXED_CHECKS):
+        return None
+    shared = order.get("lesson_collection") or {}
+    dimensions = rectangle_plate.dimensions(shared)
+    if not dimensions:
+        return None
+    unit, rows = dimensions
+    content = deepcopy(latest["content"])
+    questions = {q["question_number"]: q for q in content["questions"]}
+    if not all(re.search(r"\b(?:which|what) unit\b", str(questions.get(d["question"], {}).get("question_text")), re.I)
+               and re.search(r"\bunits?\b", str(d.get("what")), re.I) for d in leaks):
+        return None
+    scale = f"Each cell edge represents 1 {unit}; each cell represents 1 {unit}²."
+    if scale not in str(shared.get("caption") or ""):
+        return latest, None
+    for defect in leaks:
+        q = questions.get(defect["question"])
+        if not q or q.get("question_type") != "short_answer":
+            return latest, None
+        visual = q.get("visual") or {}
+        if not isinstance(visual, dict) or visual.get("type") != "rectangle_grid" or visual.get("compare"):
+            return latest, None
+        name, length, width = visual["name"], visual["columns"], visual["rows"]
+        if (name, length, width) not in rows or visual.get("unit") != unit:
+            return latest, None
+        text = q.get("question_text") or ""
+        given, separator, task = text.partition(" " + scale + " ")
+        lengths = re.fullmatch(rf"{re.escape(name)} is {length} ([a-z]+) long and {width} ([a-z]+) wide\.", given, re.I)
+        ask = re.match(rf"Which unit belongs with {re.escape(name)}[’']s (perimeter|area)\?", task, re.I)
+        if (not separator or not ask or not lengths or scale in task
+                or any(rectangle_plate._unit(word.lower()) != unit for word in lengths.groups())):
+            return latest, None
+        # Require the reviewer to cite the very clause being removed for this question.
+        clause = scale.rstrip(".").split("; ")[0 if ask[1].lower() == "perimeter" else 1]
+        if clause.casefold() not in str(defect.get("what") or "").casefold():
+            return latest, None
+        q["question_text"] = given + " " + task
+    return latest, content
 
 
 def claim(order: dict, aid: str) -> bool:
