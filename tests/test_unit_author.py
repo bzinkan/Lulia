@@ -9,6 +9,7 @@ import pytest
 from src.lms_agents.crews import assignment_crew as crew, planning_crew
 from src.lms_agents.tools import class_supports, educational_author, lesson_collection, unit_author
 from src.lms_agents.tools.model_roles import model_for
+from src.lms_agents.tools.llm_usage import current_context
 from src.lms_agents.tools.package_request import PackageRequest
 from tests.test_reader_lesson import lesson  # noqa: F401 - authenticated route and fictional class
 
@@ -20,8 +21,15 @@ RECORD = [["Route", "Meters"], ["Oak", "320"], ["Pine", "240"]]
 @pytest.mark.parametrize("failed", [False, True])
 def test_preview_sends_only_masked_lesson_data_to_visual_planner(lesson, monkeypatch, failed, caplog):
     suggestions = [f"Trace row {day}." for day in DAYS]
-    write = Mock(return_value=json.dumps({"days": suggestions}),
-                 side_effect=TimeoutError("private provider detail") if failed else None)
+    contexts = []
+
+    def visual_call(*args, **kwargs):
+        contexts.append(current_context())
+        if failed:
+            raise TimeoutError("private provider detail")
+        return json.dumps({"days": suggestions})
+
+    write = Mock(side_effect=visual_call)
     monkeypatch.setattr(educational_author, "write", write)
     days = [dict(day=day, title="Survey paths", topic="Route observations", standards=[],
                  learning_objectives=["I can read a table."],
@@ -39,6 +47,7 @@ def test_preview_sends_only_masked_lesson_data_to_visual_planner(lesson, monkeyp
     assert result.status_code == 200, result.text
     write.assert_called_once()
     sent, role = write.call_args.args
+    assert str(contexts[0]["teacher_id"]) == lesson.teacher and lesson.teacher not in sent
     assert role == "visual_planning" and write.call_args.kwargs["limit"] == 512
     data = json.loads(sent)
     assert set(data) == {"request", "grade", "subject"}
@@ -141,9 +150,24 @@ def test_delivery_directives_and_vocabulary_keep_their_own_contract():
     {"question_type": "multiple_choice"}, {"options": ["one", "two"]}, {"criteria": [{"label": "units"}]},
     {"answer": 80}, {"answer": ""}, {"answer": "(open response)"}, {"acceptable_alternatives": None},
     {"acceptable_alternatives": ["80 m", " "]}, {"scoring_notes": "  "},
+    {"acceptable_alternatives": ["90 meters"]}, {"acceptable_alternatives": ["80 cm"]},
+    {"acceptable_alternatives": ["x=80 m"]}, {"acceptable_alternatives": ["80"]},
+    {"answer": "Oak", "acceptable_alternatives": ["Pine"]},
 ])
 def test_incomplete_or_ambiguous_keys_are_never_reused(change):
     assert unit_author.practice_key(_order(), _task(**change)) is None
+
+
+def test_fallback_rubric_cannot_reintroduce_unverified_credit(monkeypatch):
+    content = _task(acceptable_alternatives=["90 meters"])
+    write = Mock(return_value=json.dumps({"answer_key": [
+        {"question_number": 1, "correct_answer": "80 meters", "points": 1,
+         "acceptable_alternatives": ["80 m", "90 meters", "80 cm", "800"]}]}))
+    monkeypatch.setattr(crew, "_call_claude", write)
+    rubric = crew.run_rubric_agent(object(), _order(), content)
+    assert "90 meters" not in write.call_args.args[3]
+    assert content["questions"][0]["acceptable_alternatives"] == ["90 meters"]
+    assert rubric["answer_key"][0]["acceptable_alternatives"] == ["80 m"]
 
 
 def test_missing_key_details_still_call_the_rubric_writer(monkeypatch):
@@ -180,6 +204,9 @@ def test_complete_author_key_saves_a_rubric_call_but_does_not_override_independe
     assert "Do not round distances." in user and "6.M" in user and "Compare route lengths" in user
     assert "Walking distance in meters" in user and json.dumps(RECORD) in user
     assert "Oak" in checker.args[3] and "90 meters" in checker.args[3]
+    private, sheet = checker.args[3].split("THE SHEET AS IT PRINTS")
+    assert '"accepted": ["90 m"]' in private and "blocking wrong_answer" in private
+    assert '"accepted":' not in sheet and "Require a unit." not in checker.args[3]
     assert result["rubric"] == {"answer_key": [{
         "question_number": 1, "correct_answer": "90 meters", "acceptable_alternatives": ["90 m"],
         "scoring_notes": "Require a unit.", "points": 1,

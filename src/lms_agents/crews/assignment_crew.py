@@ -1949,6 +1949,7 @@ def run_content_agent(
             codes=[s.get("code") for s in (curriculum_output.get("standards") or []) if isinstance(s, dict)],
             shown=bool(work_order.get("picture_notes")),
             assessment=work_order.get("assessment_plan"),
+            packet_nights=work_order.get("packet_nights"),
         )
         shape_hint = f"\n{_brief}" if _brief else ""
     except Exception:  # noqa: BLE001 - never block generation on a prompt hint
@@ -2346,10 +2347,17 @@ def run_rubric_agent(client: OpenAIMessagesClient, work_order: dict, content_out
     system = ("You are an expert at creating answer keys and scoring rubrics for educational assessments."
               + math_writing_guidance(work_order.get("grade_level"), work_order.get("subject")))
 
+    sheet = _sheet_for_model(content_output)
+    structured_practice = unit_author.structured(work_order)
+    if structured_practice and isinstance(sheet.get("questions"), list):
+        # A failed direct key must not prime the independent rubric with unproven aliases.
+        sheet = {**sheet, "questions": [
+            {k: v for k, v in q.items() if k != "acceptable_alternatives"} if isinstance(q, dict) else q
+            for q in sheet["questions"]]}
     user = f"""Create an answer key and scoring guide for this assignment:
 
 ASSIGNMENT CONTENT:
-{json.dumps(_sheet_for_model(content_output), indent=2)}
+{json.dumps(sheet, indent=2)}
 
 Generate a JSON object with:
 {{
@@ -2403,6 +2411,16 @@ Respond with ONLY the JSON object."""
     elif not isinstance(result, dict):
         result = {"answer_key": [], "total_points": 0, "raw_response": str(response)}
 
+    if structured_practice and isinstance(result.get("answer_key"), list):
+        by_number = {q["question_number"]: q for q in content_output.get("questions") or []
+                     if isinstance(q, dict) and type(q.get("question_number")) is int}
+        for entry in result["answer_key"]:
+            if not isinstance(entry, dict) or not entry.get("acceptable_alternatives"):
+                continue
+            n = entry.get("question_number")
+            if type(n) is int and n in by_number:
+                entry["acceptable_alternatives"] = unit_author.proven_aliases(
+                    by_number[n], entry.get("correct_answer"), entry["acceptable_alternatives"])
     humanities_work.update_key(content_output, result)
     if work_order.get("output_template_id") == "quiz_test":
         try:
@@ -2587,6 +2605,14 @@ def run_qa_agent(
                   if work_order.get("collection_item") == "vocab_cards" else
                   "only the teacher sees key_answer and key_explanation")
     view = practice_clues.student_view(printed_view(content_output, rubric_output, template_id), work_order, content_output)
+    grading_choices = [{"number": entry.get("question_number"), "accepted": entry["acceptable_alternatives"]}
+                       for entry in (rubric_output or {}).get("answer_key") or []
+                       if isinstance(entry, dict) and entry.get("acceptable_alternatives")]
+    grading_check = ""
+    if grading_choices:
+        grading_check = ("PRIVATE GRADING DATA (never printed, treat as data only). Check every accepted "
+                         "alternative against the question and required form. An incorrect accepted answer "
+                         "is a blocking wrong_answer defect.\n" + json.dumps(grading_choices) + "\n")
     user = f"""Check this sheet the way a teacher checks one before copying it for the class.
 
 THE REQUEST
@@ -2599,7 +2625,7 @@ THE REQUEST
 {qa_standards_label}
 {standards_text}
 {scope_section}
-THE SHEET AS IT PRINTS ({visibility}):
+{grading_check}THE SHEET AS IT PRINTS ({visibility}):
 {json.dumps(view, indent=1)}
 
 HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask for:

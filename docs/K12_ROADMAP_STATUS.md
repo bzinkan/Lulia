@@ -12,6 +12,8 @@ A fictional fourth-grade class requested a complete garden measurement unit. Des
 
 The check exposed a five-meter edge drawn with four intervals, a quiz timing mismatch and a homework schedule that extended past Thursday. Regression tests cover [exact named grids](../tests/test_rectangle_grid.py), [the shared printable](../tests/test_rectangle_plate.py), [approval and timing](../tests/test_package_activity_guidance.py), [homework nights](../tests/test_packet_selected_nights.py) and [retrying a blocked original](../tests/test_pack_retry_blocked.py). A separate local rendering exercise used corrected content, five test fixtures and simulated model checks. It is evidence for file delivery only. A fully live repeat and independent teacher review are still required.
 
+The follow-up checks cover alternate answers that could receive credit despite an incorrect value, stale class settings on a retry, conflicting homework requests and the writing space above Word footers. The [authoring tests](../tests/test_unit_author.py) also verify that the teacher's usage is recorded separately from the masked lesson sent for visual planning.
+
 ### Teacher walkthrough
 
 Start in **Create** with one request for a complete lesson or a two-to-five-day unit. [Follow the package walkthrough](CREATE_PACKAGES.md) to inspect the grade-band sample, adjust dates and supports, approve the outline and download separate class and teacher files.

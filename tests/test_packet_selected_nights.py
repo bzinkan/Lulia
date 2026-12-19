@@ -99,3 +99,43 @@ def test_word_cache_follows_valid_selected_nights_only():
     selected = assignment_docx.docx_key("packet", row, "teacher")
     row["content_json"]["packet_nights"] = ["tue", "thu"]
     assert len({default, selected, assignment_docx.docx_key("packet", row, "teacher")}) == 3
+
+
+@pytest.mark.parametrize("nights, count, schedule", [
+    (["mon", "tue", "wed", "thu"], 8, "Monday 2, Tuesday 2, Wednesday 2, Thursday 2"),
+    (["tue", "thu", "fri"], 8, "Tuesday 3, Thursday 3, Friday Review 2"),
+    (["tue", "thu", "fri"], 2, "Tuesday 1, Thursday 1"),
+])
+def test_writer_and_refiner_see_the_printed_group_sizes(nights, count, schedule):
+    from src.lms_agents.tools import assignment_refiner as refiner
+
+    assert tr.day_plan_text(count, packet_nights=nights) == schedule
+    content = four_nights()["content_json"]
+    order = {"packet_nights": nights, "grade_level": "4", "subject": "Math"}
+    intent = refiner.parse_intent("Make this easier.", "homework_packet", 8, question_count=count)
+    _, prompt = refiner.build_prompt(content, intent, order, constraints={})
+    for text in (tr.shape_brief("homework_packet", count, packet_nights=nights), prompt):
+        assert schedule in text
+        assert ("Friday Review" in text) == ("Friday Review" in schedule)
+
+
+def test_refiner_restores_selected_nights_and_checks_revised_instructions():
+    from src.lms_agents.tools import assignment_refiner as refiner
+
+    content = four_nights()["content_json"]
+    for q in content["questions"]:
+        q["difficulty"] = "easy"
+    intent = refiner.parse_intent("Change the title.", "homework_packet", 8)
+    for candidate in (None, ["fri"]):
+        changed = dict(content, title="A new title", packet_nights=candidate)
+        checked, _, errors = refiner.normalize_and_check(content, changed, intent)
+        assert not errors
+        assert checked["packet_nights"] == content["packet_nights"]
+    changed["instructions"] = "Do four problems per night."
+    _, _, errors = refiner.normalize_and_check(content, changed, intent)
+    assert any("printed pages" in e for e in errors)
+    content.pop("packet_nights")
+    checked, _, _ = refiner.normalize_and_check(content, changed, intent)
+    assert "packet_nights" not in checked
+    checked, _, errors = refiner.normalize_and_check(content, changed, intent, work_order={"packet_nights": ["tue", "thu"]})
+    assert not errors and checked["packet_nights"] == ["tue", "thu"]

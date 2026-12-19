@@ -53,6 +53,17 @@ def test_key_skips_the_student_reflection():
     assert not _render_scaffolds(data, answer_key=True)[1]
 
 
+def test_explicitly_homework_free_packet_is_rejected_before_approval():
+    plan = outline(5)
+    for day in plan["daily_plans"]:
+        day["homework"] = "No homework tonight."
+    with pytest.raises(ValueError, match="No homework is scheduled"):
+        package_request.prepare(plan["daily_plans"], plan["day_shape"], request(5))
+    plan["daily_plans"][1]["homework"] = "Identify a producer."
+    days = package_request.prepare(plan["daily_plans"], plan["day_shape"], request(5))
+    assert collection.packet_nights({"daily_plans": days}) == ["tue"]
+
+
 def test_source_table_reaches_every_writer_including_review_and_assessment():
     plan = outline(5)
     source = [["Day", "Sightings"], ["Mon", 3], ["Tue", 5], ["Wed", 4]]

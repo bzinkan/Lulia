@@ -286,22 +286,27 @@ def activity_directions(day, template):
 
 
 def packet_nights(data):
-    """Use explicit homework days from a new outline. Leave ambiguous older packets alone."""
-    nights = []
-    positions = ("mon", "tue", "wed", "thu", "fri")
-    days = data.get("daily_plans", [])
-    if not 1 <= len(days) <= 5:
+    """Use assigned nights first. Only an unspecified schedule defaults to available teaching days."""
+    days = data.get("daily_plans") or []
+    if not days or any(day.get("package_schedule") != 1 for day in days):
+        # Preserve the exact work orders of previously approved packages.
         return []
-    previous = -1
+    from src.lms_agents.tools.template_renderer import PACKET_WEEK
+    selected = [day.get("day") for day in days]
+    if selected != [code for code in PACKET_WEEK if code in selected]:
+        raise ValueError("Check the selected homework dates and their order before building the packet.")
+    assigned, unspecified = [], []
     for day in days:
-        key, task = day.get("day"), day.get("homework")
-        if (day.get("package_schedule") != 1 or key not in positions or positions.index(key) <= previous
-                or not isinstance(task, str) or not task.strip()):
-            return []
-        previous = positions.index(key)
-        if not re.match(r"^(?:none|no homework|no assignment|no packet|n/a)(?:\s*$|[.!:])", task.strip(), re.I):
-            nights.append(key)
-    return nights
+        task = day.get("homework")
+        if task is None or (isinstance(task, str) and not task.strip()):
+            unspecified.append(day["day"])
+        elif not isinstance(task, str):
+            raise ValueError("Check the homework instructions for each selected day.")
+        elif not re.match(r"^(?:none|no\s+(?:homework|assignments?|packet)|n/a)\b", task.strip(), re.I):
+            assigned.append(day["day"])
+    if not assigned and not unspecified:
+        raise ValueError("No homework is scheduled. Remove the homework packet or assign homework on a selected day.")
+    return assigned or unspecified
 
 
 def unit_sequence(data, current_day, template):

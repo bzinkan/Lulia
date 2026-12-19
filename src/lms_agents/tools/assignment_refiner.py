@@ -54,8 +54,11 @@ from src.lms_agents.tools.template_renderer import (
     LAYOUT_TEMPLATES,
     PAGE_LAYOUT_TEMPLATES,
     TICKET_TEMPLATES,
+    day_plan_text,
     get_template_config,
     packet_day_plan,
+    packet_night_codes,
+    packet_schedule_issues,
     page_layout,
     shape_brief,
     standards_glossary,
@@ -526,7 +529,14 @@ def _constraints_block(constraints: dict, grade: str, subject: str) -> str:
     return "\n".join(lines)
 
 
-def _structural_block(intent: RefineIntent) -> str:
+def _packet_nights(content, work_order):
+    """Only the approved order or stored packet can supply a schedule for a revision."""
+    nights = (work_order or {}).get("packet_nights", content.get("packet_nights"))
+    codes = packet_night_codes(nights)
+    return list(codes) if nights == list(codes) else None
+
+
+def _structural_block(intent: RefineIntent, packet_nights=None) -> str:
     parts = []
     if intent.switches_template:
         cfg = get_template_config(intent.target_template) or {}
@@ -555,13 +565,16 @@ def _structural_block(intent: RefineIntent) -> str:
     # Content Agent gets for a fresh one.
     count_changes = bool(intent.question_count and intent.question_count != intent.current_count)
     if intent.template_id in GLOSSARY_TEMPLATES and (intent.switches_template or count_changes):
-        shape = shape_brief(intent.template_id, intent.question_count or intent.current_count)
+        shape = shape_brief(intent.template_id, intent.question_count or intent.current_count,
+                            packet_nights=packet_nights)
         if shape:
             parts.append(shape)
+    elif intent.template_id == "homework_packet" and packet_nights and not intent.profile_id:
+        parts.append(f"Keep the printed homework schedule: {day_plan_text(intent.current_count, packet_nights)}.")
     return "\n".join(parts)
 
 
-def _accommodation_block(intent: RefineIntent, teacher_id: str | None, grade: str) -> str:
+def _accommodation_block(intent: RefineIntent, teacher_id: str | None, grade: str, packet_nights=None) -> str:
     if not intent.profile_id:
         return ""
     from src.lms_agents.tools.accommodation_engine import get_profile, modification_instructions
@@ -569,10 +582,13 @@ def _accommodation_block(intent: RefineIntent, teacher_id: str | None, grade: st
     if not profile:
         raise RefineUnavailable("Choose an available support profile for this class.")
     lines = modification_instructions(profile, grade, structured_visuals=True)
+    kept = intent.question_count or intent.current_count
     if pct := (profile.get("modifications") or {}).get("reduce_questions_pct"):
         from math import ceil
         kept = max(1, ceil(intent.current_count * (100 - pct) / 100))
         lines.append(f"Keep exactly {kept} of the original questions.")
+    if intent.template_id == "homework_packet" and packet_nights:
+        lines.append(f"The printed homework schedule is {day_plan_text(kept, packet_nights)}.")
     return (
         "Support profile: keep each original question_number even if there are gaps. "
         "Apply these supports. Preserve the original title and never identify an accommodation on a student copy.\n" + "\n".join(f"- {line}" for line in lines)
@@ -633,10 +649,11 @@ choice diagnostics to match any changed answers. An explicit new question count 
         sections.append(reader_text.prompt(work_order, "refine")
                         + "Ground each changed question and answer in one selected passage when available. "
                           "Keep page and passage citations off the student copy.")
-    structural = _structural_block(intent)
+    nights = _packet_nights(content, work_order) if intent.template_id == "homework_packet" else None
+    structural = _structural_block(intent, packet_nights=nights)
     if structural:
         sections.append(structural)
-    accommodation = _accommodation_block(intent, teacher_id, grade)
+    accommodation = _accommodation_block(intent, teacher_id, grade, packet_nights=nights)
     if accommodation:
         sections.append(accommodation)
     standards = ", ".join(sorted({str(q.get("standard_code")) for q in content.get("questions", [])
@@ -722,6 +739,9 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
         return {}, Diff(), ["the response was not a JSON object"]
     content = deepcopy(new)
     content.pop("refine_summary", None)
+    content.pop("packet_nights", None)
+    if intent.template_id == "homework_packet" and (nights := _packet_nights(old, work_order)):
+        content["packet_nights"] = nights
     questions = content.get("questions")
     if not isinstance(questions, list) or not questions:
         return content, Diff(), ["`questions` must be a non-empty list"]
@@ -822,6 +842,8 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
             restored["question_number"] = n
             clean[i] = restored
     content["questions"] = clean
+    if content.get("packet_nights"):
+        errors.extend(packet_schedule_issues(content))
     catalog = (work_order or {}).get("catalog_standards") or []
     meanings = {row["code"]: row["description"] for row in catalog}
     if (work_order or {}).get("standards_origin") == "catalog":
@@ -1325,7 +1347,7 @@ def _drawing_bits(old_by_num: dict, questions: list[dict], same_answer: set[int]
 
 
 def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int, layout: list[str] | None = None,
-             drawings: list[str] | None = None, same_answer: set[int] | None = None) -> str:
+             drawings: list[str] | None = None, same_answer: set[int] | None = None, packet_nights=None) -> str:
     copies = [b for b in layout or [] if b.startswith(("one copy", "two copies"))]
     layout = [b for b in layout or [] if b not in copies]
     bits = list(layout) + list(drawings or [])
@@ -1349,7 +1371,7 @@ def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int, lay
         article = "an" if name[:1].lower() in "aeiou" else "a"
         text += f"; now {article} {name} with {count} questions"
         if template_id == "homework_packet":
-            nights = len(packet_day_plan(count))
+            nights = len(packet_day_plan(count, len(packet_night_codes(packet_nights))))
             text += f" over {nights} night{'s' if nights != 1 else ''}"
     return text[0].upper() + text[1:] + "."
 
@@ -1656,7 +1678,8 @@ def refine_assignment(
     count = len(new_content["questions"])
     summary = _summary(intent, diff, template_id, count,
                        _layout_bits(content, new_content, template_id, current_template, _look_of(source, work_order)),
-                       _drawing_bits(old_by_num, new_content["questions"], same_answer, count), same_answer)
+                       _drawing_bits(old_by_num, new_content["questions"], same_answer, count), same_answer,
+                       packet_nights=new_content.get("packet_nights"))
     if science_drawings.missing_note(drawing_report):
         summary = f"{summary} {science_drawings.missing_note(drawing_report)}"
     log.info(f"[Refine] {source_id} -> {new_id} v{version + 1} ({used_model}): {summary}")

@@ -929,9 +929,13 @@ def _retry_orders(plan, room, plan_id, teacher_id, class_id):
                 or not jobs or len(jobs) != len(shown) or len(jobs) != progress["total"]
                 or progress["completed"] != len(jobs)):
             raise stale
-        built = planning_crew._build_plan_work_orders(
-            plan_id, data, class_id, teacher_id, data.get("subject") or room.get("subject") or "Mathematics",
-            data.get("grade_level") or room.get("grade_level") or "4")
+        # A matching build signature alone cannot detect that the teacher repurposed this class.
+        subject, grade = data.get("subject"), data.get("grade_level")
+        if (not isinstance(subject, str) or not subject.strip() or subject != room.get("subject")
+                or grade is None or not str(grade).strip() or room.get("grade_level") is None
+                or str(grade) != str(room["grade_level"])):
+            raise stale
+        built = planning_crew._build_plan_work_orders(plan_id, data, class_id, teacher_id, subject, grade)
         if len(built) != len(jobs) or progress.get("build_sig") != planning_crew.build_signature(built):
             raise stale
         if len({job["assignment_id"] for job in jobs}) != len(jobs):
@@ -1045,11 +1049,13 @@ def retry_failed_material(plan_id: str, teacher_id: str, class_id: str, assignme
         cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS locked", (f"pack:{plan_id}",))
         if not cur.fetchone()["locked"]:
             raise PackProblem("Another change is still running. Try again when it finishes.")
-        room = load_class(cur, teacher_id, class_id)
-        cur.execute("""SELECT plan_data, status, approved_at FROM lesson_plans
-                       WHERE plan_id=%s AND teacher_id=%s AND class_id=%s FOR NO KEY UPDATE""",
-                    (plan_id, teacher_id, class_id))
+        # Keep the class grade and subject stable from the recheck through the new job's commit.
+        cur.execute("""SELECT p.plan_data, p.status, p.approved_at FROM lesson_plans p
+                       JOIN classes c ON c.class_id=p.class_id AND c.teacher_id=p.teacher_id
+                       WHERE p.plan_id=%s AND p.teacher_id=%s AND p.class_id=%s
+                       FOR NO KEY UPDATE OF p FOR SHARE OF c""", (plan_id, teacher_id, class_id))
         plan = cur.fetchone()
+        room = load_class(cur, teacher_id, class_id)
         if not room or not plan:
             raise LookupError("Plan not found.")
         eligible = _retry_candidates(cur, plan, room, plan_id, teacher_id, class_id, [assignment_id], lock=True)

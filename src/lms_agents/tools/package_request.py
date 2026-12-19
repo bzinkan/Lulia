@@ -97,7 +97,8 @@ class PackageRequest(BaseModel):
             "Use a rectangular array of rows with a unique text header row, 2-5 columns, 1-8 data rows, "
             "short labels and numbers only, no identifiers or instructions. Put common units and conditions "
             "in lesson_connections.caption. Never vary fixed data. Otherwise omit record and caption. "
-            "If homework spans several days, start with known skills and build toward the final objective.\n"
+            "For a selected homework packet, specify homework as a short string on each teaching date, "
+            "using 'No homework' on nights off. Start with known skills and build toward the final objective.\n"
         )
 
 
@@ -156,6 +157,9 @@ def prepare(days, shape, request: PackageRequest):
         day["work_orders"] = []
         result.append(day)
     settled = day_shape.settle_days(result, shape["period"], shape["include"], by_lesson=True, counts=shape.get("counts"))
+    if "homework_packet" in request.formats:
+        # Resolve impossible schedules while the teacher can still change the preview.
+        collection.packet_nights({"daily_plans": settled})
     for day in settled:
         planned = [w["output_template_id"] for w in day["work_orders"]]
         if sorted(planned) != sorted(schedule[day["day"]]):

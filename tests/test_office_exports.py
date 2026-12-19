@@ -53,6 +53,21 @@ def _text_of(data: bytes) -> str:
 # ---------------------------------------------------------------------------
 # Word
 # ---------------------------------------------------------------------------
+def test_word_drawing_response_keeps_space_above_the_footer():
+    from docx import Document
+    row = _row(questions=[dict(question_number=1, question_type="short_answer",
+                               question_text="Sketch a garden of 21 square meters.")],
+               content={"scaffolds": {}}, key_corrections={})
+    assert sheet_parts(row, "student")["groups"][0]["questions"][0]["write_lines"] >= 4
+    doc = Document(io.BytesIO(assignment_docx.build_docx_bytes(row, "student", pictures=False)))
+    section = doc.sections[0]
+    assert section.bottom_margin.inches - section.footer_distance.inches >= 0.49
+    start = next(i for i, p in enumerate(doc.paragraphs) if "Sketch a garden" in p.text)
+    assert [p.paragraph_format.keep_with_next for p in doc.paragraphs[start:start + 5]] == [
+        True, True, True, True, None]
+    assert ".w3" in assignment_docx.docx_key("garden", row, "student")
+
+
 def test_the_word_file_holds_the_sheet_and_the_key_only_on_the_key():
     student = sheet_parts(_row(), "student")
     questions = student["groups"][0]["questions"]

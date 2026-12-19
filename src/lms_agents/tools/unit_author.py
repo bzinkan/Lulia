@@ -2,7 +2,7 @@
 import json
 
 from src.lms_agents.tools import lesson_collection
-from src.lms_agents.tools.answer_rules import has_key
+from src.lms_agents.tools.answer_rules import accepted_alternatives, has_key, parse_number
 from src.lms_agents.tools.assessment_plan import subject_family
 
 
@@ -98,7 +98,7 @@ def instructions(order):
         "Output only JSON with title, instructions, questions and required scaffolds. "
         "Each question needs consecutive integer question_number from 1, question_type short_answer, "
         "difficulty, question_text, standard_code if supplied, points 1, solution_work, answer, "
-        "acceptable_alternatives as an array of equivalent answers and short scoring_notes. "
+        "acceptable_alternatives as [] unless a numeric unit alias is exactly equivalent, and short scoring_notes. "
         "For vocabulary cards also supply explanation with a concrete example. "
         "Use fresh tasks except for fixed data. Keep a student's copy free of answers, worked results, "
         "and clues to assessed answers. No options, imagined drawings, image URLs, model metadata or HTML. "
@@ -107,6 +107,17 @@ def instructions(order):
         "Never require teacher-only or previous-page data. Each scored question must stand on its own. "
         + role
     )
+
+
+def proven_aliases(question, answer, alternatives):
+    """Only exact numeric aliases can award credit without a teacher's judgment."""
+    if not isinstance(answer, str) or "=" in answer or not isinstance(alternatives, list):
+        return []
+    number = parse_number(answer)
+    if number is None:
+        return []
+    equivalent = [a for a in alternatives if isinstance(a, str) and "=" not in a and parse_number(a) == number]
+    return accepted_alternatives(question, answer, equivalent)
 
 
 def practice_key(order, content):
@@ -126,7 +137,8 @@ def practice_key(order, content):
                 or q.get("question_type") != "short_answer" or q.get("criteria") or q.get("options")
                 or not isinstance(answer, str) or not has_key(answer)
                 or not isinstance(alternatives, list) or not all(isinstance(a, str) and a.strip() for a in alternatives)
-                or not isinstance(notes, str) or not notes.strip()):
+                or not isinstance(notes, str) or not notes.strip()
+                or (alternatives and proven_aliases(q, answer, alternatives) != alternatives)):
             return None
         entries.append(dict(question_number=i, correct_answer=answer, acceptable_alternatives=alternatives,
                             scoring_notes=notes, points=1))

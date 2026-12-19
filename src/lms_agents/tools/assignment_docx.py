@@ -23,7 +23,7 @@ from src.lms_agents.tools.assignment_pdf import bucket_name, normalize_variant
 log = logging.getLogger(__name__)
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-LAYOUT = 1          # raise when the layout changes, so cached files are built again
+LAYOUT = 3          # ordinary and alternate text previously used 1 and 2
 NOT_SHEETS = {"slide_deck": "A slide deck has a PowerPoint instead of a Word file.",
               "label_diagram": "This is an online activity, so it has no Word file.",
               "teacher_guide": "A teacher guide prints as a PDF, and its board pictures have a PowerPoint."}
@@ -151,6 +151,9 @@ def _question(q: dict, key: dict, teacher: bool, show_points: bool, *, grade=Non
     if show_points and lines:
         required = printed_lines(q)
         lines = max(lines, required) if required else 0
+    if (lines and q.get("question_type") == "short_answer"
+            and _text(q.get("question_text")).lower().startswith(("draw ", "sketch "))):
+        lines = max(lines, 4)
     if entry.get("analytic_rubric") and not teacher:
         lines = 8
     return {
@@ -339,9 +342,12 @@ def _blank(paragraph, width: int, size: int) -> None:
 
 def _write_lines(container, count: int, size: int, indent: float = 0.3) -> None:
     from docx.shared import Inches, Pt
-    for _ in range(count):
+    for index in range(count):
         p = container.add_paragraph()
         p.paragraph_format.left_indent = Inches(indent)
+        # A stem and the first few lines should move to the next page together.
+        if index < min(4, count) - 1:
+            p.paragraph_format.keep_with_next = True
         p.paragraph_format.space_before = Pt(size)
         p.paragraph_format.space_after = Pt(2)
         _bottom_rule(p)
@@ -495,7 +501,10 @@ def build_docx_bytes(row: dict, variant: str = "student", *, pictures: bool = Tr
     section.page_width, section.page_height = Inches(8.5), Inches(11)
     for side in ("left_margin", "right_margin"):
         setattr(section, side, Inches(0.75))
-    section.top_margin = section.bottom_margin = Inches(0.6)
+    section.top_margin = Inches(0.6)
+    # A bottom paragraph border extends below the last baseline in desktop Word.
+    section.bottom_margin = Inches(0.9)
+    section.footer_distance = Inches(0.4)
     normal = doc.styles["Normal"]
     normal.font.name = "Arial"
     normal.font.size = Pt(size)

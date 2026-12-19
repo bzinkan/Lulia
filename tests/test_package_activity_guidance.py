@@ -2,6 +2,8 @@
 from copy import deepcopy
 import json
 
+import pytest
+
 from src.lms_agents.crews.planning_crew import build_signature
 from src.lms_agents.tools import lesson_collection as collection
 from tests.test_package_request import outline
@@ -150,7 +152,32 @@ def test_illustrated_quiz_and_homework_follow_the_new_outline_only():
     assert collection.packet_nights(plan) == ["mon", "tue", "wed", "thu"]
     assert jobs["homework_packet"]["packet_nights"] == ["mon", "tue", "wed", "thu"]
     plan["daily_plans"][2]["homework"] = ""
-    assert not collection.packet_nights(plan)
+    assert collection.packet_nights(plan) == ["mon", "tue", "thu"]
+
+
+def test_short_week_uses_selected_dates_and_omits_explicit_time_off():
+    plan = outline(3)
+    jobs = {j["template"]: j["work_order"] for j in _orders(plan)}
+    assert jobs["homework_packet"]["packet_nights"] == ["mon", "tue", "wed"]
+    first, second, third = plan["daily_plans"]
+    first.update(day="tue", homework=None)
+    second.update(day="thu", homework="  ")
+    third.update(day="fri", homework="No homework tonight.")
+    assert collection.packet_nights(plan) == ["tue", "thu"]
+    second["homework"] = "Complete part one."
+    assert collection.packet_nights(plan) == ["thu"]
+    first["homework"] = "None - quiz day."
+    assert collection.packet_nights(plan) == ["thu"]
+    third.pop("package_schedule")
+    assert collection.packet_nights(plan) == []
+
+
+def test_no_homework_on_any_selected_day_requires_review_before_dispatch():
+    plan = outline(2)
+    plan["daily_plans"][0]["homework"] = "No homework tonight."
+    plan["daily_plans"][1]["homework"] = "None - quiz day."
+    with pytest.raises(ValueError, match="Remove the homework packet"):
+        _orders(plan)
 
 
 def test_quiz_timing_follows_selected_jobs_without_assuming_friday():

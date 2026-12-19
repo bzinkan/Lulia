@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Safer unit review and editable quizzes** (2026-12-19). Check alternate answers separately from the printed page. Reject stale retries after a grade or subject change. Keep selected homework nights through revisions and shorter weeks. Reserve space above Word footers and keep sketch prompts with their drawing space.
+
 - **One request for a teaching week** (2026-12-19). Create recognizes longer course names, instructional weeks, and named quiz days. An illustrated five-day preview plans visuals once. After approval, eligible jobs reuse the verified instructional constraints. Named rectangle grids come from the lesson table. Outlines with explicit homework nights keep those days in printed and Word packets. Week Plan can retry a private material with a blocking review while preserving the original and the other jobs.
 
 - **Early reading and world languages** (2026-12-19). Separate adult instructions from the words a child decodes. Keep explicitly oral short responses free of handwriting lines in printed and Word quizzes. Explain how to respond aloud in Google Forms and leave grading to the teacher. Preserve Spanish “Puedo” objectives, check Spanish quiz durations and give writers and reviewers the same expectations for model conversations.

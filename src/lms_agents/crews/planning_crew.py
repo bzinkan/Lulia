@@ -12,6 +12,7 @@ Subject-aware template selection:
 """
 from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
 from src.lms_agents.tools.model_roles import model_for
+from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import hashlib
 import json
@@ -807,7 +808,8 @@ Respond with ONLY the JSON object."""
         # The general planner asks a writer to select one work order per day. Package jobs
         # come from the teacher's selections and must never be chosen by the writer.
         from src.lms_agents.tools.unit_author import visual_direction
-        visuals = visual_direction(package_request, days, grade, subject, hidden_note)
+        with usage_context(teacher_id=teacher_id):
+            visuals = visual_direction(package_request, days, grade, subject, hidden_note)
         schedule = {d: (week_start + timedelta(days=DAY_NAMES.index(d))).isoformat() for d in days}
         user = f"""{package_request.prompt(days)}
 {visuals}
@@ -834,7 +836,8 @@ visual, evidence as short strings up to 180 characters each, empty source if non
 procedures (array of objects with phase, duration_minutes, description and standards_addressed),
 materials_needed, differentiation, homework and work_orders (empty array)."""
 
-    response = _call_claude(client, SONNET, system, user, max_tokens=(16000 if is_unit else 8192))
+    with usage_context(teacher_id=teacher_id, agent="lesson_plan"):
+        response = _call_claude(client, SONNET, system, user, max_tokens=(16000 if is_unit else 8192))
     plan_data = _extract_json(response)
     if package_request:
         # Dates, revision, job count and sharing settings belong to the authenticated workflow.
@@ -934,6 +937,7 @@ materials_needed, differentiation, homework and work_orders (empty array)."""
         if isinstance(raw, dict):
             raw.pop("collection_additions", None)
             raw.pop("package_request", None)
+            raw.pop("package_schedule", None)
             for order in raw.get("work_orders") or []:
                 if materials_by_lesson and isinstance(order, dict):
                     order["accommodations"] = []

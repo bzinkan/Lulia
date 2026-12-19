@@ -1162,23 +1162,26 @@ def packet_schedule_issues(content: dict) -> list[str]:
     return issues
 
 
-def day_plan_text(n: int) -> str:
+def day_plan_text(n: int, packet_nights=None) -> str:
     """'Monday 4, Tuesday 4, Wednesday 4, Thursday 4, Friday Review 4' for prompts."""
-    sizes = packet_day_plan(n)
-    return ", ".join(
-        f"{DAY_LABELS[i] if i < len(DAY_LABELS) else f'Day {i + 1}'} {s}" for i, s in enumerate(sizes)
-    )
+    codes = packet_night_codes(packet_nights)
+    sizes = packet_day_plan(n, len(codes))
+    return ", ".join(f"{DAY_LABELS[PACKET_WEEK.index(code)]} {size}" for code, size in zip(codes, sizes))
 
 
-def _template_shape(template_id: str, question_count: int) -> str:
+def _template_shape(template_id: str, question_count: int, packet_nights=None) -> str:
     """The renderer's own description of what a template needs from the content
     JSON beyond questions. Shared by the Content Agent prompt and the refine
     prompt so a generated packet and a switched-to packet get the same shape."""
     if template_id == "homework_packet":
+        schedule = day_plan_text(question_count, packet_nights)
+        order = ("Order them so each night stays on one standard where possible and the Friday Review "
+                 "(the last group) mixes every standard of the week.")
+        if packet_nights and "Friday Review" not in schedule:
+            order = "Use only these nights. Align each group to that day's lesson and keep one standard where possible."
         return (
             "HOMEWORK PACKET SHAPE: the questions are dealt in order into nights: "
-            f"{day_plan_text(question_count)}. Order them so each night stays on one standard where "
-            "possible and the Friday Review (the last group) mixes every standard of the week. Title: the "
+            f"{schedule}. {order} Title: the "
             "topic followed by 'Homework Packet'. `instructions`: one or two sentences a student reads each "
             "night. The page already gives the weekday and count. Leave day headings off the questions "
             "and avoid promising a fixed number of questions each night. Add a top-level `standards_glossary` object: "
@@ -1288,7 +1291,7 @@ def _inquiry_shape(subject, grade=None, assessment=None) -> str:
 
 
 def shape_brief(template_id: str, question_count: int, *, subject=None, grade=None, codes=None, shown: bool = False,
-                assessment=None) -> str:
+                assessment=None, packet_nights=None) -> str:
     """The renderer's own description of what the content JSON needs beyond
     questions, for the Content Agent prompt and the refine prompt alike: the
     template's shape (packet nights, study guide scaffolds), a reading passage
@@ -1297,7 +1300,7 @@ def shape_brief(template_id: str, question_count: int, *, subject=None, grade=No
     to build like (Phase 185), which says whether it has a reading or a frame."""
     own = template_id != "warm_up" and not shown    # a warm-up is a few minutes of review: no passage, no frame
     parts = [
-        _template_shape(template_id, question_count),
+        _template_shape(template_id, question_count, packet_nights=packet_nights),
         _reading_shape(grade, codes, template_id, subject, assessment) if own else "",
         _inquiry_shape(subject, grade, assessment) if own else "",
     ]

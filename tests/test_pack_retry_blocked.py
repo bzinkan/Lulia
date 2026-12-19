@@ -164,3 +164,21 @@ def test_protect_linked_copies_and_teacher_use_even_after_preflight(blocked, lin
     assert _post(client, plan, room, aid).status_code == 409
     assert not _view(client, plan, aid).get("can_retry_blocked")
     assert _status(plan) == before
+
+
+@pytest.mark.parametrize("grade,subject", [("7", "Math"), ("6", "Science")])
+def test_class_change_revokes_retry_before_spending(blocked, monkeypatch, grade, subject):
+    client, room, plan, job = blocked
+    aid = job["assignment_id"]
+    assert _view(client, plan, aid)["can_retry_blocked"]
+    before = _status(plan)
+    originals = _sql("SELECT assignment_id,xmin::text FROM assignments WHERE plan_id=%s ORDER BY 1", plan)
+    monkeypatch.setattr(credit_manager, "check_generation_funds", lambda *_: pytest.fail("unexpected funds check"))
+    _sql("UPDATE classes SET grade_level=%s, subject=%s WHERE class_id=%s AND teacher_id=%s",
+         grade, subject, room, job["work_order"]["teacher_id"])
+    # A stale tab may submit without fetching the updated eligibility first.
+    assert _post(client, plan, room, aid).status_code == 409
+    current = _view(client, plan, aid)
+    assert current["release_blocked"] and not current.get("can_retry_blocked")
+    assert _status(plan) == before
+    assert _sql("SELECT assignment_id,xmin::text FROM assignments WHERE plan_id=%s ORDER BY 1", plan) == originals
