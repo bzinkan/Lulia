@@ -386,7 +386,8 @@ def form_plan(row: dict, *, preview=False) -> dict:
     (``form_answers``): ``{item index: [question number as the key has it, part of a matching exercise or None]}``."""
     from src.lms_agents.tools import match_list
     from src.lms_agents.tools.answer_rules import _question_number, grading_key
-    from src.lms_agents.tools.assignment_docx import _boxes, check_exportable
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable, _boxes, check_exportable
+    from src.lms_agents.tools import printed_support
     from src.lms_agents.tools.slide_artwork import question_art
     from src.lms_agents.tools.sheet_text import notation, question_lines, secondary
     from src.lms_agents.tools.humanities_export import reading_pages, rubric_criteria, rubric_lines, rubric_title
@@ -401,6 +402,30 @@ def form_plan(row: dict, *, preview=False) -> dict:
         "questionItem": {"question": {"required": True, "textQuestion": {"paragraph": False}}},
     }]
     instructions = plain_math(str(content.get("instructions") or "")).strip()
+    reference = ""
+    repeat = set()
+    guide = {}
+    if row.get("output_template_id") == "study_guide":
+        guide = printed_support.study_scaffolds(content.get("scaffolds"), False)
+        examples = [guide.get("worked_example"), *guide["worked_examples"]]
+        # Question pictures travel with their own response. A worked diagram needs
+        # an independent image, which the current text-only introduction cannot hold.
+        if guide.get("record_table") or any(isinstance(e, dict) and e.get("visual") for e in examples):
+            raise DocxUnavailable("This study guide needs a worked diagram or shared table. Use Word or PDF to keep it with the example.")
+    if row.get("output_template_id") == "quiz_test":
+        if duration := printed_support.duration_label(content):
+            instructions = " · ".join(filter(None, (duration, instructions)))
+        record, repeat = printed_support.quiz_table(content, False)
+        requested = content.get("reference_visual")
+        if isinstance(requested, dict) and requested.get("type") == "data_table" and not requested.get("teacher_only"):
+            if not record:
+                raise DocxUnavailable("Check the quiz reference table before saving it to Google Forms.")
+            # Keep the diagram slot available for the task. Read each row as labeled text
+            # so the association between numbers and units survives narrow phone layouts.
+            reference = "\n".join("  ·  ".join(f"{label}: {value}" for label, value in zip(record[0], cells))
+                                  for cells in record[1:])
+            if len(reference) > TEXT_LIMIT:
+                raise DocxUnavailable("The complete reference table is too long for this Google Form.")
     for start in range(TEXT_LIMIT, len(instructions), TEXT_LIMIT):
         items.append({"title": "Directions (continued)", "textItem": {},
                       "description": instructions[start:start + TEXT_LIMIT]})
@@ -444,9 +469,16 @@ def form_plan(row: dict, *, preview=False) -> dict:
     asked = graded = manual = 0
     work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
     from_file = work_order.get("source") == "teacher_file"       # a quiz read from the teacher's own file (Phase 162)
-    if row.get("output_template_id") == "quiz_test" and not from_file and content.get("scaffolds"):
+    if reference:
+        items.append({"title": "Reference table", "textItem": {}, "description": reference})
+    if (guide or row.get("output_template_id") == "quiz_test" and not from_file) and content.get("scaffolds"):
         # Use only the student-facing text. A frame supports a scored question, never adds one.
-        before, after = _boxes(content["scaffolds"], teacher=False)
+        before, after = _boxes(guide or printed_support.scaffolds(content["scaffolds"], False), teacher=False)
+        if guide:
+            for example in guide["worked_examples"]:
+                if isinstance(example, dict):
+                    boxes, _ = _boxes({"worked_example": example}, teacher=False)
+                    before.extend(boxes)
         for box in before + after:
             text = plain_math("\n".join(box["lines"] + box["items"] + box["steps"]))
             for start in range(0, len(text), TEXT_LIMIT):
@@ -463,6 +495,11 @@ def form_plan(row: dict, *, preview=False) -> dict:
         number = q.get("question_number")
         asked += 1
         in_key = _question_number(number) if _question_number(number) is not None else asked
+        if reference and in_key in repeat:
+            visual = q.get("visual")
+            if not (isinstance(visual, dict) and visual.get("type") == "data_table"
+                    and all(visual.get(k) == requested.get(k) for k in ("headers", "rows"))):
+                items.append({"title": f"Reference for question {in_key}", "textItem": {}, "description": reference})
         entry = key.get(str(number)) or {}
         answer = str(entry.get("correct_answer") or "").strip()
         if answer.lower() in NO_ANSWER:
@@ -657,6 +694,17 @@ def _figure_art(content: dict, q: dict) -> str:
     return week_figures.question_art(content, q.get("question_text") or q.get("text"))
 
 
+def _form_image_description(visual: dict) -> str:
+    """Match the student version of the drawing. Never put private diagram labels into alt text."""
+    from src.lms_agents.tools import office_pictures, template_renderer
+
+    if visual.get("type"):
+        shown = template_renderer._visual_for({"visual": visual}, False)
+        if description := office_pictures.describe(shown):
+            return description
+    return visual.get("caption") or "Reference image for this question"
+
+
 def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[str | None]:
     """Each visual at a short-lived address Google can fetch while it builds
     the Form. SYNC: call via asyncio.to_thread."""
@@ -719,11 +767,19 @@ def source_export_fingerprint(row: dict) -> str | None:
     fingerprint = "source-and-art-v3" if revised_export(row) or long_item else None
     if structured_drawings(row):
         fingerprint = "source-and-art-v4-drawings"
+    if row.get("output_template_id") == "study_guide" and material.get("scaffolds"):
+        fingerprint = (fingerprint or "guide") + "-student-support-v1"
     # Teacher corrections can change without a version bump. A saved quiz or teacher
     # document must never be reused for a different effective key.
     if row.get("key_corrections") or row.get("output_template_id") == "quiz_test":
         import hashlib
-        source = json.dumps([fingerprint, "grading-v2", row.get("key_corrections"), row.get("answer_key")],
+        # Invalidate drafts saved before private boxes, directions and shared tables were checked.
+        revision = "grading-v2"
+        if row.get("output_template_id") == "quiz_test" and any(
+                material.get(field) for field in ("scaffolds", "reference_visual", "minutes")):
+            revision = ["student-references-v1", material.get("scaffolds"), material.get("reference_visual"),
+                        material.get("minutes"), material.get("instructions")]
+        source = json.dumps([fingerprint, revision, row.get("key_corrections"), row.get("answer_key")],
                             sort_keys=True, default=str)
         return hashlib.sha256(source.encode()).hexdigest()
     return fingerprint
@@ -983,10 +1039,11 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
         missing = len(plan["pictures"]) - len(added)
         pictures = []
         captions = {index: visual["caption"] for index, visual in plan["pictures"] if visual.get("caption")}
+        images = dict(plan["pictures"])
         for position, url in added:
             item = items[position]
             question_item = {**item["questionItem"], "image": {
-                "sourceUri": url, "altText": captions.get(position, "Reference image for this question")}}
+                "sourceUri": url, "altText": _form_image_description(images[position])}}
             updated = {**item, "questionItem": question_item}
             mask = "questionItem.image"
             if position in captions:        # under the lines of the question the item already holds, if any

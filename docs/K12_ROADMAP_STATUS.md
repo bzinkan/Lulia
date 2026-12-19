@@ -26,6 +26,8 @@ Local export checks covered 143 PDF pages, six Word plan pages and 181 slides. S
 
 The recovery used 11 Astra writing and 32 Sol review calls. The estimated incremental cost was $1.60. Cumulative estimated usage reached $38.99 and the conservative total including reserves was $97.80 of $100. Only [verified completed calls](../tests/test_trial_settlement.py) in this unit qualified for the authorized 125% uncached cost reserve. All prior ledger records and the incomplete call’s full hold were preserved. These are local estimates, independent of the account balance.
 
+A local [Forms draft test](../tests/test_quiz_word_reference.py) kept all five points for teacher marking, checked the images and reference rows and excluded the private example. No remote form was created. The study guide needs a worked diagram in its introduction, so its Forms export explains how to use the Word or PDF copy. The same quiz and key were exercised separately with six fictional students. The follow-up excluded drafts and other classes, and withheld comparisons for stale keys and insufficient evidence. Classroom impact remains unmeasured.
+
 ### Teacher walkthrough
 
 Start in **Create** with one request for a complete lesson or a two-to-five-day unit. [Follow the package walkthrough](CREATE_PACKAGES.md) to inspect the grade-band sample, adjust dates and supports, approve the outline and download separate class and teacher files.

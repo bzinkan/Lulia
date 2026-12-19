@@ -7,6 +7,58 @@ from docx import Document
 from src.lms_agents.tools import assignment_docx
 
 
+def test_form_plan_preserves_student_references_while_leaving_the_diagram_slot_free():
+    from src.lms_agents.tools import google_exports as ge
+    row = _row()
+    before = deepcopy(row)
+    plan = ge.checked_form_plan(row)
+    assert plan == ge.checked_form_plan(row, preview=True)
+    assert row == before
+    assert "Private" not in str(plan)
+    assert "19 minutes" in plan["description"]
+    assert plan["points"] == 3 and len(plan["asks"]) == 3
+    first, second, _ = plan["asks"]
+    refs = [item for item in plan["items"] if item["title"].startswith("Reference")]
+    assert len(refs) == 2 and plan["items"][first - 1] == refs[1]
+    assert all("Width in meters: 3" in r["description"] for r in refs)
+    assert {pos for pos, _ in plan["pictures"]} == {first, second}
+    alt = {pos: ge._form_image_description(v) for pos, v in plan["pictures"]}
+    assert "7 columns" in alt[first] and "Park" in alt[second]
+    assert ge._form_image_description({"artwork": "png", "caption": "Garden"}) == "Garden"
+    original = ge.source_export_fingerprint(row)
+    row["content_json"]["reference_visual"]["teacher_only"] = True
+    assert original != ge.source_export_fingerprint(row)
+    assert not any(i["title"].startswith("Reference") for i in ge.checked_form_plan(row)["items"])
+
+
+def test_forms_refuse_a_broken_public_reference():
+    import pytest
+    from src.lms_agents.tools import google_exports as ge
+    row = deepcopy(_row())
+    row["content_json"]["reference_visual"]["rows"] = [["Park", 7]]
+    with pytest.raises(assignment_docx.DocxUnavailable, match="reference table"):
+        ge.checked_form_plan(row)
+
+
+def test_form_study_guide_keeps_visible_text_and_catches_unsupported_example_images():
+    import pytest
+    from src.lms_agents.tools import google_exports as ge
+    row = _row()
+    row["output_template_id"] = "study_guide"
+    content = row["content_json"]
+    content.pop("reference_visual")
+    sc = content["scaffolds"]
+    sc.update(vocabulary_box="Opposite sides face each other.", worked_examples=[
+        {"problem": "Trace the boundary.", "steps": ["Start at the dot."]},
+        {"problem": "Private worked example", "teacher_only": True}])
+    plan = ge.checked_form_plan(row)
+    assert "Opposite sides" in str(plan) and "Start at the dot." in str(plan) and "Private" not in str(plan)
+    sc["worked_examples"][0]["visual"] = content["questions"][0]["visual"]
+    for preview in (True, False):
+        with pytest.raises(assignment_docx.DocxUnavailable, match="Word or PDF"):
+            ge.checked_form_plan(row, preview=preview)
+
+
 def _row():
     table = dict(type="data_table", headers=["Site", "Length in meters", "Width in meters"],
                  rows=[["Park", 7, 3], ["Gate", 5, 2]])

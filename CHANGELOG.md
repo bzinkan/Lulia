@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Student copies across destinations** (2026-12-19). Preserve measurement units in student presentations. Keep the study guide’s vocabulary and worked diagram together. Apply quiz timing and teacher-only visibility to PDF, Word and Google Forms. A Forms draft now includes accessible reference rows before the questions that need them. Unsupported worked diagrams in a guide need Word or PDF.
+
 - **Garden unit and print checks** (2026-12-19). Retry individual materials with the original homework nights and quiz time. Draw paired grids at one scale and give students countable edge marks. Keep teacher examples off class copies, print the quiz reference beside the tasks that need it and leave room for written reasoning. [Live review and remaining checks](docs/K12_ROADMAP_STATUS.md#five-day-generation-check).
 
 - **Safer unit review and editable quizzes** (2026-12-19). Check alternate answers separately from the printed page. Reject stale retries after a grade or subject change. Keep selected homework nights through revisions and shorter weeks. Reserve space above Word footers and keep sketch prompts with their drawing space.
