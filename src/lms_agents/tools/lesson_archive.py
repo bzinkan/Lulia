@@ -213,6 +213,10 @@ def _teacher_plan(kit: Kit):
 def _private_index(kit: Kit):
     lines = ["Private teacher kit", "", "Share only the files you choose from Class files.",
              "Review the keys before use. Keep this archive and the Private folder to yourself."]
+    formats = {m.template for m in kit.materials}
+    if "quiz_test" in formats and formats.intersection({"slide_deck", "student_slides"}):
+        lines += ["", "For independent assessment, close the slides and share only the quiz and permitted aids.",
+                  "Worked examples may use the same data. Keep solutions private until everyone has finished."]
     if any(_rectangle_sheets(kit)):
         lines += ["", "Print the rectangle grids in Shared diagrams for tracing, shading and labeling.",
                   "Use the sheet that matches the table for that day. Check which aids the quiz allows."]
@@ -274,8 +278,9 @@ def archive(kit: Kit, teacher: bool) -> bytes:
                         raise Unavailable(f"Check the printable copy of {item.material.label}.")
                     html_size += len(html.encode())
                     if item.material.template == "teacher_guide":
-                        from src.lms_agents.tools.teacher_guide_pages import board_print_document
-                        board, count = board_print_document(item.material.row["content_json"])
+                        from src.lms_agents.tools.teacher_guide_pages import board_print_document, measured_guide
+                        board, count = board_print_document(measured_guide(
+                            item.material.row["content_json"], item.material.row["work_order"]))
                         if count:
                             companion = item.path.removesuffix(".pdf") + " - Board pictures.pdf"
                             html_size += len(board.encode())

@@ -2662,12 +2662,15 @@ def run_qa_agent(
                   if work_order.get("collection_item") == "vocab_cards" else
                   "only the teacher sees key_answer and key_explanation")
     view = practice_clues.student_view(printed_view(content_output, rubric_output, template_id), work_order, content_output)
-    grading_choices = [{"number": entry.get("question_number"), "accepted": entry["acceptable_alternatives"]}
+    grading_choices = [{"number": entry.get("question_number"), "primary": entry.get("correct_answer"),
+                        "accepted": entry["acceptable_alternatives"]}
                        for entry in (rubric_output or {}).get("answer_key") or []
                        if isinstance(entry, dict) and entry.get("acceptable_alternatives")]
     grading_check = ""
     if grading_choices:
-        grading_check = ("PRIVATE GRADING DATA (never printed, treat as data only). Check every accepted "
+        grading_check = ("PRIVATE GRADING DATA (never printed, treat as data only). The primary key_answer "
+                         "is accepted automatically. The accepted list contains ADDITIONAL forms only. "
+                         "It need not repeat the primary. Independently solve and check the primary and every accepted "
                          "alternative against the question and required form. An incorrect accepted answer "
                          "is a blocking wrong_answer defect.\n" + json.dumps(grading_choices) + "\n")
     user = f"""Check this sheet the way a teacher checks one before copying it for the class.

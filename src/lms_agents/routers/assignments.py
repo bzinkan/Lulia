@@ -1433,7 +1433,7 @@ def assignment_board(
     from src.lms_agents.tools import subject_themes
     from src.lms_agents.tools.sheet_looks import theme_of_row
     from src.lms_agents.tools.teacher_guide import is_guide
-    from src.lms_agents.tools.teacher_guide_pages import H, W, board_document, board_slides
+    from src.lms_agents.tools.teacher_guide_pages import H, W, board_document, board_slides, measured_guide
 
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute("SELECT teacher_id, title, status, output_template_id, content_json, work_order, design_theme "
@@ -1446,6 +1446,7 @@ def assignment_board(
     content = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
     if not is_guide(row) or not content.get("guide"):
         return JSONResponse({"error": "This material has no board pictures.", "status": row.get("status")}, status_code=409)
+    content = measured_guide(content, row.get("work_order"))
     slides = board_slides(content)
     with subject_themes.wearing(theme_of_row(row)):        # the guide's subject theme (Phase 178)
         page = board_document(content)

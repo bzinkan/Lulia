@@ -204,6 +204,12 @@ def meta_from(work_order) -> dict:
         record = lesson_collection.table_fields(get("lesson_collection")).get("record")
         if record:
             cover = {"cover_record": record}
+    if get("package_mode") == "unit" and get("output_template_id") == "exit_ticket":
+        from src.lms_agents.tools import lesson_collection, rectangle_plate
+        shared = get("lesson_collection")
+        if isinstance(shared, dict) and not shared.get("teacher_only") and rectangle_plate.supports(shared):
+            # Only the approved dimension rows. Never forward examples, captions or scoring notes.
+            cover = {"ticket_record": lesson_collection.table_fields(shared)["record"]}
     if (get("package_mode") == "unit" and get("illustrate_worksheet")
             and band_of(get("grade_level")) == "g35"):
         from src.lms_agents.tools import rectangle_plate

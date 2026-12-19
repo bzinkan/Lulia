@@ -49,6 +49,42 @@ def _stem_leaks(draft):
     return blockers
 
 
+def shared_given_repair(order, latest):
+    """A student can see the record and every other slide. Keep their givens.
+
+    If the checker explicitly cites a different item, changing that item would
+    still leave the answer on the record. Ask for reasoning on the affected
+    question only, starting with the most recent independently checked draft.
+    """
+    from src.lms_agents.crews import assignment_crew as crew
+    from src.lms_agents.tools import lesson_collection
+
+    if (order.get("delivery") != "student_slides" or not eligible(order)
+            or not lesson_collection.table_fields(order["lesson_collection"]).get("record")
+            or not (leaks := _stem_leaks(latest)) or problem(order, latest) != "blocking"
+            or crew.revision_targets(latest["qa"]) != {d["question"] for d in leaks}):
+        return None
+    numbers = {q.get("question_number") for q in latest["content"]["questions"]}
+    if numbers != set(range(1, order["question_count"] + 1)):
+        return None
+    notes = []
+    for defect in leaks:
+        number = defect["question"]
+        refs = re.findall(r"\b(?:questions?|items?|Q)\s*(\d{1,3})\b(?:\s*(?:[-–—]|to|through)\s*(\d{1,3})\b)?",
+                          str(defect.get("what")), re.I)
+        if number not in numbers or not any(1 <= int(a) <= int(b or a) <= len(numbers)
+                                            and not int(a) <= number <= int(b or a) for a, b in refs):
+            return None
+        notes.append(f"Question {number}: {defect['what']}")
+    return "\n".join(notes) + (
+        "\nRepair ONLY the question(s) at the start of these findings and their keys. "
+        "The approved table and other questions are visible, so a printed value cannot be the answer. "
+        "Keep the same skill, diagram, context, difficulty, points and response type. Ask for a short "
+        "inference or calculation using the given values. Choose a new result and reasoning not shown "
+        "or assessed elsewhere. Check every other question and the shared record. Include the givens "
+        "needed on this slide and update the answer, accepted forms, scoring notes and solution work.")
+
+
 def warm_up_repair(order, latest):
     """The best score may predate a successful scaffold repair and its new stem findings.
 

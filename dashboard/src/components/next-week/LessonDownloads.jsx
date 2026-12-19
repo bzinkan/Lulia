@@ -3,9 +3,53 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Loader2, LockKeyhole, RefreshCw } from 'lucide-react';
 import { apiFetch, apiRequest, sessionEpoch } from '@/lib/api';
-import { packContents, packEndpoint, packError, packName } from '@/lib/lessonDownloads.mjs';
+import { packContents, packEndpoint, packError, packName, packReviewDays } from '@/lib/lessonDownloads.mjs';
 
-function Downloads({ planId, classId, disabled }) {
+function ReviewList({ info }) {
+  // Local organization only. Mount afresh when the pack, class or review changes.
+  const [checked, setChecked] = useState(new Set());
+  const days = packReviewDays(info);
+  const total = days.reduce((sum, group) => sum + group.items.length, 0);
+  if (!total && !info.support_copies) return null;
+  function toggle(label) {
+    setChecked(previous => {
+      const next = new Set(previous);
+      if (!next.delete(label)) next.add(label);
+      return next;
+    });
+  }
+  return (
+    <section aria-label="Check before sharing" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-3 text-sm leading-5 text-amber-950">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <strong>Check before sharing</strong>
+        {total > 0 && <span role="status" className="text-xs font-semibold tabular-nums">{checked.size} of {total} checked</span>}
+      </div>
+      {info.support_copies > 0 && <p className="mt-1">Review each separate copy and its matching answer key in the private kit.</p>}
+      {total > 0 && <p className="mt-1 text-[13px]">Open a day to review its notes. Checks reset when you refresh or leave this pack.</p>}
+      {days.map(({ day, items }) => (
+        <details key={day} className="mt-1 rounded-lg border border-amber-200 bg-white">
+          <summary className="min-h-11 cursor-pointer rounded-lg px-3 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-teal-800">
+            <span className="float-right text-xs font-medium leading-5 tabular-nums">
+              {items.filter(item => checked.has(item.label)).length} / {items.length}
+            </span>
+            {day}
+          </summary>
+          {items.map(({ label, name, cue }) => (
+            <label key={label} className="flex min-h-11 cursor-pointer items-start gap-3 border-t border-amber-100 px-3 py-2 text-[var(--text-dark)]">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-900"
+                checked={checked.has(label)} onChange={() => toggle(label)} />
+              <span><span className="sr-only">{day} </span><strong className="inline-block first-letter:uppercase">{name}</strong>
+                {cue && <span className="block text-[13px] text-[var(--text-mid)]">{cue}</span>}
+              </span>
+            </label>
+          ))}
+        </details>
+      ))}
+    </section>
+  );
+}
+
+function Downloads({ planId, classId, disabled, hasQuiz }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -73,20 +117,12 @@ function Downloads({ planId, classId, disabled }) {
         {checking ? 'Checking materials and answer keys…' : info?.message ||
           (busy ? 'Preparing your ZIP. Keep this page open.' : contents && 'Review each file before sharing. No files will be posted.')}
       </p>
-      {contents && (info.support_copies > 0 || info.review_materials?.length > 0) && (
-        <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950">
-          <strong>Check before sharing</strong>
-          {info.support_copies > 0 && <p>Review each separate copy and its matching answer key in the private kit.</p>}
-          {info.review_materials?.length > 0 && <ul className="list-disc pl-5">
-            {info.review_materials.map(label => (
-              <li key={label}>
-                {label}
-                {info.review_cues?.[label] && <strong className="block text-[13px] leading-5">{info.review_cues[label]}</strong>}
-              </li>
-            ))}
-          </ul>}
-        </div>
+      {contents && hasQuiz && (info.teaching_slides > 0 || info.response_slides > 0) && (
+        <p className="mt-1 text-[13px] leading-5 text-[var(--text-dark)]">
+          For independent assessment, close the slides and share only the quiz and permitted aids. Worked examples may use the same data.
+        </p>
       )}
+      {contents && <ReviewList key={info.revision + '/' + refresh} info={info} />}
       {error && <p role="alert" className="mt-2 text-sm text-red-800">{error}</p>}
       {contents && (
         <div className="mt-3 grid gap-4 md:grid-cols-2">
@@ -125,5 +161,6 @@ export default function LessonDownloads({ pack, classId, disabled = false }) {
   }
   // Switching classes or replacing a pack cancels the previous request, including an in-flight ZIP.
   const key = [classId, pack.plan_id, ...(pack.assignments || []).map(item => item.assignment_id)].join('/');
-  return <Downloads key={key} classId={classId} planId={pack.plan_id} disabled={disabled} />;
+  return <Downloads key={key} classId={classId} planId={pack.plan_id} disabled={disabled}
+    hasQuiz={pack.assignments?.some(item => item.template === 'quiz_test')} />;
 }

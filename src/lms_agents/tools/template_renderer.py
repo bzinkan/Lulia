@@ -2035,6 +2035,52 @@ def _visual_inches(visual) -> float:
     return 0.65
 
 
+def _ticket_record(content, questions, record):
+    """Supply missing public measurements and blank working columns, never free-form scaffold text."""
+    if not record or not questions or content.get("reference_visual") or content.get("shared_visual"):
+        return "", questions
+    if any(q.get("visual") and (not isinstance(q["visual"], dict) or q["visual"].get("type") != "rectangle_grid")
+           for q in questions):
+        return "", questions
+    labels = [row[0] for row in record[1:]]
+    if not all(isinstance(name, str) for name in labels):
+        return "", questions
+    sc = content.get("scaffolds") or {}
+    organizer = sc.get("graphic_organizer", {}) if isinstance(sc, dict) else None
+    if not isinstance(organizer, dict) or sc.get("teacher_only") or organizer.get("teacher_only"):
+        return "", questions
+    heads, rows = record[0], record[1:]
+    columns, entries = organizer.get("columns"), organizer.get("rows")
+    texts = [str(q.get("question_text") or "") for q in questions]
+    # A shared typed record can be typeset once only when every question supplies it verbatim.
+    prefix = "\n".join(f"{name}: {first}, {second}" for name, first, second in record) + "\n\n"
+    comparison = all(t.startswith(prefix) and t[len(prefix):].strip() for t in texts)
+    if comparison:
+        if not any(re.search(r"\bcomparison chart\b", t, re.I) for t in texts):
+            return "", questions
+        if (not isinstance(columns, list) or len(columns) != 3 or columns[0] != heads[0]
+                or entries != [[name, "", ""] for name in labels]):
+            return "", questions
+        # Whitelist the two dimension-derived headings rather than rendering a potential worked solution.
+        unit = re.fullmatch(r"Length in ([a-z]+)", heads[1], re.I)
+        if (not unit or heads[2] != f"Width in {unit[1]}"
+                or columns[1:] != [f"Perimeter in {unit[1]}", f"Area in square {unit[1]}"]):
+            return "", questions
+        heads = [*heads, *columns[1:]]
+        rows = [[*row, "", ""] for row in rows]
+        questions = [{**q, "question_text": t[len(prefix):]} for q, t in zip(questions, texts)]
+    else:
+        # A named row is a reference, not a general invitation to add the week's table.
+        if (organizer and (columns != heads or entries != rows)) or content.get("sources") or content.get("passage"):
+            return "", questions
+        if any("\n" in t for t in texts) or not any(
+                re.search(rf"\buse {re.escape(name)}['’]s row\b", t, re.I) for name in labels for t in texts):
+            return "", questions
+    table = render_visual({"type": "data_table", "headers": heads, "rows": rows})
+    kind = "ticket-record ticket-comparison" if comparison else "ticket-record"
+    return f'<div class="{kind}">{table}</div>', questions
+
+
 def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) -> str:
     """Exit ticket (half-page format): at most `max_questions` items under a
     slim band; two copies on a page with a cut line when they fit
@@ -2047,17 +2093,19 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     kicker = config.get("name") or "Exit Ticket"
     chips = _code_chips(codes, [f"{len(questions)} questions"])
     plates = _figure_plates(content, size="small")
+    table, questions = _ticket_record(content, questions, (config.get("work_order_meta") or {}).get("ticket_record"))
     # The K-2 look prints large: one ticket to a page there. So does a ticket the teacher asked for one to a page.
     once = ticket_once(content)
-    twice = (not answer_key and looks.current() != "cut_paper" and not once
+    twice = (not answer_key and looks.current() != "cut_paper" and not once and not table
              and not (_accommodation_font_min(content) or content.get("_extra_answer_space"))
              and not content.get("student_intro")
              and ticket_fits_twice(questions, has_passage=bool(content.get("sources") or content.get("passage")),
                                    figures=bool(plates)))
-    room = ticket_room(content, questions, figures=bool(plates), look=looks.current()) if once and not answer_key else 0.0
+    room = (ticket_room(content, questions, figures=bool(plates), look=looks.current())
+            if once and not answer_key and not table else 0.0)
 
     def ticket(is_key: bool) -> str:
-        blocks = [_q_block(q, is_key) for q in questions]
+        blocks = [_q_block(q, is_key, lines=2 if table else 1) for q in questions]
         if is_key and blocks:
             blocks[-1] = _keep(blocks[-1], _print_footer(_code_badges(codes)))
         qs = "".join(blocks)
@@ -2068,7 +2116,7 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
             # the markup the scan stamp looks for (`sheet_codes._TICKET_OPEN`).
             qs = f'<div class="once" style="--ticket-room: {room:g}in">{qs}</div>'
         return (f'<div class="half-page ticket">{_sheet_band(title, kicker, chips, answer_key=is_key, slim=True)}'
-                f'{_NAMEBAR_SLIM}{instr}{plates}{reading}{qs}</div>')
+                f'{_NAMEBAR_SLIM}{instr}{plates}{reading}{table}{qs}</div>')
 
     if answer_key:
         body = ticket(True)
@@ -2076,6 +2124,25 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
         body = ticket(False) + '<div class="cut-line sheet-cut"></div>' + ticket(False)
     else:
         body = ticket(False)
+    if table:
+        body += """<style>
+          .sheet .ticket .ticket-record .visual-table { width:100%; }
+          .sheet .ticket .ticket-record .question-visual { margin:0 0 10px; }
+          .sheet .ticket:has(.ticket-record) .question-text { white-space:pre-line; }
+          .sheet .ticket .ticket-record .visual-table :is(th,td) {
+            padding:4px 6px; font-size:max(15px,var(--accommodation-font-min,0pt));
+          }
+          body.look-cut_paper .sheet .ticket:has(.ticket-comparison) .question {
+            padding:6px 12px 6px 14px; margin-bottom:7px;
+          }
+          body.look-cut_paper .sheet .ticket:has(.ticket-comparison) .question-text {
+            font-size:max(12pt,var(--accommodation-font-min,0pt)); line-height:1.3;
+          }
+          body.look-cut_paper .sheet .ticket:has(.ticket-comparison) .question>div:first-child { line-height:1.3; }
+          body.look-cut_paper .sheet .ticket:has(.ticket-comparison) .question-visual>svg { max-height:125px; }
+          body.look-cut_paper .sheet .ticket:has(.ticket-comparison) .answer-lines-multi .line { height:28px; }
+          body.look-cut_paper .sheet .ticket:has(.ticket-comparison) .key-answer { font-size:11.5pt; line-height:1.28; }
+        </style>"""
     return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 
@@ -2148,6 +2215,18 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
         .sheet .quiz-visuals > .question-visual { min-width:0; max-width:100%; margin:6px 0; flex:1 1 16em; }
         .sheet .quiz-visuals > .question-visual svg { max-width:100%; height:auto; }
         .sheet .quiz-visuals :is(th,td) { padding:4px 6px; }
+        /* Keep the reference and comparison organizer together without shrinking print or response space. */
+        .sheet > .keep > .question-visual:has(.visual-table) { margin:0 auto 8px; }
+        .sheet > .keep > .question-visual .visual-table :is(th,td) { padding:3px 8px; }
+        .sheet > .scaffold { padding:6px 10px; margin-bottom:7px; }
+        .sheet > .scaffold :is(ol,ul) { margin-top:0; }
+        .sheet > .scaffold .scaffold-title { margin-bottom:3px; }
+        /* Keep the enlarged number tab inside the card border at a page break. */
+        body.look-cut_paper .sheet .question .qnum { top:-2px; left:-2px; }
+        /* The answer already inherits the requested enlargement from its key-answer container. */
+        .sheet .question > .key-answer .answer-key-answer { zoom:1; }
+        .sheet .keep > .section-total.grand { padding-top:3px; margin:0; }
+        .sheet .keep > .section-total.grand + .footer { padding-top:2px; margin-top:3px; }
         </style>"""
         doc = doc.replace("</head>", css + "</head>", 1)
     return doc

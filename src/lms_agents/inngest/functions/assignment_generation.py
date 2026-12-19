@@ -240,9 +240,10 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
             # the same surgical revision constraints as the main content loop.
             scoped = reason in ("blocking", "fixed_check")
             targeted = unit_recovery.warm_up_repair(approved, result) if reason == "blocking" else None
-            prior, repaired = targeted or (best, None)
+            linked = unit_recovery.shared_given_repair(approved, result) if reason == "blocking" else None
+            prior, repaired = targeted or (result if linked else best, None)
             qa = prior.get("qa") or {}
-            notes = qa.get("revision_notes") or "Recheck every item against the approved lesson and its key."
+            notes = linked or qa.get("revision_notes") or "Recheck every item against the approved lesson and its key."
             with _usage(approved, aid), usage_context(retry_call=True):
                 if repaired is not None:
                     crew.set_stage(aid, "checking")

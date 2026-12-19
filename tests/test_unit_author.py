@@ -207,6 +207,7 @@ def test_complete_author_key_saves_a_rubric_call_but_does_not_override_independe
     assert "Oak" in checker.args[3] and "90 meters" in checker.args[3]
     private, sheet = checker.args[3].split("THE SHEET AS IT PRINTS")
     assert '"accepted": ["90 m"]' in private and "blocking wrong_answer" in private
+    assert '"primary": "90 meters"' in private and "ADDITIONAL forms only" in private
     assert '"accepted":' not in sheet and "Require a unit." not in checker.args[3]
     assert result["rubric"] == {"answer_key": [{
         "question_number": 1, "correct_answer": "90 meters", "acceptable_alternatives": ["90 m"],

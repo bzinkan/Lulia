@@ -130,7 +130,7 @@ def _panel(slide, x, y, w, h, colour: str, shape: str = "rect"):
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Inches
 
-    kind = MSO_SHAPE.ROUNDED_RECTANGLE if shape == "round" else MSO_SHAPE.RECTANGLE
+    kind = {"round": MSO_SHAPE.ROUNDED_RECTANGLE, "dot": MSO_SHAPE.OVAL}.get(shape, MSO_SHAPE.RECTANGLE)
     panel = slide.shapes.add_shape(kind, Inches(x), Inches(y), Inches(w), Inches(h))
     if shape == "round":
         panel.adjustments[0] = 0.06
@@ -174,7 +174,7 @@ def _layout(row: dict) -> int:
     if (content.get(LESSON_FIELD) or {}).get("slides"):
         layout += TUTORIAL_LAYOUT_OFFSET
         if _record_slide(row.get("work_order")):
-            layout += 4
+            layout += 12  # new edition for native comparison grids and missing-scene wording
     if encoded_art(content, TUTORIAL_FIELD) or content.get(TUTORIAL_PICTURES) or any(
         question_art(content, q.get("question_number")) for q in content.get("questions", []) if isinstance(q, dict)
     ) or week_figures.of_content(content):
@@ -243,9 +243,10 @@ def _record_slide(order):
     """Give a small approved table its own projection layout. Cells are locked in the preview."""
     from src.lms_agents.tools.lesson_collection import table_fields
 
-    if not order or not order.get("package_mode"):
+    shared = (order or {}).get("lesson_collection")
+    if not isinstance(shared, dict) or shared.get("teacher_only") or not order.get("package_mode"):
         return None
-    table = table_fields(order.get("lesson_collection"))
+    table = table_fields(shared)
     rows = table.get("record")
     if not rows or len(rows) > 6 or len(rows[0]) > 3:
         return None
@@ -285,14 +286,114 @@ def _record_slide(order):
                 texts=texts, keys=[[] for _ in texts], panels=panels, pictures=[], notice=None)
 
 
-def _without_scene(line):
-    """Keep independent teaching sentences when the promised scene could not be produced."""
-    sentences = re.split(r"(?<=[.!?])\s+", line.strip())
-    return " ".join(s for s in sentences if not (
-        _POINTS_AT.search(s) or re.search(
-            r"^(?:(?:on|at|to) (?:the )?(?:left|right)\b|(?:notice|look|observe|point to)\b"
-            r"|(?:seeing it|it helps)\b)|\b(?:picture|illustration|photo) (?:shows|on)\b"
-            r"|\bon the (?:left|right)\b.*\bon the (?:left|right)\b", s, re.I)))
+def _without_scene(line, *, grids=False):
+    """Keep independent teaching sentences, including edits, at their original line keys."""
+    kept, omitted = [], False
+    for sentence in re.split(r"(?<=[.!?])\s+", line.strip()):
+        cue = (re.search(r"(?:^|,\s*)(?:notice|look|observe|point to)\b", sentence, re.I)
+               and not (grids and re.match(r"Notice that\b", sentence, re.I)))
+        position = not grids and re.search(
+            r"^(?:on|at|to) (?:the )?(?:left|right)\b|\bon the (?:left|right)\b.*\bon the (?:left|right)\b"
+            r"|,\s*on the (?:left|right),|\b(?:is|are) on the (?:left|right)\b", sentence, re.I)
+        if cue or position or _POINTS_AT.search(sentence) or re.search(
+                r"^(?:seeing it|it helps)\b|\b(?:picture|illustration|photo) (?:shows|on)\b", sentence, re.I):
+            omitted = True
+        elif not (omitted and re.search(
+                r"^(?:it|its|they|that|these|each (?:reaches|follows))\b|\bthat (?:much|length|distance)\b", sentence, re.I)):
+            if not grids:
+                sentence = re.sub(r"\bback to the (?:starting )?dot\b", "back to the starting point", sentence, flags=re.I)
+                sentence = re.sub(r"\b(top|bottom) stripe\b", r"\1 edge", sentence, flags=re.I)
+            kept.append(sentence)
+    return " ".join(kept)
+
+
+def _unit_square(page, order, lines):
+    """Use the free space under one teaching card to show the unit interval it names."""
+    from src.lms_agents.tools import rectangle_plate
+
+    if (len(lines) != 1 or page["layout"] != "cards" or not re.search(r"\bnext dot\b", lines[0][1], re.I)
+            or not re.search(r"\bcell edge\b", lines[0][1], re.I)):
+        return
+    shared = order.get("lesson_collection")
+    if not isinstance(shared, dict) or shared.get("teacher_only") or not (dims := rectangle_plate.dimensions(shared)):
+        return
+    x, y, side = 4.0, 4.08, 2.48
+    page["panels"].extend([(x, y, side, side, DARK, "rect"), (x + .04, y + .04, side - .08, side - .08, SOFT, "rect"),
+                           (x, y, side, .08, CORAL, "rect")])
+    for dx in (0, side):
+        for dy in (0, side):
+            page["panels"].append((x + dx - .1, y + dy - .1, .2, .2, DARK, "dot"))
+    page["texts"].append(((6.92, 4.3, 5.4, 2.0), [("One grid square", 23, True, DARK),
+                         (f"Each side measures 1 {dims[0]}.", 20, False, INK)], "middle"))
+    page["keys"].append([])
+
+
+def _comparison_grids(order, title, lines, source):
+    """Use the two named rows only. Draw native vector shapes at one scale in both renderers."""
+    from src.lms_agents.tools import rectangle_plate
+
+    shared = (order or {}).get("lesson_collection")
+    if not isinstance(shared, dict) or shared.get("teacher_only"):
+        return None
+    dimensions = rectangle_plate.dimensions(shared)
+    if not dimensions or order.get("package_mode") != "unit" or len(title) > 56:
+        return None
+    unit, rows = dimensions
+    text = " ".join(line for _, line in lines)
+    matches = []
+    for row in rows:
+        if match := re.search(r"(?<!\w)" + re.escape(row[0]) + r"(?!\w)", text, re.I):
+            matches.append((match.start(), match.end(), row))
+    matches.sort()
+    if len(matches) != 2 or matches[0][1] > matches[1][0]:
+        return None
+    # A teacher may name the right-hand item first. Resolve positions before
+    # preserving the original directional language. Never infer from a paint prompt.
+    positions = set()
+    for i, (_, _, row) in enumerate(matches):
+        for side in re.findall(rf"(?<!\w){re.escape(row[0])}(?:,| is)? on the (left|right)\b", text, re.I):
+            positions.add(i if side.lower() == "left" else 1 - i)
+    if len(positions) > 1:
+        return None
+    if positions == {1}:
+        matches.reverse()
+    kept = [(n, clean) for n, line in lines if (clean := _without_scene(line, grids=True))]
+    if sum(1 + len(line) // 76 for _, line in kept) > 4:
+        return None  # Let the full-width cards accommodate longer teacher wording.
+    cell = min(.57, 5.24 / max(m[2][1] for m in matches), 2.32 / max(m[2][2] for m in matches))
+    panels, texts, keys = [], [], []
+
+    def label(box, text, size, *, key=None, bold=False):
+        texts.append((box, [(text, size, bold, DARK if bold else INK)], "middle"))
+        keys.append([key] if key else [])
+
+    title_box = (.6, .77, SLIDE_W - 1.2, .74)
+    label(title_box, title, 28 if len(title) <= 48 else 24, key=f"lesson:slide:{source}:title", bold=True)
+    for left, (_, _, (name, cols, rows)) in zip((.6, 6.78), matches):
+        panels.append((left, 1.6, 5.95, 3.26, SURFACE, "round"))
+        label((left + .25, 1.68, 5.45, .44), f"{name}   {cols} {unit} by {rows} {unit}", 20, bold=True)
+        width, height = cols * cell, rows * cell
+        x, y = left + (5.95 - width) / 2, 3.43 - height / 2
+        panels.extend([(x, y, width, height, WHITE, "rect"), (x, y, cell, cell, SOFT, "rect")])
+        for i in range(cols + 1):
+            t = .035 if i in (0, cols) else .018
+            panels.append((x + i * cell - t / 2, y - .0175, t, height + .035, DARK, "rect"))
+        for i in range(rows + 1):
+            t = .035 if i in (0, rows) else .018
+            panels.append((x - .0175, y + i * cell - t / 2, width + .035, t, DARK, "rect"))
+        panels.append((x, y - .034, cell, .068, CORAL, "rect"))
+    legend = (f"Each square covers 1 {unit}². Each side of a square measures 1 {unit}." if unit != "unit" else
+              "Each square covers one square unit. Each side of a square measures one unit.")
+    label((.64, 4.94, 12, .5), legend, 19, bold=True)
+    text_box = (.64, 5.5, 12, 1.65)
+    if kept:
+        texts.append((text_box, [(line, 16, False, INK) for _, line in kept], "top"))
+        keys.append([f"lesson:slide:{source}:line:{n}" for n, _ in kept])
+    else:
+        label(text_box, "Find a shaded square. Trace only its thick top edge. Which unit describes each part?", 21)
+    return dict(title=title, lines=[line for _, line in kept], layout="grids", label=TUTORIAL_LABELS["compare"],
+                title_box=title_box, text_box=text_box, label_colour=CORAL, texts=texts, keys=keys,
+                panels=panels, pictures=[], notice=None)
 
 
 def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
@@ -324,6 +425,10 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
         kind = item.get("kind") if item.get("kind") in TUTORIAL_LABELS else "idea"
         # Each line keeps its place in the stored slide, so a word typed on the preview goes back to it (Phase 186).
         lines = [(n, line) for n, line in enumerate(item.get("lines") or []) if isinstance(line, str)]
+        if record and kind == "compare" and not shown and item.get("pictures"):
+            if grids := _comparison_grids(order, item["title"], lines, source):
+                plan.append(grids)
+                continue
         if item.get("pictures") and len(shown) < len(item["pictures"]):
             # A painting can be referenced indirectly ("Notice the wrappers. Each pack
             # gets one row."). Keep the independent explanation and its original edit key.
@@ -352,6 +457,8 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
         keys = [[title_key], *([key] for key in line_keys)] if page["layout"] == "cards" else [[title_key], line_keys]
         plan.append({"label": TUTORIAL_LABELS[kind], "title": item["title"], "lines": [line for _, line in lines],
                      "captions": captions, "photos": photos, "keys": keys, **page})
+        if record and not shown and item.get("pictures"):
+            _unit_square(plan[-1], order, lines)
     return plan
 
 
@@ -662,7 +769,7 @@ def _part_mark(part: str) -> str:
 
 def _html_panel(x, y, w, h, colour: str, shape: str = "rect") -> str:
     """`_panel` in the preview."""
-    radius = "border-radius:1.2cqw;" if shape == "round" else ""
+    radius = {"round": "border-radius:1.2cqw;", "dot": "border-radius:50%;"}.get(shape, "")
     return _html_box(x, y, w, h, "", style=f"background:#{subject_themes.hue(colour)};{radius}")
 
 

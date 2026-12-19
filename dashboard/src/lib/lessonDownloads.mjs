@@ -31,6 +31,20 @@ export function packContents(info) {
   };
 }
 
+// Keep the exact server label as the cue key. Only split known weekday prefixes.
+export function packReviewDays(info) {
+  const groups = new Map();
+  for (const label of new Set(info.review_materials || [])) {
+    if (typeof label !== 'string' || !label.trim()) continue;
+    const match = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) · (.+)$/.exec(label);
+    const day = match?.[1] || 'Other materials';
+    if (!groups.has(day)) groups.set(day, []);
+    const cue = Object.hasOwn(info.review_cues || {}, label) ? info.review_cues[label] : null;
+    groups.get(day).push({ label, name: match?.[2] || label, cue: typeof cue === 'string' ? cue : '' });
+  }
+  return Array.from(groups, ([day, items]) => ({ day, items }));
+}
+
 export function packError(error) {
   if (error?.status === 429) return 'Several files are being prepared. Please try again shortly.';
   if (error?.status === 409) {

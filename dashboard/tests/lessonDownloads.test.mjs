@@ -1,6 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { packEndpoint, packContents, packName, packError } from '../src/lib/lessonDownloads.mjs';
+import { packEndpoint, packContents, packName, packError, packReviewDays } from '../src/lib/lessonDownloads.mjs';
+
+test('teacher review keeps identical formats separate across days and preserves instructions', () => {
+  const labels = ['Thursday · worksheet', 'Friday · worksheet', 'Thursday · exit ticket', 'Friday · worksheet', 'Quiz'];
+  const info = {review_materials: labels, review_cues: { [labels[1]]: 'Review question 2.', private: 'Never include' }};
+  const groups = packReviewDays(info);
+  assert.deepEqual(groups.map(g => g.day), ['Thursday', 'Friday', 'Other materials']);
+  assert.deepEqual(groups[0].items.map(i => i.name), ['worksheet', 'exit ticket']);
+  assert.equal(groups[0].items[0].cue, '');
+  assert.deepEqual(groups[1].items, [{ label: labels[1], name: 'worksheet', cue: 'Review question 2.' }]);
+  assert.equal(groups[2].items[0].label, 'Quiz');
+  assert.doesNotMatch(JSON.stringify(groups), /private|Never include/);
+  assert.deepEqual(packReviewDays({support_copies: 2}), []);
+});
 
 test('a download is bound to the selected class and checked revision', () => {
   const rev = 'af'.repeat(32);

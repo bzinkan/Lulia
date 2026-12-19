@@ -15,6 +15,15 @@ from tests.test_billing_isolation import accounts
 from tests.test_database_isolation import isolated
 
 
+@pytest.mark.parametrize("deck", ["slide_deck", "student_slides"])
+def test_private_kit_warns_about_worked_examples_during_independent_assessment(deck):
+    materials = [lesson_downloads.Material("mon", deck, {"work_order": {}})]
+    kit = lesson_downloads.Kit({}, materials, "1")
+    assert b"close the slides" not in lesson_archive._private_index(kit)
+    materials.append(lesson_downloads.Material("fri", "quiz_test", {"work_order": {}}))
+    assert b"close the slides" in lesson_archive._private_index(kit)
+
+
 def test_approved_rectangle_tables_share_one_class_sheet_without_private_data():
     rows = [["Plot", "Length in meters", "Width in meters"], ["A", 4, 2], ["B", 6, 3]]
     order = dict(package_mode="unit", subject="Math", illustrate_worksheet=True,

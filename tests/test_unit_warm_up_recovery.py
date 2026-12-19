@@ -57,6 +57,42 @@ def test_only_cited_stems_change_without_mutating_the_source_or_approved_grid():
     assert repaired["scaffolds"] == latest["content"]["scaffolds"]
 
 
+@pytest.mark.parametrize("citation", ["Question 2", "Items 2–2", "Q2"])
+def test_shared_slide_givens_change_only_the_leaked_task(citation):
+    order, latest = _warm_up()
+    order.update(output_template_id="worksheet", delivery="student_slides")
+    latest["qa"]["defects"] = [dict(question=1, kind="answer_given_away", severity="blocking",
+        what=f"{citation} states the first length.", fix="Remove the measurements from question 2.")]
+    original = deepcopy(latest)
+    notes = unit_recovery.shared_given_repair(order, latest)
+    assert notes.startswith("Question 1: ") and citation in notes
+    assert "Remove the measurements" not in notes and "scoring notes" in notes
+    assert latest == original and crew.revision_targets(latest["qa"]) == {1}
+
+
+@pytest.mark.parametrize("reason", ["own", "outside", "no_record", "fixed_check", "modified", "help", "print"])
+def test_shared_slide_givens_never_override_unrelated_repairs(reason):
+    order, latest = _warm_up()
+    order.update(output_template_id="worksheet", delivery="student_slides")
+    latest["qa"]["defects"] = [dict(question=1, kind="answer_given_away", severity="blocking",
+                                   what="Question 2 states the first length.")]
+    if reason == "own":
+        latest["qa"]["defects"][0]["what"] = "Question 1 already states the answer."
+    elif reason == "outside":
+        latest["qa"]["defects"][0]["what"] = "Questions 2–9 repeat the answer."
+    elif reason == "no_record":
+        order["lesson_collection"].pop("record")
+    elif reason == "fixed_check":
+        latest["qa"]["checks"] = {"structured_visual": {"pass": False}}
+    elif reason == "modified":
+        order["prepared"] = True
+    elif reason == "help":
+        latest["qa"]["defects"][0]["help_field"] = "worked_example"
+    elif reason == "print":
+        order.pop("delivery")
+    assert unit_recovery.shared_given_repair(order, latest) is None
+
+
 @pytest.mark.parametrize("case", [
     "slides", "worksheet", "wrong_dimension", "different_unit", "no_caption", "missing_scale", "not_cited",
     "changed_key", "also_wrong", "hint_only", "failed_fixed_check", "wrong_visual", "unclear_task",

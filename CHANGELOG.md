@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Five days from one approved request** (2026-12-19). In a Grade 4 trial, all 36 materials completed without a manual edit. Student slides can now repair a question whose answer appears elsewhere in the deck. The teacher can review notes by day and keep track of checks until leaving or refreshing the pack. [Trial details and limitations](docs/K12_ROADMAP_STATUS.md#playground-trial).
+
+- **Measured diagrams and legible print** (2026-12-19). Use the approved dimensions for board grids, paired student diagrams and missing exit-ticket references. Keep the large-print quiz organizer with its introduction and the point total with the last answer.
+
 - **Fewer pages and more readable measurements** (2026-12-19). Illustrated Grade 3–5 measurement worksheets use a smaller header with the same response space. The two Grade 4 print examples went from three pages to two. Teaching decks can open with the approved grid, keep names together in three-column tables and enlarge one-row practice tables.
 
 - **Nebraska source comparison** (2026-12-19). An optional offline check compares six Grade 4 teacher guide headings with the adopted science standard. The workbook discrepancy remains visible and activation still requires review.

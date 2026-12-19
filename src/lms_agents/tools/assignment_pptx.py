@@ -625,20 +625,22 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
 def _board_pictures(assignment_id: str, row: dict, *, download_name: str | None, force: bool) -> dict[str, Any]:
     """A teacher guide's board pictures as a PowerPoint (Phase 119): one picture a slide, with what to say as notes."""
     from src.lms_agents.tools import storage
-    from src.lms_agents.tools.teacher_guide_pages import board_pptx
+    from src.lms_agents.tools.teacher_guide_pages import board_pptx, measured_guide
 
     content = row.get("content_json") if isinstance(row.get("content_json"), dict) else {}
     if not content.get("guide"):
         raise PptxUnavailable("This guide has no board pictures yet.")
     version = row.get("version") or 1
-    key = pptx_key(assignment_id, version, "teacher").replace("teacher.pptx", "board-v2.pptx")
+    measured = measured_guide(content, row.get("work_order"))
+    edition = "board-grid-v1.pptx" if measured is not content else "board-v2.pptx"
+    key = pptx_key(assignment_id, version, "teacher").replace("teacher.pptx", edition)
     bucket, slide_count = bucket_name(), None
     cached = (not force) and storage.exists(bucket, key)
     if not cached:
         try:
             from src.lms_agents.tools.sheet_looks import theme_of_row
             with subject_themes.wearing(theme_of_row(row)):       # the guide's subject theme (Phase 178)
-                data, slide_count = board_pptx(content, str(row.get("title") or "Board pictures"))
+                data, slide_count = board_pptx(measured, str(row.get("title") or "Board pictures"))
         except ValueError as exc:
             raise PptxUnavailable(str(exc)) from None
         storage.put_bytes(bucket, key, data, content_type=PPTX_MIME)

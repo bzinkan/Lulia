@@ -176,6 +176,61 @@ def _board_description(picture: dict | None) -> str:
     return drawing_description(picture)
 
 
+def measured_guide(content: dict, work_order: dict | None) -> dict:
+    """A measured cell has edges and corners. A dot array has neither.
+
+    Only use a public, approved rectangle record, with a unique match and
+    grid instructions. Leave saved steps, counters and custom pictures alone.
+    """
+    from copy import deepcopy
+    from src.lms_agents.tools import rectangle_plate
+
+    order = work_order or {}
+    shared = order.get("lesson_collection")
+    if (order.get("package_mode") != "unit" or not isinstance(shared, dict) or shared.get("teacher_only")
+            or not (dimensions := rectangle_plate.dimensions(shared))):
+        return content
+    unit, rows = dimensions
+    original = content.get("guide") or {}
+    directions = " ".join(s.get("say") or "" for s in original.get("steps") or [])
+    if not re.search(r"\b(?:grid (?:square|point)|cell edge|each cell|square (?:unit|meter|foot|yard))", directions, re.I):
+        return content
+    guide = deepcopy(original)
+
+    def draw(picture, text, *, allow_missing=False):
+        if re.search(r"\b(?:counters?|coins?|beads?|buttons?)\b", text, re.I):
+            return picture
+        named = [row for row in rows if re.search(rf"(?<!\w){re.escape(row[0])}(?!\w)", text, re.I)]
+        if picture is None and allow_missing and re.search(r"\b(?:grid square|square on the grid)\b", text, re.I):
+            matches = named
+        elif (isinstance(picture, dict) and picture.get("type") == "array"
+              and set(picture) == {"type", "cols", "rows"}
+              and type(picture["cols"]) is int and type(picture["rows"]) is int):
+            matches = [row for row in (named or rows) if row[1:] == (picture["cols"], picture["rows"])]
+        else:
+            return picture
+        if len(matches) != 1:
+            return picture
+        name, columns, height = matches[0]
+        grid = dict(type="rectangle_grid", name=name, columns=columns, rows=height, unit=unit)
+        if re.search(r"\b(?:points?|intervals?|brackets?|marks?|gaps?)\b", text, re.I):
+            grid.update(edge_dots=True)
+        return grid
+
+    for step in guide.get("steps") or []:
+        text = " ".join(step.get(k) or "" for k in ("name", "say", "write", "ask"))
+        if picture := draw(step.get("picture"), text, allow_missing=True):
+            step["picture"] = picture
+    mistake = guide.get("mistake") or {}
+    if mistake.get("pictures"):
+        text = " ".join(mistake.get(k) or "" for k in ("wrong", "say", "ask"))
+        mistake["pictures"] = [draw(p, text) for p in mistake["pictures"]]
+    for item in (guide.get("practice") or {}).get("items") or []:
+        if item.get("picture"):
+            item["picture"] = draw(item["picture"], item.get("problem") or "")
+    return {**content, "guide": guide} if guide != original else content
+
+
 def board_slides(content: dict) -> list[dict]:
     """The board pictures, their public text and their separate private speaker notes, in order."""
     guide, art = content.get("guide") or {}, content.get("artwork") or {}
@@ -374,6 +429,7 @@ def _inches(guide: dict) -> float:
 
 def render_guide(content: dict, work_order: dict | None = None) -> str:
     """The guide as a page to print: the lesson, its steps, and everything after them."""
+    content = measured_guide(content, work_order)
     guide, art, work_order = content.get("guide") or {}, content.get("artwork") or {}, work_order or {}
     lesson = guide.get("lesson") or {}
     ink_saver = work_order.get("design_theme") == sheet_looks.INK_SAVER

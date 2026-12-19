@@ -14,6 +14,10 @@ _TYPED_GRID = re.compile(_DRAWING.pattern + "|" + _SQUARE + r"[\s\ufe0f]*" + _SQ
 _COUNT_ROWS = re.compile(
     r"\b(?:how many|number of|count(?: the)?)(?: (?:full|complete|equal|horizontal|vertical))? (?:rows|columns)\b",
     re.I)
+_COUNT_INTERVALS = re.compile(
+    r"\b(?:how many|number of|count(?: the)?)(?: (?:top|bottom|left|right|boundary|outside|unit|cell|"
+    r"meter|metre|centimeter|centimetre|inch|foot|square)){0,3} (?:edges?|intervals?|spaces?|gaps?)\b",
+    re.I)
 
 
 def guidance(shared):
@@ -125,7 +129,9 @@ def bind(shared, content, *, order=None):
             visual = _implied(dimensions, text)
         if isinstance(visual, dict) and visual.get("type") == "rectangle_grid":
             exact = _bound(dimensions, visual)
-            if exact and _COUNT_ROWS.search(text):
+            # Teaching slides also pass their worked explanation and private
+            # notes here. Counting in a demonstration is not a scored prompt.
+            if exact and (_COUNT_ROWS.search(text) or (kind != "slide_deck" and _COUNT_INTERVALS.search(text))):
                 exact["count_rows"] = True
             if exact and infer and _EDGE_MARKS.search(text):
                 exact["edge_dots"] = True
