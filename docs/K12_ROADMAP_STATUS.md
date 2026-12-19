@@ -36,6 +36,9 @@ Start in **Create** with one request for a complete lesson or a two-to-five-day 
 
 ## How to verify the next increment
 
+- For early literacy, ask for five days of blending, segmenting, contrasting two vowels, changing a sound and reading connected text. Check adult directions against the actual student print. On Friday, have a teacher listen to the oral responses. A blank Forms response carries no evidence of decoding. See the [scoring and export tests](../tests/test_quiz_scoring.py).
+- For Spanish II, try a festival schedule with an invitation, a preference, a polite refusal with an alternative and a meeting confirmation. Compare the tutorial with the information actually on the slide. Check that each speaker models the required moves, that “Puedo” appears once per goal and that the printed quiz and lesson allow the same time. See the [package checks](../tests/test_package_activity_guidance.py).
+
 - Run the [development checks](DEVELOPMENT.md) and the repository's [CI workflow](../.github/workflows/ci.yml) against a clean database. Keep generated reports outside source control.
 - Run `python -m scripts.assessment_benchmark --all-strands --delivery` for the 697 planning cases and 5,889 synthetic delivery items. These checks exercise plans and delivery rules. See [live package repeats](K12_FIELD_TRIAL.md#complete-package-repeats) for the Grade 7 live lesson, the Grade 3 adapted trial and the cumulative grant ledger.
 - Run `python -B -m src.lms_agents.tools.teaching_examples --coverage` for approved counts and missing examples by subject and band. Keep student data, private work and held-out examples out of this collection.

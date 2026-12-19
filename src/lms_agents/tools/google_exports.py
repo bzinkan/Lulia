@@ -577,8 +577,11 @@ def form_plan(row: dict, *, preview=False) -> dict:
                 right = _named_choice(options, answer, _math_choice) if math_options else _choice_answer(options, answer)
         if written:
             if performance:
+                direction = "Show your work to your teacher."
+                if kind.lower() == "short_answer" and str(q.get("response_mode") or "").lower() == "oral":
+                    direction = "Say your answer to your teacher. This form does not record your voice."
                 item["description"] = "\n".join(filter(None, (item.get("description"),
-                    "Show your work to your teacher. You can leave the response box blank.")))
+                    direction + " You can leave the response box blank.")))
             question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
             manual += 1
         elif options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Early reading and world languages** (2026-12-19). Separate adult instructions from the words a child decodes. Keep explicitly oral short responses free of handwriting lines in printed and Word quizzes. Explain how to respond aloud in Google Forms and leave grading to the teacher. Preserve Spanish “Puedo” objectives, check Spanish quiz durations and give writers and reviewers the same expectations for model conversations.
+
 - **Five-day practice and quiz review** (2026-12-19). Check printed examples and sentence starters for answers before releasing practice or adapted copies. Limit help-only revisions to the affected fields. Keep the last study question with its checklist, leave writing lines on single-question explanation nights, match the quiz to its scheduled block and suppress duplicate grading guidance. Teacher download notes now identify the checks to perform without exposing checker text.
 - **Class print and accessible exports** (2026-12-19). Save or remove a practice worksheet print size for one class and override it for one request. Keep larger individual supports. Add Office descriptions for structured shapes, angles, plots, diagrams, maps, matching and picture choices. Add wording checks for 623 Florida benchmarks to the read-only standards review.
 

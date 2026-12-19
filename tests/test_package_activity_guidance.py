@@ -8,6 +8,22 @@ from tests.test_package_request import outline
 from tests.test_week_collection import _orders
 
 
+def test_early_decoding_and_language_models_reach_package_writer_and_checker():
+    early = {"grade_level": "1", "subject": "Reading", "lesson_collection": {"version": 1}}
+    language = dict(early, grade_level="10", subject="Spanish II")
+    for prompt in (collection.reference, collection.guidance):
+        assert prompt(early).count("adult directions") == 1
+        assert "one arrow" in prompt(early) and "scribe" in prompt(early)
+        assert prompt(language).count("each speaker") == 1
+        assert "adult directions" not in prompt(language)
+        assert "adult directions" not in prompt(dict(early, subject="Math"))
+        assert "adult directions" not in prompt(dict(early, grade_level="8"))
+        assert not prompt(dict(early, source_only=True))
+        assert not prompt(dict(language, browser_material=True))
+    assert "adult directions" in collection.guidance(dict(early, lesson_collection=None))
+    assert "each speaker" in collection.guidance(dict(language, lesson_collection=None))
+
+
 def test_quiz_timing_checks_the_printed_limit_without_retiming_tasks():
     from src.lms_agents.tools import assessment_quality
     plan = {"purpose": "quiz", "minutes": 13, "question_count": 0, "skills": []}
