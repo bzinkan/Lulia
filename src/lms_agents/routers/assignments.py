@@ -170,6 +170,9 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         **{key: source["work_order"][key] for key in ("sheet_job", "own_of_textbook", "deck_from", "slide_count", "count_asked", "student_support",
                                                       "no_standards", "art_subject", "slide_image_style", "google_quiz", "level", "textbook_lesson",
                                                       "catalog_standards", "standards_origin", "course_name", "class_name", "period",
+                                                      "lesson_collection", "collection_item", "package_mode", "unit_sequence",
+                                                      "instructional_supports", "figures",
+                                                      "day_story", "illustrate_worksheet", "picture_notes",
                                                       "humanities_activity", "humanities_sources", "source_set_id", "humanities_map_id")
            if isinstance(source.get("work_order"), dict) and source["work_order"].get(key)},
         **({"subject": "General", "standards_origin": "matched"}
@@ -187,6 +190,8 @@ def build_revision_work_order(source: dict, action: str, notes: str | None = Non
         },
     }
 
+    if source.get("plan_id") and order.get("week_versions") and order.get("accommodation_versions"):
+        revised.update(week_versions=True, accommodation_versions=list(order["accommodation_versions"]))
     if assessment_flow.ordinary(revised) and order.get("assessment_plan"):
         assessment_flow.revision(revised, order["assessment_plan"], action)
         if action == "regenerate":
@@ -599,6 +604,8 @@ async def get_assignment(
     except community.NeedsReview:
         raise HTTPException(409, "The original file is awaiting verification.")
     from src.lms_agents.tools.fraction_worksheet import can_refresh
+    from src.lms_agents.tools.compact_homework import eligible as compact_eligible
+    d["can_compact_homework"] = compact_eligible(d)
     d["can_refresh_fraction_layout"] = can_refresh(d)
     with conn.cursor() as uses:
         uses.execute("SELECT u.class_id::text FROM assignment_class_uses u "
@@ -607,6 +614,22 @@ async def get_assignment(
         d["used_class_ids"] = [r[0] for r in uses.fetchall()]
     from src.lms_agents.tools.sheet_editor import editor_view
     d["editor"] = editor_view(d)
+    if (d["editor"].get("can_edit") and d.get("output_template_id") == "worksheet"
+            and not (d.get("file_paths") or {}).get("original_file")):
+        from src.lms_agents.tools import worksheet_visuals
+        try:
+            support = []
+            if d.get("plan_id"):
+                from src.lms_agents.tools import worksheet_visual_pack
+                _, support = await asyncio.to_thread(worksheet_visual_pack.check, conn, d, listing=True)
+            options = await asyncio.to_thread(worksheet_visuals.items, d, approved_pack=bool(d.get("plan_id")),
+                                              support=support)
+            if options and d.get("plan_id"):
+                d["editor"]["visual_scope"] = "pack"
+                d["editor"]["visual_support_count"] = len(support)
+            d["editor"]["visual_items"] = options
+        except worksheet_visuals.LayoutError:
+            pass  # A fixed worksheet can still be read.
     if ((d.get("work_order") or {}).get("browser_material") or {}).get("video"):
         from src.lms_agents.tools.browser_video import video_answer_sources
         d["video_answer_sources"] = video_answer_sources(d)
@@ -626,6 +649,20 @@ async def get_assignment(
     from src.lms_agents.tools.quiz_key import corrected_copy
     from src.lms_agents.tools.trust import saved_key_issues, trust_summary
     d = corrected_copy(d)
+    if d.get("output_template_id") == "quiz_test":
+        from src.lms_agents.tools import moodle_xml, qti, schoology, teams_quiz
+        d["qti_pilot"] = qti.enabled(teacher_id)
+        d["moodle_pilot"] = moodle_xml.enabled(teacher_id)
+        d["schoology_pilot"] = schoology.enabled(teacher_id)
+        d["teams_pilot"] = teams_quiz.enabled(teacher_id)
+    if (d.get("status") in ("complete", "completed", "ready")
+            and d.get("output_template_id") not in {"slide_deck", "teacher_guide", "key_terms", "label_diagram"}
+            and isinstance(d.get("content_json"), dict) and d["content_json"].get("questions")):
+        from src.lms_agents.tools.google_exports import destination_review
+        d["export_review"] = await asyncio.to_thread(
+            destination_review, dict(row), qti_pilot=d.get("qti_pilot", False), moodle_pilot=d.get("moodle_pilot", False),
+            schoology_pilot=d.get("schoology_pilot", False), teams_pilot=d.get("teams_pilot", False),
+        )
     d.pop("key_corrections", None)
     qr = d.get("qa_report") or {}
     if problems := saved_key_issues(d):
@@ -650,6 +687,78 @@ async def get_assignment(
         except Exception as exc:  # noqa: BLE001 - an offer, never a failure
             log.warning(f"[Assignments] label_online check failed for {assignment_id}: {exc}")
     return d
+
+
+@router.get("/{assignment_id}/qti")
+def download_qti(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools import qti
+
+    if not qti.enabled(teacher_id):
+        raise HTTPException(404, "Export unavailable.")
+    return _instructor_download(assignment_id, teacher_id, conn, qti.package, "application/zip", "Lulia-quiz-instructor.zip")
+
+
+@router.get("/{assignment_id}/moodle")
+def download_moodle(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools import moodle_xml
+
+    if not moodle_xml.enabled(teacher_id):
+        raise HTTPException(404, "Export unavailable.")
+    return _instructor_download(assignment_id, teacher_id, conn, moodle_xml.package, "application/xml",
+                                "Lulia-moodle-instructor.xml")
+
+
+@router.get("/{assignment_id}/schoology")
+def download_schoology(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools import schoology
+
+    if not schoology.enabled(teacher_id):
+        raise HTTPException(404, "Export unavailable.")
+    return _instructor_download(assignment_id, teacher_id, conn, schoology.package, "application/zip",
+                                "Lulia-schoology-instructor.imscc")
+
+
+@router.get("/{assignment_id}/teams")
+def download_teams_quiz(assignment_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools import teams_quiz
+
+    if not teams_quiz.enabled(teacher_id):
+        raise HTTPException(404, "Export unavailable.")
+    return _instructor_download(assignment_id, teacher_id, conn, teams_quiz.package, "application/zip",
+                                "Lulia-teams-instructor.zip")
+
+
+def _instructor_download(assignment_id, teacher_id, conn, package, mime, filename):
+    """Instructor packages contain correct answers. Never use a public or student-facing file URL."""
+    from fastapi.responses import Response
+    from src.lms_agents.tools.quiz_transfer import QuizUnavailable, release_issue
+
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            """SELECT a.assignment_id, a.version, a.title, a.status, a.output_template_id,
+                      a.content_json, a.answer_key, a.work_order, a.qa_report, a.key_corrections
+                 FROM assignments a
+                WHERE a.assignment_id = %s::uuid AND a.teacher_id = %s::uuid
+                  AND (a.class_id IS NULL OR EXISTS (SELECT 1 FROM classes c
+                        WHERE c.class_id = a.class_id AND c.teacher_id = a.teacher_id))""",
+            (str(assignment_id), str(teacher_id)),
+        )
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(404, "Material not found.")
+    try:
+        if reason := release_issue(row, assessment_hold):
+            raise HTTPException(409, reason)
+        data = package(row)
+    except QuizUnavailable as exc:
+        raise HTTPException(422, str(exc)) from None
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        raise HTTPException(422, "Check the quiz and key before exporting.") from None
+    return Response(data, media_type=mime, headers={
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 class RevisionRequest(BaseModel):
@@ -724,7 +833,8 @@ async def revise_assignment(
                 grade = None
             if grade != work_order["grade_level"]:
                 raise HTTPException(409, "Review the video for this class grade before continuing.")
-    if work_order.get("assessment_plan") or work_order.get("reader_source") or (work_order.get("browser_material") or {}).get("video"):
+    if (work_order.get("assessment_plan") or work_order.get("reader_source") or work_order.get("lesson_collection")
+            or work_order.get("collection_item") or (work_order.get("browser_material") or {}).get("video")):
         from src.lms_agents.tools.roster_privacy import load_roster
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             roster = load_roster(cur, teacher_id)
@@ -838,6 +948,83 @@ class EditedCriterion(BaseModel):
     id: str = Field(min_length=1, max_length=50)
     label: str = Field(min_length=1, max_length=120)
     levels: list[str] = Field(min_length=2, max_length=5)
+
+
+class VisualChange(BaseModel):
+    """A server-offered action on one question. Never accept HTML, an asset key, a prompt or drawing data."""
+    model_config = {"extra": "forbid"}
+    class_id: UUID | None
+    thread_id: UUID | None = None
+    plan_id: UUID | None = None
+    number: int = Field(strict=True, ge=1)
+    action: str = Field(pattern=r"^[a-z_]+$", max_length=40)
+    confirm_ai: bool = Field(default=False, strict=True)
+    review: str | None = Field(default=None, min_length=1, max_length=2048)
+    reviewed_profiles: list[str] = Field(default_factory=list, max_length=5)
+
+
+def _visual_source(conn, teacher_id, assignment_id, req):
+    from src.lms_agents.tools import create_orchestrator as orch
+    from src.lms_agents.routers.create import _layout_source
+    missing = HTTPException(404, "Open this worksheet in its original class.")
+    if req.thread_id:
+        thread, row = _layout_source(conn, teacher_id, req.thread_id, assignment_id, saving=req.review is not None)
+    else:
+        thread = None
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if req.review is not None and not req.plan_id:
+                cur.execute("SELECT assignment_id FROM assignments WHERE assignment_id=%s AND teacher_id=%s FOR UPDATE",
+                            (str(assignment_id), str(teacher_id)))
+                if not cur.fetchone():
+                    raise missing
+            try:
+                row = orch._load_assignment_row(cur, str(teacher_id), str(assignment_id))
+            except orch.CreateError:
+                raise missing from None
+            if row.get("class_id") and not orch.load_class(cur, str(teacher_id), str(row["class_id"])):
+                raise missing
+    if (str(row.get("class_id")) != str(req.class_id) or (row.get("file_paths") or {}).get("original_file")
+            or str(row.get("plan_id")) != str(req.plan_id) or (req.plan_id and req.thread_id)):
+        raise missing
+    return thread, row
+
+
+@router.post("/{assignment_id}/visuals")
+@limiter.limit("20/minute")
+def change_visual(request: Request, assignment_id: UUID, req: VisualChange,
+                  teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Show only the proposed student page. A save must match its short-lived signed review."""
+    from src.lms_agents.tools import worksheet_layout, worksheet_visuals, worksheet_visual_pack
+    thread, row = _visual_source(conn, teacher_id, assignment_id, req)
+    try:
+        revision, support = (worksheet_visual_pack.check(conn, row, saving=req.review is not None)
+                             if req.plan_id else (None, []))
+        expected = [copy["work_order"]["week_version_profile"] for copy in support] if req.review else []
+        if sorted(req.reviewed_profiles) != sorted(expected):
+            raise worksheet_layout.LayoutError("Review the class page and every linked support copy before saving.")
+        if req.review is None:
+            if not req.confirm_ai and worksheet_visuals.uses_ai(row, req.number, req.action):
+                raise HTTPException(409, "Confirm the AI image preview in the visual editor first.")
+            # No open read transaction during an optional image check.
+            conn.rollback()
+        editions, token = worksheet_visuals.proposed(row, thread, req.number, req.action, req.review,
+                                                     package_revision=revision, support=support)
+        main, linked = editions[0], editions[1:]
+        if req.review is None:
+            return {**main.student_pages(req.action), "review": token,
+                    "support_previews": [worksheet_visual_pack.preview(e, req.number, req.action) for e in linked]}
+        if req.plan_id:
+            return worksheet_visual_pack.save(conn, row, req.number, main.content, main.views, token, linked)
+        if not thread:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT 1 FROM assignments WHERE source_assignment_id=%s AND teacher_id=%s
+                               AND work_order->>'visual_review'=%s LIMIT 1""", (str(assignment_id), teacher_id, token))
+                if cur.fetchone():
+                    raise HTTPException(409, "You already saved this preview. Open the new version.")
+        return worksheet_layout.save(conn, thread, row, req.number, main.content, main.views, visual_review=token)
+    except worksheet_layout.LayoutError as exc:
+        conn.rollback()
+        raise HTTPException(409, str(exc)) from None
 
 
 class EditRequest(BaseModel):
@@ -1455,6 +1642,24 @@ async def assignment_pdf(
         "pdf_url": info["url"],
         "cached": info["cached"],
     }
+
+
+class CompactHomeworkRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    review: Optional[str] = None
+
+
+@router.post("/{assignment_id}/compact-homework")
+def compact_homework(assignment_id: UUID, request: CompactHomeworkRequest, teacher_id: str = Depends(require_teacher)):
+    """Preview first. Save a new private print version only for that exact preview."""
+    from src.lms_agents.tools.compact_homework import MissingPacket, NotCompact, review_packet
+
+    try:
+        return review_packet(str(assignment_id), teacher_id, request.review)
+    except MissingPacket:
+        raise HTTPException(404, "Assignment not found.") from None
+    except NotCompact as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 class ShareRequest(BaseModel):

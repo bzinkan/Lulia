@@ -358,3 +358,28 @@ def test_two_lessons_with_one_title_are_told_apart():
     lesson = lambda key: {"key": key, "lesson_label": "Lesson 1", "title": "Introduction"}                     # noqa: E731
     titles = tp._titles([(lesson("a"), home("Life")), (lesson("b"), home("Earth")), ({**lesson("c"), "title": "Rocks"}, home("Earth"))])
     assert titles == {"a": "Lesson 1: Introduction (Life)", "b": "Lesson 1: Introduction (Earth)", "c": "Lesson 1: Rocks"}
+
+
+def test_picker_compares_the_whole_grade_before_filtering_and_matches_curriculum(lists):
+    teacher, class_id, client, _ = _room("publicationcheck", grade="7", state="FL")
+    unique = f"Search{uuid4().hex[:8]}"
+    lists("state", [("MA.7.AR.1.1", unique, "6–8", "Math", "Algebra"),
+                    ("MA.7.AR.1.2", "A second example.", "7", "Math", "Algebra"),
+                    ("MA.6.AR.1.1", unique, "6", "Math", "Algebra")], state="FL")
+    lists("custom", [("MA.7.AR.1.1", unique, "7", "Math", "Algebra")], owner=teacher["teacher_id"])
+    params = dict(state_code="FL", grade="Grade 7", subject="Mathematics", search=unique,
+                  limit=1, tier="state", curriculum_view="true")
+    response = client.get("/api/v1/standards", params=params)
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert view["total"] == 1 and view["standards"][0]["code"] == "MA.7.AR.1.1"
+    assert view["coverage"]["count"] >= 2 and view["coverage"]["publication"]["matched"] >= 2
+    assert view["coverage"]["publication"]["expected"] == 34
+    shelf = client.get(_url(class_id, "/state-standards")).json()
+    assert view["coverage"] == shelf["coverage"]
+    assert client.get("/api/v1/standards", params={**params, "state_code": ""}).status_code == 422
+    lists("state", [("MA.7.AR.1.1", "An incompatible edition.", "7", "Math", "Algebra")], state="FL")
+    ambiguous = client.get("/api/v1/standards", params=params).json()
+    assert ambiguous["coverage"]["status"] == "ambiguous" and not ambiguous["standards"]
+    assert "MA.7.AR.1.1" in ambiguous["coverage"]["conflicting_codes"]
+    assert client.get(_url(class_id, "/state-standards")).json()["coverage"] == ambiguous["coverage"]

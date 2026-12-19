@@ -28,13 +28,13 @@ from src.lms_agents.tools.llm_usage import usage_context
 log = logging.getLogger(__name__)
 
 
-# Every step body below blocks (crew code, Claude calls, psycopg2), so each is
+# Every step body below blocks (crew code, model calls, psycopg2), so each is
 # @in_thread: the API keeps answering requests, this assignment's 2 s stage
 # polls included, while a 50 s step runs. See inngest/threads.py.
 
 
 def _usage(wo: dict, aid: str):
-    """llm_usage context for one assignment: every Claude call in a step gets its ids."""
+    """llm_usage context for one assignment: each metered call in a step gets its ids."""
     return usage_context(
         assignment_id=aid, teacher_id=wo.get("teacher_id"), work_order_id=wo.get("work_order_id"),
         browser_task_id=(wo.get("browser_material") or {}).get("pilot_task_id"),
@@ -268,8 +268,9 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
     if worksheet_image:
         @in_thread
         def _illustrate():
-            return slide_artwork.make_cover_art(wo["teacher_id"], worksheet_image["description"], printable=True,
-                                                image_style=slide_artwork.image_style_for(wo), subject=slide_artwork.art_subject(wo))
+            with _usage(wo, aid):
+                return slide_artwork.make_cover_art(wo["teacher_id"], worksheet_image["description"], printable=True,
+                                                    image_style=slide_artwork.image_style_for(wo), subject=slide_artwork.art_subject(wo))
 
         if picture := await ctx.step.run("illustrate-material", _illustrate):
             best["content"][slide_artwork.WORKSHEET_FIELD] = picture
@@ -280,16 +281,17 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
     if digital_question or tutorial_scene:
         @in_thread
         def _illustrate_instruction():
-            pictures = {}
-            targets = {
-                slide_artwork.QUESTION_FIELD: digital_question["description"] if digital_question else None,
-                slide_artwork.TUTORIAL_FIELD: tutorial_scene,
-            }
-            for field, scene in targets.items():
-                if scene and (picture := slide_artwork.make_cover_art(
-                        wo["teacher_id"], scene, image_style=slide_artwork.image_style_for(wo), instructional=True)):
-                    pictures[field] = picture
-            return pictures
+            with _usage(wo, aid):
+                pictures = {}
+                targets = {
+                    slide_artwork.QUESTION_FIELD: digital_question["description"] if digital_question else None,
+                    slide_artwork.TUTORIAL_FIELD: tutorial_scene,
+                }
+                for field, scene in targets.items():
+                    if scene and (picture := slide_artwork.make_cover_art(
+                            wo["teacher_id"], scene, image_style=slide_artwork.image_style_for(wo), instructional=True)):
+                        pictures[field] = picture
+                return pictures
 
         digital_images = await ctx.step.run("illustrate-instruction", _illustrate_instruction)
     else:

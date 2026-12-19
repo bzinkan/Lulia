@@ -88,7 +88,7 @@ def focus_options(class_id: str) -> dict:
                 "status": row["unit_status"],
                 "standards": [
                     {
-                        **course_rows.get(c, {}),
+                        **(details.get(c) or {}),
                         "code": c,
                         "tier": (details.get(c) or {}).get("tier"),
                         "description": (details.get(c) or {}).get("description"),
@@ -111,7 +111,7 @@ def focus_options(class_id: str) -> dict:
         available = catalog if catalog is not None else load_state_units(state, grade, subject)
         if available["units"]:
             return {
-                "source": "national" if catalog and catalog["is_fallback"] else "state",
+                "source": "national" if available["is_fallback"] else "state",
                 "framework_name": available.get("framework_name"),
                 "state_code": state,
                 "note": available["note"],
@@ -123,7 +123,7 @@ def focus_options(class_id: str) -> dict:
                         "summary": unit["strand"],
                         "status": None,
                         "standards": [
-                            {**(reference(s) if catalog else {"code": s["code"], "description": s["description"]}),
+                            {**(reference(s) if s.get("framework_id") and s.get("standard_id") else {"code": s["code"], "description": s["description"]}),
                              "taught": False}
                             for s in unit["standards"]
                         ],

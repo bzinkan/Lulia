@@ -1,12 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardTitle, focusDay, isOff, nextToPrint, stripDay, weekIsEmpty } from '../src/lib/todayPage.mjs';
+import { cardTitle, focusDay, isOff, nextToPrint, starterQuestions, stripDay, weekIsEmpty } from '../src/lib/todayPage.mjs';
 import { menuMark } from '../src/lib/menuMarks.mjs';
 import { backLink, fromToday } from '../src/lib/materialView.mjs';
 
 const day = (date, more = {}) => ({ date, weekday: 'mon', school: null, lesson: null, planned: null, materials: [], items: [], ...more });
 const sheet = (id, more = {}) => ({ assignment_id: id, title: id, output_template_id: 'worksheet', delivery: null, job: null, printable: true, printed_at: null, ...more });
 const WEEK = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'];
+
+test('assistant starts with planning and refers to stacks only for active stack alerts', () => {
+  assert.match(starterQuestions()[0], /plan a lesson/);
+  assert.doesNotMatch(starterQuestions([]).join(' '), /last stack|needs a sheet/);
+  assert.doesNotMatch(starterQuestions([{ kind: 'no_list' }])[0], /stack/);
+  for (const kind of ['stack', 'missing']) assert.match(starterQuestions([{ kind }])[0], /stack/);
+  assert.match(starterQuestions([{ kind: 'tomorrow' }])[1], /needs a sheet/);
+});
 
 test('the card is about today when today is in the week on screen', () => {
   const days = WEEK.map((d) => day(d));

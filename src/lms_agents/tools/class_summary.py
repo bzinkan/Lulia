@@ -4,6 +4,7 @@ from decimal import Decimal
 from hashlib import sha256
 import json
 import re
+from uuid import UUID
 
 from src.lms_agents.tools import answer_matcher, answer_rules, gradebook
 from src.lms_agents.tools.class_materials import kind_of
@@ -73,13 +74,31 @@ def review_priority(questions):
     """Use the same evidence threshold on the class card and on a single skill's follow-up."""
     eligible = []
     for q in questions:
-        if q["old_key"] or q["marked"] < MIN_PAPERS or q["marked"] - q["right"] < MIN_SAME:
+        # Legacy manual scores can support a single practice prompt when the
+        # current key exists. A class plan or comparison needs the saved key too.
+        conflict = any(issue["reason"] != "unverified_key" for issue in q.get("checks", ()))
+        if q["old_key"] or conflict or q["marked"] < MIN_PAPERS or q["marked"] - q["right"] < MIN_SAME:
             continue
         shared = next((answer for answer in q["answers"] if answer["shared"]), None)
         if shared or q["needs_look"] or q.get("choice_evidence"):
             eligible.append((q, shared))
     return max(eligible, key=lambda pair: (pair[1]["students"] if pair[1] else 0,
                                          pair[0]["possible"] - pair[0]["earned"], -pair[0]["n"]), default=None)
+
+
+def _evidence_gaps(selected, unmarked):
+    """Only comparable marks count for a class plan or a follow-up chart."""
+    gaps = []
+    for q in selected:
+        gaps.extend(q["checks"])
+        if q["distinct_papers"] < MIN_PAPERS:
+            gaps.append({"reason": "too_few", "n": q["n"], "marked": q["distinct_papers"],
+                         "required": MIN_PAPERS})
+    if len(selected) < 2:
+        # Point to an available second item before asking for another assessment.
+        gaps.append({"reason": "too_few", "n": unmarked[0], "marked": 0, "required": MIN_PAPERS}
+                    if unmarked else {"reason": "one_question"})
+    return gaps
 
 
 def _skill_results(items, questions, grades):
@@ -92,13 +111,20 @@ def _skill_results(items, questions, grades):
         code = q.get("standard_code")
         skill = " ".join(skill.split()) if isinstance(skill, str) else ""
         code = code.strip() if isinstance(code, str) else ""
-        if not result["marked"] or not (skill or code):
+        if not (skill or code):
             continue
-        group = groups.setdefault((skill.casefold(), code), {"name": skill or code, "code": code, "items": []})
-        group["items"].append(result)
+        group = groups.setdefault((skill.casefold(), code),
+                                  {"name": skill or code, "code": code, "items": [], "unmarked": []})
+        if result["marked"]:
+            group["items"].append(result)
+        else:
+            group["unmarked"].append(n)
     out = []
     for group in groups.values():
         selected = group.pop("items")
+        if not selected:
+            continue
+        gaps = _evidence_gaps(selected, group.pop("unmarked"))
         numbers = [q["n"] for q in selected]
         marks = [row for n in numbers for row in grades[n]]
         papers = len({row["submission_id"] for row in marks})
@@ -106,11 +132,21 @@ def _skill_results(items, questions, grades):
         possible = sum(row["points_possible"] for row in marks)
         old = sum(q["old_key"] for q in selected)
         priority = review_priority(selected) if not old else None
+        needs_look = 100 * earned < CREDIT_PERCENT * possible
+        # A single repeated error can merit a look. Planning for the class needs
+        # corroboration on a second scored question, with today's key on each.
+        ready = priority and needs_look and not gaps
+        evidence = None
+        if ready:
+            snapshot = [group["name"], group["code"], papers, [
+                [q[field] for field in ("n", "text", "key", "marked", "right", "earned", "possible")]
+                for q in selected]]
+            evidence = sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
         out.append({**group, "questions": numbers, "papers": papers, "marked": len(marks),
                     "earned": float(earned), "possible": float(possible),
                     "percent": float(round(100 * earned / possible, 1)),
-                    "needs_look": 100 * earned < CREDIT_PERCENT * possible,
-                    "limited": len(numbers) < 2 or papers < MIN_PAPERS,
+                    "needs_look": needs_look, "planning_evidence": evidence,
+                    "limited": bool(gaps), "evidence_gaps": gaps,
                     "old_key": old, "follow_up": priority[0]["n"] if priority else None})
     return sorted(out, key=lambda group: (group["percent"], group["questions"][0]))
 
@@ -124,25 +160,50 @@ def _question(item, rows, counted):
     result = {
         "n": n, "text": question.get("question_text") or f"Question {n}",
         "has_drawing": bool(question.get("visual")), "key": key, "points": item["points"],
-        "rubric": bool(rubric), "marked": len(rows), "old_key": 0, "papers": [],
+        "rubric": bool(rubric), "marked": len(rows), "papers": [],
         "right": 0, "part": 0, "wrong": 0, "blank": 0, "scored_only_zero": 0,
         "earned": 0, "possible": 0, "criteria": [], "answers": [], "others": 0,
     }
     groups = defaultdict(list)
     criterion_scores = defaultdict(list)
+    paper_counts = Counter(row["submission_id"] for row in rows)
+    result["distinct_papers"] = len(paper_counts)
+    # The effective max is authoritative for authored items. Legacy marks can
+    # have an implicit default of one point and no recorded max to compare.
+    has_points = bool(rubric or question.get("points") is not None or item.get("key_points"))
+    maximum = Decimal(str(item["points"]))
+    current_key = answer_rules.has_key(key)
+    affected = {}
+    problems = defaultdict(set)
     for row in rows:
         earned, possible = row["points_earned"], row["points_possible"]
         result["earned"] += earned
         result["possible"] += possible
-        if row["correct_answer"] is not None and row["correct_answer"].strip() != key.strip():
-            result["old_key"] += 1
+        sid = row["submission_id"]
+        paper = {"submission_id": sid, "name": row["name"], "n": n}
+        recorded = (row["correct_answer"] or "").strip()
+        issues = []
+        if not current_key:
+            issues.append("missing_key")
+        elif not answer_rules.has_key(recorded):
+            issues.append("unverified_key")
+        elif recorded != key.strip():
+            issues.append("old_key")
+        if has_points and possible != maximum:
+            issues.append("different_points")
+        if paper_counts[sid] > 1:
+            issues.append("duplicate")
+        for issue in issues:
+            problems[issue].add(sid)
+            if issue != "missing_key":
+                # A full-credit mark may have been earned against an earlier key.
+                affected[sid] = paper
         for criterion_id, score in (row["criterion_scores"] or {}).items():
             if type(score) is int:
                 criterion_scores[criterion_id].append(score)
         if earned >= possible:
             result["right"] += 1
             continue
-        paper = {"submission_id": row["submission_id"], "name": row["name"], "n": n}
         result["papers"].append(paper)
         wrote = " ".join((row["student_response"] or "").split())
         score_only = row["submission_method"] == "manual" and (not wrote or _MANUAL_SCORE.fullmatch(wrote))
@@ -158,8 +219,14 @@ def _question(item, rows, counted):
             group = _answer_group(wrote, literal)
             groups[group].append((wrote, paper))
 
+    result["old_key"] = len(problems.get("old_key", ()))
+    result["key_verified"] = bool(rows) and not any(
+        reason in problems for reason in ("missing_key", "unverified_key", "old_key"))
+    result["checks"] = [{"reason": reason, "n": n, "count": len(problems[reason])}
+                        for reason in sorted(problems)]
+    result["check_papers"] = sorted(affected.values(), key=_paper_order)
     result["papers"].sort(key=_paper_order)
-    if not result["old_key"] and len(rows) >= MIN_PAPERS:
+    if not result["checks"] and len(rows) >= MIN_PAPERS:
         result["choice_evidence"] = _choice_evidence(item, rows)
     result["needs_look"] = result["possible"] > 0 and 100 * result["earned"] < CREDIT_PERCENT * result["possible"]
     result["earned"], result["possible"] = float(result["earned"]), float(result["possible"])
@@ -214,11 +281,21 @@ def apply_readings(summary, labels):
             "to_name": sum(p["id"] not in labels for p in summary["patterns"])}
 
 
-def build(cur, teacher_id, assignment_id, class_id):
+def build(cur, teacher_id, assignment_id, class_id, *, include_origin=True):
     """Count approved, effective marks. The caller supplies a dictionary cursor."""
     teacher_id, assignment_id, class_id = map(str, (teacher_id, assignment_id, class_id))
+    summary, marks, origin = _assessment(cur, teacher_id, assignment_id, class_id)
+    if include_origin and origin:
+        comparison = _followup_comparison(cur, teacher_id, summary, marks, origin)
+        if comparison:
+            summary["followup_comparison"] = comparison
+    return summary
+
+
+def _assessment(cur, teacher_id, assignment_id, class_id):
     cur.execute(
         """SELECT a.title, a.questions, a.answer_key, a.content_json, a.key_corrections, a.output_template_id,
+                  a.work_order->'review_origin' AS review_origin,
                   a.work_order->>'delivery' AS delivery, a.work_order->>'sheet_job' AS job,
                   a.work_order->'assessment_plan'->>'purpose' AS purpose,
                   a.work_order ? 'class_game_id' AS game
@@ -282,6 +359,13 @@ def build(cur, teacher_id, assignment_id, class_id):
                           "percent": float(round(percent, 1))})
     under.sort(key=lambda p: (p["percent"], _paper_order(p)))
     items = {item["question_number"]: item for item in answer_rules.grading_key(assignment)}
+    key = assignment.get("answer_key")
+    entries = key.get("answer_key") if isinstance(key, dict) else key
+    for entry in entries if isinstance(entries, list) else ():
+        if isinstance(entry, dict) and entry.get("points") is not None:
+            n = answer_rules._question_number(entry.get("question_number", entry.get("n")))
+            if n in items:
+                items[n]["key_points"] = True
     # A manual or older paper can have a numbered mark outside today's key. Retain the score and review link.
     for n, rows in grades.items():
         if n not in items:
@@ -292,7 +376,7 @@ def build(cur, teacher_id, assignment_id, class_id):
         questions.append(result)
         patterns.extend(shared)
     patterns.sort(key=lambda p: (-p["students"], p["questions"], p["id"]))
-    return {
+    summary = {
         "assignment_id": assignment_id, "class_id": class_id, "title": assignment["title"],
         "kind": kind_of(assignment["output_template_id"], assignment["delivery"], assignment["job"], assignment["game"]),
         "purpose": assignment.get("purpose") if assignment["output_template_id"] == "quiz_test" else None,
@@ -302,3 +386,57 @@ def build(cur, teacher_id, assignment_id, class_id):
         "questions": questions, "patterns": patterns, "to_name": len(patterns),
         "skills": _skill_results(items, questions, grades),
     }
+    origin = assignment.get("review_origin") if assignment["output_template_id"] == "exit_ticket" else None
+    return summary, grades, origin
+
+
+def _followup_comparison(cur, teacher_id, current, current_marks, origin):
+    """Read each assessment once. Never equate unpublished, untagged or different skills."""
+    from src.lms_agents.tools.lulia_ask import _MATERIAL
+
+    if not isinstance(origin, dict) or origin.get("class_id") != current["class_id"]:
+        return None
+    number = origin.get("question_number")
+    if type(number) is not int or number < 1:
+        return None
+    try:
+        aid = str(UUID(str(origin.get("assignment_id"))))
+    except ValueError:
+        return None
+    if aid == current["assignment_id"]:
+        return None
+    # Work-order metadata is a reference, never authorization to read a sheet.
+    cur.execute(f"""SELECT 1 FROM assignments a WHERE {_MATERIAL}
+                     AND a.assignment_id = ANY(%(sheets)s::uuid[])""",
+                {"class": current["class_id"], "teacher": teacher_id, "sheets": [aid, current["assignment_id"]]})
+    if len(cur.fetchall()) != 2:
+        return None
+    original, original_marks, _ = _assessment(cur, teacher_id, aid, current["class_id"])
+    before = next((s for s in original["skills"] if number in s["questions"]), None)
+    result = {"assignment_id": aid, "question_number": number}
+    if not before:
+        return {**result, "gaps": [{"side": "before", "reason": "no_original"}]}
+    result["skill"] = before["name"]
+    after = next((s for s in current["skills"] if s["code"] == before["code"]
+                  and s["name"].casefold() == before["name"].casefold()), None)
+    gaps = [{"side": "before", **gap} for gap in before["evidence_gaps"]]
+    if after:
+        gaps.extend({"side": "after", **gap} for gap in after["evidence_gaps"])
+    else:
+        gaps.append({"side": "after", "reason": "skill_mismatch" if current["counted"] else "no_marks"})
+    if gaps:
+        return {**result, "gaps": gaps}
+
+    def counts(summary, skill):
+        questions = [q for q in summary["questions"] if q["n"] in skill["questions"]]
+        return {"papers": skill["papers"], "questions": len(questions),
+                "full_credit": sum(q["right"] for q in questions), "marked": skill["marked"]}
+
+    def complete(marks, skill):
+        return set.intersection(*({row["student_id"] for row in marks[n]} for n in skill["questions"]))
+
+    # Compare response totals, never individual growth. Only this
+    # coverage count leaves the comparison, never a roster or matched scores.
+    both = complete(original_marks, before) & complete(current_marks, after)
+    return {**result, "before": counts(original, before), "after": counts(current, after),
+            "complete_on_both": len(both)}

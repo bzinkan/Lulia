@@ -1,0 +1,58 @@
+# Assessment export pilot
+
+Lulia offers a teacher-only QTI 1.2 ZIP for a limited Canvas import trial. The pilot is off by default. Set `LULIA_QTI_PILOT_TEACHERS` to a comma-separated list of teacher UUIDs in an approved test environment. Removing the IDs disables further downloads. Existing downloaded packages contain answer keys and belong in private teacher storage.
+
+A participating teacher opens a completed quiz and chooses the QTI download from the export menu. The authenticated endpoint checks ownership and assessment holds. It builds the package locally without connecting to Canvas, creating a class, publishing, reading student responses or transmitting grades.
+
+The pilot handles 1 to 100 plain-text, single-answer multiple-choice questions with 2 to 10 choices, one clear key and positive whole-number points. It preserves teacher corrections. Supporting passages, visual tasks, rich notation, extra scoring criteria and unsupported question types require a different format. Use the existing Word or PDF export for those quizzes.
+
+[Canvas documents QTI import](https://community.instructure.com/en/instructure/kb/articles/660996-unknown). The format follows the [1EdTech QTI 1.2 assessment guidance](https://www.imsglobal.org/question/qtiv1p2/imsqti_asi_bestv1p2.html) and its [multiple-choice example](https://www.imsglobal.org/question/qtiv1p2/imsqti_litev1p2.html). Local ZIP and XML tests verify the manifest, item order, choices, Unicode, corrected keys, points and access controls. They do not establish Canvas acceptance. Before expanding access, import a fictional package into the intended sandbox quiz engine and compare the directions, every choice, point values, key, scoring and student preview. Keep it unpublished during review.
+
+Google Forms is a separate integration. Lulia requests an unpublished draft using the [Forms create API](https://developers.google.com/workspace/forms/api/reference/rest/v1/forms/create). Missing drawings, refused items or unsuccessful publication withhold the student link. Invalid point values stop creation. Review the draft in Forms before sharing. The offline regression suites use mocked Google responses and no external accounts.
+
+```sh
+python -m pytest tests/test_qti.py tests/test_export_fidelity.py tests/test_quiz_to_google_form.py
+```
+
+Run the complete suite in the local Compose stack for the route tests.
+
+## Moodle question bank
+
+The separate Moodle XML download is disabled by default. In an authorized test environment, set `LULIA_MOODLE_PILOT_TEACHERS` to the comma-separated IDs of participating teachers. The Canvas setting does not grant Moodle access. Removing access stops new downloads. Keep existing files private because they include answers.
+
+The [exporter](../src/lms_agents/tools/moodle_xml.py) uses an ungraded description for instructions and plain-text, single-answer multiple-choice questions. Teachers should check unsupported assets or grading rules before exporting. The export stays local and does not create or publish an assignment. The [tests](../tests/test_moodle_xml.py) exercise the generated XML and access checks.
+
+For the sandbox pilot, use a fictional class, import the XML into a private question bank, then build an unpublished quiz. Include the description, compare order and point values, preview all choices and check a known right and wrong response. Verify the final quiz total separately. Record the Moodle version and differences before expanding access. See the Moodle documentation on [question XML](https://docs.moodle.org/503/en/Moodle_XML_format) and [descriptions](https://docs.moodle.org/503/en/Description_question_type).
+
+## Schoology and Teams handoffs
+
+Both downloads start disabled. Set `LULIA_SCHOOLOGY_PILOT_TEACHERS` or `LULIA_TEAMS_PILOT_TEACHERS` to the comma-separated teacher UUIDs for that pilot in an authorized sandbox. Neither switch enables another destination. Removing a teacher stops new downloads. The archives already downloaded contain answers and must stay private.
+
+The [shared quiz check](../src/lms_agents/tools/quiz_transfer.py) accepts 1–100 numbered single-answer multiple-choice items with 2–10 distinct plain-text choices each. It checks the teacher-corrected key and whole-number points. Use a different format for supporting passages, artwork, rich equations, rubrics or manual scoring. A quiz on hold cannot be downloaded. Lulia never signs into either service, imports, publishes, assigns or returns grades. The teacher controls each transfer.
+
+### Schoology Personal Resources
+
+The [Schoology exporter](../src/lms_agents/tools/schoology.py) writes a Common Cartridge 1.3 file with one QTI assessment and its key. Each item must be worth one point. PowerSchool describes point resets for its [legacy cartridge converter](https://uc.powerschool-docs.com/en/schoology/latest/common-cartridge-converter). Until direct 1.3 scoring has been checked in a private course, this pilot refuses weighted quizzes. Keep the title within 200 characters and other fields within 4,000 characters each. Avoid emoji and confirm the school still offers [tests and quizzes](https://uc.powerschool-docs.com/en/schoology/latest/test-and-quiz-question-types).
+
+1. In a fictional class, prepare a two-question quiz with one correct answer in each position. Download the private `.imscc` file.
+2. Under [Personal Resources](https://uc.powerschool-docs.com/en/schoology/latest/personal-resources), use the additional options menu to import Common Cartridge 1.3 into a new private collection. Keep the cartridge intact.
+3. Check directions, punctuation, question order, choices and the key. If the school permits a private test course, preview there with no students enrolled. Verify two correct answers earn two points and one wrong earns one. Leave the quiz unpublished.
+
+A local fictional two-item cartridge passed the manifest and assessment XML schemas in the [1EdTech 1.3 specification](https://www.imsglobal.org/cc/index.html). See the [implementation guide](https://www.imsglobal.org/cc/ccv1p3/imscc_Implementation-v1p3.html). Schoology import behavior still requires the sandbox checks above.
+
+### Microsoft Forms and Teams for Education
+
+The [Teams exporter](../src/lms_agents/tools/teams_quiz.py) creates a private ZIP. Pilot limits are 90 characters for the title, 500 for directions, 1,000 per single-line question and 300 per single-line choice. Microsoft documents a 10 MB import limit and excludes US Government Clouds from [Forms Quick Import](https://support.microsoft.com/en-gb/forms/convert-a-word-or-pdf-form-or-quiz-to-microsoft-forms).
+
+1. Download a fictional two-question quiz worth two and three points. Unzip privately. In Forms choose **Quick Import**, **Upload from this device**, then only `Import into Forms.docx` and **Quiz**. Keep `Private - scoring checklist.txt` and the ZIP off the upload screen.
+2. Choose **Start review** and resolve every conversion warning. Check the directions and each choice against the Word file. Use the private checklist to enter correct answers and point values. Preview all correct, then just the second correct, and verify totals of five and three.
+3. In a fictional class team, use [Assignments, Create, New Quiz](https://support.microsoft.com/en-gb/education/assignments/assign-quizzes-to-students-through-microsoft-teams) to select the reviewed quiz. Check the class and settings, then stop before assigning.
+
+### Verification before widening access
+
+[Local tests](../tests/test_assessment_handoffs.py) read back the manifest, choices and scoring rules, parse the import document separately from its key and check access and quiz holds. They do not exercise either provider. For each sandbox, record the date, product version where shown, supported import options, warnings and any lost formatting or scoring. Repeat after correcting an answer and verify that only the fresh download has the new key. Keep identifying information and private keys out of the report. Leave the pilot disabled where any required check fails.
+
+```sh
+python -m pytest tests/test_assessment_handoffs.py tests/test_qti.py tests/test_moodle_xml.py tests/test_export_fidelity.py -p no:cacheprovider
+node --test dashboard/tests/exportReview.test.mjs
+```

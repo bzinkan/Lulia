@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **Student copies across destinations** (2026-12-19). Preserve measurement units in student presentations. Keep the study guide’s vocabulary and worked diagram together. Apply quiz timing and teacher-only visibility to PDF, Word and Google Forms. A Forms draft now includes accessible reference rows before the questions that need them. Unsupported worked diagrams in a guide need Word or PDF.
+
+- **Garden unit and print checks** (2026-12-19). Retry individual materials with the original homework nights and quiz time. Draw paired grids at one scale and give students countable edge marks. Keep teacher examples off class copies, print the quiz reference beside the tasks that need it and leave room for written reasoning. [Live review and remaining checks](docs/K12_ROADMAP_STATUS.md#five-day-generation-check).
+
+- **Safer unit review and editable quizzes** (2026-12-19). Check alternate answers separately from the printed page. Reject stale retries after a grade or subject change. Keep selected homework nights through revisions and shorter weeks. Reserve space above Word footers and keep sketch prompts with their drawing space.
+
+- **One request for a teaching week** (2026-12-19). Create recognizes longer course names, instructional weeks, and named quiz days. An illustrated five-day preview plans visuals once. After approval, eligible jobs reuse the verified instructional constraints. Named rectangle grids come from the lesson table. Outlines with explicit homework nights keep those days in printed and Word packets. Week Plan can retry a private material with a blocking review while preserving the original and the other jobs.
+
+- **Early reading and world languages** (2026-12-19). Separate adult instructions from the words a child decodes. Keep explicitly oral short responses free of handwriting lines in printed and Word quizzes. Explain how to respond aloud in Google Forms and leave grading to the teacher. Preserve Spanish “Puedo” objectives, check Spanish quiz durations and give writers and reviewers the same expectations for model conversations.
+
+- **Five-day practice and quiz review** (2026-12-19). Check printed examples and sentence starters for answers before releasing practice or adapted copies. Limit help-only revisions to the affected fields. Keep the last study question with its checklist, leave writing lines on single-question explanation nights, match the quiz to its scheduled block and suppress duplicate grading guidance. Teacher download notes now identify the checks to perform without exposing checker text.
+- **Class print and accessible exports** (2026-12-19). Save or remove a practice worksheet print size for one class and override it for one request. Keep larger individual supports. Add Office descriptions for structured shapes, angles, plots, diagrams, maps, matching and picture choices. Add wording checks for 623 Florida benchmarks to the read-only standards review.
+
+- **Lesson follow-through** (2026-12-19). Print a source table on each cut-apart vocabulary card. Keep guided practice directions intact, suppress obsolete prompts on reduced worksheets and give each package writer the related steps from the approved lesson.
+
+- **Complete units and visual editing** (2026-12-19). Review shared observation tables before generation. Keep the same rows available to writers and independent checkers through Friday. Compare color and line art across an unused science pack, update linked copies together and undo the change. Save writing space for one worksheet or remember it for the class.
+
+- **Package review** (2026-12-18). Check printed homework schedules during generation and again at download. Compare student-facing descriptions alongside worksheet previews, verify the selected question on every linked copy and restrict Library excerpts to approved packages.
+
+- **Linked visual edits and teacher review** (2026-12-18). Review every affected worksheet and shorter copy before one reversible pack edit. Choose shared science diagrams in Week Plan, add writing space, and inspect private first-question samples in Library. Grades explains missing evidence and key changes. The offline collection includes 16 additional diagram drafts.
+
+- **Live package trial** (2026-12-18). Fixed projection checks for claims above diagrams, repairs that could duplicate slides, missing printable checkboxes and currency blanks mistaken for math markup. Read the [scope, results and funding record](docs/K12_FIELD_TRIAL.md#complete-package-repeats).
+
+- **Complete lessons and units** (2026-12-18). Describe a lesson or a two-to-five-day unit in Create. Review the outline, appearance, teaching dates and support copies before approval. Download class files separately from teacher materials and retry an individual failed resource. [Walkthrough and limits](docs/CREATE_PACKAGES.md)
+
+- **Visual editing** (2026-12-18). Compare an eligible worksheet diagram, photo or replacement illustration before saving a revision. Save eligible unused package worksheets back to Week Plan with undo. The offline teaching review tool includes 50 reference tables across 48 subject and grade-band combinations.
+
+- **Teacher-directed export pilots** (2026-12-18). Added restricted Schoology and Teams handoffs with local file checks. Live compatibility testing remains open. [Pilot procedures](docs/ASSESSMENT_EXPORT_PILOT.md)
+
+- **Lesson planning and review.** Teachers can revise the outline before approving a Week Plan, include four more material types and save per-question worksheet layout changes in Create. Added separate educational, visual and checking models, independent activity review, diagram hit testing and source comparisons for selected Ohio and Florida standards. The [14-phase status](docs/K12_ROADMAP_STATUS.md) lists open work and release gates.
+
+- **K–12 classroom preview.** Added four public lesson collections, teacher-controlled worksheet appearances and class preferences, shared Week Plan teaching details and a Grades follow-up preview. Improved adaptation checks, standards scoping, export checks and the disabled-by-default QTI pilot. Active writing and review now use the shared OpenAI client. See [trial results, limitations and rollout gates](docs/K12_FIELD_TRIAL.md).
+
 - **Reader 1.5.0** (2026-12-17). Reader recognizes the OptionC class list, loaded gradebook and grade entry form. Other reports open with suggested names, assignment and score scale. Review the class and assignments together in Lulia. Switch sources on mixed pages, save an HMH lesson directly and look for the same three books as on the dashboard.
 
 - **Reader 1.4.0 for OptionC** (2026-12-17). Confirm different class and assignment labels, optionally remember a class in this Chrome profile and review each existing grade before replacing it. The teacher saves the changes in OptionC.

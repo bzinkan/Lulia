@@ -61,7 +61,7 @@ function TeacherBilling({ teacher }) {
     <div className={styles.workspace}>
       <header className={styles.header}>
         <div className={styles.heading}><img src="/icons/calculator.png" alt="" /><div>
-          <h1 className={styles.title}>Billing &amp; Credits</h1><p className={styles.lead}>View your balance or add a one-time credit pack.</p>
+          <h1 className={styles.title}>Billing &amp; Credits</h1><p className={styles.lead}>{packPurchasesAvailable ? 'View your balance or add a one-time credit pack.' : 'View your plan and credit balance.'}</p>
         </div></div>
         {billing && <div className={styles.actions}>
           {billing.upgrade_tier && !manageSubscription && <button className={'action-primary ' + styles.button}
@@ -84,14 +84,14 @@ function TeacherBilling({ teacher }) {
             </div>
             <div className={styles.planBlock}>
               <p className={styles.planLabel}>Available credits</p>
-              <p className={styles.planValue}>{quantity.format(remaining)}</p>
+              <p className={styles.planValue}>{Number.isFinite(remaining) ? quantity.format(remaining) : 'Unavailable'}</p>
               <p className={styles.hint}>Shared across all your classes and periods.</p>
             </div>
           </section>
           <section className={styles.section}>
-            <div className={styles.sectionHeading}><h2>Buy more credits</h2></div>
-            <p className={styles.hint}>Purchased credits carry over between billing cycles.</p>
-            <div className={styles.packs}>
+            <div className={styles.sectionHeading}><h2>{packPurchasesAvailable ? 'Buy more credits' : 'Credit packs'}</h2></div>
+            {data.packs.length > 0 && <p className={styles.hint}>Purchased credits carry over between billing cycles.</p>}
+            {data.packs.length > 0 && <div className={styles.packs}>
               {data.packs.map(pack => <article className={styles.pack} key={pack.id}>
                 <h3>{quantity.format(pack.credits)} <small>credits</small></h3>
                 <p className={styles.price}>{currency.format(pack.price_cents / 100)}</p>
@@ -101,7 +101,7 @@ function TeacherBilling({ teacher }) {
                   {checkout === pack.id ? 'Opening checkout…' : 'Buy ' + quantity.format(pack.credits) + ' credits'}
                 </button>
               </article>)}
-            </div>
+            </div>}
             {!packPurchasesAvailable && <p className={styles.hint + ' mt-3'}>Credit purchases are currently unavailable.</p>}
           </section>
           {data.usage.length > 0 && <section className={styles.section}>

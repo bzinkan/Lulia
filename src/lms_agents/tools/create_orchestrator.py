@@ -28,10 +28,11 @@ from uuid import uuid4
 
 from psycopg2.extras import Json, RealDictCursor
 
-from src.lms_agents.crews.assignment_crew import HAIKU, _call_claude, _extract_json, _get_client
+from src.lms_agents.tools.model_roles import model_for
+from src.lms_agents.crews.assignment_crew import _call_claude, _extract_json, _get_client
 from src.lms_agents.tools import humanities_sources as humanities
 from src.lms_agents.tools import create_video
-from src.lms_agents.tools import chat_pictures, create_catalog, create_slides, key_terms, sheet_level, today_lesson, topic_standards
+from src.lms_agents.tools import chat_pictures, class_supports, create_catalog, create_slides, key_terms, sheet_level, today_lesson, topic_standards
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.student_support import StudentSupport
 from src.lms_agents.tools import assessment_flow, assessment_plan as assessment_design
@@ -47,7 +48,7 @@ log = logging.getLogger(__name__)
 THREAD_LIMIT = 20
 CODE_LIMIT = 4
 SHELF_LIMIT = 3
-INTENT_MODEL = HAIKU
+INTENT_MODEL = model_for("intent")
 
 # Formats a teacher can ask for from the chat (all render from one content JSON).
 # A warm-up (Phase 140) is the half page Next Week makes (Phase 117): from a lesson it reviews the lesson before.
@@ -238,7 +239,7 @@ def only_google_request(text: str) -> bool:
 
 
 def count_from_text(text: str) -> int | None:
-    m = _COUNT_RE.search(text or "")
+    m = _COUNT_RE.search(class_supports.ROW_INSTRUCTION.sub("", " ".join((text or "").split())))
     if not m:
         return None
     n = int(m.group(1))
@@ -495,7 +496,7 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: 
         "- none: the message asks for nothing to be made or changed (a thank you, a comment, a question about Lulia). "
         "Naming a topic is always a request, so it is never none.\n"
         "- grade and subject only when the message states them; template_id only when the message names a "
-        "format; question_count only when stated.\n"
+        "format; question_count only for an explicit total, never a number of problems per row.\n"
         "- key_terms: the teacher asks for key terms, vocabulary, a word list or terms and definitions. topic = what "
         "they are for (the unit, the lesson or the topic), never the words \"key terms\" or \"definitions\"."
         + ("\n- A picture shows what they want made or how it should look. topic = what their words name; when "
@@ -516,6 +517,8 @@ def intent_llm(client, message: str, ctx: dict, artifact: dict | None, picture: 
         parsed["question_count"] = int(parsed["question_count"]) if parsed.get("question_count") else None
     except (TypeError, ValueError):
         parsed["question_count"] = None
+    if parsed["question_count"] in (1, 2) and class_supports.ROW_INSTRUCTION.search(" ".join(message.split())):
+        parsed["question_count"] = count_from_text(message)
     return parsed
 
 
@@ -528,6 +531,10 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
     cur.execute(
         "SELECT c.class_id, c.name, c.grade_level, c.subject, c.course_id, t.workspace_environment, "
         "co.name AS course_name, co.subject AS course_subject, c.period, c.template_prefs->>'print_look' AS print_look, "
+        "c.template_prefs->'instructional_supports' AS instructional_supports, "
+        "c.template_prefs->>'answer_space' AS answer_space, "
+        "c.template_prefs->>'worksheet_print_size' AS worksheet_print_size, "
+        "c.template_prefs->>'worksheet_columns' AS worksheet_columns, "
         "c.template_prefs->>'level' AS level, c.template_prefs->'question_counts' AS question_counts "
         "FROM classes c JOIN teachers t ON t.teacher_id = c.teacher_id "
         "LEFT JOIN teacher_courses co ON co.course_id = c.course_id AND co.teacher_id = c.teacher_id "
@@ -992,6 +999,7 @@ async def run_turn(
     illustrate_worksheet: bool = False,
     slide_image_style: str | None = None,
     student_support: StudentSupport | None = None,
+    practice_preferences: class_supports.PracticePreferences | None = None,
     no_standards: bool | None = None,
     pictures: list[str] | None = None,
     upload: dict | None = None,
@@ -1058,7 +1066,11 @@ async def run_turn(
                     raise CreateError("This thread belongs to a different period.")
                 ctx.pop("codes", None)
                 ctx.pop("codes_note", None)
+                ctx.pop("practice_preferences", None)
             thread["class_id"] = str(cls["class_id"])
+            # Keep the choice across a clarification, but never carry it into a different class.
+            if practice_preferences and not video_turn and action in (None, "make", "from_day", "from_standard"):
+                ctx["practice_preferences"] = practice_preferences.model_dump(exclude_none=True)
             ctx["class_id"] = str(cls["class_id"])
             ctx["grade"] = grade_label(cls.get("grade_level")) or ctx.get("grade")
             subject = cls.get("course_subject") if ctx["studio_course"] else None
@@ -1719,6 +1731,7 @@ async def run_turn(
                 reply = _message("lulia", f"{code_note or ''} What is the topic?".strip(), kind="clarify")
                 thread["messages"].append(reply)
                 return _finish(conn, thread, ctx, reply, artifacts)
+            previous_topic = ctx.get("topic")
             ctx["topic"] = topic
             if (ctx.get("lesson") or {}).get("topic") != topic:
                 ctx.pop("lesson", None)                 # another topic is not that HMH lesson any more
@@ -1738,6 +1751,10 @@ async def run_turn(
                 named = pic["template"]                 # a quiz shown is a quiz made, unless the words say otherwise
             if not named and ctx.get("template_id") in MAKE_TEMPLATES and action not in FROM_ACTIONS:
                 named = ctx["template_id"]              # slides made before are not what the next topic is for
+            # A typed request changes the context before practice_count sees it. Only
+            # carry a pending count into another request for that same topic and format.
+            if previous_topic != topic or ctx.get("template_id") != (named or "worksheet"):
+                ctx.pop("question_count", None)
             ctx["template_id"] = named or "worksheet"
             if not terms:
                 ctx.pop("key_terms_said", None)
@@ -1870,8 +1887,7 @@ async def run_turn(
                 count = _warm_up_count(asked_count, ctx, cls)
                 ctx["template_id"], ctx["topic"] = tid, topic
             else:
-                count = asked_count or ctx.get("question_count") \
-                    or (get_template_config(tid) or {}).get("default_question_count") or 10
+                count = practice_count(tid, asked_count, ctx, cls)
                 ctx["template_id"], ctx["question_count"], ctx["topic"] = tid, int(count), topic
             # The find turn's match stands, an empty one included: "no standard
             # fits" is an answer, and re-matching could only repeat it.
@@ -1884,6 +1900,7 @@ async def run_turn(
             codes = ctx["codes"] if "codes" in ctx else match_codes(cur, topic, ctx, teacher_id)
             ctx["codes"] = codes
             note = ctx.get("codes_note")
+            print_look = (cls or {}).get("print_look")
             payload = {
                 "work_order_id": f"CREATE-{thread['thread_id'][:8]}-{uuid4().hex[:6]}",
                 "class_id": thread.get("class_id"),
@@ -1891,7 +1908,7 @@ async def run_turn(
                 "teacher_id": teacher_id,
                 "output_template_id": (ctx.get("slides_sheet") or "worksheet") if slides == create_slides.STUDENT else tid,
                 "output_format": "html",
-                "design_theme": "retro_earth",
+                "design_theme": print_look if print_look in TEACHER_LOOKS else "retro_earth",
                 "standards_ids": [c["code"] for c in codes],
                 # Matched to the topic here, not picked by the teacher: the crew
                 # treats them as serving the topic (and an empty list as "none
@@ -1913,6 +1930,10 @@ async def run_turn(
             if intervention_step:
                 # Library and the material viewer show topic. Keep the teaching step separate.
                 payload["lesson_step"] = intervention_step
+                # A follow-up has its own questions and key. Keep only the validated
+                # reference, separate from revisions and from the writer's prompt.
+                payload["review_origin"] = {"class_id": str(cls["class_id"]), "assignment_id": str(summary_id),
+                                            "question_number": intervention_question}
             if tid not in (GUIDE, KEY_TERMS, "study_guide") and ctx.get("student_support"):
                 payload["student_support"] = ctx["student_support"]
             if plain and cls and cls.get("subject"):
@@ -2006,9 +2027,6 @@ async def run_turn(
                 payload["prepared"] = True
             if browser_material is not None:
                 payload["browser_material"] = browser_material
-                print_look = (cls or {}).get("print_look")
-                if print_look in TEACHER_LOOKS:
-                    payload["design_theme"] = print_look
             if shaped_like:
                 reference = shape_reference(cur, teacher_id, shaped_like)
                 if reference:
@@ -2016,7 +2034,19 @@ async def run_turn(
                     # the reference's structure includes its length; one count, not two
                     count = len(reference["questions"]) or count
                     payload["question_count"] = ctx["question_count"] = int(count)
-            sheet_level.apply(payload, (cls or {}).get("level"))         # the class's own (Phase 132)
+            prefs = cls or {}
+            once = ctx.pop("practice_preferences", None)
+            if (once and cls and tid == "worksheet" and not plain and not video_turn and not mistake_note
+                    and not intervention_step and not payload.get("shape_reference")
+                    and not payload.get("browser_material") and not payload.get("reader_source")
+                    and not payload.get("humanities_activity") and not assessment_plan):
+                override = class_supports.PracticePreferences.model_validate(once)
+                prefs = override.applied(cls, payload["grade_level"], payload["subject"])
+                if override.question_count and not asked_count:
+                    # Do not make this request's count the conversation's default.
+                    count = payload["question_count"] = prefs["question_counts"]["worksheet"]
+            class_supports.apply(payload, prefs, message or topic)
+            sheet_level.apply(payload, prefs.get("level"))
             if assessment_flow.ordinary(payload):
                 settings = assessment_plan or {}
                 if (cls and not plain and not settings.get("skills") and not pinned_codes
@@ -2580,6 +2610,19 @@ def _day_words(value: str) -> str:
     """"2026-12-02" -> "Wednesday, Dec 2"."""
     on = date.fromisoformat(value)
     return f"{on:%A}, {on:%b} {on.day}"
+
+
+def practice_count(tid, asked, ctx, cls):
+    """Prefer this request, then a matching pending turn and the saved practice count."""
+    from src.lms_agents.tools import sheet_counts
+    same = not ctx.get("template_id") or ctx["template_id"] == tid
+    if asked or (same and ctx.get("question_count")):
+        return asked or ctx["question_count"]
+    saved = (cls or {}).get("question_counts")
+    if tid in {"worksheet", "exit_ticket"} and isinstance(saved, dict) and sheet_counts.whole(saved.get(tid)):
+        return sheet_counts.clean_counts(saved, ctx.get("grade") or cls.get("grade_level"),
+                                         ctx.get("subject") or cls.get("subject"))[tid]
+    return (get_template_config(tid) or {}).get("default_question_count") or 10
 
 
 def _warm_up_count(asked: int | None, ctx: dict, cls: dict | None) -> int:

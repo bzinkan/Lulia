@@ -14,6 +14,8 @@ fails, the state's own topics are the units.
 The result is stored in curriculum_calendar with generation_source='ai_generated' and
 behaves like an uploaded pacing guide from then on.
 """
+from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -21,7 +23,6 @@ import os
 import re
 from uuid import uuid4
 
-import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.class_intelligence import _extract_standard_codes, mark_has_curriculum
@@ -33,14 +34,12 @@ from src.lms_agents.tools.standards_match import STATE_NAMES
 
 log = logging.getLogger(__name__)
 
-SONNET = os.environ.get("ANTHROPIC_CURRICULUM_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-)
+SONNET = model_for("curriculum")
 MAX_UNITS = 10
 MAX_UNIT_WEEKS = 18
 
 
-def _get_client() -> anthropic.Anthropic:
+def _get_client() -> OpenAIMessagesClient:
     return get_client(api_key=llm_api_key())
 
 

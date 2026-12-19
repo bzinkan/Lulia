@@ -2,6 +2,15 @@
 // the week strip says. It reads the same days the Calendar reads (GET /teacher-calendar/days), so the two agree.
 import { inLessonOrder } from './materialKinds.mjs';
 
+// Only suggest a prior stack when this class actually has one in its current list.
+export function starterQuestions(items = []) {
+  const hasStack = items.some(item => item.kind === 'stack' || item.kind === 'missing');
+  const first = hasStack ? 'Who is missing from my last stack?'
+    : items.length ? 'What needs my attention first?' : 'How do I plan a lesson from one topic?';
+  return [first, items.some(item => item.kind === 'tomorrow')
+    ? 'Which class needs a sheet for tomorrow?' : 'What do I have planned for tomorrow?'];
+}
+
 /** A day marked as no school, a holiday, a break, a PD day or a snow day. A half day is a school day. */
 export function isOff(day) {
   return !!day?.school && !day.school.is_school_day;

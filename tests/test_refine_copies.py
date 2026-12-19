@@ -22,7 +22,7 @@ from src.lms_agents.tools import assignment_refiner as refiner
 from src.lms_agents.tools import sheet_codes, template_renderer
 from src.lms_agents.tools.create_orchestrator import asks_for_copies
 from tests.test_chat_first_phase1 import (  # noqa: F401 - `stored` is a fixture
-    TEACHER_ID, ScriptedClaude, _inserted, _row, stored,
+    TEACHER_ID, ScriptedClaude, _all_ok, _inserted, _row, stored,
 )
 
 BRIANS_REQUEST = "do not split the warm up on one sheet."
@@ -278,7 +278,7 @@ def test_a_request_with_more_in_it_goes_to_the_model_and_code_keeps_the_copies(s
     edited["questions"][1]["answer"] = "1/4"
     edited["questions"][1]["visual"]["bars"] = [{"numerator": 3, "denominator": 4, "label": "3/4"},
                                                 {"numerator": 1, "denominator": 2, "label": "1/2"}]
-    fake = ScriptedClaude([edited])           # the model wrote no layout: the copies come from the words
+    fake = ScriptedClaude([edited], [_all_ok([edited["questions"][1]])])
     monkeypatch.setattr(refiner, "_call_claude", fake)
 
     out = refiner.refine_assignment(_ticket_row(content), TEACHER_ID,

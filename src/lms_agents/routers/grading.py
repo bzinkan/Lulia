@@ -425,7 +425,7 @@ async def review_submission(
     trouble = trouble_notes.paper_note(questions, items)      # for the teacher only (Phase 102)
     if trouble and trouble.get("focus"):
         try:
-            words = lookup_standard_descriptions(cur, [trouble["focus"]["code"]])
+            words = lookup_standard_descriptions(cur, [trouble["focus"]["code"]], teacher_id=teacher_id, class_id=sub["effective_class_id"])
             trouble["focus"]["words"] = short_words(words.get(trouble["focus"]["code"]) or "") or None
         except Exception:  # noqa: BLE001 - wording is a help, never a failure
             pass

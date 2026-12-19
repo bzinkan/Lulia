@@ -90,6 +90,37 @@ def test_math_the_page_would_print_as_written_is_found():
         assert unreadable_math(fine) == []
 
 
+def test_repeated_currency_response_lines_are_prose_on_paper_and_in_the_checker():
+    from src.lms_agents.crews import assignment_crew as crew
+
+    steps = ["1. First row: $___ / ___ markers = $___ per marker.",
+             "2. Second row: $___ / ___ markers = $___ per marker."]
+    content = {"scaffolds": {"graphic_organizer": {"steps": steps}}}
+    assert crew._detect_unreadable_math(content, None, "worksheet") == []
+    for text in [*steps, "$1.60 / ___ pencils = $____, then $2.10 / ___ pencils = $____.",
+                 "Pay $ ___, save $ .25, spend $____.", "$____.__ − $.50 = $____.__"]:
+        assert unreadable_math(text) == []
+        assert html_math(text) == plain_math(text) == text
+    steps.append(r"Use $x_i$ per marker.")
+    assert any("$x_i$" in issue for issue in crew._detect_unreadable_math(content, None, "worksheet"))
+
+
+def test_currency_blanks_never_mask_math_errors_in_the_same_sentence():
+    for text, marker in [
+        ("$___ then $2^3$", "$2^3$"),
+        ("$___ / ___ = $___ and $x_2$", "$x_2$"),
+        ("$5 ___ x_1 = $2", "$5 ___ x_1 = $"),
+        ("$5 ___ x__2 = $2", "$5 ___ x__2 = $"),
+        ("$5 ___ {x} = $2", "$5 ___ {x} = $"),
+        ("$___$", "$___$"),
+        ("$___ / _ = $___", "$___ / _ = $"),
+        (r"$___ / \frac{1}{2} = $___", r"\frac"),
+        (r"$___ and $___ with \(x \in A\)", r"\(x \in A\)"),
+        (r"$___ and $___ with \(x", r"\("),
+    ]:
+        assert marker in unreadable_math(text), text
+
+
 def test_the_checker_sends_back_a_sheet_that_would_print_raw_latex():
     from src.lms_agents.crews import assignment_crew as crew
     content = {"title": "Vectors", "instructions": "Show your work.",

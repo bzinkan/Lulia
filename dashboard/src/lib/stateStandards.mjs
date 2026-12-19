@@ -2,7 +2,7 @@
 //
 // The note used to promise "<State> state standards" to every teacher, though Lulia holds only some states' lists.
 // It now says one of three things, and never more than Lulia knows:
-//   loaded === true   Lulia has the state's standards, and they are the default.
+//   loaded === true   At least one list has standards. Individual classes may have gaps.
 //   loaded === false  Lulia does not have them yet, and says what it uses meanwhile.
 //   loaded === null   Lulia could not find out (still asking, or the request failed), so it promises neither.
 
@@ -24,7 +24,7 @@ const UPLOAD = ' You can also upload your own standards.';
  */
 export function standardsNote(name, loaded) {
   if (loaded === true) {
-    return { before: 'Your default standards will be ', strong: `${name} state standards`, after: `.${UPLOAD}` };
+    return { before: 'Lulia has ', strong: `${name} state standards`, after: ` for some classes. Check Curriculum for your grade and subject.${UPLOAD}` };
   }
   if (loaded === false) {
     return { before: "Lulia doesn't have ", strong: `${name} standards`, after: ` yet. For now, ${MEANWHILE}.${UPLOAD}` };
@@ -38,4 +38,35 @@ export function standardsNote(name, loaded) {
 /** Settings, after a teacher saves a state Lulia does not have. */
 export function savedWithoutStandards(name) {
   return `Saved. Lulia doesn't have ${name} standards yet. For now, ${MEANWHILE}.`;
+}
+
+/** A state-wide catalog is separate from the edition used by a specific class. */
+export function coverageLine(review) {
+  switch (review?.status) {
+    case 'verified': return `Verified against the ${review.edition} edition`;
+    case 'unverified': return 'State standards · Edition review pending';
+    case 'national_fallback': return 'National standards used for this class';
+    case 'custom': return 'Your uploaded standards';
+    case 'ambiguous': return 'Some codes have conflicting editions or wording. Check the source before using them.';
+    case 'mixed': return 'This selection uses more than one framework';
+    case 'unavailable': return 'No standards selected for this class';
+    default: return '';
+  }
+}
+
+/** Keep automated source comparisons separate from human review. */
+export function publicationLine(review) {
+  const source = review?.publication;
+  if (!source || review.status !== 'unverified') return '';
+  const extra = source.unexpected.length;
+  const match = `${source.matched} of ${source.expected} published codes appear in this list.`;
+  const lines = [match];
+  if (extra) lines.push(`${extra} other ${extra === 1 ? 'code needs' : 'codes need'} review.`);
+  const differences = source.different_wording?.length;
+  if (differences) {
+    lines.push(`The wording differs for ${differences} ${differences === 1 ? 'code' : 'codes'}. Check the state publication before teaching.`);
+  } else if (source.matching_wording === source.expected && !extra) {
+    lines.push('The statements match the source text. Edition review is pending.');
+  }
+  return lines.join(' ');
 }

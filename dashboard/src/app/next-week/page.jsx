@@ -1,6 +1,17 @@
 'use client';
 import styles from './Week.module.css';
 import PlannedHumanities from '@/components/next-week/PlannedHumanities';
+import { CollectionChoices, LessonOutline, SharedDetails, SupportChoices } from '@/components/next-week/LessonOutline';
+import LessonDownloads from '@/components/next-week/LessonDownloads';
+import PracticePreferences from '@/components/PracticePreferences';
+import { ClassAnswerSpace, ClassPrintSize, ClassWorksheetColumns } from '@/components/ClassAnswerSpace';
+import { practiceChoices } from '@/lib/practicePreferences.mjs';
+import { extras, supportProfiles, versionTargets, versionPayload } from '@/lib/lessonCollection.mjs';
+import { packageDefaults, reschedulePackage } from '@/lib/packageRequest.mjs';
+import PackageAppearance from '@/components/next-week/PackageAppearance';
+import SharedDiagrams from '@/components/next-week/SharedDiagrams';
+import PackDiagrams from '@/components/next-week/PackDiagrams';
+import { diagramApproval, diagramScope } from '@/lib/weekDiagrams.mjs';
 import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -62,7 +73,7 @@ import { plainError } from '@/lib/plainError.mjs';
 
 // What the week's builder makes (Phase 84): a worksheet once per lesson and a check every day;
 // student slides (Phase 85) are a separate Chromebook activity once per lesson. Teaching
-// slides are made from a finished sheet after approval.
+// slides may follow the approved lesson or a finished sheet.
 const MATERIALS = [
   { id: 'warm_up', label: 'Warm-up', hint: 'A half page every day, reviewing the lesson before', icon: Sun },
   { id: 'teacher_guide', label: 'Teacher guide', hint: 'What to say, write and ask in direct instruction, with board pictures', icon: Presentation },
@@ -79,6 +90,9 @@ const CLASS_LENGTHS = [30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 100, 
 // How the week's sheets print (Phase 86), kept on the class.
 const PRINT_LOOKS = [
   { id: 'retro_earth', label: 'Standard', hint: 'The grade look.' },
+  { id: 'illustrated', label: 'Illustrated', hint: 'Large type and friendly cut-paper details.' },
+  { id: 'workbook', label: 'Workbook', hint: 'Clear sections and numbered practice.' },
+  { id: 'academic', label: 'Academic', hint: 'Serif text with a restrained title and numbered items.' },
   { id: 'full_colour', label: 'Full colour', hint: 'Drawings and pictures in colour, for a colour printer.' },
   { id: 'ink_saver', label: 'Ink saver', hint: 'Black and white, for the copier.' },
 ];
@@ -100,12 +114,18 @@ const ARTIFACT_ACTIONS = [
   { id: 'add_ell_support', label: 'Add ELL support', icon: Languages },
 ];
 // A guide is changed by saying what to change, below the pack or on its own page (Phase 119).
-const actionsFor = template => (template === 'teacher_guide' ? ARTIFACT_ACTIONS.filter(a => a.id === 'regenerate') : ARTIFACT_ACTIONS);
+const actionsFor = template => (['teacher_guide', 'key_terms', 'slide_deck'].includes(template)
+  ? ARTIFACT_ACTIONS.filter(a => a.id === 'regenerate') : ARTIFACT_ACTIONS);
 
 const TEMPLATE_LABELS = {
   worksheet: 'Worksheet',
   morning_work: 'Morning work',
   homework_packet: 'Homework packet',
+  slide_deck: 'Teaching slides',
+  key_terms: 'Guided notes',
+  study_guide: 'Study guide',
+  task_cards: 'Task cards',
+  vocab_cards: 'Vocabulary cards',
   quiz_test: 'Quiz',
   exit_ticket: 'Exit ticket',
   warm_up: 'Warm-up',
@@ -127,6 +147,9 @@ function orderLabel(order, testPlan) {
   const plan = order?.output_template_id === 'quiz_test' && (order.assessment_plan || order.config?.assessment_plan || testPlan);
   const count = Number(order?.config?.question_count || order?.question_count || plan?.question_count);
   const label = plan ? assessmentLabel(plan.purpose) : templateLabel(order?.output_template_id);
+  if (order?.output_template_id === 'slide_deck') return `${label} · ${count} slides`;
+  if (order?.output_template_id === 'key_terms') return `${label} · ${count} terms`;
+  if (['task_cards', 'vocab_cards'].includes(order?.output_template_id)) return count ? `${label} · ${count} cards` : label;
   return `${label}${count > 0 ? ` · ${count} question${count === 1 ? '' : 's'}` : ''}${plan?.total_points ? ` · ${plan.total_points} points` : ''}`;
 }
 
@@ -167,6 +190,71 @@ function fromInput(value) {
 
 export default function NextWeekPage() {
   return <Suspense fallback={null}><NextWeek /></Suspense>;
+}
+
+function ClassSupports({ classId, settings, disabled, onSaved }) {
+  const [saved, setSaved] = useState(settings.instructional_supports || []);
+  const [selected, setSelected] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState('');
+  const changed = saved.length !== selected.length || saved.some(item => !selected.includes(item));
+
+  async function save(values) {
+    setSaving(true);
+    setNote('');
+    try {
+      const result = await apiFetch('/api/v1/next-week/class-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ class_id: classId, instructional_supports: values }),
+      });
+      const kept = result.instructional_supports || [];
+      onSaved(kept);
+      setSaved(kept);
+      setSelected(kept);
+      setNote(kept.length ? 'Saved for this class.' : 'Cleared for this class.');
+    } catch (error) {
+      setNote(plainError(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <fieldset disabled={disabled || saving} className="mt-5 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+      <legend className="float-left w-full font-bold text-[14px]" style={{ color: 'var(--text-dark)' }}>
+        Remember for this class
+      </legend>
+      <p className="clear-both pt-1 pb-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>
+        New plans and practice can use these choices. Your instructions for a lesson take priority.
+        Existing plans stay as they are.
+      </p>
+      {settings.support_choices.map(({ id, label }) => (
+        <label key={id} className="flex gap-2 items-center py-2 text-[13px]" style={{ color: 'var(--text-dark)' }}>
+          <input type="checkbox" className="size-4 shrink-0" style={{ accentColor: 'var(--action-terracotta)' }}
+            checked={selected.includes(id)}
+            onChange={(event) => {
+              setNote('');
+              setSelected(event.target.checked ? [...selected, id] : selected.filter(item => item !== id));
+            }} />
+          {label}
+        </label>
+      ))}
+      <div className="flex flex-wrap items-center gap-3 mt-2">
+        <button type="button" onClick={() => save(selected)} disabled={!changed || saving}
+          className="rounded-xl px-3 py-2 font-bold text-[13px] disabled:opacity-60"
+          style={{ background: 'var(--action-terracotta)', color: 'white' }}>
+          {saving ? 'Saving…' : 'Save preferences'}
+        </button>
+        {(saved.length > 0 || selected.length > 0) && (
+          <button type="button" onClick={() => save([])} className="py-2 underline text-[13px]"
+            style={{ color: 'var(--text-mid)' }}>Clear supports</button>
+        )}
+      </div>
+      <p role="status" className="text-[13px] mt-2" style={{ color: 'var(--text-mid)' }}>
+        {note || (changed && 'Changes are not saved yet.')}
+      </p>
+    </fieldset>
+  );
 }
 
 function NextWeek() {
@@ -212,6 +300,8 @@ function NextWeek() {
 
 function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePilot, weekStart, setWeekStart, firstDay, setFirstDay, cameBackTo, days, setDays, include, setInclude, savedPlan, changeDay = null }) {
   const [sourceDays, setSourceDays] = useState({});
+  const [collectionExtras, setCollectionExtras] = useState([]);
+  const [practiceDraft, setPracticeDraft] = useState({});
   const [assessmentDraft, setAssessmentDraft] = useState(null);
   const [dna, setDna] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -242,6 +332,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const [periodLength, setPeriodLength] = useState(null);
   const [grouping, setGrouping] = useState([]);
   const [printLook, setPrintLook] = useState('retro_earth');
+  const [packageLook, setPackageLook] = useState('');
+  const [editSchedule, setEditSchedule] = useState(null);
   const [level, setLevel] = useState('on_grade');
   const [counts, setCounts] = useState(null);
   const [hmhUse, setHmhUse] = useState('print');
@@ -253,6 +345,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const [editingLesson, setEditingLesson] = useState(null);
   const standardsAsked = useRef(new Set());
   const [illustratedDays, setIllustratedDays] = useState([]);
+  const [versionChoices, setVersionChoices] = useState({});
+  const [diagramDraft, setDiagramDraft] = useState(null);
   const [boardDay, setBoardDay] = useState(null);
   const [slides, setSlides] = useState({});
   // A week already built, and starting it over (Phase 111)
@@ -308,6 +402,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   }, [activeClassId]);
 
   useEffect(() => { setOwnCard(null); }, [activeClassId, weekDate]);
+  useEffect(() => { setPracticeDraft({}); }, [activeClassId, weekDate]);
 
   useEffect(() => {
     if (!activeClassId) return;
@@ -373,7 +468,11 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   async function reopenWeek(params, wantStart = null) {
     try {
       const data = await apiFetch(`/api/v1/next-week/latest?${new URLSearchParams({ class_id: activeClassId, ...params })}`);
-      if (!data?.plan || !classIsOpen.current || planRef.current) return;
+      if (!classIsOpen.current || planRef.current) return;
+      if (!data?.plan) {
+        if (params.plan_id) setError('This preview is unavailable. Check the selected class and try again.');
+        return;
+      }
       const restored = data.plan;
       const restoredDays = restored.daily_plans || restored.plan_data?.daily_plans || [];
       const dayCount = restoredDays.length;
@@ -386,6 +485,14 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
       setFirstDay(restoredStart);
       if (dayCount >= 1 && dayCount <= 5) setDays(dayCount);
       const shape = restored.day_shape || restored.plan_data?.day_shape;
+      if (!data.pack && shape?.package_request) {
+        const defaults = packageDefaults(restored);
+        setIllustratedDays(defaults.images);
+        setVersionChoices(defaults.copies);
+        setNote((restored.focus || restored.plan_data?.focus)?.note || '');
+        setPreferPacing(false);
+      }
+      setCollectionExtras(shape?.collection_additions || []);
       setAssessmentDraft(shape?.assessment_plan || null);
       const materials = (shape?.include || []).filter(id => MATERIALS.some(m => m.id === id));
       if (materials.length) setInclude(materials);
@@ -401,8 +508,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           poll(restored.plan_id);
         }
       }
-    } catch {
-      // The page works without the stored week; the teacher can build the preview again.
+    } catch (error) {
+      if (params.plan_id && classIsOpen.current) setError(plainError(error));
     }
   }
 
@@ -418,7 +525,17 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const dailyPlans = plan?.daily_plans || plan?.plan_data?.daily_plans || [];
   const pacedPreview = dailyPlans.some(day => day.pacing_lesson);
   const generatedAssignments = pack?.assignments || plan?.generation_progress?.assignments || [];
-  const shareable = generatedAssignments.filter(item => !item.release_blocked);
+  const shareable = generatedAssignments.filter(item => !item.release_blocked && !['slide_deck', 'teacher_guide'].includes(item.template));
+  const targets = versionTargets(dailyPlans, plan);
+  const selectedVersions = versionPayload(targets, versionChoices);
+  const diagramScopeId = diagramScope(plan, activeClassId);
+  const canPickDiagrams = Boolean(!pack && plan?.plan_id && !plan?.reader_lesson_date
+    && !Object.keys(plan.humanities_days || {}).length && !plan.figures
+    && /scien|biolog|chemis|physic|earth|life|ecolog|geolog|astronom|anatom|environment/i.test(activeClass?.subject || '')
+    && dailyPlans.some(day => day.work_orders?.some(o =>
+      ['worksheet', 'warm_up', 'quiz_test', 'student_slides', 'teacher_guide', 'exit_ticket', 'fluency', 'challenge'].includes(o.output_template_id))));
+  const diagrams = canPickDiagrams ? diagramApproval(diagramDraft, diagramScopeId, activeClassId) : {};
+  const copyCount = selectedVersions.reduce((total, item) => total + item.profiles.length, 0);
   const focusUnits = focus?.units || [];
   const chosenUnit = focusUnits.find(u => u.unit_id === unitId) || null;
   const pacing = focus?.pacing;
@@ -427,6 +544,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const pacingDates = pacing?.days.map(day => day.date) || [];
   const savedFocus = plan?.focus || plan?.plan_data?.focus;
   const savedShape = plan?.day_shape || plan?.plan_data?.day_shape;
+  const packageMode = savedShape?.package_request?.mode;
+  const restartEmpty = packageMode && pack?.status === 'failed' && !generatedAssignments.length;
   const draftUsesPacing = savedFocus ? Boolean(savedFocus.pacing_days) : usePacing;
   const draftFocusReady = draftUsesPacing ? Boolean(pacing) : Boolean(savedFocus?.unit_id || savedFocus?.note || legacyFocusReady());
 
@@ -457,11 +576,14 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const focusReady = usePacing ? plannedSlots.length > 0 : legacyFocusReady() && span.count > 0;
   const weekBuilt = Boolean(built?.built && built.week === weekDate);
   const previewStart = plan && !pack ? planStart(plan, dailyPlans, weekDate) : null;
-  const replaced = weekBuilt && previewStart ? replacing(built, previewStart) : null;
+  const replaced = !packageMode && weekBuilt && previewStart ? replacing(built, previewStart) : null;
   const keptDays = weekBuilt && plan?.replace_from ? daysBefore(built, plan.replace_from) : [];
-  const planningBusy = busy || revising || approving;
+  const planningBusy = busy || revising || approving || packBusy;
   const testDays = include.includes('quiz_test');
-  const assessment = assessmentPlan(assessmentDraft, { grade: activeClass?.grade_level, level, quizCount: counts?.quiz_test });
+  const showPractice = !plan && !pack && counts && !Object.keys(sourceDays).length;
+  const practiceChoicesForWeek = include.includes('worksheet') ? countChoices.worksheet : undefined;
+  const once = showPractice ? practiceChoices(practiceDraft, { worksheet: include.includes('worksheet'), choices: practiceChoicesForWeek }) : undefined;
+  const assessment = assessmentPlan(assessmentDraft, { grade: activeClass?.grade_level, level: once?.level || level, quizCount: counts?.quiz_test });
   const canPreview = !planningBusy && focus !== null && include.length > 0 && focusReady && !(testDays && assessment.error);
   const canRevise = Boolean(plan?.plan_id) && !approving && !pack;
   // The textbook's own lessons this week, and the sheets Lulia makes in their place (Phase 127).
@@ -576,6 +698,10 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     }
     setScheduleFeedback(null);
     setIllustratedDays([]);
+    setVersionChoices({});
+    setDiagramDraft(null);
+    setPackageLook('');
+    setEditSchedule(null);
     planRef.current = null;
     setPlan(null);
     setPack(null);
@@ -772,13 +898,17 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   // A built pack changes by message too (Phase 118): its sheets, and since Phase 197 the lesson of a day the teacher
   // names. The days on screen follow the pack: a changed lesson, and the sheets a day gained or lost. New sheets are
   // watched until made.
-  async function changePack(path, body) {
+  async function changePack(path, body, reportProblem = setError) {
     const planId = pack?.plan_id;
     if (!planId || packBusy) return false;
     setPackBusy(true); setError(null);
     try {
       const result = await apiFetch(`/api/v1/next-week/${planId}/pack/${path}`, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
       if (!classIsOpen.current) return true;
+      if (path === 'diagrams' && (!result?.applied || result.pack?.plan_id !== planId)) {
+        reportProblem('Reopen Week Plan to check whether your diagram changed.');
+        return false;
+      }
       setPack(result.pack);
       const stored = result.pack?.plan_data;
       if (Array.isArray(stored?.daily_plans)) {
@@ -790,9 +920,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
         setApproving(true);
         poll(planId);
       }
-      return true;
+      return path === 'diagrams' ? result.pack : true;
     } catch (e) {
-      setError(plainError(e));
+      reportProblem(plainError(e));
       return false;
     } finally {
       setPackBusy(false);
@@ -834,6 +964,15 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
     }
   }
 
+  function chooseCollection(length) {
+    if (planningBusy || plan || pack || !availableDayCount) return;
+    // This is a draft for the selected dates. Never replace the class defaults.
+    setDays(Math.min(length, availableDayCount));
+    setInclude([...new Set([...include, ...MATERIALS.map(item => item.id)])]);
+    if (!Object.keys(sourceDays).length) setCollectionExtras(extras.map(([id]) => id));
+    resetPreview();
+  }
+
   function toggleMaterial(id) {
     const next = include.includes(id) ? include.filter(x => x !== id) : [...include, id];
     setInclude(next);
@@ -844,7 +983,6 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   async function saveClassSettings(change) {
     if (change.period_length_minutes) setPeriodLength(change.period_length_minutes);
     if (change.grouping) setGrouping(change.grouping);
-    if (change.print_look) setPrintLook(change.print_look);
     if (change.level) setLevel(change.level);
     if (change.hmh_use) setHmhUse(change.hmh_use);
     if (change.question_counts) setCounts(prev => ({ ...prev, ...change.question_counts }));
@@ -946,7 +1084,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   async function preview(replaceFrom = null, change = null) {
     const proposal = change?.proposal;
     const first = proposal?.firstDay || startDate;
-    const paced = proposal ? draftUsesPacing : usePacing;
+    const updatingPackage = proposal && savedShape?.package_request;
+    const paced = updatingPackage ? false : proposal ? draftUsesPacing : usePacing;
     const target = proposal ? scheduleFor(first, proposal.teachingDays, paced) : schedule;
     const materials = (proposal ? savedShape?.include || include : include).filter(id => MATERIALS.some(item => item.id === id));
     const assessmentForWeek = materials.includes('quiz_test')
@@ -977,6 +1116,8 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           week_start: weekDate,
           days: paced ? target.span.span : previewDayLimit(weekDate, target.dates),
           include: materials,
+          practice_preferences: proposal ? savedShape?.practice_preferences : once,
+          collection_additions: Object.keys(sourceDays).length ? [] : (proposal ? savedShape?.collection_additions : collectionExtras),
           ...(assessmentForWeek ? { assessment_plan: assessmentForWeek } : {}),
           humanities_selections: sourcePilot && supportsHumanities(activeClass) ? plannedDays(target.dates)
             .map(d => sourceDays[d.key]).filter(item => item && !keptKeys.has(item.day)) : [],
@@ -991,11 +1132,25 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           practice: practice.filter(line => !keptKeys.has(line.day)),
           ...(starts ? { replace_from: starts } : {}),
           ...(proposal ? { expected_dates: proposal.dates } : {}),
+          ...(updatingPackage ? {
+            ...reschedulePackage(updatingPackage, proposal.dates),
+            replace_from: undefined, collection_additions: [], assessment_plan: undefined,
+            print_look: packageLook || savedShape.print_look || printLook,
+          } : {}),
         }),
       });
       if (!classIsOpen.current) return;
       if (proposal) {
         resetPreview();
+        if (updatingPackage) {
+          const defaults = packageDefaults(data);
+          setIllustratedDays(defaults.images);
+          setVersionChoices(defaults.copies);
+          const url = new URL(window.location.href);
+          url.searchParams.set('plan', data.plan_id);
+          url.searchParams.set('week', weekDate);
+          window.history.replaceState(null, '', url.pathname + url.search);
+        }
         setFirstDay(proposal.firstDay);
         setDays(proposal.teachingDays);
         setPreferPacing(paced);
@@ -1013,6 +1168,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
       }
       planRef.current = data;
       setPlan(data);
+      setPracticeDraft({});
     } catch (e) {
       if (!classIsOpen.current) return;
       if (proposal) setScheduleFeedback({ ...change, error: plainError(e) });
@@ -1027,12 +1183,18 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   }
 
   async function approve() {
-    if (!plan?.plan_id || revising) return;
+    if (!plan?.plan_id || revising || approving || diagrams.problem || (packageMode && pack && !restartEmpty) || (!pack && copyCount > 40)) return;
     setApproving(true); setError(null);
     try {
       await apiFetch(`/api/v1/next-week/${plan.plan_id}/approve`, {
         method: 'PUT',
-        body: JSON.stringify({ sync_to_classroom: false, illustrated_worksheet_days: illustratedDays, replace_built: Boolean(replaced) }),
+        body: JSON.stringify({ sync_to_classroom: false, replace_built: Boolean(replaced),
+          ...(restartEmpty && { revision: plan.revision ?? 0 }),
+          ...(diagrams.payload && { shared_diagrams: diagrams.payload }),
+          ...(!pack ? { revision: plan.revision ?? 0, collection_versions: selectedVersions,
+            ...((packageLook || packageMode) && { print_look: packageLook || savedShape.print_look || printLook }),
+            illustrated_worksheet_days: illustratedDays.filter(id => dailyPlans.some(d => d.day === id
+              && d.work_orders?.some(o => o.output_template_id === 'worksheet'))) } : {}) }),
       });
       await poll(plan.plan_id);
     } catch (e) {
@@ -1109,13 +1271,14 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
           <WeekNav weekStart={weekStart} disabled={planningBusy} onOpen={openWeek} />
           <p className={styles.dates}>
             {fromDay && <span>From {fromDay}</span>}
-            <span>{usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}</span>
+            <span>{packageMode ? (packageMode === 'unit' ? 'Complete unit' : 'Complete lesson')
+              : usePacing ? 'Pacing map' : 'Library-first, quality-checked pack'}</span>
           </p>
           <Link href={`/calendar?week=${weekDate}`} className={styles.calendar}>
             <CalendarDays size={15} aria-hidden="true" /> See it on the Calendar
           </Link>
         </div>
-        <div className={styles.actions}>
+        {!packageMode && <div className={styles.actions}>
           <Link href="/library"
             className="action-secondary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
             <Upload className="w-4 h-4" /> Add materials
@@ -1126,7 +1289,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : weekBuilt ? <RefreshCw className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
             {busy ? 'Building your week...' : weekBuilt ? 'Start this week over' : 'Build preview'}
           </button>
-        </div>
+        </div>}
       </header>
 
       {error && (
@@ -1136,25 +1299,25 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
       )}
 
       {/* From Thursday, or once this week is built, next week is the first thing offered. */}
-      <NextWeekLead classId={activeClassId} weekStart={weekStart} built={weekBuilt} disabled={planningBusy} onOpen={openWeek} />
+      {!packageMode && <NextWeekLead classId={activeClassId} weekStart={weekStart} built={weekBuilt} disabled={planningBusy} onOpen={openWeek} />}
 
       {startingOver && (
         <StartOverDialog built={built} weekDate={weekDate} start={startDate} onClose={() => setStartingOver(false)} onStart={preview} />
       )}
-      {weekBuilt && !busy && !approving && !pack && (
+      {!packageMode && weekBuilt && !busy && !approving && !pack && (
         <BuiltWeekBanner built={built} preview={previewStart} disabled={planningBusy} onKeep={keepBuilt} />
       )}
 
-      {!pack && built && built.week === weekDate && !built.built && (
+      {!packageMode && !pack && built && built.week === weekDate && !built.built && (
         <WeekRecap classId={activeClassId} weekDate={weekDate} disabled={planningBusy} onSaved={recapSaved} />
       )}
 
-      {!pack && (
+      {!pack && !packageMode && (
         <PlanAhead classId={activeClassId} weekDate={weekDate} disabled={planningBusy} refreshKey={aheadRefresh}
           onOpenWeek={openAheadWeek} onPlanChanged={aheadChanged} />
       )}
 
-      <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />
+      {!packageMode && <GoogleRecommendations classId={activeClassId} onAddToNextWeek={applyPlanningEvidence} disabled={planningBusy} />}
       {pendingEvidence && (
         <section className="rounded-card border border-[var(--border)] bg-[var(--warm-card)] p-4" aria-label="Pending planning evidence">
           <h2 className="font-serif text-lg">Fit the suggestion into your note</h2>
@@ -1171,6 +1334,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
         </section>
       )}
 
+      {!packageMode && <>
       <section aria-labelledby="week-focus-title" className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h2 id="week-focus-title" className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>
@@ -1364,10 +1528,49 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               </p>
             </div>
           )}
+          {activeClassId && focus?.class_settings?.support_choices?.length > 0 && (
+            <ClassSupports key={activeClassId} classId={activeClassId} settings={focus.class_settings}
+              disabled={planningBusy} onSaved={instructional_supports => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, instructional_supports },
+              }))} />
+          )}
+          {activeClassId && focus?.class_settings?.worksheet_columns && (
+            <ClassWorksheetColumns key={`columns-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.worksheet_columns}
+              disabled={planningBusy} onSaved={worksheet_columns => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, worksheet_columns },
+              }))} />
+          )}
+          {activeClassId && focus?.class_settings?.worksheet_print_size && (
+            <ClassPrintSize key={`size-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.worksheet_print_size}
+              disabled={planningBusy} onSaved={worksheet_print_size => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, worksheet_print_size },
+              }))} />
+          )}
+          {activeClassId && focus?.class_settings?.answer_space && (
+            <ClassAnswerSpace key={`space-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.answer_space}
+              disabled={planningBusy} onSaved={answer_space => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, answer_space },
+              }))} />
+          )}
         </div>
 
         <div id="next-week-schedule" tabIndex={-1} className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
           <h2 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>Pack setup</h2>
+          {!plan && !pack && (
+            <div className="mt-3 rounded-xl p-3" style={{ background: 'var(--cream)' }}>
+              <div className="flex flex-wrap gap-2">
+                {[[1, 'Create a complete lesson'], [5, 'Create a complete unit']].map(([length, label]) => (
+                  <button key={length} type="button" disabled={planningBusy || availableDayCount < Math.min(length, 2)}
+                    className="rounded-xl bg-emerald-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                    onClick={() => chooseCollection(length)}>{label}</button>
+                ))}
+              </div>
+              <p className="text-xs mt-2" style={{ color: 'var(--text-mid)' }}>
+                Start with a guide, warm-up, worksheet, notes, slides, practice, cards and checks for understanding.
+                Choose one day or up to five available days. Adjust the pack below and review the outline before building.
+              </p>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3 mt-4">
             <label className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
               First day
@@ -1420,8 +1623,12 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               );
             })}
           </div>
-          <p className="text-[11px] mt-2" style={{ color: 'var(--text-mid)' }}>
-            Student slides save to Google Slides for Classroom. Teaching slides: after you approve, make them from any sheet.
+          {!plan && !pack && (!Object.keys(sourceDays).length ? (
+            <CollectionChoices selected={collectionExtras} change={setCollectionExtras} disabled={planningBusy} />
+          ) : <p className="mt-3 text-xs">Add optional materials in the preview on days without a source activity.</p>)}
+          <p className="text-xs mt-3 leading-relaxed" style={{ color: 'var(--text-mid)' }}>
+            The lesson plan is available in Word from the preview. Choose illustrations and adapted copies before approval.
+            Student slides are for independent work. Teaching slides follow the lesson, or you can make them from a finished sheet later.
           </p>
           {sourcePilot && supportsHumanities(activeClass) && <PlannedHumanities days={practiceDays} grade={activeClass.grade_level} subject={activeClass.subject}
             busy={planningBusy} selections={sourceDays} onChange={next => { setSourceDays(next); resetPreview(); }} />}
@@ -1429,7 +1636,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             draft={assessmentDraft} result={assessment} onChange={next => { setAssessmentDraft(next); resetPreview(); }} />}
           {counts && countIds.length > 0 && (
             <fieldset className="mt-4" disabled={planningBusy}>
-              <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each</legend>
+              <legend className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>Questions on each · class defaults</legend>
               <div className="grid grid-cols-2 gap-3 mt-1.5">
                 {countIds.map(id => (
                   <label key={id} className="text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
@@ -1457,9 +1664,11 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               {LEVELS.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
             <span className="block mt-1 font-normal text-[11px]">
-              {(LEVELS.find(l => l.id === level) || LEVELS[1]).hint}. Saved for this class; the next preview you build is planned at it.
+              {(LEVELS.find(l => l.id === level) || LEVELS[1]).hint}. Saved for this class.
             </span>
           </label>
+          {showPractice && <PracticePreferences pack value={once} choices={practiceChoicesForWeek}
+            saved={{ ...focus?.class_settings, level, question_counts: counts }} change={setPracticeDraft} disabled={planningBusy} />}
           <label className="block mt-4 text-[12px] font-bold" style={{ color: 'var(--text-mid)' }}>
             Printing
             <select value={printLook} disabled={planningBusy} onChange={e => saveClassSettings({ print_look: e.target.value })}
@@ -1507,12 +1716,13 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
         </div>
       </section>
 
+      </>}
       {dailyPlans.length > 0 && (
         <section className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
-          <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <h2 className="font-serif text-[22px]" style={{ color: 'var(--text-dark)' }}>
-                Preview
+                {packageMode === 'unit' ? 'Unit preview' : packageMode === 'lesson' ? 'Lesson preview' : 'Preview'}
               </h2>
               <p className="text-[13px]" style={{ color: 'var(--text-mid)' }}>
                 {pack ? 'This is the week you built. To change one day’s lesson, open the day.' : plan?.before_recap
@@ -1523,22 +1733,60 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {canRevise && (
-                <a href="#next-week-schedule" className="px-3 py-2 text-sm font-bold underline" style={{ color: 'var(--text-mid)' }}>
+                packageMode ? <button type="button" className="px-3 py-2 text-sm font-bold underline"
+                  disabled={planningBusy} aria-expanded={!!editSchedule}
+                  onClick={() => setEditSchedule(editSchedule ? null : { firstDay: dailyPlans[0].date, days: dailyPlans.length })}>
                   Edit schedule
-                </a>
+                </button> : <a href="#next-week-schedule" className="px-3 py-2 text-sm font-bold underline" style={{ color: 'var(--text-mid)' }}>Edit schedule</a>
               )}
               <WeekFiles planId={pack?.plan_id || plan?.plan_id} disabled={planningBusy}
                 fileBase={`${activeClass?.name || 'Class'} - week of ${weekDate}`}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50"
                 style={{ background: 'var(--warm-card)', color: 'var(--text-dark)', border: '1px solid var(--control-border)' }} />
-              <button onClick={approve} disabled={planningBusy || pack?.status === 'complete'}
+              {(!packageMode || !pack || restartEmpty) && <button onClick={approve} disabled={Boolean(diagrams.problem) || planningBusy || pack?.status === 'complete' || (!pack && copyCount > 40)}
                 className="action-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold">
                 {approving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-                {replaced ? 'Approve & replace' : 'Approve & build'}
-              </button>
+                {restartEmpty ? 'Retry approved package' : replaced ? 'Approve & replace' : 'Approve & build'}
+              </button>}
             </div>
           </div>
-          {pack?.status !== 'complete' && dailyPlans.some(day => day.work_orders?.some(wo => wo.output_template_id === 'worksheet')) && (
+          {canRevise && packageMode && editSchedule && <fieldset disabled={planningBusy}
+            className="mb-4 rounded-xl border border-[var(--border)] p-4 text-sm">
+            <legend className="px-2 font-bold">Replan this week</legend>
+            <p>Make a new outline from your original request and formats. Review any individual edits and supports again.</p>
+            <div className="mt-3 flex flex-wrap items-end gap-3">
+              <label>First day<select className="mt-1 block rounded-lg border p-2" value={editSchedule.firstDay}
+                onChange={e => setEditSchedule({...editSchedule,firstDay:e.target.value})}>
+                {schoolDates.map(day => <option key={day} value={day}>{plannedDays([day])[0]?.label}</option>)}
+              </select></label>
+              <label>Teaching days<select className="mt-1 block rounded-lg border p-2" value={editSchedule.days}
+                onChange={e => setEditSchedule({...editSchedule,days:Number(e.target.value)})}>
+                {[1,2,3,4,5].map(n => <option key={n} value={n}>{n}</option>)}
+              </select></label>
+              <button type="button" className="action-secondary rounded-xl px-3 py-2 font-bold" disabled={!focus}
+                onClick={() => {
+                  const dates = scheduleFor(editSchedule.firstDay, editSchedule.days, false).dates;
+                  if (dates.length !== editSchedule.days) return setError('Choose a first day and length that fit this school week.');
+                  try { reschedulePackage(savedShape.package_request, dates); } catch (e) { setError(e.message); return; }
+                  preview(null, { proposal:{ firstDay:editSchedule.firstDay, teachingDays:dates.length, dates },
+                    previousDates: dailyPlans.map(d => d.date) });
+                }}>Preview new dates</button>
+            </div>
+          </fieldset>}
+          {canRevise && savedShape?.by_lesson && (
+            <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950" aria-live="polite">
+              <p className="text-sm font-bold">Your pack · {dailyPlans.reduce((n, d) => n + (d.work_orders?.length || 0), 0)} materials
+                {copyCount > 0 && ` + ${copyCount} adapted ${copyCount === 1 ? 'copy' : 'copies'}`}</p>
+              <p className="mt-1 text-xs leading-relaxed">Includes the formal lesson plan and private answer keys for scored work.
+                Check the choices below before building. Materials stay in your account until you share them.</p>
+            </div>
+          )}
+          {canRevise && savedShape?.by_lesson && (
+            <PackageAppearance looks={PRINT_LOOKS} value={packageLook || savedShape.print_look || printLook}
+              days={dailyPlans} change={setPackageLook} saved={printLook} disabled={planningBusy}
+              remember={look => saveClassSettings({ print_look: look })} />
+          )}
+          {canRevise && dailyPlans.some(day => day.work_orders?.some(wo => wo.output_template_id === 'worksheet')) && (
             <fieldset className="mb-4 flex flex-wrap gap-x-4 gap-y-2 rounded-xl border border-[var(--border)] px-3 py-2"
               disabled={planningBusy}>
               <legend className="px-1 text-xs font-bold">Allow teaching illustrations on worksheets</legend>
@@ -1551,17 +1799,31 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               ))}
             </fieldset>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+          {canRevise && canPickDiagrams && (
+            <SharedDiagrams key={diagramScopeId} plan={plan} classId={activeClassId} draft={diagramDraft}
+              scope={diagramScopeId} change={setDiagramDraft} problem={diagrams.problem}
+              names={DAY_LABELS} disabled={planningBusy} />
+          )}
+          {canRevise && <SupportChoices targets={targets} choices={versionChoices} change={setVersionChoices}
+            disabled={planningBusy} names={DAY_LABELS} templateLabel={templateLabel} />}
+          {canRevise && copyCount > 40 && <p role="alert" className="mb-4 text-sm font-bold text-red-900">
+            Choose up to 40 adapted copies per package. Remove {copyCount - 40} before building.
+          </p>}
+          {canRevise && savedShape?.by_lesson && (
+            <LessonOutline key={`${plan.plan_id}-${plan.revision || 0}`} days={dailyPlans} plan={plan} names={DAY_LABELS}
+              templateLabel={templateLabel} disabled={planningBusy} saved={applyRevision} />
+          )}
+          <div className={`grid grid-cols-1 gap-3 ${['','','md:grid-cols-2','md:grid-cols-2 xl:grid-cols-3','md:grid-cols-2 xl:grid-cols-4'][dailyPlans.length] ?? 'md:grid-cols-2 xl:grid-cols-5'}`}>
             {dailyPlans.map(day => {
               const changed = changedDays.includes(String(day.day || '').toLowerCase().slice(0, 3));
               return (
                 <button key={`${day.day}-${day.date}`} type="button" onClick={() => setOpenDay(day.day)}
                   aria-label={`Open ${DAY_LABELS[day.day] || day.day}: ${day.title || 'Lesson day'}`}
-                  className="rounded-xl p-4 text-left transition-colors hover:bg-black/5"
+                  className="flex min-w-0 flex-col items-stretch rounded-xl p-4 text-left transition-colors hover:bg-black/5 [overflow-wrap:anywhere]"
                   style={{ background: 'var(--cream)', border: changed ? '2px solid var(--coral)' : '1px solid var(--border)' }}>
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--action-terracotta)' }}>
-                      {day.day} {day.date ? `· ${day.date}` : ''}
+                      {day.date ? plannedDays([day.date])[0]?.label || day.date : day.day}
                     </div>
                     {changed && (
                       <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{ background: 'var(--action-terracotta)' }}>
@@ -1683,6 +1945,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <SharedDetails day={shownDay} />
             {shownDay.pacing_lesson && (
               <div className="mt-3 rounded-xl px-3 py-2" style={{ background: 'var(--cream)' }}>
                 <PacingLessonReference lesson={shownDay.pacing_lesson} />
@@ -1816,15 +2079,22 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               })()}
             </div>
           </div>
+          {pack && <PackDiagrams key={pack.plan_id} pack={pack} names={DAY_LABELS} classId={activeClassId}
+            disabled={planningBusy} changePack={changePack} />}
+          {pack && <LessonDownloads pack={pack} classId={activeClassId} disabled={packBusy} />}
           {generatedAssignments.length === 0 ? (
             <div className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>
-              <Loader2 className="w-4 h-4 animate-spin" /> Building materials...
+              {pack?.status === 'failed' ? 'Generation stopped before any materials were ready. Review the plan above before retrying.'
+                : <><Loader2 className="w-4 h-4 animate-spin" /> Building materials...</>}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {generatedAssignments.map(item => {
                 const isComplete = item.status === 'complete';
                 const ready = isComplete && !item.release_blocked;
+                const retryBlocked = isComplete && item.release_blocked && item.can_retry_blocked === true
+                  && ['complete', 'partial'].includes(pack?.status);
+                const retryFailed = item.status === 'failed' && ['partial', 'failed'].includes(pack?.status);
                 const anyBusy = Object.entries(artifactBusy).some(([key, value]) => (
                   value && key.startsWith(`${item.assignment_id}:`)
                 ));
@@ -1846,9 +2116,23 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                       {item.release_blocked ? 'Needs review' : item.status}
                     </span>
                   </div>
-                  {item.release_blocked ? (
-                    <p className="mt-3 text-sm">Open the assessment to review flagged questions and recheck the answer key before sharing.</p>
-                  ) : item.template !== 'teacher_guide' && (
+                  {item.release_blocked && (
+                    <p className="mt-3 text-sm">
+                      {retryBlocked
+                        ? 'A quality check found a problem. Retry just this material for a fresh check. Your original stays saved.'
+                        : item.template === 'quiz_test'
+                          ? 'Open the assessment to review flagged questions and recheck the answer key before sharing.'
+                          : 'A quality check found a problem. Review this material before sharing.'}
+                    </p>
+                  )}
+                  {packageMode && item.assignment_id && (retryFailed || retryBlocked) && (
+                    <button type="button" className="action-secondary mt-3 rounded-xl px-3 py-2 text-sm font-bold"
+                      disabled={packBusy || planningBusy || anyBusy}
+                      onClick={() => changePack('retry/' + encodeURIComponent(item.assignment_id) + '?class_id=' + encodeURIComponent(activeClassId))}>
+                      {retryBlocked ? 'Retry and recheck this material' : 'Retry this material'}
+                    </button>
+                  )}
+                  {ready && !['teacher_guide', 'slide_deck', 'key_terms'].includes(item.template) && (
                     <div className="mt-3">
                       <QualityScorecard quality={item.quality} />
                     </div>
@@ -1867,17 +2151,39 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                       <Link href={`/assignments/${item.assignment_id}${fromNextWeek(weekDate)}`}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                         style={{ background: 'var(--warm-card)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-                        <FileText className="w-3.5 h-3.5" /> {item.release_blocked ? 'Review assessment' : item.template === 'teacher_guide' ? 'Open' : 'Open/Edit'}
+                        <FileText className="w-3.5 h-3.5" /> {item.release_blocked
+                          ? item.template === 'quiz_test' ? 'Review assessment' : 'Review material'
+                          : item.template === 'teacher_guide' ? 'Open' : 'Open/Edit'}
                       </Link>
-                      {item.template === 'teacher_guide' ? (
+                      {!['teacher_guide', 'vocab_cards'].includes(item.template) && (
+                        <a href={`/assignments/${item.assignment_id}${fromNextWeek(weekDate)}&view=teacher`}
+                          className="rounded-xl border border-[var(--border)] bg-white px-3 py-2 text-xs font-bold text-emerald-900">
+                          {item.template === 'slide_deck' ? 'Teacher notes' : item.template === 'key_terms' ? 'Filled notes' : 'Review answer key'}
+                        </a>
+                      )}
+                      {ready && item.template === 'teacher_guide' ? (
                         <button type="button" onClick={() => setBoardDay(dailyPlans.find(d => String(d.day || '').slice(0, 3).toLowerCase() === String(item.day || '').slice(0, 3).toLowerCase())
                           || { title: item.title, learning_objectives: [], procedures: [], guideId: item.assignment_id })}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                           style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--coral)' }}>
                           <Presentation className="w-3.5 h-3.5" /> Present
                         </button>
-                      ) : ready && <ClassroomDraftButton preferredClassId={activeClassId} assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
-                      {item.template === 'student_slides' && (
+                      ) : ready && item.template !== 'slide_deck' && <ClassroomDraftButton preferredClassId={activeClassId} assignmentId={item.assignment_id} classroom={classroom} title={item.title} />}
+                      {item.support_copies?.length > 0 && (
+                        <div className="w-full rounded-lg border border-[var(--border)] bg-white p-3 text-xs">
+                          <p className="font-bold">Review adapted copies separately</p>
+                          {item.support_copies.map(copy => (
+                            <div className="mt-2 flex flex-wrap items-center gap-2" key={copy.profile}>
+                              <span>{supportProfiles[copy.profile]}</span>
+                              {copy.assignment_id ? <>
+                                <Link className="font-bold text-emerald-900 underline" href={`/assignments/${copy.assignment_id}${fromNextWeek(weekDate)}`}>Open copy</Link>
+                                <a className="font-bold text-emerald-900 underline" href={`/assignments/${copy.assignment_id}${fromNextWeek(weekDate)}&view=teacher`}>Review key</a>
+                              </> : <span>Copy unavailable for this version</span>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {ready && item.template === 'student_slides' && (
                         <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                           style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--coral)' }} />
@@ -1897,7 +2203,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                           {slides[item.assignment_id]?.busy ? 'Making slides…' : 'Make slides'}
                         </button>
                       ))}
-                      {actionsFor(item.template).map(({ id, label, icon: Icon }) => {
+                      {(!packageMode || !item.release_blocked) && actionsFor(item.template).map(({ id, label, icon: Icon }) => {
                         const key = `${item.assignment_id}:${id}`;
                         return (
                           <button key={id}

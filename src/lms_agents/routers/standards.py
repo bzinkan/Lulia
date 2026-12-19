@@ -3,6 +3,7 @@ Standards routes — three-tier query with priority ordering.
 
 Tier 1 (Custom) > Tier 2 (State) > Tier 3 (National).
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -82,6 +83,7 @@ async def query_standards(
     state_code: Optional[str] = Query(None, description="Filter by state code (OH, CA, etc.)"),
     code: Optional[str] = Query(None, description="Search by standard code (partial match)"),
     tier: Optional[Literal["state", "custom", "national"]] = None,
+    curriculum_view: bool = False,
     search: Optional[str] = Query(None, max_length=160),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -95,6 +97,33 @@ async def query_standards(
     so that the highest-priority standards appear first. Custom standards are the
     signed-in teacher's own.
     """
+    if curriculum_view:
+        from src.lms_agents.tools.curriculum_units import _fetch_rows, clean_standards
+        from src.lms_agents.tools.grade_levels import grade_label
+        from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for
+        from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS, code_key
+
+        state = (state_code or "").strip().upper()
+        grade = grade_label(grade)
+        discipline = standards_subject(subject)
+        if tier != "state" or state not in STATE_NAMES or not grade or not discipline or framework_id or code:
+            return JSONResponse({"error": "Choose one state, grade and subject."}, status_code=422)
+        if discipline in STANDARDS_SUBJECTS.values():
+            # Evaluate the complete list shown in Curriculum before applying the
+            # teacher's search. A page of eight results cannot certify an edition.
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                rows = _fetch_rows(cur, grade, discipline,
+                                   "f.tier = 'state' AND f.state_code = %s AND f.uploaded_by IS NULL", (state,))
+            items = clean_standards(rows, discipline)
+            conflicts = conflicting_codes(items, rows)
+            review = coverage_for(state, grade, discipline, items, conflicts=conflicts)
+            blocked = set(conflicts)
+            term = (search or "").strip().casefold()
+            hits = [r for r in items if code_key(r["code"]) not in blocked
+                    and (term in r["code"].casefold() or term in r["description"].casefold())]
+            return {"standards": [{**r, "domain": r["strand"]} for r in hits[offset:offset + limit]],
+                    "total": len(hits), "offset": offset, "limit": limit, "coverage": review}
+
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
     conditions = ["f.is_active = true", OWN_STANDARDS_SQL]
@@ -248,8 +277,9 @@ async def list_states(conn=Depends(get_db)):
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute(
         """SELECT DISTINCT state_code, name, framework_id
-           FROM standards_frameworks
+           FROM standards_frameworks f
            WHERE tier = 'state' AND is_active = true AND state_code IS NOT NULL
+             AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)
            ORDER BY state_code ASC""",
     )
     rows = cur.fetchall()
@@ -343,7 +373,6 @@ async def suggest_standards(
     if not api_key:
         return {"standards": [], "reasoning": "AI unavailable — no API key configured."}
 
-    import anthropic
     client = get_client(api_key=api_key)
 
     prompt = f"""You are an expert curriculum standards specialist. Analyze the following worksheet content and identify the most relevant educational standards.
@@ -363,7 +392,7 @@ Return ONLY the JSON object."""
 
     try:
         resp = client.messages.create(
-            model="claude-haiku-5-5",
+            model=model_for("fast"),
             max_tokens=512,
             messages=[{"role": "user", "content": prompt}],
         )

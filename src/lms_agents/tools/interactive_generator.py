@@ -5,7 +5,8 @@ that students access via a link. No build step needed — React loads via CDN.
 Each activity is a single HTML file with embedded content data that runs
 a React component for the selected interaction type.
 """
-from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
+from html import escape
+from src.lms_agents.tools import educational_author
 import json
 import logging
 import os
@@ -118,47 +119,33 @@ def _synthesize_hotspot_diagram(content: dict) -> dict:
         "subject": subject,
         "parts": answers,
     }
-    log.info(f"[Interactive] Synthesized diagram_visual (subject='{subject}', parts={answers})")
     return out
 
 
-def _ensure_hotspot_diagram(content: dict) -> dict:
-    """
-    If the content carries a top-level `diagram_visual` with type=hotspot_diagram
-    and no image_url yet, generate the image + coordinates now. Cached on
-    subsequent builds via the hotspot_diagrams table (the generator dedupes
-    by subject+parts hash).
-    """
-    dv = content.get("diagram_visual")
-    if not dv or not isinstance(dv, dict):
-        return content
-    if dv.get("type") != "hotspot_diagram":
-        return content
-    if dv.get("image_url"):
-        return content  # already generated
-    subject = dv.get("subject", "")
-    parts = dv.get("parts", [])
-    if not subject or not parts:
-        log.warning("[Interactive] hotspot_diagram missing subject or parts — skipping generation")
-        return content
-    try:
-        from src.lms_agents.tools.hotspot_diagram_generator import generate_hotspot_diagram
-        result = generate_hotspot_diagram(subject, parts)
-        if result.get("error"):
-            log.warning(f"[Interactive] hotspot_diagram generation failed: {result['error']}")
-            return content
-        # Merge into diagram_visual so renderers + React can consume
-        dv.update({
-            "image_url": result["image_url"],
-            "image_width": result.get("image_width", 1024),
-            "image_height": result.get("image_height", 1024),
-            "hotspots": result.get("hotspots", []),
-        })
-        content = dict(content)
-        content["diagram_visual"] = dv
-    except Exception as e:
-        log.error(f"[Interactive] hotspot_diagram pipeline exception: {e}")
-    return content
+def _prepare_targets(content: dict) -> dict:
+    """Use the same checked SVG for display and interaction. Never commission an unused raster."""
+    from src.lms_agents.tools.diagram_targets import validate
+    if "diagram_svg" in content:
+        return validate(content)
+    from src.lms_agents.tools.gemini_interactive_generator import _template_directive
+    source = _synthesize_hotspot_diagram({**content, "_template_id": "hotspot_labeling"})
+    visual = source.get("diagram_visual")
+    if not isinstance(visual, dict) or not isinstance(visual.get("parts"), list) or not visual["parts"]:
+        raise ValueError("Choose a labeled diagram or supply its parts before creating this activity.")
+    labels = visual["parts"]
+    if not all(isinstance(label, str) and label.strip() for label in labels):
+        raise ValueError("Supply a short name for each diagram part.")
+    prompt = _template_directive("hotspot_labeling") + (
+        "\nCreate a diagram for these exact labels. Preserve spelling. Ask about each label once. "
+        "Do not add or remove parts.\n" + json.dumps({"subject": visual.get("subject"), "labels": labels})
+    )
+    draft = validate(educational_author.activity(prompt, diagram=True))
+    parts = draft["diagram_svg"]["parts"]
+    if (sorted(p["label"].strip().casefold() for p in parts) != sorted(s.strip().casefold() for s in labels)
+            or sorted(q["answer_id"] for q in draft["questions"]) != sorted(p["id"] for p in parts)):
+        raise ValueError("The diagram did not cover each requested part exactly once.")
+    return {**draft, "title": content.get("title") or draft.get("title") or "Label the diagram",
+            "standards": content.get("standards", [])}
 
 
 def _clean_content_for_activity(content: dict) -> dict:
@@ -173,17 +160,8 @@ def _clean_content_for_activity(content: dict) -> dict:
       base_ten_blocks, counting_objects, data_table, labeled_diagram,
       letter_box, word_box, handwriting_lines, picture_choice,
       hotspot_diagram, plus any registered additions).
-    - Trigger hotspot_diagram generation if the activity needs one.
     """
     from src.lms_agents.tools.visual_renderer import render_visual
-
-    # If the template is hotspot_labeling and the Content Agent didn't emit
-    # diagram_visual (or it got dropped at persistence), synthesize one from
-    # the question answers before image generation runs.
-    content = _synthesize_hotspot_diagram(content)
-
-    # Generate hotspot diagram + coords if needed (once per unique subject+parts)
-    content = _ensure_hotspot_diagram(content)
 
     questions = content.get("questions", [])
     cleaned = []
@@ -221,18 +199,17 @@ def _build_activity_html(template_id: str, content: dict, activity_id: str, api_
     """
     from src.lms_agents.tools.visual_renderer import get_visual_css
 
-    # Tag the content with its template so the synthesis fallback knows what
-    # shape to fill in. The tag is stripped below before JSON-serializing.
-    content = dict(content)
-    content["_template_id"] = template_id
+    if template_id == "hotspot_labeling":
+        from src.lms_agents.tools.diagram_targets import validate
+        content = validate(content)
     content = _clean_content_for_activity(content)
-    content.pop("_template_id", None)
     title = content.get("title", "Activity")
     questions = content.get("questions", [])
     instructions = content.get("instructions", "")
 
     # Serialize content for embedding
-    content_json = json.dumps(content)
+    content_json = json.dumps(content).replace("</", r"<\/")
+    template_json = json.dumps(template_id).replace("</", r"<\/")
     # CSS for structured visuals — uses CSS variable fallbacks so it inherits
     # whatever colors the activity shell defines. Kept separate so the
     # visual_renderer is the single source of truth.
@@ -243,7 +220,7 @@ def _build_activity_html(template_id: str, content: dict, activity_id: str, api_
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{title} — Lulia</title>
+<title>{escape(str(title))} — Lulia</title>
 <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -277,6 +254,24 @@ h2 {{ font-family: 'DM Serif Display', serif; color: #78350F; font-size: 16px; m
 .score-label {{ font-size: 14px; color: #78716C; }}
 .badge {{ display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 4px; background: #FFF7ED; color: #9A3412; border: 1px solid #FDBA74; margin: 2px; }}
 .logo {{ text-align: center; font-size: 11px; color: #A8A29E; margin-top: 16px; }}
+/* The diagram and its controls stay wide enough for projection and touch. */
+#root:has(.hs-app) {{ width: 100%; display: flex; justify-content: center; }}
+.hs-app .question-card h2 {{ color: #103d36; font: 700 clamp(21px, 2.3vw, 30px)/1.2 Georgia, serif; }}
+.hs-app .progress-bar {{ background: #146457; }}
+.hs-app .hs-part-item {{ min-height: 42px; background: #fff; width: 100%; color: #153b32; border: 1px solid transparent; text-align: left; }}
+.hs-app .hs-hint-btn {{ color: #164f42; font: 600 14px system-ui; padding: 8px 12px; }}
+.hs-app .hs-info-empty, .hs-app .hs-info-desc {{ color: #465851; font-size: 14px; }}
+.hs-app .hs-list-header {{ color: #465851; }}
+.hs-app .hs-info-panel {{ background: #eef5ee; border-color: #cfddcd; }}
+.hs-app .hs-svg-wrap {{ background: white; border-color: #cddbd0; }}
+.hs-app .hs-part-dot {{ width: 16px; height: 16px; }}
+.hs-app .hs-part-item:focus-visible, .hs-svg-wrap [role=button]:focus-visible {{ outline: 3px solid #164f42; outline-offset: 3px; }}
+@media (max-width: 640px) {{
+  .app.hs-app {{ padding: 14px; }}
+  .hs-app .question-card {{ padding: 12px; }}
+  .hs-app .hs-layout {{ gap: 10px; }}
+  .hs-app .hs-info-panel {{ min-height: 0; }}
+}}
 /* Hotspot SVG + sidebar layout */
 .hs-layout {{ display: flex; gap: 16px; align-items: stretch; }}
 .hs-svg-wrap {{ flex: 1 1 auto; min-width: 0; background: #FEFBF5; border-radius: 10px; padding: 8px; border: 1px solid #F5DEC3; }}
@@ -372,7 +367,7 @@ h2 {{ font-family: 'DM Serif Display', serif; color: #78350F; font-size: 16px; m
 window.LULIA_DATA = {content_json};
 window.LULIA_ACTIVITY_ID = "{activity_id}";
 window.LULIA_API = "{api_url}";
-window.LULIA_TEMPLATE = "{template_id}";
+window.LULIA_TEMPLATE = {template_json};
 </script>
 <script type="text/babel">
 const {{ useState, useEffect }} = React;
@@ -426,20 +421,25 @@ function App() {{
     </div>
   );
 
+  const targetGame = window.LULIA_TEMPLATE === 'hotspot_labeling';
+  const right = q => targetGame
+    ? Boolean(q.answer_id) && score?.responses?.[q.question_number] === q.answer_id
+    : String(answers[q.question_number] ?? '').toLowerCase().trim() === String(q.answer ?? '').toLowerCase().trim();
+
   if (screen === 'results') return (
     <div className="app">
       <div className="score-card">
-        <h2>Great work, {{name}}!</h2>
+        <h2>{{targetGame ? 'Practice complete' : 'Great work, ' + name + '!'}}</h2>
         <div className="score-big">{{score.percentage}}%</div>
-        <div className="score-label">{{score.correct}} of {{score.total}} correct</div>
+        <div className="score-label">{{score.correct}} of {{score.total}} {{targetGame ? 'correct on the first try' : 'correct'}}</div>
         <div style={{{{marginTop: 16}}}}>
           {{(data.questions || []).map(q => (
             <span key={{q.question_number}} className="badge" style={{{{
-              background: answers[q.question_number]?.toLowerCase().trim() === q.answer?.toLowerCase().trim() ? '#DCFCE7' : '#FEF2F2',
-              color: answers[q.question_number]?.toLowerCase().trim() === q.answer?.toLowerCase().trim() ? '#16A34A' : '#EF4444',
-              borderColor: answers[q.question_number]?.toLowerCase().trim() === q.answer?.toLowerCase().trim() ? '#22C55E' : '#EF4444',
+              background: right(q) ? '#DCFCE7' : '#FEF2F2',
+              color: right(q) ? '#16A34A' : '#EF4444',
+              borderColor: right(q) ? '#22C55E' : '#EF4444',
             }}}}>
-              Q{{q.question_number}}: {{answers[q.question_number]?.toLowerCase().trim() === q.answer?.toLowerCase().trim() ? '✓' : '✗'}}
+              Q{{q.question_number}}: {{right(q) ? '✓' : '✗'}}
             </span>
           ))}}
         </div>
@@ -794,7 +794,8 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
   }}, [parts]);
 
   const [current, setCurrent] = useState(0);
-  const [results, setResults] = useState({{}}); // {{qNum: 'correct'}}
+  const [results, setResults] = useState({{}}); // completed after any retries
+  const firstChoices = React.useRef({{}});
   const [flash, setFlash] = useState(null); // {{kind, partId}}
   const [hoverId, setHoverId] = useState(null);
   const [showHints, setShowHints] = useState(false); // toggle sidebar labels
@@ -803,7 +804,9 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
   const answered = q && results[q.question_number];
 
   function handlePartClick(partId) {{
-    if (!q || answered) return;
+    if (!q || answered || flash) return;
+    // Practice can continue after a miss. The score describes the first response.
+    firstChoices.current[q.question_number] ??= partId;
     const correct = partId === q.answer_id;
     setFlash({{ kind: correct ? 'correct' : 'wrong', partId }});
     if (correct) {{
@@ -812,12 +815,12 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
         setFlash(null);
         if (current < questions.length - 1) setCurrent(c => c + 1);
         else {{
-          const done = {{ ...results, [q.question_number]: 'correct' }};
-          const correctCount = Object.values(done).filter(v => v === 'correct').length;
+          const correctCount = questions.filter(item =>
+            firstChoices.current[item.question_number] === item.answer_id).length;
           onComplete({{
             correct: correctCount, total: questions.length,
-            percentage: Math.round((correctCount / Math.max(questions.length, 1)) * 100),
-            responses: done,
+            percentage: Math.round((correctCount / Math.max(questions.length, 1)) * 1000) / 10,
+            responses: firstChoices.current,
           }});
         }}
       }}, 800);
@@ -830,14 +833,14 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
   const selectedPart = flash ? partById[flash.partId] : (hoverId ? partById[hoverId] : null);
 
   return (
-    <div className="app" style={{{{maxWidth: 960}}}}>
+    <div className="app hs-app" style={{{{maxWidth: 960}}}}>
       <div className="progress"><div className="progress-bar" style={{{{width: progress + '%'}}}} /></div>
-      <div style={{{{display: 'flex', justifyContent: 'space-between', marginBottom: 8}}}}>
-        <span style={{{{fontSize: 12, color: '#A8A29E'}}}}>Question {{current + 1}} of {{questions.length}}</span>
-        <span style={{{{fontSize: 12, color: '#A8A29E'}}}}>{{name}}</span>
+      <div style={{{{display: 'flex', justifyContent: 'space-between', gap: 12, color: '#40564d', marginBottom: 10}}}}>
+        <span>Question {{current + 1}} of {{questions.length}}</span>
+        <span>{{name}}</span>
       </div>
       <div className="question-card">
-        <h2>{{q?.question_text || 'Click the labeled part'}}</h2>
+        <h2 aria-live="polite">{{q?.question_text || 'Click the labeled part'}}</h2>
 
         <div className="hs-layout">
           {{/* SVG diagram — left side */}}
@@ -854,11 +857,18 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
                 const opacity = answered && results[q?.question_number] === 'correct' && q?.answer_id === p.id ? 0.9 : (isHover ? 0.85 : 0.75);
                 return (
                   <g key={{p.id}}
+                     role="button" tabIndex={{0}} aria-label={{showHints ? p.label : "Part " + (parts.indexOf(p) + 1)}}
+                     onKeyDown={{e => {{ if (e.key === 'Enter' || e.key === ' ') {{ e.preventDefault(); handlePartClick(p.id); }} }}}}
+                     onFocus={{() => setHoverId(p.id)}} onBlur={{() => setHoverId(null)}}
                      onClick={{() => handlePartClick(p.id)}}
                      onMouseEnter={{() => setHoverId(p.id)}}
                      onMouseLeave={{() => setHoverId(null)}}
                      style={{{{ cursor: 'pointer', transition: 'opacity 0.2s' }}}}>
-                    <g dangerouslySetInnerHTML={{{{ __html: p.shape.replace(/fill\s*=\s*"[^"]*"/gi, '').replace(/<(\w+)/, `<$1 fill="${{fill}}" stroke="${{isHover || isFlashCorrect ? '#1C1917' : 'rgba(0,0,0,0.35)'}}" strokeWidth="${{isHover || isFlashCorrect ? 3 : 1.5}}" opacity="${{opacity}}"`) }}}} />
+                    {{React.createElement(p.geometry.tag, {{
+                      ...p.geometry.attrs, fill, opacity,
+                      stroke: isHover || isFlashCorrect ? '#103D36' : '#35453e',
+                      strokeWidth: isHover || isFlashCorrect ? 5 : 2
+                    }})}}
                   </g>
                 );
               }})}}
@@ -867,17 +877,17 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
 
           {{/* Sidebar — right side */}}
           <div className="hs-sidebar">
-            <div className="hs-info-panel">
+            <div className="hs-info-panel" role="status">
               {{selectedPart ? (
                 <>
                   <div className="hs-info-dot" style={{{{background: selectedPart.color}}}} />
-                  <div className="hs-info-label">{{selectedPart.label}}</div>
+                  <div className="hs-info-label">{{flash?.kind === 'correct' || showHints ? selectedPart.label : 'Part ' + (parts.indexOf(selectedPart) + 1)}}</div>
                   {{showHints && selectedPart.description && (
                     <div className="hs-info-desc">{{selectedPart.description}}</div>
                   )}}
                 </>
               ) : (
-                <div className="hs-info-empty">Hover or click a part to see details.</div>
+                <div className="hs-info-empty">Select a part on the drawing or in the list. Your first try counts.</div>
               )}}
             </div>
             <div className="hs-list-header">
@@ -890,16 +900,16 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
               {{parts.map(p => {{
                 const done = q?.answer_id === p.id && results[q.question_number] === 'correct';
                 return (
-                  <div key={{p.id}} className={{'hs-part-item' + (done ? ' done' : '')}}
+                  <button type="button" key={{p.id}} className={{'hs-part-item' + (done ? ' done' : '')}}
                        onMouseEnter={{() => setHoverId(p.id)}}
                        onMouseLeave={{() => setHoverId(null)}}
                        onClick={{() => handlePartClick(p.id)}}>
                     <span className="hs-part-dot" style={{{{background: p.color}}}} />
                     <span className="hs-part-label">
-                      {{showHints ? p.label : '•••'}}
+                      {{showHints ? p.label : 'Part ' + (parts.indexOf(p) + 1)}}
                     </span>
                     {{done && <span className="hs-part-check">✓</span>}}
-                  </div>
+                  </button>
                 );
               }})}}
             </div>
@@ -908,7 +918,7 @@ function PlayHotspotLabeling({{ data, name, onComplete }}) {{
 
         {{/* Flash banner */}}
         {{flash && (
-          <div className="hs-flash" style={{{{background: flash.kind === 'correct' ? '#22C55E' : '#EF4444'}}}}>
+          <div role="status" className="hs-flash" style={{{{background: flash.kind === 'correct' ? '#146457' : '#A43221'}}}}>
             {{flash.kind === 'correct' ? '✓ Correct!' : 'Try again'}}
           </div>
         )}}
@@ -1048,8 +1058,8 @@ def generate_interactive_activity(
     Returns activity_id, access_code, and access_url.
 
     When content_override is provided, skip the DB assignment lookup and use
-    the supplied content directly. Used by the Gemini interactive generator
-    which produces content with diagram_visual in one shot — the assignments
+    the supplied content directly. Used by the interactive author
+    which produces content with diagram_svg in one shot — the assignments
     table has no column for diagram_visual so round-tripping loses it.
     """
     log.info(f"[Interactive] Generating {interactive_template_id} for assignment {assignment_id}")
@@ -1061,12 +1071,13 @@ def generate_interactive_activity(
         conn = get_connection()
         from psycopg2.extras import RealDictCursor
         cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute("SELECT * FROM assignments WHERE assignment_id = %s", (assignment_id,))
+        cur.execute("SELECT * FROM assignments WHERE assignment_id = %s AND teacher_id = %s",
+                    (assignment_id, teacher_id))
         assignment = cur.fetchone()
         cur.close()
         conn.close()
 
-        if not assignment:
+        if not assignment or (class_id and str(assignment.get("class_id")) != str(class_id)):
             return {"error": "Assignment not found"}
 
         content = {
@@ -1088,6 +1099,12 @@ def generate_interactive_activity(
     activity_id = str(uuid4())
     access_code = _generate_access_code()
     api_url = os.environ.get("API_URL", "http://localhost:8000")
+
+    if interactive_template_id == "hotspot_labeling":
+        try:
+            content = _prepare_targets(content)
+        except ValueError as exc:
+            return {"error": str(exc)}
 
     # Build the HTML
     html = _build_activity_html(interactive_template_id, content, activity_id, api_url)
@@ -1168,6 +1185,7 @@ REFINE_INSTRUCTIONS = {
 
 def refine_activity(
     activity_id: str,
+    teacher_id: str,
     instruction_id: str,
     custom_instructions: str | None = None,
 ) -> dict:
@@ -1182,7 +1200,6 @@ def refine_activity(
 
     Returns: same shape as generate_interactive_activity()
     """
-    import anthropic
     from psycopg2.extras import RealDictCursor
 
     instruction_text = REFINE_INSTRUCTIONS.get(instruction_id)
@@ -1195,17 +1212,13 @@ def refine_activity(
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        "SELECT * FROM interactive_activities WHERE activity_id = %s",
-        (activity_id,),
+        "SELECT * FROM interactive_activities WHERE activity_id = %s AND teacher_id = %s",
+        (activity_id, teacher_id),
     )
     original = cur.fetchone()
     cur.close(); conn.close()
     if not original:
         return {"error": "Activity not found"}
-
-    api_key = llm_api_key()
-    if not api_key:
-        return {"error": "ANTHROPIC_API_KEY not set"}
 
     template_id = original["interactive_template_id"]
     if template_id in NOT_REFINABLE:
@@ -1222,22 +1235,14 @@ def refine_activity(
     )
 
     try:
-        client = get_client(api_key=api_key)
-        resp = client.messages.create(
-            model=os.environ.get("ANTHROPIC_INTERACTIVE_MODEL")
-            or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"),
-            max_tokens=4096,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = (response_text(resp) or "").strip()
-        import re as _re
-        match = _re.search(r"\{[\s\S]*\}", text)
-        if not match:
-            return {"error": "Sonnet did not return valid JSON"}
-        new_content = json.loads(match.group())
+        diagram = template_id == "hotspot_labeling"
+        new_content = educational_author.activity(prompt, diagram=diagram)
+        if diagram:
+            from src.lms_agents.tools.diagram_targets import validate
+            new_content = validate(new_content)
     except Exception as e:
-        log.error(f"[Refine] Sonnet call failed: {e}")
-        return {"error": f"Refinement failed: {e}"}
+        log.error(f"[Refine] OpenAI call failed: {type(e).__name__}")
+        return {"error": "This revision could not be verified. The original activity is unchanged."}
 
     # Deploy refined activity as a NEW row + new HTML upload
     new_activity_id = str(uuid4())
@@ -1317,12 +1322,14 @@ def submit_interactive_response(
     max_score = len(questions)
     standards_mastery = {}
 
+    is_target = activity.get("interactive_template_id") == "hotspot_labeling"
     for q in questions:
         qnum = q.get("question_number", 0)
-        correct_answer = (q.get("answer", "") or "").lower().strip()
+        expected = q.get("answer_id") if is_target else q.get("answer")
+        correct_answer = str(expected if expected is not None else "").lower().strip()
         student_resp = (str(responses.get(str(qnum), responses.get(qnum, ""))) or "").lower().strip()
 
-        is_correct = student_resp == correct_answer
+        is_correct = bool(correct_answer) and student_resp == correct_answer
         if is_correct:
             correct += 1
 

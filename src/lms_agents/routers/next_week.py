@@ -23,7 +23,7 @@ from src.lms_agents.routers.plans import PlannedSourceActivity, start_plan_gener
 from src.lms_agents.tools import humanities_sources
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
-    lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
+    class_supports, lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
     week_materials, week_recap, week_replace,
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
@@ -33,9 +33,11 @@ from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.feature_flags import is_feature_enabled
 from src.lms_agents.tools.launch_limits import DailyCapReached
 from src.lms_agents.tools.plan_reviser import (
-    MAX_MESSAGE_CHARS, PlanProblem, revise_preview, set_day_standards, set_question_counts, undo_preview,
+    MAX_MESSAGE_CHARS, PlanProblem, revise_preview, set_day_standards, set_lesson_outline, set_question_counts, undo_preview,
 )
 from src.lms_agents.tools.rate_limit import limiter
+from src.lms_agents.tools.package_request import PackageRequest, check_available
+from src.lms_agents.tools import pack_figure_edits, week_diagrams
 from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
 from src.lms_agents.tools.week_focus import MAX_NOTE_CHARS, FocusProblem, clean_note, focus_options, resolve_focus
 
@@ -69,7 +71,7 @@ class PracticeSite(BaseModel):
 
 
 Grouping = Literal["partner", "group", "stations"]
-PrintLook = Literal["retro_earth", "full_colour", "ink_saver"]   # sheet_looks.PRINT_LOOKS (Phase 86)
+PrintLook = Literal["retro_earth", "illustrated", "workbook", "academic", "full_colour", "ink_saver"]   # sheet_looks.PRINT_LOOKS (Phase 86)
 
 
 class QuestionCounts(BaseModel):
@@ -87,6 +89,10 @@ class ClassSettingsRequest(BaseModel):
     class_id: str
     period_length_minutes: int | None = Field(default=None, ge=20, le=180)
     grouping: list[Grouping] | None = Field(default=None, max_length=3)
+    instructional_supports: list[class_supports.Support] | None = Field(default=None, max_length=4)
+    answer_space: class_supports.AnswerSpace | None = None
+    worksheet_print_size: class_supports.PrintSize | None = None
+    worksheet_columns: class_supports.WorksheetColumns | None = None
     print_look: PrintLook | None = None
     # Phase 108: which HMH pieces Lulia suggests; "lulia" is Lulia's own sheets in their place (Phase 127)
     hmh_use: Literal["print", "online", "both", "lulia"] | None = None
@@ -108,7 +114,28 @@ class PracticeSitesRequest(BaseModel):
     sites: list[PracticeSite] = Field(default_factory=list, max_length=len(practice_sites.CATALOG) + practice_sites.MAX_OWN_SITES)
 
 
+CollectionMaterial = Literal["slide_deck", "key_terms", "study_guide", "task_cards", "vocab_cards", "homework_packet"]
+CoreMaterial = Literal["warm_up", "teacher_guide", "worksheet", "student_slides", "exit_ticket", "quiz_test"]
+
+
+class LessonOutlineRequest(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    revision: int = Field(ge=0)
+    objectives: list[str] = Field(min_length=1, max_length=2)
+    terms: list[str] = Field(default_factory=list, max_length=6)
+    evidence: str = Field(min_length=1, max_length=180)
+    example: str = Field(default="", max_length=180)
+    visual: str = Field(default="", max_length=180)
+    fact: str = Field(default="", max_length=180)
+    source: str = Field(default="", max_length=180)
+    core: list[CoreMaterial] | None = Field(default=None, max_length=6)
+    additions: list[CollectionMaterial] = Field(default_factory=list, max_length=6)
+
+
 class NextWeekPreviewRequest(BaseModel):
+    package_request: PackageRequest | None = None
+    practice_preferences: class_supports.PracticePreferences | None = None
+    collection_additions: list[CollectionMaterial] = Field(default_factory=list, max_length=6)
     assessment_plan: AssessmentPlanRequest | None = None
     humanities_selections: list[PlannedSourceActivity] = Field(default_factory=list, max_length=5)
     class_id: str
@@ -267,10 +294,32 @@ class DayStandardsRequest(BaseModel):
     codes: list[str] = Field(max_length=40)
 
 
+class WeekVersionRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    day: Literal["mon", "tue", "wed", "thu", "fri"]
+    template: Literal["worksheet", "warm_up", "student_slides", "exit_ticket", "quiz_test",
+                      "study_guide", "task_cards", "homework_packet"]
+    profiles: list[Literal["iep_reading_reduced", "504_extended_time", "ell_beginner",
+                           "ell_intermediate", "gifted_enriched"]] = Field(min_length=1, max_length=5)
+
+
 class NextWeekApproveRequest(BaseModel):
+    shared_diagrams: week_diagrams.SharedDiagrams | None = None
+    print_look: PrintLook | None = None
+    revision: int | None = Field(default=None, ge=0)
+    collection_versions: list[WeekVersionRequest] | None = Field(default=None, max_length=40)
     sync_to_classroom: bool = False
     illustrated_worksheet_days: list[Literal["mon", "tue", "wed", "thu", "fri"]] | None = Field(default=None, max_length=5)
     replace_built: bool = False           # the teacher was told this takes the place of a week already built (Phase 111)
+
+
+    @model_validator(mode="after")
+    def requires_preview(self):
+        if self.shared_diagrams is not None and (self.revision is None or self.sync_to_classroom):
+            raise ValueError("Review the current preview and its diagrams before building. Share after review.")
+        if (self.collection_versions is not None or self.print_look is not None) and self.revision is None:
+            raise ValueError("Review the current preview before choosing support copies.")
+        return self
 
 
 class NextWeekReviseRequest(BaseModel):
@@ -344,6 +393,36 @@ def _merge_progress_metadata(plan_data: dict) -> list[dict]:
     progress["assignments"] = merged
     plan_data["generation_progress"] = progress
     return merged
+
+
+def _attach_versions(items, plan, teacher_id):
+    """Resolve only children of current pack sheets. Replaced sheets keep their old copies."""
+    from contextlib import closing
+    from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
+
+    chosen = (plan.get("plan_data") or {}).get("collection_versions") or {}
+    if not chosen:
+        return
+    parents = {}
+    for item in items:
+        profiles = (chosen.get(str(item.get("day") or "")[:3].lower()) or {}).get(item.get("template"))
+        if profiles and item.get("assignment_id") and item.get("status") == "complete":
+            item["support_copies"] = [{"profile": p} for p in profiles if p in DEFAULT_PROFILES]
+            parents[str(item["assignment_id"])] = item
+    if not parents:
+        return
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""SELECT assignment_id::text AS id, source_assignment_id::text AS parent,
+                              work_order->>'week_version_profile' AS profile
+                         FROM assignments
+                        WHERE teacher_id = %s::uuid AND class_id = %s::uuid AND plan_id = %s::uuid
+                          AND source_assignment_id = ANY(%s::uuid[]) AND status = 'complete'
+                          AND work_order->>'week_version_profile' IS NOT NULL""",
+                    (teacher_id, plan["class_id"], plan["plan_id"], list(parents)))
+        for row in cur.fetchall():
+            for copy in parents[row["parent"]]["support_copies"]:
+                if copy["profile"] == row["profile"]:
+                    copy["assignment_id"] = row["id"]
 
 
 def _school_dates(teacher_id: str, week_start: date, class_id: str | None = None) -> list[date]:
@@ -559,6 +638,11 @@ def _class_settings(cls: dict) -> dict:
         "question_choices": sheet_counts.choices(cls.get("grade_level"), cls.get("subject")),
         "level": sheet_level.of_prefs(prefs),
         "level_choices": sheet_level.choices(),
+        "instructional_supports": class_supports.selected(prefs),
+        "answer_space": class_supports.answer_space(prefs),
+        "worksheet_print_size": class_supports.worksheet_print_size(prefs),
+        "worksheet_columns": class_supports.worksheet_columns(prefs),
+        "support_choices": class_supports.choices(),
         "materials": [m for m in prefs.get("week_materials") or [] if m in ("warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides")],
     }
 
@@ -584,6 +668,25 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                           || jsonb_build_object('print_look', %s::text), updated_at = NOW()
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (req.print_look, req.class_id, teacher_id),
+            )
+        for key in class_supports.LAYOUT_FIELDS:
+            value = getattr(req, key)
+            if value is None:
+                continue
+            patch = {} if value == "normal" else {key: value}
+            cur.execute(
+                """UPDATE classes SET template_prefs = (COALESCE(template_prefs, '{}'::jsonb)
+                          - %s::text) || %s::jsonb, updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (key, Json(patch), req.class_id, teacher_id),
+            )
+        if req.instructional_supports is not None:
+            values = class_supports.selected({"instructional_supports": req.instructional_supports})
+            cur.execute(
+                """UPDATE classes SET template_prefs = (COALESCE(template_prefs, '{}'::jsonb)
+                          - 'instructional_supports') || %s::jsonb, updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (Json({"instructional_supports": values} if values else {}), req.class_id, teacher_id),
             )
         if req.level is not None:
             cur.execute(
@@ -620,8 +723,11 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (Json(list(dict.fromkeys(req.materials))), req.class_id, teacher_id),
             )
-        cur.execute("SELECT * FROM classes WHERE class_id = %s::uuid", (req.class_id,))
-        row = dict(cur.fetchone())
+        cur.execute("SELECT * FROM classes WHERE class_id = %s::uuid AND teacher_id = %s::uuid",
+                    (req.class_id, teacher_id))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Class not found")
         conn.commit()
         cur.close()
     finally:
@@ -670,7 +776,11 @@ def _week_file(plan_id: str, teacher_id: str, what: str) -> Response:
     if what == "xlsx":
         data, mime, name = week_exports.week_xlsx(view), week_exports.XLSX_MIME, week_exports.file_name(view, "week")
     else:
-        data, mime, name = week_exports.week_docx(view), week_exports.DOCX_MIME, week_exports.file_name(view, "lesson plans")
+        try:
+            data = week_exports.week_docx(view)
+        except week_exports.DiagramUnavailable as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        mime, name = week_exports.DOCX_MIME, week_exports.file_name(view, "lesson plans")
     name = f"{name}.{what}"
     plain = name.encode("ascii", "ignore").decode() or f"week.{what}"
     return Response(data, media_type=mime, headers={
@@ -768,6 +878,17 @@ def preview_next_week(
 
     focus = None
     selected_days = DAY_IDS[: req.days]
+    if req.package_request:
+        try:
+            selected_days = req.package_request.schedule(req, week_start)
+            conn = get_connection()
+            try:
+                with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                    check_available(cur, teacher_id, req.class_id, req.expected_dates[0])
+            finally:
+                conn.close()
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
     if starts:
         selected_days = [day for index, day in enumerate(selected_days) if week_start + timedelta(days=index) >= starts]
         if not selected_days and req.pacing is None:
@@ -843,8 +964,18 @@ def preview_next_week(
         settings = validated_settings(teacher_id, req.class_id, req.assessment_plan) if req.assessment_plan else None
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
+    if req.collection_additions and req.humanities_selections:
+        return JSONResponse({"error": "Choose additional formats on individual days without a source activity."}, status_code=422)
+    effective = _class_settings(cls)
+    once = {}
+    if req.practice_preferences is not None and not req.humanities_selections:
+        effective = req.practice_preferences.applied(effective, cls.get("grade_level"), cls.get("subject"))
+        once = req.practice_preferences.model_dump(exclude_none=True)
     result = run_planner(
         class_id=req.class_id,
+        **({"practice_preferences": once} if once else {}),
+        **({"package_request": req.package_request} if req.package_request else {}),
+        **({"collection_additions": req.collection_additions} if req.collection_additions else {}),
         **({"assessment_plan": settings} if settings else {}),
         teacher_id=teacher_id,
         duration_type="week",
@@ -862,8 +993,8 @@ def preview_next_week(
         grouping=list(dict.fromkeys(req.grouping)),
         materials_by_lesson=True,
         print_look=req.print_look or _class_settings(cls)["print_look"],
-        question_counts=_class_settings(cls)["question_counts"],
-        level=_class_settings(cls)["level"],
+        question_counts=effective["question_counts"],
+        level=effective["level"],
         expected_dates=req.expected_dates,
     )
     if result.get("error"):
@@ -1012,13 +1143,16 @@ async def get_next_week(
     changes = pack_changes.shown(pdata)
     pdata.pop("pack_changes", None)         # the copies Undo goes back to stay on the server
     assignments = _merge_progress_metadata(pdata)
+    _attach_versions(assignments, plan, teacher_id)
     refresh_assessment_status(assignments, teacher_id, plan["class_id"])
+    pack_changes.refresh_package_review(assignments, plan, teacher_id)
     for item in assignments:
         aid = item.get("assignment_id")
         # count_plan_terminal already writes the quality summary into progress;
         # only hit content_quality_scores for entries that don't carry one yet,
         # or carry a repeat found before a sheet's own versions were left out.
-        if aid and (not item.get("quality") or needs_rescore(item["quality"])) and item.get("template") != "teacher_guide":
+        if (aid and (not item.get("quality") or needs_rescore(item["quality"]))
+                and item.get("template") not in ("teacher_guide", "slide_deck", "key_terms")):
             item["quality"] = current_quality(str(aid), teacher_id)
     return {
         "plan_id": str(plan["plan_id"]),
@@ -1069,6 +1203,72 @@ async def change_built_pack(
             "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
 
 
+@router.post("/{plan_id}/pack/retry/{assignment_id}")
+@limiter.limit("10/minute")
+async def retry_package_material(request: Request, plan_id: UUID, assignment_id: UUID, class_id: UUID,
+                                 teacher_id: str = Depends(require_teacher)):
+    """Retry one failed or quality-blocked package material with the approved work order."""
+    import inngest
+    from src.lms_agents.crews.assignment_crew import mark_assignment_failed
+    from src.lms_agents.inngest.client import inngest_client
+    from src.lms_agents.tools.teacher_guide import event_name
+
+    try:
+        result = await asyncio.to_thread(pack_changes.retry_failed_material, str(plan_id), str(teacher_id),
+                                         str(class_id), str(assignment_id))
+    except LookupError:
+        return JSONResponse({"error": "Plan not found."}, status_code=404)
+    except pack_changes.PackProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except DailyCapReached as exc:
+        return JSONResponse({"error": str(exc)}, status_code=429)
+    event = result.pop("event")
+    try:
+        await inngest_client.send(inngest.Event(
+            name=event_name(event["work_order"]), id=event["id"],
+            data={"assignment_id": event["assignment_id"], "work_order": event["work_order"]},
+        ))
+    except Exception:
+        # This ID is already selected. Finalize it as failed so the teacher can retry it again.
+        await asyncio.to_thread(mark_assignment_failed, event["assignment_id"], "Could not start this material.")
+        result["reply"] = "This material could not start. Try it again. The rest of your pack is unchanged."
+        result["applied"] = False
+    return {**result, "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
+
+
+async def _review_pack_diagram(operation, plan_id, teacher_id, arg):
+    from src.lms_agents.tools.worksheet_layout import LayoutError
+    from src.lms_agents.tools.lesson_downloads import NotFound
+
+    try:
+        return await asyncio.to_thread(operation, str(plan_id), teacher_id, arg)
+    except NotFound:
+        raise HTTPException(status_code=404, detail="Pack not found.") from None
+    except LayoutError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OSError):
+        raise HTTPException(status_code=409, detail="Review the current pack and its drawings before editing.") from None
+
+
+@router.get("/{plan_id}/pack/diagrams")
+@limiter.limit("30/minute")
+async def built_pack_diagrams(request: Request, plan_id: UUID, class_id: UUID,
+                              teacher_id: str = Depends(require_teacher)):
+    """Show only the two verified treatments of each eligible, existing drawing."""
+    choices = await _review_pack_diagram(pack_figure_edits.choices, plan_id, teacher_id, str(class_id))
+    return JSONResponse(choices, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/{plan_id}/pack/diagrams")
+@limiter.limit("15/minute")
+async def change_pack_diagram(request: Request, response: Response, plan_id: UUID, req: pack_figure_edits.Change,
+                              teacher_id: str = Depends(require_teacher)):
+    """Reissue the linked materials together, without generating content or publishing."""
+    result = await _review_pack_diagram(pack_figure_edits.change, plan_id, teacher_id, req)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {**result, "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
+
+
 @router.post("/{plan_id}/pack/undo")
 async def undo_built_pack(plan_id: UUID, teacher_id: str = Depends(require_teacher)):
     """The pack as it was before its last change by message."""
@@ -1078,6 +1278,21 @@ async def undo_built_pack(plan_id: UUID, teacher_id: str = Depends(require_teach
     except pack_changes.PackProblem as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     return {"reply": reply, "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
+
+
+@router.put("/{plan_id}/days/{day}/outline")
+@limiter.limit("30/minute")
+def edit_lesson_outline(
+    request: Request, plan_id: UUID, day: Literal["mon", "tue", "wed", "thu", "fri"],
+    req: LessonOutlineRequest, teacher_id: str = Depends(require_teacher),
+):
+    plan = _plan_for_teacher(str(plan_id), teacher_id)
+    if plan.get("class_id"):
+        _class_for_teacher(str(plan["class_id"]), teacher_id)
+    try:
+        return set_lesson_outline(str(plan_id), teacher_id, day, req)
+    except PlanProblem as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
 
 
 @router.post("/{plan_id}/revise")
@@ -1155,6 +1370,34 @@ def undo_next_week(plan_id: UUID, teacher_id: str = Depends(require_teacher)):
         return JSONResponse({"error": str(exc)}, status_code=409)
 
 
+@router.get("/{plan_id}/shared-diagrams")
+def preview_shared_diagrams(plan_id: UUID, class_id: UUID, revision: int = Query(ge=0),
+                            teacher_id: str = Depends(require_teacher)):
+    """Read the exact preview under review. The selection is saved only by approval."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT p.status, p.approved_at, p.plan_data, c.subject, c.grade_level,
+                                  EXISTS(SELECT 1 FROM assignments a WHERE a.plan_id=p.plan_id)
+                           FROM lesson_plans p JOIN classes c ON c.class_id=p.class_id AND c.teacher_id=p.teacher_id
+                           WHERE p.plan_id=%s AND p.teacher_id=%s AND p.class_id=%s AND c.archived_at IS NULL""",
+                        (str(plan_id), teacher_id, str(class_id)))
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    data = row[2] or {}
+    if (row[0] != "suggested" or row[1] or row[5] or data.get("figures")
+            or int(data.get("revision") or 0) != revision or data.get("subject") != row[3]
+            or str(data.get("grade_level")) != str(row[4])):
+        raise HTTPException(status_code=409, detail="Reload the current class preview to choose diagrams.")
+    try:
+        return JSONResponse(week_diagrams.options(data), headers={"Cache-Control": "private, no-store"})
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.put("/{plan_id}/approve")
 async def approve_next_week(
     plan_id: UUID,
@@ -1178,7 +1421,8 @@ async def approve_next_week(
                                           f"Build the preview again so Lulia plans round {them}."}, status_code=409)
         # A Reader preview can never authorize a week replacement, even from an old tab.
         if (week_start and class_id and plan.get("duration_type") == "week"
-                and not (plan.get("plan_data") or {}).get("reader_lesson_date")):
+                and not (plan.get("plan_data") or {}).get("reader_lesson_date")
+                and not ((plan.get("plan_data") or {}).get("day_shape") or {}).get("package_request")):
             starts = week_replace.first_day(plan.get("plan_data") or {}, week_start)
             week = week_replace.built_week(cur, teacher_id, str(class_id), week_start, str(plan_id))
             if week_replace.replaces(week, starts):
@@ -1190,6 +1434,14 @@ async def approve_next_week(
         # leaves only once the new one is on its way: an error here puts it back untouched.
         options = ({"illustrated_worksheet_days": list(dict.fromkeys(req.illustrated_worksheet_days))}
                    if req.illustrated_worksheet_days is not None else {})
+        if req.revision is not None:
+            options["expected_revision"] = req.revision
+        if req.collection_versions is not None:
+            options["collection_versions"] = [r.model_dump() for r in req.collection_versions]
+        if req.shared_diagrams is not None:
+            options["shared_diagrams"] = req.shared_diagrams
+        if req.print_look is not None:
+            options["print_look"] = req.print_look
         await start_plan_generation(str(plan_id), req.sync_to_classroom, teacher_id=teacher_id, **options)
         conn.commit()
     except humanities_sources.SourceError as exc:

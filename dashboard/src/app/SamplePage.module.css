@@ -1,0 +1,138 @@
+.paper {
+  container-type: inline-size;
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 1224 / 960;
+  width: 100%;
+  overflow: hidden;
+  background: #fff;
+  color: #172e35;
+  --ink: #365f42;
+  --wash: #edf4e8;
+}
+.paper[data-topic="rates"] { --ink: #854139; --wash: #f9ebdf; }
+.paper[data-topic="water"] { --ink: #264f76; --wash: #eaf3f7; }
+.paper[data-topic="cells"] { --ink: #395072; --wash: #ebf3f4; }
+.paper[data-format="ink"] { --ink: #171717; --wash: white; color: #171717; }
+.water img { width: 100%; }
+.water p {
+  position: absolute;
+  inset: 21.65cqi 5.7cqi auto;
+  background: white;
+  font-size: 2.2cqi;
+  line-height: 3.1cqi;
+  text-align: left;
+}
+.content {
+  font-size: 2.55cqi;
+  line-height: 1.35;
+  padding: 4.5cqi 5cqi;
+  text-align: left;
+  letter-spacing: 0;
+  font-weight: 470;
+}
+.heading {
+  border-top: .65cqi solid var(--ink);
+  display: flex;
+  justify-content: space-between;
+  padding-top: 1.5cqi;
+  color: var(--ink);
+  font-size: 2.25cqi;
+  font-weight: 720;
+}
+.content h3 {
+  font-size: 4.55cqi;
+  font-weight: 760;
+  letter-spacing: -.04em;
+  line-height: 1.2;
+  margin: 1cqi 0 2.5cqi;
+  padding-bottom: 1.5cqi;
+  border-bottom: .24cqi solid currentColor;
+}
+.line {
+  min-height: 5cqi;
+  border-bottom: .2cqi solid currentColor;
+  margin-top: 1cqi;
+  padding-block: .5cqi;
+}
+.paper[data-format="key"] .line { color: var(--ink); font-weight: 700; }
+.words, .packs, .cells {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  gap: 1.4cqi;
+  text-align: center;
+  margin: 2.6cqi auto;
+}
+.words > div, .packs > div {
+  border: .22cqi solid var(--ink);
+  border-radius: 1.6cqi;
+  padding: 2cqi 1cqi;
+  background: var(--wash);
+}
+.words img { width: 13cqi; height: 13cqi; margin: 0 auto; }
+.words b { display: block; margin: 1cqi auto; font-size: 4.8cqi; }
+.words span {
+  display: inline-block;
+  font-size: 3.6cqi;
+  width: 5.2cqi;
+  line-height: 4.6cqi;
+  border: .35cqi solid transparent;
+}
+.words .correct { border: .35cqi solid currentColor; border-radius: 50%; }
+.packs { grid-template-columns: 1fr 1fr; gap: 3cqi; }
+.packs > div { padding: 2cqi 3cqi; }
+.packs strong { font-size: 3cqi; }
+.pencils { display: grid; gap: .7cqi; align-content: center; justify-content: center; height: 15cqi; }
+.pencils i {
+  display: block;
+  width: 18cqi;
+  height: 1.65cqi;
+  background: linear-gradient(90deg,#d47059 10%, #728781 10% 17%, #edb643 17% 84%, #f3d1a0 84% 95%, #264b44 95%);
+  clip-path: polygon(0 0, 84% 0, 100% 50%, 84% 100%, 0 100%);
+  box-shadow: inset 0 -.48cqi #65390030;
+  border-radius: .3cqi;
+}
+.paper[data-format="ink"] .pencils i {
+  background: linear-gradient(90deg,#111 10%, #aaa 10% 17%, #fff 17% 84%, #999 84% 95%, #111 95%);
+  border: .18cqi solid #111;
+  box-shadow: none;
+}
+.cells { grid-template-columns: 55fr 45fr; align-items: center; gap: 3cqi; text-align: left; }
+.cells p { min-height: 7cqi; font-size: 2.28cqi; }
+.cells svg { width: 100%; }
+.objective {
+  display: grid;
+  grid-template-columns: 1fr 21cqi;
+  align-items: center;
+  gap: 2cqi;
+  background: var(--wash);
+  padding: 2cqi;
+  border-radius: 1cqi;
+  margin-bottom: 1cqi;
+}
+.objective strong, .agenda b, .duration { color: var(--ink); }
+.objective img, .objective svg, .objective .pencils { width: 100%; height: 13cqi; object-fit: contain; }
+.agenda p {
+  display: grid;
+  grid-template-columns: 12cqi 1fr;
+  border-bottom: .18cqi solid #c4d1cd;
+  padding-block: 1.4cqi;
+}
+.duration { margin-top: 1cqi; text-align: right; font-size: 2.2cqi; font-weight: 690; }
+.slide, .ticket { display: grid; justify-items: center; text-align: center; gap: 2cqi; }
+.slide {
+  background: var(--wash);
+  padding: 3cqi;
+  height: 51cqi;
+  align-content: center;
+  border-radius: 1.2cqi;
+  color: var(--ink);
+  font-size: 2.8cqi;
+}
+.slide img, .slide svg, .ticket img, .ticket svg { width: 56cqi; height: 22cqi; object-fit: contain; }
+.slide strong, .ticket strong { font: 400 5.5cqi/1.1 var(--font-display); }
+.ticket { text-align: left; font-size: 3cqi; }
+.ticket .line { width: 100%; margin-top: 0; }
+.ticket strong { font: 600 8cqi/1.25 var(--font-sans); }
+.ticket .pencils { height: 22cqi; }
+.ticket .pencils i { width: 26cqi; }

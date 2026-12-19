@@ -14,14 +14,16 @@ where Google turns it into Google Slides for Classroom's "Make a copy for each s
 from __future__ import annotations
 
 import io
-import base64
 import logging
 import re
+import textwrap
 from typing import Any
 
 from src.lms_agents.tools.assignment_docx import DocxUnavailable, check_exportable, sheet_parts, uses_alternate_question_text
-from src.lms_agents.tools.slide_artwork import TUTORIAL_FIELD, TUTORIAL_PICTURES, cover_for, encoded_art, question_art
-from src.lms_agents.tools import subject_themes, week_figures
+from src.lms_agents.tools.slide_artwork import (
+    QUESTION_ART_LABEL, TUTORIAL_FIELD, TUTORIAL_PICTURES, cover_for, encoded_art, question_art,
+)
+from src.lms_agents.tools import slide_layout, subject_themes, week_figures
 from src.lms_agents.tools.assignment_pdf import bucket_name
 from src.lms_agents.tools import slide_practice as practice
 from src.lms_agents.tools.student_slide_lesson import FIELD as LESSON_FIELD
@@ -33,6 +35,8 @@ from src.lms_agents.tools.assignment_pptx import (
 log = logging.getLogger(__name__)
 
 LAYOUT = 1                 # raise when the layout changes, so cached files are built again
+DRAWING_LAYOUT_OFFSET = 202  # was 200. Reserve final digits 3, 4, 7, 8 and stay within three hex digits.
+WRITING_LAYOUT_OFFSET = 400   # distinct from drawing, equations, secondary and source editions
 LESSON_LAYOUT_OFFSET = 10
 ARTWORK_LAYOUT_OFFSET = 20
 TUTORIAL_LAYOUT_OFFSET = 40    # the tutorial as several slides, each with its own picture (Phase 174)
@@ -44,10 +48,13 @@ TUTORIAL_LABELS = {"hook": "Think about it", "idea": "Learn", "compare": "Compar
 DARK, SOFT, SURFACE, WHITE, ACCENT_SOFT, LIGHT = "12414B", "DCEDEF", "F1F8F9", "FFFFFF", "FCEDE8", "6FB1BB"
 # The box on a Look closely slide: practice, never read or graded (it has no "Question" label; slide_answers).
 NOTICE_PROMPT = "Type what you notice."
+HAND_IN_PROMPT = "Check your work. Follow your teacher’s directions to turn it in."
 # A line that points at a picture, said of a slide whose picture could not be made, or of two pictures when one was.
 _POINTS_AT = re.compile(r"\b(?:this|that|the|these|those|each|both|two|first|second|other)\s+(?:pictures?|images?|photos?)\b"
                         r"|\b(?:in|on) this\b", re.I)
 _POINTS_AT_TWO = re.compile(r"\b(?:these|those|each|both|two|first|second|other)\s+(?:pictures?|images?|photos?)\b", re.I)
+_LOOK_FIRST = re.compile(
+    r"^(?:notice|look at|observe|point to) (?:the|these|those) [^.!?\d]{1,100}[.!] +(?=[A-Z])", re.I)
 
 
 # Told to the writer after the Topic, so every question can be answered by typing. Never shown to a teacher
@@ -74,7 +81,7 @@ def _screen_pictures(parts: dict, row: dict) -> dict:
     from src.lms_agents.tools import template_renderer as tr
     from src.lms_agents.tools.assignment_docx import _work_order
     from src.lms_agents.tools.mermaid_renderer import warm
-    from src.lms_agents.tools.visual_images import draw, sheet_css
+    from src.lms_agents.tools.visual_images import draw, has_placeholder, sheet_css
     from src.lms_agents.tools.visual_renderer import render_visual
 
     asked = [q for group in parts["groups"] for q in group["questions"] if q.get("visual")]
@@ -94,6 +101,11 @@ def _screen_pictures(parts: dict, row: dict) -> dict:
                 log.warning(f"[student_slides] drawing for question {q.get('number')} failed: {exc}")
                 htmls.append("")
     drawn = draw(htmls, css=css + SCREEN_CSS, body_class=body)
+    for index, question in enumerate(asked):
+        if index >= len(drawn) or drawn[index] is None or not htmls[index].strip() or has_placeholder(htmls[index]):
+            raise StudentSlidesUnavailable(
+                f"The drawing on question {question.get('number') or index + 1} is missing. Check it before sharing slides."
+            )
     for n, q in enumerate(asked):
         q["picture"] = n
     return {n: pic for n, pic in enumerate(drawn) if pic is not None}
@@ -141,6 +153,12 @@ def _video_url(row: dict) -> str | None:
 def _layout(row: dict) -> int:
     # Keep existing files for worksheets whose exported contents are unchanged.
     layout = LAYOUT + 1 if _video_url(row) or uses_alternate_question_text(row) else LAYOUT
+    from src.lms_agents.tools.visual_images import structured_drawings
+    if structured_drawings(row):
+        layout += DRAWING_LAYOUT_OFFSET
+    from src.lms_agents.tools.office_pictures import uses_picture_descriptions
+    if uses_picture_descriptions(row):
+        layout += 4096  # separate edition for accessible figures and callouts
     from src.lms_agents.tools.sheet_text import secondary
     if secondary((row.get("work_order") or {}).get("grade_level")):
         layout += 1000
@@ -155,11 +173,31 @@ def _layout(row: dict) -> int:
         layout += LESSON_LAYOUT_OFFSET
     if (content.get(LESSON_FIELD) or {}).get("slides"):
         layout += TUTORIAL_LAYOUT_OFFSET
+        if _record_slide(row.get("work_order")):
+            layout += 4
     if encoded_art(content, TUTORIAL_FIELD) or content.get(TUTORIAL_PICTURES) or any(
         question_art(content, q.get("question_number")) for q in content.get("questions", []) if isinstance(q, dict)
     ) or week_figures.of_content(content):
         layout += ARTWORK_LAYOUT_OFFSET
-    return layout + practice.MATH_STUDENT_LAYOUT_OFFSET if practice.uses_math_work(content, row.get("work_order") or {}) else layout
+    if practice.uses_math_work(content, row.get("work_order") or {}):
+        return layout + practice.MATH_STUDENT_LAYOUT_OFFSET
+    if week_figures.of_content(content) or any(
+        slide_layout.adaptive(str(q.get("question_text") or q.get("text") or ""),
+                              bool(q.get("visual") or question_art(content, q.get("question_number"))),
+                              bool(content.get("_extra_answer_space")))
+        for q in content.get("questions") or [] if isinstance(q, dict)
+    ):
+        layout += WRITING_LAYOUT_OFFSET
+    return layout
+
+
+def _question_plan(q: dict, content: dict, picture: bool, *, legacy: bool = False) -> slide_layout.QuestionLayout:
+    # Classroom may rebuild a missing original without drawing images. Preserve each answer's location.
+    try:
+        return slide_layout.question(q.get("text") or "", picture or bool(q.get("visual") and not legacy),
+                                     extra_space=bool(content.get("_extra_answer_space")), sheet=True, legacy=legacy)
+    except slide_layout.SlideTooFull as exc:
+        raise StudentSlidesUnavailable(f"Question {q.get('number')}. {exc}") from None
 
 
 def _lesson(parts: dict, row: dict, math: bool) -> tuple[list[dict], list[str], dict]:
@@ -201,6 +239,59 @@ def _fit(box: tuple, ratio: float) -> tuple:
     return (x + (w - pw) / 2, y, pw, ph)
 
 
+def _record_slide(order):
+    """Give a small approved table its own projection layout. Cells are locked in the preview."""
+    from src.lms_agents.tools.lesson_collection import table_fields
+
+    if not order or not order.get("package_mode"):
+        return None
+    table = table_fields(order.get("lesson_collection"))
+    rows = table.get("record")
+    if not rows or len(rows) > 6 or len(rows[0]) > 3 or len(table["caption"]) > 112:
+        return None
+    # A unit often needs a second line ("Length in meters"). Keep the approved
+    # heading whole, without splitting a word or wrapping a measurement.
+    limit = 13 if len(rows[0]) == 2 else 9
+    headings = [textwrap.wrap(cell, width=limit, break_long_words=False, break_on_hyphens=False)
+                for cell in rows[0]]
+    if (any(len(lines) > 2 or any(len(line) > limit for line in lines) for lines in headings)
+            or any(len(str(v)) > limit for row in rows[1:] for v in row)):
+        return None
+    rows = [["\n".join(lines) for lines in headings], *rows[1:]]
+    panels, texts = [], []
+
+    def label(box, value, pt, color, bold=False):
+        texts.append((box, [(str(value), pt, bold, color)], "middle"))
+
+    title = "Read one row"
+    label((0.65, 1.0, 4.6, 0.9), title, 32, DARK, True)
+    prompt = "Choose a row. Read across it. What does each value tell you?"
+    label((0.65, 2.0, 4.35, 2.0), prompt, 23, INK)
+    if table["caption"]:
+        panels.extend([(0.65, 4.45, 4.45, 2.25, SURFACE, "round"), (0.65, 4.45, .09, 2.25, TEAL, "rect")])
+        label((0.88, 4.52, 4.1, 2.1), table["caption"], 17, DARK)
+    step, width = min(1.24, 5.64 / len(rows)), 7.1 / len(rows[0])
+    for i, row in enumerate(rows):
+        top = 3.87 + step * (i - len(rows) / 2)
+        for j, value in enumerate(row):
+            x = 5.55 + j * width
+            panels.append((x, top, width - .025, step - .035, DARK if not i else SOFT if i % 2 else SURFACE, "rect"))
+            size = 30 if len(str(value)) < 6 else 19
+            label((x + .13, top, width - .24, step - .04), value, size, WHITE if not i else DARK, True)
+    return dict(title=title, lines=[prompt], layout="record", label="Observe", label_colour=CORAL,
+                texts=texts, keys=[[] for _ in texts], panels=panels, pictures=[], notice=None)
+
+
+def _without_scene(line):
+    """Keep independent teaching sentences when the promised scene could not be produced."""
+    sentences = re.split(r"(?<=[.!?])\s+", line.strip())
+    return " ".join(s for s in sentences if not (
+        _POINTS_AT.search(s) or re.search(
+            r"^(?:(?:on|at|to) (?:the )?(?:left|right)\b|(?:notice|look|observe|point to)\b"
+            r"|(?:seeing it|it helps)\b)|\b(?:picture|illustration|photo) (?:shows|on)\b"
+            r"|\bon the (?:left|right)\b.*\bon the (?:left|right)\b", s, re.I)))
+
+
 def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
     """The tutorial's slides (Phase 174) as the boxes both the file and the preview draw, so the two match:
     {label, title, title_box, lines, text_box, sizes, pictures: [(base64 JPEG, (x, y, w, h))]}. A slide whose
@@ -214,6 +305,9 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
     lesson = content.get(LESSON_FIELD) or {}
     painted = content.get(TUTORIAL_PICTURES) if isinstance(content.get(TUTORIAL_PICTURES), dict) else {}
     plan, with_picture = [], 0
+    record = _record_slide(order) if lesson.get("slides") else None
+    if record:
+        plan.append(record)
     for source, item in enumerate(lesson.get("slides") or []):
         if not isinstance(item, dict) or not item.get("title"):
             continue
@@ -227,6 +321,13 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
         kind = item.get("kind") if item.get("kind") in TUTORIAL_LABELS else "idea"
         # Each line keeps its place in the stored slide, so a word typed on the preview goes back to it (Phase 186).
         lines = [(n, line) for n, line in enumerate(item.get("lines") or []) if isinstance(line, str)]
+        if item.get("pictures") and len(shown) < len(item["pictures"]):
+            # A painting can be referenced indirectly ("Notice the wrappers. Each pack
+            # gets one row."). Keep the independent explanation and its original edit key.
+            if record and not shown:
+                lines = [(n, clean) for n, line in lines if (clean := _without_scene(line))]
+            else:
+                lines = [(n, _LOOK_FIRST.sub("", line, count=1)) for n, line in lines]
         if not shown:
             # A slide whose picture could not be made never talks about it; a hook or a last look is only its picture.
             if kind in ("hook", "look"):
@@ -236,7 +337,9 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
                 continue
         if kind == "compare" and len(shown) < 2:
             kind = "idea"
-            lines = [(n, line) for n, line in lines if not _POINTS_AT_TWO.search(line)] or lines[:1]
+            lines = [(n, line) for n, line in lines if not _POINTS_AT_TWO.search(line)]
+            if not lines:
+                continue
         shown = shown[:2 if kind == "compare" else 1]
         captions, photos = captions[:len(shown)], photos[:len(shown)]
         page = _tutorial_layout(kind, item["title"], [line for _, line in lines], shown, with_picture)
@@ -347,6 +450,9 @@ DRIVE_VARIANTS = r"^(chromebook|classroom)((-s)?[0-9]+(-a)?|-a|-r[0-9a-f]+a?)?$"
 def drive_variant(row: dict) -> str:
     """The name a Drive copy is kept under (``google_exports.variant``, 16 characters at most; ``DRIVE_VARIANTS``)."""
     layout = _layout(row)
+    if layout >= 4096:
+        # Four decimal digits leave room for the cover suffix in varchar(16).
+        return f"chromebook{layout}" + ("-a" if encoded_art(row.get("content_json")) else "")
     if layout >= 2000:
         return f"chromebook-r{layout:x}" + ("a" if encoded_art(row.get("content_json")) else "")
     variant = "chromebook" if layout == 1 else f"chromebook-s{layout}"
@@ -382,8 +488,10 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
     if pictures:
         try:
             drawn = _screen_pictures(parts, row)
-        except Exception as exc:  # noqa: BLE001 - a file without pictures is still a file
-            log.warning(f"[student_slides] drawings left out: {exc}")
+        except StudentSlidesUnavailable:
+            raise
+        except Exception as exc:
+            raise StudentSlidesUnavailable("The question drawings could not load. Try again before sharing slides.") from exc
 
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(SLIDE_W), Inches(SLIDE_H)
@@ -458,26 +566,37 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
         text = q.get("text") or ""
         picture = drawn.get(q.get("picture")) if q.get("picture") is not None else None
         # A question about the week's figures shows the ones it names (Phase 175).
-        scene = question_art(content, q.get("number")) or week_figures.question_art(content, text)
+        scene = question_art(content, q.get("number"))
+        figure_description = ""
+        if not (scene or picture):
+            from src.lms_agents.tools.office_pictures import MissingFigure, shared
+            try:
+                scene, figure_description = shared(content, text)
+            except MissingFigure as exc:
+                if pictures:
+                    raise StudentSlidesUnavailable(f"Question {q.get('number')}. {exc}") from None
         if math_work:
             text_w = practice.math_prompt_width(width, text, bool(picture or scene))
             layout = practice.math_work_layout(text, parts["title"], grade=grade, structured=not legacy_math)
             question_height = layout.question_bottom - 0.9
             size = practice.math_prompt_size(text, text_w, question_height)
+            prompt = (0.6, 0.9, text_w, question_height)
+            media = (0.9 + text_w, 0.9, width - text_w - 0.3, question_height)
         else:
-            text_w = width * (0.55 if picture or scene else 1.0)
-            size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
-            question_height = 3.4
-        _textbox(slide, 0.6, 0.9, text_w, question_height, [(text, size, False, INK)])
+            plan = _question_plan(q, content, bool(picture or scene), legacy=legacy_math == "single")
+            prompt, size, media = plan.prompt, plan.size, plan.art
+        _textbox(slide, *prompt, [(text, size, False, INK)])
         if picture:
-            _place_picture(slide, picture, 0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height)
+            _place_picture(slide, picture, *media, visual=q.get("visual"))
+        elif figure_description:
+            _place_art(slide, scene, *media, description=figure_description)
         elif scene:
-            _place_art(slide, scene, 0.9 + text_w, 0.9, width - text_w - 0.3, question_height,
-                       artwork_caption(order, content["instructional_image"]["description"]))
+            _place_art(slide, scene, *media, artwork_caption(order, (content.get("instructional_image") or {}).get("description", "")),
+                       description=QUESTION_ART_LABEL)
         if math_work:
             add_math_work(slide, layout, legacy=legacy_math == "steps")
         else:
-            _answer_box(slide, 0.6, 4.5, width, 2.4)
+            _answer_box(slide, *plan.response, top=plan.top)
 
     from src.lms_agents.tools.humanities_export import rubric_pages, rubric_title
     for rubric in rubric_pages(content):
@@ -486,7 +605,7 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
     done = prs.slides.add_slide(blank)
     _band(done, prs, "")
     _textbox(done, 0.6, 2.2, width, 2.5, [("You're done!", 44, True, INK),
-                                         ("Check each answer, then turn it in on Google Classroom.", 24, False, GREY)],
+                                         (HAND_IN_PROMPT, 24, False, GREY)],
              align="center")
     from src.lms_agents.tools.slide_math import typeset_slide_math
     typeset_slide_math(prs, pictures=pictures)
@@ -544,9 +663,10 @@ def _html_panel(x, y, w, h, colour: str, shape: str = "rect") -> str:
     return _html_box(x, y, w, h, "", style=f"background:#{subject_themes.hue(colour)};{radius}")
 
 
-def _html_answer(x, y, w, h, prompt: str = "Type your answer here.") -> str:
+def _html_answer(x, y, w, h, prompt: str = "Type your answer here.", *, top: bool = False) -> str:
     from html import escape
-    return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer")
+    style = "justify-content:flex-start;padding-top:0.9cqw;color:#6B625B" if top else ""
+    return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer", style)
 
 
 def student_slides_html(row: dict, *, texts: dict | None = None) -> tuple[str, int]:
@@ -710,7 +830,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
             except Exception as exc:  # noqa: BLE001 - one bad drawing is left out, as in the file
                 log.warning(f"[student_slides] preview drawing for question {q.get('number')} failed: {exc}")
         if not drawing:
-            drawing = _html_art(question_art(content, q.get("number")), "Illustration for this question",
+            drawing = _html_art(question_art(content, q.get("number")), QUESTION_ART_LABEL,
                                 artwork_caption(order, (content.get("instructional_image") or {}).get("description", "")))
         if not drawing:
             figures = week_figures.named(content, q.get("text"))
@@ -723,15 +843,17 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
             question_height = layout.question_bottom - 0.9
             size = practice.math_prompt_size(text, text_w, question_height)
             response = math_work_html(layout)
+            prompt = (0.6, 0.9, text_w, question_height)
+            media = (0.9 + text_w, 0.9, width - text_w - 0.3, question_height)
         else:
-            text_w = width * (0.55 if drawing else 1.0)
-            size = _size_for(text, ((90, 30), (180, 26), (320, 22), (520, 19), (99999, 16)))
-            question_height = 3.4
-            response = _html_answer(0.6, 4.5, width, 2.4)
-        inner = _html_box(0.6, 0.9, text_w, question_height, _html_text(
-            [(text, size, False, INK)], [editable(f"q:{q.get('number')}", stored.get(str(q.get("number"))))]))
+            plan = _question_plan(q, content, bool(drawing))
+            prompt, size, media = plan.prompt, plan.size, plan.art
+            response = _html_answer(*plan.response, top=plan.top)
+        inner = _html_box(*prompt, _html_text(
+            [(text, size, False, INK)], [editable(f"q:{q.get('number')}", stored.get(str(q.get("number"))))]),
+            "ss-prompt")
         if drawing:
-            inner += _html_box(0.6 + text_w + 0.3, 0.9, width - text_w - 0.3, question_height, drawing, "ss-pic")
+            inner += _html_box(*media, drawing, "ss-pic")
         inner += response
         slide(inner, f"Question {q.get('number')}" if q.get("number") is not None else "Question",
               part=str(q.get("number")) if q.get("number") is not None else "")
@@ -741,7 +863,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
         teaching_slide(rubric_title(content) + " — " + rubric["label"], rubric["lines"])
 
     slide(_html_box(0.6, 2.2, width, 2.5, _html_text([
-        ("You're done!", 44, True, INK), ("Check each answer, then turn it in on Google Classroom.", 24, False, GREY),
+        ("You're done!", 44, True, INK), (HAND_IN_PROMPT, 24, False, GREY),
     ]), style="text-align:center"))
 
     total = len(slides)
@@ -757,13 +879,16 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
         ".ss-slide{position:relative;aspect-ratio:16/9;background:#fff;border-radius:10px;overflow:hidden;"
         "box-shadow:0 2px 10px rgba(60,40,20,.15);container-type:inline-size;font-family:Arial,Helvetica,sans-serif;}"
         f".ss-band{{position:absolute;left:0;top:0;right:0;height:{_pct(0.14, SLIDE_H)};background:#{TEAL};}}"
-        ".ss-box{position:absolute;display:flex;flex-direction:column;overflow:hidden;}"
-        ".ss-box p{margin:0 0 .35em;line-height:1.2;white-space:pre-wrap;}"
+        ".ss-prompt{overflow-wrap:anywhere;}.ss-box{box-sizing:border-box;position:absolute;display:flex;flex-direction:column;overflow:hidden;}"
+        ".ss-box p:last-child{margin-bottom:0;}.ss-box p{margin:0 0 .35em;line-height:1.2;white-space:pre-wrap;}"
         ".ss-reading p{white-space:pre-wrap!important;overflow-wrap:anywhere;}"
         f".ss-answer{{border:0.2cqw solid #{TEAL};border-radius:1cqw;background:#fff;padding:0 1.1cqw;"
         "justify-content:center;color:#9C948C;font-family:Arial,Helvetica,sans-serif;}"
         ".ss-pic{align-items:center;justify-content:center;}"
         ".ss-pic > *{max-width:100%;max-height:100%;margin:0!important;}"
+        ".ss-pic .visual-table{font-size:2.2cqw!important;max-width:100%;line-height:1.2;overflow-wrap:anywhere;}"
+        ".ss-pic .visual-table :is(td,th){padding:.32em .5em;}"
+        ".ss-pic .visual-table:has(tr:nth-child(7),td:nth-child(4)){font-size:1.65cqw!important;}"
         ".ss-pic svg{max-width:100%;max-height:100%;height:auto;}"
         ".ss-num{position:absolute;right:1.4cqw;bottom:1cqw;font-size:1.2cqw;color:#9C948C;}</style></head>"
         f'<body class="{escape(body)}"><div class="ss-deck">{deck}</div></body></html>'

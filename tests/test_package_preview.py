@@ -1,0 +1,111 @@
+"""Entry point contract from Create to a stored week with an explicit teacher approval."""
+
+import json
+
+import pytest
+
+from src.lms_agents.crews import planning_crew
+from tests.test_reader_lesson import lesson  # noqa: F401 - authenticated teacher and test database fixture
+
+
+def _preview(lesson, monkeypatch, count):
+    dates = ["2026-12-16", "2026-12-17", "2026-12-18"][:count]
+    raw = [{
+        "title": "Wetland food webs", "day": key,
+        "learning_objectives": ["I can identify a producer in a wetland food web."],
+        "standards": ["INVENTED"],
+        "lesson_connections": {"terms": ["producer"], "evidence": "Explain where the energy comes from."},
+        "procedures": [{"phase": "Warm-up", "duration_minutes": 5, "description": "Name a plant.",
+                        "standards_addressed": ["INVENTED"]},
+                       {"phase":"Direct Instruction", "duration_minutes": 15, "description":"Model a chain."},
+                       {"phase":"Practice", "duration_minutes": 20, "description":"Label a chain."}],
+    } for key in ["Wednesday", "Thursday", "Friday"][:count]]
+
+    def model(client, model, system, user, **kwargs):
+        lesson.prompts.append(user)
+        return json.dumps({"daily_plans": raw, "weeks": [{"daily_plans": raw}], "revision": 99,
+                           "illustrated_worksheet_days": ["tue"], "sync_to_classroom": True})
+
+    monkeypatch.setattr(planning_crew, "_call_claude", model)
+    request = {"class_id": lesson.cid, "week_start": "2026-12-14", "days": count, "expected_dates": dates,
+               "note": "A wetland lesson with illustrated worksheets for Rowan Sparks", "period_length_minutes": 40,
+               "package_request": {"mode": "lesson" if count == 1 else "unit", "profiles": ["ell_beginner"],
+                                   "quiz_day": "fri" if count > 1 else "wed"}}
+    response = lesson.client.post("/next-week/preview", json=request)
+    assert response.status_code == 200, response.text
+    pid = response.json()["plan_id"]
+    saved = lesson.client.get("/next-week/latest", params={"class_id": lesson.cid, "plan_id": pid}).json()
+    assert saved["pack"] is None
+    assert saved["plan"]["status"] == "suggested"
+    assert "COMPLETE PACKAGE" in lesson.prompts[-1] and "Rowan Sparks" not in lesson.prompts[-1]
+    assert "Each day should have 1 work_order" not in lesson.prompts[-1]
+    lesson.send.assert_not_awaited()
+    return saved["plan"]
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_create_preview_approve_once(lesson, monkeypatch, count):
+    plan = _preview(lesson, monkeypatch, count)
+    assert plan["day_shape"]["by_lesson"]
+    assert plan["day_shape"]["package_request"]["profiles"] == ["ell_beginner"]
+    assert len(plan["daily_plans"]) == count
+    assert plan.get("revision", 0) == 0
+    assert not any(k in plan for k in ["illustrated_worksheet_days", "weeks", "sync_to_classroom", "replace_from"])
+    assert "INVENTED" not in json.dumps(plan)
+    assert sum(len(d["work_orders"]) for d in plan["daily_plans"]) == 6 * count + 6
+    path = f"/next-week/{plan['plan_id']}/approve"
+    for payload in [{}, {"revision": 9}, {"print_look": "academic"}, {"revision": 0, "sync_to_classroom": True},
+                    {"revision": 0, "illustrated_worksheet_days": ["mon"]}]:
+        assert lesson.client.put(path, json=payload).status_code in (409, 422)
+    lesson.send.assert_not_awaited()
+    approved = lesson.client.put(path, json={"revision": 0, "print_look": "workbook",
+        "illustrated_worksheet_days": ["wed"], "sync_to_classroom": False,
+        "collection_versions": [{"day": "wed", "template": "worksheet", "profiles": ["ell_beginner"]}]})
+    assert approved.status_code == 200, approved.text
+    lesson.send.assert_awaited_once()
+    result = lesson.stored()[-1]["plan_data"]
+    assert result["day_shape"]["print_look"] == "workbook"
+    assert result["illustrated_worksheet_days"] == ["wed"]
+    assert result["collection_versions"] == {"wed": {"worksheet": ["ell_beginner"]}}
+    assert lesson.client.put(path, json={"revision": 0}).status_code == 409
+    for legacy in (path, f"/plans/{plan['plan_id']}/approve"):
+        assert lesson.client.put(legacy, json={"sync_to_classroom": True}).status_code == 409
+    assert lesson.client.put(f"/plans/{plan['plan_id']}/modify", json={"daily_plans": []}).status_code == 409
+    assert lesson.stored()[-1]["plan_data"] == result
+    lesson.send.assert_awaited_once()
+
+
+def test_retry_before_allocation_reuses_original_selections(lesson, monkeypatch):
+    from src.lms_agents.tools.google_integration_sync import transaction
+
+    plan = _preview(lesson, monkeypatch, 1)
+    pid = plan["plan_id"]
+    assert lesson.client.put(f"/plans/{pid}/modify", json={"daily_plans": []}).status_code == 409
+    path = f"/next-week/{pid}/approve"
+    assert lesson.client.put(path, json={"revision": 0, "print_look": "academic"}).status_code == 200
+    with transaction() as cur:
+        cur.execute("UPDATE lesson_plans SET status='failed' WHERE plan_id=%s", (pid,))
+    assert lesson.client.put(path, json={"revision": 0, "print_look": "workbook"}).status_code == 409
+    assert lesson.client.put(path, json={"revision": 0}).status_code == 200
+    assert lesson.stored()[-1]["plan_data"]["day_shape"]["print_look"] == "academic"
+    assert lesson.send.await_count == 2
+
+
+def test_conflict_stops_before_a_model_call(lesson):
+    lesson.built()
+    response = lesson.client.post("/next-week/preview", json={
+        "class_id": lesson.cid, "days": 1, "week_start": "2026-12-14", "expected_dates": ["2026-12-16"],
+        "package_request": {"mode": "lesson"}, "note": "Wetlands"})
+    assert response.status_code == 409
+    assert not lesson.prompts
+
+
+def test_package_cannot_replace_an_existing_week(lesson, monkeypatch):
+    plan = _preview(lesson, monkeypatch, 1)
+    lesson.built()
+    before = lesson.stored()
+    response = lesson.client.put(f"/next-week/{plan['plan_id']}/approve",
+                                 json={"revision": 0, "replace_built": True})
+    assert response.status_code == 409
+    assert lesson.stored() == before
+    lesson.send.assert_not_awaited()

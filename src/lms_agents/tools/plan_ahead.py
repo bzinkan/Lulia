@@ -271,6 +271,8 @@ def sheets_made_before(cur, teacher_id: str, class_id: str, before: date, lesson
 def _made_materials(day: dict) -> list[str]:
     out = []
     for order in day.get("work_orders") or []:
+        if ((order or {}).get("config") or {}).get("collection_item"):
+            continue
         template = str((order or {}).get("output_template_id") or "")
         kind = "worksheet" if template in ("worksheet", "morning_work", "homework_packet") else template
         if kind in LABELS and kind not in out:

@@ -1,12 +1,15 @@
 'use client';
 
-import { Search, X } from 'lucide-react';
+import { useId, useState } from 'react';
+import { ChevronDown, Search, X } from 'lucide-react';
+import { shelfOptions } from '@/lib/worksheetShelf.mjs';
+import styles from './WorksheetCover.module.css';
 import { BAND_LABELS, TYPE_LABELS, TYPE_ORDER, gradeLabel } from '@/lib/worksheetLibrary';
 
 const chipStyle = active => ({
-  background: active ? 'var(--teal)' : 'var(--cream)',
+  background: active ? 'var(--action-terracotta)' : 'var(--cream)',
   color: active ? '#fff' : 'var(--text-mid)',
-  border: `1px solid ${active ? 'var(--teal)' : 'var(--border)'}`,
+  border: `1px solid ${active ? 'var(--action-terracotta)' : 'var(--border)'}`,
 });
 
 function Chip({ active, onClick, children, title }) {
@@ -14,8 +17,9 @@ function Chip({ active, onClick, children, title }) {
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       title={title}
-      className="px-3 py-1 rounded-full text-[12px] font-bold whitespace-nowrap"
+      className="px-3 py-1.5 min-h-9 rounded-full text-[12px] font-bold"
       style={chipStyle(active)}
     >
       {children}
@@ -25,7 +29,7 @@ function Chip({ active, onClick, children, title }) {
 
 function Section({ label, children }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" role="group" aria-label={label}>
       <p className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>{label}</p>
       <div className="flex flex-wrap gap-1.5">{children}</div>
     </div>
@@ -38,14 +42,13 @@ function Section({ label, children }) {
  * unit_title, activity_type, q }.
  */
 export default function WorksheetFilters({ facets, filters, onChange, searchDraft, onSearchDraft, onSearchSubmit }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const description = [gradeLabel(filters.grade_level) || filters.grade_band, filters.subject,
+    TYPE_LABELS[filters.activity_type], filters.unit_title].filter(Boolean).join(' · ');
   const grades = facets?.grades || [];
-  const subjects = (facets?.subjects || []).filter(s => !filters.grade_level || s.grade_level === filters.grade_level);
-  const units = (facets?.units || []).filter(
-    u => (!filters.grade_level || u.grade_level === filters.grade_level) && (!filters.subject || u.subject === filters.subject)
-  );
+  const { gradesInBand, subjectNames, units } = shelfOptions(facets, filters);
   const bands = Array.from(new Set(grades.map(g => g.grade_band)));
-  const gradesInBand = grades.filter(g => !filters.grade_band || g.grade_band === filters.grade_band);
-  const subjectNames = Array.from(new Set(subjects.map(s => s.subject)));
   const types = (facets?.types || []).slice().sort((a, b) => TYPE_ORDER.indexOf(a.activity_type) - TYPE_ORDER.indexOf(b.activity_type));
 
   const set = patch => onChange({ ...filters, ...patch });
@@ -64,8 +67,8 @@ export default function WorksheetFilters({ facets, filters, onChange, searchDraf
         <input
           value={searchDraft}
           onChange={e => onSearchDraft(e.target.value)}
-          placeholder="fractions on a number line, weather hazards, main idea…"
-          className="flex-1 bg-transparent outline-none text-[13px]"
+          placeholder="Find a worksheet…"
+          className="min-w-0 flex-1 bg-transparent text-[13px]"
           style={{ color: 'var(--text-dark)' }}
           aria-label="Search worksheets"
         />
@@ -76,56 +79,64 @@ export default function WorksheetFilters({ facets, filters, onChange, searchDraf
         )}
       </form>
 
-      <Section label="Grade band">
-        <Chip active={!filters.grade_band} onClick={() => set({ grade_band: '', grade_level: '', subject: '', unit_title: '' })}>All</Chip>
-        {bands.map(band => (
-          <Chip key={band} active={filters.grade_band === band} title={BAND_LABELS[band]} onClick={() => set({ grade_band: band, grade_level: '', subject: '', unit_title: '' })}>
-            {band}
-          </Chip>
-        ))}
-      </Section>
+      <button className={styles.filterToggle} type="button" aria-expanded={open} aria-controls={id}
+        onClick={() => setOpen(value => !value)}>
+        <span><strong>Filters</strong>{description ? ` · ${description}` : ' · All worksheets'}</span>
+        <ChevronDown size={18} aria-hidden />
+      </button>
+      <div id={id} className={styles.filters} data-open={open}>
+        <Section label="Grade band">
+          <Chip active={!filters.grade_band} onClick={() => set({ grade_band: '', grade_level: '', subject: '', unit_title: '' })}>All</Chip>
+          {bands.map(band => (
+            <Chip key={band} active={filters.grade_band === band} title={BAND_LABELS[band]} onClick={() => set({ grade_band: band, grade_level: '', subject: '', unit_title: '' })}>
+              {band}
+            </Chip>
+          ))}
+        </Section>
 
-      <Section label="Grade">
-        <Chip active={!filters.grade_level} onClick={() => set({ grade_level: '', subject: '', unit_title: '' })}>Any</Chip>
-        {gradesInBand.map(g => (
-          <Chip key={g.grade_level} active={filters.grade_level === g.grade_level} title={`${g.count} items`} onClick={() => set({ grade_level: g.grade_level, grade_band: g.grade_band, subject: '', unit_title: '' })}>
-            {gradeLabel(g.grade_level)}
-          </Chip>
-        ))}
-      </Section>
+        <Section label="Grade">
+          <Chip active={!filters.grade_level} onClick={() => set({ grade_level: '', subject: '', unit_title: '' })}>Any</Chip>
+          {gradesInBand.map(g => (
+            <Chip key={g.grade_level} active={filters.grade_level === g.grade_level} title={`${g.count} items`} onClick={() => set({ grade_level: g.grade_level, grade_band: g.grade_band, subject: '', unit_title: '' })}>
+              {gradeLabel(g.grade_level)}
+            </Chip>
+          ))}
+        </Section>
 
-      <Section label="Subject">
-        <Chip active={!filters.subject} onClick={() => set({ subject: '', unit_title: '' })}>Any</Chip>
-        {subjectNames.map(name => (
-          <Chip key={name} active={filters.subject === name} onClick={() => set({ subject: name, unit_title: '' })}>{name}</Chip>
-        ))}
-      </Section>
+        <Section label="Subject">
+          <Chip active={!filters.subject} onClick={() => set({ subject: '', unit_title: '' })}>Any</Chip>
+          {subjectNames.map(name => (
+            <Chip key={name} active={filters.subject === name} onClick={() => set({ subject: name, unit_title: '' })}>{name}</Chip>
+          ))}
+        </Section>
 
-      {units.length > 0 && units.length <= 40 && (
-        <div className="flex flex-col gap-2">
-          <p className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>Unit</p>
-          <select
-            value={filters.unit_title}
-            onChange={e => set({ unit_title: e.target.value })}
-            className="rounded-xl px-3 py-2 text-[13px] font-semibold"
-            style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
-          >
-            <option value="">Any unit</option>
-            {Array.from(new Set(units.map(u => u.unit_title))).map(name => (
-              <option key={name} value={name}>{name}</option>
-            ))}
-          </select>
-        </div>
-      )}
+        {units.length > 0 && units.length <= 40 && (
+          <div className="flex flex-col gap-2">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-light)' }}>Unit</p>
+            <select
+              aria-label="Unit"
+              value={filters.unit_title}
+              onChange={e => set({ unit_title: e.target.value })}
+              className="rounded-xl px-3 py-2 text-[13px] font-semibold"
+              style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-dark)' }}
+            >
+              <option value="">Any unit</option>
+              {Array.from(new Set(units.map(u => u.unit_title))).map(name => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </div>
+        )}
 
-      <Section label="Type">
-        <Chip active={!filters.activity_type} onClick={() => set({ activity_type: '' })}>All</Chip>
-        {types.map(t => (
-          <Chip key={t.activity_type} active={filters.activity_type === t.activity_type} title={`${t.count} items`} onClick={() => set({ activity_type: t.activity_type })}>
-            {TYPE_LABELS[t.activity_type] || t.label}
-          </Chip>
-        ))}
-      </Section>
+        <Section label="Type">
+          <Chip active={!filters.activity_type} onClick={() => set({ activity_type: '' })}>All</Chip>
+          {types.map(t => (
+            <Chip key={t.activity_type} active={filters.activity_type === t.activity_type} title={`${t.count} items`} onClick={() => set({ activity_type: t.activity_type })}>
+              {TYPE_LABELS[t.activity_type] || t.label}
+            </Chip>
+          ))}
+        </Section>
+      </div>
     </aside>
   );
 }

@@ -165,8 +165,8 @@ def print_summary(summary: dict) -> None:
 
 
 def main() -> None:
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("ERROR: ANTHROPIC_API_KEY not set")
+    if not os.environ.get("OPENAI_API_KEY"):
+        print("ERROR: OPENAI_API_KEY not set")
         sys.exit(2)
 
     print("=" * 72)

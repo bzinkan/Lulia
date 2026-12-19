@@ -8,6 +8,7 @@ with another unit. Full Year generation never replaces these units.
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import logging
 import os
 import re
@@ -230,7 +231,7 @@ Return a JSON object: {{"units": [{{"index": 0, "codes": ["CODE"]}}]}}
 Respond with ONLY the JSON object."""
     try:
         model = client or get_client(api_key=llm_api_key())
-        model_id = os.environ.get("ANTHROPIC_UNITS_MODEL") or "claude-haiku-5-5"
+        model_id = os.environ.get("OPENAI_UNITS_MODEL") or model_for("fast")
         with usage_context(agent="custom_units", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=2048,

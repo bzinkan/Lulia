@@ -12,7 +12,7 @@ import re
 from copy import deepcopy
 from typing import Any, Optional
 
-from src.lms_agents.tools import deck_check, reader_text
+from src.lms_agents.tools import deck_check, lesson_collection, reader_text
 from src.lms_agents.tools.math_notation import unreadable_fields
 
 log = logging.getLogger(__name__)
@@ -250,7 +250,7 @@ def lesson_head(content: dict, work_order: dict) -> str:
     return ("LESSON\n"
             f"- Grade: {work_order.get('grade_level') or '?'}  Subject: {work_order.get('subject') or '?'}\n"
             f"- TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or content.get('title') or ''}\n"
-            f"{teaching_direction(work_order)}").rstrip()
+            f"{teaching_direction(work_order)}{lesson_collection.reference(work_order)}").rstrip()
 
 
 def indexed(content: dict, *, own_questions: bool) -> str:
@@ -323,8 +323,23 @@ def rewriter(work_order: dict, constraints: dict, *, own_questions: bool, client
         user = prompt(content, work_order, f"These are wrong. Fix exactly these and keep everything else:\n{lines}",
                       own_questions=own_questions)
         text = _call_claude(client, DECK_MODEL, system_blocks(constraints, work_order), user, max_tokens=4096)
-        hold = {f["path"] for f in found} if work_order.get("student_support") else None
-        fixed, errors = apply_patch(content, _extract_json(text), own_questions=own_questions, only=hold,
+        packet = bool(work_order.get("package_mode"))
+        hold = {f["path"] for f in found} if packet or work_order.get("student_support") else None
+        patch = _extract_json(text)
+        if packet and isinstance(patch, dict):
+            # The approved plan fixes the sequence. A model can echo a whole deck or
+            # move a changed item to the front. Accept only unambiguous replacements
+            # at the flagged positions, even when the response also includes "keep".
+            for field, kind in (("teach", "teach"), ("questions", "question")):
+                if not isinstance(patch.get(field), list):
+                    continue
+                replacements = {}
+                for item in patch[field]:
+                    n = item.get("from") if isinstance(item, dict) else None
+                    if type(n) is int and "keep" not in item and (kind, n) in hold:
+                        replacements[n] = item if n not in replacements else None
+                patch[field] = [entry for _, entry in sorted(replacements.items()) if entry]
+        fixed, errors = apply_patch(content, patch, own_questions=own_questions, only=hold,
                                     work_order=work_order)
         if errors and not only_soft(errors):
             log.info("[Deck] the fix failed %d checks", len(errors))

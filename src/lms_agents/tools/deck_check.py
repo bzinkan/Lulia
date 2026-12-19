@@ -17,7 +17,7 @@ import re
 from copy import deepcopy
 from typing import Any, Callable, Optional
 
-from src.lms_agents.tools import equation_check, reader_text
+from src.lms_agents.tools import equation_check, lesson_collection, reader_text
 from src.lms_agents.tools.math_notation import unreadable_fields, unreadable_math
 
 log = logging.getLogger(__name__)
@@ -360,7 +360,8 @@ def _head(work_order: dict) -> str:
     from src.lms_agents.tools.create_catalog import teaching_direction
     from src.lms_agents.tools.slide_html_builder import shown_subject
     return (f"GRADE {work_order.get('grade_level')} {shown_subject(work_order.get('subject'))}. "
-            f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.\n{teaching_direction(work_order)}").rstrip()
+            f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.\n{teaching_direction(work_order)}"
+            f"{lesson_collection.reference(work_order)}").rstrip()
 
 
 def _reader_citations(content, work_order):

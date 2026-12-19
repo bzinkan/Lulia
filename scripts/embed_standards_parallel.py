@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from src.lms_agents.tools.bedrock_embedding import embed_text  # noqa: E402
 from src.lms_agents.tools.db import get_connection  # noqa: E402
-from src.lms_agents.tools.standards_alignment import ensure_standards_schema  # noqa: E402
+from src.lms_agents.tools.standards_alignment import PUBLIC_PENDING, ensure_standards_schema  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -50,16 +50,14 @@ def build_text(row) -> str:
     return f"{code}: {desc} (Grade {grade}, {subj}, {domain})"
 
 
-def fetch_batch(batch_size: int) -> list[tuple]:
+def fetch_batch(batch_size: int, candidate=None) -> list[tuple]:
     conn = get_connection()
     cur = conn.cursor()
     try:
         cur.execute(
-            """SELECT standard_id, code, description, grade_level, subject, domain
-               FROM standards
-               WHERE embedding IS NULL
-               LIMIT %s""",
-            (batch_size,),
+            "SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject, s.domain "
+            + PUBLIC_PENDING + " ORDER BY s.standard_id LIMIT %s",
+            (candidate, candidate, batch_size),
         )
         return cur.fetchall()
     finally:
@@ -92,11 +90,11 @@ def write_embeddings(updates: list[tuple[str, list[float]]]) -> int:
         conn.close()
 
 
-def remaining_count() -> int:
+def remaining_count(candidate=None) -> int:
     conn = get_connection()
     cur = conn.cursor()
     try:
-        cur.execute("SELECT COUNT(*) FROM standards WHERE embedding IS NULL")
+        cur.execute("SELECT COUNT(*) " + PUBLIC_PENDING, (candidate, candidate))
         return cur.fetchone()[0]
     finally:
         cur.close()
@@ -107,11 +105,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--workers", type=int, default=16, help="Parallel embed workers")
     ap.add_argument("--batch", type=int, default=200, help="Rows per fetch/commit")
+    ap.add_argument("--candidate", help="embed only this inactive public state framework UUID")
     args = ap.parse_args()
 
     ensure_standards_schema()
 
-    initial_remaining = remaining_count()
+    initial_remaining = remaining_count(args.candidate)
     log.info(f"Standards to embed: {initial_remaining}")
     log.info(f"Workers: {args.workers}, Batch: {args.batch}")
 
@@ -123,7 +122,7 @@ def main():
     started_at = time.time()
 
     while True:
-        rows = fetch_batch(args.batch)
+        rows = fetch_batch(args.batch, args.candidate)
         if not rows:
             break
 
@@ -150,6 +149,8 @@ def main():
 
         # Bulk write
         wrote = write_embeddings(results)
+        if not wrote:
+            raise RuntimeError("No embeddings written. Check provider access before retrying.")
         total_done += wrote
 
         elapsed = time.time() - started_at
@@ -164,7 +165,7 @@ def main():
 
     log.info("=" * 60)
     log.info(f"Done. Embedded {total_done} standards. Failed: {total_failed}")
-    log.info(f"Final remaining: {remaining_count()}")
+    log.info(f"Final remaining: {remaining_count(args.candidate)}")
 
 
 if __name__ == "__main__":

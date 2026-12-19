@@ -350,7 +350,7 @@ async def grouped_errors(hours: int = Query(168, ge=1, le=2160), session=Depends
 
 @router.get("/costs")
 async def cost_estimate(session=Depends(require_admin)):
-    """This month's real AI spend, by model and by teacher, plus the fixed AWS estimate."""
+    """This month's estimated AI spend by model and teacher, plus the fixed AWS estimate."""
     conn = get_connection()
     try:
         return cost_summary(conn)
@@ -431,11 +431,10 @@ async def system_health(session=Depends(require_admin)):
     except Exception as e:
         health["storage"] = {"status": "error", "error": str(e)}
 
-    # Text models: the active provider (LLM_PROVIDER) and both keys
-    from src.lms_agents.tools.claude_client import llm_provider
+    # Text model provider and key presence
+    from src.lms_agents.tools.claude_client import llm_api_key, llm_provider
     health["llm_provider"] = {"status": "configured", "provider": llm_provider()}
-    health["anthropic"] = {"status": "configured" if os.environ.get("ANTHROPIC_API_KEY") else "not_configured"}
-    health["openai"] = {"status": "configured" if os.environ.get("OPENAI_API_KEY") else "not_configured"}
+    health["openai"] = {"status": "configured" if llm_api_key() else "not_configured"}
     health["gemini"] = {"status": "configured" if os.environ.get("GOOGLE_GEMINI_API_KEY") else "not_configured"}
     # On AWS the task role supplies these credentials, so there is no access key to look for.
     aws_identity = os.environ.get("AWS_ACCESS_KEY_ID") or os.environ.get("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")

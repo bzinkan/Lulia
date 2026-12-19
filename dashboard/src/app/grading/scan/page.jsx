@@ -59,9 +59,9 @@ function PrintFirst({ classId, className }) {
       <div style={card} className="p-4 flex flex-wrap items-center gap-x-4 gap-y-3" role="note">
         <Printer className="w-5 h-5 shrink-0" style={{ color: 'var(--coral)' }} aria-hidden="true" />
         <div className="flex-1 min-w-[240px]">
-          <p className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>Nothing is printed for {className || 'this class'} yet.</p>
+          <p className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>No coded sheets yet for {className || 'this class'}.</p>
           <p className="text-sm" style={{ color: 'var(--text-mid)' }}>
-            Print sheets from Lulia when you can: the small code on each page tells Lulia the sheet, the class and whose paper it is. A worksheet of your own gets the code too. Copies printed without it can still be scanned, and you say which sheet they are and whose each paper is.
+            A Lulia code matches a paper to its class, assignment and student. You can match uncoded papers yourself.
           </p>
         </div>
         <Link href={sheets} className={primaryAction}><Printer className="w-4 h-4" /> Print sheets</Link>
@@ -367,23 +367,20 @@ export default function ScanPage() {
       <div>
         <h1 className="text-[28px] flex items-center gap-2" style={heading}><ScanLine className="w-6 h-6" style={{ color: 'var(--coral)' }} /> Scan &amp; Grade</h1>
         <p className="text-sm mt-1" style={{ color: 'var(--text-mid)' }}>
-          Scan the whole pile, and every paper is graded and filed under its class and student.
+          Upload papers from one or more classes. Review the matches and suggested grades before approving them.
         </p>
       </div>
-
-      <PrintFirst classId={activeClassId} className={activeClass?.name} />
 
       <div style={card} className="p-5">
         <h2 className="text-[20px] flex items-center gap-2 mb-1" style={heading}><Upload className="w-5 h-5" style={{ color: 'var(--sage)' }} /> Scan the stack</h2>
         <p className="text-sm mb-3" style={{ color: 'var(--text-mid)' }}>
-          Use the school copier&apos;s &ldquo;scan to PDF&rdquo;, any scanner, or photos of each page. If it scans one side at a time, scan the pile, turn it over, scan it again and add both files.
-          Pages can be in any order and upside down, and one stack can hold more than one class. Grayscale at 300 dpi keeps light pencil readable.
+          Add a PDF or photos in any order. For two-sided papers, scan both sides and include both files. Use grayscale at 300 dpi for light pencil marks.
         </p>
         {busy ? (
           <div className="rounded-2xl p-8 flex flex-col items-center" style={{ border: '2px dashed var(--coral-light)', background: 'white' }} role="status">
             <Loader2 className="w-8 h-8 animate-spin mb-3" style={{ color: 'var(--coral)' }} />
             <span className="text-sm font-bold" style={{ color: 'var(--text-dark)' }}>Grading the stack…</span>
-            <span className="text-xs mt-1" style={{ color: 'var(--text-light)' }}>About 10 seconds a paper. You can leave this page; results are saved under Grades.</span>
+            <span className="text-xs mt-1" style={{ color: 'var(--text-light)' }}>About 10 seconds per paper. You can leave this page and review results in Grades.</span>
           </div>
         ) : phase === 'done' ? (
           <button type="button" className={`action-secondary ${actionLayout}`} onClick={startOver}><Upload className="w-4 h-4" /> Scan another stack</button>
@@ -399,6 +396,7 @@ export default function ScanPage() {
           <Results batch={batch} classes={classes} onAssigned={() => refresh(batch.batch_id)} onResolve={resolveClass} busy={busy} />
         </div>
       )}
+      <PrintFirst classId={activeClassId} className={activeClass?.name} />
     </div>
   );
 }

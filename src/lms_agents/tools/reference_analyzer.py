@@ -20,6 +20,8 @@ Usage:
     # Backfill all unanalyzed teacher-lane sources
     stats = analyze_all_teacher_sources(limit=None)
 """
+from src.lms_agents.tools.openai_backend import OpenAIMessagesClient
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -28,14 +30,13 @@ import re
 import time
 from typing import Optional
 
-import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
-HAIKU = "claude-haiku-5-5"
+HAIKU = model_for("fast")
 
 # How many representative chunks to send per source (first N by chunk_number)
 CHUNKS_PER_ANALYSIS = 3
@@ -117,7 +118,7 @@ SCAFFOLDING_FEATURES = [
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _get_client() -> anthropic.Anthropic:
+def _get_client() -> OpenAIMessagesClient:
     return get_client(api_key=llm_api_key())
 
 
@@ -246,7 +247,7 @@ Rules:
 
 def analyze_source(
     source_id: str,
-    client: Optional[anthropic.Anthropic] = None,
+    client: Optional[OpenAIMessagesClient] = None,
     write_to_chunks: bool = True,
 ) -> Optional[dict]:
     """
@@ -272,7 +273,7 @@ def analyze_source(
         )
         text = response_text(resp)
     except Exception as e:
-        log.warning(f"[RefAnalyzer] Haiku call failed for source {source_id}: {e}")
+        log.warning(f"[RefAnalyzer] OpenAI call failed for source {source_id}: {type(e).__name__}")
         return None
 
     meta = _extract_json(text)

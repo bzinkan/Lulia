@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from src.lms_agents.tools import equation_check
+from src.lms_agents.tools import equation_check, lesson_collection
 from src.lms_agents.tools.slide_practice import uses_math_work
 
 FIELD = "student_slide_lesson"
@@ -185,6 +185,8 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
         "questions": prompts,
         "sources": sources,
     }
+    if shared := lesson_collection.reference(work_order):
+        source["approved_lesson"] = shared
     user = json.dumps(_hide_source(str(work_order["teacher_id"]), source), ensure_ascii=False)
     system = (
         "Write a short, accurate, grade-appropriate visual lesson children look at on slides before practice. "
@@ -226,6 +228,9 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
             "Write accurate connected prose with new background, distinct from any supplied task source. "
             "Do not add a tutorial, steps, worked examples or answers."
         )
+    if shared:
+        system += (" Keep terminology, units and facts consistent with the approved lesson. Its worked example "
+                   "is for instruction only. Never reveal assigned answers or refer to an image that is absent.")
     system += crew.math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
     if math and support not in ("reading", "tutorial"):
         system += (

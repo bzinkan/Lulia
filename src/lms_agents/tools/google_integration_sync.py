@@ -1707,10 +1707,14 @@ def _load_material(cur, teacher_id, assignment_id):
                      AND ia.is_active AND ia.status IN ('ready','active','live')
                      AND (ia.expires_at IS NULL OR ia.expires_at > NOW())
                    ORDER BY ia.created_at DESC LIMIT 1) student_link,
-                  (SELECT ge.responder_url FROM google_exports ge
+                  (SELECT json_build_object('url', ge.responder_url, 'fingerprint', ge.fingerprint,
+                                            'version', ge.version, 'subject', ge.google_subject)
+                   FROM google_exports ge
                    WHERE ge.assignment_id=a.assignment_id AND ge.teacher_id=a.teacher_id
-                     AND ge.kind='form' AND ge.responder_url IS NOT NULL
-                   ORDER BY ge.created_at DESC LIMIT 1) form_link
+                     AND ge.kind='form' AND ge.variant='student'
+                   ORDER BY ge.created_at DESC LIMIT 1) form_receipt,
+                  (SELECT gc.google_subject FROM google_integration_connections gc
+                   WHERE gc.teacher_id=a.teacher_id AND gc.provider='drive' AND gc.status='connected') drive_subject
            FROM assignments a WHERE a.assignment_id=%s AND a.teacher_id=%s""",
         (assignment_id, teacher_id),
     )
@@ -1722,7 +1726,23 @@ def _load_material(cur, teacher_id, assignment_id):
     from src.lms_agents.tools.trust import assessment_hold
     if reason := assessment_hold(assignment):
         raise SyncError("assessment_review", reason, 409)
-    return dict(assignment)
+    material = dict(assignment)
+    _verify_form_link(material)
+    return material
+
+
+def _verify_form_link(material):
+    """An unpublished replacement must suppress the previous student's link."""
+    from src.lms_agents.tools.google_exports import source_export_fingerprint
+    receipt = material.pop("form_receipt", None)
+    account = material.pop("drive_subject", None)
+    if receipt:
+        material["file_paths"] = {k: v for k, v in (material.get("file_paths") or {}).items() if k != "responder_url"}
+        material["form_link"] = None
+        if (receipt.get("version") == material.get("version")
+                and receipt.get("fingerprint") == source_export_fingerprint(material)
+                and (not account or account == receipt.get("subject"))):
+            material["form_link"] = receipt.get("url")
 
 
 def _student_link(assignment):

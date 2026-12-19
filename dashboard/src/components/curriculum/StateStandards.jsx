@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { latestFor } from '@/lib/latestFor.mjs';
+import StandardsCoverage from '@/components/StandardsCoverage';
 import { totalsLine } from '@/lib/standardsShelf.mjs';
 import { stateName } from '@/lib/usStates';
 import StandardsList, { LoadState } from './StandardsList';
@@ -42,6 +43,7 @@ export default function StateStandards({ classId, className, courseName, state, 
           <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
             {[data.framework_name, data.subject && `${data.subject} ${data.class_grade}`].filter(Boolean).join(' · ')}
           </p>
+          <StandardsCoverage review={data.coverage} />
           {data.note && <p className="text-[13px] mt-2 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>{data.note}</p>}
           {data.home_state && data.state_code !== data.home_state && (
             <p className="text-[13px] mt-2" style={{ color: 'var(--text-mid)' }}>

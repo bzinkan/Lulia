@@ -29,6 +29,7 @@ Invariants:
       fills NULL fields, never overwrites manually-set values.
 """
 from __future__ import annotations
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 
 import json
@@ -36,7 +37,6 @@ import logging
 import os
 from typing import Any, Optional
 
-import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.content_ingestion_core import ingest_sections
@@ -44,7 +44,7 @@ from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
 
-HAIKU = "claude-haiku-5-5"
+HAIKU = model_for("fast")
 
 # How many transcript characters to send to Haiku for classification
 CLASSIFY_MAX_CHARS = 4000
@@ -207,7 +207,7 @@ Rules:
 def _call_haiku(prompt: str) -> Optional[dict]:
     api_key = llm_api_key()
     if not api_key:
-        log.warning("ANTHROPIC_API_KEY not set — cannot classify video")
+        log.warning("OPENAI_API_KEY not set — cannot classify video")
         return None
     try:
         client = get_client(api_key=api_key)
@@ -236,7 +236,7 @@ def _call_haiku(prompt: str) -> Optional[dict]:
                     return json.loads(text[start:i + 1])
         return None
     except Exception as e:
-        log.warning("Haiku classify failed: %s", e)
+        log.warning("OpenAI classify failed: %s", type(e).__name__)
         return None
 
 

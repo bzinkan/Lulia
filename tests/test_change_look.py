@@ -89,7 +89,7 @@ def test_a_deck_never_wears_the_ink_saver():
 
 
 def test_the_chip_offers_colour_and_ink_saver():
-    assert list(looks.TEACHER_LOOKS) == ["retro_earth", "full_colour", "ink_saver"]     # full colour: Phase 86
+    assert list(looks.TEACHER_LOOKS) == ["retro_earth", "illustrated", "workbook", "academic", "full_colour", "ink_saver"]     # full colour: Phase 86
     assert looks.look_label("ink_saver") == "Ink saver" and looks.look_label(None) == "Standard"
 
 
@@ -209,7 +209,7 @@ def test_router_and_artifact_summary_know_the_look():
     row = {"assignment_id": ASSIGNMENT_ID, "title": "t", "status": "complete", "output_template_id": "worksheet",
            "version": 2, "questions": [1], "file_paths": {}, "design_theme": "ink_saver", "has_content": True}
     s = orch._artifact_summary(row)
-    assert s["look"] == "ink_saver" and [l["id"] for l in s["looks"]] == ["retro_earth", "full_colour", "ink_saver"]
+    assert s["look"] == "ink_saver" and [l["id"] for l in s["looks"]] == ["retro_earth", "illustrated", "workbook", "academic", "full_colour", "ink_saver"]
     assert orch._artifact_summary({**row, "design_theme": None})["look"] == "retro_earth"
     assert orch._artifact_summary({**row, "output_template_id": "slide_deck"})["looks"] == []       # no chip on a deck
     assert orch._artifact_summary({**row, "output_template_id": "label_diagram"})["looks"] == []    # nor on an online activity

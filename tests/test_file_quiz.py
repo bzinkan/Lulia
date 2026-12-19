@@ -364,7 +364,7 @@ def test_a_picture_a_matching_exercise_is_answered_from_sits_in_its_drawing():
 def test_a_matching_exercise_lulia_worked_out_gets_its_second_look_with_its_items():
     built, _ = _matching({**ROCKS, "from_key": False})
     assert built["worked_out"] == [1] and built["key_from"] == "lulia"
-    client = _client({"results": []})
+    client = _client({"results": [{"question_number": 1, "correct": True}]})
     assert fq.second_look(built, client=client) == {}
     sent = client.messages.create.call_args.kwargs["messages"][0]["content"]
     sent = sent if isinstance(sent, str) else json.dumps(sent)
@@ -440,7 +440,7 @@ def test_the_form_marks_what_a_key_can_mark_and_leaves_the_rest_to_the_teacher()
     assert [a["value"] for a in items["3"]["grading"]["correctAnswers"]["answers"]] == ["3/4", "5/8"]
     assert items["4"]["textQuestion"] == {"paragraph": True} and "correctAnswers" not in items["4"]["grading"]
     assert items["5"]["textQuestion"] == {"paragraph": True}                         # no answer yet: never marked wrong by it
-    assert "grading" not in items["6"]                                               # a key that names no choice
+    assert "correctAnswers" not in items["6"]["grading"]                                               # a key that names no choice
     assert (plan["graded"], plan["manual"]) == (3, 3)
     assert [position for position, _ in plan["pictures"]] == [2]                     # the picture sits above question 2
     assert all("Choose one" not in i["title"] for i in plan["items"])
@@ -629,7 +629,8 @@ def test_a_read_file_is_stored_as_a_quiz_marked_as_the_teachers_own(room):
 
 def test_it_shows_in_create_opens_for_its_teacher_only_and_is_never_shared(room):
     made = _create(room["a"], room["class_id"], [("Water.docx", _quiz_docx())],
-                   _client({**READING, "questions": READING["questions"][:1], "title": "Water Cycle Quiz"}, {"results": []}))
+                   _client({**READING, "questions": READING["questions"][:1], "title": "Water Cycle Quiz"},
+                           {"results": [{"question_number": 1, "correct": True}]}))
     aid = made["assignment_id"]
     mine = httpx.get(f"{API}/api/v1/assignments/{aid}", headers=_auth(room["a"]), timeout=20)
     assert mine.status_code == 200 and mine.json()["title"] == "Water Cycle Quiz"

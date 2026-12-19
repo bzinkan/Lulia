@@ -63,12 +63,15 @@ def get_credit_cost(template_id: str) -> int:
     return CREDIT_COSTS.get(template_id, 1)
 
 
-# LLM list prices in USD per million tokens (input, output). Claude checked
-# 2026-11-07, OpenAI (standard tier, prompts up to 272K tokens) checked 2026-11-18
-# on developers.openai.com/api/docs/pricing. Claude cache reads bill at 10% of
-# input and cache writes at 125%; OpenAI cache reads at the price in
-# LLM_CACHED_INPUT_PER_MTOK and cache writes at no extra cost. tools/llm_usage.py
-# applies them. Keys match by exact id, then by the longest prefix (dated ids).
+# Standard list prices in USD per million tokens. Historical models remain
+# for reconciling old usage. OpenAI rates checked 2026-12-17 at
+# https://developers.openai.com/api/docs/pricing
+# Image rates: text, cached text, image, cached image, output image.
+IMAGE_PRICES_PER_MTOK = {
+    "gpt-image-2.6-sunburst": (5.0, 1.25, 8.0, 2.0, 30.0),
+}
+
+# Text rates: input, output. See tools/llm_usage.py for caching and long context.
 LLM_PRICES_PER_MTOK = {
     # Paid standard Gemini Developer API, including audio/video and thinking tokens.
     "gemini-3.5-flash-lite": (0.30, 2.50),
@@ -80,6 +83,7 @@ LLM_PRICES_PER_MTOK = {
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-4-5": (1.00, 5.00),
     "claude-sonnet-4-5": (3.00, 15.00),
+    "gpt-6.3-astra": (8.00, 40.00),
     "gpt-6.2-astra": (8.00, 40.00),
     "gpt-6.2-sol": (2.00, 10.00),
     "gpt-6.1-sol": (2.00, 10.00),
@@ -93,6 +97,7 @@ LLM_PRICES_PER_MTOK = {
 LLM_CACHED_INPUT_PER_MTOK = {
     "gemini-3.5-flash-lite": 0.03,
     "gemini-2.5-pro": 0.125,
+    "gpt-6.3-astra": 0.40,
     "gpt-6.2-astra": 0.40,
     "gpt-6.2-sol": 0.10,
     "gpt-6.1-sol": 0.10,
@@ -122,3 +127,7 @@ def llm_price_per_mtok(model: str | None):
 def llm_cached_input_per_mtok(model: str | None):
     """Cached-input USD per MTok for ``model`` when the provider lists one, else None."""
     return _lookup(LLM_CACHED_INPUT_PER_MTOK, model)
+
+
+def image_price_per_mtok(model: str | None):
+    return _lookup(IMAGE_PRICES_PER_MTOK, model)

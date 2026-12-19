@@ -57,7 +57,9 @@ INK_SAVER = "ink_saver"
 FULL_COLOUR = "full_colour"
 # What the "Change look" chip offers, in order: {id: label}. The grade look is the default.
 # Full colour (Phase 86) is for a teacher with a colour printer: drawings and pictures in colour.
-TEACHER_LOOKS = {"retro_earth": "Standard", FULL_COLOUR: "Full colour", INK_SAVER: "Ink saver"}
+MANUAL_LAYOUTS = {"illustrated": "cut_paper", "workbook": "workbook", "academic": "academic"}
+TEACHER_LOOKS = {"retro_earth": "Standard", "illustrated": "Illustrated", "workbook": "Workbook",
+                 "academic": "Academic", FULL_COLOUR: "Full colour", INK_SAVER: "Ink saver"}
 PRINT_LOOKS = tuple(TEACHER_LOOKS)
 LOOK_FOR_BAND = {"k2": "cut_paper", "g35": "workbook", "g79": "field_notes", "g1012": "academic"}
 ART_LOOKS = ("cut_paper", "workbook")                # the house art is for younger children
@@ -135,6 +137,8 @@ svg, img { filter: grayscale(1) contrast(1.15); }
 .pic-flat { display: none !important; }
 .pic-ink { display: inline !important; }
 img.lk-art { display: none !important; }
+body.look-cut_paper .lk-head:not(.slim) { grid-template-columns: minmax(0,1fr) 2.3in !important; }
+body.look-cut_paper .lk-head.is-key { grid-template-columns: minmax(0,1fr) !important; }
 .lk-bar { display: none !important; }
 .lk-pill { border: 1.4px solid #000 !important; }
 </style>
@@ -201,6 +205,8 @@ def meta_from(work_order) -> dict:
 
 
 def look_for(meta: dict | None, theme) -> str | None:
+    if enabled() and theme in MANUAL_LAYOUTS:
+        return MANUAL_LAYOUTS[theme]
     if not enabled() or theme not in DEFAULT_THEMES:
         return None
     return LOOK_FOR_BAND.get(look_band((meta or {}).get("grade")) or "")
@@ -366,7 +372,7 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
         detail = (kicker or "").strip()
     cover = not detail or detail.lower() == "this week"
     ak = " — Answer Key" if answer_key else ""
-    n = len(title)
+    n = len(html.unescape(title + ak))
     size = "t-s" if n <= 14 else "t-m" if n <= 28 else "t-l" if n <= 44 else "t-xl"
     name = '<span>Name<i></i></span><span>Date<i></i></span>'
     if score:
@@ -398,6 +404,8 @@ def head(title: str, kicker: str = "", *, answer_key: bool = False, slim: bool =
         detail = " · ".join(filter(None, (kicker, detail)))
     kick = f'<div class="lk-kicker">{html.escape(detail)}</div>' if detail else ""
     cls = "lk-head" + (" slim" if slim or not cover else "") + ("" if art else " no-art") + ("" if tab else " no-tab")
+    if answer_key:
+        cls += " is-key"
     title_html = f'<div class="lk-title {size}">{pill}{eyebrow}<h1>{title}{ak}</h1>{kick}</div>'
     name_html = "" if answer_key else f'<div class="lk-name">{name}</div>'
     if look == "workbook":
@@ -426,7 +434,11 @@ body.look-cut_paper .lk-head { display: grid; grid-template-columns: auto 1fr 2.
 body.look-cut_paper .lk-head.no-art { grid-template-columns: 1fr 2.3in; }
 body.look-cut_paper .lk-art { display: block; width: 1.2in; max-height: 1.3in; object-fit: contain; }
 body.look-cut_paper .lk-title h1 { font: 800 34pt/0.98 'Baloo 2', sans-serif; margin: 0; color: #3b2a1e; }
-body.look-cut_paper .lk-title.t-s h1 { font-size: 46pt; }
+body.look-cut_paper .lk-title { min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
+body.look-cut_paper .lk-title.t-s h1 { font-size: 34pt; line-height: 1.04; }
+body.look-cut_paper .lk-head.is-key { grid-template-columns: auto minmax(0, 1fr); }
+body.look-cut_paper .lk-head.is-key.no-art { grid-template-columns: minmax(0, 1fr); }
+body.look-cut_paper .lk-head.is-key .lk-title.t-m h1 { font-size: 28pt; line-height: 1.08; }
 body.look-cut_paper .lk-title.t-l h1 { font-size: 26pt; line-height: 1.02; }
 body.look-cut_paper .lk-title.t-xl h1 { font-size: 21pt; line-height: 1.05; }
 body.look-cut_paper .lk-kicker { font: 800 13pt 'Baloo 2', sans-serif; color: #8a5a3a; margin-top: 3px; }
@@ -468,7 +480,8 @@ body.look-cut_paper .sheet .packet-grid .question-text { font-size: max(13.5pt, 
 body.look-cut_paper .sheet .packet-grid .answer-line { margin: auto 0 0; height: 28px; }
 body.look-cut_paper .sheet .card.task-card { border: 3px solid #3b2a1e; border-radius: 18px; }
 body.look-cut_paper .sheet .card.task-card .qnum { top: -3px; right: -3px; left: auto; border-radius: 0 16px 0 18px; }
-body.look-cut_paper .sheet .card.task-card .question-text { font-size: max(13.5pt, var(--accommodation-font-min, 0pt)); }
+body.look-cut_paper .sheet .card.task-card,
+body.look-cut_paper .page.sheet .card-grid.cut-six .task-card .question-text { font-size: max(13.5pt, var(--accommodation-font-min, 0pt)); }
 body.look-cut_paper .sheet .rec-box .qnum { position: static; width: 36px; height: 36px; border-radius: 50%; font-size: 14pt; }
 body.look-cut_paper .sheet .scaffold, body.look-cut_paper .sheet .study-box, body.look-cut_paper .sheet .passage.reading,
 body.look-cut_paper .sheet .word-bank { border: 3px solid #3b2a1e; border-radius: 18px; }
@@ -622,6 +635,12 @@ body.look-field_notes .sheet .packet-grid .question { border: 1px solid #BDBDBD;
 body.look-field_notes .sheet .packet-grid .question-visual, body.look-field_notes .sheet .packet-grid .answer-line { margin-left: 0; }
 body.look-field_notes .sheet .packet-grid .answer-line { margin-top: auto; }
 body.look-field_notes .sheet .packet-grid .closing-cell > div:first-child { display: block; }
+body.look-field_notes .sheet.packet-key .question,
+body.look-field_notes .sheet.packet-key .question:last-of-type { padding: 6px 0; }
+body.look-field_notes .sheet.packet-key .question-visual { margin-top: 4px; margin-bottom: 3px; }
+body.look-field_notes .sheet.packet-key .question-visual :is(th, td) { padding: 4px 8px; }
+body.look-field_notes .sheet.packet-key .key-answer { margin-top: 3px; }
+body.look-field_notes .sheet.packet-key .day-head { padding: 6px 10px; }
 body.look-field_notes .sheet .card.task-card { border: 1.4px solid #151515; border-radius: 6px; }
 body.look-field_notes .sheet .card.task-card .question-text { font-size: max(10pt, var(--accommodation-font-min, 0pt)); }
 body.look-field_notes .sheet .card.task-card .answer-line, body.look-field_notes .sheet .card.task-card .key-answer { margin-left: 0; }

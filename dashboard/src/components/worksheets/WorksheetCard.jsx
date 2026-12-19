@@ -3,6 +3,8 @@
 import ExportIcon from '@/components/exports/ExportIcon';
 import { Eye, FileDown, Plus, Loader2 } from 'lucide-react';
 import { TYPE_COLORS } from '@/lib/worksheetLibrary';
+import { SubjectIcon } from '@/lib/subjectIcons';
+import styles from './WorksheetCover.module.css';
 
 function hasFormat(worksheet, format) {
   return (worksheet.formats || []).some(f => f.format === format);
@@ -98,19 +100,16 @@ export default function WorksheetCard({ worksheet, onPreview, onDownload, onPrin
       className="hover-lift flex flex-col rounded-2xl overflow-hidden"
       style={{ background: 'var(--warm-card)', border: '1px solid var(--border)', boxShadow: '0 4px 16px var(--shadow)' }}
     >
-      <div className="h-1.5" style={{ background: accent }} />
+      <button type="button" className={styles.cover} data-subject={worksheet.subject}
+        onClick={() => onPreview(worksheet)} aria-label={`Preview student copy of ${worksheet.title}`}>
+        <span>
+          <b>{gradeLabelOf(worksheet)}</b>
+          <span>{worksheet.subject}</span>
+        </span>
+        <SubjectIcon subject={worksheet.subject} className={styles.object} />
+      </button>
       <div className="p-4 flex-1 flex flex-col gap-2">
-        <div className="flex items-start justify-between gap-2">
-          <span
-            className="text-[11px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full"
-            style={{ background: `${accent}22`, color: accent }}
-          >
-            {worksheet.type_label}
-          </span>
-          <span className="text-[11px] font-bold" style={{ color: 'var(--text-light)' }}>
-            {gradeLabelOf(worksheet)} · {worksheet.subject}
-          </span>
-        </div>
+        <span className="text-[12px] font-bold text-[var(--text-mid)]">{worksheet.type_label}</span>
 
         <h3 className="font-serif text-[18px] leading-tight" style={{ color: 'var(--text-dark)' }}>
           {worksheet.title}
@@ -143,7 +142,7 @@ export default function WorksheetCard({ worksheet, onPreview, onDownload, onPrin
         </div>
       </div>
 
-      <div className="px-3 pb-3 grid grid-cols-4 gap-1.5">
+      <div className="px-3 pb-3 grid grid-cols-2 gap-1.5 [&_button]:min-h-10">
         <button
           type="button"
           onClick={() => onPreview(worksheet)}

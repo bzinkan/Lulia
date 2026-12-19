@@ -94,6 +94,28 @@ def test_the_spreadsheet_has_the_week_the_steps_and_the_standards():
     assert book["Standards"]["B2"].value == "Place value"
 
 
+def test_printed_days_start_together_and_unused_standard_columns_are_omitted():
+    from docx import Document
+    from docx.oxml.ns import qn
+    view = _view()
+    for day in view["days"]:
+        day["standards"] = []
+        for step in day["steps"]:
+            step["standards"] = []
+    view["standards"] = []
+    doc = Document(io.BytesIO(week_exports.week_docx(view)))
+    assert sum(bool(p.paragraph_format.page_break_before) for p in doc.paragraphs) == len(view["days"])
+    for table in doc.tables:
+        assert len(table.columns) == 3
+        assert table.rows[0]._tr.trPr.find(qn("w:tblHeader")) is not None
+        assert all(row._tr.trPr.find(qn("w:cantSplit")) is not None for row in table.rows)
+    view["days"] = view["days"][:1]
+    view["days"][0]["steps"][0]["standards"] = ["TEST-101"]
+    doc = Document(io.BytesIO(week_exports.week_docx(view)))
+    assert doc.tables[1].cell(1, 3).text == "TEST-101"
+    assert not any(p.paragraph_format.page_break_before for p in doc.paragraphs)
+
+
 def test_the_lesson_plans_are_a_document_with_a_heading_for_each_day():
     from docx import Document
     doc = Document(io.BytesIO(week_exports.week_docx(_view())))

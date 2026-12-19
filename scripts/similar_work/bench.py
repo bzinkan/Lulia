@@ -246,7 +246,7 @@ def judge_score(verdict: dict) -> float:
 def judge(source_pngs: list[bytes], made_pngs: list[bytes], said: str) -> dict:
     from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
     from src.lms_agents.tools.ocr_processor import _image_block
-    model = os.environ.get("BENCH_JUDGE_MODEL") or os.environ.get("ANTHROPIC_QA_MODEL") or "anthropic:claude-sonnet-5-5"
+    model = os.environ.get("BENCH_JUDGE_MODEL") or os.environ.get("OPENAI_QA_MODEL") or "gpt-6.2-sol"
     blocks = [_image_block(p, model, None) for p in source_pngs[:3]] + [_image_block(p, model, None) for p in made_pngs[:3]]
     text = _JUDGE.format(n_src=min(3, len(source_pngs)), n_made=min(3, len(made_pngs)), said=said)
     response = get_client(api_key=llm_api_key()).messages.create(

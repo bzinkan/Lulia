@@ -11,7 +11,6 @@ Why this exists
 scripts/align_standards_offline.py needs to run alignment via any of:
   - OpenAI Batch API (default, cheapest, prepare-only writes JSONL)
   - OpenAI synchronous (same API, 2x cost, immediate)
-  - Anthropic synchronous (existing path)
   - Groq (Llama 3.3 70B, very fast)
   - Ollama (local, free)
 
@@ -20,6 +19,7 @@ ALIGN_PROVIDER env var and dispatch through get_provider(name).
 """
 
 from __future__ import annotations
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, response_text
 
 import json
@@ -132,47 +132,19 @@ def parse_response(text: str) -> dict | None:
 # ---------------------------------------------------------------------------
 
 def _openai_sync(prompt: str) -> dict | None:
-    """Synchronous OpenAI GPT-4o-mini call. Env: OPENAI_API_KEY, optional OPENAI_ALIGN_MODEL."""
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
+    """Use the shared metered OpenAI client for immediate offline alignment."""
+    if not os.getenv("OPENAI_API_KEY"):
         log.warning("OPENAI_API_KEY not set")
         return None
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=api_key)
-        model = os.environ.get("OPENAI_ALIGN_MODEL", "gpt-4o-mini")
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=1024,
-            response_format={"type": "json_object"},
-        )
-        text = resp.choices[0].message.content
-        return parse_response(text)
-    except Exception as e:
-        log.warning(f"OpenAI sync alignment call failed: {e}")
-        return None
-
-
-def _anthropic_sync(prompt: str) -> dict | None:
-    """Synchronous Anthropic Haiku call (matches existing standards_alignment.py behavior)."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        log.warning("ANTHROPIC_API_KEY not set")
-        return None
-    try:
-        import anthropic
-        client = get_client(api_key=api_key, provider="anthropic")  # this provider was chosen by name
-        model = os.environ.get("ANTHROPIC_ALIGN_MODEL", "claude-haiku-5-5")
-        resp = client.messages.create(
-            model=model,
+        resp = get_client().messages.create(
+            model=os.getenv("OPENAI_ALIGN_MODEL") or model_for("extraction"),
             max_tokens=1024,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = response_text(resp)
-        return parse_response(text)
-    except Exception as e:
-        log.warning(f"Anthropic sync alignment call failed: {e}")
+        return parse_response(response_text(resp))
+    except Exception as exc:
+        log.warning("OpenAI sync alignment failed (%s)", type(exc).__name__)
         return None
 
 
@@ -244,7 +216,6 @@ def _openai_batch_stub(prompt: str) -> dict | None:
 _PROVIDERS: dict[str, Callable[[str], dict | None]] = {
     "openai-batch": _openai_batch_stub,
     "openai-sync": _openai_sync,
-    "anthropic-sync": _anthropic_sync,
     "groq": _groq_sync,
     "ollama": _ollama_sync,
 }

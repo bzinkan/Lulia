@@ -1,86 +1,122 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import Image from 'next/image';
-import { ZoomIn, X } from 'lucide-react';
-import styles from './page.module.css';
+import Link from 'next/link';
+import { ArrowRight, ChevronLeft, ChevronRight, ZoomIn, X } from 'lucide-react';
+import { formats, lessons, nextTab } from '@/lib/lessonSamples.mjs';
+import { logSample, startRegistration } from '@/lib/sampleEvents.mjs';
+import SamplePage from './SamplePage';
+import styles from './Samples.module.css';
 
-// One saved grade 5 worksheet, rendered with the library's Sunburst water cycle diagram.
-// Replace all three views together so every numbered line matches the key.
-const views = [
-  {
-    id: 'student', label: 'Student copy', src: '/samples/water-cycle-student.webp',
-    alt: 'The Water Cycle. Five blank lines point to water rising from a lake, a cloud, falling rain, a river and the lake. A word bank sits below the diagram.',
-    note: 'Students use the word bank to label five parts of the water cycle.',
-  },
-  {
-    id: 'key', label: 'Answer key', src: '/samples/water-cycle-key.webp',
-    alt: 'Water cycle answer key. 1 evaporation, 2 condensation, 3 precipitation, 4 runoff, 5 collection.',
-    note: 'Check each answer right on the diagram, from evaporation to collection.',
-  },
-  {
-    id: 'ink', label: 'Ink saver', src: '/samples/water-cycle-ink.webp',
-    alt: 'The same water cycle worksheet in black and white, with five numbered lines and the word bank.',
-    note: 'Print a black-and-white copy with clear outlines and the same numbered lines.',
-  },
-];
+export function SignUp({ className }) {
+  return (
+    <Link href="/login?mode=register" onClick={startRegistration} className={className}>
+      Get started free <ArrowRight size={19} aria-hidden="true" />
+    </Link>
+  );
+}
 
 export default function SampleSheet() {
-  const [active, setActive] = useState(0);
+  const [band, setBand] = useState(1);
+  const [view, setView] = useState(1);
+  const [slide, setSlide] = useState(0);
   const dialog = useRef(null);
-  const [fitWidth, setFitWidth] = useState(false);
-  const view = views[active];
+  const [open, setOpen] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  const lesson = lessons[band];
+  const [format, label] = formats[view];
+  const description = `${lesson.grade} ${lesson.subject}. ${lesson.title}. ${label}.`;
 
-  function moveTab(event) {
-    const next = {
-      ArrowRight: (active + 1) % views.length,
-      ArrowLeft: (active + views.length - 1) % views.length,
-      Home: 0,
-      End: views.length - 1,
-    }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    setActive(next);
-    event.currentTarget.children[next].focus();
+  useEffect(() => {
+    logSample('visit');
+  }, []);
+
+  function choose(nextBand, nextView) {
+    setBand(nextBand);
+    setView(nextView);
+    setSlide(0);
+    logSample('preview', lessons[nextBand].id, formats[nextView][0]);
   }
 
-  const sheet = <Image src={view.src} alt={view.alt} width={1224} height={960} unoptimized />;
+  function moveTab(event) {
+    const next = nextTab(event.key, band, lessons.length);
+    if (next == null) return;
+    event.preventDefault();
+    event.currentTarget.children[next].focus();
+    choose(next, view);
+  }
+
+  function enlarge() {
+    setOpen(true);
+    dialog.current.showModal();
+    logSample('enlarge', lesson.id, format);
+  }
+
+  const page = <SamplePage lesson={lesson} format={format} slide={slide} />;
+  const controls = (
+    <div className={styles.controls}>
+      <button type="button" aria-label="Previous format" onClick={() => choose(band, (view + formats.length - 1) % formats.length)}>
+        <ChevronLeft aria-hidden="true" size={19} />
+      </button>
+      <select aria-label="Lesson format" value={format} onChange={e => choose(band, e.target.selectedIndex)}>
+        {formats.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
+      <button type="button" aria-label="Next format" onClick={() => choose(band, (view + 1) % formats.length)}>
+        <ChevronRight aria-hidden="true" size={19} />
+      </button>
+    </div>
+  );
+  const extras = format === 'slides' ? (
+    <div className={styles.slides} role="group" aria-label="Choose slide">
+      Slide {lesson.slides.map(([name], i) => (
+        <button key={name} type="button" aria-label={`Slide ${i + 1}. ${name}`} aria-pressed={i === slide}
+          onClick={() => { setSlide(i); logSample('preview', lesson.id, format); }}>{i + 1}</button>
+      ))}
+    </div>
+  ) : format === 'support' ? <p className={styles.hint}>{lesson.support}</p>
+    : format === 'exit' ? <details className={styles.hint} key={lesson.id}><summary>Check the answer</summary>{lesson.answer}</details> : null;
 
   return (
-    <>
-      <div className={styles.description}>
-        <h2 id="sample-title">See what prints</h2>
-        <p>Explore three views of a fifth-grade science worksheet made in Lulia.</p>
-        <div role="tablist" aria-label="Worksheet views" onKeyDown={moveTab} className={styles.tabs}>
-          {views.map(({ id, label }, index) => (
-            <button type="button" role="tab" key={id} id={`view-${id}`}
-              aria-selected={index === active} tabIndex={index === active ? 0 : -1}
-              aria-controls="sample-sheet" onClick={() => setActive(index)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className={styles.note} aria-live="polite">{view.note}</p>
-      </div>
-      <div id="sample-sheet" role="tabpanel" aria-labelledby={`view-${view.id}`} className={styles.folder}>
-        <button type="button" aria-label="Enlarge worksheet" aria-haspopup="dialog" aria-description={view.alt}
-          onClick={() => dialog.current.showModal()}>
-          {sheet}
-          <span><ZoomIn size={18} aria-hidden="true" /> Enlarge</span>
-        </button>
-      </div>
-      <dialog ref={dialog} className={styles.dialog} aria-labelledby="enlarged-title" onClose={() => setFitWidth(false)}>
-        <div>
-          <h3 id="enlarged-title">{view.label}</h3>
-          <button className={styles.zoom} type="button" onClick={() => setFitWidth(!fitWidth)}>
-            {fitWidth ? 'Zoom in' : 'Fit width'}
+    <section className={styles.demo} id="sample" aria-label="Explore a sample lesson">
+      <div role="tablist" aria-label="Grade band" className={styles.tabs} onKeyDown={moveTab}>
+        {lessons.map(({ id, band: range, subject }, index) => (
+          <button key={id} type="button" role="tab" data-topic={id} id={`band-${id}`} aria-selected={band === index}
+            aria-controls="sample-sheet" tabIndex={band === index ? 0 : -1} onClick={() => choose(index, view)}>
+            {range}<span>{subject}</span>
           </button>
-          <button type="button" aria-label="Close preview" onClick={() => dialog.current.close()}>
-            <X aria-hidden="true" />
+        ))}
+      </div>
+      <div role="tabpanel" aria-labelledby={`band-${lesson.id}`} id="sample-sheet" className={styles.folder} data-topic={lesson.id}>
+        <div className={styles.preview}>
+          {page}
+          <button type="button" className={styles.expand} onClick={enlarge} aria-haspopup="dialog"
+            aria-label={`Enlarge ${label.toLowerCase()} for ${lesson.title}`} />
+          <Image src="/icons/pen.png" alt="" width={240} height={240} className={styles.pencil} unoptimized />
+        </div>
+        <div className={styles.bar}>
+          {controls}
+          <button className={styles.enlarge} onClick={enlarge} type="button" aria-haspopup="dialog">
+            <ZoomIn size={18} aria-hidden="true" /> Enlarge
           </button>
         </div>
-        <section key={view.id} className={fitWidth ? styles.fitted : undefined} aria-label="Enlarged worksheet" tabIndex={0}>{sheet}</section>
+        {extras}
+        <span className="sr-only" aria-live="polite">{description}</span>
+      </div>
+      <dialog ref={dialog} className={styles.dialog} aria-labelledby="enlarged-title"
+        onClose={() => { setOpen(false); setZoomed(false); }}>
+        <div className={styles.header}>
+          <h3 id="enlarged-title">{lesson.grade} · {lesson.subject}</h3>
+          <button className={styles.zoom} type="button" onClick={() => setZoomed(!zoomed)}>{zoomed ? 'Fit width' : 'Zoom in'}</button>
+          <button aria-label="Close preview" type="button" onClick={() => dialog.current.close()}><X size={21} /></button>
+        </div>
+        {open && <>
+          <section key={format} className={styles.viewport} aria-label={description} tabIndex={0}>
+            <div className={zoomed ? styles.zoomed : undefined}>{page}</div>
+          </section>
+          <div className={styles.bottom}>{controls}{extras}</div>
+        </>}
       </dialog>
-    </>
+    </section>
   );
 }

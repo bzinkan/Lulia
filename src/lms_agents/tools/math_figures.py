@@ -10,6 +10,9 @@ MATH_VISUAL_GUIDE = """
 coordinate_grid: integer x_min,x_max,y_min,y_max, square numbered axes. Put givens in points/lines/functions;
 put ONLY the solution to a graph-it-yourself task in answer_points/answer_lines/answer_functions.
 A point is [x,y] or {"x":2,"y":3,"label":"P"}; a line segment is {"from":[-2,-1],"to":[3,4]}.
+For two finite data series, distinguish the second segment with "style":"dashed". Identify each
+solid or dashed series in the question and give both axis units. Never rely on color alone.
+For projected coordinate grids include "show_axis_labels":true and "tick_size":"large" for spaced, readable numbers.
 Use a function for a full line or curve: {"family":"linear","m":1,"b":2},
 {"family":"quadratic","a":-2,"h":3,"k":8}, absolute (a,h,k), exponential (a,base,h,k), square_root (a,h,k).
 These are mx+b, a(x-h)^2+k, a|x-h|+k, a*base^(x-h)+k and a*sqrt(x-h)+k. No expressions.
@@ -156,6 +159,8 @@ def _grid_issues(v, stem, require_key):
         for line in graphs.sequence(v.get(key) or [], 32):
             if not isinstance(line, dict):
                 raise ValueError("line needs from and to endpoints")
+            if line.get("style", "solid") not in ("solid", "dashed"):
+                raise ValueError("use solid or dashed for a segment style")
             for end in ("from", "to"):
                 x, y = graphs.point(line.get(end))
                 if key == "answer_lines" and not (

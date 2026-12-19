@@ -1,0 +1,194 @@
+"""Official, document-specific grade code lists. No downloaded text or teacher data.
+
+Each reference is checked against pinned agency bytes by the offline checker.
+Structured editions also compare per-code wording. A human still reviews scope,
+grade placement and effective dates before any catalog can be approved.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import unicodedata
+
+
+@dataclass(frozen=True)
+class Publication:
+    state: str
+    subject: str
+    edition: str
+    url: str
+    sha256: str
+    pages: tuple[int, int] | None  # PDF page numbers, counting the cover as 1
+    codes: dict[str, frozenset[str]]
+    transition: str = ""
+    guidance: str = ""
+    suffix: str = "pdf"
+    info_url: str = ""
+    wording: dict[str, dict[str, str]] | None = None
+
+
+def _numbered(prefix, counts):
+    return {f"{prefix}.{strand}.{n}" for strand, count in counts.items() for n in range(1, count + 1)}
+
+
+def _math(prefix, rows):
+    return {grade: frozenset(_numbered(prefix + grade, counts))
+            for grade, counts in zip(("K", "1", "2", "3", "4", "5", "6", "7", "8"), rows, strict=True)}
+
+
+_OH_MATH = _math("", (
+    dict(CC=7, OA=5, NBT=1, MD=3, G=6),
+    dict(OA=8, NBT=6, MD=4, G=3),
+    dict(OA=4, NBT=9, MD=10, G=3),
+    dict(OA=9, NBT=3, NF=3, MD=8, G=2),
+    dict(OA=5, NBT=6, NF=7, MD=7, G=2),
+    dict(OA=3, NBT=7, NF=7, MD=5, G=4),
+    dict(RP=3, NS=8, EE=9, G=4, SP=5),
+    dict(RP=3, NS=3, EE=4, G=6, SP=8),
+    dict(NS=2, EE=8, F=5, G=9, SP=4),
+))
+# The publication reserves this number but explicitly marks it deleted on page 50.
+_OH_MATH["7"] -= {"7.SP.4"}
+
+
+def _fl_counts(**strands):
+    return {f"{strand}.{n}": count for strand, counts in strands.items()
+            for n, count in enumerate(counts, 1)}
+
+
+_FL_MATH = _math("MA.", (
+    _fl_counts(NSO=[4, 3, 2], AR=[3, 1], M=[3], GR=[5], DP=[1]),
+    _fl_counts(NSO=[4, 5], FR=[1], AR=[2, 3], M=[2, 3], GR=[4], DP=[2]),
+    _fl_counts(NSO=[4, 4], FR=[2], AR=[1, 2, 2], M=[3, 2], GR=[3, 2], DP=[2]),
+    _fl_counts(NSO=[4, 4], FR=[3, 2], AR=[2, 3, 3], M=[2, 2], GR=[3, 4], DP=[2]),
+    _fl_counts(NSO=[5, 7], FR=[4, 4], AR=[3, 2, 2], M=[2, 2], GR=[3, 2], DP=[3]),
+    _fl_counts(NSO=[5, 5], FR=[1, 4], AR=[3, 4, 2], M=[1, 1], GR=[2, 1, 3, 2], DP=[2]),
+    _fl_counts(NSO=[4, 3, 5, 2], AR=[4, 4, 5], GR=[3, 4], DP=[6]),
+    _fl_counts(NSO=[2, 3], AR=[2, 2, 3, 5], GR=[5, 3], DP=[5, 4]),
+    _fl_counts(NSO=[7], AR=[3, 3, 5, 3], F=[3], GR=[6, 4], DP=[3, 3]),
+))
+
+
+def _fl_ela(grade):
+    n = 0 if grade == "K" else int(grade)
+    counts = _fl_counts(R=[4, 4, 4 if n >= 6 else 3], C=[5, 1, 1, 1, 2], V=[3], F=[4 if n <= 5 else 0])
+    codes = _numbered(f"ELA.{grade}", counts)
+    if n == 0:
+        codes -= {"ELA.K.R.1.2", "ELA.K.R.2.3", "ELA.K.C.5.2"}
+    if n >= 2:
+        codes -= {f"ELA.{grade}.F.1.1", f"ELA.{grade}.F.1.2"}
+    if n >= 6:
+        codes.remove(f"ELA.{grade}.C.1.1")
+    return frozenset(codes)
+
+
+def ohio_placeholders(revised):
+    # A numbered slot can say “not applicable” or specify a later starting grade.
+    ignored = {f"RL.{g}.8" for g in (*_OH_MATH, "9-10", "11-12")}
+    ignored |= {f"W.{g}.{n}" for g in ("K", "1", "2") for n in (4, 9, 10)}
+    ignored |= {"W.3.9", "L.K.3", "L.1.3"}
+    if revised:
+        ignored.add("RI.K.8")
+    return ignored
+
+
+def _oh_ela(grade, revised=False):
+    n = 0 if grade == "K" else int(grade)
+    band = grade if n < 9 else "9-10" if n < 11 else "11-12"
+    counts = dict(RL=10, RI=10, W=10, SL=6, L=6)
+    if n <= (8 if revised else 5):
+        counts["RF"] = 4
+    if revised and n <= 8:
+        counts["WF"] = 3 if n <= 5 else 2
+    codes = {f"{strand}.{band}.{i}" for strand, count in counts.items() for i in range(1, count + 1)}
+    if n >= 2:
+        codes -= {f"RF.{grade}.1", f"RF.{grade}.2"}
+    return frozenset(codes - ohio_placeholders(revised))
+
+
+_GRADES = (*_OH_MATH, "9", "10", "11", "12")
+_TRANSITION = "Ohio’s revised K–8 ELA standards start in 2027–28. The 2026–27 school year is a transition year."
+_GUIDANCE = "https://education.ohio.gov/Topics/Learning-in-Ohio/English-Language-Art/English-Language-Arts-Standards"
+PUBLICATIONS = {
+    "oh-math-2017": Publication("OH", "Math", "2017",
+        "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Mathematics/Ohio-s-Learning-Standards-in-Mathematics/MATH-Standards-2017.pdf.aspx?lang=en-US",
+        "c856882ec60dfd9e332efc449714bb16d01489e7a69943df5eba7864775dc200", (10, 55), _OH_MATH),
+    "oh-ela-2017": Publication("OH", "ELA", "2017",
+        "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/English-Language-Art/English-Language-Arts-Standards/ELA-Learning-Standards-2017.pdf.aspx?lang=en-US",
+        "80154d6de8442b4ec95fd68df9acfdaf3cce821732741b613cd9bc9b9471d137", (15, 62),
+        {g: _oh_ela(g) for g in _GRADES}, _TRANSITION, _GUIDANCE),
+    "oh-ela-2026": Publication("OH", "ELA", "2026",
+        "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/English-Language-Art/English-Language-Arts-Standards/2026-Revised-ELA-Standards-K-12.pdf.aspx?lang=en-US",
+        "47134ad5c37d8721966bb522ab34f11c8b7b12bd89e93cbd6ec0209c7624f8f5", (6, 71),
+        {g: _oh_ela(g, True) for g in _OH_MATH}, _TRANSITION, _GUIDANCE),
+    "fl-math-best": Publication("FL", "Math", "B.E.S.T. 2020",
+        "https://cpalmsmediaprod.blob.core.windows.net/uploads/docs/standards/best/ma/mathbeststandardsfinal.pdf",
+        "8767ed58e5c5b94992c444391c217f6ce121f03a36007deba0566ed3d7e0b0fc", (18, 100), _FL_MATH),
+    "fl-ela-best": Publication("FL", "ELA", "B.E.S.T. 2025",
+        "https://cdn.fldoe.org/core/fileparse.php/7539/urlt/elabeststandardsfinal.pdf",
+        "27c1ee5138c07d8185bfc959b762b1c975f9667c23fbbd56aa507489f6e5332a", (27, 142),
+        {g: _fl_ela(g) for g in _GRADES}),
+}
+
+
+def canonical_code(code):
+    return str(code).strip().upper().replace("–", "-")
+
+
+def wording_digest(description):
+    # Only canonical Unicode and whitespace differences are ignored. The punctuation,
+    # case and math symbols in a state's text can all carry instructional meaning.
+    text = unicodedata.normalize("NFC", " ".join((description or "").split()))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _editions():
+    path = Path(__file__).resolve().parents[1] / "config" / "standards_editions.json"
+    for name, data in json.loads(path.read_text(encoding="utf-8")).items():
+        wording = data.pop("wording")
+        codes = {grade: frozenset(rows) for grade, rows in wording.items()}
+        # For editions with a separately enumerated code list, require the wording
+        # index to match it exactly. Retain the transition notice and source pages.
+        previous = PUBLICATIONS.get(name)
+        if previous:
+            if previous.codes != codes or any(getattr(previous, key) != data[key]
+                                              for key in ("state", "subject", "edition", "url", "sha256")):
+                raise ValueError(f"{name}: publication metadata or grade codes changed")
+            data.update(transition=previous.transition, guidance=previous.guidance)
+        yield name, Publication(**data, pages=previous.pages if previous else None, codes=codes, wording=wording)
+
+
+PUBLICATIONS.update(_editions())
+
+# Deliberately separate the adopted next edition from the one used for comparisons.
+# A calendar change must never switch a teacher's selected codes or authorize a release.
+REFERENCE = {(p.state, g, p.subject): name for name, p in PUBLICATIONS.items()
+             if name != "oh-ela-2026" for g in p.codes}
+
+
+def comparison(state, grade, subject, codes, *, rows=None):
+    name = REFERENCE.get((state, grade, subject))
+    if not name:
+        return None
+    source = PUBLICATIONS[name]
+    expected = source.codes[grade]
+    # No Common Core aliases. A national code that looks similar is not state evidence.
+    actual = {canonical_code(code) for code in codes}
+    result = {"id": name, "source_url": source.url, "edition": source.edition,
+              "expected": len(expected), "matched": len(expected & actual),
+              "missing": sorted(expected - actual), "unexpected": sorted(actual - expected)}
+    if source.info_url:
+        result["info_url"] = source.info_url
+    if source.wording is not None:
+        result["wording_available"] = True
+        if rows is not None:
+            hashes = source.wording[grade]
+            changed = {key for row in rows if (key := canonical_code(row["code"])) in hashes
+                       and wording_digest(row.get("description")) != hashes[key]}
+            result["different_wording"] = sorted(changed)
+            result["matching_wording"] = result["matched"] - len(changed)
+    if source.transition and grade in _OH_MATH:
+        result.update(transition=source.transition, guidance_url=source.guidance)
+    return result

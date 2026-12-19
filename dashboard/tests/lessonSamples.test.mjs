@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { lessons, formats, nextTab } from '../src/lib/lessonSamples.mjs';
+import { sampleCounter } from '../src/lib/sampleCounts.mjs';
+
+const post = (event, site = 'same-origin', body) => new Request('https://example.test/sample-events', {
+  method: 'POST', headers: { 'sec-fetch-site': site, 'x-lulia-sample': event }, body,
+});
+
+test('four lesson folders have complete, timed plans, three slides, exit answers and supports', () => {
+  assert.deepEqual(lessons.map(l => l.band), ['K–2', '3–5', '6–8', '9–12']);
+  assert.deepEqual(formats.map(([id]) => id), ['plan', 'student', 'key', 'slides', 'exit', 'ink', 'support']);
+  for (const l of lessons) {
+    assert.equal(l.slides.length, 3);
+    assert.equal(l.plan.length, 3);
+    assert.ok(l.plan.every(([minutes, instruction]) => minutes > 0 && instruction));
+    assert.ok(l.slides.every(([title, text]) => title && text));
+    assert.ok(l.objective && l.exit && l.answer && l.support);
+  }
+});
+
+test('public diagrams are the approved versions, including the ink copy', () => {
+  for (const file of ['plant_cell.png', 'plant_cell.colour.png', 'water_cycle.colour.png']) {
+    assert.deepEqual(readFileSync(new URL('../public/samples/' + file, import.meta.url)),
+      readFileSync(new URL('../../src/lms_agents/assets/diagrams/' + file, import.meta.url)));
+  }
+});
+
+test('arrow navigation wraps and ordinary keys can leave the tab list', () => {
+  assert.equal(nextTab('ArrowRight', 3, 4), 0);
+  assert.equal(nextTab('ArrowLeft', 0, 4), 3);
+  assert.equal(nextTab('Home', 2, 4), 0);
+  assert.equal(nextTab('End', 2, 4), 3);
+  assert.equal(nextTab('Tab', 3, 4), null);
+});
+
+test('aggregate event counts reject other origins, extra fields, unknown events and arbitrary bodies', () => {
+  const counter = sampleCounter();
+  for (const event of ['visit', 'register_click', 'register_view', 'onboarding']) assert.ok(counter.count(post(event)));
+  for (const lesson of lessons) for (const [format] of formats) {
+    for (const action of ['preview', 'enlarge']) {
+      assert.ok(counter.count(post([action, lesson.id, format].join('.'))));
+    }
+  }
+  assert.equal(counter.count(post('enlarge.water.student.name')), false);
+  assert.equal(counter.count(post('visit', 'cross-site')), false);
+  assert.equal(counter.count(post('__proto__')), false);
+  assert.equal(counter.count(post('visit', 'same-origin', 'extra')), false);
+  assert.equal(Object.keys(counter.flush()).length, 60);
+  assert.deepEqual(counter.flush(), {});
+});
+
+test('a burst is bounded until the next aggregate window', () => {
+  const counter = sampleCounter();
+  const request = post('visit');
+  for (let i = 0; i < 1300; i++) counter.count(request);
+  assert.deepEqual(counter.flush(), { visit: 1200 });
+  assert.ok(counter.count(request));
+});

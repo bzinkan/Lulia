@@ -19,6 +19,7 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel
 
 from src.lms_agents.tools import sheet_codes
+from src.lms_agents.tools.assignment_reuse import PRINT_COPY_SQL
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools.db import PoolExhausted
 from src.lms_agents.tools.db import get_connection as _pool_get_connection
@@ -85,7 +86,11 @@ def keep_current(rows: list[dict]) -> list[dict]:
 
     newest: dict[tuple[str, str], dict] = {}
     for row in rows:
-        family = (root(row), kind_of(row.get("output_template_id")))
+        if row.get("print_copy") and not row.get("reused_here"):
+            # Still return copies with real prints or student work below.
+            continue
+        group = row["assignment_id"] if row.get("print_copy") else root(row)
+        family = (group, kind_of(row.get("output_template_id")))
         best = newest.get(family)
         if best is None or (row.get("version") or 1, row["created_at"]) > (best.get("version") or 1, best["created_at"]):
             newest[family] = row
@@ -334,7 +339,8 @@ async def materials(class_id: UUID, teacher_id: str = Depends(require_teacher), 
     try:
         _class_or_404(cur, cid, teacher_id)
         cur.execute(
-            """SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at,
+            f"""SELECT a.assignment_id::text, a.title, a.output_template_id, a.version, a.created_at,
+                      {PRINT_COPY_SQL} AS print_copy, r.class_id IS NOT NULL AS reused_here,
                       CASE WHEN r.class_id IS NULL THEN a.assigned_date ELSE r.assigned_date END AS assigned_date,
                       a.source_assignment_id::text AS source_id, COALESCE(r.class_id, a.class_id)::text AS filed_class,
                       a.work_order->>'delivery' AS delivery,
@@ -358,6 +364,9 @@ async def materials(class_id: UUID, teacher_id: str = Depends(require_teacher), 
     finally:
         cur.close()
     for row in rows:
+        row.pop("reused_here")
+        if label := row.pop("print_copy"):
+            row["title"] = f"{row['title']} · {label}"
         row["kind"] = "slides" if row.get("delivery") == "student_slides" else kind_of(row.get("output_template_id"))
     return {"class_id": cid, "items": rows}
 
