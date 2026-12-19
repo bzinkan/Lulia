@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BookOpen, PencilLine, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
+import LessonEvidence from './LessonEvidence';
 import { extras, outlineFor, outlinePayload, previewFormats, coreFor, lessonCore, supportProfiles, versionPayload } from '@/lib/lessonCollection.mjs';
 
 const labels = { terms: 'Key terms, separated by commas', example: 'Example to model', fact: 'Key idea or fact',
@@ -40,13 +41,16 @@ export function CollectionChoices({ selected, change, disabled, day }) {
 
 export function SharedDetails({ day }) {
   const details = outlineFor(day);
-  return Object.keys(labels).some(k => details[k]) ? (
+  return <>
+    {Object.keys(labels).some(k => details[k]) && (
     <dl className="mt-3 space-y-2 text-sm break-words">
       {Object.entries(labels).map(([key, label]) => details[key] ? (
         <div key={key}><dt className="font-semibold">{label}</dt><dd>{details[key]}</dd></div>
       ) : null)}
     </dl>
-  ) : null;
+    )}
+    <LessonEvidence day={day} />
+  </>;
 }
 
 export function SupportChoices({ targets, choices, change, disabled, names, templateLabel }) {
@@ -158,6 +162,7 @@ function Editor({ day, plan, name, templateLabel, saved, close }) {
               </label>
             ))}
             {day.pacing_lesson?.i_can && <p className="font-normal">Objectives follow this textbook lesson.</p>}
+            <LessonEvidence day={day} />
             {Object.entries(labels).map(([key, label]) => (
               <label className="block" key={key}>{label} {key !== 'evidence' && <span className="font-normal">(optional)</span>}
                 <textarea className={control} rows={key === 'source' ? 1 : 2} required={key === 'evidence'}

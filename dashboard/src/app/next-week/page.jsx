@@ -4,11 +4,13 @@ import PlannedHumanities from '@/components/next-week/PlannedHumanities';
 import { CollectionChoices, LessonOutline, SharedDetails, SupportChoices } from '@/components/next-week/LessonOutline';
 import LessonDownloads from '@/components/next-week/LessonDownloads';
 import PracticePreferences from '@/components/PracticePreferences';
+import { ClassAnswerSpace } from '@/components/ClassAnswerSpace';
 import { practiceChoices } from '@/lib/practicePreferences.mjs';
 import { extras, supportProfiles, versionTargets, versionPayload } from '@/lib/lessonCollection.mjs';
 import { packageDefaults, reschedulePackage } from '@/lib/packageRequest.mjs';
 import PackageAppearance from '@/components/next-week/PackageAppearance';
 import SharedDiagrams from '@/components/next-week/SharedDiagrams';
+import PackDiagrams from '@/components/next-week/PackDiagrams';
 import { diagramApproval, diagramScope } from '@/lib/weekDiagrams.mjs';
 import { supportsHumanities, humanitiesActivities } from '@/lib/humanities.mjs';
 
@@ -245,7 +247,7 @@ function ClassSupports({ classId, settings, disabled, onSaved }) {
         </button>
         {(saved.length > 0 || selected.length > 0) && (
           <button type="button" onClick={() => save([])} className="py-2 underline text-[13px]"
-            style={{ color: 'var(--text-mid)' }}>Clear all</button>
+            style={{ color: 'var(--text-mid)' }}>Clear supports</button>
         )}
       </div>
       <p role="status" className="text-[13px] mt-2" style={{ color: 'var(--text-mid)' }}>
@@ -576,7 +578,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   const previewStart = plan && !pack ? planStart(plan, dailyPlans, weekDate) : null;
   const replaced = !packageMode && weekBuilt && previewStart ? replacing(built, previewStart) : null;
   const keptDays = weekBuilt && plan?.replace_from ? daysBefore(built, plan.replace_from) : [];
-  const planningBusy = busy || revising || approving;
+  const planningBusy = busy || revising || approving || packBusy;
   const testDays = include.includes('quiz_test');
   const showPractice = !plan && !pack && counts && !Object.keys(sourceDays).length;
   const practiceChoicesForWeek = include.includes('worksheet') ? countChoices.worksheet : undefined;
@@ -896,13 +898,17 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
   // A built pack changes by message too (Phase 118): its sheets, and since Phase 197 the lesson of a day the teacher
   // names. The days on screen follow the pack: a changed lesson, and the sheets a day gained or lost. New sheets are
   // watched until made.
-  async function changePack(path, body) {
+  async function changePack(path, body, reportProblem = setError) {
     const planId = pack?.plan_id;
     if (!planId || packBusy) return false;
     setPackBusy(true); setError(null);
     try {
       const result = await apiFetch(`/api/v1/next-week/${planId}/pack/${path}`, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
       if (!classIsOpen.current) return true;
+      if (path === 'diagrams' && (!result?.applied || result.pack?.plan_id !== planId)) {
+        reportProblem('Reopen Week Plan to check whether your diagram changed.');
+        return false;
+      }
       setPack(result.pack);
       const stored = result.pack?.plan_data;
       if (Array.isArray(stored?.daily_plans)) {
@@ -914,9 +920,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
         setApproving(true);
         poll(planId);
       }
-      return true;
+      return path === 'diagrams' ? result.pack : true;
     } catch (e) {
-      setError(plainError(e));
+      reportProblem(plainError(e));
       return false;
     } finally {
       setPackBusy(false);
@@ -1528,6 +1534,12 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 ...current, class_settings: { ...current.class_settings, instructional_supports },
               }))} />
           )}
+          {activeClassId && focus?.class_settings?.answer_space && (
+            <ClassAnswerSpace classId={activeClassId} saved={focus.class_settings.answer_space}
+              disabled={planningBusy} onSaved={answer_space => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, answer_space },
+              }))} />
+          )}
         </div>
 
         <div id="next-week-schedule" tabIndex={-1} className="rounded-card p-5" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
@@ -2055,7 +2067,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               })()}
             </div>
           </div>
-          {pack && <LessonDownloads pack={pack} classId={activeClassId} />}
+          {pack && <PackDiagrams key={pack.plan_id} pack={pack} names={DAY_LABELS} classId={activeClassId}
+            disabled={planningBusy} changePack={changePack} />}
+          {pack && <LessonDownloads pack={pack} classId={activeClassId} disabled={packBusy} />}
           {generatedAssignments.length === 0 ? (
             <div className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-mid)' }}>
               {pack?.status === 'failed' ? 'Generation stopped before any materials were ready. Review the plan above before retrying.'

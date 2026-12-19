@@ -1,5 +1,25 @@
 import { LEVELS } from './makeChoices.mjs';
 
+export const answerSpaces = {
+  normal: 'Standard space',
+  lines: 'Three extra lines',
+  box: 'Blank work box',
+};
+
+const validSpace = value => typeof value === 'string' && Object.hasOwn(answerSpaces, value);
+
+// The preference is a separate, explicit save. Never forward the layout, other
+// unsaved class defaults, a review token or the contents of a student's copy.
+export function answerSpacePatch(classId, value) {
+  return classId && validSpace(value) ? { class_id: classId, answer_space: value } : null;
+}
+
+export function savedSpaceEdit(body, original, version) {
+  if (!body?.class_id || !body.review || !original || !version || original === version) return null;
+  const value = body.action ? /^space_(.+)$/.exec(body.action)?.[1] : body.settings?.space;
+  return validSpace(value) ? value : null;
+}
+
 // Week Plan supplies the class-specific ceiling. Create can only use the local grade
 // until generation, when the API checks the class's subject-specific ceiling too.
 export function worksheetSizes(grade) {
@@ -12,6 +32,7 @@ export function practiceChoices(draft = {}, { worksheet = true, studentSupport, 
   const result = {};
   if (LEVELS.some(l => l.id === draft.level)) result.level = draft.level;
   if (worksheet && choices?.includes(draft.question_count)) result.question_count = draft.question_count;
+  if (worksheet && validSpace(draft.answer_space)) result.answer_space = draft.answer_space;
   if (worksheet && !studentSupport && typeof draft.worked_example === 'boolean') result.worked_example = draft.worked_example;
   return Object.keys(result).length ? result : undefined;
 }

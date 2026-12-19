@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { outlineFor, outlinePayload, previewFormats, coreFor, versionTargets, versionPayload } from '../src/lib/lessonCollection.mjs';
+import { lessonEvidence, outlineFor, outlinePayload, previewFormats, coreFor, versionTargets, versionPayload } from '../src/lib/lessonCollection.mjs';
+
+test('lesson evidence preserves zero and units but stays out of outline edits', () => {
+  const record = [['Minutes', 'Distance (m)'], [0, 0], [1, 2.5], [2, '5.00']];
+  const day = { lesson_connections: { record, caption: 'Motion trial' } };
+  assert.deepEqual(lessonEvidence(day), { caption: 'Motion trial', headings: record[0], rows: record.slice(1) });
+  assert.equal(lessonEvidence({ lesson_connections: { record } }).caption, 'Lesson data');
+  const edit = outlinePayload(outlineFor(day), 2);
+  assert.equal('record' in edit || 'caption' in edit, false);
+});
+
+test('missing or malformed evidence never produces a partial table', () => {
+  const headings = ['Day', 'Minutes'];
+  for (const record of [null, [], [headings], [headings, [1]], [headings, [1, null]],
+    [[1, 2], [1, 2]], [['A', ' '], [1, 2]], [headings, [1, Infinity]], [headings, [1, {}]],
+    [headings, ...Array(9).fill([1, 2])], [Array(6).fill('A'), Array(6).fill(0)]]) {
+    assert.equal(lessonEvidence({ lesson_connections: { record } }), null);
+  }
+});
 
 test('an edit includes approved inputs only, with the open revision and no empty terms', () => {
   const day = { learning_objectives: ['I can compare rates.'], lesson_connections: {

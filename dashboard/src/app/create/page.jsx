@@ -35,6 +35,7 @@ import { saveNowRun } from '@/lib/googleChoices.mjs';
 import { isSlides, stagesFor } from '@/lib/materialView.mjs';
 import StudentSupportSelect from '@/components/StudentSupportSelect';
 import PracticePreferences from '@/components/PracticePreferences';
+import { offerAnswerSpace, RememberAnswerSpace } from '@/components/ClassAnswerSpace';
 import { practiceChoices, worksheetSizes } from '@/lib/practicePreferences.mjs';
 import { LEVELS, SLIDE_IMAGE_STYLES, SLIDE_KINDS, canChooseSupport, choiceHint, choiceTurn, filesFor, interventionTurn, itemFor, levelOf, makeTurn, moreItems, primaryQuizId } from '@/lib/makeChoices.mjs';
 import { assessmentLabel, assessmentLink, assessmentPlan } from '@/lib/assessmentPlan.mjs';
@@ -473,6 +474,7 @@ export default function CreatePage() {
       const result = await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(body) });
       if (selection.current !== token) return;
       // Drop the old preview and pending export. The new ID loads its own student copy and key.
+      offerAnswerSpace(teacher?.teacher_id, body, artifactId, result?.message?.artifact_id);
       setAssignment(null);
       setGoogleRun(null);
       setError(null);
@@ -948,6 +950,9 @@ export default function CreatePage() {
             {statusError && <p role="status" className="cw-panel p-3 text-sm">{statusError}{' '}
               <button type="button" className="cw-link" onClick={() => setStatusRefresh(n => n + 1)}>Check again</button>
             </p>}
+            {viewing && assignment?.assignment_id === artifactId && scope === activeClassId && (
+              <RememberAnswerSpace key={artifactId} teacherId={teacher?.teacher_id} assignment={assignment} disabled={busy} />
+            )}
             {viewing && <ArtifactPane
               artifact={currentArtifact}
               videoEnabled={videoEnabled}

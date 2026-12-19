@@ -20,6 +20,7 @@ import PrintDialog from '@/components/PrintDialog';
 import OwnSheetEditor from '@/components/ownSheets/OwnSheetEditor';
 import ClickableSheet from '@/components/sheets/ClickableSheet';
 import VisualEditor from '@/components/sheets/VisualEditor';
+import { offerAnswerSpace, RememberAnswerSpace } from '@/components/ClassAnswerSpace';
 import { canEditVisuals } from '@/lib/worksheetVisuals.mjs';
 import ProjectionDeck from '@/components/sheets/ProjectionDeck';
 import EditableSlides from '@/components/sheets/EditableSlides';
@@ -396,7 +397,12 @@ export default function AssignmentDetail() {
             && assignment.teacher_id === teacher?.teacher_id && (
             <VisualEditor key={assignment.assignment_id} assignment={assignment} className={btn}
               disabled={!!busy || !!editing || refining || !!printing || !!refineText.trim()}
-              onSave={async (endpoint, body) => openVersion(await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(body) }))} />
+              onSave={async (endpoint, body) => {
+                const result = await apiFetch(endpoint, { method: 'POST', body: JSON.stringify(body) });
+                if (!onPage.current) return;
+                offerAnswerSpace(teacher.teacher_id, body, assignment.assignment_id, result.assignment_id);
+                openVersion(result);
+              }} />
           )}
           {!blocked && !showingSlides && assignment.can_compact_homework && (
             <CompactHomework key={assignment.assignment_id} assignmentId={assignment.assignment_id} className={btn}
@@ -454,6 +460,10 @@ export default function AssignmentDetail() {
 
       {notice && (
         <div className="mb-4 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{notice}</div>
+      )}
+      {!blocked && printClassId === assignment.class_id && (
+        <RememberAnswerSpace key={assignment.assignment_id} teacherId={teacher?.teacher_id} assignment={assignment}
+          disabled={!!busy || !!editing || refining || !!printing} />
       )}
 
       {/* Refine by message (Phase 1). Each refine stores a new version; the

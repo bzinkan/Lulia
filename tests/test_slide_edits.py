@@ -38,6 +38,35 @@ KEY = {"answer_key": [{"question_number": 1, "correct_answer": "Quadrant II", "p
                       {"question_number": 2, "correct_answer": "8 units", "points": 1}], "total_points": 2}
 
 
+def test_missing_art_uses_projectable_source_data_with_no_missing_picture_directions():
+    import io
+    from pptx import Presentation
+    from src.lms_agents.tools.student_slides import build_student_slides_bytes
+
+    row = _row()
+    order = row["work_order"]
+    order.update(subject="Science", package_mode="unit", lesson_collection={
+        "record": [["Day", "Sightings"], ["Mon", 0], ["Tue", 5]], "caption": "Same spot, ten minutes."})
+    content = row["content_json"]
+    content[student_slide_lesson.FIELD] = {"slides": [dict(
+        kind="idea", title="Compare", pictures=["a hypothetical scene"],
+        lines=["On the left, notice the two markers. Compare the counts.", "Notice the finger."])]}
+    texts = {}
+    html, _ = student_slides_html(row, texts=texts)
+    binary, _ = build_student_slides_bytes(row, pictures=False)
+    prs = Presentation(io.BytesIO(binary))
+    native = " ".join(getattr(shape, "text", "") for slide in prs.slides for shape in slide.shapes)
+    for rendered in [html, native]:
+        assert "Read one row" in rendered and "Sightings" in rendered and "Same spot, ten minutes." in rendered
+        assert "Compare the counts." in rendered and "markers" not in rendered and "finger" not in rendered
+    assert "0" in [getattr(shape, "text", "") for shape in prs.slides[1].shapes]
+    assert "Sightings" not in texts.values()
+    order["student_support"] = "questions_only"
+    assert not tutorial_plan(content, order)
+    order["student_support"] = "reading"
+    assert not tutorial_plan(content, order)
+
+
 def _row(content=None, **extra):
     return {"assignment_id": str(uuid.uuid4()), "teacher_id": str(uuid.uuid4()), "title": "Graphing in four quadrants",
             "output_template_id": "worksheet", "version": 1, "status": "complete",

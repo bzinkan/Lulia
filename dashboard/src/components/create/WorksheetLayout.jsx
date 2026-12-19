@@ -119,6 +119,9 @@ function LayoutReview({ endpoint, assignment, onClose, onSave, Frame }) {
                 <option value="box">Blank work box</option>
               </select>
             </label>
+            {['lines', 'box'].includes(changes.space) && <p role="status">
+              Extra space can add pages. Check the preview, especially for short worksheets or larger type.
+            </p>}
             <div className={styles.buttons}>
               <button type="button" onClick={() => update(item.settings)} disabled={!changed}>Reset</button>
               {preview ? <button type="button" onClick={() => setOriginal(was => !was)}>

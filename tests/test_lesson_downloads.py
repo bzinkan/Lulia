@@ -325,6 +325,17 @@ def test_review_copy_and_minor_notes_are_signposted_without_checker_text(built):
     assert len(status["review_materials"]) == 1 and "PRIVATE" not in str(status)
 
 
+def test_hint_warnings_locate_questions_without_leaking_content(built):
+    report = {"defects": [
+        {"severity": "minor", "kind": "answer_given_away", "question": n, "what": "PRIVATE answer"}
+        for n in [2, 1, 2, "PRIVATE", None, False, 9000]
+    ]}
+    built.update("UPDATE assignments SET qa_report=%s WHERE assignment_id=%s", Json(report), built.ids["worksheet"])
+    status = built.get().json()
+    assert "PRIVATE" not in str(status)
+    assert list(status["review_cues"].values()) == ["Check whether a hint or example reveals the answer to questions 1, 2."]
+
+
 def test_homework_schedule_follows_actual_pages():
     from src.lms_agents.tools.template_renderer import packet_schedule_issues
     questions = [dict(question_number=i, question_text="Monday had 3 sightings. How many more did Tuesday have?")

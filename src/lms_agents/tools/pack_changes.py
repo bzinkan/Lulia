@@ -1005,12 +1005,18 @@ def undo_pack(plan_id: str, teacher_id: str) -> str:
         record = history[-1]
         if _ids(data) != list(record.get("after") or []):
             raise PackProblem("The pack has changed in another way since then, so that change can't be undone here.")
+        if "diagram_before" in record and "visual_family" not in record:
+            raise PackProblem(CHANGED_MEANWHILE)
         if "visual_family" in record:
             from src.lms_agents.tools import worksheet_visual_pack
             try:
                 worksheet_visual_pack.guard_undo(cur, plan, record)
             except worksheet_visual_pack.LayoutError as exc:
                 raise PackProblem(str(exc)) from None
+            if "diagram_before" in record:
+                if data.get("figures") != record.get("diagram_after"):
+                    raise PackProblem(CHANGED_MEANWHILE)
+                data["figures"] = record["diagram_before"]
         made = {s["id"]: s for s in _sheets(cur, teacher_id, plan["class_id"], [plan_id])}
         for aid in record.get("created") or []:
             if aid in made and (why := why_kept(made[aid])):
@@ -1040,6 +1046,13 @@ def undo_pack(plan_id: str, teacher_id: str) -> str:
                  else "The pack is back as it was before that change.")
         data["pack_chat"] = [*(data.get("pack_chat") or []), {"role": "lulia", "text": reply}][-MAX_CHAT:]
         _save(cur, plan, data)
+        if "diagram_before" in record:
+            from src.lms_agents.tools import pack_figure_edits
+            try:
+                pack_figure_edits._targets(worksheet_visual_pack._checked_kit(
+                    cur, plan_id, teacher_id, plan["class_id"]))
+            except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+                raise PackProblem(CHANGED_MEANWHILE) from None
         conn.commit()
         return reply
     except Exception:

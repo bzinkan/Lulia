@@ -11,8 +11,11 @@ one browser for the whole file. SYNC: call via ``asyncio.to_thread``.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
@@ -307,6 +310,19 @@ class Picture:
     baseline_from_bottom_in: float | None = None
 
 
+_archive_drawings = ContextVar("archive_drawings", default=None)
+
+
+@contextmanager
+def reuse_drawings():
+    """One bounded, private cache for a single ZIP, including its paired slide variants."""
+    token = _archive_drawings.set({})
+    try:
+        yield
+    finally:
+        _archive_drawings.reset(token)
+
+
 def sheet_css(meta: dict | None, theme: str | None) -> tuple[str, str, str]:
     """(the <style> blocks, body class, diagram theme) a sheet of this grade and theme renders
     its drawings with: the same look rule as ``template_renderer.render_template``."""
@@ -352,25 +368,48 @@ def draw(htmls: list[str], *, css: str = "", body_class: str = "", width_px: int
     out: list[Picture | None] = [None] * len(htmls)
     if not any(h and h.strip() for h in htmls):
         return out
-    from playwright.sync_api import sync_playwright
-
     fragments = [h if h and h.strip() else "" for h in htmls]
     if measure_baseline:
         # An empty inline-block's bottom is on the surrounding text baseline. It adds no ink or width.
         marker = '<span data-vx-baseline style="display:inline-block;width:0;height:0;vertical-align:baseline"></span>'
         fragments = [h + marker if h else "" for h in fragments]
     doc = _document(fragments, css, body_class, width_px, transparent)
+    cache = _archive_drawings.get()
+    if cache is not None:
+        # Include the entire styled document. Identical questions with different
+        # labels, ink settings, widths or adjacent drawings must render separately.
+        key = (hashlib.sha256(doc.encode()).digest(), len(htmls), measure_baseline, transparent, SCALE)
+        if key in cache:
+            return list(cache[key])
+    pictures = _capture(doc, htmls, width_px, timeout_ms, measure_baseline, transparent, cache is not None)
+    if cache is not None and all(pictures):
+        used = sum(len(p.png) for group in cache.values() for p in group)
+        if used + sum(len(p.png) for p in pictures) <= 16 * 1024 * 1024:
+            cache[key] = tuple(pictures)
+    return pictures
+
+
+def _capture(doc, htmls, width_px, timeout_ms, measure_baseline, transparent, archive):
+    from playwright.sync_api import sync_playwright
+
+    out = [None] * len(htmls)
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(args=["--no-sandbox"])
             try:
-                page = browser.new_page(viewport={"width": width_px + 40, "height": 900}, device_scale_factor=SCALE)
+                options = dict(offline=True, java_script_enabled=False, service_workers="block") if archive else {}
+                page = browser.new_page(viewport={"width": width_px + 40, "height": 900}, device_scale_factor=SCALE,
+                                        **options)
                 page.set_default_timeout(timeout_ms)
                 page.set_content(doc, wait_until="load")
-                try:
-                    page.wait_for_load_state("networkidle", timeout=6_000)
-                except Exception:  # noqa: BLE001 - a slow font must not hold the file
-                    pass
+                if archive:
+                    # No remote resources. Wait for actual font layout instead of a fixed idle delay per deck.
+                    page.evaluate("() => document.fonts.ready.then(() => true)")
+                else:
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=6_000)
+                    except Exception:  # noqa: BLE001 - a slow font must not hold the file
+                        pass
                 for i, html in enumerate(htmls):
                     if not html or not html.strip():
                         continue

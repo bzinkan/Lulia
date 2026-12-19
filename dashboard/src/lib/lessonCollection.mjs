@@ -45,6 +45,19 @@ export function coreFor(day) {
 const text = value => typeof value === 'string' ? value : '';
 const strings = items => Array.isArray(items) ? items.map(text).filter(Boolean) : [];
 
+// This record belongs to the approved source, never to the editable outline.
+// Omit the whole table if a preview would drop a heading, cell or row.
+export function lessonEvidence(day) {
+  const { record, caption } = day?.lesson_connections || {};
+  if (!Array.isArray(record) || record.length < 2 || record.length > 9) return null;
+  const [headings, ...rows] = record;
+  if (!Array.isArray(headings) || headings.length < 2 || headings.length > 5 ||
+    !headings.every(cell => text(cell).trim())) return null;
+  if (!rows.every(row => Array.isArray(row) && row.length === headings.length &&
+    row.every(cell => typeof cell === 'string' || Number.isFinite(cell)))) return null;
+  return { headings, rows, caption: text(caption).trim() || 'Lesson data' };
+}
+
 export function outlineFor(day) {
   const shared = day.lesson_connections || {};
   return {

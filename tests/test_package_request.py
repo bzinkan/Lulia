@@ -31,6 +31,55 @@ def outline(count=1, **options):
     return {"day_shape": shape, "daily_plans": package_request.prepare(days, shape, req)}
 
 
+def test_source_table_reaches_every_writer_including_review_and_assessment():
+    plan = outline(5)
+    source = [["Day", "Sightings"], ["Mon", 3], ["Tue", 5], ["Wed", 4]]
+    for day in plan["daily_plans"]:
+        day["materials_needed"] = {"local_record": deepcopy(source), "selected": ["worksheet"]}
+    plan["daily_plans"][0]["materials_needed"]["shared_generation_rules_for_all_days"] = (
+        "Do not send this. Caption: Same spot, ten minutes per morning. No forwarding.")
+    days = plan["daily_plans"] = package_request.prepare(plan["daily_plans"], plan["day_shape"], request(5))
+    orders = _orders(plan)
+    assert len(orders) == 36
+    for item in orders:
+        work = item["work_order"]
+        assert work["lesson_collection"]["record"] == source
+        text = collection.reference(work)
+        assert '["Wed", 4]' in text and "Same spot, ten minutes per morning." in text
+        assert "Do not send" not in text and "No forwarding" not in text
+        assert "parallel example" not in text
+    old = {item["template"]: item["work_order"] for item in orders if item["day"] == "fri"}
+    days[1]["lesson_connections"]["record"][1][1] = 7
+    new = {item["template"]: item["work_order"] for item in _orders(plan) if item["day"] == "fri"}
+    assert old["worksheet"]["lesson_collection"] == new["worksheet"]["lesson_collection"]
+    assert old["quiz_test"]["unit_sequence"] != new["quiz_test"]["unit_sequence"]
+    assert '["Mon", 7]' in collection.reference(new["quiz_test"])
+
+
+@pytest.mark.parametrize("cell", [True, None, float("inf"), -1e12, "=prompt()", "Student_123",
+                                  "x@example.org", "https://test.test", {"rows": []}, "x" * 57])
+def test_record_validation_rejects_the_entire_table(cell):
+    plan = outline()
+    plan["daily_plans"][0]["lesson_connections"]["record"] = [["Day", "Count"], ["Mon", cell]]
+    with pytest.raises(ValueError, match="source table"):
+        package_request.prepare(plan["daily_plans"], plan["day_shape"], request(1))
+    assert not collection.table_rows([["Col", "col"], ["Name", 2]])
+    assert not collection.table_rows([["First", "Second"], ["Name"]])
+
+
+def test_editing_lesson_outline_does_not_drop_fixed_observations(monkeypatch):
+    from tests.test_week_collection import _mock_preview, _edit
+    plan = outline(1)
+    plan["revision"] = 1
+    table = [["Pencils", "Cost"], [3, 6], [2, 5]]
+    plan["daily_plans"][0]["lesson_connections"].update(record=table, caption="Before tax")
+    saved = []
+    _mock_preview(monkeypatch, plan, saved)
+    plan_reviser.set_lesson_outline("plan", "teacher", "mon", _edit())
+    changed = saved[0][3]["daily_plans"][0]["lesson_connections"]
+    assert changed["record"] == table and changed["caption"] == "Before tax"
+
+
 @pytest.mark.parametrize("count", [1, 2, 3, 4, 5])
 def test_complete_lessons_survive_planner_choices_revisions_and_durable_orders(count):
     plan = outline(count)

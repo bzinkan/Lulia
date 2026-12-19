@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 Support = Literal["clear_steps", "worked_example", "everyday_context", "reasoning"]
+AnswerSpace = Literal["normal", "lines", "box"]
 FIELD = "instructional_supports"
 _LABELS = {
     "clear_steps": "Give directions one step at a time",
@@ -43,11 +44,14 @@ class PracticePreferences(BaseModel):
     level: Literal["easier", "on_grade", "challenge"] | None = None
     question_count: int | None = Field(None, ge=4, le=24, strict=True)
     worked_example: StrictBool | None = None
+    answer_space: AnswerSpace | None = None
 
     def applied(self, prefs: dict, grade, subject) -> dict:
         from src.lms_agents.tools import sheet_counts
 
         result = dict(prefs)
+        if self.answer_space is not None:
+            result["answer_space"] = self.answer_space
         if self.level:
             result["level"] = self.level
         if self.question_count:
@@ -75,16 +79,45 @@ def for_request(prefs, request: str) -> list[str]:
         r"(?:(?:a|an|the|any|extra|worked|sample|step-by-step) ){0,3}(?:" + _EXCLUSIONS[key] + r")\b", words)]
 
 
+def answer_space(prefs, request="") -> AnswerSpace:
+    """Resolve explicit writing space before the confirmed class choice."""
+    words = " ".join(str(request or "").lower().split())
+    # Remove negated requests before looking for a replacement, e.g. "No answer
+    # lines, use a work box." Leave subject matter such as number lines alone.
+    words, cleared = re.subn(
+        r"\b(?:no|without|skip|omit|avoid|remove|exclude|do not (?:add|include)|don['’]t (?:add|include)) "
+        r"(?:(?:a|an|any|the|extra|blank|three|3) ){0,3}"
+        r"(?:(?:answer|writing|work|response|calculation|ruled) (?:space|boxes|box|lines)|"
+        r"extra space|lines for (?:writing|answers)|box(?:es)? for (?:showing )?work|lines)\b", "", words)
+    if re.search(r"\b(?:work|answer|calculation|response) (?:box|boxes)\b|\bbox(?:es)? for (?:showing )?work\b", words):
+        return "box"
+    if re.search(r"\b(?:ruled|answer|writing|response|extra) lines\b|\blines for (?:writing|answers)\b", words):
+        return "lines"
+    if cleared or re.search(r"\b(?:ignore|skip|without|no) (?:the |my )?(?:class )?(?:preferences|defaults|supports)\b"
+                            r"|\b(?:normal|standard|default) (?:(?:answer|writing|work|response) )?space\b", words):
+        return "normal"
+    stored = prefs.get("answer_space") if isinstance(prefs, dict) else None
+    return stored if stored in ("lines", "box") else "normal"
+
+
 def apply(order: dict, prefs, request: str = "") -> None:
     """Attach only validated IDs. Preserve explicit choices, assessments and isolated source jobs."""
     template = order.get("output_template_id")
     extra = (template in ("study_guide", "task_cards", "vocab_cards", "homework_packet")
              and order.get("collection_item") == template)
-    if (order.get("student_support") == "questions_only" or order.get("no_standards") or order.get("browser_material") or order.get("reader_source")
+    if (order.get("no_standards") or order.get("browser_material") or order.get("reader_source")
             or order.get("shape_reference") or order.get("assessment_plan")
             or (not extra and template not in ("teacher_guide", "worksheet", "warm_up", "exit_ticket", "student_slides"))):
         return
-    supports = for_request(prefs, request or order.get("original_prompt") or order.get("topic"))
+    words = request or order.get("original_prompt") or order.get("topic")
+    if template == "worksheet" and not order.get("delivery") and not order.get("sources"):
+        space = answer_space(prefs, words)
+        if space != "normal":
+            order.setdefault("answer_space", space)
+    # Questions-only suppresses instruction and hints, not space to write an answer.
+    if order.get("student_support") == "questions_only":
+        return
+    supports = for_request(prefs, words)
     if extra and template == "vocab_cards":
         # Definitions and examples are visible on study cards. No assessment prompts.
         supports = [key for key in supports if key in ("clear_steps", "everyday_context")]

@@ -1,4 +1,9 @@
 """One-off worksheet and pack preferences never mutate the class or bypass an explicit request."""
+from copy import deepcopy
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
 import pytest
 
 from src.lms_agents.tools.class_supports import PracticePreferences
@@ -8,6 +13,7 @@ from tests.test_chat_first_phase2 import CLASS_ID, turn, world  # noqa: F401
 @pytest.mark.parametrize("bad", [
     {"question_count": 3}, {"question_count": 25}, {"question_count": 6.5},
     {"worked_example": "yes"}, {"level": "unknown"}, {"student_name": "unwanted"},
+    {"answer_space": "free text"}, {"answer_space": True}, {"answer_space": ["box"]},
 ])
 def test_invalid_preferences_are_rejected(bad):
     from src.lms_agents.routers.create import TurnRequest
@@ -63,7 +69,7 @@ def test_preview_overrides_are_grade_capped_and_do_not_change_saved_settings(mon
     seen = []
     monkeypatch.setattr(next_week, "run_planner", lambda **kw: seen.append(kw) or {"daily_plans": []})
     body = {"class_id": cid, "week_start": "2026-11-30", "note": "Fractions"}
-    once = {"level": "challenge", "question_count": 16, "worked_example": False}
+    once = {"level": "challenge", "question_count": 16, "worked_example": False, "answer_space": "box"}
     for data in ({**body, "practice_preferences": once}, body):
         assert client.post("/api/v1/next-week/preview", json=data).status_code == 200
     first, second = seen
@@ -73,3 +79,146 @@ def test_preview_overrides_are_grade_capped_and_do_not_change_saved_settings(mon
     assert "practice_preferences" not in second
     saved = client.get("/api/v1/next-week/focus", params={"class_id": cid}).json()["class_settings"]
     assert saved["instructional_supports"] == initial["instructional_supports"]
+    assert saved["answer_space"] == "normal"
+
+
+def test_saved_answer_space_is_private_to_the_class_and_clearable():
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher = _register("class-space")
+    cid, other_class = _new_class(teacher), _new_class(teacher)
+    client = TestClient(app, headers=_auth(teacher))
+    other = TestClient(app, headers=_auth(_register("other-space")))
+    settings = "/api/v1/next-week/class-settings"
+    focus = "/api/v1/next-week/focus"
+    saved = client.put(settings, json={"class_id": cid, "answer_space": "lines", "grouping": ["partner"]})
+    assert saved.status_code == 200 and saved.json()["answer_space"] == "lines"
+    assert client.get(focus, params={"class_id": other_class}).json()["class_settings"]["answer_space"] == "normal"
+    assert other.get(focus, params={"class_id": cid}).status_code in (403, 404)
+    assert other.put(settings, json={"class_id": cid, "answer_space": "box"}).status_code in (403, 404)
+    assert client.put(settings, json={"class_id": cid, "answer_space": "3 inches"}).status_code == 422
+    assert client.get(focus, params={"class_id": cid}).json()["class_settings"]["answer_space"] == "lines"
+    changed = client.put(settings, json={"class_id": cid, "answer_space": "box"})
+    assert changed.json()["answer_space"] == "box" and changed.json()["grouping"] == ["partner"]
+    assert client.put(settings, json={"class_id": cid, "level": "easier"}).json()["answer_space"] == "box"
+    cleared = client.put(settings, json={"class_id": cid, "answer_space": "normal"}).json()
+    assert cleared["answer_space"] == "normal" and cleared["level"] == "easier"
+    assert _sql("SELECT template_prefs ? 'answer_space' FROM classes WHERE class_id=%s::uuid "
+                "AND teacher_id=%s::uuid", cid, teacher["teacher_id"]) == [(False,)]
+
+
+def test_answer_space_resolves_request_then_once_then_class_for_questions_only(world):  # noqa: F811
+    world["cls"].update(answer_space="lines", instructional_supports=["worked_example", "reasoning"])
+    once = PracticePreferences(answer_space="box")
+    turn(message="comparing fractions", class_id=CLASS_ID, student_support="questions_only", practice_preferences=once)
+    turn(message="comparing fractions with writing lines", class_id=CLASS_ID, practice_preferences=once)
+    turn(message="comparing fractions", class_id=CLASS_ID, practice_preferences=PracticePreferences(answer_space="normal"))
+    turn(message="comparing fractions", class_id=CLASS_ID, student_support="questions_only")
+    turn(message="comparing fractions", class_id=CLASS_ID, template_id="exit_ticket", practice_preferences=once)
+    orders = [job for _, job in world["enqueued"]]
+    assert [job.get("answer_space") for job in orders] == ["box", "lines", None, "lines", None]
+    assert orders[0]["student_support"] == "questions_only" and "instructional_supports" not in orders[0]
+    assert world["cls"]["answer_space"] == "lines"
+
+
+@pytest.mark.parametrize("phrase,expected", [
+    ("show a blank work box", "box"), ("provide calculation boxes", "box"),
+    ("add three extra lines", "lines"), ("show ruled lines", "lines"), ("lines for writing", "lines"),
+    ("no extra answer space", "normal"), ("avoid answer lines", "normal"),
+    ("do not add a work box", "normal"), ("no extra lines", "normal"),
+    ("skip my class defaults", "normal"), ("standard writing space", "normal"), ("standard space", "normal"),
+    ("no work boxes, add ruled lines", "lines"), ("ignore defaults, draw an answer box", "box"),
+    ("questions only about number lines", "box"),
+])
+def test_explicit_answer_space_language(phrase, expected):
+    from src.lms_agents.tools import class_supports
+    assert class_supports.answer_space({"answer_space": "box"}, phrase) == expected
+    assert class_supports.answer_space({"answer_space": {"unknown": True}}) == "normal"
+
+
+def test_week_worksheet_uses_reviewed_space_and_leaves_teacher_revisions_alone():
+    from src.lms_agents.crews.planning_crew import _build_plan_work_orders
+
+    def orders(edited):
+        day = {"day": "mon", "date": "2027-01-11", "topic": "Fractions",
+               "work_orders": [dict(output_template_id=t, variant=t, question_count=4,
+                                    config={"teacher_changed": edited}) for t in ("worksheet", "student_slides")]}
+        plan = {"daily_plans": [day], "day_shape": {"answer_space": "lines"}}
+        return _build_plan_work_orders(str(uuid4()), plan, "class", "teacher", "Math", "6")
+
+    work, slides = orders(False)
+    assert work["fresh"] and work["work_order"]["answer_space"] == "lines"
+    assert "answer_space" not in slides["work_order"]
+    assert all("answer_space" not in job["work_order"] for job in orders(True))
+
+
+def question(number, **extra):
+    return {"question_number": number, "question_text": f"Explain solution {number}.",
+            "question_type": "short_answer", "answer": f"PRIVATE_{number}", **extra}
+
+
+@pytest.mark.parametrize("space", ["lines", "box"])
+def test_only_eligible_writing_tasks_gain_space_and_answers_stay_private(space):
+    from src.lms_agents.tools import worksheet_layout
+    from src.lms_agents.tools.template_renderer import render_template
+
+    as_order = dict(output_template_id="worksheet", answer_space=space, subject="Math", grade_level="7")
+    other = "box" if space == "lines" else "lines"
+    qs = [question(1, print_layout={"labels": True}), question(2, print_layout={"space": other}),
+          question(3, choices=["A", "B"]), question(4, options=["A", "B"]),
+          question(5, question_type="true_false"), question(6, question_type="multiple_choice"),
+          question(7, question_type="fill_in_blank"), question(8, question_type="multi_select"),
+          question(9, question_type="matching"), question(10, question_type="fill_in_the_blank")]
+    content = {"title": "Practice", "questions": qs}
+    original = deepcopy(content)
+    worksheet_layout.apply_answer_space(as_order, content)
+    worksheet_layout.apply_answer_space(as_order, content)
+    assert qs[0]["print_layout"] == {"labels": True, "space": space}
+    assert qs[1:] == original["questions"][1:]
+    assert all(new["answer"] == old["answer"] for new, old in zip(qs, original["questions"]))
+    pages = {"title": "Practice", "questions": qs[:2]}
+    student = render_template("worksheet", pages, answer_key=False)
+    key = render_template("worksheet", pages, answer_key=True)
+    assert student.count('<div data-extra-space="lines">') == student.count('<div data-extra-space="box">') == 1
+    assert '<div data-extra-space=' not in key and "PRIVATE_1" in key and "PRIVATE_" not in student
+
+
+def test_space_exclusions_cover_picture_responses_sources_and_assessments():
+    from src.lms_agents.tools import class_supports, worksheet_layout
+
+    for isolated in ({"output_template_id": "quiz_test"}, {"delivery": "student_slides"}, {"browser_material": True},
+                     {"reader_source": True}, {"sources": ["text"]}, {"assessment_plan": {"purpose": "quiz"}},
+                     {"no_standards": True}, {"shape_reference": {"questions": [1]}}):
+        order = {"output_template_id": "worksheet", **isolated}
+        class_supports.apply(order, {"answer_space": "lines"})
+        assert "answer_space" not in order
+        content = {"questions": [question(1)]}
+        worksheet_layout.apply_answer_space({**order, "answer_space": "box"}, content)
+        assert "print_layout" not in content["questions"][0]
+    order = {"output_template_id": "worksheet", "answer_space": "box"}
+    for content in ({"questions": [question(1)], "figures": [{}]}, {"questions": [question(1)], "sources": [{}]},
+                    {"questions": [question(1, visual={"type": "unknown_drawing"})]},
+                    {"questions": [question(1, visual={"type": "clock", "time": "3:00", "answer_box": True})]}):
+        worksheet_layout.apply_answer_space(order, content)
+        assert "print_layout" not in content["questions"][0]
+
+
+def test_reduced_copy_keeps_actual_retained_layout_and_rejects_model_layouts(monkeypatch):
+    from src.lms_agents.tools import accommodation_engine as engine
+
+    source = {"questions": [question(1, print_layout={"space": "lines"}), question(2),
+                            question(3, print_layout={"space": "box"}), question(4)]}
+    replies = iter([{"questions": [question(3), question(2, print_layout={"space": "box"})]},
+                    {"supports_ok": True, "verified_numbers": [3, 2]}])
+
+    def respond(**_):
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(next(replies)))])
+
+    monkeypatch.setattr(engine, "llm_api_key", lambda: "stub")
+    monkeypatch.setattr(engine, "get_client", lambda **_: SimpleNamespace(messages=SimpleNamespace(create=respond)))
+    result = engine.apply_modifications(source, {"modifications": {"reduce_questions_pct": 50}}, grade="4")
+    assert result["questions"] == [source["questions"][2], source["questions"][1]]
+    assert source["questions"][0]["print_layout"] == {"space": "lines"}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { outlineFor } from '@/lib/lessonCollection.mjs';
+import LessonEvidence from './LessonEvidence';
 
 export default function PackageAppearance({ looks, value, days, change, remember, disabled, saved }) {
   const [dayIndex, setDayIndex] = useState(0);
@@ -48,6 +49,7 @@ export default function PackageAppearance({ looks, value, days, change, remember
             {outline.terms && <p className="text-xs font-semibold">{outline.terms}</p>}
             {outline.visual && <p className="border-l-2 pl-2 text-xs leading-normal" style={{borderColor:color}}>
               <strong>Planned visual · </strong>{outline.visual}</p>}
+            <LessonEvidence day={day} background={background} />
           </div>
         </article>
       </div>

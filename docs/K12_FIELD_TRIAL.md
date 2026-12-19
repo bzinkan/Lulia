@@ -1,6 +1,23 @@
 # Lulia K–12 field trial
 
-December 18, 2026 · Development branch · No production rollout
+December 19, 2026 · Development branch · No production rollout
+
+## Five days of Grade 3 science
+
+A fictional class studied one garden spot for ten minutes each morning. The evidence was Monday 3, Tuesday 5 and Wednesday 4 butterfly sightings. The five-day request included a Friday quiz, short practice with checklists and consistent tables. Sightings can include a repeated visitor.
+
+The test used the authenticated local planning and approval routes, isolated PostgreSQL, and real work handlers with a local event relay. No external classroom publishing, private curriculum, student records or generated decorative art were involved. One live Astra 6.3 call supplied the visual direction. Astra 6.2 handled planning and writing. Sol 6.2 checked the work. Provider transport recorded usage for synthetic requests and reserved a maximum cost before each dispatch.
+
+| Run | Result | Estimated cost |
+| --- | --- | ---: |
+| Original, 165 calls | 33 of 36 jobs completed. Friday's worksheet, exit ticket and quiz failed. A partially supplied record also led to invented rows in earlier practice. Download blocked. | $10.7855 |
+| Revised, 141 new calls | Frozen original design, plan and planning brief. Same dates, objectives, procedures and material choices. Each day now carried the approved rows and caption. All 36 jobs and five shorter copies finished. | $10.0042 |
+
+The original record sat in the supply list and never reached several writers. A replay against the requested values found 86 conflicting structured tables in the original output. All 169 occurrences checked in the revised output matched. This is a count of occurrences, including repeats. The comparison does not score prose or prove that each answer is correct. Check the actual sheets and keys. The five one-point Friday questions cover row reading, comparison, addition, observation conditions and the distinction between sightings and individual butterflies.
+
+Ten materials received minor review notes. In particular the Tuesday worksheet and study guide and the Wednesday worksheet and task cards need review for hints or worked examples that can give away answers. Separate support copies need teacher review. The teacher export timed out on its first attempt. Reusing identical drawings within a single export and waiting for font layout reduced duplicate work without increasing the 42-second limit. The class ZIP contains 21 handouts and ten decks. The private kit adds the Word plan, five guides, teacher visuals, 35 keys or teaching notes, and five separate copies. No real classroom has accepted this unit.
+
+The two runs together added about $20.79 to the earlier $9.21 estimate. The local ledger retains each original reservation. [Settlement](../scripts/trial_settlement.py) recognizes only completed text responses with matching standard-tier usage receipts. It keeps twice the uncached cost including any cache-write premium for those receipts. Other reservations remain held. Cumulative guarded amounts are $0.2190 for calibration, $23.9468 for writing, $16.8381 for visuals and $43.0215 for checking, or $84.0254 against $100. The comparison used the visual allocation for planning and presenting the common table, with rubrics, adapted copies and independent checks in repeated trials. No stage limit moved. These estimates cannot establish the invoice or grant balance. Reconfirm linked project, credit availability and stage limits before any further trial.
 
 ## What a teacher can try
 

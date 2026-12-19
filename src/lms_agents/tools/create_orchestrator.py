@@ -530,6 +530,7 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
         "SELECT c.class_id, c.name, c.grade_level, c.subject, c.course_id, t.workspace_environment, "
         "co.name AS course_name, co.subject AS course_subject, c.period, c.template_prefs->>'print_look' AS print_look, "
         "c.template_prefs->'instructional_supports' AS instructional_supports, "
+        "c.template_prefs->>'answer_space' AS answer_space, "
         "c.template_prefs->>'level' AS level, c.template_prefs->'question_counts' AS question_counts "
         "FROM classes c JOIN teachers t ON t.teacher_id = c.teacher_id "
         "LEFT JOIN teacher_courses co ON co.course_id = c.course_id AND co.teacher_id = c.teacher_id "

@@ -107,6 +107,7 @@ def set_lesson_outline(plan_id: str, teacher_id: str, day: str, req) -> dict:
         lesson["objective"] = " ".join(objectives)
     lesson["learning_objectives"] = objectives
     lesson["lesson_connections"] = {
+        **(lesson_collection.table_fields(lesson.get("lesson_connections")) if lesson.get("package_request") else {}),
         "terms": [clean(s) for s in req.terms if s.strip()],
         **{key: clean(getattr(req, key)) for key in ("example", "visual", "fact", "source", "evidence")},
     }

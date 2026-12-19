@@ -38,7 +38,7 @@ from src.lms_agents.tools.pedagogy_director import (
 )
 from src.lms_agents.tools.rag_search import search_kb, search_teacher_plans
 from src.lms_agents.tools import chat_pictures, create_catalog, grade_line, math_notation, picture_library, sheet_level, textbook_sheets, week_figures
-from src.lms_agents.tools import class_supports, lesson_collection, student_support, week_story
+from src.lms_agents.tools import class_supports, lesson_collection, lesson_tables, student_support, week_story, worksheet_layout
 from src.lms_agents.tools.math_figures import MATH_QA_GUIDE, MATH_VISUAL_GUIDE, math_visual_issues
 from src.lms_agents.tools.punnett_square import valid_parents
 from src.lms_agents.tools import diagram_library
@@ -550,6 +550,8 @@ def structured_visual_issues(content: dict, work_order: dict | None = None) -> l
     work = work_order or {}
     grade = grade_to_int(grade_label(work.get("grade_level"))) or 0
     issues = math_visual_issues(content, require_geometry=grade >= 9 and standards_subject(work.get("subject")) == "Math")
+    if issue := lesson_tables.issue(work, content):
+        issues.append(issue)
     for q in content.get("questions") or []:
         visual = q.get("visual") if isinstance(q, dict) else None
         if isinstance(visual, dict) and visual.get("type") == "punnett_square":
@@ -3287,6 +3289,7 @@ def run_one_attempt(work_order, curriculum_output, pedagogy_brief, teacher_style
     # and the day's question of the week's story is its title (Phase 176).
     content_output = week_story.attach(week_figures.attach(content_output, work_order), work_order)
     content_output = chat_pictures.attach_shown(content_output, work_order)   # the teacher's sheet's boxes (Phase 185)
+    worksheet_layout.apply_answer_space(work_order, content_output)
     rubric_output = run_rubric_agent(client, work_order, content_output)
     set_stage(assignment_id, "checking")
     qa_output = run_qa_agent(
@@ -3644,6 +3647,7 @@ def _run_assignment_crew_impl(work_order: dict, skip_format: bool = False, assig
         content_output = week_figures.attach(content_output, work_order)       # the week's figures (Phase 175)
         content_output = week_story.attach(content_output, work_order)         # the day's question (Phase 176)
         content_output = chat_pictures.attach_shown(content_output, work_order)   # the teacher's sheet's boxes (Phase 185)
+        worksheet_layout.apply_answer_space(work_order, content_output)
 
         # Step 4: Rubric Agent
         rubric_output = run_rubric_agent(client, work_order, content_output)
@@ -3886,6 +3890,8 @@ def _store_assignment(
     were patched from). The rendered HTML is persisted in ``file_paths`` so the
     polling GET can return it. ``pack_id`` overrides the brief's ``_pack_id``.
     """
+    if issue := lesson_tables.issue(work_order, content_output):
+        raise ValueError(issue)
     if content_output.get("humanities_activity") or work_order.get("humanities_activity") or content_output.get("sources"):
         from src.lms_agents.tools.humanities_sources import read_sources
         selected = work_order.get("humanities_sources") or []

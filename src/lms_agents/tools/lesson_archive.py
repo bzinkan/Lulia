@@ -10,7 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from src.lms_agents.tools import week_exports, week_materials
 from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
 from src.lms_agents.tools.lesson_downloads import Kit, Material, TOO_LARGE, Unavailable
-from src.lms_agents.tools.visual_images import BROKEN_IMAGE, has_placeholder
+from src.lms_agents.tools.visual_images import BROKEN_IMAGE, has_placeholder, reuse_drawings
 
 log = logging.getLogger(__name__)
 MAX_BYTES = 48 * 1024 * 1024
@@ -51,6 +51,21 @@ def files(kit: Kit, teacher: bool):
                 yield File(f"Private/Keys/{name} {suffix}.pdf", m, True)
 
 
+def _review_cues(kit: Kit):
+    """Point to the affected practice questions without exposing model text or answers."""
+    cues = {}
+    for item in kit.materials:
+        if item.profile or not item.needs_review:
+            continue
+        defects = (item.row.get("qa_report") or {}).get("defects") or []
+        clues = [d.get("question") for d in defects if isinstance(d, dict) and d.get("kind") == "answer_given_away"]
+        if clues:
+            numbers = sorted({n for n in clues if type(n) is int and 1 <= n <= 100})
+            which = ("question " if len(numbers) == 1 else "questions ") + ", ".join(map(str, numbers))
+            cues[item.label] = "Check whether a hint or example reveals the answer to " + (which if numbers else "a question") + "."
+    return cues
+
+
 def summary(kit: Kit):
     items = list(files(kit, False))
     return {"ready": True, "revision": kit.revision, "week": str(kit.plan["week_start_date"]),
@@ -59,6 +74,7 @@ def summary(kit: Kit):
             "response_slides": sum(item.material.template == "student_slides" for item in items),
             "support_copies": sum(bool(m.profile) for m in kit.materials),
             "review_materials": list(dict.fromkeys(m.label for m in kit.materials if m.needs_review and not m.profile)),
+            "review_cues": _review_cues(kit),
             "guides": sum(m.template == "teacher_guide" for m in kit.materials),
             "keys": sum(f.teacher and f.material.template != "teacher_guide" for f in files(kit, True))}
 
@@ -143,7 +159,9 @@ def _private_index(kit: Kit):
                   "Project one page at a time. Keep the guide itself private."]
     reviews = [m for m in kit.materials if m.needs_review and not m.profile]
     if reviews:
-        lines += ["", "Double-check these materials before use", *[m.label for m in reviews]]
+        cues = _review_cues(kit)
+        lines += ["", "Double-check these materials before use",
+                  *[(m.label + "  " + cues.get(m.label, "")).strip() for m in reviews]]
     extras = [m for m in kit.materials if m.profile]
     if extras:
         lines += ["", "Review each separate copy and its matching key before giving it out individually.", ""]
@@ -177,7 +195,7 @@ def archive(kit: Kit, teacher: bool) -> bytes:
         check_time()
 
     try:
-        with ZipFile(buffer, "w", compression=ZIP_DEFLATED, compresslevel=2) as result:
+        with reuse_drawings(), ZipFile(buffer, "w", compression=ZIP_DEFLATED, compresslevel=2) as result:
             if teacher:
                 put("Private/Teaching plan.docx", _teacher_plan(kit))
                 put("Read first - private.txt", _private_index(kit))

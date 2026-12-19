@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { practiceChoices, worksheetSizes } from '../src/lib/practicePreferences.mjs';
+import {
+  answerSpacePatch, practiceChoices, savedSpaceEdit, worksheetSizes,
+} from '../src/lib/practicePreferences.mjs';
 
 test('a single-use choice retains false, omits unset fields and observes the grade ceiling', () => {
   const choices = worksheetSizes('K');
@@ -12,4 +14,37 @@ test('a single-use choice retains false, omits unset fields and observes the gra
   assert.deepEqual(practiceChoices(once, { choices }), once);
   assert.deepEqual(practiceChoices(once, { choices, studentSupport: 'reading' }), { level: 'challenge', question_count: 6 });
   assert.deepEqual(practiceChoices(once, { choices, worksheet: false }), { level: 'challenge' });
+});
+
+test('worksheet overrides allow explicit standard space and stay independent of the introduction', () => {
+  for (const answer_space of ['normal', 'lines', 'box']) {
+    const draft = { answer_space, worked_example: true };
+    assert.deepEqual(practiceChoices(draft, { studentSupport: 'reading' }), { answer_space });
+    assert.equal(practiceChoices(draft, { worksheet: false }), undefined);
+  }
+  for (const answer_space of [null, '', 'auto', 'toString', ['lines']]) {
+    assert.equal(practiceChoices({ answer_space }), undefined);
+  }
+});
+
+test('class saves and removal only write the confirmed answer space', () => {
+  for (const answer_space of ['normal', 'lines', 'box']) {
+    assert.deepEqual(answerSpacePatch('room', answer_space), { class_id: 'room', answer_space });
+  }
+  assert.equal(answerSpacePatch(null, 'lines'), null);
+  assert.equal(answerSpacePatch('room', { level: 'easy', answer_space: 'box' }), null);
+});
+
+test('only reviewed changes to answer space in a new version can offer class memory', () => {
+  const edit = { class_id: 'room', number: 1, review: 'reviewed', action: 'space_lines' };
+  const offer = patch => savedSpaceEdit({ ...edit, ...patch }, 'v1', 'v2');
+  assert.equal(offer(), 'lines');
+  assert.equal(offer({ action: 'space_normal' }), 'normal');
+  assert.equal(offer({ action: undefined, settings: { size: 'large', space: 'box' } }), 'box');
+  assert.equal(offer({ action: 'add_labels' }), null);
+  assert.equal(offer({ action: undefined, settings: { art: 'detail' } }), null);
+  assert.equal(offer({ review: '' }), null);
+  assert.equal(offer({ class_id: null }), null);
+  assert.equal(savedSpaceEdit(edit, 'v1', 'v1'), null);
+  assert.equal(savedSpaceEdit(edit, 'v1', undefined), null);
 });

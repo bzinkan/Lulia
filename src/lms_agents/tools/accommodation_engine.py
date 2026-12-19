@@ -414,7 +414,10 @@ def _verify_support(client, original, modified, mods, instructions, subject, gra
         prior = old.get(q["question_number"], {})
         if not isinstance(q.get("question_text"), str) or not q["question_text"].strip():
             raise ValueError("An adapted question has no prompt.")
-        for field in ("standard_code", "skill", "points", "question_type", "response_mode"):
+        # A rewritten question may omit the teacher's saved space or invent new layout flags.
+        # Match the retained item by number, including on a shortened or reordered sheet.
+        q.pop("print_layout", None)
+        for field in ("standard_code", "skill", "points", "question_type", "response_mode", "print_layout"):
             if field in prior:
                 q[field] = deepcopy(prior[field])
         if prior.get("visual") and not q.get("visual"):

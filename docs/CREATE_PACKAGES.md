@@ -40,9 +40,19 @@ Use **Before**, **After** or **Compare** to inspect the original and the propose
 
 **Save to pack** writes all reviewed versions together. The original remains available. Download a fresh ZIP after a change. In Week Plan, choose **Undo last change** to restore the earlier set before use. Changes to previously used or graded work remain locked. The preview and save never change an answer or publish to a class.
 
-## Choose shared diagrams before approval
+## Keep the same data across the week
 
-In a supported science outline, open the shared diagram controls. Leave the automatic choice in place, turn diagrams off or choose up to two library diagrams and the lessons where each should appear. Choose line art for screens too if needed. The list identifies which lesson materials use each diagram, including review warm-ups that follow an earlier lesson. Check your selection again after revising a day. These choices become part of the approved revision. To protect existing materials, shared diagrams cannot be swapped after generation.
+When a lesson uses one observation record, include the row labels, values, units and common conditions in the request. Leave student identifiers out. Check the table in the outline before approval. If the data is missing or wrong, revise the request. The table itself is read-only. Changing an objective, example or set of materials preserves it. Check the table again if you change topics.
+
+The table supports up to eight data rows in two to five columns. A warm-up can review yesterday’s rows. A quiz can refer to earlier lessons through the assessment day. Compare each printed task with its key before class, especially when an illustration abbreviates a day or shows only the rows needed.
+
+## Choose shared diagrams and writing space
+
+In a supported science outline, open the shared diagram controls. Leave the automatic choice in place, turn diagrams off or choose up to two library diagrams and the lessons where each should appear. Choose line art for screens too if needed. The list identifies which lesson materials use each diagram, including review warm-ups that follow an earlier lesson. Check your selection again after revising a day. These choices become part of the approved revision.
+
+After generation, open **Edit shared diagrams** beside the downloads on an unused pack. Enlarge and compare the two drawings. Check every affected material, confirm the review and apply the change. The same science figure, letter, questions and keys stay together across the pack. Standard printouts keep line art. Download fresh files after a change or undo. Color-dependent tasks, new image subjects and generated shared artwork are outside this control.
+
+For an eligible practice worksheet, choose standard space, writing lines or a work box. Check the new page count. After saving a layout edit, choose **Apply just this once** or **Remember for this class**. A class default affects future eligible worksheets, including the same questions on shorter versions. A one-time choice or explicit instruction takes priority. Remove the default in class settings. Already saved work stays unchanged.
 
 ## Verification
 

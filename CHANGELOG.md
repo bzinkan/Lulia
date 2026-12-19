@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Complete units and visual editing** (2026-12-19). Review shared observation tables before generation. Keep the same rows available to writers and independent checkers through Friday. Compare color and line art across an unused science pack, update linked copies together and undo the change. Save writing space for one worksheet or remember it for the class.
+
 - **Package review** (2026-12-18). Check printed homework schedules during generation and again at download. Compare student-facing descriptions alongside worksheet previews, verify the selected question on every linked copy and restrict Library excerpts to approved packages.
 
 - **Linked visual edits and teacher review** (2026-12-18). Review every affected worksheet and shorter copy before one reversible pack edit. Choose shared science diagrams in Week Plan, add writing space, and inspect private first-question samples in Library. Grades explains missing evidence and key changes. The offline collection includes 16 additional diagram drafts.

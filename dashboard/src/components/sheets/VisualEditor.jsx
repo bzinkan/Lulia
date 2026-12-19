@@ -269,6 +269,11 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
               The preview shows which copies will change.</p>
               : <p>Only questions with available changes appear. Check that the change still fits the question.</p>}
           </>}
+          {['space_box', 'space_lines'].includes(action.id) && <p role="status" className={styles.notice}>
+            <strong>Check page breaks.</strong> Extra writing space can add a page
+            {supports ? ', even on a shorter worksheet or a copy with larger type' : ''}. Check
+            {supports ? ' each PDF' : ' the PDF'} before printing.
+          </p>}
           {pack && preview && <p className={styles.undo}><Undo2 size={16} aria-hidden />
             To restore earlier copies, open Week Plan and choose <strong>Undo last change</strong> before printing or sharing.</p>}
           {!pack && preview && <p>Saving creates a new version. Your earlier worksheet stays available.</p>}

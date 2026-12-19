@@ -33,25 +33,47 @@ def pack_space_actions(row, q):
     """Offer writing room only on a pack worksheet with a writable, local question."""
     if not row.get("plan_id"):
         return {}
+    return _space_actions(row["content_json"], row.get("work_order") or {}, q, row.get("class_grade"))
+
+
+def _space_actions(content, order, q, grade=None):
     from src.lms_agents.tools import visual_renderer, week_figures
     from src.lms_agents.tools.template_renderer import MERMAID_TYPES, answers_on_picture
 
-    content = row["content_json"]
-    order = row.get("work_order") or {}
     snapshot = order.get("lesson_collection") or {}
     v = q.get("visual") or {}
+    if not isinstance(v, dict):
+        return {}
     kind = str(v.get("type") or "").lower()
     settings = q.get("print_layout", {})
     if (not isinstance(settings, dict) or settings.get("space", "normal") not in ("normal", "lines", "box")
             or not str(q.get("question_text") or "").strip()
             or q.get("options") or q.get("choices") or order.get("delivery") == "student_slides"
+            or q.get("question_type") in ("multiple_choice", "multi_select", "true_false", "matching",
+                                          "fill_blank", "fill_in_blank", "fill_in_the_blank")
             or content.get("figures") or order.get("figures") or not isinstance(snapshot, dict) or snapshot.get("figures")
             or week_figures.letter_problems(content)[0]
             or (v and (kind not in visual_renderer.VISUAL_HANDLERS or kind in MERMAID_TYPES or kind == "file_picture"))
-            or answers_on_picture(q, grade=order.get("grade_level") or row.get("class_grade"))):
+            or answers_on_picture(q, grade=order.get("grade_level") or grade)):
         return {}
     current = settings.get("space", "normal")
     return {"space_" + key: title for key, title in SPACES.items() if key != current}
+
+
+def apply_answer_space(order, content):
+    """Stamp new, eligible practice items once. A later item edit can remove the extra space."""
+    space = order.get("answer_space")
+    if (space not in ("lines", "box") or order.get("output_template_id") != "worksheet"
+            or order.get("delivery") or order.get("assessment_plan") or order.get("browser_material")
+            or order.get("reader_source") or order.get("shape_reference") or order.get("no_standards")
+            or order.get("sources") or content.get("sources")):
+        return content
+    questions = content.get("questions") or []
+    for q in questions:
+        if not isinstance(q, dict) or "space_" + space not in _space_actions(content, order, q):
+            continue
+        q.setdefault("print_layout", {}).setdefault("space", space)
+    return content
 
 
 def _questions(row, *, approved_pack=False):
@@ -176,7 +198,7 @@ def review_id(thread, row, content, views):
 
 
 def store_copy(conn, thread, row, content, views, *, visual_review=None, linked_parent=None):
-    """Insert a new worksheet on the caller's transaction, without publishing or committing it."""
+    """Insert a new version on the caller's transaction, without publishing or committing it."""
     from src.lms_agents.crews import assignment_crew as crew
     from src.lms_agents.tools.assignment_refiner import _work_order_from_row
 
@@ -191,9 +213,11 @@ def store_copy(conn, thread, row, content, views, *, visual_review=None, linked_
             raise LayoutError("This copy needs its reviewed class worksheet.")
         kind = f"ACCOM-{order['week_version_profile']}"
     order.update(work_order_id=f"{kind}-{source_id[:8]}-{uuid4().hex[:6]}", source_assignment_id=source_id,
-                 design_theme=row.get("design_theme") or order["design_theme"], output_template_id="worksheet",
-                 standards_ids=row.get("standards_ids") or [],
-                 question_count=len(content["questions"]))
+                 design_theme=row.get("design_theme") or order["design_theme"],
+                 output_template_id=row.get("output_template_id") or "worksheet",
+                 standards_ids=row.get("standards_ids") or [])
+    if order["output_template_id"] != "teacher_guide":
+        order["question_count"] = len(content["questions"])
     order.pop("create_thread_id", None)
     order.pop("visual_review", None)
     if thread:

@@ -1,13 +1,24 @@
 'use client';
 import { LEVELS } from '@/lib/makeChoices.mjs';
+import { answerSpaces } from '@/lib/practicePreferences.mjs';
 
 const control = 'mt-1 block w-full min-w-0 rounded-lg border border-[var(--control-border)] bg-white p-2 text-sm font-normal text-stone-900';
+
+export function AnswerSpaceSelect({ value, onChange, saved, label = 'Answer space' }) {
+  return <label className="min-w-0 block font-semibold">{label}
+    <select className={control} value={value || ''} onChange={event => onChange(event.target.value)}>
+      {saved !== undefined && <option value="">Class · {answerSpaces[saved] || answerSpaces.normal}</option>}
+      {Object.entries(answerSpaces).map(([id, text]) => <option key={id} value={id}>{text}</option>)}
+    </select>
+  </label>;
+}
 
 export default function PracticePreferences({ pack = false, value = {}, saved, choices, change, disabled, studentSupport }) {
   const level = LEVELS.find(l => l.id === saved?.level) || LEVELS[1];
   const chosen = LEVELS.find(l => l.id === value.level);
   const savedExample = saved?.instructional_supports?.includes('worked_example');
   const summary = [chosen?.label, value.question_count && `${value.question_count} questions`,
+    answerSpaces[value.answer_space],
     value.worked_example === true ? 'With example' : value.worked_example === false ? 'Skip class example' : null].filter(Boolean);
   return (
     <details className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--cream)] p-3 text-left text-[var(--text-dark)]">
@@ -15,7 +26,7 @@ export default function PracticePreferences({ pack = false, value = {}, saved, c
         {summary.length > 0 && <span className="ml-2 text-xs font-normal">{summary.join(' · ')}</span>}
       </summary>
       <fieldset className="mt-2 min-w-0 text-xs leading-relaxed" disabled={disabled}>
-        <p>{pack ? 'The level applies to the whole pack. Counts and examples apply to practice worksheets.' :
+        <p>{pack ? 'The level applies to the whole pack. Other choices apply to practice worksheets.' :
           'For new practice worksheets. A count in your message takes priority.'} Class defaults stay the same.</p>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <label className="min-w-0 font-semibold">Level
@@ -30,7 +41,7 @@ export default function PracticePreferences({ pack = false, value = {}, saved, c
               {choices.map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>}
-          {choices?.length > 0 && !studentSupport && <label className="min-w-0 font-semibold sm:col-span-2">Worked example
+          {choices?.length > 0 && !studentSupport && <label className="min-w-0 font-semibold">Worked example
             <select className={control} value={value.worked_example ?? ''}
               onChange={e => change({ ...value, worked_example: e.target.value === '' ? undefined : e.target.value === 'true' })}>
               <option value="">Class · {savedExample ? 'Show example' : 'Automatic'}</option>
@@ -38,7 +49,10 @@ export default function PracticePreferences({ pack = false, value = {}, saved, c
               <option value="false">Skip the class example</option>
             </select>
           </label>}
+          {choices?.length > 0 && <AnswerSpaceSelect value={value.answer_space} saved={saved?.answer_space || 'normal'}
+            onChange={answer_space => change({ ...value, answer_space })} />}
         </div>
+        {choices?.length > 0 && <p className="mt-2">Extra space applies to open responses where it fits the question. It can add pages.</p>}
         {studentSupport && <p className="mt-2">Your introduction choice takes priority over the class example.</p>}
         {summary.length > 0 && <button type="button" className="mt-2 py-1 font-bold underline" onClick={() => change({})}>Use class defaults</button>}
       </fieldset>

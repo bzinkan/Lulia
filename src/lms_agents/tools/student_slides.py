@@ -167,6 +167,8 @@ def _layout(row: dict) -> int:
         layout += LESSON_LAYOUT_OFFSET
     if (content.get(LESSON_FIELD) or {}).get("slides"):
         layout += TUTORIAL_LAYOUT_OFFSET
+        if _record_slide(row.get("work_order")):
+            layout += 4
     if encoded_art(content, TUTORIAL_FIELD) or content.get(TUTORIAL_PICTURES) or any(
         question_art(content, q.get("question_number")) for q in content.get("questions", []) if isinstance(q, dict)
     ) or week_figures.of_content(content):
@@ -231,6 +233,50 @@ def _fit(box: tuple, ratio: float) -> tuple:
     return (x + (w - pw) / 2, y, pw, ph)
 
 
+def _record_slide(order):
+    """Give a small approved table its own projection layout. Cells are locked in the preview."""
+    from src.lms_agents.tools.lesson_collection import table_fields
+
+    if not order or not order.get("package_mode"):
+        return None
+    table = table_fields(order.get("lesson_collection"))
+    rows = table.get("record")
+    if (not rows or len(rows) > 6 or len(rows[0]) > 3 or len(table["caption"]) > 112
+            or any(len(str(v)) > (13 if len(rows[0]) == 2 else 9) for row in rows for v in row)):
+        return None
+    panels, texts = [], []
+
+    def label(box, value, pt, color, bold=False):
+        texts.append((box, [(str(value), pt, bold, color)], "middle"))
+
+    title = "Read one row"
+    label((0.65, 1.0, 4.6, 0.9), title, 32, DARK, True)
+    prompt = "Choose a row. Read across it. What does each value tell you?"
+    label((0.65, 2.0, 4.35, 2.0), prompt, 23, INK)
+    if table["caption"]:
+        panels.extend([(0.65, 4.45, 4.45, 2.25, SURFACE, "round"), (0.65, 4.45, .09, 2.25, TEAL, "rect")])
+        label((0.88, 4.52, 4.1, 2.1), table["caption"], 17, DARK)
+    step, width = min(1.24, 5.64 / len(rows)), 7.1 / len(rows[0])
+    for i, row in enumerate(rows):
+        top = 3.87 + step * (i - len(rows) / 2)
+        for j, value in enumerate(row):
+            x = 5.55 + j * width
+            panels.append((x, top, width - .025, step - .035, DARK if not i else SOFT if i % 2 else SURFACE, "rect"))
+            size = 30 if len(str(value)) < 6 else 19
+            label((x + .13, top, width - .24, step - .04), value, size, WHITE if not i else DARK, True)
+    return dict(title=title, lines=[prompt], layout="record", label="Observe", label_colour=CORAL,
+                texts=texts, keys=[[] for _ in texts], panels=panels, pictures=[], notice=None)
+
+
+def _without_scene(line):
+    """Keep independent teaching sentences when the promised scene could not be produced."""
+    sentences = re.split(r"(?<=[.!?])\s+", line.strip())
+    return " ".join(s for s in sentences if not (
+        _POINTS_AT.search(s) or re.search(
+            r"^(?:(?:on|at|to) (?:the )?(?:left|right)\b|(?:notice|look|observe|point to)\b"
+            r"|(?:seeing it|it helps)\b)|\b(?:picture|illustration|photo) (?:shows|on)\b", s, re.I)))
+
+
 def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
     """The tutorial's slides (Phase 174) as the boxes both the file and the preview draw, so the two match:
     {label, title, title_box, lines, text_box, sizes, pictures: [(base64 JPEG, (x, y, w, h))]}. A slide whose
@@ -244,6 +290,9 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
     lesson = content.get(LESSON_FIELD) or {}
     painted = content.get(TUTORIAL_PICTURES) if isinstance(content.get(TUTORIAL_PICTURES), dict) else {}
     plan, with_picture = [], 0
+    record = _record_slide(order) if lesson.get("slides") else None
+    if record:
+        plan.append(record)
     for source, item in enumerate(lesson.get("slides") or []):
         if not isinstance(item, dict) or not item.get("title"):
             continue
@@ -260,7 +309,10 @@ def tutorial_plan(content: dict, order: dict | None = None) -> list[dict]:
         if item.get("pictures") and len(shown) < len(item["pictures"]):
             # A painting can be referenced indirectly ("Notice the wrappers. Each pack
             # gets one row."). Keep the independent explanation and its original edit key.
-            lines = [(n, _LOOK_FIRST.sub("", line, count=1)) for n, line in lines]
+            if record and not shown:
+                lines = [(n, clean) for n, line in lines if (clean := _without_scene(line))]
+            else:
+                lines = [(n, _LOOK_FIRST.sub("", line, count=1)) for n, line in lines]
         if not shown:
             # A slide whose picture could not be made never talks about it; a hook or a last look is only its picture.
             if kind in ("hook", "look"):

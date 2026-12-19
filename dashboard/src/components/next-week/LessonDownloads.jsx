@@ -5,7 +5,7 @@ import { Download, Loader2, LockKeyhole, RefreshCw } from 'lucide-react';
 import { apiFetch, apiRequest, sessionEpoch } from '@/lib/api';
 import { packContents, packEndpoint, packError, packName } from '@/lib/lessonDownloads.mjs';
 
-function Downloads({ planId, classId }) {
+function Downloads({ planId, classId, disabled }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -28,7 +28,7 @@ function Downloads({ planId, classId }) {
   }, [planId, classId, refresh]);
 
   async function download(audience) {
-    if (!info?.ready || pending.current) return;
+    if (disabled || !info?.ready || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
     const epoch = sessionEpoch();
@@ -64,7 +64,7 @@ function Downloads({ planId, classId }) {
     <div className="mb-4 rounded-2xl border border-[var(--border)] bg-[var(--cream)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-serif text-lg text-[var(--text-dark)]">Download this pack</h3>
-        <button type="button" onClick={() => setRefresh(n => n + 1)} disabled={!!busy || checking}
+        <button type="button" onClick={() => setRefresh(n => n + 1)} disabled={disabled || !!busy || checking}
           className="inline-flex min-h-9 items-center gap-1.5 text-xs font-semibold text-[var(--text-mid)] disabled:opacity-60">
           <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Refresh files
         </button>
@@ -78,7 +78,12 @@ function Downloads({ planId, classId }) {
           <strong>Check before sharing</strong>
           {info.support_copies > 0 && <p>Review each separate copy and its matching answer key in the private kit.</p>}
           {info.review_materials?.length > 0 && <ul className="list-disc pl-5">
-            {info.review_materials.map(label => <li key={label}>{label}</li>)}
+            {info.review_materials.map(label => (
+              <li key={label}>
+                {label}
+                {info.review_cues?.[label] && <strong className="block text-[13px] leading-5">{info.review_cues[label]}</strong>}
+              </li>
+            ))}
           </ul>}
         </div>
       )}
@@ -91,7 +96,7 @@ function Downloads({ planId, classId }) {
             const Icon = busy === audience ? Loader2 : privateKit ? LockKeyhole : Download;
             return (
               <div key={audience}>
-                <button type="button" disabled={!!busy} onClick={() => download(audience)}
+                <button type="button" disabled={disabled || !!busy} onClick={() => download(audience)}
                   className={'inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold disabled:opacity-60 ' +
                     (privateKit ? 'border-[var(--border)] bg-white text-[var(--text-dark)]' : 'border-emerald-900 bg-emerald-900 text-white')}>
                   <Icon aria-hidden className={'h-4 w-4 shrink-0 ' + (busy === audience ? 'animate-spin' : '')} />
@@ -110,7 +115,7 @@ function Downloads({ planId, classId }) {
   );
 }
 
-export default function LessonDownloads({ pack, classId }) {
+export default function LessonDownloads({ pack, classId, disabled = false }) {
   if (!pack?.plan_id || !classId || ['suggested', 'discarded'].includes(pack.status)) return null;
   if (pack.status !== 'complete') {
     return <p role="status" className="mb-4 text-sm text-[var(--text-mid)]">
@@ -120,5 +125,5 @@ export default function LessonDownloads({ pack, classId }) {
   }
   // Switching classes or replacing a pack cancels the previous request, including an in-flight ZIP.
   const key = [classId, pack.plan_id, ...(pack.assignments || []).map(item => item.assignment_id)].join('/');
-  return <Downloads key={key} classId={classId} planId={pack.plan_id} />;
+  return <Downloads key={key} classId={classId} planId={pack.plan_id} disabled={disabled} />;
 }

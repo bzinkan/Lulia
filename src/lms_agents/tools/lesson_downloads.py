@@ -8,7 +8,7 @@ from uuid import UUID
 
 from psycopg2.extras import RealDictCursor
 
-from src.lms_agents.tools import assessment_flow, key_terms, lesson_collection, quiz_key, week_figures, week_materials
+from src.lms_agents.tools import assessment_flow, key_terms, lesson_collection, lesson_tables, quiz_key, week_figures, week_materials
 from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
 from src.lms_agents.tools.answer_rules import grading_key, has_key
 from src.lms_agents.tools.db import get_connection
@@ -161,9 +161,13 @@ def _check(material, owner):
     if not row["has_key_view"] or (kind != "teacher_guide" and not row["has_student_view"]):
         raise Unavailable(f"{label} is missing a finished copy. Check this material first.")
     snapshot = order.get("lesson_collection") or {}
-    if (snapshot.get("day") and snapshot["day"][:3].lower() != _reference_day(material, owner["plan_data"])
+    reference = _reference_day(material, owner["plan_data"])
+    if (snapshot.get("day") and snapshot["day"][:3].lower() != reference
             or (material.profile and str(order.get("source_assignment_id")) != row["parent"])):
         raise Unavailable(INCOMPLETE)
+    if (not lesson_tables.matches_plan(order, owner["plan_data"], reference, kind)
+            or lesson_tables.issue(order, content)):
+        raise Unavailable(f"{label} needs a table that matches the approved lesson. Check its rows and values.")
     if assessment_hold(row):
         raise Unavailable(f"{label} needs review. Open the assessment and check the flagged questions and key.")
     _check_review(material)

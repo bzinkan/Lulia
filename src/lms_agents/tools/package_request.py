@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -90,7 +91,12 @@ class PackageRequest(BaseModel):
             "Populate lesson_connections with a worked example, useful terms, a factual anchor and a purposeful "
             "visual plan. Keep repeated terms, quantities, example data, diagrams and units consistent. "
             "Check prerequisites first, model, practice and collect evidence. Write an assessment about what "
-            "was taught, using a fresh example. Cite only supplied sources and standards. "
+            "was taught, using a fresh question. Cite only supplied sources and standards. "
+            "If the teacher provides a fixed data table or observation series, copy it faithfully into "
+            "lesson_connections.record on EACH day that uses it, including review and assessment days. "
+            "Use a rectangular array of rows with a unique text header row, 2-5 columns, 1-8 data rows, "
+            "short labels and numbers only, no identifiers or instructions. Put common units and conditions "
+            "in lesson_connections.caption. Never vary fixed data. Otherwise omit record and caption. "
             "If homework spans several days, start with known skills and build toward the final objective.\n"
         )
 
@@ -103,6 +109,7 @@ def prepare(days, shape, request: PackageRequest):
     shape["include"] = [k for k in collection.CORE if k in request.formats] or ["worksheet"]
     shape["collection_additions"] = [k for k in collection.FORMATS if k in request.formats]
     result = []
+    captions = {}
     for raw in days:
         day = {k: raw[k] for k in ("day", "date", "topic", "title", "objective", "learning_objectives",
                                    "standards", "procedures", "materials_needed", "differentiation", "homework",
@@ -115,6 +122,26 @@ def prepare(days, shape, request: PackageRequest):
             "terms": collection._list(shared.get("terms")),
             **{k: collection._field(shared.get(k)) for k in ("fact", "example", "source", "visual", "evidence")},
         }
+        # Some planning models group the source table with the supplies. Promote only the
+        # bounded rows and caption, never free-form planner rules or the full teacher note.
+        supplies = raw.get("materials_needed")
+        supplies = supplies if isinstance(supplies, dict) else {}
+        table = shared.get("record") or supplies.get("local_record")
+        if table:
+            rows = collection.table_rows(table)
+            if not rows:
+                raise ValueError("Review the source table. Use short labels and the same columns in each row.")
+            caption = shared.get("caption") or supplies.get("caption")
+            if not caption and isinstance(rules := supplies.get("shared_generation_rules_for_all_days"), str):
+                if match := re.search(r"\bCaption:\s*([^\n]{1,180}?(?:\.(?=\s|$)|$))", rules):
+                    caption = match[1]
+            key = tuple(map(tuple, rows))
+            caption = collection._field(caption) or captions.get(key, "")
+            if caption:
+                captions[key] = caption
+            day["lesson_connections"].update(record=rows, caption=caption)
+            if isinstance(raw.get("materials_needed"), dict) and isinstance(supplies.get("selected"), list):
+                day["materials_needed"] = collection._list(supplies["selected"], 12)
         if not (day.get("topic") and day_shape.learning_objectives(day) and day["lesson_connections"]["evidence"]
                 and isinstance(day.get("procedures"), list) and any(
                     isinstance(p, dict) and collection._field(p.get("description")) for p in day["procedures"])):

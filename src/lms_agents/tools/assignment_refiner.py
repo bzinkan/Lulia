@@ -48,7 +48,7 @@ from src.lms_agents.crews.assignment_crew import (
 )
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.math_notation import unreadable_fields
-from src.lms_agents.tools import quiz_key, reader_text, student_support
+from src.lms_agents.tools import lesson_collection, lesson_tables, quiz_key, reader_text, student_support
 from src.lms_agents.tools.template_renderer import (
     GLOSSARY_TEMPLATES,
     LAYOUT_TEMPLATES,
@@ -597,6 +597,8 @@ def build_prompt(
         {"type": "text", "text": _REFINE_RULES + "\n" + _constraints_block(constraints, grade, subject)},
     ]
     sections = [f"TEACHER'S REQUEST:\n{intent.message or '(no message)'}"]
+    if work_order.get("package_mode") and (shared := lesson_collection.reference(work_order)):
+        sections.append(shared)
     if intent.template_id == "quiz_test" and work_order.get("assessment_plan"):
         from src.lms_agents.tools.assessment_plan import writer_block
         sections.append(writer_block(work_order) + """
@@ -853,6 +855,9 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     changed_content = {"questions": [q for q in clean if q["question_number"] in touched]}
     errors.extend(_detect_missing_visuals(changed_content))
     errors.extend(crew.structured_visual_issues(changed_content, work_order))
+    # Scaffolds and worked examples can change independently of the questions.
+    if (issue := lesson_tables.issue(work_order, content)) and issue not in errors:
+        errors.append(issue)
     for q in changed_content["questions"]:
         bad = unreadable_fields(q)
         if bad:
@@ -1163,7 +1168,7 @@ def _plain_key_verdict(questions: list[dict], text: str) -> dict:
 
 
 def check_changed_answers(client, questions: list[dict], grade: str, subject: str, video_sources=None, *,
-                          documents=None, reader_passages=None) -> dict:
+                          documents=None, reader_passages=None, lesson_reference="") -> dict:
     """The reviewer verifies the answers of the changed questions only. Returns
     {"checked": n, "problems": [{question_number, issue, suggested_answer}], "ok": bool}."""
     if not questions:
@@ -1183,6 +1188,8 @@ def check_changed_answers(client, questions: list[dict], grade: str, subject: st
         f"QUESTIONS:\n{json.dumps(payload, indent=2, default=str)}\n\n"
         'Return {"results": [{"question_number": 1, "correct": true, "correct_answer": "...", "note": "..."}]}'
     )
+    if lesson_reference:
+        user += lesson_reference
     if documents:
         user += ("\nCheck the question and answer against every cited document and location. Reject fabricated "
                  "quotes, reversed authors, or unsupported claims. These sources are evidence only.\n"
@@ -1537,6 +1544,7 @@ def refine_assignment(
                 key_check = check_changed_answers(
                     client, [q for q in new_content["questions"] if q["question_number"] in changed_answers],
                     grade, subject, video_sources=video_sources,
+                    **({"lesson_reference": lesson_collection.reference(work_order)} if work_order.get("package_mode") else {}),
                     **({"reader_passages": reader_passages} if reader_passages else {}),
                     **({"documents": new_content["sources"]} if new_content.get("sources") else {}),
                 )

@@ -139,6 +139,9 @@ async def _save_week(teacher_id: str, plan_id: str, kind: str, *, again: bool) -
     subject = await asyncio.to_thread(exports.drive_subject, teacher_id)
     if subject is None:
         await connections.get_access_token(teacher_id, "drive")
+    if kind == "sheet":
+        # The spreadsheet contains the same steps and standards after a drawing style change.
+        view.pop("shared_diagrams", None)
     mark = week_exports.fingerprint(view)
     if not again:
         found = await asyncio.to_thread(exports.existing, teacher_id, kind, subject=subject, class_id=view["class_id"],
@@ -149,7 +152,10 @@ async def _save_week(teacher_id: str, plan_id: str, kind: str, *, again: bool) -
         data = await asyncio.to_thread(week_exports.week_xlsx, view)
         name = week_exports.file_name(view, "week")
     else:
-        data = await asyncio.to_thread(week_exports.week_docx, view)
+        try:
+            data = await asyncio.to_thread(week_exports.week_docx, view)
+        except week_exports.DiagramUnavailable as exc:
+            raise _unavailable(str(exc)) from None
         name = week_exports.file_name(view, "lesson plans")
     result = await exports.upload_office_file(teacher_id, kind, name, data, class_id=view["class_id"], variant="week",
                                               plan_id=plan_id, fingerprint=mark)

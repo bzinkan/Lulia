@@ -37,7 +37,7 @@ from src.lms_agents.tools.plan_reviser import (
 )
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.package_request import PackageRequest, check_available
-from src.lms_agents.tools import week_diagrams
+from src.lms_agents.tools import pack_figure_edits, week_diagrams
 from src.lms_agents.tools.school_calendar import filter_school_days_for_planner
 from src.lms_agents.tools.week_focus import MAX_NOTE_CHARS, FocusProblem, clean_note, focus_options, resolve_focus
 
@@ -90,6 +90,7 @@ class ClassSettingsRequest(BaseModel):
     period_length_minutes: int | None = Field(default=None, ge=20, le=180)
     grouping: list[Grouping] | None = Field(default=None, max_length=3)
     instructional_supports: list[class_supports.Support] | None = Field(default=None, max_length=4)
+    answer_space: class_supports.AnswerSpace | None = None
     print_look: PrintLook | None = None
     # Phase 108: which HMH pieces Lulia suggests; "lulia" is Lulia's own sheets in their place (Phase 127)
     hmh_use: Literal["print", "online", "both", "lulia"] | None = None
@@ -636,6 +637,7 @@ def _class_settings(cls: dict) -> dict:
         "level": sheet_level.of_prefs(prefs),
         "level_choices": sheet_level.choices(),
         "instructional_supports": class_supports.selected(prefs),
+        "answer_space": class_supports.answer_space(prefs),
         "support_choices": class_supports.choices(),
         "materials": [m for m in prefs.get("week_materials") or [] if m in ("warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides")],
     }
@@ -662,6 +664,14 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                           || jsonb_build_object('print_look', %s::text), updated_at = NOW()
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (req.print_look, req.class_id, teacher_id),
+            )
+        if req.answer_space is not None:
+            space = {} if req.answer_space == "normal" else {"answer_space": req.answer_space}
+            cur.execute(
+                """UPDATE classes SET template_prefs = (COALESCE(template_prefs, '{}'::jsonb)
+                          - 'answer_space') || %s::jsonb, updated_at = NOW()
+                    WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
+                (Json(space), req.class_id, teacher_id),
             )
         if req.instructional_supports is not None:
             values = class_supports.selected({"instructional_supports": req.instructional_supports})
@@ -759,7 +769,11 @@ def _week_file(plan_id: str, teacher_id: str, what: str) -> Response:
     if what == "xlsx":
         data, mime, name = week_exports.week_xlsx(view), week_exports.XLSX_MIME, week_exports.file_name(view, "week")
     else:
-        data, mime, name = week_exports.week_docx(view), week_exports.DOCX_MIME, week_exports.file_name(view, "lesson plans")
+        try:
+            data = week_exports.week_docx(view)
+        except week_exports.DiagramUnavailable as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        mime, name = week_exports.DOCX_MIME, week_exports.file_name(view, "lesson plans")
     name = f"{name}.{what}"
     plain = name.encode("ascii", "ignore").decode() or f"week.{what}"
     return Response(data, media_type=mime, headers={
@@ -1211,6 +1225,39 @@ async def retry_package_material(request: Request, plan_id: UUID, assignment_id:
         await asyncio.to_thread(mark_assignment_failed, event["assignment_id"], "Could not start this material.")
         result["reply"] = "This material could not start. Try it again. The rest of your pack is unchanged."
         result["applied"] = False
+    return {**result, "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
+
+
+async def _review_pack_diagram(operation, plan_id, teacher_id, arg):
+    from src.lms_agents.tools.worksheet_layout import LayoutError
+    from src.lms_agents.tools.lesson_downloads import NotFound
+
+    try:
+        return await asyncio.to_thread(operation, str(plan_id), teacher_id, arg)
+    except NotFound:
+        raise HTTPException(status_code=404, detail="Pack not found.") from None
+    except LayoutError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OSError):
+        raise HTTPException(status_code=409, detail="Review the current pack and its drawings before editing.") from None
+
+
+@router.get("/{plan_id}/pack/diagrams")
+@limiter.limit("30/minute")
+async def built_pack_diagrams(request: Request, plan_id: UUID, class_id: UUID,
+                              teacher_id: str = Depends(require_teacher)):
+    """Show only the two verified treatments of each eligible, existing drawing."""
+    choices = await _review_pack_diagram(pack_figure_edits.choices, plan_id, teacher_id, str(class_id))
+    return JSONResponse(choices, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/{plan_id}/pack/diagrams")
+@limiter.limit("15/minute")
+async def change_pack_diagram(request: Request, response: Response, plan_id: UUID, req: pack_figure_edits.Change,
+                              teacher_id: str = Depends(require_teacher)):
+    """Reissue the linked materials together, without generating content or publishing."""
+    result = await _review_pack_diagram(pack_figure_edits.change, plan_id, teacher_id, req)
+    response.headers["Cache-Control"] = "private, no-store"
     return {**result, "pack": await get_next_week(plan_id, teacher_id=teacher_id)}
 
 
