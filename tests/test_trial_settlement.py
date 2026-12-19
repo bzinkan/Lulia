@@ -533,3 +533,39 @@ def test_field_marker_is_bound_to_previous_approval(db, sql):
         db.execute(sql)
     with pytest.raises(ValueError, match="field transfer"):
         guard.reserve_unit_checked(db, "writing", FIELD, 1, BALANCE)
+
+
+CHECK = "checking/gpt-6.2-sol/pack-Field19/" + "d" * 64
+
+
+def test_retest_uses_only_needed_visual_headroom_across_both_stages(db):
+    field_ready(db)
+    assert guard.reserve_field_retest(db, "writing", FIELD, 12_000_000, BALANCE)
+    assert guard.field_visual_used(db) == 0
+    left = CAP - guard.exposure(db)["checking"] - 12_000_000
+    assert guard.reserve_field_retest(db, "checking", CHECK, left + 2_000_000, BALANCE)
+    assert guard.field_visual_used(db) == 2_000_000
+    assert guard.reserve_field_retest(db, "writing", FIELD[:-1] + "a", 4_000_000, BALANCE)
+    assert guard.field_visual_used(db) == 6_000_000
+    assert not guard.reserve_field_retest(db, "writing", FIELD, 1, BALANCE)
+    for stage, key in (("writing", FIELD), ("checking", CHECK)):
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_field_retest(db, stage, key[:-1] + "b", 1, BALANCE)
+
+
+def test_field_retest_requires_identity_and_preserves_unverified_holds(db):
+    with pytest.raises(ValueError, match="verified field transfer"):
+        guard.reserve_field_retest(db, "writing", FIELD, 1, BALANCE)
+    field_ready(db)
+    assert guard.reserve_unit_checked(db, "visual", "image-pending", 19_999_950, BALANCE)
+    before = sum(guard.exposure(db).values())
+    for stage, key in (("visual", FIELD), ("checking", FIELD), ("writing", CHECK),
+                       ("writing", FIELD.replace("Field19", "AU19")), ("checking", CHECK + "x")):
+        with pytest.raises(ValueError, match="approved"):
+            guard.reserve_field_retest(db, stage, key, 1, BALANCE)
+    for amount, balance in ((12_000_051, BALANCE), (12_000_050, before + 12_000_049)):
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_field_retest(db, "writing", FIELD, amount, balance)
+    assert guard.reserve_field_retest(db, "writing", FIELD, 12_000_050, BALANCE)
+    assert guard.field_visual_used(db) == 50
+    assert guard.exposure(db)["visual"] == 19_999_950

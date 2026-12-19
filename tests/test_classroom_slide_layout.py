@@ -162,6 +162,57 @@ def test_unreadable_slides_fail_before_upload_without_echoing_the_answer():
     pptx.build_editable_pptx_bytes(deck, "student", pictures=False)
 
 
+def test_projected_table_keeps_short_row_names_together_beside_wrapped_units(browser):
+    from src.lms_agents.tools import slide_html_builder, slide_image_renderer
+
+    row = lesson(True, picture=True)
+    row["work_order"].update(grade_level="4", subject="Math")
+    row["content_json"]["deck"]["teach"][0] = {
+        "title": "Read One Court Row", "bullets": ["Find the court name.", "Read its length and width."],
+        "visual": {"type": "data_table", "headers": ["Court", "Length in meters", "Width in meters"],
+                   "rows": [["Willow", 8, 4], ["Cedar", 7, 5], ["Maple", 6, 3], ["Pine", 9, 2]]}}
+    page = browser.new_page(viewport={"width": 1920, "height": 1080})
+    try:
+        page.route("**/*", lambda route: route.abort())
+        docs = slide_html_builder.deck_documents(row["content_json"], row["work_order"])
+        page.set_content(next(d["html"] for d in docs if d["kind"] == "teach"))
+        slide_image_renderer.check_slide_fit(page, 2)
+        labels = page.locator(".visual-table td:first-child")
+        assert labels.all_text_contents() == ["Willow", "Cedar", "Maple", "Pine"]
+        assert labels.evaluate_all("""cells => cells.every(cell => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            return range.getClientRects().length === 1 && cell.scrollWidth <= cell.clientWidth;
+        })""")
+    finally:
+        page.close()
+
+
+def test_math_practice_row_is_projectable_above_the_work_space(browser):
+    from src.lms_agents.tools import slide_html_builder
+
+    row = lesson(True)
+    row["work_order"].update(grade_level="4", subject="Math")
+    row["content_json"]["questions"] = [{
+        "question_number": 1, "question_text": "Use this row to label the four sides of the court.",
+        "answer": "The lengths are 7 m and the widths are 5 m.",
+        "visual": {"type": "data_table", "headers": ["Court", "Length in meters", "Width in meters"],
+                   "rows": [["Cedar", 7, 5]]}}]
+    page = browser.new_page(viewport={"width": 1920, "height": 1080})
+    try:
+        page.route("**/*", lambda route: route.abort())
+        docs = slide_html_builder.deck_documents(row["content_json"], row["work_order"])
+        page.set_content(next(d["html"] for d in docs if d["kind"] == "practice"))
+        cell = page.locator(".math-question .visual-table td").first
+        assert cell.inner_text() == "Cedar"
+        assert cell.evaluate("c => parseFloat(getComputedStyle(c).fontSize)") >= 40
+        table = page.locator(".math-question .visual-table").bounding_box()
+        assert table["x"] + table["width"] <= 1920
+        assert table["y"] + table["height"] <= page.locator(".math-work-title").first.bounding_box()["y"]
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("grade", ["1", "4", "7", "11"])
 def test_picture_slides_retain_the_grade_theme_and_clear_the_projector_frame(browser, grade):
     from src.lms_agents.tools import slide_html_builder, slide_image_renderer, slide_layout

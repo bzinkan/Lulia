@@ -1692,6 +1692,22 @@ def _practice_response(q: dict, *, night_count: int = 0) -> tuple[bool, int]:
     return sketch, 1
 
 
+_MEASURED_UNIT_CSS = """
+<style id="measured-unit">
+/* Keep the response area, lines and diagram scale. Make room in the header. */
+body.look-cut_paper .page.sheet::before { height:12px; background-size:18px 12px; margin:0 0 6px; }
+body.look-cut_paper .sheet .lk-head { margin-bottom:6px; gap:10px; }
+body.look-cut_paper .sheet .lk-art { width:.74in; max-height:.78in; }
+body.look-cut_paper .sheet .lk-head .lk-title h1 { font-size:max(24pt,var(--accommodation-font-min,0pt)); line-height:1.03; }
+body.look-cut_paper .sheet .instructions { margin-bottom:10px; }
+body.look-cut_paper .page.sheet .question { padding:10px 12px 10px 10px; margin-bottom:9px; }
+body.look-cut_paper .sheet .question .question-text { font-size:max(15pt,var(--accommodation-font-min,0pt)); line-height:1.23; }
+body.look-cut_paper .page.sheet .question-visual { margin:6px 0 4px; }
+body.look-cut_paper .page.sheet .question .answer-lines-multi,
+body.look-cut_paper .page.sheet .question .answer-line { margin-top:5px; }
+</style>"""
+
+
 def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> str:
     """Render a worksheet template."""
     from src.lms_agents.tools import fraction_worksheet as fractions
@@ -1864,6 +1880,8 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
     marker = fractions.LAYOUT_MARKER if fraction_layout else ""
     layout_class = " fraction-sheet" if fraction_layout else ""
     css = fractions.CSS if fraction_layout or art else ""
+    if looks.current() == "cut_paper" and looks.meta().get("measured_unit") and not answer_key:
+        css += _MEASURED_UNIT_CSS
     if any(q.get("print_layout") for q in questions):
         css += _ITEM_LAYOUT_CSS
     if secondary_math:
@@ -3226,6 +3244,10 @@ def render_slide_deck(content: dict, config: dict, answer_key: bool = False) -> 
         **{k: meta[k] for k in ("art_subject", "topic", "humanities_activity") if meta.get(k)},
         "standards_ids": meta.get("codes") or _codes_in(content.get("questions") or []),
     }
+    # The saved deck does not carry the approved classroom table. Supply that
+    # public record from the render context, never from a writer-defined field.
+    if record := (config.get("work_order_meta") or {}).get("cover_record"):
+        work_order.update(package_mode="unit", output_template_id="slide_deck", lesson_collection={"record": record})
     theme = current_theme()
     band = band_for(work_order["grade_level"])
     slides = deck_slides(content, work_order, theme, teacher=answer_key)

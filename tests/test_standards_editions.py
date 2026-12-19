@@ -288,6 +288,63 @@ def test_nebraska_comparison_keeps_pdf_punctuation_and_rejects_unknown_changes(t
         review.nebraska_workbook(companion, rows)
 
 
+def _fictional_guide(guide, monkeypatch, last_heading="SC.4.4.2.f\nStandard: SC.4.4.2 Fictional."):
+    import pymupdf
+    from scripts import preview_standards_editions as review
+
+    headings = {page: f"SC.4.4.2.{letter}\nStandard: SC.4.4.2 Fictional."
+                for page, letter in zip([34, 41, 50, 58, 66], "abcde", strict=True)}
+    headings[74] = last_heading
+    with pymupdf.open() as pdf:
+        for page in range(1, 75):
+            sheet = pdf.new_page()
+            if page in headings:
+                sheet.insert_text((40, 40), headings[page])
+        guide.write_bytes(pdf.tobytes())
+    monkeypatch.setattr(review, "_NE_GUIDE_SHA256", hashlib.sha256(guide.read_bytes()).hexdigest())
+
+
+def test_nebraska_guide_corroborates_only_the_known_period_difference(tmp_path, monkeypatch):
+    from openpyxl import Workbook
+    from scripts import preview_standards_editions as review
+
+    companion = tmp_path / "ne-science-2024.xlsx"
+    book = Workbook()
+    book.active.title = "Sheet1"
+    book.active.append(["SC.4.4.2", "Fictional"])
+    book.save(companion)
+    monkeypatch.setattr(review, "_NE_WORKBOOK_SHA256", hashlib.sha256(companion.read_bytes()).hexdigest())
+    rows = {"4": {"SC.4.4.2": "Fictional."}}
+    guide = tmp_path / "ne-science-2024-guide-4.pdf"
+    guide.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="guide changed"):
+        review.nebraska_workbook(companion, rows)
+
+    _fictional_guide(guide, monkeypatch)
+    result = review.nebraska_workbook(companion, rows)
+    assert result["status"] == "pdf_corroborated"
+    assert result["matching_wording"] == 0 and result["different_wording"] == ["SC.4.4.2"]
+    assert result["guide"]["pages"] == [34, 41, 50, 58, 66, 74] and result["guide"]["code"] == "SC.4.4.2"
+    assert result["guide"]["wording_sha256"] == wording_digest("Fictional.")
+    assert result["guide"]["url"].startswith("https://www.education.ne.gov/")
+    assert "Fictional" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("last_heading", [
+    "SC.4.4.2.f\nStandard: SC.4.4.2 Fictional",
+    "SC.4.4.2.e\nStandard: SC.4.4.2 Fictional.",
+    "SC.4.4.2.f\nStandard: SC.4.4.2 Fictional.\nStandard: SC.4.4.2 Different.",
+    "SC.4.4.2.f\nStandard: SC.4.4.2 Different.",
+])
+def test_nebraska_guard_checks_each_heading_with_its_own_indicator(tmp_path, monkeypatch, last_heading):
+    from scripts import preview_standards_editions as review
+
+    guide = tmp_path / "guide.pdf"
+    _fictional_guide(guide, monkeypatch, last_heading)
+    with pytest.raises(ValueError, match="page 74"):
+        review.nebraska_guide(guide, "Fictional.")
+
+
 def test_explicit_grade_placements_and_publication_gaps():
     assert len(REFERENCE) == 309
     assert len({s for s, _, _ in REFERENCE}) == 13

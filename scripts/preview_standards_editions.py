@@ -15,6 +15,29 @@ from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, word
 
 
 _NE_WORKBOOK_SHA256 = "8b9ac19efcb1e1c112e3e95465edb97e3c4f1a74b8b93afa10ec3029616f771f"
+_NE_GUIDE_SHA256 = "5e15a90ea5ca5dc9d22f4c9507f8e4911de18843e17c2f11e6ac697f5ecb83f7"
+_NE_GUIDE_URL = "https://www.education.ne.gov/wp-content/uploads/2025/09/Grade-4-Teacher-Guide-2024-Rev.pdf"
+_NE_CODE = "SC.4.4.2"
+
+
+def nebraska_guide(path, statement):
+    """Cross-check the disputed punctuation in each indicator heading, outside the contents page."""
+    import pymupdf
+
+    body = path.read_bytes()
+    if hashlib.sha256(body).hexdigest() != _NE_GUIDE_SHA256:
+        raise ValueError("Nebraska Grade 4 teacher guide changed. Review the new file first.")
+    pages = [34, 41, 50, 58, 66, 74]
+    expected = wording_digest(f"Standard: {_NE_CODE} {statement}")
+    with pymupdf.open(stream=body, filetype="pdf") as guide:
+        for letter, page in zip("abcdef", pages, strict=True):
+            text = guide[page - 1].get_text() if page <= len(guide) else ""
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            headings = [wording_digest(line) for line in lines if line.startswith("Standard:")]
+            if not lines or lines[0] != f"{_NE_CODE}.{letter}" or headings != [expected]:
+                raise ValueError(f"{_NE_CODE}: check Nebraska teacher guide heading on page {page}")
+    return {"code": _NE_CODE, "url": _NE_GUIDE_URL, "sha256": _NE_GUIDE_SHA256,
+            "pages": pages, "wording_sha256": wording_digest(statement)}
 
 
 def nebraska_workbook(path, rows):
@@ -42,10 +65,15 @@ def nebraska_workbook(path, rows):
         raise ValueError("Nebraska K–8 science identifiers differ between publications")
     changed = [key for key in pdf if wording_digest(pdf[key]) != wording_digest(companion[key])]
     # Workbook row 81 lacks the terminal period printed on PDF page 20.
-    if changed != ["SC.4.4.2"] or wording_digest(companion["SC.4.4.2"] + ".") != wording_digest(pdf["SC.4.4.2"]):
+    if changed != [_NE_CODE] or wording_digest(companion[_NE_CODE] + ".") != wording_digest(pdf[_NE_CODE]):
         raise ValueError("Unexpected Nebraska K–8 science wording differences")
-    return {"status": "needs_review", "sha256": _NE_WORKBOOK_SHA256, "matching_wording": len(pdf) - 1,
-            "different_wording": changed, "note": "Workbook row 81 omits the period on PDF page 20."}
+    result = {"status": "needs_review", "sha256": _NE_WORKBOOK_SHA256, "matching_wording": len(pdf) - 1,
+              "different_wording": changed, "note": "Workbook row 81 omits the period on PDF page 20."}
+    guide = path.with_name("ne-science-2024-guide-4.pdf")
+    if guide.exists():
+        result["guide"] = nebraska_guide(guide, pdf[_NE_CODE])
+        result["status"] = "pdf_corroborated"
+    return result
 
 
 def catalog_rows(name, rows):

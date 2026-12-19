@@ -189,6 +189,8 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     /* The visual renderer embeds a 14px worksheet font. Table cells need projection size here. */
     [data-slide-fit] .visual-table{{font-size:44px!important;line-height:1.2;max-width:100%;}}
     [data-slide-fit] .visual-table :is(td,th){{padding:.32em .5em;}}
+    /* Unit headings can wrap. Reserve space for row names in a three-column record. */
+    [data-slide-fit] .visual-table th:first-child:nth-last-child(3){{min-width:5em;}}
     [data-slide-fit] .visual-table:has(tr:nth-child(7),td:nth-child(4)){{font-size:32px!important;}}
     [data-slide-fit] .visual-table:has(tr:nth-child(10)) :is(td,th){{padding:.12em .4em;}}
     [data-slide-fit] .teach-title{{font-size:min({teach_title}px,var(--heading));margin-bottom:0;text-wrap:balance;}}
@@ -205,6 +207,10 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .math-question .qcol{{justify-content:flex-start;}}
     .math-question .prompt{{white-space:pre-wrap;line-height:1.2;}}
     .math-question .vcol{{max-height:100%;}}
+    /* A single measurement record on a math slide shares the upper frame
+       with its question. Do not inherit the worksheet's 14px print style. */
+    .math-question .visual-table:not([data-counts]):has(tbody tr:only-child):not(:has(td:nth-child(4))){{
+      font-size:40px!important;line-height:1.2;max-width:100%;}}
 
     .answerbox.teacher{{border-style:solid;border-color:var(--t-primary);text-transform:none;letter-spacing:0;font-size:{bullet}px;color:var(--t-primary-darkest);}}
     .answerbox.teacher .lab{{display:block;font-size:{chip}px;letter-spacing:.14em;text-transform:uppercase;color:var(--t-primary);margin-bottom:8px;}}

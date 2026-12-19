@@ -196,7 +196,22 @@ def meta_from(work_order) -> dict:
     if not work_order:
         return {}
     subject = get("subject")
+    measured = False
+    cover = {}
+    if (get("package_mode") == "unit" and get("output_template_id") == "slide_deck"
+            and not get("slide_image_style") and not get("art_subject")):
+        from src.lms_agents.tools import lesson_collection
+        record = lesson_collection.table_fields(get("lesson_collection")).get("record")
+        if record:
+            cover = {"cover_record": record}
+    if (get("package_mode") == "unit" and get("illustrate_worksheet")
+            and band_of(get("grade_level")) == "g35"):
+        from src.lms_agents.tools import rectangle_plate
+        # Use the original record so a reduced copy retains the same layout.
+        measured = rectangle_plate.supports(get("lesson_collection"))
     return {"grade": get("grade_level"), "subject": None if subject == "General" else subject,     # a subject nobody named is not printed
+            **({"measured_unit": True} if measured else {}),
+            **cover,
             "topic": get("topic") or get("original_prompt"),
             **({"art_subject": get("art_subject")} if get("art_subject") else {}),
             **({"class_name": get("course_name") or get("class_name")} if get("class_name") or get("course_name") else {}),

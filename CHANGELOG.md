@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fewer pages and more readable measurements** (2026-12-19). Illustrated Grade 3–5 measurement worksheets use a smaller header with the same response space. The two Grade 4 print examples went from three pages to two. Teaching decks can open with the approved grid, keep names together in three-column tables and enlarge one-row practice tables.
+
+- **Nebraska source comparison** (2026-12-19). An optional offline check compares six Grade 4 teacher guide headings with the adopted science standard. The workbook discrepancy remains visible and activation still requires review.
+
 - **One shared record for a week of math** (2026-12-19). Keep the original measurements through parallel jobs, restore missing blank rows in a response chart, and check exact teaching grids and quiz tables. The student presentation now fits longer table captions. Keep task-card footers with the last cards. [Playground trial](docs/K12_ROADMAP_STATUS.md#playground-trial).
 
 - **Automatic checks during unit generation** (2026-12-19). Check measured diagrams against the approved table before sending a draft for review. Give an eligible blocked question sheet one additional attempt within its original job and teacher charge. Stop if the approval, funding or class has changed. [Scope and tests](docs/K12_ROADMAP_STATUS.md#automatic-recovery-during-generation).

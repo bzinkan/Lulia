@@ -68,7 +68,9 @@ The 27 structured references include Ohio’s 2017 publications and both Florida
 
 The [Nebraska Department of Education](https://www.education.ne.gov/science/standards-and-supporting-documents/) identifies September 6, 2024 as the adoption date. The comparison uses the 39 numbered parent standards on PDF pages 10–32, from kindergarten through grade 8. Exclude topic headings, the 138 lettered indicators, assessment guidance and local examples. High school and advanced courses need separate review. The department’s [linking guidance](https://www.education.ne.gov/external-link-disclaimer/) asks for attribution. Only identifiers, document metadata and fingerprints are kept here. Confirm permissions for any later publication of source text.
 
-For a second check, save the department’s [import workbook](https://www.education.ne.gov/wp-content/uploads/2024/11/2024-Science-Standards-Importable.xlsx) beside the PDF as `ne-science-2024.xlsx`. The preview compares the 39 parent codes separately. All match, and 38 statements agree. **Review `SC.4.4.2`**. Workbook row 81 omits the terminal period on [PDF page 20](https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf#page=20). Keep the PDF period in the wording fingerprint. The preview reports `workbook.status` as `needs_review` for this difference or `not_checked` if the companion is missing. A changed workbook fails the comparison. Neither result grants classroom approval.
+**Keep the final period in `SC.4.4.2`.** The department’s [import workbook](https://www.education.ne.gov/wp-content/uploads/2024/11/2024-Science-Standards-Importable.xlsx) matches all 39 parent codes and 38 statements. Row 81 omits the period printed on [page 20 of the adopted standards](https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf#page=20). The department’s [Grade 4 Teacher Guide](https://www.education.ne.gov/wp-content/uploads/2025/09/Grade-4-Teacher-Guide-2024-Rev.pdf#page=34) repeats the PDF wording including punctuation above indicators a–f on pages 34, 41, 50, 58, 66 and 74. The [earlier corrected state publication](https://www.education.ne.gov/wp-content/uploads/2024/09/Nebraska-Science-Standards-24-corrected-9-19-24.pdf#page=20) also prints the period.
+
+Save the workbook as `ne-science-2024.xlsx` and the guide as `ne-science-2024-guide-4.pdf` beside the adopted PDF. The preview reports `workbook.status` as `pdf_corroborated` only after checking the pinned files, the precise difference and all six guide headings. It retains `SC.4.4.2` in `different_wording`. A missing guide leaves the discrepancy at `needs_review`. A missing workbook yields `not_checked`. Changed files or an unexpected difference stop the comparison. The publication remains `unverified` pending a separate catalog and teacher review.
 
 ### Offline evidence
 
@@ -76,7 +78,7 @@ On December 19, 2026, all 28 pinned publication digests and identifier checks pa
 
 ### Reproduce the source check
 
-Place local copies of the 28 public documents in a single directory outside the checkout. Include the separate Nebraska workbook to reproduce its comparison. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
+Place local copies of the 28 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
 
 ```sh
 python -m scripts.check_standards_sources /path/to/publications

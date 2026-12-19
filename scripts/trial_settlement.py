@@ -29,6 +29,8 @@ _PRIOR_CASES = {"pack-G5", "pack-T5", "pack-R5", "pack-L22", "pack-B8", "pack-PS
 _PRIOR_COUNT = 429
 _FIELD_PROFILE = "pack-Field19-writing-v1"
 _FIELD_LIMIT = 12_000_000
+_FIELD_VISUAL_LIMIT = 6_000_000
+_FIELD_CHECK = re.compile(r"checking/gpt-6\.2-sol/pack-Field19/[a-f0-9]{64}")
 _FIELD_WRITE = re.compile(r"writing/gpt-6\.2-astra/pack-Field19/[a-f0-9]{64}")
 
 # The package broker uses standard text pricing, no tools or service-tier premium.
@@ -265,7 +267,28 @@ def reserve_unit_checked(db: sqlite3.Connection, stage: str, key: str, amount: i
     return _reserve_checked(db, stage, key, amount, available, unit=True)
 
 
-def _reserve_checked(db, stage, key, amount, available, *, unit):
+def reserve_field_retest(db, stage, key, amount, available):
+    """Opt in per call to borrowing unused visual capacity for this one unit."""
+    pattern = {"writing": _FIELD_WRITE, "checking": _FIELD_CHECK}.get(stage)
+    if not pattern or not isinstance(key, str) or not pattern.fullmatch(key):
+        raise ValueError("Not an approved field retest request")
+    return _reserve_checked(db, stage, key, amount, available, unit=True, retest=True)
+
+
+def _visual_amount(used, borrowed):
+    # The original $9.50 calibration allocation is shared. Only additional
+    # writing and checking exposure can draw on the unused visual allocation.
+    return max(0, max(0, used["writing"] - CAPS["writing"] - borrowed)
+               + max(0, used["checking"] - CAPS["checking"] + borrowed) - _UNIT_TRANSFER)
+
+
+def field_visual_used(db):
+    """Current incremental visual allocation, including pending maximum holds."""
+    used, writing, released = _exposure(db, record=False)
+    return _visual_amount(used, _field_amount(used, writing, released)) if released else 0
+
+
+def _reserve_checked(db, stage, key, amount, available, *, unit, retest=False):
     """Commit the maximum before dispatch. A duplicate must never dispatch again."""
     if (stage not in CAPS or not isinstance(key, str) or not key.strip() or
             type(amount) is not int or amount <= 0 or type(available) is not int or available <= 0):
@@ -282,12 +305,21 @@ def _reserve_checked(db, stage, key, amount, available, *, unit):
                    id TEXT PRIMARY KEY, result_digest TEXT NOT NULL, liability INTEGER NOT NULL)""")
         used, field_writing, released = _exposure(db, record=True)
         used[stage] += amount
+        if retest and not released:
+            raise ValueError("Field retest requires the verified field transfer")
         if unit and released:
             if stage == "writing" and _FIELD_WRITE.fullmatch(key):
                 field_writing += amount
             shift = _field_amount(used, field_writing, released)
             caps = caps | {"writing": CAPS["writing"] + shift, "checking": CAPS["checking"] - shift}
+            if retest:
+                extra = _visual_amount(used, shift)
+                if extra > min(_FIELD_VISUAL_LIMIT, max(0, CAPS["visual"] - used["visual"])):
+                    raise ValueError("Unused visual allowance exhausted")
+                caps = caps | {"visual": CAPS["visual"] - extra}
         transferred = sum(max(0, used[s] - cap) for s, cap in caps.items() if s != "calibration")
+        if retest:
+            transferred -= extra
         if (used["calibration"] > caps["calibration"] or transferred > (_UNIT_TRANSFER if unit else 0)
                 or sum(used.values()) > min(available, 100_000_000)):
             raise ValueError("Trial cap or verified promotional funds exhausted")
