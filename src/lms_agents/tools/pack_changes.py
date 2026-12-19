@@ -969,6 +969,50 @@ def _retry_orders(plan, room, plan_id, teacher_id, class_id):
         raise stale from None
 
 
+def legacy_retry_schedule(data, slot, order):
+    """Recover explicit timing from a pre-schedule unit without rewriting its signed orders."""
+    from src.lms_agents.tools import assessment_flow, lesson_collection
+
+    kind = slot.get("template")
+    days = data.get("daily_plans") or []
+    if (kind not in ("homework_packet", "quiz_test") or kind != order.get("output_template_id")
+            or order.get("package_mode") != "unit" or not order.get("unit_sequence") or not 2 <= len(days) <= 5):
+        return order
+    if any("package_schedule" in d or d.get("pacing_lesson") or (d.get("package_request") or {}).get("mode") != "unit"
+           for d in days):
+        return order
+    sources = [(d, w) for d in days if d.get("day") == slot.get("day") for w in d.get("work_orders") or []
+               if w.get("output_template_id") == kind]
+    if len(sources) != 1:
+        return order
+    day, source = sources[0]
+    config = source.get("config") or {}
+    if source.get("confirmed") or not isinstance(config, dict) or config.get("teacher_changed"):
+        return order
+    if kind == "homework_packet":
+        # Never infer a night from a missing field on an older approval.
+        if (any("packet_nights" in obj for obj in (source, config, order))
+                or any(not isinstance(d.get("homework"), str) or not d["homework"].strip() for d in days)):
+            return order
+        try:
+            nights = lesson_collection.packet_nights({"daily_plans": [dict(d, package_schedule=1) for d in days]})
+        except ValueError:
+            return order
+        if len(nights) < len(days) and type(order.get("question_count")) is int and len(nights) <= order["question_count"]:
+            return {**order, "packet_nights": nights}
+    else:
+        assessment = order.get("assessment_plan") or {}
+        shape = data.get("day_shape") or {}
+        if (assessment.get("purpose") != "quiz" or assessment_flow._quiz_block(day)
+                or any(obj.get("assessment_plan") or obj.get("minutes") for obj in (shape, day, source, config))):
+            return order
+        minutes = assessment_flow._quiz_block(dict(day, package_schedule=1))
+        period = shape.get("period")
+        if minutes and type(period) is int and minutes <= period:
+            return {**order, "assessment_plan": {**assessment, "minutes": minutes}}
+    return order
+
+
 def _retry_candidates(cur, plan, room, plan_id, teacher_id, class_id, ids, *, lock=False):
     """Batch preflight for the UI. The POST repeats all checks under plan and assignment locks."""
     orders = _retry_orders(plan, room, plan_id, teacher_id, class_id)
@@ -985,8 +1029,18 @@ def _retry_candidates(cur, plan, room, plan_id, teacher_id, class_id, ids, *, lo
     matched = {}
     for row in cur.fetchall():
         aid = row["id"]
-        if aid in orders and row["status"] == orders[aid][1] and _matches_retry_order(row, orders[aid][2]):
-            matched[aid] = orders[aid]
+        if aid not in orders or row["status"] != orders[aid][1]:
+            continue
+        at, status, order = orders[aid]
+        data = plan["plan_data"]
+        slot = data["generation_progress"]["materials"][at]
+        original = _matches_retry_order(row, order)
+        # Only a replacement that failed again may already carry the recovered schedule.
+        if not original and (status != "failed" or slot.get("source") != "retry"):
+            continue
+        replacement = legacy_retry_schedule(data, slot, order) if status == "failed" else order
+        if original or _matches_retry_order(row, replacement):
+            matched[aid] = (at, status, replacement)
     if not matched:
         return {}
     cur.execute("""SELECT source_assignment_id::text AS id FROM assignments

@@ -2,9 +2,10 @@
 
 The original ledger retains every maximum reservation. Only completed package
 responses with a consistent provider receipt can replace a hold in the exposure
-calculation. Keep twice the uncached price including cache write premiums. This
-is a local spending limit. Verify the linked project and promotional balance
-before running a trial. Never infer an account balance from this ledger.
+calculation. Keep twice the uncached price including cache write premiums
+by default. Only the explicitly authorized garden unit can use 125% instead.
+Verify the linked project and promotional balance before running a trial.
+Never infer an account balance from this local spending limit.
 """
 from __future__ import annotations
 
@@ -20,6 +21,8 @@ from src.lms_agents.config.pricing import llm_price_per_mtok
 # A table-based lesson may need no image jobs. Only the transferred amount
 # can follow the unit's actual mix of writing, visual and independent review.
 _UNIT_TRANSFER = 9_500_000
+_UNIT_CASE = "pack-AU19"
+_BUFFER_PROFILE = f"{_UNIT_CASE}-125pct-v1"
 
 # The package broker uses standard text pricing, no tools or service-tier premium.
 # A change to the price table requires an explicit review of historical costs.
@@ -74,8 +77,32 @@ def _charge(key, stage, result):
         return None
 
 
+def _unit_buffer_active(db: sqlite3.Connection) -> bool:
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_unit_buffer'").fetchone():
+        return False
+    if (not unit_allocation_active(db)
+            or [row[0] for row in db.execute("SELECT profile FROM trial_unit_buffer")] != [_BUFFER_PROFILE]):
+        raise ValueError("Unknown trial buffer. Review the unit allocation and ledger.")
+    return True
+
+
+def authorize_unit_buffer(db: sqlite3.Connection) -> None:
+    """Persist the approved garden-unit policy. Never rewrite a reservation or an existing receipt."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not unit_allocation_active(db):
+            raise ValueError("The garden trial requires the existing unit allocation.")
+        # Freeze all verified results, including the final response since the last
+        # reservation. A changed receipt must roll back the whole opt-in.
+        _exposure(db, record=True)
+        if not _unit_buffer_active(db):
+            db.execute("CREATE TABLE trial_unit_buffer (profile TEXT PRIMARY KEY NOT NULL)")
+            db.execute("INSERT INTO trial_unit_buffer(profile) VALUES (?)", (_BUFFER_PROFILE,))
+
+
 def _exposure(db, *, record):
     totals = dict.fromkeys(CAPS, 0)
+    unit_buffer = _unit_buffer_active(db)
     receipts = {}
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='package_settlements'").fetchone():
         receipts = {key: (digest, liability) for key, digest, liability in
@@ -91,6 +118,11 @@ def _exposure(db, *, record):
         if record and receipt and not previous:
             db.execute("INSERT INTO package_settlements(id, result_digest, liability) VALUES (?, ?, ?)",
                        (key, *receipt))
+        # Keep the receipt's original 2x liability immutable. _charge verifies
+        # the exact stage/model/case/digest key before any adjustment. Use 5/8
+        # of that 2x amount for a 125% hold, rounding each response upward.
+        if unit_buffer and charge is not None and key.split("/")[2] == _UNIT_CASE:
+            charge = (5 * charge + 7) // 8
         totals[stage] += held if charge is None else charge
     if receipts:
         raise ValueError("A settled package reservation is missing from the trial ledger")

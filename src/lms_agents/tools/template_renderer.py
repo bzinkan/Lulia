@@ -1038,6 +1038,10 @@ def _render_scaffolds(content: dict, answer_key: bool = False, *, packet=False) 
     sc = content.get("scaffolds")
     if not isinstance(sc, dict):
         return "", ""
+    if not answer_key:
+        if sc.get("teacher_only"):
+            return "", ""
+        sc = {k: v for k, v in sc.items() if not (isinstance(v, dict) and v.get("teacher_only"))}
     before = []
     we = sc.get("worked_example")
     if isinstance(we, dict) and (we.get("problem") or we.get("steps")):
@@ -1054,7 +1058,7 @@ def _render_scaffolds(content: dict, answer_key: bool = False, *, packet=False) 
     if isinstance(vb, list) and vb:
         items = []
         for entry in vb:
-            if isinstance(entry, dict) and entry.get("term"):
+            if isinstance(entry, dict) and entry.get("term") and (answer_key or not entry.get("teacher_only")):
                 items.append(f'<li><span class="vocab-term">{_esc(str(entry["term"]))}</span>'
                              + (f": {_esc(str(entry.get('definition')))}" if entry.get("definition") else "") + "</li>")
             elif isinstance(entry, str) and entry:
@@ -1556,7 +1560,8 @@ def _with_head(head: str, block: str) -> str:
     return f'<div class="q-section">{head}{block}</div>' if head else block
 
 
-def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = False, explanation: bool = False) -> str:
+def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = False, explanation: bool = False,
+             quiz_reference: str = "", sketch: bool = False) -> str:
     """One question: coral number circle, stem, optional badges, the visual,
     then answer lines (student) or the answer (key)."""
     num = q.get("question_number", "")
@@ -1569,6 +1574,8 @@ def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = F
         pts = _pts(q)
         badges += f'<span class="pts">{_fmt_pts(pts)} pt{"s" if pts != 1 else ""}</span>'
     visual_html = render_visual(_visual_for(q, answer_key))
+    if quiz_reference:
+        visual_html = f'<div class="quiz-visuals">{quiz_reference}{visual_html}</div>'
     if answer_key:
         ans = q.get("answer", "")
         exp = q.get("explanation", "") if explanation else ""
@@ -1580,6 +1587,8 @@ def _q_block(q: dict, answer_key: bool, *, lines: int = 1, show_points: bool = F
         tail = '<div class="answer-line"></div>'
     else:
         tail = '<div class="answer-lines-multi">' + '<div class="line"></div>' * int(lines) + "</div>"
+    if sketch and not answer_key and tail:
+        tail = _SKETCH_SPACE + tail
     # In a trace or poem, indentation and line breaks are part of the question.
     preserve = ' style="white-space:pre-wrap"' if show_points and "\n" in str(text) else ""
     return (f'<div class="question"><div><span class="qnum">{num}</span>'
@@ -1652,6 +1661,35 @@ _ITEM_LAYOUT_CSS = """
 .sheet .question [data-extra-space="box"] { min-height: 1.2in; border: 1.5px solid var(--t-border); }
 .sheet .question [data-extra-space="lines"] .line { min-height: .34in; border-bottom: 1.5px solid var(--t-border); }
 </style>"""
+
+
+_SKETCH_SPACE = ('<div class="sketch-space" style="min-height:1.6in;flex-grow:1;'
+                 'border:1.5px solid var(--t-border);margin:8px 0 0"></div>')
+
+
+def _paired_response(visual: str, response: str, width: str) -> str:
+    """Wrap long tables or wide grids onto their own row without shrinking either."""
+    return ('<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">'
+            + visual + f'<div style="flex:1 1 {width}">' + response + '</div></div>')
+
+
+def _practice_response(q: dict, *, night_count: int = 0) -> tuple[bool, int]:
+    """Keep room for a drawing separate from a short calculation or explanation."""
+    if (q.get("question_type") not in (None, "short_answer", "open_response", "performance")
+            or q.get("response_mode") == "oral" or answers_on_picture(q)):
+        return False, 1
+    is_math = re.search(r"\b(?:math\w*|algebra|geometry|calculus|trigonometry|statistics)\b",
+                        str(looks.meta().get("subject") or ""), re.I)
+    text = str(q.get("question_text") or "")
+    sketch = (not q.get("visual") or _visual_type(q) == "data_table") and bool(
+        q.get("response_mode") in ("draw", "model") or is_math and re.search(r"\b(?:draw|sketch)\b", text, re.I))
+    if (is_math or night_count) and re.search(
+            r"\b(?:explain|justify|describe|show your (?:work|thinking)|give (?:a )?reason)\b", text, re.I):
+        return sketch, 5 if night_count == 1 or (night_count == 2 and not sketch and not q.get("visual")) else 3
+    if is_math and not sketch and re.search(
+            r"\b(?:write|show|find)\b[^.!?\n]{0,65}\b(?:sum|product|equation|calculation)s?\b", text, re.I):
+        return False, 2
+    return sketch, 1
 
 
 def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> str:
@@ -1742,6 +1780,22 @@ def render_worksheet(content: dict, config: dict, answer_key: bool = False) -> s
             elif not answers_on_picture(q) and (not grid or not re.match(r"\s*(?:graph|plot|draw)\b", text, re.I)
                     or re.search(r"\b(?:write|find|state|choose|identify)\b", text, re.I)):
                 answer_html = fractions.WORK_SPACE if fraction_layout else '<div class="answer-line"></div>'
+                if not fraction_layout and not grid and not item.get("space"):
+                    sketch, lines = _practice_response(q)
+                    if sketch:
+                        # A compact source table can sit beside the sketch. A wider one
+                        # wraps to its own row without shrinking the type or losing a column.
+                        if visual_html and _visual_type(q) == "data_table" and not art:
+                            visual_html = _paired_response(visual_html, _SKETCH_SPACE, "2.2in")
+                        else:
+                            visual_html += _SKETCH_SPACE
+                    if lines > 1:
+                        answer_html = '<div class="answer-lines-multi">' + '<div class="line"></div>' * lines + '</div>'
+                        if (_visual_type(q) == "rectangle_grid" and not art
+                                and not page_layout(content).get("work_space") and not content.get("_extra_answer_space")):
+                            # Keep the full-sized grid next to the calculation when both fit.
+                            visual_html = _paired_response(visual_html, answer_html, "3in")
+                            answer_html = ""
             # Extra writing space is additive. Never remove a grid, a required answer line or an accommodation.
             if item.get("space") == "lines":
                 answer_html += '<div data-extra-space="lines">' + '<div class="line"></div>' * 3 + '</div>'
@@ -1995,12 +2049,40 @@ def render_exit_ticket(content: dict, config: dict, answer_key: bool = False) ->
     return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 
+def _quiz_table(content: dict, answer_key: bool):
+    """Keep a bounded reference table with the directions and requested individual tasks."""
+    from src.lms_agents.tools.lesson_collection import table_rows
+
+    visual = content.get("reference_visual")
+    if (not isinstance(visual, dict) or visual.get("type") != "data_table"
+            or (visual.get("teacher_only") and not answer_key) or not isinstance(visual.get("rows"), list)):
+        return "", set()
+    record = table_rows([visual.get("headers"), *visual["rows"]])
+    if not record:
+        return "", set()
+    repeat = visual.get("repeat_with_questions")
+    numbers = {n for n in repeat if type(n) is int and n > 0} if isinstance(repeat, list) else set()
+    return render_visual({"type": "data_table", "headers": record[0], "rows": record[1:]}), numbers
+
+
+def _quiz_grid_rows(text):
+    """A model answer can contain a rectangular array. Preserve the supplied rows in both key fields."""
+    if not isinstance(text, str) or "□" not in text:
+        return text
+    return re.sub(r"□(?:[ \t]+□){1,15}(?:\r?\n[ \t]*□(?:[ \t]+□){1,15})+",
+                  r'<span style="display:block;white-space:pre">\g<0></span>', text)
+
+
 def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> str:
     """Use one assessment layout, with work space and teacher guidance for each task."""
     from src.lms_agents.tools.assessment_flow import LABELS, printed_lines, scoring_guide
     from html import escape
     title = content.get("title", "Quiz")
     instructions = content.get("instructions", "Read each question carefully. Show all work.")
+    minutes = content.get("minutes")
+    if type(minutes) is int and 1 <= minutes <= 240 and not re.search(
+            rf"\b{minutes}\s*min(?:ute)?s?\b", str(instructions), re.I):
+        instructions = f'<strong>{minutes} {"minute" if minutes == 1 else "minutes"}</strong> · {instructions}'
     questions = content.get("questions", []) or []
     codes = _codes_in(questions)
     total = _total_points(questions)
@@ -2012,6 +2094,9 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
         body += ('<div class="sheet-namebar"><span>Name</span><span class="fill"></span><span>Date</span>'
                  f'<span class="fill"></span><span class="scorebox">Score <span class="blank"></span> / {_fmt_pts(total)}</span></div>')
     body += f'<div class="instructions">{instructions}</div>'
+    table, repeat = _quiz_table(content, answer_key)
+    if table:
+        body += _keep(table)
     body += _figure_plates(content)
     body += _passage_html(content)
     body += _word_bank_html(content.get("word_bank"))
@@ -2022,12 +2107,30 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
         guide = scoring_guide(q) if answer_key else ""
         if guide:
             q = {**q, "explanation": " ".join(filter(None, (q.get("explanation"), escape(guide))))}
-        block = _q_block(q, answer_key, lines=printed_lines(q), show_points=True, explanation=True)
+        if answer_key:
+            q = {**q, "answer": _quiz_grid_rows(q.get("answer", "")),
+                 "explanation": _quiz_grid_rows(q.get("explanation", ""))}
+        visual = q.get("visual")
+        same = (isinstance(visual, dict) and visual.get("type") == "data_table" and table
+                and all(visual.get(k) == content["reference_visual"][k] for k in ("headers", "rows")))
+        number = q.get("question_number")
+        reference = table if type(number) is int and number in repeat and not same else ""
+        block = _q_block(q, answer_key, lines=printed_lines(q), show_points=True, explanation=True,
+                         quiz_reference=reference)
         blocks.append(_with_head(head, block))
     closing = f'<div class="section-total grand">Total: {_fmt_pts(total)} points</div>' if answer_key else ""
     closing += _print_footer(_code_badges(codes))
     body += "".join(blocks[:-1]) + _keep(blocks[-1] if blocks else "", closing) + bottom
-    return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
+    doc = _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
+    if repeat:
+        css = """<style>
+        .sheet .quiz-visuals { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; }
+        .sheet .quiz-visuals > .question-visual { min-width:0; max-width:100%; margin:6px 0; flex:1 1 16em; }
+        .sheet .quiz-visuals > .question-visual svg { max-width:100%; height:auto; }
+        .sheet .quiz-visuals :is(th,td) { padding:4px 6px; }
+        </style>"""
+        doc = doc.replace("</head>", css + "</head>", 1)
+    return doc
 
 
 def render_flashcards(content: dict, config: dict, answer_key: bool = False) -> str:
@@ -2886,14 +2989,13 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
         if instructions:
             page += f'<div class="instructions">{instructions}</div>'
         grid_cls = "packet-grid one" if len(d["questions"]) == 1 else "packet-grid"
-        # A single task has a full-width row. Leave room for the reasoning it asks for.
-        solo = len(d["questions"]) == 1 and not (d["index"] == n and "cer-row" in scaffolds_bottom)
+        # A single row leaves room for a model and its explanation. Preserve the closing
+        # writing frame and avoid displacing another row on a busier night.
+        single_row = len(d["questions"]) <= 2 and not (d["index"] == n and "cer-row" in scaffolds_bottom)
         blocks = []
         for q in d["questions"]:
-            explain = solo and re.search(
-                r"\b(?:explain|justify|describe|show your (?:work|thinking)|give (?:a )?reason)\b",
-                str(q.get("question_text") or ""), re.I)
-            blocks.append(_q_block(q, False, lines=5 if explain else 1))
+            sketch, lines = _practice_response(q, night_count=len(d["questions"])) if single_row else (False, 1)
+            blocks.append(_q_block(q, False, lines=lines, sketch=sketch))
         odd = len(blocks) > 1 and len(blocks) % 2 == 1
         closing = ""
         if d["index"] == n:

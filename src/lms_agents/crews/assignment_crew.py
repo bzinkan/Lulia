@@ -642,6 +642,11 @@ def _printed_source(content_output: dict, rubric_output: dict | None, template_i
             visual = q["visual"]
             if isinstance(visual, dict) and "drawn" in visual:     # a painted picture's storage key
                 visual = row["visual"] = {k: v for k, v in visual.items() if k != "drawn"}
+            if isinstance(visual, dict) and visual.get("type") == "rectangle_grid":
+                # Use the renderer's accessibility description. Geometry alone omits the tracing dot.
+                from src.lms_agents.tools import rectangle_grid
+                if description := rectangle_grid.describe(visual):
+                    row["printed_visual_description"] = description
             if isinstance(visual, dict) and visual.get("type") in ("labeled_diagram", "diagram"):
                 from src.lms_agents.tools import science_drawings
                 labels = visual.get("labels") or []

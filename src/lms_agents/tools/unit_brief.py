@@ -119,9 +119,19 @@ def _verified(data, order, assignment_id):
     if len(set(ids)) != len(ids) or assignment_id not in ids:
         return False
     i = ids.index(assignment_id)
-    return (slots[i].get("source") in {"generate", "generate_fallback", "retry"}
-            and slots[i]["day"] == built[i]["day"] and slots[i]["template"] == built[i]["template"]
-            and order == json.loads(json.dumps(built[i]["work_order"], default=str)))
+    slot = slots[i]
+    if (slot.get("source") not in {"generate", "generate_fallback", "retry"}
+            or slot["day"] != built[i]["day"] or slot["template"] != built[i]["template"]):
+        return False
+    expected = built[i]["work_order"]
+    actual = json.dumps(order, sort_keys=True)
+    if actual == json.dumps(expected, sort_keys=True, default=str):
+        return True
+    if slot["source"] != "retry":
+        return False
+    from src.lms_agents.tools.pack_changes import legacy_retry_schedule
+    replacement = legacy_retry_schedule(data, slot, expected)
+    return actual == json.dumps(replacement, sort_keys=True, default=str)
 
 
 def for_order(work_order: dict) -> dict | None:

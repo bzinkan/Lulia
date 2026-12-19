@@ -229,3 +229,126 @@ def test_unrecognized_allocation_cannot_reopen_calibration(db, change):
         with pytest.raises(ValueError, match="Unknown trial allocation"):
             reserve(db, "calibration", "next", 1, BALANCE)
     assert db.execute("SELECT id FROM costs").fetchall() == [("first",)]
+
+
+GARDEN_ID = IDENTIFIER.replace("pack-test", "pack-AU19")
+GARDEN = {**RESPONSE, "case": "pack-AU19"}
+# 96 regular inputs, 3 short writes, 2 long writes and 20 output tokens
+# cost 409.5 microdollars at full price. 125% is 511.875, rounded up.
+GARDEN_BUFFERED = 512
+
+
+def garden(db, data=GARDEN, key=GARDEN_ID, hold=1_000):
+    assert guard.reserve_unit_checked(db, "checking", key, hold, BALANCE)
+    with db:
+        db.execute("UPDATE costs SET result=? WHERE id=?", (json.dumps(data), key))
+
+
+def test_unit_buffer_is_explicit_persistent_exact_and_preserves_existing_receipts(db):
+    prior(db)
+    garden(db)
+    garden(db, {**GARDEN, "case": "pack-AU19-extra"}, GARDEN_ID.replace("AU19", "AU19-extra"))
+    assert guard.reserve_unit_checked(db, "visual", "pending", 17, BALANCE)
+    before = db.execute("SELECT * FROM costs ORDER BY id").fetchall()
+    original = db.execute("SELECT * FROM package_settlements ORDER BY id").fetchall()
+    assert len(original) == 3
+    assert guard.exposure(db)["checking"] == 3 * BUFFERED
+    guard.authorize_unit_buffer(db)
+    guard.authorize_unit_buffer(db)
+    assert db.execute("SELECT * FROM costs ORDER BY id").fetchall() == before
+    assert db.execute("SELECT * FROM package_settlements ORDER BY id").fetchall() == original
+    db.execute("PRAGMA query_only=ON")
+    assert guard.exposure(db)["checking"] == 2 * BUFFERED + GARDEN_BUFFERED
+    assert guard.exposure(db)["visual"] == 17
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "incomplete"}, {"usage": None}, {"input": 999}, {"output": ""},
+    {"status": "failed"}, {"service_tier": "priority"}, {"error": "timeout"},
+])
+def test_unit_buffer_cannot_reduce_incomplete_unverified_or_pending_holds(db, change):
+    garden(db)
+    guard.authorize_unit_buffer(db)
+    other = "b" * 64
+    garden(db, {**GARDEN, "prompt_sha256": other, **change}, GARDEN_ID[:-64] + other)
+    assert guard.reserve_unit_checked(db, "checking", "pending", 20, BALANCE)
+    assert guard.exposure(db)["checking"] == GARDEN_BUFFERED + 1_000 + 20
+
+
+def test_authorization_requires_original_unit_transfer_and_preserves_grant_limit(db):
+    with pytest.raises(ValueError, match="unit allocation"):
+        guard.authorize_unit_buffer(db)
+    garden(db)
+    guard.authorize_unit_buffer(db)
+    assert not guard.reserve_unit_checked(db, "checking", GARDEN_ID, 1_000, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "checking", "new", 100, GARDEN_BUFFERED + 99)
+    assert guard.reserve_unit_checked(db, "checking", "new", 100, GARDEN_BUFFERED + 100)
+    assert guard.reserve_unit_checked(db, "checking", "remaining", CAP + 9_500_000 - GARDEN_BUFFERED - 100, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", "over", trial.CAPS["writing"] + 1, BALANCE)
+
+
+def test_second_broker_sees_full_hold_until_new_response_is_verified():
+    uri = "file:unit_buffer_guard?mode=memory&cache=shared"
+    first = sqlite3.connect(uri, uri=True)
+    second = sqlite3.connect(uri, uri=True)
+    try:
+        first.execute("CREATE TABLE costs (id TEXT PRIMARY KEY, stage TEXT, reserved INTEGER, result TEXT)")
+        garden(first)
+        guard.authorize_unit_buffer(first)
+        digest = "c" * 64
+        key = GARDEN_ID[:-64] + digest
+        limit = GARDEN_BUFFERED + 1_000
+        assert guard.reserve_unit_checked(second, "checking", key, 1_000, limit)
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_unit_checked(first, "checking", "next", 1, limit)
+        with second:
+            raw = json.dumps({**GARDEN, "prompt_sha256": digest})
+            second.execute("UPDATE costs SET result=? WHERE id=?", (raw, key))
+        assert guard.exposure(first)["checking"] == GARDEN_BUFFERED * 2
+        assert guard.reserve_unit_checked(first, "checking", "next", 1_000 - GARDEN_BUFFERED, limit)
+        assert second.execute("SELECT liability FROM package_settlements WHERE id=?", (key,)).fetchone() == (BUFFERED,)
+        assert guard.exposure(second)["checking"] == limit
+    finally:
+        first.close()
+        second.close()
+
+
+@pytest.mark.parametrize("sql", [
+    "UPDATE costs SET result='{}' WHERE id=?", "DELETE FROM costs WHERE id=?",
+    "UPDATE package_settlements SET liability=512 WHERE id=?",
+    "UPDATE package_settlements SET result_digest='changed' WHERE id=?",
+])
+def test_newly_settled_receipt_is_frozen_at_authorization(db, sql):
+    garden(db)
+    guard.authorize_unit_buffer(db)
+    with db:
+        db.execute(sql, (GARDEN_ID,))
+    with pytest.raises(ValueError, match="settled"):
+        guard.reserve_unit_checked(db, "checking", "next", 1, BALANCE)
+
+
+def test_changed_receipt_denies_buffer_activation_atomically(db):
+    garden(db)
+    assert guard.reserve_unit_checked(db, "checking", "another", 10, BALANCE)
+    with db:
+        db.execute("UPDATE costs SET result='{}' WHERE id=?", (GARDEN_ID,))
+    with pytest.raises(ValueError, match="settled"):
+        guard.authorize_unit_buffer(db)
+    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='trial_unit_buffer'").fetchone()
+
+
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM trial_unit_buffer", "UPDATE trial_unit_buffer SET profile='unknown'",
+    "DELETE FROM trial_allocation",
+])
+def test_unit_buffer_marker_requires_known_policy_and_unit_allocation(db, sql):
+    garden(db)
+    guard.authorize_unit_buffer(db)
+    with db:
+        db.execute(sql)
+    with pytest.raises(ValueError, match="Unknown trial"):
+        guard.exposure(db)
+    with pytest.raises(ValueError, match="Unknown trial"):
+        guard.authorize_unit_buffer(db)

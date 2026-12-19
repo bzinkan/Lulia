@@ -14,6 +14,16 @@ The check exposed a five-meter edge drawn with four intervals, a quiz timing mis
 
 The follow-up checks cover alternate answers that could receive credit despite an incorrect value, stale class settings on a retry, conflicting homework requests and the writing space above Word footers. The [authoring tests](../tests/test_unit_author.py) also verify that the teacher's usage is recorded separately from the masked lesson sent for visual planning.
 
+#### December 19 live recovery
+
+The six outstanding jobs now pass. In an isolated local copy of that approved plan, the teacher retry action regenerated only the homework packet, Tuesday worksheet, Wednesday warm-up, worksheet and task cards, and Friday quiz. Astra 6.2 wrote the replacements and Sol checked them. The six have 29 questions and 29 points in total. [Older approvals](../tests/test_legacy_unit_retry.py) retain Monday through Thursday homework and the 19-minute Friday quiz. All 36 jobs completed. The other 30 approved originals were preserved.
+
+The original package still failed the download check because 12 older materials used typed characters for grids. In a separate draft, those 12 received measured diagrams and independent live review. Five required further edits to directions, accessible descriptions or grading. For example, the key accepts the three equal perimeters in any order. The [grid description](../tests/test_rectangle_grid.py) gives boundary lines when students must infer the row count. The [quiz print checks](../tests/test_quiz_print_reference.py) cover the shared table, teacher example, duration and three rows of seven squares.
+
+The revised package passed the normal download validator inside a rolled-back transaction. It has 22 class PDFs, 10 presentations, 5 teacher guides and 30 keys or teaching notes. There are still 46 minor suggestions across 23 materials for teacher review. This was a resumed run followed by edited copies. A fresh uninterrupted run, teacher sign-off, physical printing and external platform checks remain open.
+
+The recovery used 11 Astra writing and 32 Sol review calls. The estimated incremental cost was $1.60. Cumulative estimated usage reached $38.99 and the conservative total including reserves was $97.80 of $100. Only [verified completed calls](../tests/test_trial_settlement.py) in this unit qualified for the authorized 125% uncached cost reserve. All prior ledger records and the incomplete call’s full hold were preserved. These are local estimates, independent of the account balance.
+
 ### Teacher walkthrough
 
 Start in **Create** with one request for a complete lesson or a two-to-five-day unit. [Follow the package walkthrough](CREATE_PACKAGES.md) to inspect the grade-band sample, adjust dates and supports, approve the outline and download separate class and teacher files.

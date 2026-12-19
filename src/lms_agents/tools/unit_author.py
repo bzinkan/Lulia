@@ -85,6 +85,10 @@ def instructions(order):
                         if order.get("illustrate_worksheet") else "")
     if kind == "student_slides":
         role += " Each slide is independent, with a typed response. Use short prompts and include all givens."
+    if kind == "warm_up":
+        role += (" When assessing how students choose an action, describe the available actions neutrally. "
+                 "Leave which action fits each purpose for students to decide. Keep directions and vocabulary "
+                 "free of solution hints. If referring to a grid, include its visual with that question.")
     if kind in ("warm_up", "exit_ticket", "worksheet", "student_slides"):
         if detail := rectangle_grid.guidance(order.get("lesson_collection")):
             if kind != "worksheet":
