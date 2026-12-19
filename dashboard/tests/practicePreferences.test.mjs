@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  answerSpacePatch, practiceChoices, savedSpaceEdit, worksheetSizes,
+  answerSpacePatch, practiceChoices, printSizePatch, savedSpaceEdit, worksheetSizes,
 } from '../src/lib/practicePreferences.mjs';
 
 test('a single-use choice retains false, omits unset fields and observes the grade ceiling', () => {
@@ -47,4 +47,18 @@ test('only reviewed changes to answer space in a new version can offer class mem
   assert.equal(offer({ class_id: null }), null);
   assert.equal(savedSpaceEdit(edit, 'v1', 'v1'), null);
   assert.equal(savedSpaceEdit(edit, 'v1', undefined), null);
+});
+
+test('a class print save sends only one option and a worksheet can override it just once', () => {
+  for (const worksheet_print_size of ['normal', 'large', 'extra_large']) {
+    const option = { worksheet_print_size };
+    assert.deepEqual(printSizePatch('room', worksheet_print_size), { class_id: 'room', ...option });
+    assert.deepEqual(practiceChoices({ ...option, class_id: 'room' }), option);
+    assert.equal(practiceChoices(option, { worksheet: false }), undefined);
+  }
+  assert.equal(printSizePatch('', 'large'), null);
+  for (const worksheet_print_size of [null, 11, '', 'small', 'constructor', ['large']]) {
+    assert.equal(printSizePatch('room', worksheet_print_size), null);
+    assert.equal(practiceChoices({ worksheet_print_size }), undefined);
+  }
 });

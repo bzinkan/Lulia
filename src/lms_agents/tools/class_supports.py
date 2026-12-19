@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 Support = Literal["clear_steps", "worked_example", "everyday_context", "reasoning"]
 AnswerSpace = Literal["normal", "lines", "box"]
+PrintSize = Literal["normal", "large", "extra_large"]
 FIELD = "instructional_supports"
 _LABELS = {
     "clear_steps": "Give directions one step at a time",
@@ -45,6 +46,7 @@ class PracticePreferences(BaseModel):
     question_count: int | None = Field(None, ge=4, le=24, strict=True)
     worked_example: StrictBool | None = None
     answer_space: AnswerSpace | None = None
+    worksheet_print_size: PrintSize | None = None
 
     def applied(self, prefs: dict, grade, subject) -> dict:
         from src.lms_agents.tools import sheet_counts
@@ -52,6 +54,8 @@ class PracticePreferences(BaseModel):
         result = dict(prefs)
         if self.answer_space is not None:
             result["answer_space"] = self.answer_space
+        if self.worksheet_print_size is not None:
+            result["worksheet_print_size"] = self.worksheet_print_size
         if self.level:
             result["level"] = self.level
         if self.question_count:
@@ -100,6 +104,27 @@ def answer_space(prefs, request="") -> AnswerSpace:
     return stored if stored in ("lines", "box") else "normal"
 
 
+def worksheet_print_size(prefs, request="") -> PrintSize:
+    """Resolve a print instruction without interpreting 'large numbers' or a diagram's size."""
+    words = " ".join(str(request or "").lower().split())
+    size_words = r"(?:extra[ -]large|larger?|big(?:ger)?)"
+    type_words = r"(?:print|type|font|text)(?: size)?"
+    enlarge = rf"make (?:the )?{type_words} (?:larger|bigger)"
+    words, cleared = re.subn(
+        rf"\b(?:no|skip|without|avoid|remove|do not use|don['’]t use) (?:the |a )?{size_words}[ -]{type_words}\b"
+        rf"|\b(?:do not|don['’]t) {enlarge}\b",
+        "", words)
+    if re.search(rf"\bextra[ -]large[ -]{type_words}\b", words):
+        return "extra_large"
+    if re.search(rf"\b{size_words}[ -]{type_words}\b|\b{enlarge}\b", words):
+        return "large"
+    if (cleared or re.search(rf"\b(?:regular|standard|normal|default)[ -]{type_words}\b", words)
+            or re.search(r"\b(?:ignore|skip|without|no) (?:the |my )?(?:class )?(?:defaults|preferences|supports)\b", words)):
+        return "normal"
+    saved = prefs.get("worksheet_print_size") if isinstance(prefs, dict) else None
+    return saved if saved in ("large", "extra_large") else "normal"
+
+
 def apply(order: dict, prefs, request: str = "") -> None:
     """Attach only validated IDs. Preserve explicit choices, assessments and isolated source jobs."""
     template = order.get("output_template_id")
@@ -114,6 +139,9 @@ def apply(order: dict, prefs, request: str = "") -> None:
         space = answer_space(prefs, words)
         if space != "normal":
             order.setdefault("answer_space", space)
+        size = worksheet_print_size(prefs, words)
+        if size != "normal":
+            order.setdefault("worksheet_print_size", size)
     # Questions-only suppresses instruction and hints, not space to write an answer.
     if order.get("student_support") == "questions_only":
         return

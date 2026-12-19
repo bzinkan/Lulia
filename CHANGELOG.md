@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Five-day practice and quiz review** (2026-12-19). Check printed examples and sentence starters for answers before releasing practice or adapted copies. Limit help-only revisions to the affected fields. Keep the last study question with its checklist, leave writing lines on single-question explanation nights, match the quiz to its scheduled block and suppress duplicate grading guidance. Teacher download notes now identify the checks to perform without exposing checker text.
+- **Class print and accessible exports** (2026-12-19). Save or remove a practice worksheet print size for one class and override it for one request. Keep larger individual supports. Add Office descriptions for structured shapes, angles, plots, diagrams, maps, matching and picture choices. Add wording checks for 623 Florida benchmarks to the read-only standards review.
+
 - **Lesson follow-through** (2026-12-19). Print a source table on each cut-apart vocabulary card. Keep guided practice directions intact, suppress obsolete prompts on reduced worksheets and give each package writer the related steps from the approved lesson.
 
 - **Complete units and visual editing** (2026-12-19). Review shared observation tables before generation. Keep the same rows available to writers and independent checkers through Friday. Compare color and line art across an unused science pack, update linked copies together and undo the change. Save writing space for one worksheet or remember it for the class.

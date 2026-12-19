@@ -1,6 +1,8 @@
 """Resolve a teacher's choices for ordinary assessments across Create and planned work."""
 from __future__ import annotations
 
+import re
+
 from src.lms_agents.tools import assessment_plan, sheet_level
 
 
@@ -127,6 +129,24 @@ def revision(order: dict, plan: dict, action: str):
     settle(order)
 
 
+def _quiz_block(day):
+    """Read a single scheduled quiz, excluding reviews and mixed activity blocks."""
+    steps = day.get("procedures")
+    if not day.get("package_request") or not isinstance(steps, list):
+        return None
+    matches = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        phase = str(step.get("phase") or "").strip()
+        if re.fullmatch(r"(?:independent(?: application| practice)?[\s:–-]+)?"
+                        r"(?:(?:monday|tuesday|wednesday|thursday|friday|short|unit|weekly) )?quiz", phase, re.I):
+            matches.append(step.get("duration_minutes", step.get("minutes")))
+    if len(matches) == 1 and type(matches[0]) is int and 1 <= matches[0] <= 240:
+        return matches[0]
+    return None
+
+
 def for_day(order, day, shape, source):
     """An explicit plan wins over class counts. Every new quiz keeps its purpose."""
     if not ordinary(order):
@@ -140,6 +160,8 @@ def for_day(order, day, shape, source):
         if revised and revised != chosen.get("question_count"):
             chosen = assessment_plan.week_settings(chosen, revised_count=revised)
     order["assessment_plan"] = {"purpose": purpose, **chosen}
+    if purpose == "quiz" and not chosen.get("minutes") and (minutes := _quiz_block(day)):
+        order["assessment_plan"]["minutes"] = minutes
     # The count already shown on a preview also applies to inferred tests and exams.
     order["assessment_count_explicit"] = True
     if chosen.get("skills"):
@@ -223,9 +245,16 @@ def key_notes(question, entry):
     if isinstance(alternatives, list):
         valid = accepted_alternatives(question, str(entry.get("correct_answer") or ""), alternatives)
         if valid:
-            notes.append("Also accept " + ", ".join(map(str, valid)) + ".")
+            line = "Also accept " + ", ".join(map(str, valid)).rstrip()
+            notes.append(line if line.endswith((".", "!", "?", "…")) else line + ".")
     if entry.get("scoring_notes"):
-        notes.append(str(entry["scoring_notes"]).strip())
+        # Each scored criterion already prints with its point value. Remove only
+        # exact repetitions, never similar-but-distinct partial credit rules.
+        from src.lms_agents.tools.quiz_key import criteria_for
+        scoring = str(entry["scoring_notes"]).strip()
+        printed = {str(c["criterion"]).strip() for c in criteria_for(question)}
+        if scoring and scoring not in printed:
+            notes.append(scoring)
     return " ".join(notes)
 
 

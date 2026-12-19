@@ -27,6 +27,29 @@ The generated lesson agenda and assignments still need a teacher comparison. Tue
 
 The illustrated quiz was correctly declined by all four plain-text LMS exporters. The Word export preserved the tables on the student copy and teacher key. These were local file checks. No external course received an assignment or grade.
 
+### Retest of the ten flagged materials
+
+The previous results describe the original exports. The December 19 retest preserved the five days, the fictional record, the material selections and the five shorter versions. A local replay of 144 recorded responses rebuilt the existing class in an isolated database. All 36 work handlers finished. The retest used live models for targeted revisions and independent review. It did not ask the writer to generate another whole week.
+
+| Material | Correction verified in the revised copies |
+| --- | --- |
+| Monday worksheet | Students check a count against its row and correct a claim. The shortened version retains a checklist. |
+| Monday vocabulary cards | The six terms agree with the guided notes. Each card has a table, and an example distinguishes sightings from individuals. |
+| Weekly homework | The last task explicitly asks for the evidence the rubric scores. One cover and five nightly pages, including five lines on Friday. |
+| Tuesday worksheet | The response frame leaves the order of the comparison open. |
+| Tuesday study guide | The example leaves the final comparison unsolved. The checklist covers both more and fewer. |
+| Wednesday worksheet | The model traces a row. The students compute a different subtotal. The shorter key explains how the rows contribute. |
+| Wednesday response slides | The last prompt asks what the count represents and how to record another sighting. |
+| Wednesday task cards | Students complete a sum and explain a missing row. The checker excludes unprinted help boxes on task cards. |
+| Thursday response slides | Students evaluate a claim using counts and both observation conditions. |
+| Friday exit ticket | Two ungraded reflections follow the separate five-point quiz. |
+
+The fixture combines editorial changes, live Astra 6.2 suggestions and revisions prompted by independent checks. Related directions, alternatives, scoring criteria and support copies changed with their tasks. The Friday quiz now uses the planned 20 minutes and compares Wednesday with Monday. The teacher reviews every support copy. [Practice checks](../tests/test_practice_clues.py) and [activity guidance](../tests/test_package_activity_guidance.py) exercise future generation. Fresh generation of an unrelated unit remains an independent test.
+
+Sol reviewed all 41 records and the final extracted student and teacher text. Astra 6.3 reviewed presentation using native page text, dimensions, font ranges and counts of images and text blocks. The final checks returned no findings across 82 documents. The review included 318 pages and slides, 166 of them slides. Each of 176 full or partial structured tables retained the supplied day and count pairs. Native Word and PowerPoint conversion, grayscale rasterization, per-page bounds, common-file comparisons and selected page inspections supplemented the text checks. These are synthetic tests. They cannot certify every pixel, learner suitability or physical printing.
+
+The 31 additional calls comprised one Astra 6.2 editorial pass, 20 Sol calls and ten Astra 6.3 calls. Identical prompts reused recorded responses. Estimated incremental usage was $1.4286, bringing the cumulative estimate to $31.43. The conservative ledger counted $0.2190 calibration, $24.0668 writing, $18.5270 visual and $44.0699 checking, or $86.8826 against $100. The four limits are independent. Only about $0.93 remained in writing and $0.93 in checking at this checkpoint.
+
 ## What a teacher can try
 
 1. Use the homepage tabs to change grade and switch between the student copy, key, slides, plan, exit ticket, print and supported versions. All four collections are static. No visitor model calls are needed.

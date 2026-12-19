@@ -61,12 +61,27 @@ def _space_actions(content, order, q, grade=None):
 
 
 def apply_answer_space(order, content):
-    """Stamp new, eligible practice items once. A later item edit can remove the extra space."""
+    """Apply print defaults once to new practice sheets, preserving individual supports."""
     space = order.get("answer_space")
-    if (space not in ("lines", "box") or order.get("output_template_id") != "worksheet"
+    size = order.get("worksheet_print_size")
+    if space not in ("lines", "box") and size not in ("large", "extra_large"):
+        return content
+    if (order.get("output_template_id") != "worksheet"
             or order.get("delivery") or order.get("assessment_plan") or order.get("browser_material")
             or order.get("reader_source") or order.get("shape_reference") or order.get("no_standards")
             or order.get("sources") or content.get("sources")):
+        return content
+    if size in ("large", "extra_large"):
+        # Merge a class choice with other layout settings. Never shrink existing
+        # enlarged print or replace a separately applied accommodation minimum.
+        from src.lms_agents.tools.template_renderer import page_layout
+
+        if content.get("layout") is None:
+            content["layout"] = {}
+        layout = content["layout"]
+        if isinstance(layout, dict) and page_layout(content).get("text_size") != "extra_large":
+            layout["text_size"] = size
+    if space not in ("lines", "box"):
         return content
     questions = content.get("questions") or []
     for q in questions:

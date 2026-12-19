@@ -336,6 +336,24 @@ def test_hint_warnings_locate_questions_without_leaking_content(built):
     assert list(status["review_cues"].values()) == ["Check whether a hint or example reveals the answer to questions 1, 2."]
 
 
+def test_mixed_review_notes_reach_the_teacher_without_printing_checker_data(built):
+    report = {"approved": True, "defects": [
+        {"severity": "minor", "kind": "polish", "question": 8, "fix": "PRIVATE"},
+        {"severity": "minor", "kind": "off_topic", "question": "PRIVATE"},
+        {"severity": "minor", "kind": "cannot_answer", "question": 1},
+        {"severity": "minor", "kind": "PRIVATE", "question": True},
+    ]}
+    built.update("UPDATE assignments SET qa_report=%s WHERE assignment_id=%s", Json(report), built.ids["worksheet"])
+    status = built.get().json()
+    assert status["ready"] and "PRIVATE" not in str(status)
+    cue, = status["review_cues"].values()
+    assert "evidence for question 1" in cue and "Compare question 8 with the key" in cue
+    assert "lesson goal" in cue
+    with ZipFile(io.BytesIO(built.get("/teacher.zip").content)) as package:
+        note = package.read("Read first - private.txt").decode()
+        assert cue in note and "PRIVATE" not in note
+
+
 def test_homework_schedule_follows_actual_pages():
     from src.lms_agents.tools.template_renderer import packet_schedule_issues
     questions = [dict(question_number=i, question_text="Monday had 3 sightings. How many more did Tuesday have?")

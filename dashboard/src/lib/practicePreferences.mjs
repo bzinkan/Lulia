@@ -6,12 +6,23 @@ export const answerSpaces = {
   box: 'Blank work box',
 };
 
+export const worksheetPrintSizes = {
+  normal: 'Standard print',
+  large: 'Large print',
+  extra_large: 'Extra-large print',
+};
+
+const validPrintSize = value => typeof value === 'string' && Object.hasOwn(worksheetPrintSizes, value);
 const validSpace = value => typeof value === 'string' && Object.hasOwn(answerSpaces, value);
 
 // The preference is a separate, explicit save. Never forward the layout, other
 // unsaved class defaults, a review token or the contents of a student's copy.
 export function answerSpacePatch(classId, value) {
   return classId && validSpace(value) ? { class_id: classId, answer_space: value } : null;
+}
+
+export function printSizePatch(classId, value) {
+  return classId && validPrintSize(value) ? { class_id: classId, worksheet_print_size: value } : null;
 }
 
 export function savedSpaceEdit(body, original, version) {
@@ -32,6 +43,7 @@ export function practiceChoices(draft = {}, { worksheet = true, studentSupport, 
   const result = {};
   if (LEVELS.some(l => l.id === draft.level)) result.level = draft.level;
   if (worksheet && choices?.includes(draft.question_count)) result.question_count = draft.question_count;
+  if (worksheet && validPrintSize(draft.worksheet_print_size)) result.worksheet_print_size = draft.worksheet_print_size;
   if (worksheet && validSpace(draft.answer_space)) result.answer_space = draft.answer_space;
   if (worksheet && !studentSupport && typeof draft.worked_example === 'boolean') result.worked_example = draft.worked_example;
   return Object.keys(result).length ? result : undefined;

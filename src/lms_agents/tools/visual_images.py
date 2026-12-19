@@ -171,12 +171,432 @@ def _area_description(v):
     return "\n".join(lines)
 
 
+def _diagram_description(v):
+    """Read the same ordered nodes and blanks as Mermaid, without starting a browser."""
+    from src.lms_agents.tools import mermaid_renderer as mr
+
+    def plain(value):
+        if isinstance(value, dict):
+            value = value.get("label") or value.get("text") or value.get("name")
+        if value is not None and not isinstance(value, (str, int, float)):
+            raise ValueError("Invalid diagram label")
+        return mr._plain(value)
+
+    kind = mr.kind_of(v)
+    if kind == "timeline":
+        events = v.get("events") or v.get("nodes")
+        if not isinstance(events, list):
+            return ""
+        rows = []
+        for event in events:
+            date, label = None, event
+            if isinstance(event, dict):
+                date = event.get("date") or event.get("year") or event.get("time")
+                label = event.get("label") or event.get("event")
+            if plain(label):
+                when = mr._timeline_text(plain(date)) if date not in (None, "") else str(len(rows) + 1)
+                rows.append((when, mr._timeline_text(plain(label))))
+            if len(rows) == mr.MAX_NODES:
+                break
+        if len(rows) < 2:
+            return ""
+        blanks = mr._blanks(v, len(rows))
+        lines = ["Timeline."]
+        if v.get("title"):
+            lines.append(_label(mr._timeline_text(plain(v["title"]))))
+        for i, (date, label) in enumerate(rows):
+            lines.append(f"{_label(date)}. {'blank' if i in blanks else _label(label)}.")
+        return "\n".join(lines)
+
+    raw = v.get("nodes") or (v.get("details") if kind == "concept" else v.get("stages") or v.get("steps"))
+    if not isinstance(raw, list):
+        return ""
+    items = [(item, plain(item)) for item in raw if plain(item)][:mr.MAX_NODES]
+    blanks = mr._blanks(v, len(items))
+    shown = ["blank" if i in blanks else _label(label) for i, (_, label) in enumerate(items)]
+    if kind == "concept":
+        center = plain(v.get("center") or v.get("main_idea") or v.get("topic"))
+        if not center or not items:
+            return ""
+        lines, count = [f"Concept map. Center, {_label(center)}."], 0
+        for (item, _), branch in zip(items, shown):
+            count += 1
+            lines.append(f"Branch, {branch}.")
+            children = item.get("children") if isinstance(item, dict) else None
+            if isinstance(children, list):
+                for child in children:
+                    if count < mr.MAX_NODES and (label := plain(child)):
+                        lines.append(f"Detail, {_label(label)}.")
+                        count += 1
+        return "\n".join(lines)
+    if len(shown) < 2:
+        return ""
+    if kind == "cycle":
+        return "Cycle. " + " then ".join(shown) + ". Arrow back to the first step."
+    edges = []
+    for edge in v.get("edges") or []:
+        if isinstance(edge, dict):
+            edge = [edge.get("from"), edge.get("to"), edge.get("label")]
+        if not isinstance(edge, (tuple, list)) or len(edge) < 2:
+            continue
+        try:
+            a, b = int(edge[0]), int(edge[1])
+        except (TypeError, ValueError):
+            continue
+        if 0 <= a < len(shown) and 0 <= b < len(shown) and a != b:
+            label = f", {_label(plain(edge[2]))}" if len(edge) > 2 and edge[2] else ""
+            edges.append(f"Arrow from {a + 1} to {b + 1}{label}.")
+    if not edges:
+        return "Flow chart. " + " then ".join(shown) + "."
+    return "\n".join(["Flow chart.", *(f"{i}. {step}." for i, step in enumerate(shown, 1)), *edges])
+
+
+def _grid_description(v):
+    """Read the public SVG. Locate marks by grid lines, never solve for point coordinates or functions."""
+    from src.lms_agents.tools import visual_renderer as vr
+
+    for point in v.get("points") or []:
+        if isinstance(point, dict) and isinstance(point.get("label"), (dict, list)):
+            return ""
+    svg = ET.fromstring(vr._render_coordinate_grid({**v, "reveal": False}))
+    lines = svg.findall("{*}line")
+    thin = [e for e in lines if e.get("stroke-width") == "1" and not e.get("stroke-dasharray")]
+    xs = sorted(float(e.get("x1")) for e in thin if e.get("x1") == e.get("x2"))
+    ys = sorted(float(e.get("y1")) for e in thin if e.get("y1") == e.get("y2"))
+    if not xs or not ys:
+        return ""
+
+    def position(value, ticks):
+        value = float(value)
+        for i, tick in enumerate(ticks, 1):
+            if abs(tick - value) <= .11:
+                return str(i)
+            if tick > value:
+                return f"between {i - 1} and {i}" if i > 1 else "before the first"
+        return "after the last"
+
+    def at(x, y):
+        return f"column line {position(x, xs)}, row line {position(y, ys)}"
+
+    result = [f"Coordinate grid. {len(xs)} vertical lines from left, {len(ys)} horizontal lines from top. "
+              "Count the first line as 1."]
+    # Tick labels can be sparse and the vertical axis omits the zero. The
+    # renderer offsets the baseline of each y label 3 px below its grid line.
+    for anchor, label, ticks, delta in (("middle", "x", xs, 0), ("end", "y", ys, 3)):
+        labels = [(e.text, position(float(e.get(label)) - delta, ticks))
+                  for e in svg.findall("{*}text")
+                  if e.get("font-size") == "10" and e.get("text-anchor") == anchor]
+        if labels:
+            if [p for _, p in labels] == [str(i + 1) for i in range(len(ticks))]:
+                values = [text for text, _ in labels]
+            else:
+                values = [f"{text} on line {p}" for text, p in labels]
+            result.append(f"Printed {label} labels, " + ", ".join(values) + ".")
+    for e in lines:
+        if e.get("stroke-width") == "2" or e.get("stroke-dasharray"):
+            name = "Dashed line" if e.get("stroke-dasharray") else "Axis"
+            where = ("column line " + position(e.get("x1"), xs) if e.get("x1") == e.get("x2")
+                     else "row line " + position(e.get("y1"), ys))
+            result.append(f"{name} at {where}.")
+        if e.get("stroke-width") == "2.5":
+            result.append(f"Segment from {at(e.get('x1'), e.get('y1'))} to {at(e.get('x2'), e.get('y2'))}.")
+    for curve in svg.findall("{*}polyline"):
+        points = [pair.split(",") for pair in curve.get("points").split()]
+        # Include turns even on asymmetric plots. Only sample visible strokes,
+        # leaving any unmarked equation, vertex values and intercepts unspoken.
+        heights = [float(y) for _, y in points]
+        indices = sorted({0, len(points) // 2, len(points) - 1,
+                          heights.index(min(heights)), heights.index(max(heights))})
+        style = "Dashed" if curve.get("stroke-dasharray") else "Solid"
+        result.append(f"{style} plot. " + ". Then ".join(at(*points[i]) for i in indices) + ".")
+    for fill in svg.findall("{*}polygon"):
+        points = fill.get("points").split()
+        top = float(points[-1].split(",")[1]) <= vr.GRID_MARGIN + .1
+        result.append("Shading above the boundary." if top else "Shading below the boundary.")
+    elements = list(svg)
+    for i, e in enumerate(elements):
+        if not e.tag.endswith("}circle"):
+            continue
+        following = elements[i + 1] if i + 1 < len(elements) else None
+        label = _label(following.text) if following is not None and following.tag.endswith("}text") else ""
+        result.append(f"Dot {label} at {at(e.get('cx'), e.get('cy'))}." if label
+                      else f"Dot at {at(e.get('cx'), e.get('cy'))}.")
+    return "\n".join(result)
+
+
+def _polygon_description(v):
+    """Follow printed labels around the outline. Model vertices are construction data, not measurements."""
+    from src.lms_agents.tools import math_figures, visual_renderer as vr
+
+    if any(isinstance(v.get(k), dict) for k in ("side_labels", "angle_labels")):
+        return ""
+    svg = ET.fromstring(vr._render_polygon(v))
+    polygon = svg.find("{*}polygon")
+    if polygon is None:
+        return ""
+    n = len(polygon.get("points").split())
+    names, sides, angles, _ = math_figures.polygon_labels(v, n)
+    # A right-angle marker replaces a printed measure on named geometry.
+    printed = [e.text for e in svg.findall("{*}text") if e.get("font-size") == "10"]
+    result = ["Closed outline. Follow each corner and the side leading to the next corner."]
+    for i, name in enumerate(names):
+        bits = ["Corner " + (_label(name) if name else str(i + 1))]
+        if i < len(angles) and angles[i]:
+            if str(angles[i]).strip() in ("90°", "90") and str(angles[i]) not in printed:
+                bits.append("square corner marker")
+            else:
+                bits.append("angle " + _label(angles[i]))
+        if i < len(sides) and sides[i]:
+            bits.append("side " + _label(sides[i]))
+        if v.get("highlighted_side") == i + 1:
+            bits.append("side highlighted")
+        result.append(", ".join(bits) + ".")
+    return "\n".join(result)
+
+
+def _angle_description(v):
+    from src.lms_agents.tools.visual_renderer import _render_angle
+
+    svg = ET.fromstring(_render_angle(v))
+    lines = svg.findall("{*}line")
+    rays = []
+    for line in lines:
+        dx = float(line.get("x2")) - float(line.get("x1"))
+        dy = float(line.get("y2")) - float(line.get("y1"))
+        parts = (["up" if dy < 0 else "down"] if dy else []) + (["left" if dx < 0 else "right"] if dx else [])
+        rays.append(" and ".join(parts))
+    text = _label(svg.find("{*}text").text)
+    mark = svg.find("{*}path")
+    cue = "" if mark is None else " A curved arc." if " A " in mark.get("d") else " A small square marker."
+    return "Two rays from one point. " + ", then ".join(rays) + f".{cue} Printed label, {text}."
+
+
+def _geometry_description(v):
+    """Validate the drawing with the same construction rules. Never expose hidden lengths or coordinates."""
+    from src.lms_agents.tools.geometry_figures import render_figure
+
+    render_figure(v)
+    result = []
+    kind = v["kind"]
+    if kind == "circle":
+        result.append(f"Circle with center {v.get('center', 'O')}. Rim points, " + ", ".join(v["points"]) + ".")
+        for name in v.get("tangents", []):
+            result.append(f"Line touches at {name}.")
+        for arc in v.get("arcs", []):
+            result.append(f"Highlighted {'long' if arc.get('major') else 'short'} arc from {arc['from']} to {arc['to']}.")
+    elif kind == "lines":
+        result.append("Points, " + ", ".join(v["points"]) + ".")
+    for edge in v.get("segments", []) if kind != "triangles" else []:
+        result.append("Segment " + "".join(edge) + ".")
+    for figure in v["triangles"] if kind == "triangles" else [v]:
+        if kind == "triangles":
+            result.append("Triangle " + "".join(figure["vertices"]) + ".")
+        for edge, ticks in figure.get("ticks", {}).items():
+            result.append(f"{edge} has {ticks} tick mark" + ("." if ticks == 1 else "s."))
+        for edge, label in figure.get("side_labels", {}).items():
+            result.append(f"{edge} labeled {_label(label)[:32]}.")
+        for angle in figure.get("angles", []):
+            name = angle.get("from", "") + angle["at"] + angle.get("to", "")
+            mark = "square corner" if angle.get("right") else f"arc marks, {angle.get('marks', 1)}"
+            label = f", labeled {_label(angle['label'])[:32]}" if angle.get("label") else ""
+            result.append(f"Angle {name}. {mark}{label}.")
+    return "\n".join(result)
+
+
+# These names are printed only on the key. Instead, give the student the
+# features they would see. Repeat edges around regular outlines for counting.
+_SHAPE_CUES = {
+    "square": "Equal edges, all corners like the corner of a page",
+    "rectangle": "Long, short, long, short edges with page-like corners",
+    "triangle": "Straight base, equal sloping edges meeting at a point",
+    "right_triangle": "A page-like corner and a sloping edge joining its ends",
+    "rhombus": "Equal edges, alternating narrow and wide corners",
+    "trapezoid": "Short edge, outward slope, long parallel edge, inward slope",
+    "parallelogram": "Matching long parallel edges joined by matching slanted edges",
+    "star": "Point, dip, point, dip, point, dip, point, dip, point, dip",
+    "circle": "Round outline, equally wide and tall",
+    "oval": "Smooth, stretched round outline",
+    "semicircle": "One straight edge and a round arch",
+    "quarter_circle": "A page-like corner with a curved edge joining its ends",
+    "heart": "Two curved lobes narrowing to one point",
+    "cube": "Box with all edges the same length",
+    "rectangular_prism": "Box with long and short edges",
+    "sphere": "Round ball with a curved line around its middle",
+    "cylinder": "Two matching round ends joined by a curved surface",
+    "cone": "Round base tapering to one point",
+    "pyramid": "Flat sides meeting at a point above a straight-edged base",
+}
+
+
+def _shape_cue(item):
+    from src.lms_agents.tools import visual_renderer as vr
+
+    if item["blank"]:
+        return "Dashed box with a question mark"
+    name = item["name"]
+    cue = _SHAPE_CUES.get(name)
+    if not cue and name in vr._POLYGON_SHAPES:
+        cue = "Around the outline, " + ", ".join("edge" for _ in vr._POLYGON_SHAPES[name])
+    if not cue:
+        raise ValueError("Unrecognized shape")
+    return cue + (", turned clockwise" if item["rotation"] else "")
+
+
+def _shape_description(v):
+    from src.lms_agents.tools import visual_renderer as vr
+
+    raw = v.get("shapes") or v.get("shape") or v.get("name")
+    for entry in raw if isinstance(raw, list) else [raw]:
+        if isinstance(entry, dict) and isinstance(entry.get("label"), (list, dict)):
+            return ""
+    items = vr._shape_items(v)
+    if not items:
+        return ""
+    letters = v.get("letters") and not any(item["label"] for item in items)
+    sizes = sorted({item["scale"] for item in items})
+    per_row = 6 if len(items) <= 12 else 8
+    result = ["Shapes from left to right."]
+    for i, item in enumerate(items):
+        parts = []
+        if i % per_row == 0 and len(items) > per_row:
+            parts.append(f"Row {i // per_row + 1}")
+        if letters or item["label"]:
+            parts.append(chr(65 + i) if letters else _label(item["label"]))
+        parts.append(_shape_cue(item))
+        if len(sizes) > 1:
+            parts.append(f"size {sizes.index(item['scale']) + 1} of {len(sizes)} from smallest")
+        result.append(". ".join(parts) + ".")
+    return "\n".join(result)
+
+
+def _map_description(v):
+    """Use printed city labels and marker positions, never the summary or selected feature IDs."""
+    from src.lms_agents.tools import humanities_maps
+
+    svg = ET.fromstring(humanities_maps.render(v))
+    lines = ["Map. North is up."]
+    for node in svg:
+        if node.tag.endswith("}circle"):
+            x, y = float(node.get("cx")), float(node.get("cy"))
+            horizontal = "left" if x < 221 else "right" if x > 369 else "middle"
+            vertical = "upper" if y < 115 else "lower" if y > 163 else "middle"
+            place = "center" if horizontal == vertical else f"{vertical} {horizontal}"
+            lines.append(f"Dot in the {place}.")
+        elif node.tag.endswith("}text") and node.text and node.text != "N":
+            lines.append(_label(node.text))
+    return "\n".join(lines)
+
+
+def _picture_cue(name, previous, position):
+    if name in previous:
+        return f"Same picture as item {previous[name]}"
+    previous[name] = position
+    return "Picture"
+
+
+def _picture_description(v):
+    """Preserve sequence/repetition, scale and public captions without naming hidden images."""
+    from src.lms_agents.tools import visual_renderer as vr
+
+    raw = v.get("items") or v.get("pictures") or v.get("names") or v.get("picture") or v.get("name")
+    for entry in raw if isinstance(raw, list) else [raw]:
+        if isinstance(entry, dict) and isinstance(entry.get("label"), (dict, list)):
+            return ""
+    items = vr._picture_items(v)
+    if not items or any(not item["name"] for item in items):
+        return ""
+    sizes = sorted({item["scale"] for item in items})
+    lines, previous = ["Pictures from left to right."], {}
+    for i, item in enumerate(items):
+        letter = f"{chr(65 + i)}. " if v.get("letters") else ""
+        caption = item["label"] or (item["word"] if v.get("words") else "")
+        cue = _picture_cue(item["name"], previous, i + 1)
+        if caption:
+            cue += ", " + _label(caption)
+        if len(sizes) > 1:
+            cue += f", size {sizes.index(item['scale']) + 1} of {len(sizes)} from smallest"
+        lines.append(f"{letter}{cue}.")
+    return "\n".join(lines)
+
+
+def _choice_description(v):
+    """Use the public card builder: plain words change to drawings only in some rows."""
+    from src.lms_agents.tools import visual_renderer as vr
+
+    options = next((v[k] for k in ("options", "choices", "items", "pictures")
+                    if isinstance(v.get(k), list) and v[k]), [])
+    # Reject nested choice values before the renderer can turn them into captions with str().
+    fields = ("label", "text", "word", "shape", "name", "option", "value", "picture", "image")
+    for item in options[:8]:
+        if isinstance(item, list) or (isinstance(item, dict) and
+                                     any(isinstance(item.get(k), (dict, list)) for k in fields)):
+            return ""
+    cards = vr._choice_cards({**v, "reveal": False})
+    lines, previous = ["Choices from left to right."], {}
+    shapes = {}
+    for i, card in enumerate(cards):
+        if card["art"] and not (card["wide"] or card.get("tile")):
+            rotation = vr._at(v.get("rotations"), i)
+            size = vr._at(v.get("sizes"), i)
+            shapes[i] = vr._shape_item(options[i], v.get("rotation") if rotation is None else rotation,
+                                       v.get("size") if size is None else size)
+    sizes = sorted({shape["scale"] for shape in shapes.values()})
+    for i, card in enumerate(cards):
+        item = options[i] if options else None
+        bits = [chr(65 + i)] if v.get("letters") else []
+        if card["wide"]:
+            clock = item.get("clock")
+            clock = clock if isinstance(clock, dict) else {"time": clock or item.get("time")}
+            # Nested clock notes, choices and answer boxes are never printed on a card.
+            details = {k: clock.get(k) for k in ("hour", "minute", "time", "clock")}
+            for k in ("hands", "minute_labels"):
+                details[k] = vr._clock_opt(clock, item, k)
+            bits.append(_clock_description(details).rstrip("."))
+        elif i in shapes:
+            shape = shapes[i]
+            bits.append(_shape_cue(shape))
+            if len(sizes) > 1:
+                bits.append(f"size {sizes.index(shape['scale']) + 1} of {len(sizes)} from smallest")
+        elif card.get("tile"):
+            name = item.get("picture") or item.get("image") if isinstance(item, dict) else item
+            bits.append(_picture_cue(vr.picture_library.resolve(name), previous, i + 1))
+        if card["word"]:
+            bits.append(_label(card["word"]))
+        lines.append(". ".join(bits) + ".")
+    return "\n".join(lines)
+
+
 def _marks(kind, v):
     """Describe only deterministic, publicly drawn marks. Ignore arbitrary captions and reveal flags."""
     from src.lms_agents.tools import visual_renderer as vr
 
     if kind in vr._CLOCK_TYPES:
         return _clock_description(v)
+    if kind in vr._PICTURE_TYPES:
+        return _picture_description(v)
+    if kind in vr._CHOICE_TYPES:
+        return _choice_description(v)
+    if kind == "historical_map":
+        return _map_description(v)
+    if kind == vr.match_list.TYPE:
+        if not (exercise := vr.match_list.read(v)):
+            return ""
+        items, choices = exercise
+        lines = ["Matching exercise. Choose from " + ", ".join(map(_label, choices)) + "."]
+        if vr.match_list.picture_key(v):
+            lines.append("Refer to the accompanying picture.")
+        lines.extend(f"{vr.match_list.label(i)}. Blank. {_label(item)}" for i, item in enumerate(items))
+        return "\n".join(lines)
+    if kind in vr._GRID_TYPES:
+        return _grid_description(v)
+    if kind == "angle":
+        return _angle_description(v)
+    if kind == "geometry_figure":
+        return _geometry_description(v)
+    if kind in ("polygon", "shape") and (v.get("sides") or v.get("vertices")):
+        return _polygon_description(v)
+    if kind in vr._SHAPE_TYPES or kind in ("polygon", "shape"):
+        return _shape_description(v)
     if kind == "number_line":
         return _line_description(v)
     if kind == "counting_objects":
@@ -234,6 +654,9 @@ def _marks(kind, v):
     if kind == "handwriting_lines":
         count = max(1, min(8, int(v.get("lines", 2))))
         return f"Writing rows, {count}. Each has a dashed middle line between two solid lines."
+    from src.lms_agents.tools import mermaid_renderer
+    if mermaid_renderer.kind_of(v):
+        return _diagram_description(v)
     return ""
 
 

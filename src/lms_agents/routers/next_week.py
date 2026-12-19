@@ -91,6 +91,7 @@ class ClassSettingsRequest(BaseModel):
     grouping: list[Grouping] | None = Field(default=None, max_length=3)
     instructional_supports: list[class_supports.Support] | None = Field(default=None, max_length=4)
     answer_space: class_supports.AnswerSpace | None = None
+    worksheet_print_size: class_supports.PrintSize | None = None
     print_look: PrintLook | None = None
     # Phase 108: which HMH pieces Lulia suggests; "lulia" is Lulia's own sheets in their place (Phase 127)
     hmh_use: Literal["print", "online", "both", "lulia"] | None = None
@@ -638,6 +639,7 @@ def _class_settings(cls: dict) -> dict:
         "level_choices": sheet_level.choices(),
         "instructional_supports": class_supports.selected(prefs),
         "answer_space": class_supports.answer_space(prefs),
+        "worksheet_print_size": class_supports.worksheet_print_size(prefs),
         "support_choices": class_supports.choices(),
         "materials": [m for m in prefs.get("week_materials") or [] if m in ("warm_up", "teacher_guide", "worksheet", "quiz_test", "student_slides")],
     }
@@ -665,13 +667,15 @@ def put_class_settings(req: ClassSettingsRequest, teacher_id: str = Depends(requ
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
                 (req.print_look, req.class_id, teacher_id),
             )
-        if req.answer_space is not None:
-            space = {} if req.answer_space == "normal" else {"answer_space": req.answer_space}
+        for key, value in (("answer_space", req.answer_space), ("worksheet_print_size", req.worksheet_print_size)):
+            if value is None:
+                continue
+            patch = {} if value == "normal" else {key: value}
             cur.execute(
                 """UPDATE classes SET template_prefs = (COALESCE(template_prefs, '{}'::jsonb)
-                          - 'answer_space') || %s::jsonb, updated_at = NOW()
+                          - %s::text) || %s::jsonb, updated_at = NOW()
                     WHERE class_id = %s::uuid AND teacher_id = %s::uuid""",
-                (Json(space), req.class_id, teacher_id),
+                (key, Json(patch), req.class_id, teacher_id),
             )
         if req.instructional_supports is not None:
             values = class_supports.selected({"instructional_supports": req.instructional_supports})

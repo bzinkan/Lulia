@@ -51,18 +51,33 @@ def files(kit: Kit, teacher: bool):
                 yield File(f"Private/Keys/{name} {suffix}.pdf", m, True)
 
 
+_CUES = {
+    "answer_given_away": "Check whether a hint or example reveals the answer to {items}.",
+    "cannot_answer": "Make sure students can find the directions and evidence for {items}.",
+    "off_topic": "Check the vocabulary and lesson goal for {items}.",
+    "picture_mismatch": "Check the image and labels against {items}.",
+    "above_grade": "Review the reading level and vocabulary in {items}.",
+    "polish": "Compare {items} with the key. Does the prompt ask for everything you score?",
+}
+
+
 def _review_cues(kit: Kit):
-    """Point to the affected practice questions without exposing model text or answers."""
+    """Only share fixed guidance and bounded question numbers. Never copy the reviewer's text."""
     cues = {}
     for item in kit.materials:
         if item.profile or not item.needs_review:
             continue
         defects = (item.row.get("qa_report") or {}).get("defects") or []
-        clues = [d.get("question") for d in defects if isinstance(d, dict) and d.get("kind") == "answer_given_away"]
-        if clues:
+        prompts = []
+        for kind, cue in _CUES.items():
+            clues = [d.get("question") for d in defects if isinstance(d, dict) and d.get("kind") == kind]
+            if not clues:
+                continue
             numbers = sorted({n for n in clues if type(n) is int and 1 <= n <= 100})
             which = ("question " if len(numbers) == 1 else "questions ") + ", ".join(map(str, numbers))
-            cues[item.label] = "Check whether a hint or example reveals the answer to " + (which if numbers else "a question") + "."
+            prompts.append(cue.format(items=which if numbers else "the activity"))
+        if prompts:
+            cues[item.label] = " ".join(prompts)
     return cues
 
 

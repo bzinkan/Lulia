@@ -2246,6 +2246,23 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
         notes, _ = _render_scaffolds({"scaffolds": {"graphic_organizer": sc["graphic_organizer"]}}, packet=True)
         body += notes
 
+    closing = ""
+    sp = sc.get("self_check_prompt")
+    if isinstance(sp, (str, list)) and sp:
+        text = "<br>".join(str(s) for s in sp) if isinstance(sp, list) else sp
+        closing = f'<div class="study-box"><div class="box-title">Check Yourself</div><div>{text}</div></div>'
+    footer = _print_footer(_code_badges(codes))
+
+    def practice(items):
+        nonlocal closing, footer
+        blocks = [_q_block(q, answer_key, explanation=True) for q in items]
+        # A separate page with just the check and footer is easy to miss.
+        if closing and items is last_group:
+            blocks[-1] = _keep(blocks[-1], closing, footer)
+            closing = footer = ""
+        return "".join(blocks)
+
+    last_group = general_qs or next((by_code[k] for k in reversed(codes) if by_code.get(k)), None)
     for code in codes:
         body += '<div class="study-section">'
         focus = f'<div class="focus-item">{glossary[code]}</div>' if glossary.get(code) else ""
@@ -2255,18 +2272,13 @@ def render_study_guide(content: dict, config: dict, answer_key: bool = False) ->
         body += "".join(_example_box(e) for e in _for(examples, code))
         qs = by_code.get(code, [])
         if qs:
-            body += '<div class="try-label">Try it</div>' + "".join(_q_block(q, answer_key, explanation=True) for q in qs)
+            body += '<div class="try-label">Try it</div>' + practice(qs)
         body += "</div>"
     if general_qs:
         body += ('<div class="study-section"><div class="day-head"><div class="day-name">More Practice</div></div>'
-                 + "".join(_q_block(q, answer_key, explanation=True) for q in general_qs) + "</div>")
-
-    closing = ""
-    sp = sc.get("self_check_prompt")
-    if isinstance(sp, (str, list)) and sp:
-        text = "<br>".join(str(s) for s in sp) if isinstance(sp, list) else sp
-        closing = f'<div class="study-box"><div class="box-title">Check Yourself</div><div>{text}</div></div>'
-    body += _keep(closing, _print_footer(_code_badges(codes)))
+                 + practice(general_qs) + "</div>")
+    if footer:
+        body += _keep(closing, footer)
     return _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
 
 
@@ -2861,7 +2873,14 @@ def render_homework_packet(content: dict, config: dict, answer_key: bool = False
         if instructions:
             page += f'<div class="instructions">{instructions}</div>'
         grid_cls = "packet-grid one" if len(d["questions"]) == 1 else "packet-grid"
-        blocks = [_q_block(q, False) for q in d["questions"]]
+        # A single task has a full-width row. Leave room for the reasoning it asks for.
+        solo = len(d["questions"]) == 1 and not (d["index"] == n and "cer-row" in scaffolds_bottom)
+        blocks = []
+        for q in d["questions"]:
+            explain = solo and re.search(
+                r"\b(?:explain|justify|describe|show your (?:work|thinking)|give (?:a )?reason)\b",
+                str(q.get("question_text") or ""), re.I)
+            blocks.append(_q_block(q, False, lines=5 if explain else 1))
         odd = len(blocks) > 1 and len(blocks) % 2 == 1
         closing = ""
         if d["index"] == n:

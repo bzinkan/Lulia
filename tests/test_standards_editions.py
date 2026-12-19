@@ -20,7 +20,8 @@ def test_pinned_scope_and_exclusions():
         "nj-ela-2023": 376, "nj-science-2026": 208, "or-math-2021": 229,
         "co-math": 93, "co-ela": 110, "co-social": 90, "co-science": 117,
         "or-science": 220, "nd-science": 209, "ok-science": 128, "wy-science": 87,
-        "ks-science": 208, "sd-science": 204, "sd-ela": 428}
+        "ks-science": 208, "sd-science": 204, "sd-ela": 428,
+        "fl-math-best": 298, "fl-ela-best": 325}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -147,10 +148,47 @@ def test_new_jersey_parses_grade_band_and_ignores_the_preface_example():
     assert result == {g: {"RL.PP.9-10.5": "Fictional ELA."} for g in ("9", "10")}
 
 
+def test_florida_preserves_subparts_stacked_fractions_and_grade_placement(monkeypatch):
+    from scripts import standards_editions as reader
+
+    pages = [
+        ("K", 27, [(72, 12, 4, "ELA.K.F.1.1: Fictional example."),
+                   (90, 12, 4, "a. Keep this part."), (74, 11, 4, "Benchmark Clarifications:")]),
+        ("11", 127, [(71, 12, 4, "ELA.11.R.2.3: Another"), (71, 11, 4, "fictional example.")]),
+    ]
+    monkeypatch.setattr(reader, "_florida_pages", lambda *_: iter(pages))
+    assert statements("FL", "ELA", "", b"") == {
+        "K": {"ELA.K.F.1.1": "Fictional example. a. Keep this part."},
+        "11": {"ELA.11.R.2.3": "Another fictional example."}}
+    pages[:] = [("3", 41, [(77, 12, 4, "MA.3.FR.1.1"), (152, 12, 4, "Model"),
+                          (391, 9, 4, "1"), (390, 9, 4, "𝑛 with paper."),
+                          (152, 11, 6, "Example: Ignore this.")])]
+    assert statements("FL", "Math", "", b"") == {"3": {"MA.3.FR.1.1": "Model 1/𝑛 with paper."}}
+    pages[0][2].pop(3)
+    with pytest.raises(ValueError, match="incomplete"):
+        statements("FL", "Math", "", b"")
+    pages[:] = [("4", 49, [(77, 12, 4, "MA.3.FR.1.1 Wrong grade.")])]
+    with pytest.raises(ValueError, match="unexpected Florida grade"):
+        statements("FL", "Math", "", b"")
+
+
+def test_florida_pinned_wording_keeps_the_previous_grade_sets_and_cannot_certify_a_different_claim():
+    from src.lms_agents.tools.standards_sources import _fl_ela, _FL_MATH
+
+    assert PUBLICATIONS["fl-math-best"].codes == _FL_MATH
+    assert PUBLICATIONS["fl-ela-best"].codes == {g: _fl_ela(g) for g in GRADES}
+    assert PUBLICATIONS["fl-ela-best"].edition == "B.E.S.T. 2025"
+    codes = PUBLICATIONS["fl-ela-best"].codes["8"]
+    rows = [{"code": c, "description": "Different."} for c in codes]
+    result = comparison("FL", "8", "ELA", codes, rows=rows)
+    assert result["matched"] == len(codes) and result["matching_wording"] == 0
+    assert result["different_wording"] == sorted(codes)
+
+
 def test_explicit_grade_placements_and_publication_gaps():
     assert len(REFERENCE) == 300
     assert len({s for s, _, _ in REFERENCE}) == 12
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 7619
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 8242
     assert comparison("CO", "9", "Math", []) is None
     assert "SC.MS.3.11" in PUBLICATIONS["co-science"].codes["8"] - PUBLICATIONS["co-science"].codes["9"]
     assert "1.ETS1.1" in PUBLICATIONS["or-science"].codes["1"] - PUBLICATIONS["or-science"].codes["K"]

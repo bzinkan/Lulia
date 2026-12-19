@@ -85,7 +85,7 @@ CREATE_VIDEO_COVERAGE = (
 )
 # Checks decided by fixed rules after the judge has answered. A failure of any
 # of them sends the sheet back whatever the judge said.
-from src.lms_agents.tools import humanities_work, reader_text
+from src.lms_agents.tools import humanities_work, practice_clues, reader_text
 from src.lms_agents.tools import assessment_flow, assessment_plan, assessment_quality, quiz_key
 
 QA_FIXED_CHECKS = frozenset({
@@ -93,7 +93,7 @@ QA_FIXED_CHECKS = frozenset({
     "implied_visual_missing", "visual_format", "structured_visual", "topic_range",
     "question_count", "banned_terms", "paragraph_reference", "result_drawn", "video_answer_key", "video_evidence",
     "unreadable_math", "science_drawing", "figure_letters", "packet_schedule",
-    "assessment_key", "assessment_plan",
+    "assessment_key", "assessment_plan", "practice_clues",
 })
 # The check each kind of defect is filed under in `qa_report.checks` (what the
 # assignment page and the stored report show).
@@ -115,7 +115,7 @@ _JUDGE_CHECKS = ("answer_key_correctness", "factual_accuracy", "topic_fit", "que
 QA_BLOCKING_CHECKS = frozenset({
     "factual_accuracy", "answer_key_correctness", "question_count",
     "grade_appropriateness", "standards_alignment",
-    "implied_visual_missing", "visual_format",   # deterministic post-checks
+    "implied_visual_missing", "visual_format", "practice_clues",   # deterministic post-checks
 })
 try:
     QA_APPROVE_SCORE = int(os.environ.get("QA_APPROVE_SCORE") or 80)
@@ -199,6 +199,8 @@ def normalize_defects(raw, key_answers: dict | None = None, questions: dict | No
             fix = (fix + " " if fix else "") + f"The key should read: {right}"
         out.append({"question": q, "kind": kind, "severity": "blocking" if blocking else "minor",
                     "what": what, "fix": fix})
+        if blocking and kind == "answer_given_away" and isinstance(d.get("help_field"), str):
+            out[-1]["help_field"] = d["help_field"]
     return out
 
 
@@ -1803,9 +1805,10 @@ def run_content_agent(
             # that still cited the old paragraphs.
             revision_section += (
                 "\nThis is your PREVIOUS output for this assignment. Return the SAME "
-                "assignment, fixing ONLY the specific questions named in the QA feedback "
-                "above. Copy every other question, the passage, the instructions and the "
-                "scaffolds through BYTE-FOR-BYTE unchanged — do NOT re-roll, re-number, or "
+                "assignment, fixing ONLY the questions or help fields named for repair in the QA feedback "
+                "above. For an example or frame giving away an answer, fix that help field and leave "
+                "the practice item unchanged. Copy unaffected questions, the passage, the instructions and the "
+                "unaffected scaffolds BYTE-FOR-BYTE unchanged — do NOT re-roll, re-number, or "
                 "rephrase anything that was not named.\n"
                 "PREVIOUS OUTPUT:\n"
                 + json.dumps({k: v for k, v in _sheet_for_model(prior_content).items() if k != "standards_glossary"}, indent=2)
@@ -2097,7 +2100,7 @@ IMPORTANT:
 - NEVER write "[Image: ...]" or "[Picture: ...]" or "[Diagram: ...]" in
   question_text. Use the structured `visual` field instead.
 
-{worksheet_guidance}{student_support.writer_block(work_order)}
+{worksheet_guidance}{practice_clues.writer_block(template_id)}{student_support.writer_block(work_order)}
 Respond with ONLY the JSON object."""
 
     # 8192 (was 4096): the per-question `solution_work` derivations + 8–10 complex
@@ -2138,7 +2141,18 @@ Respond with ONLY the JSON object."""
                     visual["picture_counts"] = True
     # A second round repairs what the checker named and nothing else.
     if prior_content and isinstance(result, dict) and result.get("questions"):
-        result = carry_through(prior_content, result, revision_targets(prior_qa))
+        blockers = [d for d in (prior_qa or {}).get("defects") or []
+                    if isinstance(d, dict) and d.get("severity") == "blocking"]
+        repairs = [d for d in blockers if d.get("repair_fields")]
+        targets = revision_targets(prior_qa)
+        if repairs and targets is not None:
+            repaired = practice_clues.repair(prior_content, result, repairs)
+            # A separate blocking question defect still needs its own correction.
+            if ((prior_qa.get("checks") or {}).get("assessment_plan") or {}).get("pass") is not False:
+                targets -= {d["question"] for d in repairs} - {d.get("question") for d in blockers if not d.get("repair_fields")}
+            result = carry_through(repaired, result, targets) if targets else repaired
+        else:
+            result = carry_through(prior_content, result, targets)
     if not interactive_template_id and (extra := hold_question_count(result, question_count)):
         log.info(f"[Content Agent] {extra} questions past the {question_count} asked for were left out")
     if work_order.get("standards_origin") == "catalog" and len(curriculum_output.get("standards", [])) == 1:
@@ -2534,6 +2548,7 @@ def run_qa_agent(
                   "Verify every definition and example. Reject assessment answers or personal details on cards"
                   if work_order.get("collection_item") == "vocab_cards" else
                   "only the teacher sees key_answer and key_explanation")
+    view = practice_clues.student_view(printed_view(content_output, rubric_output, template_id), work_order, content_output)
     user = f"""Check this sheet the way a teacher checks one before copying it for the class.
 
 THE REQUEST
@@ -2547,7 +2562,7 @@ THE REQUEST
 {standards_text}
 {scope_section}
 THE SHEET AS IT PRINTS ({visibility}):
-{json.dumps(printed_view(content_output, rubric_output, template_id), indent=1)}
+{json.dumps(view, indent=1)}
 
 HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask for:
 - Fixed templates set the fonts, spacing, numbering, name line, write-on lines, work boxes and
@@ -2555,8 +2570,12 @@ HOW THE PAGE IS MADE. None of this is a defect, and none of it is yours to ask f
   mascot, icons, colour coding, teacher notes or family note, and is not missing them.
 - `boxes_on_the_page` are help boxes printed around the questions (worked example, vocabulary,
   organizer, self-check). They are optional; a sheet without one is not missing it. They are
-  there to teach: a question that practises what a box explains is the point of the box (on
-  a study guide above all), not an answer given away.
+  there to teach methods. Check every printed step, starter and direction against every
+  practice item, including on a study guide. A solved practice sum in reverse order or
+  "A had more than B" when students must work out who had fewer is still a blocking
+  answer_given_away. Report the help field to fix. Different data with the same result,
+  source tables, unsolved frames and method-only hints are fine. Fields marked as key
+  only, including the model response in a frame, are never shown to students.
 - `word_bank` prints once, in a box above the questions. `printed_under_heading` is the heading
   printed once above the part of the sheet a question is in. A question that names an earlier
   question's drawing by its number ("Use the food web in question 3") is answered from that
@@ -2658,6 +2677,7 @@ Respond with ONLY this JSON object, in this order:
       "kind": "wrong_answer|false_statement|off_topic|cannot_answer|answer_given_away|picture_mismatch|above_grade|polish",
       "severity": "blocking|minor",
       "what": "<what is wrong, quoting the words or numbers; at most 30 words>",
+      "help_field": "<only for answer_given_away from a printed help field: name the field, e.g. worked_example or cer_frame, and use the practice item's question number above>",
       "right_answer": "<for wrong_answer only: what the key should print>",
       "fix": "<the change to make; at most 30 words>"}}
   ],
@@ -2697,6 +2717,7 @@ At most 6 minor defects; list every blocking one."""
             response = _call_claude(client, QA_MODEL, system, user, max_tokens=qa_budget)
         result = _extract_json(response)
 
+    clue_defects = practice_clues.defects(view, template_id)
     if result is None or not isinstance(result, dict):
         # A non-dict / unparseable verdict must NOT silently ship unaudited content
         # at a fake passing score. Fail CLOSED so the loop retries; the best-attempt
@@ -2708,11 +2729,11 @@ At most 6 minor defects; list every blocking one."""
         }
     elif isinstance(result.get("defects"), list):
         # The judge found things; the arithmetic and the decision are ours.
-        view = printed_view(content_output, rubric_output, template_id)
         defects = normalize_defects(
             result["defects"], {q.get("question_number"): q.get("key_answer") for q in view["questions"]},
             {q.get("question_number"): q for q in content_output.get("questions") or [] if isinstance(q, dict)}
         )
+        defects = practice_clues.combine(defects, clue_defects, view)
         result.pop("my_answers", None)        # the judge's working, not part of the report
         result["defects"] = defects
         result["score"] = score_from_defects(defects)
@@ -2721,6 +2742,10 @@ At most 6 minor defects; list every blocking one."""
             ("" if d["severity"] == "blocking" else "Note: ") + _defect_line(d) for d in defects
         ]
         result["revision_notes"] = revision_from_defects(defects)
+
+    if clue_defects and not isinstance(result.get("defects"), list):
+        _fail_fixed_check(result, "practice_clues", "A printed hint reveals a practice answer.",
+                          [_defect_line(d) for d in clue_defects], revision_from_defects(clue_defects))
 
     # Fixed rule: the sheet has the number of questions that was asked for. (An
     # older-format reply carries the model's own count check instead.)
@@ -3502,6 +3527,9 @@ def finalize_assignment(work_order, curriculum_output, content_output, rubric_ou
                 adapted_order, adapted_qa = assessment_flow.adaptation(
                     work_order, qa_output, modified, version_rubric,
                     changed=modified.get("questions") != content_output.get("questions"))
+                adapted_page = practice_clues.student_view(
+                    printed_view(modified, version_rubric, template_id), adapted_order, modified)
+                adapted_qa = practice_clues.adapted_report(adapted_qa, adapted_page, template_id)
                 if work_order.get("week_versions") and work_order.get("plan_id"):
                     # Teacher-only links. The same student template was rendered above, before metadata is attached.
                     adapted_order = {**adapted_order, "source_assignment_id": result["assignment_id"],

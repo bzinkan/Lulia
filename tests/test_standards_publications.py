@@ -16,10 +16,10 @@ def _rows():
                    state_code="OH", grade_level="7", subject="Math", description="Fictional wording.", embedded=True)
 
 
-def test_code_only_references_cover_two_states_and_keep_next_year_separate():
-    assert sum(PUBLICATIONS[v].wording is None for v in REFERENCE.values()) == 44
+def test_code_only_references_cover_ohio_and_keep_next_year_separate():
+    assert sum(PUBLICATIONS[v].wording is None for v in REFERENCE.values()) == 22
     assert {name: len(set().union(*p.codes.values())) for name, p in PUBLICATIONS.items() if p.wording is None} == {
-        "oh-math-2017": 228, "oh-ela-2017": 455, "oh-ela-2026": 402, "fl-math-best": 298, "fl-ela-best": 325}
+        "oh-math-2017": 228, "oh-ela-2017": 455, "oh-ela-2026": 402}
     assert "7.SP.4" in PUBLICATIONS["oh-math-2017"].codes["7"]
     current = PUBLICATIONS["oh-ela-2017"].codes
     assert {"RL.K.7", "RL.K.9"} <= current["K"] and {"RL.K.8", "W.K.9"}.isdisjoint(current["K"])
@@ -85,7 +85,7 @@ def test_audit_compares_all_indexed_cells_without_counting_national_rows_as_stat
     assert audit.main(["--database", "--summary", "--publications"]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "indexed_grade_subjects": 300, "unindexed_grade_subjects": 2352,
-        "indexed_wording_lists": 256, "matching_wording_lists": 0,
+        "indexed_wording_lists": 278, "matching_wording_lists": 0,
         "matching_code_lists": 1, "verified_catalogs": 0}
 
 

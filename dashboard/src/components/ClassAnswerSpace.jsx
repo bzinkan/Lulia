@@ -1,19 +1,25 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
-import { answerSpacePatch, answerSpaces, savedSpaceEdit } from '@/lib/practicePreferences.mjs';
+import { answerSpacePatch, answerSpaces, printSizePatch, savedSpaceEdit, worksheetPrintSizes } from '@/lib/practicePreferences.mjs';
 import { useClassContext } from './ClassContext';
-import { AnswerSpaceSelect } from './PracticePreferences';
+import { WorksheetLayoutSelect } from './PracticePreferences';
 
-function useSaveSpace(classId) {
+function useSaveLayout(classId, field = 'answer_space') {
   const { refreshClasses } = useClassContext();
+  // A slow save from a previous class must never change the visible class's summary.
+  const current = useRef(classId);
+  useEffect(() => {
+    current.current = classId;
+    return () => { current.current = null; };
+  }, [classId]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   async function save(value, onSaved) {
-    const patch = answerSpacePatch(classId, value);
+    const patch = field === 'worksheet_print_size' ? printSizePatch(classId, value) : answerSpacePatch(classId, value);
     if (saving || !patch) return;
     setSaving(true);
     setError('');
@@ -21,11 +27,11 @@ function useSaveSpace(classId) {
       const result = await apiFetch('/api/v1/next-week/class-settings', {
         method: 'PUT', body: JSON.stringify(patch),
       });
-      if (result?.answer_space !== value) {
+      if (result?.[field] !== value) {
         setError('Couldn’t confirm this class default. Check Week Plan and try again.');
         return;
       }
-      onSaved(value);
+      if (current.current === classId) onSaved(value);
       await refreshClasses();
     } catch (err) {
       setError(plainError(err, 'Couldn’t save this class default. Try again.'));
@@ -36,30 +42,40 @@ function useSaveSpace(classId) {
   return { save, saving, error, clearError: () => setError('') };
 }
 
-export function ClassAnswerSpace({ classId, saved, onSaved, disabled }) {
+export function ClassAnswerSpace(props) {
+  return <ClassLayoutDefault {...props} field="answer_space" label="Answer space" options={answerSpaces}>
+    For open responses on new practice worksheets. Extra space can add pages. Existing materials stay the same.
+  </ClassLayoutDefault>;
+}
+
+export function ClassPrintSize(props) {
+  return <ClassLayoutDefault {...props} field="worksheet_print_size" label="Print size" options={worksheetPrintSizes}>
+    Enlarge directions and questions on new practice worksheets. This can add pages. Individual print supports still apply.
+  </ClassLayoutDefault>;
+}
+
+function ClassLayoutDefault({ classId, saved, onSaved, disabled, field, label, options, children }) {
   const [draft, setDraft] = useState(null);
   const [note, setNote] = useState('');
-  const { save, saving, error, clearError } = useSaveSpace(classId);
+  const { save, saving, error, clearError } = useSaveLayout(classId, field);
   const changed = draft !== null && draft !== saved;
 
   function commit(value) {
     setNote('');
-    save(value, space => {
-      onSaved(space);
+    save(value, choice => {
+      onSaved?.(choice);
       setDraft(null);
-      setNote(space === 'normal' ? 'Class default removed.' : 'Saved for this class.');
+      setNote(choice === 'normal' ? 'Class default removed.' : 'Saved for this class.');
     });
   }
 
   return <fieldset disabled={disabled || saving} className="mt-4 min-w-0 border-t border-[var(--border)] pt-4 text-[13px] text-[var(--text-dark)]">
-    <AnswerSpaceSelect label="Answer space for this class" value={draft ?? saved}
+    <WorksheetLayoutSelect label={`${label} for this class`} options={options} value={draft ?? saved}
       onChange={value => { setDraft(value); setNote(''); clearError(); }} />
-    <p className="mt-2 leading-relaxed text-[var(--text-mid)]">
-      For open responses on new practice worksheets. Extra space can add pages. Existing materials stay the same.
-    </p>
+    <p className="mt-2 leading-relaxed text-[var(--text-mid)]">{children}</p>
     <div className="mt-3 flex flex-wrap items-center gap-3">
       <button type="button" className="action-primary rounded-xl px-3 py-2 font-bold" disabled={!changed || saving} onClick={() => commit(draft)}>
-        {saving ? 'Saving…' : 'Save answer space'}
+        {saving ? 'Saving…' : `Save ${label.toLowerCase()}`}
       </button>
       {saved !== 'normal' && <button type="button" className="py-2 underline" onClick={() => commit('normal')}>
         Remove default
@@ -86,7 +102,7 @@ export function RememberAnswerSpace({ teacherId, assignment, disabled }) {
   const { activeClass } = useClassContext();
   const classId = assignment?.class_id;
   const version = assignment?.assignment_id;
-  const { save, saving, error } = useSaveSpace(classId);
+  const { save, saving, error } = useSaveLayout(classId);
   const [offer, setOffer] = useState(null);
   const [done, setDone] = useState(false);
   const key = teacherId && teacherId === assignment?.teacher_id && classId && classId === activeClass?.class_id

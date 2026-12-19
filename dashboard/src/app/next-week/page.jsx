@@ -4,7 +4,7 @@ import PlannedHumanities from '@/components/next-week/PlannedHumanities';
 import { CollectionChoices, LessonOutline, SharedDetails, SupportChoices } from '@/components/next-week/LessonOutline';
 import LessonDownloads from '@/components/next-week/LessonDownloads';
 import PracticePreferences from '@/components/PracticePreferences';
-import { ClassAnswerSpace } from '@/components/ClassAnswerSpace';
+import { ClassAnswerSpace, ClassPrintSize } from '@/components/ClassAnswerSpace';
 import { practiceChoices } from '@/lib/practicePreferences.mjs';
 import { extras, supportProfiles, versionTargets, versionPayload } from '@/lib/lessonCollection.mjs';
 import { packageDefaults, reschedulePackage } from '@/lib/packageRequest.mjs';
@@ -1534,8 +1534,14 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                 ...current, class_settings: { ...current.class_settings, instructional_supports },
               }))} />
           )}
+          {activeClassId && focus?.class_settings?.worksheet_print_size && (
+            <ClassPrintSize key={`size-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.worksheet_print_size}
+              disabled={planningBusy} onSaved={worksheet_print_size => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, worksheet_print_size },
+              }))} />
+          )}
           {activeClassId && focus?.class_settings?.answer_space && (
-            <ClassAnswerSpace classId={activeClassId} saved={focus.class_settings.answer_space}
+            <ClassAnswerSpace key={`space-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.answer_space}
               disabled={planningBusy} onSaved={answer_space => setFocus(current => current && ({
                 ...current, class_settings: { ...current.class_settings, answer_space },
               }))} />

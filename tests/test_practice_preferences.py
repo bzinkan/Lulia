@@ -13,6 +13,7 @@ from tests.test_chat_first_phase2 import CLASS_ID, turn, world  # noqa: F401
 @pytest.mark.parametrize("bad", [
     {"question_count": 3}, {"question_count": 25}, {"question_count": 6.5},
     {"worked_example": "yes"}, {"level": "unknown"}, {"student_name": "unwanted"},
+    {"worksheet_print_size": "12px"}, {"worksheet_print_size": True}, {"worksheet_print_size": ["large"]},
     {"answer_space": "free text"}, {"answer_space": True}, {"answer_space": ["box"]},
 ])
 def test_invalid_preferences_are_rejected(bad):
@@ -69,7 +70,8 @@ def test_preview_overrides_are_grade_capped_and_do_not_change_saved_settings(mon
     seen = []
     monkeypatch.setattr(next_week, "run_planner", lambda **kw: seen.append(kw) or {"daily_plans": []})
     body = {"class_id": cid, "week_start": "2026-11-30", "note": "Fractions"}
-    once = {"level": "challenge", "question_count": 16, "worked_example": False, "answer_space": "box"}
+    once = {"level": "challenge", "question_count": 16, "worked_example": False,
+            "answer_space": "box", "worksheet_print_size": "extra_large"}
     for data in ({**body, "practice_preferences": once}, body):
         assert client.post("/api/v1/next-week/preview", json=data).status_code == 200
     first, second = seen
@@ -79,7 +81,7 @@ def test_preview_overrides_are_grade_capped_and_do_not_change_saved_settings(mon
     assert "practice_preferences" not in second
     saved = client.get("/api/v1/next-week/focus", params={"class_id": cid}).json()["class_settings"]
     assert saved["instructional_supports"] == initial["instructional_supports"]
-    assert saved["answer_space"] == "normal"
+    assert saved["answer_space"] == "normal" and saved["worksheet_print_size"] == "normal"
 
 
 def test_saved_answer_space_is_private_to_the_class_and_clearable():
@@ -193,11 +195,11 @@ def test_space_exclusions_cover_picture_responses_sources_and_assessments():
                      {"reader_source": True}, {"sources": ["text"]}, {"assessment_plan": {"purpose": "quiz"}},
                      {"no_standards": True}, {"shape_reference": {"questions": [1]}}):
         order = {"output_template_id": "worksheet", **isolated}
-        class_supports.apply(order, {"answer_space": "lines"})
-        assert "answer_space" not in order
+        class_supports.apply(order, {"answer_space": "lines", "worksheet_print_size": "large"})
+        assert "answer_space" not in order and "worksheet_print_size" not in order
         content = {"questions": [question(1)]}
-        worksheet_layout.apply_answer_space({**order, "answer_space": "box"}, content)
-        assert "print_layout" not in content["questions"][0]
+        worksheet_layout.apply_answer_space({**order, "answer_space": "box", "worksheet_print_size": "large"}, content)
+        assert "print_layout" not in content["questions"][0] and "layout" not in content
     order = {"output_template_id": "worksheet", "answer_space": "box"}
     for content in ({"questions": [question(1)], "figures": [{}]}, {"questions": [question(1)], "sources": [{}]},
                     {"questions": [question(1, visual={"type": "unknown_drawing"})]},
@@ -222,3 +224,84 @@ def test_reduced_copy_keeps_actual_retained_layout_and_rejects_model_layouts(mon
     result = engine.apply_modifications(source, {"modifications": {"reduce_questions_pct": 50}}, grade="4")
     assert result["questions"] == [source["questions"][2], source["questions"][1]]
     assert source["questions"][0]["print_layout"] == {"space": "lines"}
+
+
+def test_saved_print_size_is_private_reversible_and_preserves_other_defaults():
+    from fastapi.testclient import TestClient
+    from src.lms_agents.main import app
+    from tests.test_print_for_class import _sql
+    from tests.test_scan_batches import _auth, _new_class, _register
+
+    teacher = _register("class-print")
+    cid, sibling = _new_class(teacher), _new_class(teacher)
+    client = TestClient(app, headers=_auth(teacher))
+    other = TestClient(app, headers=_auth(_register("other-print")))
+    settings = "/api/v1/next-week/class-settings"
+    focus = "/api/v1/next-week/focus"
+    payload = {"class_id": cid, "worksheet_print_size": "extra_large"}
+    assert client.put(settings, json={**payload, "answer_space": "box"}).json()["worksheet_print_size"] == "extra_large"
+    assert other.put(settings, json=payload).status_code in (403, 404)
+    assert client.put(settings, json={**payload, "worksheet_print_size": "12px"}).status_code == 422
+    assert client.get(focus, params={"class_id": sibling}).json()["class_settings"]["worksheet_print_size"] == "normal"
+    assert client.get(focus, params={"class_id": cid}).json()["class_settings"]["worksheet_print_size"] == "extra_large"
+    result = client.put(settings, json={**payload, "worksheet_print_size": "normal"}).json()
+    assert result["worksheet_print_size"] == "normal" and result["answer_space"] == "box"
+    assert _sql("SELECT template_prefs ? 'worksheet_print_size' FROM classes WHERE class_id=%s::uuid "
+                "AND teacher_id=%s::uuid", cid, teacher["teacher_id"]) == [(False,)]
+
+
+def test_print_size_resolves_request_then_once_then_class(world):  # noqa: F811
+    world["cls"]["worksheet_print_size"] = "large"
+    once = PracticePreferences(worksheet_print_size="extra_large")
+    turn(message="comparing fractions", class_id=CLASS_ID, practice_preferences=once)
+    turn(message="comparing fractions with standard print", class_id=CLASS_ID, practice_preferences=once)
+    turn(message="comparing fractions", class_id=CLASS_ID, practice_preferences=PracticePreferences(worksheet_print_size="normal"))
+    turn(message="comparing fractions", class_id=CLASS_ID, student_support="questions_only")
+    turn(message="comparing fractions", class_id=CLASS_ID, template_id="exit_ticket", practice_preferences=once)
+    assert [job.get("worksheet_print_size") for _, job in world["enqueued"]] == ["extra_large", None, None, "large", None]
+    assert world["cls"]["worksheet_print_size"] == "large"
+
+
+@pytest.mark.parametrize("request_text,expected", [
+    ("Use extra-large print", "extra_large"), ("make the font bigger", "large"),
+    ("Don't make the text larger", "normal"), ("do not make the font bigger", "normal"),
+    ("Please don’t make print larger", "normal"), ("do not make the diagram bigger", "extra_large"),
+    ("large print please", "large"), ("no large print", "normal"), ("use normal text", "normal"),
+    ("skip my class defaults", "normal"), ("large numbers", "extra_large"), ("larger diagrams", "extra_large"),
+])
+def test_class_print_size_request_language(request_text, expected):
+    from src.lms_agents.tools.class_supports import worksheet_print_size
+    assert worksheet_print_size({"worksheet_print_size": "extra_large"}, request_text) == expected
+    assert worksheet_print_size({"worksheet_print_size": {"invalid": True}}) == "normal"
+
+
+def test_approved_print_size_requires_a_fresh_worksheet_and_preserves_key_and_supports():
+    from src.lms_agents.crews.planning_crew import _build_plan_work_orders
+    from src.lms_agents.tools import worksheet_layout
+    from src.lms_agents.tools.template_renderer import render_template
+
+    day = {"day": "mon", "date": "2027-01-11", "topic": "Fractions",
+           "work_orders": [dict(output_template_id=t, variant=t, question_count=4, config={})
+                           for t in ("worksheet", "student_slides")]}
+    plan = {"daily_plans": [day], "day_shape": {"worksheet_print_size": "large"}}
+    job, slides = _build_plan_work_orders(str(uuid4()), plan, "class", "teacher", "Math", "6")
+    order = job["work_order"]
+    assert job["fresh"] and order["worksheet_print_size"] == "large"
+    assert "worksheet_print_size" not in slides["work_order"]
+    sheet = {"title": "Practice", "questions": [question(1)], "layout": {"work_space": "medium"}}
+    original = deepcopy(sheet)
+    worksheet_layout.apply_answer_space(order, sheet)
+    worksheet_layout.apply_answer_space(order, sheet)
+    assert sheet == {**original, "layout": {"work_space": "medium", "text_size": "large"}}
+    student = render_template("worksheet", sheet)
+    key = render_template("worksheet", sheet, answer_key=True)
+    assert 'zoom: 1.2;' in student and 'zoom: 1.2;' in key
+    assert 'PRIVATE_1' not in student and 'PRIVATE_1' in key
+    no_layout = {**original, "layout": None}
+    worksheet_layout.apply_answer_space(order, no_layout)
+    assert no_layout["layout"] == {"text_size": "large"}
+    supported = {**original, "_font_size_min": 18, "layout": {"text_size": "extra_large"}}
+    before = deepcopy(supported)
+    worksheet_layout.apply_answer_space(order, supported)
+    assert supported == before
+    assert 'zoom: 1.45;' in render_template("worksheet", supported)

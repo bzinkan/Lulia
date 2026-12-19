@@ -22,9 +22,12 @@ _DIRECTIONS = {
     "task_cards": "Make each card one short, self-contained task. Every card must be usable on its own.",
     "vocab_cards": "These are study cards, not a test. Use question_text for one term, answer for its short "
                    "student-friendly definition and explanation for a concrete example. Begin with the lesson terms. "
-                   "All three fields are public on each card. Do not include private information or assessment answers.",
+                   "Use distinct terms and match the guided notes. All three fields are public on each card. "
+                   "Do not include private information or assessment answers.",
     "homework_packet": "Give short independent practice for home on this lesson. Group by skill and include all "
-                       "information needed without classroom supplies.",
+                       "information needed without classroom supplies. Keep the cover to six essential words. "
+                       "Put the steps for any multi-part item in that question. The self-check and response frame "
+                       "print only on the final night. Refer only to that night's work or the packet as a whole.",
 }
 
 
@@ -61,6 +64,12 @@ def prepare_order(order, day, template, config, data):
     from src.lms_agents.tools.accommodation_engine import DEFAULT_PROFILES
 
     key = str(day.get("day", ""))[:3].lower()
+    # The actual selected jobs decide which day has an assessment, including
+    # a rescheduled mid-unit quiz. Practice writers never need its questions.
+    if ((day.get("package_request") or {}).get("mode") == "unit"
+            and template in ("worksheet", "student_slides", "slide_deck", "teacher_guide", "warm_up", "task_cards")
+            and any(w.get("output_template_id") == "quiz_test" for w in day.get("work_orders") or [])):
+        order["package_quiz_day"] = True
     profiles = ((data.get("collection_versions") or {}).get(key) or {}).get(template)
     if (template in ADAPTABLE and isinstance(profiles, list) and profiles
             and key not in (data.get("humanities_days") or {}) and not data.get("reader_lesson_date")):
@@ -237,12 +246,17 @@ def snapshot(day, order):
 
 _PROCEDURE = {
     "warm_up": r"\bwarm[ -]?up\b",
-    "exit_ticket": r"\bexit ticket\b|\bcheck for learning\b",
-    "worksheet": r"\bworksheet\b",
+    "exit_ticket": r"\bexit[ -](?:tickets?|slips?)\b|\bcheck for learning\b",
+    "worksheet": r"\bworksheets?\b",
     "student_slides": r"\bstudent slides?\b",
     "slide_deck": r"\b(?:slide deck|teaching slides?)\b",
     "quiz_test": r"\b(?:quiz|test|assessment)\b",
 }
+# A reflection in geometry or optics can itself be the content being assessed.
+_REFLECTION = re.compile(
+    r"\b(?:reflect(?:ing)? on (?:how|what|your|their)|self[ -]reflections?|metacognitive|"
+    r"(?:unscored|personal|written|brief) reflections?|reflections? for follow[ -]?up|"
+    r"reflections? on (?:how|what|your|their)|reflection(?=\.|$))\b", re.I)
 
 
 def activity_directions(day, template):
@@ -260,6 +274,12 @@ def activity_directions(day, template):
             continue
         # Prefer the named activity to passing references like "collect quizzes".
         named = bool(re.search(pattern, phase, re.I))
+        if template == "quiz_test" and not named and re.search(_PROCEDURE["exit_ticket"], phase, re.I):
+            continue
+        if (template == "exit_ticket" and named and len(detail) <= 488
+                and _REFLECTION.search(phase) and not _REFLECTION.search(detail)):
+            # Some outlines convey the purpose solely in the phase heading.
+            detail = "Reflection. " + detail
         if named or re.search(pattern, detail, re.I):
             matches.append((named, detail))
     return [detail for named, detail in matches if named == any(m[0] for m in matches)][:2]
@@ -284,8 +304,50 @@ def unit_sequence(data, current_day, template):
     return rows
 
 
+def _activity_guidance(order, keep):
+    """Keep the approved activity separate from the background goals, examples and unit sequence."""
+    role = "student_slides" if order.get("delivery") == "student_slides" else order.get("output_template_id")
+    steps = order.get("activity_directions")
+    activity = [s for v in steps[:2] if (s := _field(v, 500))] if isinstance(steps, list) else []
+    guidance = []
+    if activity:
+        keep["activity"] = activity
+        guidance.append(
+            "Match the approved activity before using broader objectives or examples. Check each requested action "
+            "against the actual prompts and key. Preserve named rows, comparison direction, order and evidence. "
+            "Honor the selected item count even when the procedure uses only part of a resource.")
+    if role == "quiz_test":
+        guidance.append(
+            "This is the independent assessment. Map the planned skills to distinct items, in the specified order. "
+            "A fresh comparison must use the planned pair even when the worked example uses another pair. "
+            "Keep hints, worked solutions and scoring guidance off the student copy.")
+    elif role == "exit_ticket":
+        if any(_REFLECTION.search(line) for line in activity):
+            guidance.append(
+                "This exit ticket is a reflection. Ask students to describe each check or strategy in their own "
+                "words. Do not ask for the quiz answers or a new calculation. The teacher key should describe "
+                "acceptable evidence and follow-up. Keep unscored reflections separate from quiz points.")
+        else:
+            guidance.append(
+                "Use a brief independent check of the stated learning target. Preserve exactly what students "
+                "must report, justify or explain. A lookup alone cannot show how a student checked a claim.")
+    elif order.get("package_quiz_day"):
+        guidance.append(
+            "This unit has a quiz today. For practice before it, rehearse the method without solving the assessed "
+            "task. Use only the familiar example explicitly assigned here. When the fixed source permits just one "
+            "result, ask which evidence to select, how to set up the work or which unit to use. Leave the final "
+            "result for the quiz. Respect any choice of prompts and independent work in the activity.")
+        if role in ("teacher_guide", "slide_deck"):
+            guidance.append("Model the routine only before the quiz. Keep quiz solutions out of projected examples.")
+        if role == "student_slides":
+            guidance.append("Demonstrate where to respond. Leave response areas empty and omit answer cues.")
+    if role == "warm_up":
+        guidance.append("Use familiar prerequisite skills only. Do not teach or assess today's new content.")
+    return " ".join(guidance) + " " if guidance else ""
+
+
 def reference(order):
-    """Role-neutral text for a writer or independent checker. Exclude storage keys and private data."""
+    """Give the writer and independent checker the same role and evidence without private data."""
     record = order.get("lesson_collection")
     if (not isinstance(record, dict) or not record.get("version")
             or order.get("browser_material") or order.get("source_only")):
@@ -304,14 +366,13 @@ def reference(order):
         reminder = ("Cover these lessons in sequence. Assess only skills taught through this date. "
                     "For multi-night homework align each part to its teaching day. For vocabulary, introduce "
                     "the terms in the order students need them. ")
-    if order.get("output_template_id") == "warm_up":
+    if order.get("package_mode"):
+        reminder += _activity_guidance(order, keep)
+    elif order.get("output_template_id") == "warm_up":
         reminder = "Use these goals only to identify prerequisite skills. Do not assess today's new content yet. "
     example_rule = "Use a parallel example on an assessment. "
-    if order.get("package_mode") and isinstance(order.get("activity_directions"), list):
-        keep["activity"] = [s for v in order["activity_directions"][:2] if (s := _field(v, 500))]
-        reminder += ("Match today's approved activity, including the exact comparison, whether this is practice "
-                     "or an unscored reflection, and the evidence requested. Honor the selected item count. "
-                     "Do not rehearse an upcoming quiz verbatim or repeat its answers in examples. ")
+    if order.get("package_mode") and order.get("output_template_id") == "quiz_test":
+        example_rule = "Use fresh questions without replacing a comparison the activity specifically names. "
     table = table_fields(record)
     if order.get("package_mode") and (table or any(s.get("record") for s in keep.get("sequence", []))):
         keep.update(table)

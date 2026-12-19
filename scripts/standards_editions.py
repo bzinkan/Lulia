@@ -351,6 +351,79 @@ def _kansas_science(body):
                     yield _BANDS.get(band, (band,)), name, text
 
 
+# Inclusive PDF pages, counting the cover. Skip the progressions, grade-level reading
+# examples and high school math courses. Check each printed code against its grade's section.
+_FL_PAGES = {
+    "ELA": ((27, 33), (36, 41), (44, 49), (52, 57), (61, 66), (70, 75), (79, 83),
+            (87, 91), (96, 100), (105, 110), (115, 119), (126, 131), (137, 142)),
+    "Math": ((18, 23), (24, 30), (31, 38), (39, 48), (49, 59), (60, 70), (72, 82), (83, 91), (92, 100)),
+}
+
+
+def _florida_pages(body, subject):
+    import pymupdf
+
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for grade, (first, last) in zip(GRADES, _FL_PAGES[subject]):
+            for number in range(first, last + 1):
+                rows = []
+                flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+                for block in doc[number - 1].get_text("dict", flags=flags)["blocks"]:
+                    for line in block.get("lines", []):
+                        spans = line["spans"]
+                        text = "".join(s["text"] for s in spans).strip()
+                        if text and line["bbox"][1] < 720:
+                            first_span = next(s for s in spans if s["text"].strip())
+                            rows.append((round(line["bbox"][0]), round(first_span["size"]), first_span["flags"], text))
+                yield grade, number, rows
+
+
+def _florida(body, subject):
+    """B.E.S.T. benchmark wording, including lettered clauses. Never append examples or clarifications."""
+    prefix = "ELA" if subject == "ELA" else "MA"
+    pattern = re.compile(rf"^({prefix}\.(K|[1-9]|1[012])\.[A-Z]+\.\d+\.\d+)\b:?\s*(.*)")
+    for grade, number, lines in _florida_pages(body, subject):
+        for i, (_, size, flags, line) in enumerate(lines):
+            if not (match := pattern.match(line)):
+                continue
+            code, printed_grade, text = match.groups()
+            if printed_grade != grade or (size, flags) != (12, 4):
+                raise ValueError(f"{code}: unexpected Florida grade or benchmark style on page {number}")
+            numerator = None
+            for x, size, flags, tail in lines[i + 1:]:
+                if tail.startswith(prefix + "."):
+                    break
+                # The last line of this ELA benchmark is set in the smaller guidance font.
+                if number == 127 and code == "ELA.11.R.2.3" and (size, flags) == (11, 4):
+                    text += " " + tail
+                    break
+                if subject == "Math":
+                    # A centered section heading follows the last benchmark on page 30.
+                    if x > 180 and size == 12:
+                        break
+                    # Four stacked fractions on pages 41 and 78. The extractor places the
+                    # numerator on a line of its own, followed by the denominator and prose.
+                    if size == 9 and flags == 4:
+                        if numerator is None:
+                            if tail not in ("1", "𝑚", "𝑎"):
+                                raise ValueError(f"{code}: unexpected numerator")
+                            numerator = tail
+                        else:
+                            if tail[0] != ("𝑏" if numerator == "𝑎" else "𝑛"):
+                                raise ValueError(f"{code}: unexpected denominator")
+                            text += " " + numerator + "/" + tail
+                            numerator = None
+                        continue
+                if (size, flags) != (12, 4):
+                    break
+                text += ("" if text.endswith("-") else " ") + tail
+            text = " ".join(text.split())
+            # Page 99 omits a terminal period. Do not supply one.
+            if numerator or (not text.endswith((".", ".”")) and code != "ELA.8.C.5.2"):
+                raise ValueError(f"{code}: incomplete Florida benchmark on page {number}")
+            yield (grade,), code, text
+
+
 _SUBJECT_READERS = {
     ("OR", "Math"): _oregon,
     ("OR", "Science"): _oregon_science,
@@ -367,6 +440,8 @@ def statements(state, subject, url, body):
     """Return the explicitly covered grades, preserving band membership and source wording."""
     if reader := _SUBJECT_READERS.get((state, subject)):
         rows = reader(body)
+    elif state == "FL":
+        rows = _florida(body, subject)
     elif state == "GA":
         rows = _georgia(body, subject, url)
     else:
