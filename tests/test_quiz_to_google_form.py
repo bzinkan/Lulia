@@ -227,14 +227,20 @@ class Google:
     async def json(self, method, url, **kwargs):
         self.calls.append((method, url, kwargs))
         if method == "POST" and url == ge.FORMS:
+            from tests.form_recorder import Draft
             self.made += 1
+            self.draft = Draft(f"form{self.made}", kwargs["json"]["info"])
             return {"formId": f"form{self.made}", "responderUri": f"https://docs.google.com/forms/d/e/form{self.made}/viewform"}
+        if method == "GET":
+            assert url == f"{ge.FORMS}/form{self.made}"
+            return self.draft.get()
         if url.endswith(":batchUpdate"):
             why = self.refuses(kwargs["json"]["requests"])
             if why:
                 error = sync._google_error(self.status)
                 error.detail = why
                 raise error
+            self.draft.apply(kwargs["json"]["requests"])
         return {}
 
     def batches(self, form):
@@ -279,9 +285,11 @@ def test_the_quiz_goes_to_google_in_one_request_and_nothing_is_trashed(saving):
     assert google.made == 1 and not google.trashed() and len(google.batches("form1")) == 1
     assert len(_created(google.batches("form1")[0])) == 10               # the name, the word bank and eight questions
     assert (result["graded"], result["manual"], result["plain"]) == (5, 3, 0)
-    assert result["url"].endswith("/form1/edit") and result["responder_url"].endswith("/form1/viewform")
+    assert result["url"].endswith("/form1/edit") and result["responder_url"] is None
+    assert result["draft"] and not result["verification_pending"]
     assert saving.kept[-1][0][:3] == ("teacher", "form", "form1")
-    assert google.calls[-1][1].endswith(":setPublishSettings")
+    assert google.calls[-1][0:2] == ("GET", f"{ge.FORMS}/form1")
+    assert not any(url.endswith(":setPublishSettings") for _, url, _ in google.calls)
 
 
 def test_one_item_google_will_not_take_goes_in_plainly_and_the_rest_stay(saving, caplog):
@@ -795,7 +803,7 @@ def test_bad_points_do_not_create_a_rounded_form(saving, points):
     assert not google.calls
 
 
-def test_failed_context_artwork_and_uncertain_publication_never_offer_a_response_link(saving, monkeypatch):
+def test_failed_context_artwork_and_uncertain_readback_never_offer_a_response_link(saving, monkeypatch):
     plan = ge.form_plan(_row())
     plan["pictures"] = [(2, {"artwork": "test"})]
     monkeypatch.setattr(ge, "form_plan", lambda row: plan)
@@ -808,11 +816,51 @@ def test_failed_context_artwork_and_uncertain_publication_never_offer_a_response
 
     class Uncertain(Google):
         async def json(self, method, url, **kwargs):
-            if url.endswith(":setPublishSettings"):
+            if method == "GET":
                 raise sync._google_error(503)
             return await super().json(method, url, **kwargs)
 
     plan["pictures"] = []
     saving(Uncertain())
     result = asyncio.run(ge.make_form("teacher", "assignment", _row()))
-    assert result["publication_pending"] and result["responder_url"] is None
+    assert result["verification_pending"] and result["responder_url"] is None
+
+
+@pytest.mark.parametrize("damaged", ["key", "points", "options", "text", "count", "settings", "image", "id", "malformed"])
+def test_form_readback_does_not_release_a_changed_draft_or_private_content(damaged, saving, monkeypatch):
+    class Changed(Google):
+        async def json(self, method, url, **kwargs):
+            saved = await super().json(method, url, **kwargs)
+            if method != "GET":
+                return saved
+            first = saved["items"][1]
+            question = first["questionItem"]["question"]
+            if damaged == "key":
+                question["grading"]["correctAnswers"]["answers"][0]["value"] = "PRIVATE"
+            elif damaged == "points":
+                question["grading"]["pointValue"] = True
+            elif damaged == "options":
+                question["choiceQuestion"]["options"].reverse()
+            elif damaged == "text":
+                first["title"] = "PRIVATE"
+            elif damaged == "count":
+                saved["items"].pop(0)
+            elif damaged == "settings":
+                saved["settings"] = {}
+            elif damaged == "image":
+                del first["questionItem"]["image"]
+            elif damaged == "id":
+                saved["formId"] = "PRIVATE"
+            else:
+                saved["items"][1] = None
+            return saved
+
+    row = _row(quiz=[("Which?\nA. Red\nB. Blue", "A")], bank=None)
+    row["content_json"]["questions"][0]["visual"] = {"type": "shapes", "shapes": ["square"]}
+    monkeypatch.setattr(ge, "_picture_urls", lambda *args: ["https://example.test/shape.png"])
+    google = saving(Changed())
+    result = asyncio.run(ge.make_form("teacher", "assignment", row))
+    assert result["verification_pending"] and result["draft"]
+    assert result["responder_url"] is None and saving.kept[-1][1]["responder_url"] is None
+    assert "PRIVATE" not in str(result) and "PRIVATE" not in str(saving.kept)
+    assert not any(url.endswith(":setPublishSettings") for _, url, _ in google.calls)

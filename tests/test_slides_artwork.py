@@ -128,7 +128,14 @@ def test_google_form_updates_the_image_inside_the_graded_question(monkeypatch):
     sent = []
     recorded = []
 
-    async def request(method, url, *, json, params=None):
+    async def request(method, url, *, json=None, params=None):
+        from tests.form_recorder import Draft
+        if method == "GET":
+            return request.draft.get()
+        if url == google_exports.FORMS:
+            request.draft = Draft("form", json["info"])
+        if url.endswith(":batchUpdate"):
+            request.draft.apply(json["requests"])
         sent.append((url, json, params))
         return {"formId": "form"}
 
@@ -148,7 +155,8 @@ def test_google_form_updates_the_image_inside_the_graded_question(monkeypatch):
     assert patch["item"]["questionItem"]["question"] == create["item"]["questionItem"]["question"]
     assert patch["item"]["questionItem"]["image"]["sourceUri"].endswith("erosion.png")
     assert result["pictures_missing"] == 0
-    assert sent[-1][0].endswith(":setPublishSettings") and recorded[-1]["responder_url"]
+    assert not any(url.endswith(":setPublishSettings") for url, *_ in sent)
+    assert result["draft"] and not result["verification_pending"] and recorded[-1]["responder_url"] is None
 
     sent.clear()
     monkeypatch.setattr(google_exports, "_picture_urls", lambda *args: [None])

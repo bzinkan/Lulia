@@ -14,6 +14,12 @@ Opening the files exposed problems beyond the structured checks. The first math 
 
 The [comparison graph](../tests/test_comparison_grid.py) uses a dashed and a solid segment, room for intercept labels and a projection option for larger tick numbers. Each final deck asks a direct exit question. Its sample response belongs in [private speaker notes](../tests/test_deck_exit_notes.py). Check the native vector paths and tables as well as the embedded image count. A valid printed vector often counts as zero raster images. No classroom sign-off, external publishing or state standards activation is implied.
 
+After editing the draft, the final comparison covered 82 documents and 269 rendered pages, including 170 slides in 15 decks and six pages in the Word plan. The 31 class files matched their classroom counterparts in the private archive. Sol checked the instructional content and extracted text. Astra 6.3 checked the page text and layout measurements. These were separate from local rendering and selected visual inspection. Neither reviewer reported further defects on the revisions.
+
+The new run made 16 live requests, including the incomplete first visual response. Estimated additional usage was $1.01. Cumulative estimates reached $32.44, with $88.94 counted against the $100 cap including margins and outstanding holds. The separate writing, visual and checking allocations each have less than a dollar of conservative headroom. Do not assume the remaining total is available to any one stage.
+
+In a fictional follow-up, one of six approved papers earned credit for the break-even item. The teacher could edit the proposed 12-minute lesson in Week Plan. For a linked reassessment, use the follow-up action in Create. An ordinary exit ticket added in Week Plan does not carry this link. A local Forms simulation preserved the five one-point, teacher-scored questions. Saving an assignment as a Form now leaves an unpublished draft for teacher review. Check work requiring a graph on paper or in an appropriate drawing tool. No real class, Forms publication or LMS import was involved.
+
 ## Five days of Grade 3 science
 
 A fictional class studied one garden spot for ten minutes each morning. The evidence was Monday 3, Tuesday 5 and Wednesday 4 butterfly sightings. The five-day request included a Friday quiz, short practice with checklists and consistent tables. Sightings can include a repeated visitor.

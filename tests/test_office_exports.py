@@ -300,7 +300,13 @@ class FakeGoogle:
         if "upload/drive" in url:
             return {"id": f"file{len(self.calls)}", "webViewLink": f"https://docs.google.com/document/d/file{len(self.calls)}/edit"}
         if url.endswith("/forms"):
+            from tests.form_recorder import Draft
+            self.draft = Draft("form1", kwargs["json"]["info"])
             return {"formId": "form1", "responderUri": "https://docs.google.com/forms/d/e/form1/viewform"}
+        if method == "GET":
+            return self.draft.get()
+        if url.endswith(":batchUpdate"):
+            self.draft.apply(kwargs["json"]["requests"])
         return {}
 
 
@@ -330,7 +336,7 @@ def test_a_teacher_without_drive_is_asked_to_connect(owner, drive_on):
     assert r.status_code == 409 and r.json()["detail"]["code"] == "disconnected"
 
 
-def test_saving_a_doc_and_a_form_lands_in_drive_once_and_the_form_link_reaches_classroom(owner, drive_on, monkeypatch):
+def test_saving_a_doc_and_a_form_lands_in_drive_once_and_keeps_the_draft_out_of_classroom(owner, drive_on, monkeypatch):
     from fastapi.testclient import TestClient
     from src.lms_agents.main import app
     from src.lms_agents.tools import google_integration_sync as sync
@@ -354,7 +360,9 @@ def test_saving_a_doc_and_a_form_lands_in_drive_once_and_the_form_link_reaches_c
     assert batch[0]["updateSettings"]["settings"]["quizSettings"]["isQuiz"] is True
     with sync.transaction() as cur:
         material = sync._load_material(cur, a["teacher_id"], aid)
-    assert sync._student_link(material) == "https://docs.google.com/forms/d/e/form1/viewform"
+    assert form.json()["draft"] and not form.json()["verification_pending"]
+    assert sync._student_link(material) is None
+    assert not any(u.endswith(":setPublishSettings") for _, u, _ in drive_on.calls)
 
     stranger = client.post("/api/v1/google-exports", headers=_auth(b), json={"kind": "doc", "assignment_id": aid})
     assert stranger.status_code == 404

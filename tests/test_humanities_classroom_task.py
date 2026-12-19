@@ -103,6 +103,8 @@ class GoogleTransport:
         self.form_items = []
 
     async def json(self, method, url, **options):
+        if method == "GET":
+            return self.draft.get()
         assert method == "POST"
         if url == google_exports.UPLOAD:
             content_type = options["headers"]["Content-Type"]
@@ -119,11 +121,14 @@ class GoogleTransport:
                 self.office_text.append(presentation_text(data))
             return {"id": str(uuid4())}
         if url == google_exports.FORMS:
-            return {"formId": str(uuid4())}
+            from tests.form_recorder import Draft
+            self.draft = Draft(str(uuid4()), options["json"]["info"])
+            return {"formId": self.draft.form["formId"]}
         if url.endswith(":batchUpdate"):
+            self.draft.apply(options["json"]["requests"])
             self.form_items = [r["createItem"]["item"] for r in options["json"]["requests"] if "createItem" in r]
         else:
-            assert url.endswith(":setPublishSettings")
+            pytest.fail("Saving a draft must not publish it.")
         return {}
 
 
@@ -147,7 +152,7 @@ def assert_sheet_outputs(row, case, refs, transport):
     assert_sources(presentation_text(slides), case)
     upload_office(row, "slides", "student_slides", slides, transport, case)
     form = asyncio.run(google_exports.make_form(row["teacher_id"], row["assignment_id"], row))
-    assert form["responder_url"]
+    assert form["draft"] and not form["verification_pending"] and form["responder_url"] is None
     assert_sources(json.dumps(transport.form_items, ensure_ascii=False), case)
     for variant, key in (("student", "student_html"), ("teacher", "answer_key_html")):
         assert_sources(row[key], case)

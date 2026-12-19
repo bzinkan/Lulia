@@ -852,8 +852,53 @@ def destination_review(row: dict, *, qti_pilot=False, moodle_pilot=False,
     return review
 
 
+def _saved_form_matches(saved: dict, form_id: str, plan: dict, items: list[dict]) -> bool:
+    """Check the draft Google actually saved, without logging or returning its contents."""
+    def canonical(item, remote):
+        from copy import deepcopy
+        item = deepcopy(item)
+        item.pop("itemId", None)
+        if item.get("description") == "":
+            item.pop("description")
+        if "questionItem" in item:
+            part = item["questionItem"]
+            question = part["question"]
+            question.pop("questionId", None)
+            question.setdefault("required", False)
+            if "textQuestion" in question:
+                question["textQuestion"].setdefault("paragraph", False)
+            if "choiceQuestion" in question:
+                choice = question["choiceQuestion"]
+                choice.setdefault("shuffle", False)
+                for option in choice["options"]:
+                    option.setdefault("isOther", False)
+            if "grading" in question:
+                grading = question["grading"]
+                if type(grading["pointValue"]) is not int:
+                    raise ValueError
+                if "correctAnswers" in grading:
+                    grading["correctAnswers"]["answers"].sort(key=lambda a: a["value"])
+            if "image" in part:
+                # Google replaces the expiring source URL with its own hosted image.
+                image = part["image"]
+                if not image["contentUri" if remote else "sourceUri"].startswith("https://"):
+                    raise ValueError
+                part["image"] = image.get("altText", "")
+        return item
+
+    try:
+        return (saved["formId"] == form_id and saved["settings"]["quizSettings"]["isQuiz"] is True
+                and saved["info"]["title"] == plan["title"]
+                and saved["info"].get("description", "") == plan["description"]
+                and len(saved["items"]) == len(items)
+                and all(canonical(found, True) == canonical(expected, False)
+                        for found, expected in zip(saved["items"], items)))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
-    """Create the Form in the teacher's Drive. Returns {url, responder_url, graded, manual, plain, pictures_missing}.
+    """Save an unpublished Form. Only the teacher can publish it from Forms.
     ``graded`` and ``manual`` count questions as the sheet numbers them (``form_plan``); ``plain`` counts items.
 
     The quiz goes in as one request. When Google refuses it (a 400), it says why only in words Lulia keeps for
@@ -871,17 +916,17 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
     if plan["description"]:
         head.append({"updateFormInfo": {"info": {"description": plan["description"]}, "updateMask": "description"}})
 
-    async def new_form() -> tuple[str, str]:
+    async def new_form() -> str:
         created = await api.json("POST", FORMS, json={"info": {"title": plan["title"], "documentTitle": plan["title"]}},
                                  **publication)
         if not created.get("formId"):
             raise SyncError("form_unconfirmed", "Google did not confirm the Form. Check your Drive before trying again.", 502)
-        return created["formId"], created.get("responderUri") or f"https://docs.google.com/forms/d/{created['formId']}/viewform"
+        return created["formId"]
 
     async def send(to: str, requests: list[dict]) -> None:
         await api.json("POST", f"{FORMS}/{to}:batchUpdate", json={"requests": requests})
 
-    form_id, responder = await new_form()
+    form_id = await new_form()
     plain: list[int] = []
     try:
         await send(form_id, head + _creates(items))
@@ -890,7 +935,7 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
         if refused.code != INVALID:
             raise
         log.warning("[google_exports] Google refused a Form (%s); adding its items one at a time", _why(refused))
-        form_id, responder = await new_form()
+        form_id = await new_form()
         try:
             await send(form_id, head)
             for index, item in enumerate(items):
@@ -949,26 +994,28 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
             try:
                 await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": pictures})
                 attached.update(position for position, _ in added)
+                for patch in pictures:
+                    change = patch["updateItem"]
+                    items[change["location"]["index"]] = change["item"]
             except SyncError as exc:
                 log.warning(f"[google_exports] drawings not added to form: {exc.code}")
                 missing = len(plan["pictures"])
     drawings_pending = bool(drawing_positions - attached)
-    publication_pending = False
+    verification_pending = False
     if not drawings_pending and not plain:
         try:
-            await api.json("POST", f"{FORMS}/{form_id}:setPublishSettings", json={
-                "publishSettings": {"publishState": {"isPublished": True, "isAcceptingResponses": True}},
-                "updateMask": "publishState"})
+            saved = await api.json("GET", f"{FORMS}/{form_id}",
+                                   params={"fields": "formId,info(title,description),settings(quizSettings),items"})
+            verification_pending = not _saved_form_matches(saved, form_id, plan, items)
         except SyncError:
-            publication_pending = True
-            responder = None
-    else:
-        responder = None
+            verification_pending = True
+    # A teacher can request a Form directly from Create. Saving never grants
+    # permission to open responses, even when Google supplies a responder URI.
     url = OPEN_URLS["form"].format(id=form_id)
     await asyncio.to_thread(_record, teacher_id, "form", form_id, url, subject=subject, assignment_id=assignment_id,
-                            version=row.get("version"), responder_url=responder, fingerprint=source_export_fingerprint(row))
-    return {"url": url, "responder_url": responder, "graded": graded, "manual": manual, "plain": len(plain),
+                            version=row.get("version"), responder_url=None, fingerprint=source_export_fingerprint(row))
+    return {"url": url, "responder_url": None, "graded": graded, "manual": manual, "plain": len(plain),
             "pictures_missing": missing, "drawings_pending": drawings_pending,
-            "publication_pending": publication_pending,
+            "draft": True, "verification_pending": verification_pending,
             "review_questions": sorted({plan["asks"][i][0] for i in plain if i in plan["asks"]}),
             "existing": False}

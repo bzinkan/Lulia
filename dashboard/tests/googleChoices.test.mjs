@@ -81,4 +81,12 @@ test('unpublished or uncertain Forms explain what needs checking', () => {
   assert.equal(result.student, null);
   assert.match(result.message, /unpublished.*2, 7/);
   assert.match(googleResult('form', { publication_pending: true }).message, /did not confirm publication/);
+  const uncertain = googleResult('form', { verification_pending: true, url: 'edit', responder_url: 'answer' });
+  assert.equal(uncertain.student, null);
+  assert.equal(uncertain.url, 'edit');
+  assert.match(uncertain.message, /could not verify the saved draft/);
+  const draft = googleResult('form', { draft: true, manual: 5, url: 'edit', responder_url: 'answer' });
+  assert.equal(draft.student, null);
+  assert.equal(draft.link, 'Review the draft');
+  assert.match(draft.message, /select Publish when ready/);
 });
