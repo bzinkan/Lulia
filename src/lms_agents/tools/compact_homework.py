@@ -41,6 +41,7 @@ footer span:last-child{text-align:right}footer span:first-child{font-weight:bold
 """
 _CONTENT = {
     "questions",
+    "packet_nights",
     "title",
     "instructions",
     "standards_glossary",
@@ -215,7 +216,7 @@ def _html(row, key):
                 raise NotCompact("Keep the full packet for these learning goals.")
             parts.append(f"<p>{escape(code)} &middot; {escape(wording)}</p>")
         parts.append("</div></aside>")
-    for day in packet_days(row["questions"]):
+    for day in packet_days(row["questions"], content.get("packet_nights")):
         points = ""
         if key_copy:
             subtotal = sum(key[int(q["question_number"]) - 1]["points"] for q in day["questions"])

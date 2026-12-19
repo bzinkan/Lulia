@@ -223,7 +223,7 @@ def sheet_parts(row: dict, variant: str = "student") -> dict:
         if glossary:
             before.insert(0, _box("This week we are learning",
                                   items=[f"{_short(c)}: {_text(glossary[c])}" for c in codes if glossary.get(c)]))
-        for night in packet_days(questions):
+        for night in packet_days(questions, content.get("packet_nights")):
             night_codes = []
             for q in night["questions"]:
                 code = str(q.get("standard_code") or "").strip()
@@ -656,6 +656,11 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
         suffix += ".pictures1"
     if row.get("output_template_id") == "quiz_test":
         suffix += ".assessment2"
+    if template_of(row) == "homework_packet" and isinstance(row.get("content_json"), dict):
+        from src.lms_agents.tools.template_renderer import PACKET_WEEK, packet_night_codes
+        nights = packet_night_codes(row["content_json"].get("packet_nights"))
+        if nights != PACKET_WEEK:
+            suffix += ".nights-" + "-".join(nights)
     from src.lms_agents.tools.math_notation import contains_math
     if contains_math([row.get("content_json"), row.get("answer_key"), fixes]):
         suffix += ".math"

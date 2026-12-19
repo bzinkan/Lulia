@@ -3081,7 +3081,13 @@ def _render_file_picture(v: dict) -> str:
 
 from src.lms_agents.tools.humanities_maps import render as _render_historical_map
 
+def _render_rectangle_grid(v):
+    from src.lms_agents.tools.rectangle_grid import svg
+    return svg(v)
+
+
 VISUAL_HANDLERS = {
+    "rectangle_grid": _render_rectangle_grid,
     "historical_map": _render_historical_map,
     # K-2 math
     "ten_frame": _render_ten_frame,
@@ -3273,7 +3279,7 @@ def supported_visual_types() -> list[str]:
     """Return the canonical (non-alias) list for use in agent prompts."""
     return [
         "ten_frame", "number_bond", "counting_objects", "base_ten_blocks", "clock", "shapes", "pictures",
-        "fraction_bar", "fraction_circle", "array", "bar_model", "area_model",
+        "fraction_bar", "fraction_circle", "array", "bar_model", "area_model", "rectangle_grid",
         "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
         "geometry_figure", "punnett_square", "data_table", "labeled_diagram", "science_drawing",
         "letter_box", "word_box", "handwriting_lines", "picture_choice",

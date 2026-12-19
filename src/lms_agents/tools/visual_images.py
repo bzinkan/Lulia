@@ -606,6 +606,9 @@ def _marks(kind, v):
         return _line_description(v)
     if kind == "counting_objects":
         return _counting_description(v)
+    if kind == "rectangle_grid":
+        from src.lms_agents.tools.rectangle_grid import describe
+        return describe(v)
     if kind == "area_model":
         return _area_description(v)
     if kind in ("fraction_bar", "fraction_circle"):

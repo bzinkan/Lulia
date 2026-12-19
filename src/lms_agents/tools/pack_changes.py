@@ -893,14 +893,153 @@ def change_pack(plan_id: str, teacher_id: str, message: str, *, client=None, pic
         conn.close()
 
 
-def retry_failed_material(plan_id: str, teacher_id: str, class_id: str, assignment_id: str) -> dict:
-    """Claim one failed, approved package job. Rebuild to verify the stored request, never to change it."""
+def _matches_retry_order(row: dict, order: dict) -> bool:
+    """The worker scales the difficulty split to the final count before storing a finished sheet."""
+    from src.lms_agents.crews.assignment_crew import _normalize_difficulty, _work_order_for_storage
+
+    if (row["work_order_id"] != order["work_order_id"] or row["output_template_id"] != order["output_template_id"]
+            or str(row["assigned_date"]) != str(order.get("_assigned_date"))):
+        return False
+    expected = _work_order_for_storage(order)
+    # Compare canonical JSON so booleans cannot stand in for counts.
+    stored = json.dumps(row["work_order"], sort_keys=True)
+    if row["status"] == "complete":
+        split = expected.get("difficulty_distribution")
+        if not isinstance(split, dict) or any(
+                key not in {"easy", "medium", "hard"} or type(n) is not int or n < 0 for key, n in split.items()):
+            return False
+        if stored != json.dumps(expected, sort_keys=True, default=str):
+            expected["difficulty_distribution"] = _normalize_difficulty(split, expected.get("question_count"))
+    return stored == json.dumps(expected, sort_keys=True, default=str)
+
+
+def _retry_orders(plan, room, plan_id, teacher_id, class_id):
+    """Resolve slots against the signed approval, never a request body or a worker's saved copy."""
+    from src.lms_agents.tools import lesson_collection
+
+    stale = PackProblem("This package changed. Refresh the pack before retrying.")
+    if not room or plan["status"] not in READY or not plan["approved_at"]:
+        raise stale
+    data = plan["plan_data"] or {}
+    try:
+        mode = data["day_shape"]["package_request"]["mode"]
+        progress = data["generation_progress"]
+        jobs, shown = progress["materials"], progress["assignments"]
+        if (mode not in ("lesson", "unit") or data.get("reader_lesson_date") or data.get("humanities_days")
+                or not jobs or len(jobs) != len(shown) or len(jobs) != progress["total"]
+                or progress["completed"] != len(jobs)):
+            raise stale
+        built = planning_crew._build_plan_work_orders(
+            plan_id, data, class_id, teacher_id, data.get("subject") or room.get("subject") or "Mathematics",
+            data.get("grade_level") or room.get("grade_level") or "4")
+        if len(built) != len(jobs) or progress.get("build_sig") != planning_crew.build_signature(built):
+            raise stale
+        if len({job["assignment_id"] for job in jobs}) != len(jobs):
+            raise stale
+        eligible = {}
+        for at, (job, item, reviewed) in enumerate(zip(jobs, shown, built)):
+            if (job["assignment_id"] != item["assignment_id"] or job["status"] != item["status"]
+                    or job["status"] not in ("complete", "failed")
+                    or any(x["template"] != reviewed["template"] or _day(x["day"]) != _day(reviewed["day"])
+                           for x in (job, item))):
+                raise stale
+            order = reviewed["work_order"]
+            if (job.get("source") != item.get("source")
+                    or job.get("source") not in ("generate", "generate_fallback", "retry")
+                    or job["template"] not in (*lesson_collection.CORE, *lesson_collection.FORMATS)
+                    or order.get("package_mode") != mode or order.get("prepared") or order.get("quarantined")
+                    or order.get("source_assignment_id") or order.get("week_version_profile")):
+                continue
+            if job["status"] == "complete":
+                # An original with an explicit blocker may be regenerated once. A new blocker
+                # after that needs the teacher's attention, not an unbounded chain of retries.
+                if plan["status"] == "failed" or any(
+                        entry.get("source") == "retry" or entry.get("revision_action") or entry.get("source_assignment_id")
+                        for entry in (job, item)):
+                    continue
+            elif plan["status"] == "complete":
+                continue
+            eligible[job["assignment_id"]] = (at, job["status"], order)
+        return eligible
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
+        raise stale from None
+
+
+def _retry_candidates(cur, plan, room, plan_id, teacher_id, class_id, ids, *, lock=False):
+    """Batch preflight for the UI. The POST repeats all checks under plan and assignment locks."""
+    orders = _retry_orders(plan, room, plan_id, teacher_id, class_id)
+    cur.execute("""SELECT a.assignment_id::text AS id, a.status, a.work_order, a.work_order_id,
+                          a.assigned_date, a.output_template_id
+                   FROM assignments a WHERE a.assignment_id=ANY(%s::uuid[]) AND a.plan_id=%s
+                     AND a.teacher_id=%s AND a.class_id=%s AND a.version=1 AND a.key_corrections='{}'::jsonb
+                     AND a.source_assignment_id IS NULL AND a.prepared_at IS NULL AND a.shared_at IS NULL
+                     AND a.visibility='private' AND a.approval_status='unreviewed' AND a.approved_at IS NULL
+                     AND COALESCE(a.use_count,0)=0 AND (a.status='failed' OR
+                         (a.status='complete' AND a.qa_report->'defects' @> '[{"severity":"blocking"}]'::jsonb
+                          AND NOT (a.qa_report ?| ARRAY['refine','key_check','from_file'])))"""
+                + (" FOR UPDATE" if lock else ""), (ids, plan_id, teacher_id, class_id))
+    matched = {}
+    for row in cur.fetchall():
+        aid = row["id"]
+        if aid in orders and row["status"] == orders[aid][1] and _matches_retry_order(row, orders[aid][2]):
+            matched[aid] = orders[aid]
+    if not matched:
+        return {}
+    cur.execute("""SELECT source_assignment_id::text AS id FROM assignments
+                   WHERE source_assignment_id=ANY(%(ids)s::uuid[]) AND teacher_id=%(teacher)s
+                   UNION SELECT assignment_id::text FROM assignment_reuses WHERE assignment_id=ANY(%(ids)s::uuid[])
+                   UNION SELECT assignment_id::text FROM assignment_events WHERE assignment_id=ANY(%(ids)s::uuid[])""",
+                {"ids": list(matched), "teacher": teacher_id})
+    used = {row["id"] for row in cur.fetchall()}
+    sheets = {s["id"]: s for s in _sheets(cur, teacher_id, class_id, [plan_id])}
+    if any(s["busy"] for s in sheets.values()):
+        raise PackProblem("Wait for the current package jobs to finish before retrying.")
+    return {aid: entry for aid, entry in matched.items()
+            if aid not in used and aid in sheets and not why_kept(sheets[aid])}
+
+
+def refresh_package_review(items, plan, teacher_id):
+    """Surface current blocking defects without exposing reviewer notes or storing UI permissions."""
     from contextlib import closing
-    from src.lms_agents.crews.assignment_crew import _work_order_for_storage, create_pending_assignment
-    from src.lms_agents.tools import credit_manager, launch_limits, lesson_collection
     from src.lms_agents.tools.create_orchestrator import load_class
 
-    stale = PackProblem("This material changed or is no longer a failed package item. Refresh the pack first.")
+    data = plan.get("plan_data") or {}
+    if ((data.get("day_shape") or {}).get("package_request") or {}).get("mode") not in ("lesson", "unit"):
+        return
+    current = {}
+    for item in items:
+        item.pop("can_retry_blocked", None)
+        if item.get("assignment_id") and item.get("status") == "complete":
+            current[str(item["assignment_id"])] = item
+    if not current:
+        return
+    plan_id, class_id, teacher_id = str(plan["plan_id"]), str(plan["class_id"]), str(teacher_id)
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""SELECT assignment_id::text AS id FROM assignments
+                       WHERE assignment_id=ANY(%s::uuid[]) AND plan_id=%s AND teacher_id=%s AND class_id=%s
+                         AND status='complete' AND qa_report->'defects' @> '[{"severity":"blocking"}]'::jsonb""",
+                    (list(current), plan_id, teacher_id, class_id))
+        blocked = [row["id"] for row in cur.fetchall()]
+        for aid in blocked:
+            current[aid]["release_blocked"] = True
+        if not blocked or plan["status"] not in READY:
+            return
+        room = load_class(cur, teacher_id, class_id)
+        try:
+            eligible = _retry_candidates(cur, plan, room, plan_id, teacher_id, class_id, blocked)
+        except PackProblem:
+            return
+        for aid in eligible:
+            current[aid]["can_retry_blocked"] = True
+
+
+def retry_failed_material(plan_id: str, teacher_id: str, class_id: str, assignment_id: str) -> dict:
+    """Claim a failed job or a blocked original. Rebuild only the approved order, never override QA."""
+    from contextlib import closing
+    from src.lms_agents.crews.assignment_crew import create_pending_assignment
+    from src.lms_agents.tools import credit_manager, launch_limits
+    from src.lms_agents.tools.create_orchestrator import load_class
+
     with closing(get_connection()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
         # The same advisory key as pack changes. Double-clicks cannot create two new jobs.
         cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS locked", (f"pack:{plan_id}",))
@@ -913,67 +1052,14 @@ def retry_failed_material(plan_id: str, teacher_id: str, class_id: str, assignme
         plan = cur.fetchone()
         if not room or not plan:
             raise LookupError("Plan not found.")
-        if plan["status"] not in ("partial", "failed") or not plan["approved_at"]:
-            raise stale
-        data = plan["plan_data"] or {}
-        try:
-            mode = data["day_shape"]["package_request"]["mode"]
-            progress = data["generation_progress"]
-            jobs, shown = progress["materials"], progress["assignments"]
-            if (mode not in ("lesson", "unit") or data.get("reader_lesson_date") or data.get("humanities_days")
-                    or not jobs or len(jobs) != len(shown) or len(jobs) != progress["total"]
-                    or progress["completed"] != len(jobs)):
-                raise stale
-            # Regenerate the deterministic order on the server, including its date, shared figures,
-            # support selections and private dispatch fields that were intentionally never serialized.
-            built = planning_crew._build_plan_work_orders(
-                plan_id, data, class_id, teacher_id, data.get("subject") or room.get("subject") or "Mathematics",
-                data.get("grade_level") or room.get("grade_level") or "4")
-            if len(built) != len(jobs) or progress.get("build_sig") != planning_crew.build_signature(built):
-                raise stale
-            ids = [j["assignment_id"] for j in jobs]
-            if len(set(ids)) != len(ids) or assignment_id not in ids:
-                raise stale
-            for job, item, reviewed in zip(jobs, shown, built):
-                if (job["assignment_id"] != item["assignment_id"] or job["status"] != item["status"]
-                        or job["status"] not in ("complete", "failed")
-                        or any(x["template"] != reviewed["template"] or _day(x["day"]) != _day(reviewed["day"])
-                               for x in (job, item))):
-                    raise stale
-            at = ids.index(assignment_id)
-            slot, order = jobs[at], built[at]["work_order"]
-            if (slot["status"] != "failed" or slot.get("source") not in ("generate", "generate_fallback", "retry")
-                    or slot["template"] not in (*lesson_collection.CORE, *lesson_collection.FORMATS)
-                    or order.get("package_mode") != mode or order.get("prepared") or order.get("quarantined")
-                    or order.get("source_assignment_id") or order.get("week_version_profile")):
-                raise stale
-        except PackProblem:
-            raise
-        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
-            raise stale from None
-
-        cur.execute("""SELECT a.assignment_id, a.work_order, a.work_order_id, a.assigned_date, a.output_template_id
-                       FROM assignments a WHERE a.assignment_id=%s AND a.plan_id=%s AND a.teacher_id=%s AND a.class_id=%s
-                         AND a.status='failed' AND a.source_assignment_id IS NULL AND a.prepared_at IS NULL
-                         AND a.visibility='private' AND a.approval_status='unreviewed' AND a.approved_at IS NULL
-                         AND COALESCE(a.use_count,0)=0
-                       FOR UPDATE""", (assignment_id, plan_id, teacher_id, class_id))
-        source = cur.fetchone()
-        if (not source or source["work_order"] != json.loads(json.dumps(_work_order_for_storage(order), default=str))
-                or source["work_order_id"] != order["work_order_id"]
-                or source["output_template_id"] != order["output_template_id"]
-                or str(source["assigned_date"]) != str(order.get("_assigned_date"))):
-            raise stale
-        cur.execute("""SELECT 1 FROM assignments WHERE source_assignment_id=%s AND teacher_id=%s
-                       UNION ALL SELECT 1 FROM assignment_reuses WHERE assignment_id=%s LIMIT 1""",
-                    (assignment_id, teacher_id, assignment_id))
-        if cur.fetchone():
-            raise PackProblem("This material has linked copies or another class use. Review it before trying again.")
-        sheets = {s["id"]: s for s in _sheets(cur, teacher_id, class_id, [plan_id])}
-        if assignment_id not in sheets or why_kept(sheets[assignment_id]):
-            raise PackProblem("This material is already in use. Review its saved versions first.")
-        if any(s["busy"] for s in sheets.values()):
-            raise PackProblem("Wait for the current package jobs to finish before retrying.")
+        eligible = _retry_candidates(cur, plan, room, plan_id, teacher_id, class_id, [assignment_id], lock=True)
+        if assignment_id not in eligible:
+            raise PackProblem("This material changed, is in use or cannot be retried. Refresh the pack and review it.")
+        at, _, order = eligible[assignment_id]
+        data = plan["plan_data"]
+        progress = data["generation_progress"]
+        jobs, shown = progress["materials"], progress["assignments"]
+        slot = jobs[at]
         launch_limits.check_pack_cap(teacher_id, plan_id, conn)
         credit_manager.check_generation_funds(order)
         new_id = create_pending_assignment(order, assigned_date=order.get("_assigned_date"), connection=conn)

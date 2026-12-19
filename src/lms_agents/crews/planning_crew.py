@@ -806,8 +806,11 @@ Respond with ONLY the JSON object."""
     if package_request:
         # The general planner asks a writer to select one work order per day. Package jobs
         # come from the teacher's selections and must never be chosen by the writer.
+        from src.lms_agents.tools.unit_author import visual_direction
+        visuals = visual_direction(package_request, days, grade, subject, hidden_note)
         schedule = {d: (week_start + timedelta(days=DAY_NAMES.index(d))).isoformat() for d in days}
         user = f"""{package_request.prompt(days)}
+{visuals}
 CLASS SUBJECT: {subject}
 GRADE: {grade}
 TEACHING DATES: {json.dumps(schedule)}
@@ -1476,6 +1479,8 @@ def _build_plan_work_orders(
                     work_order["activity_directions"] = directions
                 if mode == "unit" and (sequence := lesson_collection.unit_sequence(plan_data, day, template)):
                     work_order["unit_sequence"] = sequence
+                    if template == "homework_packet" and (nights := lesson_collection.packet_nights(plan_data)):
+                        work_order["packet_nights"] = nights
                 fresh = True
                 expected = "worksheet" if template == "student_slides" or template in textbook_sheets.JOBS else template
                 if work_order.get("output_template_id") != expected:

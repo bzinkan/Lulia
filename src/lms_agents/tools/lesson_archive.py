@@ -24,6 +24,28 @@ class File:
     material: Material
     teacher: bool
     board_pages: int = 0
+    rectangle_record: dict | None = None
+
+
+def _rectangle_sheets(kit):
+    """Use only the approved dimensions on ordinary illustrated math worksheets."""
+    from src.lms_agents.tools import lesson_collection, rectangle_plate
+    from src.lms_agents.tools.assessment_plan import subject_family
+
+    records = []
+    for material in kit.materials:
+        if material.template != "worksheet" or material.profile:
+            continue
+        order = material.row.get("work_order") or {}
+        if (order.get("package_mode") != "unit" or not order.get("illustrate_worksheet")
+                or subject_family(order.get("subject"), order.get("course_name")) != "math"):
+            continue
+        table = lesson_collection.table_fields(order.get("lesson_collection"))
+        if not table or table["record"] in records or not rectangle_plate.supports(table):
+            continue
+        records.append(table["record"])
+        yield File(f"Class files/Shared diagrams/{len(records):02d} Rectangle grids.pdf",
+                   material, False, rectangle_record={"record": table["record"]})
 
 
 def files(kit: Kit, teacher: bool):
@@ -49,6 +71,7 @@ def files(kit: Kit, teacher: bool):
             else:
                 suffix = "filled" if kind == "key_terms" else "key"
                 yield File(f"Private/Keys/{name} {suffix}.pdf", m, True)
+    yield from _rectangle_sheets(kit)
 
 
 _CUES = {
@@ -169,6 +192,9 @@ def _teacher_plan(kit: Kit):
 def _private_index(kit: Kit):
     lines = ["Private teacher kit", "", "Share only the files you choose from Class files.",
              "Review the keys before use. Keep this archive and the Private folder to yourself."]
+    if any(_rectangle_sheets(kit)):
+        lines += ["", "Print the rectangle grids in Shared diagrams for tracing, shading and labeling.",
+                  "Use the sheet that matches the table for that day. Check which aids the quiz allows."]
     if any(m.template == "teacher_guide" for m in kit.materials):
         lines += ["", "When a guide calls for board pictures, open its Board pictures PDF in Guides.",
                   "Project one page at a time. Keep the guide itself private."]
@@ -217,7 +243,9 @@ def archive(kit: Kit, teacher: bool) -> bytes:
             # Draw diagrams and slides before starting the PDF browser. Some renderers start Playwright.
             for item in items:
                 check_time()
-                if item.path.endswith(".pptx"):
+                if item.rectangle_record:
+                    pending.append((item, None))
+                elif item.path.endswith(".pptx"):
                     put(item.path, _slides(item))
                 else:
                     html = _letter_pages(item)
@@ -244,7 +272,14 @@ def archive(kit: Kit, teacher: bool) -> bytes:
                         page.set_default_timeout(6000)
                         for item, html in pending:
                             check_time()
-                            put(item.path, _pdf(page, html, item))
+                            if item.rectangle_record:
+                                from src.lms_agents.tools import rectangle_plate
+                                sheet = rectangle_plate.render(item.rectangle_record, page=page)
+                                if not sheet:
+                                    raise Unavailable("Check the rectangle dimensions before printing.")
+                                put(item.path, sheet)
+                            else:
+                                put(item.path, _pdf(page, html, item))
                     finally:
                         browser.close()
         if buffer.tell() > MAX_BYTES:

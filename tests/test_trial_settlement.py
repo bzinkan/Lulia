@@ -134,3 +134,98 @@ def test_a_second_broker_sees_the_pending_reservation():
     finally:
         first.close()
         second.close()
+
+
+UNIT_LIMITS = {"calibration": 500_000, "writing": 31_750_000, "visual": 20_750_000, "checking": 47_000_000}
+
+
+def test_unit_opt_in_reallocates_only_unused_calibration_with_no_new_funds(db):
+    prior(db)
+    assert guard.reserve_checked(db, "writing", "old", trial.CAPS["writing"], BALANCE)
+    assert guard.reserve_checked(db, "calibration", "access", UNIT_LIMITS["calibration"], BALANCE)
+    assert guard.reserve_checked(db, "visual", "layout", trial.CAPS["visual"], BALANCE)
+    assert guard.reserve_checked(db, "checking", "held", CAP - BUFFERED, BALANCE)
+    old = db.execute("SELECT * FROM costs ORDER BY id").fetchall()
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_checked(db, "writing", "unit", 1, BALANCE)
+    for stage, extra in (("writing", 6_750_000), ("visual", 750_000), ("checking", 2_000_000)):
+        assert guard.reserve_unit_checked(db, stage, "unit-" + stage, extra, BALANCE)
+    for stage in UNIT_LIMITS:
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_unit_checked(db, stage, "over-" + stage, 1, BALANCE * 5)
+    assert guard.exposure(db) == UNIT_LIMITS
+    assert sum(guard.exposure(db).values()) == BALANCE
+    assert db.execute("SELECT * FROM costs WHERE id NOT LIKE 'unit-%' ORDER BY id").fetchall() == old
+    assert db.execute("SELECT id, liability FROM package_settlements").fetchall() == [(IDENTIFIER, BUFFERED)]
+    assert trial.CAPS == {"calibration": 10_000_000, "writing": 25_000_000, "visual": 20_000_000, "checking": CAP}
+
+
+def test_unused_stage_caps_never_increase_the_unit_transfer(db):
+    assert guard.reserve_unit_checked(db, "writing", "text", 33_000_000, BALANCE)
+    assert guard.reserve_unit_checked(db, "checking", "qa", 46_500_000, BALANCE)
+    # No images, no calibration usage. Neither remainder can extend the transfer.
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", "more", 1, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "checking", "other", 1, BALANCE)
+    assert guard.reserve_unit_checked(db, "visual", "pictures", 20_000_000, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "visual", "extra", 1, BALANCE)
+
+
+def test_declined_or_duplicate_unit_request_does_not_switch_the_ledger(db):
+    prior(db)
+    assert not guard.reserve_unit_checked(db, "checking", IDENTIFIER, 1, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", "new", 1, BUFFERED)
+    assert trial.reserve(db, "calibration", "still-legacy", 500_001, BALANCE)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "writing", "new", 1, BALANCE)
+    assert guard.reserve_checked(db, "calibration", "legacy", 9_499_999, BALANCE)
+    assert not db.execute("SELECT 1 FROM costs WHERE id='new'").fetchone()
+
+
+def test_other_brokers_cannot_reuse_transferred_funds_or_borrow_unit_limits():
+    uri = "file:unit_guard?mode=memory&cache=shared"
+    first = sqlite3.connect(uri, uri=True)
+    second = sqlite3.connect(uri, uri=True)
+    try:
+        first.execute("CREATE TABLE costs (id TEXT PRIMARY KEY, stage TEXT, reserved INTEGER, result TEXT)")
+        assert guard.reserve_unit_checked(first, "writing", "unit", 1, BALANCE)
+        assert not trial.reserve(second, "writing", "unit", 1, BALANCE)
+        assert not guard.reserve_checked(second, "writing", "unit", 1, BALANCE)
+        with pytest.raises(ValueError, match="unit"):
+            trial.reserve(second, "calibration", "old-broker", 500_001, BALANCE)
+        assert guard.reserve_checked(second, "calibration", "within-both", 500_000, BALANCE)
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_checked(second, "calibration", "extra", 1, BALANCE)
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_checked(second, "writing", "old-limit", trial.CAPS["writing"], BALANCE)
+        assert guard.reserve_unit_checked(first, "writing", "new-limit", trial.CAPS["writing"], BALANCE)
+        with pytest.raises(ValueError, match="exhausted"):
+            guard.reserve_checked(second, "visual", "other-stage", 1, BALANCE)
+    finally:
+        first.close()
+        second.close()
+
+
+def test_unit_reservations_still_require_intact_receipts_and_promotional_funds(db):
+    prior(db)
+    assert guard.reserve_unit_checked(db, "visual", "unit", 1, BUFFERED + 1)
+    with pytest.raises(ValueError, match="exhausted"):
+        guard.reserve_unit_checked(db, "checking", "another", 1, BUFFERED + 1)
+    with db:
+        db.execute("UPDATE costs SET result='{}' WHERE id=?", (IDENTIFIER,))
+    with pytest.raises(ValueError, match="receipt changed"):
+        guard.reserve_unit_checked(db, "checking", "another", 1, BALANCE)
+
+
+@pytest.mark.parametrize("change", ["DELETE FROM trial_allocation", "UPDATE trial_allocation SET profile='unknown'"])
+def test_unrecognized_allocation_cannot_reopen_calibration(db, change):
+    assert guard.reserve_unit_checked(db, "writing", "first", 1, BALANCE)
+    with db:
+        db.execute(change)
+    for reserve in (trial.reserve, guard.reserve_checked, guard.reserve_unit_checked):
+        with pytest.raises(ValueError, match="Unknown trial allocation"):
+            reserve(db, "calibration", "next", 1, BALANCE)
+    assert db.execute("SELECT id FROM costs").fetchall() == [("first",)]

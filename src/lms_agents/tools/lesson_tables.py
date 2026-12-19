@@ -109,6 +109,9 @@ def issue(order, content):
         if rows not in records:
             records.append(rows)
     if records:
+        from src.lms_agents.tools import rectangle_grid
+        if problem := rectangle_grid.issue(order.get("lesson_collection"), content):
+            return problem
         for index, table in enumerate(_tables(content), 1):
             results = [_agrees(table, record) for record in records]
             if False in results and True not in results:

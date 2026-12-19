@@ -894,6 +894,7 @@ export default function CreatePage() {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
               }}
               placeholder={draft ? (draft.mode === 'unit' ? 'Five days on ecosystems with food webs, vocabulary cards and a Friday quiz' : 'Teach unit rates with a double number line and guided practice')
+                : offerPackage && bundle.mode !== 'off' ? 'Enter a topic or standard, or try “Create a five-day unit on the water cycle”'
                 : fresh ? skillTopic || 'A topic, a standard code, or attach a sheet like the one you want'
                 : 'Ask a follow-up, say what to change, or attach a sheet'} />
             {videoEnabled && !draft && <p id="cw-video-help" className="text-xs" style={{ color: 'var(--text-mid)' }}>

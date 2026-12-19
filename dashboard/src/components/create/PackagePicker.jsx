@@ -22,7 +22,7 @@ export default function PackagePicker({ draft, change, disabled }) {
         </button>)}
     </div>
     {draft && <>
-      <p>Describe your {mode} below. Review the plan before Lulia builds the materials.</p>
+      <p role="status">Preview and edit your {mode} in Week Plan. Lulia builds the materials after you approve the plan.</p>
       <div className="cw-package-fields">
         <label>First day<input type="date" value={draft.date} onChange={e => change({date:e.target.value})} /></label>
         {mode === 'unit' && <label>Length<select value={draft.days} onChange={e => change({days:Number(e.target.value)})}>
@@ -53,7 +53,9 @@ export default function PackagePicker({ draft, change, disabled }) {
       {hasSheet && <details className="cw-package-choices" key={draft.suggestSupport ? 'requested' : 'optional'}
         open={draft.suggestSupport || undefined}>
         <summary>Adapted worksheets · {draft.profiles.length || 'Choose supports'}</summary>
-        <p>Choose what students need. Leave names out of your request.</p>
+        <p>{draft.suggestSupport && !draft.profiles.length
+          ? 'Choose the supports you want for separate copies. You can also choose them in the preview.'
+          : 'Leave student names out of your request.'}</p>
         <div>{Object.entries(supportProfiles).map(([id,label]) =>
           <label key={id}><input type="checkbox" checked={draft.profiles.includes(id)}
             onChange={() => change({profiles:toggle(draft.profiles,id)})} />{label}</label>)}</div>

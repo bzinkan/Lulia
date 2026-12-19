@@ -6,6 +6,14 @@ Development branch · December 19, 2026 · [Draft PR 229](https://github.com/bzi
 
 ## What teachers can try in this branch
 
+### Five-day generation check
+
+A fictional fourth-grade class requested a complete garden measurement unit. Desktop and phone browser tests captured matching request and approval bodies with simulated responses. The captured bodies went separately through an authenticated local API, real Inngest queue and grant-limited OpenAI transport. The planner preserved the four measurements on all five days. Before approval there were zero assignments. Approval started 36 jobs across 12 formats. The live run reached 31 completed jobs, including one with a blocking review. Five writing jobs remained unresolved at the spending stop. No live package was released.
+
+The check exposed a five-meter edge drawn with four intervals, a quiz timing mismatch and a homework schedule that extended past Thursday. Regression tests cover [exact named grids](../tests/test_rectangle_grid.py), [the shared printable](../tests/test_rectangle_plate.py), [approval and timing](../tests/test_package_activity_guidance.py), [homework nights](../tests/test_packet_selected_nights.py) and [retrying a blocked original](../tests/test_pack_retry_blocked.py). A separate local rendering exercise used corrected content, five test fixtures and simulated model checks. It is evidence for file delivery only. A fully live repeat and independent teacher review are still required.
+
+### Teacher walkthrough
+
 Start in **Create** with one request for a complete lesson or a two-to-five-day unit. [Follow the package walkthrough](CREATE_PACKAGES.md) to inspect the grade-band sample, adjust dates and supports, approve the outline and download separate class and teacher files.
 
 1. In **Week Plan**, choose a lesson or a unit, then open a day in the preview. Edit the objective, terms, example, fact, source, illustration directions and scoring evidence. Choose teaching and student slides, a guide, guided notes, study materials, assessments and selected support copies. See [package checks](../tests/test_complete_week_package.py). Save the outline and approve the resulting revision. Artwork and final pages come after approval.

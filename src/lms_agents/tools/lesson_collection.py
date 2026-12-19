@@ -285,6 +285,25 @@ def activity_directions(day, template):
     return [detail for named, detail in matches if named == any(m[0] for m in matches)][:2]
 
 
+def packet_nights(data):
+    """Use explicit homework days from a new outline. Leave ambiguous older packets alone."""
+    nights = []
+    positions = ("mon", "tue", "wed", "thu", "fri")
+    days = data.get("daily_plans", [])
+    if not 1 <= len(days) <= 5:
+        return []
+    previous = -1
+    for day in days:
+        key, task = day.get("day"), day.get("homework")
+        if (day.get("package_schedule") != 1 or key not in positions or positions.index(key) <= previous
+                or not isinstance(task, str) or not task.strip()):
+            return []
+        previous = positions.index(key)
+        if not re.match(r"^(?:none|no homework|no assignment|no packet|n/a)(?:\s*$|[.!:])", task.strip(), re.I):
+            nights.append(key)
+    return nights
+
+
 def unit_sequence(data, current_day, template):
     """Only cumulative materials need other days. An early quiz must not test future learning."""
     if template not in ("quiz_test", "homework_packet", "study_guide", "key_terms", "vocab_cards"):

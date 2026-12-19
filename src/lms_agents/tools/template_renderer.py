@@ -1087,7 +1087,8 @@ def _render_scaffolds(content: dict, answer_key: bool = False, *, packet=False) 
 # ---------------------------------------------------------------------------
 _CODE_PREFIX_RE = re.compile(r"^CCSS\.(Math\.Content\.|ELA-Literacy\.|Math\.|ELA\.)?", re.IGNORECASE)
 DAY_LABELS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday Review")
-PACKET_DAYS = 5
+PACKET_WEEK = ("mon", "tue", "wed", "thu", "fri")
+PACKET_DAYS = len(PACKET_WEEK)
 GLOSSARY_TEMPLATES = ("homework_packet", "study_guide")
 SHEET_FAMILY = ("worksheet", "warm_up", "exit_ticket", "quiz_test", "task_cards", "homework_packet", "study_guide",
                 "reading_comprehension", "graphic_organizer", "writing_prompts", "key_terms")
@@ -1109,15 +1110,24 @@ def packet_day_plan(n: int, days: int = PACKET_DAYS) -> list[int]:
     return [s for s in (base + (1 if i < extra else 0) for i in range(days)) if s > 0]
 
 
-def packet_days(questions: list) -> list[dict]:
-    """The nights of a packet: [{index, label, review, questions}]. The fifth
-    group, when there is one, is the Friday Review."""
+def packet_night_codes(nights) -> tuple[str, ...]:
+    """Accept only an ordered subset of school nights. Older packets use the full week."""
+    if isinstance(nights, list) and 1 <= len(nights) <= PACKET_DAYS:
+        selected = [code for code in PACKET_WEEK if code in nights]
+        if selected == nights:
+            return tuple(selected)
+    return PACKET_WEEK
+
+
+def packet_days(questions: list, nights: list[str] | None = None) -> list[dict]:
+    """Keep consecutive page numbers even when the plan skips weekdays."""
+    codes = packet_night_codes(nights)
     out, pos = [], 0
-    for i, size in enumerate(packet_day_plan(len(questions))):
+    for i, size in enumerate(packet_day_plan(len(questions), len(codes))):
         out.append({
             "index": i + 1,
-            "label": DAY_LABELS[i] if i < len(DAY_LABELS) else f"Day {i + 1}",
-            "review": i == PACKET_DAYS - 1,
+            "label": DAY_LABELS[PACKET_WEEK.index(codes[i])],
+            "review": codes[i] == "fri",
             "questions": list(questions[pos:pos + size]),
         })
         pos += size
@@ -1126,7 +1136,7 @@ def packet_days(questions: list) -> list[dict]:
 
 def packet_schedule_issues(content: dict) -> list[str]:
     """Compare explicit scheduling instructions with the actual printable nights."""
-    days = packet_days(content.get("questions") or [])
+    days = packet_days(content.get("questions") or [], content.get("packet_nights"))
     issues = []
     words = "zero one two three four five six seven eight nine ten".split()
     for match in re.finditer(
@@ -1144,7 +1154,7 @@ def packet_schedule_issues(content: dict) -> list[str]:
             if not isinstance(question, dict):
                 continue
             # Only a standalone heading is a scheduling claim. A story can mention any day.
-            label = re.match(r"\s*(Monday|Tuesday|Wednesday|Thursday|Friday)(?: Review)?[.:]\s+",
+            label = re.match(r"\s*(Monday|Tuesday|Wednesday|Thursday|Friday)(?: Review)?\s*[.:·]\s+",
                              str(question.get("question_text") or ""), re.I)
             if label and label[1].lower() != day["label"].split()[0].lower():
                 issues.append(f"Question {question.get('question_number', '')} has a weekday heading "
@@ -2805,17 +2815,14 @@ def render_anchor_chart(content: dict, config: dict, answer_key: bool = False) -
 
 
 def render_homework_packet(content: dict, config: dict, answer_key: bool = False) -> str:
-    """Weekly homework packet: a cover page (the week at a glance, the parent
-    note, word bank and scaffolds), then one page per night (Monday-Thursday +
-    Friday Review, see `packet_day_plan`), each with the band, the name bar and
-    a day header carrying the night's standards in plain language; the parent
-    signature closes the last night. The key is one document grouped by night
-    with per-night and grand point totals."""
+    """Print a weekly overview followed by one page per selected homework night.
+    Each page names the day and explains its standards. The last night includes
+    the parent signature. The key groups answers and point totals by night."""
     title = content.get("title", "Homework Packet")
     instructions = content.get("instructions", "")
     questions = content.get("questions", []) or []
     glossary = standards_glossary(content)
-    days = packet_days(questions)
+    days = packet_days(questions, content.get("packet_nights"))
     n = len(days)
     all_codes = _codes_in(questions)
     kicker = config.get("name") or "Homework Packet"

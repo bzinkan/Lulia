@@ -2113,6 +2113,35 @@ Respond with ONLY the JSON object."""
         {"type": "text", "text": _CONTENT_STATIC_RULES, "cache_control": {"type": "ephemeral"}},
         {"type": "text", "text": system},
     ]
+    from src.lms_agents.tools import unit_author
+    from src.lms_agents.tools import rectangle_grid
+    shared = work_order.get("lesson_collection")
+    if unit_author.structured(work_order):
+        # All needed values are on the approved record. Keep history, standards,
+        # class supports, teaching constraints and prior corrections in the user message.
+        system_blocks = [{"type": "text", "text": unit_author.instructions(work_order)}]
+        user = f"""Write {question_count} items for {work_order.get('delivery') or template_id}, grade {grade} {subject}.
+Topic: {topic}. Stay within its scope. Difficulty counts: {json.dumps(difficulty)}
+{standards_label}
+{standards_text}
+{alignment_rule}
+{grade_line.writer_block(curriculum_output.get("grade_line"))}{create_catalog.teaching_direction(work_order)}
+{step_block}{kb_context}{brief_section}{style_section}{teacher_revision_section}{revision_section}{history_exclusion}
+{practice_clues.writer_block(template_id)}
+Follow the developmental limits and required scaffolds. Put scaffolds in the top-level scaffolds object.
+Use the shared record as the sole source of data. Ask for different reasoning on distinct items.
+Keep the title short. Give brief student directions. Never include private keys in questions.
+Use an actual supported visual only where the format can print it. Return only the JSON object."""
+    elif template_id == "quiz_test" and work_order.get("package_mode") == "unit":
+        # Keep the full assessment contract. Named rows can supply the geometry,
+        # but never place computed measurements on the student's quiz.
+        user += rectangle_grid.guidance(shared)
+    if template_id == "homework_packet" and (nights := work_order.get("packet_nights")):
+        from src.lms_agents.tools.template_renderer import packet_day_plan
+        distribution = dict(zip(nights, packet_day_plan(question_count, len(nights))))
+        user += ("\nPrinted homework schedule with exact item counts in order: " + json.dumps(distribution)
+                 + ". Use the related lesson for each night. The renderer prints the headings. "
+                   "Do not write weekday headings, a different schedule or repeat model examples.")
     with usage_context(agent="content", retry_call=bool(prior_content)):
         # Long checked quizzes also carry a citation, answer and scoring notes for each question.
         budget = max(8192, 320 * _source_sheet_count(work_order),
@@ -2130,6 +2159,8 @@ Respond with ONLY the JSON object."""
     elif not isinstance(result, dict):
         result = {"title": _fallback_title, "raw_content": str(response)}
 
+    if work_order.get("package_mode") == "unit" and shared:
+        rectangle_grid.bind(shared, result)
     # Derive count pictures from the visible table before it goes to the checker.
     if template_id == "worksheet":
         from src.lms_agents.tools.visual_renderer import table_quantities
@@ -2208,6 +2239,9 @@ Respond with ONLY the JSON object."""
             log.info(f"[Content Agent] choices: {change}")
     for change in tidy_picture_choices(result):
         log.info(f"[Content Agent] picture choices: {change}")
+    result.pop("packet_nights", None)
+    if template_id == "homework_packet" and work_order.get("packet_nights"):
+        result["packet_nights"] = work_order["packet_nights"]
     log.info(f"[Content Agent] Generated: {result.get('title', 'untitled')}")
     return result
 
@@ -2291,6 +2325,10 @@ def _package_key_issues(order, content, rubric):
 def run_rubric_agent(client: OpenAIMessagesClient, work_order: dict, content_output: dict) -> dict:
     """Create answer key and scoring guide matching the generated content."""
     log.info("[Rubric Agent] Creating answer key...")
+
+    from src.lms_agents.tools import unit_author
+    if key := unit_author.practice_key(work_order, content_output):
+        return key
 
     if work_order.get("collection_item") == "vocab_cards":
         # Both copies print the same public definitions. A second independent
@@ -3216,6 +3254,8 @@ def prepare_generation(work_order: dict) -> dict:
     """Phase 1: curriculum lookup + pre-fetch (KB/exemplars/style/textbook/
     context) + pedagogy brief. Returns a JSON-serializable context for the loop."""
     is_interactive = bool(work_order.get("interactive_template_id"))
+    from src.lms_agents.tools import unit_brief
+    approved = unit_brief.for_order(work_order) if work_order.get("package_mode") == "unit" else None
     max_qa_retries = 0 if is_interactive else QA_MAX_RETRIES
     client = _get_client()
     # The question count and its difficulty split are settled before the brief
@@ -3261,6 +3301,10 @@ def prepare_generation(work_order: dict) -> dict:
 
     if is_interactive:
         pedagogy_brief = None
+    elif (approved and not (kb_chunks or reference_exemplars or curriculum_context)
+          and (not class_intel_prompt or class_intel_prompt == (
+              f"Class: {work_order['grade_level']} {work_order['subject']}\nPacing: On Track"))):
+        pedagogy_brief = approved
     else:
         pedagogy_brief = generate_brief(
             work_order=work_order,

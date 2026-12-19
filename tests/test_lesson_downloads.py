@@ -15,6 +15,29 @@ from tests.test_billing_isolation import accounts
 from tests.test_database_isolation import isolated
 
 
+def test_approved_rectangle_tables_share_one_class_sheet_without_private_data():
+    rows = [["Plot", "Length in meters", "Width in meters"], ["A", 4, 2], ["B", 6, 3]]
+    order = dict(package_mode="unit", subject="Math", illustrate_worksheet=True,
+                 lesson_collection={"record": rows, "caption": "PRIVATE", "example": "PRIVATE"})
+    days = ("mon", "tue", "wed", "thu", "fri")
+    materials = [lesson_downloads.Material(day, "worksheet", {"work_order": deepcopy(order)}) for day in days]
+    kit = lesson_downloads.Kit({"week_start_date": "2027-01-11"}, materials, "1")
+    status = lesson_archive.summary(kit)
+    assert status["class_files"] == status["handouts"] == 6
+    assert status["keys"] == 5
+    for private in (True, False):
+        plates = [f for f in lesson_archive.files(kit, private) if f.rectangle_record]
+        assert len(plates) == 1 and plates[0].rectangle_record == {"record": rows}
+        assert plates[0].path == "Class files/Shared diagrams/01 Rectangle grids.pdf"
+    materials[-1].row["work_order"]["lesson_collection"]["record"][1][1] = 5
+    assert len(list(lesson_archive._rectangle_sheets(kit))) == 2
+    materials[-1].profile = "504_extended_time"
+    assert len(list(lesson_archive._rectangle_sheets(kit))) == 1
+    for m in materials:
+        m.row["work_order"]["illustrate_worksheet"] = False
+    assert not list(lesson_archive._rectangle_sheets(kit))
+
+
 def _data():
     orders = [week_materials.order(k, [], 1) for k in lesson_collection.CORE]
     days = [{"day": "mon", "title": "Meadow", "date": "2026-12-14", "topic": "Meadow",

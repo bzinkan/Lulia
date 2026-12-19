@@ -13,8 +13,13 @@ import json
 import re
 import sqlite3
 
-from scripts.ab_model_trial import CAPS
+from scripts.ab_model_trial import CAPS, UNIT_ALLOCATION, unit_allocation_active
 from src.lms_agents.config.pricing import llm_price_per_mtok
+
+# One shared transfer from calibration for the five-day unit, in microdollars.
+# A table-based lesson may need no image jobs. Only the transferred amount
+# can follow the unit's actual mix of writing, visual and independent review.
+_UNIT_TRANSFER = 9_500_000
 
 # The package broker uses standard text pricing, no tools or service-tier premium.
 # A change to the price table requires an explicit review of historical costs.
@@ -98,6 +103,16 @@ def exposure(db: sqlite3.Connection) -> dict[str, int]:
 
 
 def reserve_checked(db: sqlite3.Connection, stage: str, key: str, amount: int, available: int) -> bool:
+    """Keep the original caps and respect any calibration funds already transferred."""
+    return _reserve_checked(db, stage, key, amount, available, unit=False)
+
+
+def reserve_unit_checked(db: sqlite3.Connection, stage: str, key: str, amount: int, available: int) -> bool:
+    """Opt into the five-day unit allocation on the existing trial ledger."""
+    return _reserve_checked(db, stage, key, amount, available, unit=True)
+
+
+def _reserve_checked(db, stage, key, amount, available, *, unit):
     """Commit the maximum before dispatch. A duplicate must never dispatch again."""
     if (stage not in CAPS or not isinstance(key, str) or not key.strip() or
             type(amount) is not int or amount <= 0 or type(available) is not int or available <= 0):
@@ -106,11 +121,21 @@ def reserve_checked(db: sqlite3.Connection, stage: str, key: str, amount: int, a
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM costs WHERE id=?", (key,)).fetchone():
             return False
+        active = unit_allocation_active(db)
+        caps = CAPS
+        if unit or active:
+            caps = CAPS | {"calibration": CAPS["calibration"] - _UNIT_TRANSFER}
         db.execute("""CREATE TABLE IF NOT EXISTS package_settlements (
                    id TEXT PRIMARY KEY, result_digest TEXT NOT NULL, liability INTEGER NOT NULL)""")
         used = _exposure(db, record=True)
         used[stage] += amount
-        if any(used[s] > cap for s, cap in CAPS.items()) or sum(used.values()) > min(available, sum(CAPS.values())):
+        transferred = sum(max(0, used[s] - cap) for s, cap in caps.items() if s != "calibration")
+        if (used["calibration"] > caps["calibration"] or transferred > (_UNIT_TRANSFER if unit else 0)
+                or sum(used.values()) > min(available, 100_000_000)):
             raise ValueError("Trial cap or verified promotional funds exhausted")
         db.execute("INSERT INTO costs(id, stage, reserved, result) VALUES (?, ?, ?, NULL)", (key, stage, amount))
+        if unit and not active:
+            # Commit the marker and first hold together. No independent balance.
+            db.execute("CREATE TABLE trial_allocation (profile TEXT PRIMARY KEY NOT NULL)")
+            db.execute("INSERT INTO trial_allocation(profile) VALUES (?)", (UNIT_ALLOCATION,))
     return True

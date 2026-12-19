@@ -148,6 +148,8 @@ def prepare(days, shape, request: PackageRequest):
             raise ValueError("A day is missing its focus, objective, teaching steps or success criteria. Try the preview again.")
         chosen = schedule[day["day"]]
         day["package_request"] = {"mode": request.mode}
+        # Replaying an older approved plan must still reproduce its work order signature.
+        day["package_schedule"] = 1
         day["asked_materials"] = {"add": [k for k in collection.CORE if k in chosen],
                                   "drop": [k for k in collection.CORE if k not in chosen]}
         day["collection_additions"] = [k for k in collection.FORMATS if k in chosen]

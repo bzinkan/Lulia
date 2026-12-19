@@ -2092,6 +2092,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
               {generatedAssignments.map(item => {
                 const isComplete = item.status === 'complete';
                 const ready = isComplete && !item.release_blocked;
+                const retryBlocked = isComplete && item.release_blocked && item.can_retry_blocked === true
+                  && ['complete', 'partial'].includes(pack?.status);
+                const retryFailed = item.status === 'failed' && ['partial', 'failed'].includes(pack?.status);
                 const anyBusy = Object.entries(artifactBusy).some(([key, value]) => (
                   value && key.startsWith(`${item.assignment_id}:`)
                 ));
@@ -2113,16 +2116,23 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                       {item.release_blocked ? 'Needs review' : item.status}
                     </span>
                   </div>
-                  {packageMode && item.status === 'failed' && item.assignment_id && ['partial','failed'].includes(pack?.status) && (
+                  {item.release_blocked && (
+                    <p className="mt-3 text-sm">
+                      {retryBlocked
+                        ? 'A quality check found a problem. Retry just this material for a fresh check. Your original stays saved.'
+                        : item.template === 'quiz_test'
+                          ? 'Open the assessment to review flagged questions and recheck the answer key before sharing.'
+                          : 'A quality check found a problem. Review this material before sharing.'}
+                    </p>
+                  )}
+                  {packageMode && item.assignment_id && (retryFailed || retryBlocked) && (
                     <button type="button" className="action-secondary mt-3 rounded-xl px-3 py-2 text-sm font-bold"
-                      disabled={packBusy || planningBusy}
+                      disabled={packBusy || planningBusy || anyBusy}
                       onClick={() => changePack('retry/' + encodeURIComponent(item.assignment_id) + '?class_id=' + encodeURIComponent(activeClassId))}>
-                      Retry this material
+                      {retryBlocked ? 'Retry and recheck this material' : 'Retry this material'}
                     </button>
                   )}
-                  {item.release_blocked ? (
-                    <p className="mt-3 text-sm">Open the assessment to review flagged questions and recheck the answer key before sharing.</p>
-                  ) : !['teacher_guide', 'slide_deck', 'key_terms'].includes(item.template) && (
+                  {ready && !['teacher_guide', 'slide_deck', 'key_terms'].includes(item.template) && (
                     <div className="mt-3">
                       <QualityScorecard quality={item.quality} />
                     </div>
@@ -2141,7 +2151,9 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                       <Link href={`/assignments/${item.assignment_id}${fromNextWeek(weekDate)}`}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                         style={{ background: 'var(--warm-card)', color: 'var(--text-mid)', border: '1px solid var(--border)' }}>
-                        <FileText className="w-3.5 h-3.5" /> {item.release_blocked ? 'Review assessment' : item.template === 'teacher_guide' ? 'Open' : 'Open/Edit'}
+                        <FileText className="w-3.5 h-3.5" /> {item.release_blocked
+                          ? item.template === 'quiz_test' ? 'Review assessment' : 'Review material'
+                          : item.template === 'teacher_guide' ? 'Open' : 'Open/Edit'}
                       </Link>
                       {!['teacher_guide', 'vocab_cards'].includes(item.template) && (
                         <a href={`/assignments/${item.assignment_id}${fromNextWeek(weekDate)}&view=teacher`}
@@ -2149,7 +2161,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                           {item.template === 'slide_deck' ? 'Teacher notes' : item.template === 'key_terms' ? 'Filled notes' : 'Review answer key'}
                         </a>
                       )}
-                      {item.template === 'teacher_guide' ? (
+                      {ready && item.template === 'teacher_guide' ? (
                         <button type="button" onClick={() => setBoardDay(dailyPlans.find(d => String(d.day || '').slice(0, 3).toLowerCase() === String(item.day || '').slice(0, 3).toLowerCase())
                           || { title: item.title, learning_objectives: [], procedures: [], guideId: item.assignment_id })}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
@@ -2171,7 +2183,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                           ))}
                         </div>
                       )}
-                      {item.template === 'student_slides' && (
+                      {ready && item.template === 'student_slides' && (
                         <ExportMenu assignmentId={item.assignment_id} studentSlidesOnly label="Student slides"
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-bold"
                           style={{ background: 'var(--warm-card)', color: 'var(--action-terracotta)', border: '1px solid var(--coral)' }} />
@@ -2191,7 +2203,7 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
                           {slides[item.assignment_id]?.busy ? 'Making slides…' : 'Make slides'}
                         </button>
                       ))}
-                      {actionsFor(item.template).map(({ id, label, icon: Icon }) => {
+                      {(!packageMode || !item.release_blocked) && actionsFor(item.template).map(({ id, label, icon: Icon }) => {
                         const key = `${item.assignment_id}:${id}`;
                         return (
                           <button key={id}

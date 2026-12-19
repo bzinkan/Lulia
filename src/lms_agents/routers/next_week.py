@@ -1145,6 +1145,7 @@ async def get_next_week(
     assignments = _merge_progress_metadata(pdata)
     _attach_versions(assignments, plan, teacher_id)
     refresh_assessment_status(assignments, teacher_id, plan["class_id"])
+    pack_changes.refresh_package_review(assignments, plan, teacher_id)
     for item in assignments:
         aid = item.get("assignment_id")
         # count_plan_terminal already writes the quality summary into progress;
@@ -1206,7 +1207,7 @@ async def change_built_pack(
 @limiter.limit("10/minute")
 async def retry_package_material(request: Request, plan_id: UUID, assignment_id: UUID, class_id: UUID,
                                  teacher_id: str = Depends(require_teacher)):
-    """Retry exactly one failed material with the work order already approved for this class."""
+    """Retry one failed or quality-blocked package material with the approved work order."""
     import inngest
     from src.lms_agents.crews.assignment_crew import mark_assignment_failed
     from src.lms_agents.inngest.client import inngest_client

@@ -21,6 +21,7 @@ from src.lms_agents.tools.model_roles import ROUTINE, COMPLEX, ADVANCED
 
 MODELS = (ROUTINE, COMPLEX, "gpt-6.2-astra", ADVANCED)
 CAPS = {"calibration": 10_000_000, "writing": 25_000_000, "visual": 20_000_000, "checking": 45_000_000}
+UNIT_ALLOCATION = "five-day-unit-v1"
 ROOT = Path(__file__).resolve().parents[1]
 INSTRUCTION = ("Produce a compact, ready-to-use K–12 resource in the requested format. "
                "Keep teacher-only answers and scripts separate. Include the actual tasks. "
@@ -50,6 +51,15 @@ def open_ledger(path):
     return db
 
 
+def unit_allocation_active(db):
+    """Read the opt-in under the same write lock as the next reservation."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_allocation'").fetchone():
+        return False
+    if [row[0] for row in db.execute("SELECT profile FROM trial_allocation")] != [UNIT_ALLOCATION]:
+        raise ValueError("Unknown trial allocation. Review the ledger.")
+    return True
+
+
 def reserve(db, stage, key, amount, available):
     """Commit before dispatch. Preserve the whole reservation even on unknown outcomes."""
     if stage not in CAPS or type(amount) is not int or amount <= 0 or type(available) is not int:
@@ -58,6 +68,8 @@ def reserve(db, stage, key, amount, available):
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM costs WHERE id=?", (key,)).fetchone():
             return False
+        if unit_allocation_active(db):
+            raise ValueError("This ledger uses the unit allocation. Use the checked reservation guard.")
         used = dict(db.execute("SELECT stage, SUM(reserved) FROM costs GROUP BY stage"))
         if (used.get(stage, 0) + amount > CAPS[stage] or
                 sum(used.values()) + amount > min(available, sum(CAPS.values()))):

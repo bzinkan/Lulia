@@ -131,6 +131,28 @@ def test_quiz_duration_uses_only_an_unambiguous_block_and_respects_a_teacher_ove
     assert not assessment_flow._quiz_block({**day, "procedures": [block, block]})
 
 
+def test_illustrated_quiz_and_homework_follow_the_new_outline_only():
+    from src.lms_agents.tools import assessment_flow
+    plan = _unit()
+    for d in plan["daily_plans"]:
+        assert d.pop("package_schedule") == 1
+        d["homework"] = "Practice two tasks."
+    last = plan["daily_plans"][-1]
+    last["homework"] = "None. The independent quiz is completed in class."
+    last["procedures"][3].update(phase="Independent application: illustrated quiz", duration_minutes=19)
+    assert not assessment_flow._quiz_block(last)
+    assert not collection.packet_nights(plan)
+    for d in plan["daily_plans"]:
+        d["package_schedule"] = 1
+    assert assessment_flow._quiz_block(last) == 19
+    jobs = {j["template"]: j["work_order"] for j in _orders(plan)}
+    assert jobs["quiz_test"]["assessment_plan"]["minutes"] == 19
+    assert collection.packet_nights(plan) == ["mon", "tue", "wed", "thu"]
+    assert jobs["homework_packet"]["packet_nights"] == ["mon", "tue", "wed", "thu"]
+    plan["daily_plans"][2]["homework"] = ""
+    assert not collection.packet_nights(plan)
+
+
 def test_quiz_timing_follows_selected_jobs_without_assuming_friday():
     plan = _unit("wed")
     assert "quiz today" in _refs(plan, "wed")["worksheet"]

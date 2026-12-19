@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One request for a teaching week** (2026-12-19). Create recognizes longer course names, instructional weeks, and named quiz days. An illustrated five-day preview plans visuals once. After approval, eligible jobs reuse the verified instructional constraints. Named rectangle grids come from the lesson table. Outlines with explicit homework nights keep those days in printed and Word packets. Week Plan can retry a private material with a blocking review while preserving the original and the other jobs.
+
 - **Early reading and world languages** (2026-12-19). Separate adult instructions from the words a child decodes. Keep explicitly oral short responses free of handwriting lines in printed and Word quizzes. Explain how to respond aloud in Google Forms and leave grading to the teacher. Preserve Spanish “Puedo” objectives, check Spanish quiz durations and give writers and reviewers the same expectations for model conversations.
 
 - **Five-day practice and quiz review** (2026-12-19). Check printed examples and sentence starters for answers before releasing practice or adapted copies. Limit help-only revisions to the affected fields. Keep the last study question with its checklist, leave writing lines on single-question explanation nights, match the quiz to its scheduled block and suppress duplicate grading guidance. Teacher download notes now identify the checks to perform without exposing checker text.

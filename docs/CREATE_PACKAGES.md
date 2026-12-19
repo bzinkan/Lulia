@@ -6,6 +6,12 @@ Select the class and open **Create**. Choose **Lesson** or **Unit**, or enter a 
 
 > Create a five-day fifth-grade unit on ecosystems with illustrated worksheets, teaching slides, vocabulary activities, differentiated assignments and a Friday quiz.
 
+For a lesson with exact data, try this in a grade 4 math class.
+
+> Create a complete five-day math unit on area and perimeter. Use this same table every day, including Friday’s quiz. Garden, length in meters, width in meters. Pond 6 by 4, Gate 5 by 3, Hill 8 by 2, Oak 7 by 3. Teach dimensions, perimeter, area, then comparison. Include illustrated worksheets. Assign homework Monday through Thursday.
+
+The app keeps the original request when it opens the package controls. Submitting the request prepares an outline. Approve once to start all selected jobs. Check the dates, quiz length, homework schedule and table before approval. No class post or grade transfer follows approval.
+
 1. Check the class, dates, print style and quiz day. The class supplies the instructional grade and subject. Pick the supports the class needs. The word “differentiated” opens the choices without assigning a profile to any student. Leave student names out.
 2. Open **12 formats** to remove anything you do not want. The sample in the side panel shows example layouts for this grade band. Use the controls to compare formats, enlarge the paper or inspect a slide. These fixed examples never start generation.
 3. Choose **Preview lesson** or **Preview unit**. The planner prepares a private, editable Week Plan. Making the outline uses a model. It does not generate the material jobs or publish anything. If the class already has a built week, edit it in Week Plan or choose later dates.
@@ -15,6 +21,10 @@ Select the class and open **Create**. Choose **Lesson** or **Unit**, or enter a 
 7. Review the results, paying particular attention to facts, label positions, answers and scoring. **Class files · ZIP** contains class handouts and public decks. **Private teacher kit · ZIP** adds the Word plan, teacher guides, answers, filled notes and separate adapted copies. Keep the entire teacher kit private.
 
 A guide that references numbered board pictures has a matching **Board pictures.pdf** in the same private Guides folder. Project one page at a time. The page numbers follow the guide, and spoken teaching prompts remain in the guide.
+
+**Shared diagrams** contains a printable comparison sheet for supported illustrated math worksheets. Give each rectangle a unique short name and a length and width in the same unit. The grid supports whole numbers from 1 through 20. Print the sheet once for repeated tables. Preview which diagrams students should have during a quiz.
+
+Choose **Retry this material** for a failed build or **Retry and recheck this material** for an eligible original with a blocking review. The new material replaces one slot in the package. The original stays in the teacher’s history. Used, edited, assigned or approved materials and those with dependent copies are protected. A retry can use generation credits.
 
 ### Default distribution
 

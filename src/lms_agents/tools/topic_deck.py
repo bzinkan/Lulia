@@ -153,6 +153,7 @@ RULES
 def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings: dict[str, str], plans: list[dict],
                  revision_notes: Optional[list[str]] = None, limits: str = "") -> tuple[list[dict], str]:
     from src.lms_agents.crews.assignment_crew import _CONTENT_STATIC_RULES
+    from src.lms_agents.tools import unit_author
     from src.lms_agents.tools.assignment_refiner import _constraints_block
 
     grade, subject = str(work_order.get("grade_level") or ""), str(work_order.get("subject") or "")
@@ -160,6 +161,11 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
         {"type": "text", "text": _CONTENT_STATIC_RULES, "cache_control": {"type": "ephemeral"}},
         {"type": "text", "text": (_PLAIN_RULES if work_order.get("no_standards") else _RULES) + "\n" + _constraints_block(constraints, grade, subject)},
     ]
+    if not plans and unit_author.table_deck(work_order):
+        # Exact table data is the visual source. Keep the entire deck schema and
+        # grade limits, without requesting a synthetic image on the other slides.
+        system[0]["text"] = unit_author.TABLE_SCHEMA
+        system[1]["text"] = system[1]["text"].replace(TEACHING_IMAGE_RULE, "")
     codes = [str(c) for c in work_order.get("standards_ids") or []]
     sections = [
         f"SLIDES\n- TOPIC: {work_order.get('topic')}\n- Grade: {grade or '?'}",
