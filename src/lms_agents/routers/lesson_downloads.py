@@ -34,21 +34,21 @@ def download_status(request: Request, plan_id: UUID, class_id: UUID, teacher_id:
 
 @router.get("/{plan_id}/downloads/{audience}.zip")
 @limiter.limit("12/minute")
-def download_kit(request: Request, plan_id: UUID, class_id: UUID, audience: Literal["class", "teacher"],
+def download_kit(request: Request, plan_id: UUID, class_id: UUID, audience: Literal["class", "practice", "teacher"],
                  revision: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
                  teacher_id: str = Depends(require_teacher)):
     if not _RENDERERS.acquire(blocking=False):
         return _error("Other packs are downloading. Please try again shortly.", 429)
     try:
         kit = lesson_downloads.load(plan_id, teacher_id, class_id)
-        if revision and revision != kit.revision:
+        if (revision or audience == "practice") and revision != kit.revision:
             return _error(_CHANGED)
-        data = lesson_archive.archive(kit, teacher=audience == "teacher")
+        data = lesson_archive.archive(kit, teacher=audience == "teacher", practice_only=audience == "practice")
         # No database lease held during rendering. Recheck ownership, approvals and versions
         # before sending a single byte, even if a correction only changed the teacher key.
         if lesson_downloads.load(plan_id, teacher_id, class_id).revision != kit.revision:
             return _error(_CHANGED)
-        label = "private-teacher-kit" if audience == "teacher" else "class-files"
+        label = {"teacher": "private-teacher-kit", "class": "class-files", "practice": "practice-only"}[audience]
         name = f"lulia-{kit.plan['week_start_date']}-{label}.zip"
         return Response(data, media_type="application/zip", headers={
             **_PRIVATE, "Content-Disposition": f'attachment; filename="{name}"'})

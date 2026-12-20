@@ -4,7 +4,7 @@ export function packEndpoint(planId, classId, audience, revision) {
   const query = new URLSearchParams({ class_id: classId });
   const path = '/api/v1/next-week/' + encodeURIComponent(planId) + '/downloads';
   if (audience == null) return path + '?' + query;
-  if (!['class', 'teacher'].includes(audience) || !/^[a-f0-9]{64}$/.test(revision)) {
+  if (!['practice', 'class', 'teacher'].includes(audience) || !/^[a-f0-9]{64}$/.test(revision)) {
     throw new Error('Refresh the file list.');
   }
   query.set('revision', revision);
@@ -12,9 +12,10 @@ export function packEndpoint(planId, classId, audience, revision) {
 }
 
 export function packName(audience, week) {
-  if (!['class', 'teacher'].includes(audience)) throw new Error('Select a download.');
+  if (!['practice', 'class', 'teacher'].includes(audience)) throw new Error('Select a download.');
   const tag = /^\d{4}-\d{2}-\d{2}$/.test(week) ? week + '-' : '';
-  return 'lulia-' + tag + (audience === 'teacher' ? 'private-teacher-kit' : 'class-files') + '.zip';
+  const label = { practice: 'practice-only', class: 'class-files', teacher: 'private-teacher-kit' };
+  return 'lulia-' + tag + label[audience] + '.zip';
 }
 
 function count(value, one, many) {
@@ -22,7 +23,13 @@ function count(value, one, many) {
 }
 
 export function packContents(info) {
+  // Older servers only report a class total. Offer the smaller ZIP only when
+  // the server has counted both halves of this exact revision.
+  const { practice_files: practice, assessment_files: assessed } = info;
+  const split = Number.isSafeInteger(practice) && practice > 0 &&
+    Number.isSafeInteger(assessed) && assessed > 0 && practice + assessed === info.class_files;
   return {
+    practice: split ? count(practice, 'class file') + ' · ' + count(assessed, 'assessment file') + ' left out' : '',
     class: [count(info.handouts, 'PDF'), count(info.teaching_slides, 'teaching deck'),
       count(info.response_slides, 'student response deck')].filter(Boolean).join(' · '),
     teacher: [info.class_files && 'Class files', 'Editable plan', count(info.guides, 'guide'),

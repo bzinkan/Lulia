@@ -34,6 +34,7 @@ def test_approved_rectangle_tables_share_one_class_sheet_without_private_data():
     status = lesson_archive.summary(kit)
     assert status["class_files"] == status["handouts"] == 6
     assert status["keys"] == 5
+    assert status["practice_files"] == 6 and status["assessment_files"] == 0
     for private in (True, False):
         plates = [f for f in lesson_archive.files(kit, private) if f.rectangle_record]
         assert len(plates) == 1 and plates[0].rectangle_record == {"record": rows}
@@ -45,6 +46,23 @@ def test_approved_rectangle_tables_share_one_class_sheet_without_private_data():
     for m in materials:
         m.row["work_order"]["illustrate_worksheet"] = False
     assert not list(lesson_archive._rectangle_sheets(kit))
+
+
+def test_practice_includes_only_reviewed_student_formats_and_no_private_kit():
+    practice = lesson_downloads.Material("mon", "worksheet", {})
+    quiz = lesson_downloads.Material("tue", "quiz_test", {})
+    guide = lesson_downloads.Material("tue", "teacher_guide", {})
+    separate = lesson_downloads.Material("wed", "worksheet", {}, "ell_beginner")
+    for material in (quiz, guide, separate, lesson_downloads.Material("mon", "new_format", {})):
+        assert not lesson_archive._practice_file(lesson_archive.File("Class files/worksheet.pdf", material, False))
+    assert not lesson_archive._practice_file(lesson_archive.File("Class files/worksheet.pdf", practice, True))
+    kit = lesson_downloads.Kit({"week_start_date": "2027-01-11"}, [quiz, guide, separate], "1")
+    status = lesson_archive.summary(kit)
+    assert status["assessment_files"] == 1 and status["practice_files"] == 0
+    with pytest.raises(lesson_downloads.Unavailable, match="no practice files"):
+        lesson_archive.archive(kit, teacher=False, practice_only=True)
+    with pytest.raises(lesson_downloads.Unavailable, match="private teacher kit"):
+        lesson_archive.archive(kit, teacher=True, practice_only=True)
 
 
 def _data():
@@ -225,6 +243,52 @@ def _unzip(response):
     return paths, " ".join(text)
 
 
+def test_practice_zip_removes_midweek_assessments_before_rendering_and_keeps_public_study_cards(built, monkeypatch):
+    # This quiz is among the Monday jobs rather than the last job of a unit.
+    built.update("UPDATE assignments SET content_json=jsonb_set(content_json, '{questions,0,question_text}', %s), "
+                 "key_corrections=%s WHERE assignment_id=%s",
+                 Json("QUIZONLY Which animal consumes grass?"), Json({"1": "CORRECTEDKEY"}), built.ids["quiz_test"])
+    status = built.get().json()
+    assert status["ready"] and status["practice_files"] == 10 and status["assessment_files"] == 1
+    rendered = []
+    render = lesson_archive._letter_pages
+
+    def observe(item):
+        rendered.append(item.material.template)
+        return render(item)
+
+    monkeypatch.setattr(lesson_archive, "_letter_pages", observe)
+    response = built.get("/practice.zip", revision=status["revision"])
+    paths, text = _unzip(response)
+    assert '"lulia-2026-12-14-practice-only.zip"' in response.headers["content-disposition"]
+    assert len(paths) == len(set(paths)) == status["practice_files"]
+    assert all(path.startswith("Class files/") and "quiz" not in path.lower() for path in paths)
+    assert "quiz_test" not in rendered and "teacher_guide" not in rendered
+    assert sum(path.endswith(".pptx") for path in paths) == 2
+    assert "Study term" in text and "Which plant" in text
+    for marker in ("PRIVATE", "QUIZONLY", "CORRECTEDKEY", "SEPARATEVERSION", "ell_beginner", "Answer Key",
+                   "answer_key", "STALEKEYHTML"):
+        assert marker not in text
+
+
+def test_practice_requires_current_revision_even_if_only_the_omitted_quiz_changes(built, monkeypatch):
+    old = built.get().json()["revision"]
+    assert built.get("/practice.zip").status_code == 409
+    built.update("UPDATE assignments SET key_corrections=%s WHERE assignment_id=%s",
+                 Json({"1": "new key"}), built.ids["quiz_test"])
+    assert built.get("/practice.zip", revision=old).status_code == 409
+    current = built.get().json()["revision"]
+
+    def during_build(*_, **kwargs):
+        built.update("UPDATE assignments SET key_corrections=%s WHERE assignment_id=%s",
+                     Json({"1": "changed again"}), built.ids["quiz_test"])
+        return b"never released"
+
+    monkeypatch.setattr(lesson_archive, "archive", during_build)
+    response = built.get("/practice.zip", revision=current)
+    assert response.status_code == 409 and b"never released" not in response.content
+
+
 def test_every_approved_format_in_real_class_and_private_downloads(built):
     built.update("UPDATE assignments SET key_corrections=%s WHERE assignment_id=%s",
                  Json({"1": "CORRECTEDKEY"}), built.ids["quiz_test"])
@@ -254,6 +318,7 @@ def test_short_unit_keeps_all_days_and_separate_keys_and_supports(built):
     status = built.get().json()
     assert status["ready"], status
     assert status["class_files"] == 31
+    assert status["assessment_files"] == 1 and status["practice_files"] == 30
     assert status["guides"] == status["support_copies"] == status["teaching_slides"] == status["response_slides"] == 5
     paths, teacher = _unzip(built.get("/teacher.zip"))
     assert len(paths) == len(set(paths)) == 31 + 5 + 35 + 5 + 5 + 2
@@ -277,13 +342,14 @@ def test_unit_warm_up_only_uses_the_scheduled_earlier_lesson(built):
 
 
 def test_wrong_teacher_class_and_injected_assignment_do_not_disclose_rows(built):
-    for suffix in ("", "/class.zip", "/teacher.zip"):
+    for suffix in ("", "/class.zip", "/practice.zip", "/teacher.zip"):
         assert built.get(suffix, who=built.other).status_code == 404
         assert built.get(suffix, group=built.group).status_code == 404
     built.update("UPDATE assignments SET class_id=%s WHERE assignment_id=%s", built.group, built.ids["worksheet"])
     assert not built.get().json()["ready"]
     assert built.get("/class.zip").status_code == 409
     assert built.get("/teacher.zip").status_code == 409
+    assert built.get("/practice.zip", revision="a" * 64).status_code == 409
 
 
 @pytest.mark.parametrize("change", ["unapproved", "missing job", "duplicate", "missing key", "bad quiz",

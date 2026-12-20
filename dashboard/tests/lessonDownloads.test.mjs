@@ -42,3 +42,26 @@ test('only controlled conflict messages reach the teacher', () => {
   assert.doesNotMatch(packError({ status: 500, message: 'secret' }), /secret/);
   assert.doesNotMatch(packError({ status: 409, message: 'API 409: secret' }), /secret/);
 });
+
+test('practice downloads use the selected plan, class, revision and a distinct filename', () => {
+  const rev = 'a3'.repeat(32);
+  assert.equal(packEndpoint('april', 'group a', 'practice', rev),
+    '/api/v1/next-week/april/downloads/practice.zip?class_id=group+a&revision=' + rev);
+  assert.throws(() => packEndpoint('april', 'group a', 'practice', ''));
+  assert.equal(packName('practice', '2026-12-14'), 'lulia-2026-12-14-practice-only.zip');
+  assert.equal(packName('practice', '../secret'), 'lulia-practice-only.zip');
+  assert.throws(() => packName('secret', '2026-12-14'));
+});
+
+test('only offer practice files for a complete split of the class files', () => {
+  const info = { class_files: 32, practice_files: 31, assessment_files: 1, support_copies: 3 };
+  assert.equal(packContents(info).practice, '31 class files · 1 assessment file left out');
+  assert.equal(packContents({ ...info, practice_files: 1, assessment_files: 31 }).practice,
+    '1 class file · 31 assessment files left out');
+  for (const change of [{ assessment_files: 0 }, { practice_files: 0 }, { practice_files: '31' },
+    { class_files: 31 }, { assessment_files: undefined }, { practice_files: -1, assessment_files: 33 },
+    { practice_files: 1.2, assessment_files: 30.8 }]) {
+    assert.equal(packContents({ ...info, ...change }).practice, '');
+  }
+  assert.equal(packContents({ class_files: 4 }).practice, '');
+});

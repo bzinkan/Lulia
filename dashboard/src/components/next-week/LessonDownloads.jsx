@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Download, Loader2, LockKeyhole, RefreshCw } from 'lucide-react';
 import { apiFetch, apiRequest, sessionEpoch } from '@/lib/api';
 import { packContents, packEndpoint, packError, packName, packReviewDays } from '@/lib/lessonDownloads.mjs';
@@ -55,6 +55,7 @@ function Downloads({ planId, classId, disabled, hasQuiz }) {
   const [busy, setBusy] = useState('');
   const [refresh, setRefresh] = useState(0);
   const pending = useRef(null);
+  const noteId = useId();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -104,6 +105,14 @@ function Downloads({ planId, classId, disabled, hasQuiz }) {
 
   const contents = info?.ready ? packContents(info) : null;
   const checking = !info && !error;
+  const includesAssessment = hasQuiz || info?.assessment_files > 0;
+  const choices = [
+    ['practice', 'Practice only · ZIP', 'Quizzes and tests stay out of this ZIP.'],
+    ['class', 'Class files · ZIP', includesAssessment
+      ? 'Includes the assessment. Share it when students are ready.'
+      : 'No answer keys, teacher notes or separate support copies.'],
+    ['teacher', 'Private teacher kit · ZIP', 'Keep this ZIP private. Give support copies individually.'],
+  ];
   return (
     <div className="mb-4 rounded-2xl border border-[var(--border)] bg-[var(--cream)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -117,7 +126,7 @@ function Downloads({ planId, classId, disabled, hasQuiz }) {
         {checking ? 'Checking materials and answer keys…' : info?.message ||
           (busy ? 'Preparing your ZIP. Keep this page open.' : contents && 'Review each file before sharing. No files will be posted.')}
       </p>
-      {contents && hasQuiz && (info.teaching_slides > 0 || info.response_slides > 0) && (
+      {contents && includesAssessment && (info.teaching_slides > 0 || info.response_slides > 0) && (
         <p className="mt-1 text-[13px] leading-5 text-[var(--text-dark)]">
           For independent assessment, close the slides and share only the quiz and permitted aids. Worked examples may use the same data.
         </p>
@@ -125,23 +134,28 @@ function Downloads({ planId, classId, disabled, hasQuiz }) {
       {contents && <ReviewList key={info.revision + '/' + refresh} info={info} />}
       {error && <p role="alert" className="mt-2 text-sm text-red-800">{error}</p>}
       {contents && (
-        <div className="mt-3 grid gap-4 md:grid-cols-2">
-          {['class', 'teacher'].map(audience => {
+        <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 14rem), 1fr))' }}>
+          {choices.map(([audience, label, note]) => {
+            if (audience === 'practice' && !contents.practice) return null;
+            if (audience === 'class' && !info.class_files) return null;
             const privateKit = audience === 'teacher';
-            if (!privateKit && !info.class_files) return null;
+            const primary = audience === (contents.practice ? 'practice' : 'class');
             const Icon = busy === audience ? Loader2 : privateKit ? LockKeyhole : Download;
             return (
-              <div key={audience}>
+              <div key={audience} className="min-w-0 rounded-2xl border border-[var(--border)] bg-white p-3">
                 <button type="button" disabled={disabled || !!busy} onClick={() => download(audience)}
-                  className={'inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold disabled:opacity-60 ' +
-                    (privateKit ? 'border-[var(--border)] bg-white text-[var(--text-dark)]' : 'border-emerald-900 bg-emerald-900 text-white')}>
-                  <Icon aria-hidden className={'h-4 w-4 shrink-0 ' + (busy === audience ? 'animate-spin' : '')} />
-                  {privateKit ? 'Private teacher kit · ZIP' : 'Class files · ZIP'}
+                  aria-describedby={noteId + audience} aria-busy={busy === audience}
+                  className={'inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-900 disabled:opacity-60 ' +
+                    (primary ? 'border-emerald-900 bg-emerald-900 text-white hover:bg-emerald-800' :
+                      'border-[var(--border)] bg-white text-[var(--text-dark)] hover:bg-emerald-50')}>
+                  <Icon aria-hidden className={'h-4 w-4 shrink-0 ' + (busy === audience ? 'motion-safe:animate-spin' : '')} />
+                  {label}
                 </button>
-                <p className="mt-2 text-xs leading-5 text-[var(--text-mid)]">{contents[audience]}</p>
-                <p className="text-xs font-semibold leading-5 text-[var(--text-dark)]">
-                  {privateKit ? 'Keep this ZIP private. Give support copies individually.' : 'No answer keys, teacher notes or separate support copies.'}
-                </p>
+                <div id={noteId + audience} className="mt-2 text-[13px] leading-5">
+                  <p className="text-[var(--text-mid)]">{contents[audience]}</p>
+                  <p className={'mt-1 font-semibold ' + (audience === 'class' && includesAssessment
+                    ? 'text-amber-900' : 'text-[var(--text-dark)]')}>{note}</p>
+                </div>
               </div>
             );
           })}

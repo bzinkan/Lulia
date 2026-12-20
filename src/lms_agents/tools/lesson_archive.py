@@ -16,6 +16,12 @@ log = logging.getLogger(__name__)
 MAX_BYTES = 48 * 1024 * 1024
 MAX_HTML = 72 * 1024 * 1024
 MAX_SECONDS = 120
+# Formal quizzes, unit tests and exams all use quiz_test. Future formats must
+# be explicitly reviewed before they enter a practice download.
+_PRACTICE = frozenset({
+    "warm_up", "worksheet", "student_slides", "exit_ticket", "slide_deck",
+    "key_terms", "study_guide", "task_cards", "vocab_cards", "homework_packet",
+})
 
 
 def render_budget(files_count: int) -> int:
@@ -109,9 +115,16 @@ def _review_cues(kit: Kit):
     return cues
 
 
+def _practice_file(item: File) -> bool:
+    """Select student views from validated slots, independent of filename, title and scheduled day."""
+    return not item.teacher and not item.material.profile and item.material.template in _PRACTICE
+
+
 def summary(kit: Kit):
     items = list(files(kit, False))
     return {"ready": True, "revision": kit.revision, "week": str(kit.plan["week_start_date"]),
+            "practice_files": sum(_practice_file(item) for item in items),
+            "assessment_files": sum(item.material.template == "quiz_test" for item in items),
             "class_files": len(items), "handouts": sum(item.path.endswith(".pdf") for item in items),
             "teaching_slides": sum(item.material.template == "slide_deck" for item in items),
             "response_slides": sum(item.material.template == "student_slides" for item in items),
@@ -241,11 +254,15 @@ def _private_index(kit: Kit):
     return "\r\n".join(lines).encode("utf-8")
 
 
-def archive(kit: Kit, teacher: bool) -> bytes:
+def archive(kit: Kit, teacher: bool, *, practice_only: bool = False) -> bytes:
     """Return only a finished ZIP. No uploads, temporary archive, model call or credit charge."""
     from playwright.sync_api import sync_playwright
 
-    items = list(files(kit, teacher))
+    if practice_only and teacher:
+        raise Unavailable("Choose either the practice files or the private teacher kit.")
+    items = [item for item in files(kit, teacher) if not practice_only or _practice_file(item)]
+    if practice_only and not items:
+        raise Unavailable("This plan has no practice files for the whole class.")
     if not items:
         raise Unavailable("This plan has no files for the whole class.")
     buffer = io.BytesIO()
