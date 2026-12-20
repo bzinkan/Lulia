@@ -36,11 +36,13 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
       MINIO_DATA_DIR: /data
-      # The createbuckets service owns bucket setup and the read policies.
+      # The image's setup listener passes health checks before being stopped.
+      # Start only the final server. createbuckets owns all buckets and policies.
+      MINIO_SKIP_CLIENT: "yes"
     tmpfs:
       - /data
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9000/minio/health/live"]
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9000/minio/health/ready"]
       interval: 3s
       timeout: 3s
       retries: 30
