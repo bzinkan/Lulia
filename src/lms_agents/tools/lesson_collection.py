@@ -213,8 +213,21 @@ def table_rows(value):
     return rows
 
 
+def private_source(shared):
+    return isinstance(shared, dict) and bool(shared.get("teacher_only"))
+
+
+def private_table(day):
+    """Check the planner's two table locations before moving any values or captions."""
+    shared, supplies = day.get("lesson_connections"), day.get("materials_needed")
+    return ((private_source(shared) and "record" in shared)
+            or (private_source(supplies) and "local_record" in supplies))
+
+
 def table_fields(shared):
-    if isinstance(shared, dict) and (rows := table_rows(shared.get("record"))):
+    # Derived views (grids, cover art, reference tables) cannot recover visibility
+    # after projecting the source down to rows and a caption.
+    if isinstance(shared, dict) and not private_source(shared) and (rows := table_rows(shared.get("record"))):
         return {"record": rows, "caption": _field(shared.get("caption"))}
     return {}
 
@@ -228,7 +241,7 @@ def snapshot(day, order):
     connections = day.get("lesson_connections")
     if day.get("collection_additions") and not isinstance(connections, dict):
         connections = {}
-    if not isinstance(connections, dict):
+    if not isinstance(connections, dict) or private_source(connections):
         return None  # preserve old work orders and durable signatures
     core = {"objectives": _list(day.get("learning_objectives"), 3),
             "terms": _list(connections.get("terms")), "evidence": _field(connections.get("evidence")),
@@ -318,6 +331,8 @@ def unit_sequence(data, current_day, template):
         if (day.get("package_request") or {}).get("mode") != "unit":
             continue
         shared = day.get("lesson_connections") or {}
+        if private_source(shared):
+            shared = {}
         row = {"day": _field(day.get("day"), 3), "topic": _field(day.get("topic"), 90),
                "objectives": _list(day.get("learning_objectives"), 2), "terms": _list(shared.get("terms"))}
         if template not in ("key_terms", "vocab_cards"):
@@ -388,7 +403,7 @@ def _response_guidance(order):
 def reference(order):
     """Give the writer and independent checker the same role and evidence without private data."""
     record = order.get("lesson_collection")
-    if (not isinstance(record, dict) or not record.get("version")
+    if (not isinstance(record, dict) or private_source(record) or not record.get("version")
             or order.get("browser_material") or order.get("source_only")):
         return ""
     keep = {k: _field(record.get(k)) for k in ("evidence", "example", "visual", "fact", "source")}
@@ -401,7 +416,7 @@ def reference(order):
             {**{k: _field(step.get(k)) for k in ("day", "topic", "fact", "evidence")},
              "objectives": _list(step.get("objectives"), 2), "terms": _list(step.get("terms")),
              **(table_fields(step) if table_fields(step) != table_fields(record) else {})}
-            for step in order["unit_sequence"][:5] if isinstance(step, dict)]
+            for step in order["unit_sequence"][:5] if isinstance(step, dict) and not private_source(step)]
         reminder = ("Cover these lessons in sequence. Assess only skills taught through this date. "
                     "For multi-night homework align each part to its teaching day. For vocabulary, introduce "
                     "the terms in the order students need them. ")

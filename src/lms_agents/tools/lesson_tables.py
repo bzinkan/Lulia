@@ -189,6 +189,8 @@ def issue(order, content):
     for source in sources:
         if not isinstance(source, dict) or "record" not in source:
             continue
+        if lesson_collection.private_source(source):
+            return "The lesson includes a teacher-only table. Select a student-safe source."
         rows = lesson_collection.table_rows(source["record"])
         if not rows:
             return "Review the source table in the approved lesson."
@@ -218,6 +220,12 @@ def matches_plan(order, data, day, template):
     original = next((d for d in days if d["day"][:3].lower() == day), {})
     expected = fields(original.get("lesson_connections")) if original.get("package_request") else {}
     snapshot = order.get("lesson_collection") or {}
+    # Visibility is part of the approval. Check it before deduplicating rows or
+    # projecting unit days into the smaller work-order shape.
+    sequence = order.get("unit_sequence") or []
+    if (lesson_collection.private_source(snapshot) or any(map(lesson_collection.private_source, sequence))
+            or any(map(lesson_collection.private_table, days))):
+        return False
     if (expected != fields(snapshot) or
             (expected and (not order.get("package_mode") or _text(snapshot.get("day"))[:3] != day))):
         return False
@@ -227,7 +235,6 @@ def matches_plan(order, data, day, template):
         # on the current lesson. Every distinct source must still be pinned.
         return [(s.get("day"), table) for s in steps if (table := fields(s)) and table != expected]
 
-    sequence = order.get("unit_sequence") or []
     if not sequence and template not in ("quiz_test", "study_guide", "homework_packet"):
         return True
     return series(sequence) == series(lesson_collection.unit_sequence(data, original.get("day"), template))

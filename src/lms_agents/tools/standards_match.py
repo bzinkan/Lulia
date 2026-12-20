@@ -116,7 +116,7 @@ def resolve_standard_rows(
 
     from src.lms_agents.tools.standards_coverage import publication_choice, state_selection
     from src.lms_agents.tools.standards_scope import excluded_reason, is_outline_label, outline_patterns, projected_objectives
-    from src.lms_agents.tools.standards_sources import canonical_code
+    from src.lms_agents.tools.standards_sources import canonical_code, source_disagreement
 
     resolved = {}
     eligible = None
@@ -135,7 +135,8 @@ def resolve_standard_rows(
                     outline = projected_objectives(cur, scope, grade, discipline)
                 candidates = [{**r, "description": outline[r["standard_id"]]["description"]} for r in candidates
                               if r["standard_id"] in outline]
-            if not candidates:
+            # Agreement among local copies cannot resolve disagreeing agency publications.
+            if not candidates or any(source_disagreement(r) for r in candidates):
                 if disputed is not None:
                     disputed.add(key)
                 continue
@@ -413,7 +414,9 @@ def rank_topic_candidates(
         """
         cur.execute(sql, params)
         from src.lms_agents.tools.standards_scope import excluded_reason
-        return [dict(r) for r in cur.fetchall() if not excluded_reason(r)]
+        from src.lms_agents.tools.standards_sources import source_disagreement
+        # Searches without a full class scope do not pass through resolve_standard_rows.
+        return [dict(r) for r in cur.fetchall() if not excluded_reason(r) and not source_disagreement(r)]
 
     rows = fetch(require_hit=True, pool_size=max(MATCH_HAIKU_POOL, limit * 10)) if patterns else []
     from src.lms_agents.tools.standards_scope import projected_hits

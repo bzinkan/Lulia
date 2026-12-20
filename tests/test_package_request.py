@@ -31,6 +31,23 @@ def outline(count=1, **options):
     return {"day_shape": shape, "daily_plans": package_request.prepare(days, shape, req)}
 
 
+@pytest.mark.parametrize("section,field", [("lesson_connections", "record"), ("materials_needed", "local_record")])
+def test_private_dimensions_cannot_be_promoted_to_student_lesson_data(section, field):
+    day = outline()["daily_plans"][0]
+    day[section] = {"teacher_only": True, field: [["Plot", "Length"], ["PRIVATE", 4]]}
+    with pytest.raises(ValueError, match="teacher-only"):
+        package_request.prepare([day], {"period": 40}, request(1))
+
+
+def test_no_private_caption_or_rule_on_a_public_record():
+    day = outline()["daily_plans"][0]
+    day["lesson_connections"]["record"] = [["Plot", "Length"], ["A", 4]]
+    day["materials_needed"] = {"teacher_only": True, "caption": "PRIVATE",
+                               "shared_generation_rules_for_all_days": "Caption: PRIVATE."}
+    prepared = package_request.prepare([day], {"period": 40}, request(1))[0]["lesson_connections"]
+    assert prepared["record"] == day["lesson_connections"]["record"] and prepared["caption"] == ""
+
+
 def test_planned_activity_reaches_its_writer_without_other_assignments_or_contact_data():
     plan = outline(5)
     plan["daily_plans"][-1]["procedures"] = [

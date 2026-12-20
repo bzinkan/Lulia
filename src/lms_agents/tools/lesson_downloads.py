@@ -231,6 +231,8 @@ def _load(cur, plan_id, teacher_id, class_id):
         raise Unavailable("Approve the plan and wait for all materials to finish. Check any failed jobs below.")
     if not plan["plan_data"]:
         raise Unavailable(INCOMPLETE)
+    if any(map(lesson_collection.private_table, plan["plan_data"].get("daily_plans") or [])):
+        raise Unavailable("The plan contains a teacher-only table. Check the source before preparing class files.")
     slots, copies = _slots(plan["plan_data"])
     parents = list({aid for aid, _ in copies})
     # No cached HTML, object paths, profile notes, roster or undo history in either export.

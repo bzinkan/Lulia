@@ -164,7 +164,11 @@ def _suggested_ids(name, subject, state, state_rows, available):
     if preset and subject in HUMANITIES and \
             preset_review(name, subject, preset)["recommendation_review_status"] != "reviewed":
         return []
-    return [s["standard_id"] for s in preset] if preset else _starter_ids(name, subject, available)
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    # Keep the complete manual picker, but never suggest a disputed public entry.
+    eligible = [s for s in preset or available if not source_disagreement(s)]
+    return [s["standard_id"] for s in eligible] if preset else _starter_ids(name, subject, eligible)
 
 
 def load_course_catalog(class_id, state_code=None):

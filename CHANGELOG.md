@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Private source tables** (2026-12-20). The planner and pack downloads prevent teacher-only measurements from appearing in class diagrams, response materials and shared tables. The check applies even when private and public rows have identical values.
+
+- **Standards with conflicting sources** (2026-12-20). Six Pennsylvania science identifiers with competing agency wording stay visible for review. Automatic planning and course suggestions skip those entries even if there is only one local description. Teachers retain their explicit course selections.
+
 - **Practice downloads** (2026-12-20). Completed packs with both practice and formal assessments offer a separate practice ZIP. It omits quizzes, tests, teacher keys and individual support copies. The full class ZIP clearly identifies assessment content.
 
 - **Standards by grade and course** (2026-12-20). Added 122 grade lists across eight states, including Tennessee high school courses, and resolved a net 2,295 disputed lookups in the development catalog. Source checks preserve wrapped list items, verify the New Mexico companion document and flag six differences between Pennsylvania publications. No public framework was activated.

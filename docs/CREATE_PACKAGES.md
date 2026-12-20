@@ -54,6 +54,8 @@ Use **Before**, **After** or **Compare** to inspect the original and the propose
 
 When a lesson uses one observation record, include the row labels, values, units and common conditions in the request. Leave student identifiers out. Check the table in the outline before approval. If the data is missing or wrong, revise the request. The table itself is read-only. Changing an objective, example or set of materials preserves it. Check the table again if you change topics.
 
+A table marked teacher-only cannot supply a class diagram. If an approved pack includes a private source, Lulia holds the download. Check the source and choose measurements students may see before rebuilding the pack. This also applies to practice downloads and the class copies inside the teacher kit.
+
 The table supports up to eight data rows in two to five columns. A warm-up can review yesterday’s rows. A quiz can refer to earlier lessons through the assessment day. Compare each printed task with its key before class, especially when an illustration abbreviates a day or shows only the rows needed.
 
 ## Choose shared diagrams and writing space

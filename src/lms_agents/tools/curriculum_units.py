@@ -351,17 +351,21 @@ def load_state_units(state_code: str, grade_level: str, subject: str, *, for_rev
     try:
         from src.lms_agents.tools.standards_coverage import state_selection
         from src.lms_agents.tools.standards_match import code_key
+        from src.lms_agents.tools.standards_sources import source_disagreement
         raw = _fetch_rows(cur, grade_level, subject, "f.tier = 'state' AND f.state_code = %s", (state_code,))
         counts = {}
         standards, conflicts, matches = state_selection(state_code, grade_level, canonical, raw, counts=counts)
         note = None
         is_fallback = False
+        # Keep agency differences separate from local duplicates on the review shelf.
+        # Planning must also block a single disputed entry and any borrowed copy.
+        if not for_review:
+            held = {code_key(s["code"]) for s in standards if source_disagreement(s)}
+            conflicts = sorted(set(conflicts) | held)
         if conflicts and not for_review:
-            # Keep the complete shelf for inspection, never teach an arbitrary
-            # variant or silently substitute a national list for a disputed code.
             blocked = set(conflicts)
             standards = [s for s in standards if code_key(s["code"]) not in blocked]
-            note = "Some state codes have conflicting entries. Review them in Curriculum before using them."
+            note = "Some state codes have conflicting wording or editions. Review them in Curriculum before using them."
         elif not standards and counts:
             note = "No usable state codes remain for this class. Review the source before planning."
         elif not standards:

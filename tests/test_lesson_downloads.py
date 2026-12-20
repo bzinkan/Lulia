@@ -48,6 +48,40 @@ def test_approved_rectangle_tables_share_one_class_sheet_without_private_data():
     assert not list(lesson_archive._rectangle_sheets(kit))
 
 
+def test_private_dimensions_are_never_extracted_as_class_diagrams():
+    shared = {"teacher_only": True, "record": [["Plot", "Length in meters", "Width in meters"],
+                                                ["PRIVATE", 4, 2], ["B", 6, 3]]}
+    order = dict(package_mode="unit", subject="Math", illustrate_worksheet=True, lesson_collection=shared)
+    item = lesson_downloads.Material("mon", "worksheet", {"work_order": order})
+    kit = lesson_downloads.Kit({"week_start_date": "2027-01-11"}, [item], "1")
+    assert not list(lesson_archive._rectangle_sheets(kit))
+    assert lesson_archive.summary(kit)["practice_files"] == 1
+    assert not lesson_collection.table_fields(shared)
+
+
+@pytest.mark.parametrize("built", ["unit"], indirect=True)
+def test_private_dimensions_in_approved_day_hold_all_archives(built, monkeypatch):
+    old = built.get().json()["revision"]
+    day = built.data["daily_plans"][-1]
+    day["lesson_connections"].update(teacher_only=True, record=[["Plot", "Length"], ["PRIVATE", 4]])
+    built.update("UPDATE lesson_plans SET plan_data=%s WHERE plan_id=%s", Json(built.data), built.plan)
+    monkeypatch.setattr(lesson_archive, "archive", lambda *a, **kw: pytest.fail("rendered a private source"))
+    status = built.get().json()
+    assert not status["ready"] and "teacher-only" in status["message"] and "PRIVATE" not in str(status)
+    for audience in ("practice", "class", "teacher"):
+        response = built.get(f"/{audience}.zip", revision=old)
+        assert response.status_code == 409 and "teacher-only" in response.json()["message"]
+
+
+@pytest.mark.parametrize("built", ["unit"], indirect=True)
+def test_private_source_flag_alone_blocks_an_otherwise_matching_work_order(built):
+    assert built.get().json()["ready"]
+    built.update("""UPDATE assignments SET work_order=jsonb_set(work_order,
+                    '{lesson_collection,teacher_only}', 'true') WHERE assignment_id=%s""", built.ids["worksheet"])
+    assert not built.get().json()["ready"]
+    assert built.get("/class.zip").status_code == 409
+
+
 def test_practice_includes_only_reviewed_student_formats_and_no_private_kit():
     practice = lesson_downloads.Material("mon", "worksheet", {})
     quiz = lesson_downloads.Material("tue", "quiz_test", {})

@@ -127,6 +127,10 @@ def prepare(days, shape, request: PackageRequest):
         # bounded rows and caption, never free-form planner rules or the full teacher note.
         supplies = raw.get("materials_needed")
         supplies = supplies if isinstance(supplies, dict) else {}
+        if collection.private_source(shared) or collection.private_table(raw):
+            raise ValueError("This source is teacher-only. Choose a student-safe source before building the lesson.")
+        if collection.private_source(supplies):
+            supplies = {}  # never copy a private caption or rule onto an otherwise public table
         table = shared.get("record") or supplies.get("local_record")
         if table:
             rows = collection.table_rows(table)

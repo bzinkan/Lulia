@@ -217,6 +217,18 @@ SOURCE_DISAGREEMENTS = {
 }
 
 
+def source_disagreement(row):
+    """Keep held state codes out of automatic planning, even in an adjacent grade search."""
+    if row.get("tier") != "state" or row.get("uploaded_by") is not None:
+        return False
+    for name, codes in SOURCE_DISAGREEMENTS.items():
+        pub = PUBLICATIONS[name]
+        if (pub.state == row.get("state_code") and pub.subject.casefold() == (row.get("subject") or "").casefold()
+                and canonical_code(row.get("code")) in codes):
+            return True
+    return False
+
+
 def comparison(state, grade, subject, codes, *, rows=None):
     name = REFERENCE.get((state, grade, subject))
     if not name:

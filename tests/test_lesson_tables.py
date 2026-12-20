@@ -61,6 +61,30 @@ def test_sequence_allows_an_earlier_source_but_never_mixed_measurements():
     assert lesson_tables.issue(order, _visual([["Monday", 6], ["Tuesday", 5]]))
 
 
+@pytest.mark.parametrize("marked", ["day", "other_day", "snapshot", "sequence"])
+def test_private_dimensions_cannot_match_a_public_copy_even_when_values_are_identical(marked):
+    from src.lms_agents.tools import lesson_collection
+    days = [{"day": day, "learning_objectives": ["Measure"], "package_request": {"mode": "unit"},
+             "lesson_connections": {**TABLE, "terms": ["PRIVATE"]}} for day in ("mon", "tue")]
+    data = {"daily_plans": days}
+    order = deepcopy(ORDER)
+    order["unit_sequence"] = [{"day": "mon"}, {"day": "tue", **TABLE}]
+    target = {"day": days[0]["lesson_connections"], "other_day": days[1]["lesson_connections"],
+              "snapshot": order["lesson_collection"], "sequence": order["unit_sequence"][1]}[marked]
+    assert lesson_tables.matches_plan(order, data, "mon", "homework_packet")
+    target["teacher_only"] = True
+    assert not lesson_tables.matches_plan(order, data, "mon", "homework_packet")
+    if marked in ("snapshot", "sequence"):
+        assert lesson_tables.issue(order, {})
+        if marked == "snapshot":
+            assert not lesson_collection.reference(order)
+    else:
+        private = days[0 if marked == "day" else 1]
+        assert not lesson_collection.snapshot(private, order)
+        steps = lesson_collection.unit_sequence(data, "mon", "homework_packet")
+        assert not any(s.get("day") == private["day"] and s.get("record") for s in steps)
+
+
 def test_archive_requires_every_distinct_record_and_supports_a_shared_record_stored_once():
     days = [{"day": day, "package_request": {"mode": "unit"}, "lesson_connections": deepcopy(TABLE)}
             for day in ("mon", "tue")]
