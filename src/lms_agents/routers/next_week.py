@@ -971,6 +971,11 @@ def preview_next_week(
     if req.collection_additions and req.humanities_selections:
         return JSONResponse({"error": "Choose additional formats on individual days without a source activity."}, status_code=422)
     effective = _class_settings(cls)
+    # Create omits grouping when it delegates to the class. An explicit empty
+    # list disables grouping for this preview without changing the saved class.
+    grouping = req.grouping
+    if req.package_request and "grouping" not in req.model_fields_set:
+        grouping = effective["grouping"]
     once = {}
     if req.practice_preferences is not None and not req.humanities_selections:
         effective = req.practice_preferences.applied(effective, cls.get("grade_level"), cls.get("subject"))
@@ -994,7 +999,7 @@ def preview_next_week(
         period_length_minutes=req.period_length_minutes or cls.get("period_length_minutes"),
         focus=focus,
         practice=practice,
-        grouping=list(dict.fromkeys(req.grouping)),
+        grouping=list(dict.fromkeys(grouping)),
         materials_by_lesson=True,
         print_look=req.print_look or _class_settings(cls)["print_look"],
         question_counts=effective["question_counts"],

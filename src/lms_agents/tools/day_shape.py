@@ -40,7 +40,7 @@ def warm_up_minutes(period: int) -> int:
 
 
 def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson: bool = False,
-                   counts: dict | None = None, warm_up: bool = False, lesson_before: str = "", guide: bool = False) -> str:
+                   single_day: bool = False, counts: dict | None = None, warm_up: bool = False, lesson_before: str = "", guide: bool = False) -> str:
     """The day's shape, for the planner. With ``warm_up``, every day has a warm-up sheet; with ``guide``, the teacher
     gets a guide to each day's direct instruction."""
     warm = warm_up_minutes(period)
@@ -59,12 +59,18 @@ def prompt_section(period: int, grouping: list[str] | None = None, *, by_lesson:
     ]
     chosen = [GROUPINGS[g] for g in grouping or [] if g in GROUPINGS]
     if chosen:
-        lines.append(
-            f"- GROUPING: on some days (about half the week, not every day) use {', '.join(chosen)}. "
-            + ("Stations means 3 or 4 named stations of 15 to 25 minutes that groups rotate through, each with its own task. "
-               if "stations" in (grouping or []) else "")
-            + "Say in the phase description how students are grouped and what each group does."
-        )
+        when = "in this lesson" if single_day else "on some days (about half the week)"
+        instruction = f"- GROUPING: {when} use {', '.join(chosen)}. "
+        instruction += "Follow any more specific grouping request from the teacher for this plan. "
+        if "stations" in (grouping or []):
+            # A short period cannot fit three fixed 15-minute rotations plus a warm-up.
+            options = "2" if period < 50 else "3" if period < 75 else "3 or 4"
+            instruction += (
+                f"Plan {options} named stations with a distinct task at each. "
+                "Include transitions and all rotations in the available practice time. "
+                "Give the minutes per rotation and leave time for instruction and a closing check. "
+            )
+        lines.append(instruction + "Describe how students are grouped and what each group does.")
     if by_lesson:
         lines.append(
             f"- QUESTION COUNTS: the teacher set how long each sheet is: {sheet_counts.words(counts)}. A question_count you "

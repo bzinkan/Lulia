@@ -8,7 +8,7 @@ from src.lms_agents.crews import planning_crew
 from tests.test_reader_lesson import lesson  # noqa: F401 - authenticated teacher and test database fixture
 
 
-def _preview(lesson, monkeypatch, count, *, preferences=None):
+def _preview(lesson, monkeypatch, count, *, preferences=None, grouping=None):
     dates = ["2026-12-16", "2026-12-17", "2026-12-18"][:count]
     raw = [{
         "title": "Wetland food webs", "day": key,
@@ -31,6 +31,8 @@ def _preview(lesson, monkeypatch, count, *, preferences=None):
                "note": "A wetland lesson with illustrated worksheets for Rowan Sparks", "period_length_minutes": 40,
                "package_request": {"mode": "lesson" if count == 1 else "unit", "profiles": ["ell_beginner"],
                                    "quiz_day": "fri" if count > 1 else "wed"}}
+    if grouping is not None:
+        request["grouping"] = grouping
     if preferences is not None:
         request["practice_preferences"] = preferences
     response = lesson.client.post("/next-week/preview", json=request)
@@ -43,6 +45,25 @@ def _preview(lesson, monkeypatch, count, *, preferences=None):
     assert "Each day should have 1 work_order" not in lesson.prompts[-1]
     lesson.send.assert_not_awaited()
     return saved["plan"]
+
+
+@pytest.mark.parametrize("days,once,expected", [
+    (1, None, ["stations"]), (3, None, ["stations"]), (1, [], []), (3, ["partner", "partner"], ["partner"]),
+])
+def test_create_package_uses_class_grouping_unless_overridden(lesson, monkeypatch, days, once, expected):
+    response = lesson.client.put("/next-week/class-settings", json={"class_id": lesson.cid, "grouping": ["stations"]})
+    assert response.status_code == 200
+    plan = _preview(lesson, monkeypatch, days, grouping=once)
+    assert plan["day_shape"]["grouping"] == expected
+    prompt = lesson.prompts[-1]
+    assert ("- GROUPING:" in prompt) == bool(expected)
+    if "stations" in expected:
+        assert "named stations" in prompt and "15 to 25 minutes" not in prompt
+        assert ("half the week" in prompt) == (days > 1)
+    if "partner" in expected:
+        assert "use partner work." in prompt and "named stations" not in prompt
+    saved = lesson.client.get("/next-week/focus", params={"class_id": lesson.cid}).json()["class_settings"]
+    assert saved["grouping"] == ["stations"]
 
 
 @pytest.mark.parametrize("once,expected", [(None, "large"), ({"student_slide_space": "normal"}, None)])

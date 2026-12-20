@@ -161,3 +161,13 @@ def test_the_calendar_lesson_carries_its_learning_objectives():
         "daily_plans": [{"day": "mon", "title": "Coordinate planes", "learning_objectives": ["I can graph points."]}]}}
     lesson = lessons_by_date([plan], date(2026, 11, 30), date(2026, 11, 30))["2026-11-30"]
     assert lesson["learning_objectives"] == ["I can graph points."]
+
+
+def test_station_rotation_fits_short_periods_and_includes_transitions():
+    for minutes in (20, 35, 40, 49, 50, 60, 75, 90, 120, 180):
+        prompt = day_shape.prompt_section(minutes, ["stations"], single_day=True)
+        assert "half the week" not in prompt
+        assert "transitions" in prompt
+        assert "15 to 25 minutes" not in prompt
+        assert "named stations" in prompt
+        assert "stations" not in day_shape.prompt_section(minutes, ["group"])

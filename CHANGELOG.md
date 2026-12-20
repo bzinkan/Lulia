@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Complete lesson and unit planning** (2026-12-20). Create carries Week Plan’s saved partner, group and station preferences into the preview. A one-time choice leaves the class settings intact. The planner accounts for short periods, transitions and single-day lessons.
+
+- **Standards review** (2026-12-20). Indiana teachers can compare five high school science courses against state PDFs. Kansas math adds six grades with 16 codes held for review. Virginia shows agency guidance. The public development snapshot has 23 fewer wording conflicts and 201 fewer out-of-scope lookups. No edition was activated.
+- **Homepage slide previews** (2026-12-20). Changing slides while zoomed keeps focus and magnification, returns to the top left and announces the new slide number and title.
+
 - **Indiana edition checks** (2026-12-20). Compared five state correlation guides with the 2026 course PDFs. The picker links to both documents and leaves 21 differences for manual review.
 - **Indiana course standards** (2026-12-20). Teachers can filter named high school social studies courses by matches to Indiana’s 2026 publications and check the PDF page before saving. Saved choices carry across periods. Teachers can compare wording and change versions in one save. Bulk selection respects the search filter and skips version changes. No grades or standards are assigned automatically.
 - **Nationwide comparison** (2026-12-20). Added 46 grade lists across Indiana, Georgia and West Virginia. The development catalog has 1,387 fewer disputed lookups. Mixed high school course lists no longer offer automatic full-year planning. No state catalog was activated.

@@ -819,7 +819,7 @@ EACH PERIOD: {period_len} minutes. Use positive whole minutes that add up exactl
 STANDARDS: {standards_text}
 {focus_prompt}
 {practice_sites.prompt_section(practice or [])}
-{day_shape.prompt_section(period_len, grouping, by_lesson=False)}
+{day_shape.prompt_section(period_len, grouping, by_lesson=False, single_day=len(days) == 1)}
 {week_story.prompt_section(subject)}
 {brief_section}
 {rigor_rule}
