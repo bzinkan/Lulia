@@ -122,7 +122,9 @@ html:has(.dialog[open]) { overflow: hidden; }
   .pencil { display: none; }
   .bar { margin-top: 16px; }
   .controls select { width: min(214px, 60vw); }
-  .controls { flex: 1; }
+  .bar .controls { flex: 1; }
+  /* Keep the full format name visible above the slide and answer controls. */
+  .bottom .controls { flex: 1 0 100%; }
   .controls select { flex: 1; }
   .enlarge { font-size: 0; justify-content: center; gap: 0; background: #fffaf0; }
   .enlarge svg { width: 22px; height: 22px; }

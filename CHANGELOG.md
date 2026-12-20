@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Mobile lesson samples** (2026-12-20). Enlarged samples now give the format selector its own row on phones. Find the supported version under **Adapted copy**. The local preview check exercises all seven formats at nine sizes.
+
 - **Compare state standards** (2026-12-20). In Curriculum, select **Needs review** and then **Compare entries** to check competing wording, grade labels and frameworks. Lulia keeps unresolved codes out of automatic planning. The state selector wraps below the summary on narrow screens.
 - **State publication checks** (2026-12-20). Twelve sources across Alabama, Kansas, Louisiana, Massachusetts, Mississippi, North Dakota and Rhode Island extend the index to 684 grade and subject lists. The picker uses published codes and wording to check alternate spellings and distinguish math headings from numbered objectives. No editions were activated.
 

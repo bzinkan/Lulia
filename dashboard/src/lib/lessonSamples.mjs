@@ -7,7 +7,7 @@ export const formats = [
   ['slides', 'Teaching slides'],
   ['exit', 'Exit ticket'],
   ['ink', 'Ink saver'],
-  ['support', 'Accommodation example'],
+  ['support', 'Adapted copy'],
 ];
 
 export const lessons = [
