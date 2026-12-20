@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { lessonEvidence, outlineFor, outlinePayload, previewFormats, coreFor, versionTargets, versionPayload } from '../src/lib/lessonCollection.mjs';
+import { lessonEvidence, measurementPreview, outlineFor, outlinePayload, previewFormats, coreFor, versionTargets, versionPayload } from '../src/lib/lessonCollection.mjs';
+
+test('day preview compares all rectangles at one scale and never saves a derived drawing', () => {
+  const rectangles = [{ name: 'Court', columns: 8, rows: 4 }, { name: 'Rink', columns: 5, rows: 20 }];
+  const record = [['Width (m)', 'Name', 'Length (m)'], [4, 'Court', '8.0'], [20, 'Rink', 5]];
+  const day = { lesson_connections: { record }, measurement_preview: { unit: 'm', rectangles } };
+  assert.deepEqual(measurementPreview(day), { rectangles, cell: 9, unit: 'm' });
+  assert.equal('measurement_preview' in outlinePayload(outlineFor(day), 1), false);
+  assert.equal(measurementPreview({ lesson_connections: { record } }), null);
+  for (const change of [[], rectangles.slice(1), rectangles.slice().reverse(), [null, ...rectangles.slice(1)],
+    ...[{ rows: 2 }, { columns: 21 }, { columns: 8.2 }, { name: 'Rink' }, { name: undefined }]
+      .map(override => [{ ...rectangles[0], ...override }, rectangles[1]])]) {
+    assert.equal(measurementPreview({ ...day, measurement_preview: { unit: 'm', rectangles: change } }), null);
+  }
+  assert.equal(measurementPreview({ ...day, measurement_preview: { unit: 'miles', rectangles } }), null);
+  assert.equal(measurementPreview({ measurement_preview: day.measurement_preview }), null);
+});
 
 test('lesson evidence preserves zero and units but stays out of outline edits', () => {
   const record = [['Minutes', 'Distance (m)'], [0, 0], [1, 2.5], [2, '5.00']];

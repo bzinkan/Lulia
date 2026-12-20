@@ -1,6 +1,50 @@
 import { useState } from 'react';
-import { outlineFor } from '@/lib/lessonCollection.mjs';
+import { measurementPreview, outlineFor } from '@/lib/lessonCollection.mjs';
 import LessonEvidence from './LessonEvidence';
+
+function ScalePreview({ day, background, mono, illustrated }) {
+  const [table, showTable] = useState(false);
+  const drawings = measurementPreview(day);
+  if (!drawings) return <LessonEvidence day={day} background={background} />;
+  const { unit, cell, rectangles } = drawings;
+  const height = cell * Math.max(...rectangles.map(r => r.rows)) + 6;
+  return <div className="pt-1">
+    <div className="flex flex-wrap gap-1" role="group" aria-label="Compare measurements">
+      {['Scale drawings', 'Data table'].map((label, index) => {
+        const active = table === Boolean(index);
+        return <button key={label} type="button" aria-pressed={active} onClick={() => showTable(Boolean(index))}
+          className="min-h-10 rounded-lg border px-3 py-2 text-xs font-bold focus-visible:outline focus-visible:outline-offset-2"
+          style={{ background: active ? (mono ? '#222' : '#194637') : 'white', color: active ? 'white' : 'inherit',
+            borderColor: active ? 'transparent' : '#acb9b5' }}>{label}</button>;
+      })}
+    </div>
+    {table ? <LessonEvidence day={day} background={background} /> : <figure className="mt-3">
+      <figcaption className="mb-2 text-xs font-semibold">Each grid uses the same scale. One square measures 1&nbsp;{unit} on each side.</figcaption>
+      <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, max(204px, 45%)),1fr))' }}>
+        {rectangles.map(({ name, columns, rows }, i) => {
+          const w = columns * cell, h = rows * cell;
+          const tint = illustrated ? ['#dcece3', '#fae2d3', '#dcebf5', '#fcf0ca'][i % 4] : background;
+          return <div key={name} className="min-w-0 rounded-lg border border-stone-300 p-2">
+            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2 text-[13px]">
+              <strong>{name}</strong><span className="tabular-nums">{columns}&nbsp;{unit} × {rows}&nbsp;{unit}</span>
+            </div>
+            <div className="grid place-items-center" style={{ height }}>
+              <svg viewBox={`0 0 186 ${height}`} width="186" height={height} aria-hidden="true" className="h-auto max-w-full">
+                <g transform={`translate(${(186 - w) / 2} ${(height - h) / 2})`} stroke="currentColor">
+                  <rect width={w} height={h} fill={tint} strokeWidth="2" />
+                  {Array.from({ length: columns - 1 }, (_, j) =>
+                    <line key={j} x1={(j + 1) * cell} x2={(j + 1) * cell} y2={h} />)}
+                  {Array.from({ length: rows - 1 }, (_, j) =>
+                    <line key={j} y1={(j + 1) * cell} y2={(j + 1) * cell} x2={w} />)}
+                </g>
+              </svg>
+            </div>
+          </div>;
+        })}
+      </div>
+    </figure>}
+  </div>;
+}
 
 export default function PackageAppearance({ looks, value, days, change, remember, disabled, saved }) {
   const [dayIndex, setDayIndex] = useState(0);
@@ -49,7 +93,7 @@ export default function PackageAppearance({ looks, value, days, change, remember
             {outline.terms && <p className="text-xs font-semibold">{outline.terms}</p>}
             {outline.visual && <p className="border-l-2 pl-2 text-xs leading-normal" style={{borderColor:color}}>
               <strong>Planned visual · </strong>{outline.visual}</p>}
-            <LessonEvidence day={day} background={background} />
+            <ScalePreview day={day} background={background} mono={mono} illustrated={illustrated} />
           </div>
         </article>
       </div>

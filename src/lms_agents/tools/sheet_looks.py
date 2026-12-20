@@ -509,6 +509,21 @@ body.look-cut_paper .sheet .ticket .grid-responses .question-text {
   body.look-cut_paper .sheet .ticket .grid-responses .question-visual { margin: 4px 0 0; }
   body.look-cut_paper .sheet .ticket .grid-responses .answer-lines-multi { margin: 0; }
 }
+/* The same reference already prints beside the first grid. Spend space on the drawing
+   and the full-width writing area instead of a second table and a decorative top edge. */
+@media print {
+  body.look-cut_paper .sheet.quiz-grid-start::before,
+  body.look-cut_paper .quiz-grid-start > .instructions + .keep { display: none; }
+  body.look-cut_paper .quiz-grid-start .lk-head { margin-bottom: 6px; gap: 8px; }
+  body.look-cut_paper .quiz-grid-start .lk-art { width: 54px; }
+  body.look-cut_paper .quiz-grid-start .lk-name { gap: 4px; }
+  body.look-cut_paper .quiz-grid-start .lk-title h1 { font-size: 20pt; line-height: 1; }
+  body.look-cut_paper .sheet.quiz-grid-start .instructions { padding: 4px 8px; margin-bottom: 5px; line-height: 1.2; }
+  body.look-cut_paper .quiz-grid-start > .keep + .question { padding-top: 6px; padding-bottom: 8px; margin-bottom: 6px; }
+  body.look-cut_paper .quiz-grid-start > .keep + .question .question-visual { padding: 0; margin: 4px 0; }
+  body.look-cut_paper .quiz-grid-start > .keep + .question .quiz-visuals :is(th,td) { padding: 2px 6px; }
+  body.look-cut_paper .quiz-grid-start > .keep + .question .answer-lines-multi { margin-top: 0; }
+}
 body.look-cut_paper .sheet .packet-grid .question { border: 3px solid #3b2a1e; border-radius: 18px; padding: 10px 12px 12px; margin: 0; }
 body.look-cut_paper .sheet .packet-grid .qnum { width: 42px; height: 38px; font-size: 15pt; border-radius: 16px 0 16px 0; }
 body.look-cut_paper .sheet .packet-grid .question > div:first-child { padding-left: 36px; min-height: 30px; }

@@ -58,6 +58,28 @@ export function lessonEvidence(day) {
   return { headings, rows, caption: text(caption).trim() || 'Lesson data' };
 }
 
+// Use the print renderer's validated dimensions. Never infer shapes from the prompt.
+export function measurementPreview(day) {
+  const source = lessonEvidence(day);
+  const { rectangles, unit } = day?.measurement_preview || {};
+  if (!source || source.headings.length !== 3 || !Array.isArray(rectangles) ||
+      rectangles.length !== source.rows.length || !['mm', 'cm', 'm', 'km', 'in', 'ft', 'yd', 'mi', 'unit'].includes(unit)) return null;
+  const valid = n => Number.isInteger(n) && n >= 1 && n <= 20;
+  const names = new Set();
+  for (const [i, grid] of rectangles.entries()) {
+    const { name, columns, rows } = grid || {};
+    if (!text(name).trim() || name.length > 28 || names.has(name.toLowerCase()) || !valid(columns) || !valid(rows)) return null;
+    const row = source.rows[i];
+    const values = row.filter(v => v !== name).map(Number);
+    if (values.length !== 2 || !((values[0] === columns && values[1] === rows) ||
+      (values[1] === columns && values[0] === rows))) return null;
+    names.add(name.toLowerCase());
+  }
+  // All panels share one cell size, even when the longest side is vertical.
+  const longest = Math.max(...rectangles.flatMap(grid => [grid.columns, grid.rows]));
+  return { rectangles, unit, cell: Math.min(18, Math.floor(180 / longest)) };
+}
+
 export function outlineFor(day) {
   const shared = day.lesson_connections || {};
   return {

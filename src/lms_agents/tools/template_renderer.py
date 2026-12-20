@@ -2264,11 +2264,10 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
     table, repeat = _quiz_table(content, answer_key)
     if table:
         body += _keep(table)
-    body += _figure_plates(content)
-    body += _passage_html(content)
-    body += _word_bank_html(content.get("word_bank"))
     top, bottom = _render_scaffolds(content, answer_key)
-    body += top
+    intro = _figure_plates(content) + _passage_html(content) + _word_bank_html(content.get("word_bank")) + top
+    body += intro
+    sheet = "page sheet"
     blocks = []
     for head, q in zip(section_heads(questions), questions):
         guide = scoring_guide(q) if answer_key else ""
@@ -2282,13 +2281,19 @@ def render_quiz_test(content: dict, config: dict, answer_key: bool = False) -> s
                 and all(visual.get(k) == content["reference_visual"][k] for k in ("headers", "rows")))
         number = q.get("question_number")
         reference = table if type(number) is int and number in repeat and not same else ""
+        # Only the first grid can share its own copy of the directions table. Keep a separate
+        # reference for readings, organizers, section headings, and the teacher's scoring guide.
+        if (not blocks and not (answer_key or head or intro) and len(questions) > 1 and reference
+                and isinstance(visual, dict) and visual.get("type") == "rectangle_grid"
+                and page_layout(content, "quiz_test") == {"text_size": "large", "work_space": "large"}):
+            sheet += " quiz-grid-start"
         block = _q_block(q, answer_key, lines=printed_lines(q), show_points=True, explanation=True,
                          quiz_reference=reference)
         blocks.append(_with_head(head, block))
     closing = f'<div class="section-total grand">Total: {_fmt_pts(total)} points</div>' if answer_key else ""
     closing += _print_footer(_code_badges(codes))
     body += "".join(blocks[:-1]) + _keep(blocks[-1] if blocks else "", closing) + bottom
-    doc = _sheet_doc(title, f'<div class="page sheet">{body}</div>', answer_key=answer_key)
+    doc = _sheet_doc(title, f'<div class="{sheet}">{body}</div>', answer_key=answer_key)
     if repeat:
         css = """<style>
         .sheet .quiz-visuals { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center; }

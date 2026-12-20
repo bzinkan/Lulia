@@ -24,7 +24,7 @@ from src.lms_agents.tools import humanities_sources
 from src.lms_agents.tools.auth import assert_owner_or_403, require_teacher
 from src.lms_agents.tools import (
     class_supports, lesson_standards, pack_changes, pacing_week, plan_ahead, practice_sites, sheet_counts, sheet_level, textbook_match,
-    week_materials, week_recap, week_replace,
+    rectangle_plate, week_materials, week_recap, week_replace,
 )
 from src.lms_agents.tools.class_pacing import PacingProblem, load_pacing, pacing_standard_wordings
 from src.lms_agents.tools.class_textbook import HMH_USES
@@ -1002,6 +1002,10 @@ def preview_next_week(
     if result.get("error"):
         conflict = result.get("pacing_conflict") or result.get("schedule_conflict")
         return JSONResponse(result, status_code=409 if conflict else 400)
+    result = dict(result)
+    if isinstance(result.get("daily_plans"), list):
+        result["daily_plans"] = rectangle_plate.preview_days(
+            result["daily_plans"], result.get("subject") or cls.get("subject"))
     if starts and result.get("plan_id") and req.expected_dates is None:
         _mark_replace_from(str(result["plan_id"]), teacher_id, starts)
         result["replace_from"] = starts.isoformat()
@@ -1063,6 +1067,8 @@ def reopened_preview(row: dict) -> dict:
         data = week_materials.preview_without_retired_orders(data)
     undo = data.pop("undo", None)
     data.pop("pack_changes", None)
+    if isinstance(data.get("daily_plans"), list):
+        data["daily_plans"] = rectangle_plate.preview_days(data["daily_plans"], data.get("subject"))
     week = row.get("week_start_date")
     return {
         **data,

@@ -201,3 +201,67 @@ def test_bad_schedule_and_long_notes_rejected_before_model(monkeypatch):
         except ValidationError:
             continue
         assert next_week.preview_next_week(body, "teacher").status_code in (400, 422)
+
+
+def court_day():
+    return {"day": "mon", "package_request": {"mode": "unit"},
+            "work_orders": [{"output_template_id": "worksheet"}],
+            "lesson_connections": {"example": "Do not copy explanations into the grid.",
+                                   "record": [["Court", "Width (m)", "Length (m)"],
+                                              ["Willow", 4, 8], ["Cedar", 5, 7],
+                                              ["Maple", 3, 6], ["Pine", 2, 9]]}}
+
+
+def test_math_preview_uses_the_print_dimensions_once_without_mutating_the_planner(monkeypatch):
+    from unittest.mock import Mock
+    from src.lms_agents.tools import rectangle_plate
+
+    source = {"daily_plans": [court_day(), dict(court_day(), day="tue", work_orders=[])]}
+    original = deepcopy(source)
+    parse = Mock(wraps=rectangle_plate.dimensions)
+    monkeypatch.setattr(rectangle_plate, "dimensions", parse)
+    monkeypatch.setattr(next_week, "_class_for_teacher", lambda *_: {"grade_level": "4", "subject": "Math"})
+    monkeypatch.setattr(next_week, "run_planner", lambda **kw: source)
+    req = next_week.NextWeekPreviewRequest(class_id="class")
+    first, second = next_week.preview_next_week(req, "teacher")["daily_plans"]
+    parse.assert_called_once_with(source["daily_plans"][0]["lesson_connections"])
+    assert first["measurement_preview"] == {
+        "unit": "m", "rectangles": [{"name": "Willow", "columns": 8, "rows": 4},
+                                    {"name": "Cedar", "columns": 7, "rows": 5},
+                                    {"name": "Maple", "columns": 6, "rows": 3},
+                                    {"name": "Pine", "columns": 9, "rows": 2}]}
+    assert "measurement_preview" not in second
+    assert source == original
+    source.clear()
+    assert "daily_plans" not in next_week.preview_next_week(req, "teacher")
+
+
+@pytest.mark.parametrize("subject,changes", [
+    ("Science", {}), (None, {}), ("Math", {"package_request": {"mode": "lesson"}}),
+    ("Math", {"work_orders": [{"output_template_id": "quiz_test"}]}),
+    ("Math", {"lesson_connections": dict(court_day()["lesson_connections"], teacher_only=True)}),
+    ("Math", {"lesson_connections": {"record": [["Name", "Length (m)", "Width (m)"], ["Field", 7, 0]]}}),
+])
+def test_reopening_drops_ineligible_or_injected_grids(subject, changes):
+    day = dict(court_day(), measurement_preview={"unit": "fake"}, **changes)
+    row = dict(plan_id="p", class_id="c", status="suggested", plan_data={"subject": subject, "daily_plans": [day]})
+    assert "measurement_preview" not in next_week.reopened_preview(row)["daily_plans"][0]
+    assert day["measurement_preview"]["unit"] == "fake"
+
+
+def test_undo_restores_the_original_geometry_without_storing_a_preview(monkeypatch):
+    changed = court_day()
+    changed["lesson_connections"]["record"][1][2] = 12
+    data = {"subject": "Mathematics", "daily_plans": [changed], "undo": [[court_day()]]}
+    row = dict(plan_id="p", class_id="c", status="suggested", plan_data=data)
+    before = deepcopy(row)
+    monkeypatch.setattr(plan_reviser, "_load_plan", lambda *_: row)
+    saved = {}
+    monkeypatch.setattr(plan_reviser, "_save", lambda p, t, rev, updates: saved.update(updates))
+    shown = next_week.reopened_preview(row)
+    assert shown["daily_plans"][0]["measurement_preview"]["rectangles"][0]["columns"] == 12
+    assert "undo" not in shown
+    restored = plan_reviser.undo_preview("p", "teacher")
+    assert restored["daily_plans"][0]["measurement_preview"]["rectangles"][0]["columns"] == 8
+    assert saved["daily_plans"] == [court_day()]
+    assert row == before

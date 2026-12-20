@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Compare measurements before approval** (2026-12-19). For supported math units, switch between exact scale drawings and the source table on any lesson day. Every rectangle uses the same scale. The preview follows the current revision and stays out of saved work.
+- **Print space for the first question** (2026-12-19). When the first large-print grid question already includes the directions table, an eligible illustrated student quiz can share that copy. The five-question trial now fits on five pages with the drawing and writing space intact.
+- **Google Forms export preview** (2026-12-19). A quiz waiting for grading checks or privacy review shows the reason in place of an automatic scoring estimate. The preview omits private review details.
 - **Classroom and specialist review** (2026-12-19). Each of the 48 subject and grade-band combinations now has a diagram and a table. Reviewers can open a smaller collection for the four pilot classrooms. Draft materials remain excluded from shared generation until approved.
 - **Library and Grades** (2026-12-19). Library shows examples from supported teaching and student decks. Changing the underlying approved marks requires a fresh follow-up preview even when the class totals stay the same.
 - **Iowa and Michigan standards** (2026-12-19). The offline publication index adds science for both states and K–8 social studies for Iowa. Iowa high school social studies codes still need reconciliation. No framework was activated.

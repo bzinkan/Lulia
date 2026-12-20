@@ -935,9 +935,16 @@ def destination_review(row: dict, *, qti_pilot=False, moodle_pilot=False,
                        schoology_pilot=False, teams_pilot=False) -> dict:
     """Small teacher-facing summary. Never return the scoring map, original items or image bytes."""
     from src.lms_agents.tools.assignment_docx import DocxUnavailable
+    from src.lms_agents.tools.quiz_transfer import release_issue
+    from src.lms_agents.tools.trust import assessment_hold
     review = {}
     try:
         plan = checked_form_plan(row, preview=True)
+        # A technically valid Form can still be on hold for grading or privacy.
+        # Match the Drive route's legacy status fallback and keep private QA text out.
+        source = row if row.get("status") else {**row, "status": "complete"}
+        if reason := release_issue(source, assessment_hold):
+            raise DocxUnavailable(reason)
         review["form"] = {"manual": plan["manual"], "graded": plan["graded"],
                           "pictures": len(plan["pictures"]), "points": plan["points"]}
     except DocxUnavailable as exc:
@@ -946,8 +953,7 @@ def destination_review(row: dict, *, qti_pilot=False, moodle_pilot=False,
         review["form"] = {"blocked": "Check the questions and answer key before creating a Form."}
     if qti_pilot or moodle_pilot or schoology_pilot or teams_pilot:
         from src.lms_agents.tools import moodle_xml, schoology, teams_quiz
-        from src.lms_agents.tools.quiz_transfer import QuizUnavailable, checked_quiz, release_issue
-        from src.lms_agents.tools.trust import assessment_hold
+        from src.lms_agents.tools.quiz_transfer import QuizUnavailable, checked_quiz
         formats = (("qti", qti_pilot, None), ("moodle", moodle_pilot, moodle_xml.review),
                    ("schoology", schoology_pilot, schoology.review), ("teams", teams_pilot, teams_quiz.review))
         for destination, enabled, inspect in formats:

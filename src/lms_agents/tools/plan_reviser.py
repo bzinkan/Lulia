@@ -20,7 +20,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
-from src.lms_agents.tools import chat_pictures, sheet_counts, week_materials, week_story
+from src.lms_agents.tools import chat_pictures, rectangle_plate, sheet_counts, week_materials, week_story
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.week_focus import clean_note, hold_days_to_focus, missing_standards, scrub_students
 
@@ -334,7 +334,7 @@ def _result(plan_id: str, data: dict, applied: bool, reply: str, changed: list[s
         "reply": reply,
         "changed_days": changed,
         "own_days": own_days or [],
-        "daily_plans": data.get("daily_plans") or [],
+        "daily_plans": rectangle_plate.preview_days(data.get("daily_plans") or [], data.get("subject")),
         "revision": int(data.get("revision") or 0),
         "can_undo": bool(data.get("undo")),
         "chat": data.get("chat") or [],

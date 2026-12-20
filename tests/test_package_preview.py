@@ -109,3 +109,42 @@ def test_package_cannot_replace_an_existing_week(lesson, monkeypatch):
     assert response.status_code == 409
     assert lesson.stored() == before
     lesson.send.assert_not_awaited()
+
+
+def test_five_day_grid_preview_is_private_and_never_stored(lesson, monkeypatch):
+    from uuid import uuid4
+
+    from src.lms_agents.tools import auth, plan_reviser
+    from src.lms_agents.tools.google_integration_sync import transaction
+
+    with transaction() as cur:
+        cur.execute("UPDATE classes SET subject='Math', grade_level='4' WHERE class_id=%s", (lesson.cid,))
+    raw = [{
+        "title": "Compare courts", "day": key,
+        "learning_objectives": ["I can compare rectangles."],
+        "measurement_preview": {"unit": "fake"},
+        "lesson_connections": {"terms": ["rectangle"], "evidence": "Label the sides.",
+                               "record": [["Court", "Length in meters", "Width in meters"],
+                                          ["Willow", 8, 4], ["Cedar", 7, 5], ["Maple", 6, 3], ["Pine", 9, 2]]},
+        "procedures": [{"phase": "Practice", "duration_minutes": 40, "description": "Trace each side."}],
+    } for key in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]]
+    monkeypatch.setattr(planning_crew, "_call_claude", lambda *a, **kw: json.dumps({"daily_plans": raw}))
+    response = lesson.client.post("/next-week/preview", json={
+        "class_id": lesson.cid, "days": 5, "week_start": "2026-12-14", "period_length_minutes": 40,
+        "expected_dates": [f"2026-12-{d}" for d in range(14, 19)],
+        "package_request": {"mode": "unit"}, "note": "Compare rectangular courts."})
+    assert response.status_code == 200, response.text
+    days = response.json()["daily_plans"]
+    assert len(days) == 5
+    for day in days:
+        grid = day["measurement_preview"]
+        assert grid["unit"] == "m" and len(grid["rectangles"]) == 4
+        assert grid["rectangles"][0] == {"name": "Willow", "columns": 8, "rows": 4}
+    params = {"class_id": lesson.cid, "plan_id": response.json()["plan_id"]}
+    reopened = lesson.client.get("/next-week/latest", params=params).json()
+    assert reopened["plan"]["daily_plans"] == days
+    assert "measurement_preview" not in json.dumps(lesson.stored())
+    assert "measurement_preview" not in json.dumps(plan_reviser._model_view(days))
+    monkeypatch.setitem(lesson.app.dependency_overrides, auth.require_teacher, lambda: str(uuid4()))
+    assert lesson.client.get("/next-week/latest", params=params).json() == {"plan": None, "pack": None}
+    lesson.send.assert_not_awaited()

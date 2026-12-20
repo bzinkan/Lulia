@@ -5,6 +5,7 @@ import html
 import re
 
 from src.lms_agents.tools import lesson_collection
+from src.lms_agents.tools.assessment_plan import subject_family
 
 # One fully spelled-out legend per sheet. Compact labels leave room to write.
 _UNITS = {
@@ -68,6 +69,34 @@ def dimensions(shared) -> tuple[str, list[tuple[str, int, int]]] | None:
 def supports(shared) -> bool:
     """The same recognition rules for archive enumeration and the actual PDF."""
     return dimensions(shared) is not None
+
+
+def preview_days(days: list, subject: str | None) -> list:
+    """Derive the teacher's grid preview on response copies only, including after undo."""
+    math = subject_family(subject) == "math"
+    shown = []
+    for source in days:
+        if not isinstance(source, dict):
+            shown.append(source)
+            continue
+        day = dict(source)
+        day.pop("measurement_preview", None)
+        shown.append(day)
+        package = day.get("package_request")
+        orders = day.get("work_orders")
+        shared = day.get("lesson_connections")
+        if (not math or not isinstance(package, dict) or package.get("mode") != "unit"
+                or not isinstance(shared, dict) or shared.get("teacher_only")
+                or not isinstance(orders, list) or not any(
+                    isinstance(o, dict) and o.get("output_template_id") == "worksheet" for o in orders)):
+            continue
+        if measured := dimensions(shared):
+            unit, rows = measured
+            day["measurement_preview"] = {
+                "unit": unit,
+                "rectangles": [{"name": name, "columns": length, "rows": width} for name, length, width in rows],
+            }
+    return shown
 
 
 _CSS = """

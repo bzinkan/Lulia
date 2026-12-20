@@ -80,3 +80,31 @@ def test_table_is_optional_for_self_contained_prompts_and_other_templates(unit):
     unit["output_template_id"] = "quiz_test"
     order.pop("package_mode")
     assert forms.checked_form_plan(unit)["points"] == 1
+
+
+@pytest.mark.parametrize("change", ["wrong-total", "points", "private-check", "quarantine", "waiting"])
+def test_form_preview_obeys_export_holds_without_exposing_private_review(unit, change):
+    if change == "wrong-total":
+        unit["answer_key"]["total_points"] = 42
+    elif change == "points":
+        unit["content_json"]["questions"][0]["points"] = 2
+    elif change == "private-check":
+        unit["qa_report"] = {"approved": False, "checks": {
+            "assessment_key": {"pass": False, "notes": "Private grading details"}}}
+    elif change == "quarantine":
+        unit["work_order"]["quarantined"] = True
+    else:
+        unit["status"] = "generating"
+    before = deepcopy(unit)
+    review = forms.destination_review(unit, qti_pilot=True)
+    assert "blocked" in review["qti"]
+    assert forms.destination_review(unit) == {"form": review["qti"]}
+    assert review["form"] == review["qti"]
+    assert "Private grading details" not in str(review)
+    assert unit == before
+
+
+def test_form_preview_preserves_valid_import_and_legacy_status(unit):
+    unit.pop("status")
+    unit["qa_report"] = {"from_file": True, "approved": False}
+    assert forms.destination_review(unit)["form"] == {"manual": 1, "graded": 0, "pictures": 1, "points": 1}
