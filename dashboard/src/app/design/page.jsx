@@ -44,18 +44,41 @@ export default function DesignStudio() {
   const [selectedTheme, setSelectedTheme] = useState('modern_clean');
   const [exporting, setExporting] = useState(null); // 'pdf' | 'google' | null
 
-  // Try to auto-fill from class context
+  // Use only the class returned by the authenticated lookup. Changing the
+  // grade or subject creates an independent resource outside that course.
+  const [activeClass, setActiveClass] = useState(null);
+  const [loadingClass, setLoadingClass] = useState(true);
+  const classId = activeClass && activeClass.grade === grade && activeClass.subject === subject
+    ? activeClass.id : null;
+
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('lulia_active_class_id');
-      if (stored) {
-        apiFetch(`/api/v1/classes/${stored}`).then(cls => {
-          if (cls.grade_level) setGrade(cls.grade_level);
-          if (cls.subject) setSubject(cls.subject);
-        }).catch(() => {});
+    let current = true;
+    async function loadClass() {
+      try {
+        const stored = localStorage.getItem('lulia_active_class_id');
+        if (!stored) return;
+        const cls = await apiFetch('/api/v1/classes/' + encodeURIComponent(stored));
+        if (!current || cls.class_id !== stored) return;
+        const grade = String(cls.grade_level || '4');
+        const subject = cls.course_subject || cls.subject || 'Mathematics';
+        setActiveClass({ id: cls.class_id, grade, subject });
+        setGrade(grade);
+        setSubject(subject);
+      } catch {
+        // Standalone design remains available without a confirmed class.
+      } finally {
+        if (current) setLoadingClass(false);
       }
-    } catch {}
+    }
+    loadClass();
+    return () => { current = false; };
   }, []);
+
+  function changeScope(set, value) {
+    set(value);
+    setStandards([]);
+    setStandardResults([]);
+  }
 
   // ── Standards ───────────────────────────────────────────────────────
   async function suggestStandards() {
@@ -63,7 +86,7 @@ export default function DesignStudio() {
     try {
       const res = await apiFetch('/api/v1/standards/suggest', {
         method: 'POST',
-        body: JSON.stringify({ description: topic, subject, grade, worksheet_content: [] }),
+        body: JSON.stringify({ description: topic, subject, grade, class_id: classId, worksheet_content: [] }),
       });
       setStandardResults(res.standards || []);
     } catch { setStandardResults([]); }
@@ -82,14 +105,14 @@ export default function DesignStudio() {
 
   // ── Step 2: Generate Content ────────────────────────────────────────
   async function handleGenerate() {
-    if (!topic.trim()) return;
+    if (loadingClass || generating || !topic.trim()) return;
     setGenerating(true);
     setGenError(null);
     try {
       const res = await apiFetch('/api/v1/design/generate-content', {
         method: 'POST',
         body: JSON.stringify({
-          topic, grade, subject, output_type: outputType,
+          topic, grade, subject, class_id: classId, output_type: outputType,
           question_count: questionCount, difficulty,
           standards: standards.map(s => s.code),
         }),
@@ -190,15 +213,17 @@ export default function DesignStudio() {
           <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
             <div style={{ flex: 1 }}>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#78350F', marginBottom: 4 }}>Grade</label>
-              <select value={grade} onChange={e => setGrade(e.target.value)}
+              <select value={grade} disabled={loadingClass || suggestingStandards || generating} onChange={e => changeScope(setGrade, e.target.value)}
                 style={{ width: '100%', padding: '8px 10px', borderRadius: 10, border: '1px solid #E7E5E4', fontSize: 13, fontFamily: "'DM Sans'", outline: 'none' }}>
+                {!GRADES.includes(grade) && <option value={grade}>{grade}</option>}
                 {GRADES.map(g => <option key={g} value={g}>Grade {g}</option>)}
               </select>
             </div>
             <div style={{ flex: 2 }}>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#78350F', marginBottom: 4 }}>Subject</label>
-              <select value={subject} onChange={e => setSubject(e.target.value)}
+              <select value={subject} disabled={loadingClass || suggestingStandards || generating} onChange={e => changeScope(setSubject, e.target.value)}
                 style={{ width: '100%', padding: '8px 10px', borderRadius: 10, border: '1px solid #E7E5E4', fontSize: 13, fontFamily: "'DM Sans'", outline: 'none' }}>
+                {!SUBJECTS.includes(subject) && <option value={subject}>{subject}</option>}
                 {SUBJECTS.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
@@ -246,7 +271,7 @@ export default function DesignStudio() {
                 ))}
               </div>
             )}
-            <button onClick={suggestStandards} disabled={suggestingStandards || !topic.trim()}
+            <button onClick={suggestStandards} disabled={loadingClass || suggestingStandards || !topic.trim()}
               style={{ fontSize: 11, padding: '6px 12px', borderRadius: 8, border: '1px dashed #FDBA74', background: '#FFF7ED', cursor: 'pointer', color: '#78350F', fontFamily: "'DM Sans'", display: 'flex', alignItems: 'center', gap: 6 }}>
               {suggestingStandards ? <Loader2 style={{ width: 12, height: 12 }} className="animate-spin" /> : <Wand2 style={{ width: 12, height: 12 }} />}
               {suggestingStandards ? 'Finding standards...' : 'AI Suggest Standards'}
@@ -277,7 +302,7 @@ export default function DesignStudio() {
           )}
 
           {/* Generate button */}
-          <button onClick={handleGenerate} disabled={generating || !topic.trim()}
+          <button onClick={handleGenerate} disabled={loadingClass || generating || !topic.trim()}
             style={{
               width: '100%', padding: '14px 0', borderRadius: 12, border: 'none',
               background: generating ? '#FDBA74' : '#F97316', color: 'white',

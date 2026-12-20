@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Stage official editions for review** (2026-12-20). Preview all indexed publications for one state offline or load them as one inactive candidate. A failed comparison rolls back the batch. No existing teacher selections change.
+- **Consistent classroom standards** (2026-12-20). Week Plan, Design Studio and retained game lookups use the teacher's own class context. Design suggestions and generation share the same catalog. The standards picker keeps confirmation controls available when source details are open on a short screen.
+
 - **Compare competing standards with agency publications** (2026-12-20). Curriculum shows when one entry matches the published wording for the grade and code. Automatic planning skips unresolved conflicts. Lesson plans keep subparts tied to the selected standard and teacher.
 - **Twelve more standards references** (2026-12-20). Added 106 grade and subject combinations from Connecticut, Idaho, Massachusetts, Rhode Island, Tennessee and Utah. The index now covers 543 combinations. Adding a reference does not activate a catalog.
 

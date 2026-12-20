@@ -133,6 +133,8 @@ Start in **Create** with one request for a complete lesson or a two-to-five-day 
 
 ## How to verify the next increment
 
+- [Stage a jurisdiction from its official publications](STANDARDS_REVIEW.md#build-from-the-agency-files). Confirm the preview scope and compare the candidate to the active list. The inactive import checks the stored wording again. The 24-jurisdiction rehearsal was rolled back. No framework was approved or activated.
+
 - For early literacy, ask for five days of blending, segmenting, contrasting two vowels, changing a sound and reading connected text. Check adult directions against the actual student print. On Friday, have a teacher listen to the oral responses. A blank Forms response carries no evidence of decoding. See the [scoring and export tests](../tests/test_quiz_scoring.py).
 - For Spanish II, try a festival schedule with an invitation, a preference, a polite refusal with an alternative and a meeting confirmation. Compare the tutorial with the information actually on the slide. Check that each speaker models the required moves, that “Puedo” appears once per goal and that the printed quiz and lesson allow the same time. See the [package checks](../tests/test_package_activity_guidance.py).
 

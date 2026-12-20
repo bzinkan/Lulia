@@ -260,6 +260,29 @@ Fourteen complete, unambiguous code lists match. Only Grade 2 New Jersey science
 
 ## Stage one state for review
 
+### Build from the agency files
+
+Use this path when the public catalog contains conflicting descriptions, broken grade ranges or gaps and the indexed publications cover the intended classes. Use a dedicated staging database with current migrations. Confirm permission to store the publication text before importing. First preview one jurisdiction from the local files listed above. For example, New Jersey needs the ELA, science and social studies publications.
+
+```sh
+python -m scripts.stage_standards_editions /path/to/publications --state NJ
+```
+
+The preview runs offline, checks all current references for that state and returns the editions, links, file digests and counts. Compare the listed grades and subjects with the intended scope. The index can cover part of a state. New Jersey has no math reference in this batch and the social studies boundaries above still apply. A transition document never substitutes for a current source.
+
+For an approved staging batch, run the command with the explicit write option. Use the resulting candidate ID to inspect the inactive edition.
+
+```sh
+python -m scripts.stage_standards_editions /path/to/publications --state NJ --stage-inactive
+python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
+```
+
+One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
+
+The rollback rehearsal used the isolated test database. All 24 jurisdictions produced 543 candidate lists covering 11,748 records from 51 publications. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+
+### Build from the Common Standards Project
+
 Use a dedicated staging database with current migrations. Importing accesses the Common Standards Project and writes a new, inactive state edition. The embedding command uses the configured paid model service and writes vectors. Run those jobs only for an authorized batch.
 
 ```sh
