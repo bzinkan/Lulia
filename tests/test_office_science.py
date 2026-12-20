@@ -239,6 +239,7 @@ def test_freeform_slide_images_never_use_filenames_or_the_painter_prompt(monkeyp
         data, _ = assignment_pptx.build_editable_pptx_bytes(row, "teacher", pictures=False)
         cover, teach = list(Presentation(io.BytesIO(data)).slides)[:2]
         assert cover._element.xpath(".//p:pic//*[local-name()='decorative' and @val='1']")
+        assert cover._element.xpath(".//p:pic/p:nvPicPr/p:cNvPr/@descr") == [""]
         assert not teach._element.xpath(".//p:pic//*[local-name()='decorative']")
         assert all(not any(s in alt for s in ["PRIVATE", ".jpg", ".jpeg", ".png", "photos/", "blood"])
                    for alt in descriptions(data))

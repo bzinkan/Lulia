@@ -30,6 +30,8 @@ def test_typed_student_math_stays_readable_and_gradeable():
     cover, equation = images(slides)
     assert cover.image.blob.startswith(b"\xff\xd8")
     assert cover.image.size[0] == cover.image.size[1]
+    assert cover._element.nvPicPr.cNvPr.get("descr") == ""
+    assert cover._element.xpath(".//*[local-name()='decorative' and @val='1']")
     assert equation.image.blob.startswith(b"\x89PNG")
     assert equation._element.nvPicPr.cNvPr.get("descr") == plain_math(QUESTION)
     [question] = template_questions(raw, [1])
@@ -48,6 +50,7 @@ def test_editable_teacher_deck_has_key_pictures_and_readable_speaker_notes(monke
     raw, _ = build_editable_pptx_bytes(row, "teacher")
     slides = Presentation(io.BytesIO(raw))
     descriptions = [shape._element.nvPicPr.cNvPr.get("descr") for shape in images(slides)]
+    assert descriptions[0] == ""
     assert plain_math(QUESTION) in descriptions
     assert any(plain_math(ANSWER) in text for text in descriptions)
     assert any(plain_math(ANSWER) in slide.notes_slide.notes_text_frame.text for slide in slides.slides)

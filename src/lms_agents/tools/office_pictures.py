@@ -191,7 +191,9 @@ def decorative_cover(shape) -> None:
     from pptx.oxml.ns import qn
 
     props = shape._element.xpath("./p:nvPicPr/p:cNvPr")[0]
-    props.attrib.pop("descr", None)
+    # Remove the generated filename while keeping a string for readers
+    # that enumerate picture descriptions, including math answer keys.
+    props.set("descr", "")
     extensions = SubElement(props, qn("a:extLst"))
     extension = SubElement(extensions, qn("a:ext"), uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}")
     ns = "http://schemas.microsoft.com/office/drawing/2017/decorative"
