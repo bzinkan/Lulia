@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Compare state standards** (2026-12-20). In Curriculum, select **Needs review** and then **Compare entries** to check competing wording, grade labels and frameworks. Lulia keeps unresolved codes out of automatic planning. The state selector wraps below the summary on narrow screens.
+- **State publication checks** (2026-12-20). Twelve sources across Alabama, Kansas, Louisiana, Massachusetts, Mississippi, North Dakota and Rhode Island extend the index to 684 grade and subject lists. The picker uses published codes and wording to check alternate spellings and distinguish math headings from numbered objectives. No editions were activated.
+
 - **K–8 English language arts** (2026-12-20). The North Carolina and Oklahoma publication checks cover 865 additional statements in 18 grade lists. The index keeps future editions separate and preserves the wording printed in each source.
 
 - **Stage official editions for review** (2026-12-20). Preview all indexed publications for one state offline or load them as one inactive candidate. A failed comparison rolls back the batch. No existing teacher selections change.

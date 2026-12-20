@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **561 of 2,652** jurisdiction, grade and subject combinations across 24 states and DC. Its 53 structured publications contain **12,613 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **684 of 2,652** jurisdiction, grade and subject combinations across 27 states and DC. Its 65 structured publications contain **16,217 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -168,11 +168,68 @@ The [Idaho Department of Education](https://www.sde.idaho.gov/about-us/departmen
 - [North Carolina](https://www.dpi.nc.gov/districts-schools/classroom-resources/office-teaching-and-learning/standard-course-study/english-language-arts/standard-course-study-supporting-resources) links to a public document whose title omits the year. Keep the plain-text export unchanged, including the byte order mark and line endings. Two text downloads and an independent Word export agreed on 343 K–8 entries. Keep lettered items and bullets within the parent. Exclude the placeholders at `RI.K.8`, `L.K.3` and `L.1.3`. Both formats contain unmatched quotation marks in 27 statements. Preserve them for comparison and flag them for editorial review.
 - [Oklahoma](https://oklahoma.gov/education/services/standards-learning/english-language-arts/standards.html) uses a two-column format. Check the coded objectives on printed pages 16–95. Retain all 43 unnumbered codes as printed, keep the ten sequential skill notes and exclude uncoded review guidance on pages 54 and 63. The subject page and [statewide index](https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards.html) provide distinct PDF files with matching text on all 127 pages. Use the subject-page file for the byte check.
 
+### Alabama and Louisiana
+
+Checked the [Alabama State Department of Education index](https://www.alabamaachieves.org/acad-stand/) and [Louisiana Department of Education index](https://doe.louisiana.gov/school-system-leaders/academic-strategy/louisiana-student-standards) on December 20, 2026. Use the pinned editions only as candidates for review. The four publications contain 889 distinct content standards across 40 grade and subject lists, with 971 grade assignments after preserving both Louisiana ELA high school bands.
+
+| File | Agency publication | Grades | PDF pages | Distinct codes |
+| --- | --- | --- | --- | ---: |
+| `al-science-2023.pdf` | [Alabama science, 2023, version 1.1](https://www.alabamaachieves.org/wp-content/uploads/2024/08/AS_20240816_2023-Alabama-Course-of-Study-Science_V1.1.pdf) | K–8 | 27–33, 39–42, 44–47, 49–51, 57–60, 62–69 | 122 |
+| `la-science-2017.zip` | [Louisiana science, March 2017](https://doe.louisiana.gov/docs/default-source/teacher-toolbox-resources/k-12-louisiana-student-standards-for-science.zip) | K–8 | All 126 pages of the nine grade PDFs | 126 |
+| `la-ela-2016.pdf` | [Louisiana ELA, 2016 edition revised March 8, 2019](https://doe.louisiana.gov/docs/default-source/teacher-toolbox-resources/k-12-ela-standards.pdf) | K–12 | 4–57 | 455 |
+| `la-social-2022.pdf` | [Louisiana social studies, 2022 edition updated July 10, 2026](https://doe.louisiana.gov/docs/default-source/academic-curriculum/k-12-louisiana-student-standards-for-social-studies.pdf) | K–8 | 9–46 | 186 |
+
+Alabama restarts the numbering of science standards in each grade. Lulia uses the grade and number together as its catalog key. For example, `K.1` means standard 1 in the kindergarten section. The agency prints the integer within that grade. Keep this distinction visible in source details. The [ACAP assessment page](https://www.alabamaachieves.org/assessment/acap/) links to descriptors aligned to 2015, so those descriptors do not establish an identifier convention for 2023. Keep examples, clarifications and lettered requirements with the central statement. Exclude topic labels, crosscutting concepts in the margins and separate high school courses.
+
+Louisiana science uses only the performance expectation on each page. Exclude clarifications, appendices and high school courses. Preserve the printed `K-LS-1-1` on kindergarten page 5. The [agency crosswalk](https://doe.louisiana.gov/docs/default-source/year-long-planning/kindergarten-lsss-and-ngss-crosswalk.pdf) uses `K-LS1-1`. Flag the discrepancy for educator review and avoid automatic substitution.
+
+Louisiana ELA follows the strand, grade and number convention on page 3. Retain lettered parts and band codes for 9–10 and 11–12. Exclude 31 entries marked inapplicable, beginning later or mastered earlier, as well as the repeated vertical progressions and separate literacy appendix. The [agency adoption notice](https://doe.louisiana.gov/about/news-releases/release/2026/04/13/louisiana-strengthens-classroom-focus-on-the-science-of-reading--grammar--and-cursive-writing) sets implementation of the 2026 revision for 2027–28. Keep the preceding edition for 2026–27.
+
+For [Louisiana social studies](https://doe.louisiana.gov/school-system-leaders/academic-strategy/louisiana-student-standards/freedom-framework), keep the grade-specific content statements and their nested items. Separate the grade-band practice tables and named high school courses for subsequent review.
+
+### Mississippi
+
+Use `ms-ela-2025.pdf`, the [Mississippi Secretary of State’s publication of 7 Miss. Admin. Code, part 134](https://www.sos.ms.gov/adminsearch/ACCode/00000553c.pdf). The [Mississippi Department of Education index](https://www.mdek12.org/academiceducation/mississipp-college-and-career-readiness-standards/) lists the 2025 edition. The adopted document gives 2025–26 as the first effective school year.
+
+Read grades 1–5 on pages 37–86, grades 6–8 on pages 88–118, English I–II on pages 126–147 and English III–IV on pages 155–178. The English I–IV tables print individual grade identifiers for grades 9–12. Require that the course, printed grade, strand and complete sequence agree. Omit the separate subject literacy and writing sections, elective courses and appendices. Preserve cross-page items, list parts and source notes attached to marked statements.
+
+The 524 printed rows for these sections include 28 entries marked unavailable for that grade. The remaining 496 grade-specific standards cover twelve grade lists. The counts from grade 1 to grade 12 are 41, 40, 42, 43, 43, 41, 41, 41, 41, 41, 41 and 41.
+
+**Keep kindergarten pending.** Page 30 repeats `RL.K.7`, `RL.K.8` and `RL.K.9` under informational text, with different wording than the literature material on page 29. Obtain an agency correction before mapping the kindergarten identifiers. Do not infer new codes or treat a partial list as complete.
+
+### Kansas and North Dakota
+
+| File | Agency publication | Grades | Distinct codes |
+| --- | --- | --- | ---: |
+| `ks-ela-vertical-2025.pdf` | [KS ELA, 2023 (September 2025 vertical alignment)](https://ksde.gov/docs/default-source/csas/ela-vertical-standards-alginment-document.pdf?sfvrsn=cb5e3a2b_9) | K, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 | 452 |
+| `nd-math-2023.pdf` | [ND Math, July 2023 (June 2024 revision 2)](https://www.nd.gov/dpi/sites/default/files/documents/Academic%20Support/Math%20Content%20Standards%20REV2-6.27.24-ada.pdf) | K, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 | 359 |
+| `ks-math-2025.pdf` | [KS Math, 2017 (reviewed 2024, 2025 file)](https://ksde.gov/docs/default-source/csas/kansasmathematicsstandardsgradesk-12-2025-(5).pdf?sfvrsn=2b2cf96b_3) | K, 1, 2 | 70 |
+Kansas ELA uses KSDE's September 2025 vertical chart, PDF pp. 4–53. Each parent carries its own printed subparts in order. Omit 33 not-applicable and future-grade entries. Hold grade 6 pending reconciliation of W.6.10.g in the [horizontal version](https://ksde.gov/docs/default-source/csas/ela-standards-horizontal-document.pdf?sfvrsn=8ae00a73_11) p. 55 with its absence from the vertical version. No activation or approval.
+
+[NDDPI](https://www.nd.gov/dpi/districtsschools/north-dakota-education-content-standards/mathematics) mathematics uses the July 2023 standards in the agency's June 2024 REV2 file, PDF pp. 11–75, left column only. Preserve regular K–8 standards and 9–10 / 11–12 band membership. Omit repeated Math Attributes, separate examples, the modeling asterisk and 41 (+) advanced standards awaiting course review. The period between 11-12.NO.1 and its first word on p. 60 is the delimiter. Join hyphenated line wraps and normalize spaces inside printed codes.
+
+[KSDE mathematics](https://ksde.gov/student-success/resources-by-subject-area/mathematics/mathematics-standards) uses 2025 file, adopted 2017 and reviewed 2024, PDF pp. 13–15, 17–20, 22–25. Use printed parent codes, their clauses and inline examples. Exclude alignment brackets, year tags, separate worked examples and the two notes about fraction notation. Two clipped clause labels under 2.NBT.1 use the explicit 2.NBT.1a and 2.NBT.1b suffixes in those same rows. The left-hand 2.MD.10 and 2.MD.11 codes take precedence over alignment references to 2.MD.9 and 2.MD.10. Hold grades 3–8 pending review of stacked mathematical text and secondary grades pending course review.
+
+### Massachusetts and Rhode Island
+
+| File | Agency publication | Grades | Distinct codes |
+| --- | --- | --- | ---: |
+| `ma-ela-2017.pdf` | [Massachusetts ELA, 2017](https://www.doe.mass.edu/frameworks/ela/2017-06.pdf) | K–12 | 460 |
+| `ma-math-2017.pdf` | [Massachusetts mathematics, 2017](https://www.doe.mass.edu/frameworks/math/2017-06.pdf) | K–8 | 230 |
+| `ri-ela-2021.pdf` | [Rhode Island ELA, 2021](https://ride.ri.gov/sites/g/files/xkgbur806/files/Portals/0/Uploads/Documents/Instruction-and-Assessment-World-Class-Standards/Standards/Rhode-Island-Core-Standards-ELA.June2021.pdf) | K–1 and 3–12 | 418 |
+| `ri-math-2021.pdf` | [Rhode Island mathematics, 2021](https://ride.ri.gov/sites/g/files/xkgbur806/files/Portals/0/Uploads/Documents/Instruction-and-Assessment-World-Class-Standards/Standards/Rhode-Island-Core-Standards-V2-4.9.21.pdf) | K–8 | 230 |
+
+[Massachusetts DESE](https://www.doe.mass.edu/frameworks/current.html) lists the 2017 frameworks. [Rhode Island RIDE](https://ride.ri.gov/instruction-assessment/content-standards) adopted the 2021 core standards drawing on those Massachusetts frameworks. Compare each state to its own publication. The four references cover 43 grade and subject lists, 1,338 distinct entries across the publications and 1,502 grade placements.
+
+- ELA uses the strand, grade or band and the numbered entry. Keep subparts with the parent. Exclude examples, math practice cross-references, later-grade placeholders and literature anchor 8. Read MA PDF pages 34–76 and 93–123 and RI pages 7–46 and 52–81. Grades 9–10 and 11–12 share their respective codes. Exclude separate disciplinary literacy sections. Hold RI Grade 2 because PDF page 22 gives inconsistent writing numbers and examples in W.2.5–9. Check the source before assigning these codes.
+- Mathematics uses the grade, domain, cluster letter and item number described on MA PDF page 24 and reflected in [Rhode Island RICAS item references](https://ride.ri.gov/media/40911/download#page=22). Read the content sections within MA PDF pages 30–74 and RI pages 7–51. Keep inline examples and lettered subparts. Exclude separate shaded examples, footnotes and course-specific high school material. On MA PDF page 72 and RI page 49, 8.EE.A.2 uses an inline picture for √2. The reader checks both file pins before using the visually confirmed transcription. Preserve powers in 8.NS.A.2 and 8.EE.A.2 and fraction spans elsewhere.
+- Review source spacing in the RI math PDF before classroom activation. The public text layer joins words at K.CC.B.4, 2.OA.C.3, 3.MD.C.7, 4.MD.B.4, 5.NF.B.5, 7.NS.A.2, 7.SP.C.6 and 8.SP.A.1. The fingerprints retain those spellings. These comparisons do not approve the sources for teacher use.
+
 ### Offline evidence
 
-On December 19, 2026 the first 32 publications yielded 10,764 grade-specific wording checks. On December 20, three batches added eight editions covering 80 combinations, twelve editions covering 106, and two ELA editions covering 18.
+On December 19, 2026 the first 32 publications yielded 10,764 grade-specific wording checks. On December 20, three batches added eight editions covering 80 combinations, twelve editions covering 106, and two ELA editions covering 18. A further twelve editions added 123 combinations and 4,058 grade placements.
 
-The offline checks cover **54 publication digests and identifier sets**. The 53 structured editions account for **17,600 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
+The offline checks cover **66 publication digests and identifier sets**. The 65 structured editions account for **21,658 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
 
 ### Reproduce the source check
 
@@ -212,7 +269,7 @@ Choose a new `.html` path for each run. The command creates the file exclusively
 
 ## Find missing publication references
 
-Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **2,091 gaps** include 535 in Social Studies, 600 in Math, 512 in ELA and 444 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **1,968 gaps** include 526 in Social Studies, 566 in Math, 450 in ELA and 426 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
 
 ```sh
 python -m scripts.audit_standards --source-gaps --summary
@@ -252,7 +309,7 @@ Of the 437 indexed pairs, ten California lists had exactly the expected identifi
 
 Start reconciliation with those ten lists. In parallel, check Ohio’s duplicate entries before relying on code counts. Grade 4 science, for instance, had seven of seven expected identifiers but conflicting entries and only two matching statements among the representatives. Preserve the original records and reconcile in an inactive candidate. Exclude ambiguous rows from new selections.
 
-In Curriculum, **Needs review** narrows the state list to conflicting entries, wording differences and codes absent from the indexed edition. It works with topic search and **Not taught yet**. Missing published codes have no row to select. Use the edition comparison to see them. An unflagged row alone does not establish a verified edition.
+In Curriculum, **Needs review** narrows the state list to conflicting entries, wording differences and codes absent from the indexed edition. It works with topic search and **Not taught yet**. Missing published codes have no row to select. Use the edition comparison to see them. Choose **Compare entries** on a conflict to read the competing public statements, grade labels and framework names side by side. A wording match can still belong to a different edition. The comparison leaves teacher selections and taught marks intact. An unflagged row alone does not establish a verified edition.
 
 ### Recheck of legacy grade labels
 
@@ -262,11 +319,27 @@ Replaying all 2,652 lists from the same public snapshot changed 574 lists. The n
 
 ### Comparing competing entries against the publication
 
-For a disputed code, the comparison tests one public state framework, grade label, subject and exact code at a time. Exactly one eligible entry must match the current publication's wording. A match can supply a teaching suggestion. It never authorizes an edition, resolves two framework IDs or replaces an explicit course selection. Check `source_matches` separately from unresolved `conflicting_codes`. An edition with competing records still requires a clean candidate before approval.
+For a disputed code, the comparison tests one public state framework, grade label, subject and exact code at a time. Exactly one eligible entry must match the current publication's wording. A match can supply a teaching suggestion. It never authorizes an edition, resolves two framework IDs or replaces an explicit course selection. A search key can combine a state ELA code with a Common Core spelling, or dotted and hyphenated science codes. Require a single published spelling for that key and a unique match to both code and wording. Recheck the row against the full grade and subject list to exclude support material. Keep explicit codes literal and prevent a rejected meaning from returning via a national or neighboring-grade suggestion. Check `source_matches` separately from unresolved `conflicting_codes`. An edition with competing records still requires a clean candidate before approval.
 
-After the grade fix and the fourteen new references, **794 disputed code occurrences in 102 lists** had a unique wording match. Another 22 lists left the conflict category. The development snapshot now has 1,366 lists with conflicts, 1,150 state lists awaiting review, 66 national fallbacks and 70 unavailable. There are 29,365 unresolved code occurrences across grades. Inspect the 294 conflicted lists with pinned publications first. The other 1,072 need source work as well.
+After the grade fix and the first fourteen new references, 794 disputed code occurrences in 102 lists had a unique wording match. At that point, 1,366 lists still contained conflicts, representing 29,365 disputed occurrences.
 
-Fourteen complete, unambiguous code lists match. Only Grade 2 New Jersey science also matches every statement. No catalog has review approval. Separately, a rollback-only rehearsal using all 53 structured publications in temporary PostgreSQL tables returned all 17,600 placements through the grade picker without a mismatch. That rehearsal does not reflect the contents of the development or production database.
+### Recheck of aliases and math headings
+
+The next twelve publications, alias checks and grade-specific math hierarchy checks changed 168 of the 2,652 comparisons against the same development snapshot. The previous index in `2769c068` lacked 2,091 sources. The new index lacks 1,968.
+
+Treat a public math cluster such as `3.OA.A` as a heading only where the parent links confirm numbered children in the same grade and framework, the state publication contains all their codes and it omits the parent. Lettered subparts stay with the standard. The search also recognizes the Common Core math prefix for a complete numbered cluster code. A missing cluster letter is never inferred. The first experiment based only on numbering and hierarchy exposed 23 newly disputed lists. The publication check limits the change to grades with direct source evidence.
+
+| Development catalog | Source indexed | Still needs a source | Total |
+| --- | ---: | ---: | ---: |
+| Conflicting entries | 391 | 970 | 1,361 |
+| State list awaiting review | 260 | 895 | 1,155 |
+| National fallback | 13 | 53 | 66 |
+| Unavailable | 20 | 50 | 70 |
+| Total | 684 | 1,968 | 2,652 |
+
+Eleven lists left the conflict category. Six now expose competing math statements previously hidden under headings, in Oregon grades 1 and 6, Rhode Island grades 1, 7 and 8, and Tennessee grade 6. Review the actual statements before deciding between them. No list lost its only entry. The number of disputed code occurrences fell by 996 to 28,369. Of those, 5,172 have a publication to compare and 23,197 still need a source. Across all lists, 2,112 occurrences in 225 lists have unique publication matches. This count includes earlier matches and newly visible numbered standards.
+
+Seventeen complete, unambiguous code lists match. Only Grade 2 New Jersey science also matches every statement. No catalog has review approval. Separately, a rollback-only rehearsal using all 65 structured publications in temporary PostgreSQL tables returned all 21,658 placements through the grade picker without a mismatch. That rehearsal does not reflect the contents of the development or production database.
 
 ### Edition checks
 
@@ -278,7 +351,7 @@ Rank missing sources separately for K–8 and for high school courses. Before ad
 | [Oklahoma ELA](https://oklahoma.gov/education/services/standards-learning/english-language-arts/standards.html) | 400 | Check the 2021 publication. The [proposed revision](https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards/new-standards.html) still requires approval. |
 | [North Carolina ELA](https://www.dpi.nc.gov/districts-schools/classroom-resources/office-teaching-and-learning/standard-course-study/english-language-arts/standard-course-study-supporting-resources) | 360 | The 2017 course remains in effect through 2026–27. Keep the 2026 course separate until 2027–28. |
 
-The two ELA references now cover K–8. Combined, they resolved 25 of 760 disputed occurrences. Virginia still needs clean files. Review K–6 by grade, with Life Science and Physical Science separately by course. The [grade 8 assessment blueprint](https://www.doe.virginia.gov/home/showpublisheddocument/15812/639057943817530000#page=4) does not assign either course to a specific grade.
+The two ELA references now cover K–8. The first exact-spelling pass resolved 25 of 760 disputed occurrences. The subsequent alias check raised that to 229. Virginia still needs clean files. Review K–6 by grade, with Life Science and Physical Science separately by course. The [grade 8 assessment blueprint](https://www.doe.virginia.gov/home/showpublisheddocument/15812/639057943817530000#page=4) does not assign either course to a specific grade.
 
 ## Stage one state for review
 
@@ -301,7 +374,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 25 jurisdictions produced 561 candidate lists covering 12,613 records from 53 publications. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 28 jurisdictions produced 684 candidate lists covering 16,217 records from 65 publications. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

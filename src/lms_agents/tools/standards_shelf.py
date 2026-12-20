@@ -89,6 +89,56 @@ def _totals(groups: list[dict]) -> dict:
             "with_sheets": sum(1 for s in every if s["sheets"])}
 
 
+def state_conflict(class_id: str, teacher_id: str, state_code: Optional[str], code: str) -> Optional[dict]:
+    """Read competing public entries for a visible, still-disputed code. No teacher records are returned."""
+    from contextlib import closing
+
+    from src.lms_agents.tools.curriculum_units import _fetch_rows
+    from src.lms_agents.tools.grade_levels import grade_label
+    from src.lms_agents.tools.standards_coverage import state_selection
+    from src.lms_agents.tools.standards_match import STATE_NAMES
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code, wording_digest
+
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        info = _class_row(cur, class_id)
+        if not info or str(info["teacher_id"]) != str(teacher_id):
+            return None
+        state = (state_code or info.get("state_code") or "").strip().upper()
+        grade = grade_label(info.get("grade_level"))
+        subject = standards_subject((info.get("subject") or "").strip())
+        if state not in STATE_NAMES or not grade or not subject:
+            return None
+        if info.get("course_id") and course_catalog(cur, teacher_id, class_id, state) is not None:
+            return None
+        rows = _fetch_rows(cur, grade, subject, "f.tier = 'state' AND f.state_code = %s", (state,))
+    selected, conflicts, _ = state_selection(state, grade, subject, rows)
+    key = code_key(code)
+    if key not in conflicts or not any(s["code"] == code for s in selected):
+        return None
+
+    publication = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
+    index = (publication.wording or {}).get(grade) if publication else None
+    groups = {}
+    for row in rows:
+        if code_key(row["code"]) != key:
+            continue
+        label = row["grade_level"]
+        text = " ".join((row["description"] or "").split())
+        identity = (row["framework_id"], label, row["code"], text)
+        if identity in groups:
+            groups[identity]["count"] += 1
+            continue
+        wording = "unindexed"
+        if index is not None:
+            expected = index.get(canonical_code(row["code"]))
+            wording = "absent" if not expected else "matched" if wording_digest(text) == expected else "changed"
+        groups[identity] = dict(code=row["code"], description=text, grade_level=label,
+                                framework_name=row["framework_name"], count=1, wording=wording)
+    ordered = sorted(groups.values(), key=lambda x: (x["wording"] != "matched", x["framework_name"] or "",
+                                                     x["grade_level"] or "", x["code"], x["description"]))
+    return dict(code=code, state_code=state, subject=subject, grade=grade, total=len(ordered), variants=ordered[:20])
+
+
 def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, Any]:
     """A state's real standards for the class's grade and subject, by the state's own topics. The teacher's own state unless
     another is asked for; only a state Lulia has is offered."""

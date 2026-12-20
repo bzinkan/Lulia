@@ -4,20 +4,25 @@ import { useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Loader2, Search } from 'lucide-react';
 import { coverLine, searchStandards, unitProgress } from '@/lib/standardsShelf.mjs';
 import { StandardCheck } from '@/components/StandardsCoverage';
+import ConflictComparison from './ConflictComparison';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
 
-function Standard({ standard, review, onOpen, onMark, marking }) {
+function Standard({ standard, review, comparison, onOpen, onMark, marking }) {
   const cover = coverLine(standard);
   return (
     <li className="py-3 flex flex-wrap items-start gap-3" style={{ borderTop: '1px solid var(--border)' }}>
-      <div className="flex-1 min-w-[220px]">
+      <div className="flex-1 min-w-[min(100%,220px)]">
+        {comparison && review?.code_checks?.[standard.code] === 'conflict' ? (
+          <ConflictComparison code={standard.code} comparison={comparison} review={review} />
+        ) : (
         <button type="button" onClick={() => onOpen(standard.code)} className="text-left rounded-lg -mx-1 px-1">
           <span className="inline-block rounded-md px-1.5 py-0.5 text-[12px] font-bold mr-2 underline underline-offset-2"
             style={{ background: standard.taught ? '#CFE5DA' : '#E6F0EC', color: 'var(--text-dark)' }}>{standard.code}</span>
           <span className="text-[13.5px]" style={{ color: 'var(--text-dark)' }}>{standard.description}</span>
           <StandardCheck review={review} code={standard.code} />
         </button>
+        )}
         {cover && <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{cover}</p>}
       </div>
       <button type="button" aria-pressed={standard.taught} disabled={Boolean(marking)} onClick={() => onMark(standard.code, !standard.taught)}
@@ -32,7 +37,7 @@ function Standard({ standard, review, onOpen, onMark, marking }) {
 }
 
 /** `units` is [{unit_id, name, strand, standards}]. `onOpen(code)` opens a standard; `onMark(code, taught)` is the teacher's tap. */
-export default function StandardsList({ units, review, onOpen, onMark, marking }) {
+export default function StandardsList({ units, review, comparison, onOpen, onMark, marking }) {
   const [query, setQuery] = useState('');
   const [onlyOpen, setOnlyOpen] = useState(false);
   const [onlyChecks, setOnlyChecks] = useState(false);
@@ -79,7 +84,7 @@ export default function StandardsList({ units, review, onOpen, onMark, marking }
               </button>
             </h3>
             <div id={panel} hidden={!open} className="px-4 pb-1">
-              {open && <ul>{unit.standards.map((s) => <Standard key={s.code} standard={s} review={review} onOpen={onOpen} onMark={onMark} marking={marking} />)}</ul>}
+              {open && <ul>{unit.standards.map((s) => <Standard key={s.code} standard={s} review={review} comparison={comparison} onOpen={onOpen} onMark={onMark} marking={marking} />)}</ul>}
             </div>
           </section>
         );

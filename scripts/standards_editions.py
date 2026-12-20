@@ -19,6 +19,9 @@ from scripts.standards_new_england import READERS as NEW_ENGLAND_READERS
 from scripts.standards_ohio import OHIO_READERS
 from scripts.standards_oklahoma import ok_ela_2021
 from scripts.standards_south import SOUTH_READERS
+from scripts.standards_gulf import GULF_READERS
+from scripts.standards_northeast import NORTHEAST_READERS
+from scripts.standards_plains import PLAINS_READERS
 from scripts.standards_west import WEST_READERS
 
 
@@ -775,6 +778,9 @@ _SUBJECT_READERS = {
     **NEW_ENGLAND_READERS,
     **OHIO_READERS,
     **SOUTH_READERS,
+    **GULF_READERS,
+    **NORTHEAST_READERS,
+    **PLAINS_READERS,
     **WEST_READERS,
     ("DC", "Social Studies"): _dc_social,
     ("MN", "ELA"): _minnesota_ela,

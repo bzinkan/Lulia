@@ -9,6 +9,7 @@ from datetime import date
 from functools import lru_cache
 import hashlib
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -50,27 +51,54 @@ def conflicting_codes(standards, raw_rows):
 
 
 def publication_choice(state, grade, subject, candidates):
-    """Resolve competing text only inside one public framework, grade label and exact code.
+    """Resolve only the printed code and wording within one public framework and grade.
 
-    Multiple aliases, course bands, teacher selections and edition boundaries
-    require separate decisions. A matching sentence cannot identify its edition.
+    Search can group a national spelling with a state code. Never infer that
+    two objectives are equivalent or that a sentence identifies an edition.
     """
     grade = grade_label(grade)
     source = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
     if not source or not source.wording or len(candidates) < 2:
         return None
-    scopes = {(str(r.get("code") or "").strip(), r.get("framework_id"), r.get("grade_level")) for r in candidates}
+    scopes = {(r.get("framework_id"), r.get("grade_level")) for r in candidates}
     if len(scopes) != 1:
         return None
-    code, framework, label = scopes.pop()
+    framework, label = scopes.pop()
     span = grade_span(label)
     if not framework or not span or not span[0] <= grade_to_int(grade) <= span[1]:
         return None
     if any(r.get("tier") != "state" or r.get("state_code") != state or r.get("subject") != subject
            or r.get("uploaded_by") is not None or not r.get("standard_id") for r in candidates):
         return None
-    expected = source.wording.get(grade, {}).get(canonical_code(code))
-    matches = [r for r in candidates if wording_digest(r.get("description")) == expected]
+    codes = {str(r.get("code") or "").strip() for r in candidates}
+    index = source.wording.get(grade, {})
+    if len(codes) == 1:
+        printed = canonical_code(codes.pop())
+    else:
+        from src.lms_agents.tools.standards_match import code_key, NGSS_KEY_RE
+        keys = {code_key(c) for c in codes}
+        if len(keys) != 1:
+            return None
+        key = keys.pop()
+        published = [c for c in index if code_key(c) == key]
+        if len(published) != 1:
+            return None
+        printed = published[0]
+        spellings = {canonical_code(c) for c in codes}
+        if subject == "ELA":
+            if spellings != {printed, "CCSS.ELA-LITERACY." + printed}:
+                return None
+        elif subject == "Math":
+            if (not re.fullmatch(r"(?:K|[1-8])\.[A-Z]+\.[A-Z]\.\d+", printed)
+                    or spellings != {printed, "CCSS.MATH.CONTENT." + printed}):
+                return None
+        elif subject == "Science":
+            if not re.fullmatch(NGSS_KEY_RE, key) or not all(c.replace(".", "-") == key for c in spellings):
+                return None
+        else:
+            return None
+    matches = [r for r in candidates if canonical_code(r["code"]) == printed
+               and wording_digest(r.get("description")) == index.get(printed)]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -95,6 +123,7 @@ def state_selection(state, grade, subject, rows):
     # Never reintroduce a heading, practice, support or excluded lettered part.
     selected = clean_standards(rows, subject, preferred_ids=set(preferred))
     resolved = {preferred[r["standard_id"]] for r in selected if r["standard_id"] in preferred}
+    selected = [r for r in selected if code_key(r["code"]) not in resolved or r["standard_id"] in preferred]
     return selected, sorted(set(conflicts) - resolved), sorted(resolved)
 
 
@@ -104,6 +133,9 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
 
     review = coverage_for(state, grade, subject, standards, course=course, conflicts=conflicts,
                           source_matches=source_matches)
+    if source_matches:
+        matched = set(source_matches)
+        review["source_matches"] = [r["code"] for r in standards if code_key(r["code"]) in matched]
     if course or review["status"] not in {"ambiguous", "unverified"}:
         return review
     publication = review.get("publication", {})

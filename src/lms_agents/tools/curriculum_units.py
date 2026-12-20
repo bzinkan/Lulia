@@ -25,6 +25,7 @@ _SUPPORT_HEADING = re.compile(r"^(complexity\s+[a-z]\b|learning progressions?\b|
 _LEARNING_PROGRESSION_CODE = re.compile(r"\.lp\.", re.I)
 _PRACTICE_CODE = re.compile(r"^(CCSS\.Math\.Practice|MP\.)", re.I)
 _COMMON_CORE_CLUSTER = re.compile(r"^CCSS\.Math\.Content\..*\.[A-Z]$")
+_STATE_MATH_CLUSTER = re.compile(r"(?:M\.)?(K|[1-8])\.(?:CC|OA|NBT|NF|MD|G|RP|NS|EE|SP|F)\.[A-Z]")
 # Common Core's reading and writing standards for science, history and technical subjects. They are filed
 # under Science and Social Studies, and they are not what those classes teach.
 _COMMON_CORE_LITERACY = re.compile(r"^CCSS\.ELA-Literacy\.(RST|RH|WHST)\.", re.I)
@@ -116,6 +117,38 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
     def is_support(row: dict) -> bool:
         return bool(_SUPPORT_HEADING.match(_one_line(row.get("description"))))
 
+    # Some state imports omit the CCSS prefix on a math cluster. Use the
+    # actual parent-child links, never a code pattern alone, to distinguish
+    # an organizing heading from a standard with lettered subparts.
+    clusters = set()
+    if subject == "Math":
+        from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code
+
+        for parent_id, members in children.items():
+            parent = by_id.get(parent_id)
+            if (not parent or parent.get("tier") != "state" or parent.get("uploaded_by")
+                    or not parent.get("framework_id") or not parent.get("state_code")
+                    or parent.get("subject") != "Math" or is_support(parent)):
+                continue
+            code = (parent.get("code") or "").strip()
+            match = _STATE_MATH_CLUSTER.fullmatch(code)
+            if not match or grade_label(parent.get("grade_level")) != match.group(1):
+                continue
+            # States also use domain letters for assessable requirements.
+            # Change hierarchy only where the state publication identifies the
+            # children as standards and does not list their parent.
+            grade = match.group(1)
+            source = PUBLICATIONS.get(REFERENCE.get((parent["state_code"], grade, subject)))
+            codes = source.codes.get(grade, ()) if source else ()
+            if not codes or canonical_code(code) in codes:
+                continue
+            scope = ("framework_id", "grade_level", "subject", "tier", "state_code", "uploaded_by")
+            if all(not is_support(c) and _one_line(c.get("description"))
+                   and canonical_code(c.get("code")) in codes
+                   and re.fullmatch(re.escape(code) + r"\.\d+", (c.get("code") or "").strip())
+                   and all(c.get(k) == parent.get(k) for k in scope) for c in members):
+                clusters.add(parent_id)
+
     best: dict[str, tuple[tuple, dict]] = {}
     for row in rows:
         code = (row.get("code") or "").strip()
@@ -124,6 +157,7 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
             or not is_real_code(code)
             or _LEARNING_PROGRESSION_CODE.search(code)
             or _COMMON_CORE_CLUSTER.match(code)
+            or str(row["standard_id"]) in clusters
         ):
             continue
         chain = lineage(row)
@@ -142,9 +176,9 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
         if not include_parts and is_real_code(parent_code) and _extends(code, parent_code):
             # Common Core codes a standard after its cluster (…4.NF.A.1 under …4.NF.A). The cluster is a
             # heading and is dropped above, so what sits under it is a standard, never a part of one.
-            if not _COMMON_CORE_CLUSTER.match(parent_code):
+            common_core_spelling = bool(_COMMON_CORE_CLUSTER.match(parent_code))
+            if not common_core_spelling and str(parent["standard_id"]) not in clusters:
                 continue  # a lettered part, taught with its standard
-            common_core_spelling = True
 
         topic = ""
         if subject in _SUBJECTS_WITH_NAMED_TOPICS:
@@ -242,7 +276,8 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
              ORDER BY s.code, s.standard_id""",
         (*params, *grade_params, subject_param),
     )
-    return [dict(r) for r in cur.fetchall()]
+    return [dict(r) if isinstance(r, dict) else dict(zip((field[0] for field in cur.description), r))
+            for r in cur.fetchall()]
 
 
 def grade_fits(label: Optional[str], grade: Optional[str]) -> bool:

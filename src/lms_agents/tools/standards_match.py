@@ -66,11 +66,14 @@ def code_key(code: str) -> str:
 
 def resolve_standard_rows(
     cur: Any, codes, *, teacher_id, state_code, grade, subject, allow_other_grade=False, disputed=None,
+    publication_winners=None,
 ) -> dict[str, dict]:
     """Resolve printed codes only inside the applicable frameworks.
 
     IDs already selected by a teacher take precedence at the call site. Legacy rows
     often have only a code. Never guess between conflicting editions at one tier.
+    Topic search may request the exact publication winner by search key even
+    when the SQL representative used another spelling. Typed codes stay literal.
     """
     from src.lms_agents.tools.curriculum_units import grade_fits
     from src.lms_agents.tools.grade_levels import grade_label, grade_span
@@ -111,9 +114,11 @@ def resolve_standard_rows(
         rank = (not fit, {"custom": 0, "state": 1, "national": 2}[row["tier"]])
         buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
 
-    from src.lms_agents.tools.standards_coverage import publication_choice
+    from src.lms_agents.tools.standards_coverage import publication_choice, state_selection
+    from src.lms_agents.tools.standards_sources import canonical_code
 
     resolved = {}
+    eligible = None
     for spelled, key in wanted.items():
         if ranks := buckets.get(key):
             candidates = ranks[min(ranks)]
@@ -123,9 +128,24 @@ def resolve_standard_rows(
                            " ".join(r["description"].split())) for r in candidates}
             if len(identities) == 1:
                 resolved[spelled] = min(candidates, key=lambda r: str(r.get("standard_id")))
-            elif choice := publication_choice(scope, grade, discipline, candidates):
-                resolved[spelled] = choice
-            elif disputed is not None:
+                continue
+            choice = publication_choice(scope, grade, discipline, candidates)
+            if choice:
+                # Check the same parent/strand exclusions as the class picker.
+                if eligible is None:
+                    from src.lms_agents.tools.curriculum_units import _fetch_rows
+                    full = _fetch_rows(cur, grade_label(grade), discipline,
+                                       "f.tier = 'state' AND f.state_code = %s", (scope,))
+                    kept, _, matches = state_selection(scope, grade, discipline, full)
+                    eligible = {r["standard_id"] for r in kept if code_key(r["code"]) in matches}
+                if choice["standard_id"] in eligible:
+                    if publication_winners is not None:
+                        publication_winners[key] = choice
+                    if (canonical_code(choice["code"]) == canonical_code(spelled)
+                            or len({r["code"] for r in candidates}) == 1):
+                        resolved[spelled] = choice
+                        continue
+            if disputed is not None:
                 disputed.add(key)
     return resolved
 
@@ -386,11 +406,31 @@ def rank_topic_candidates(
     if rows and state_code and grade and subject:
         # A keyword hit can find only one side of a conflict. Check the whole
         # class scope before sending candidates to the writer or returning hits.
+        winners = {}
         resolved = resolve_standard_rows(cur, [r["code"] for r in rows], teacher_id=teacher_id,
-                                         state_code=state_code, grade=grade, subject=subject)
-        rows = [r for r in rows if (match := resolved.get(r["code"]))
-                and match["tier"] == r["tier"]
-                and " ".join((r.get("description") or "").split()) == " ".join(match["description"].split())]
+                                         state_code=state_code, grade=grade, subject=subject,
+                                         publication_winners=winners)
+        accepted = []
+        for row in rows:
+            if winner := winners.get(code_key(row["code"])):
+                # An alias may have won the SQL tie. Score only the actual
+                # published row, never transfer a hit from the rejected text.
+                hay = _hay(winner)
+                hits = sum(stem in hay for stem in stems)
+                if hits or not row["hits"]:
+                    accepted.append({k: winner.get(k) if k != "hits" else hits for k in row})
+            elif ((match := resolved.get(row["code"])) and match["tier"] == row["tier"]
+                  and " ".join((row.get("description") or "").split()) == " ".join(match["description"].split())):
+                accepted.append(row)
+        rows = accepted
+        if subject == "Math":
+            from src.lms_agents.tools.curriculum_units import _STATE_MATH_CLUSTER, _fetch_rows, clean_standards
+
+            possible = {r["code"] for r in rows if r["tier"] == "state" and _STATE_MATH_CLUSTER.fullmatch(r["code"])}
+            if possible:
+                raw = _fetch_rows(cur, grade, subject, "f.tier = 'state' AND f.state_code = %s", (state_code.upper(),))
+                headings = possible - {r["code"] for r in clean_standards(raw, subject)}
+                rows = [r for r in rows if r["tier"] != "state" or r["code"] not in headings]
 
     # A framework that adopted a standard verbatim under its own code scheme
     # would otherwise show the same sentence twice; keep the first spelling.
@@ -676,9 +716,11 @@ def match_topic(
             if cur is not None and fit and state_code and grade and subject:
                 # Do not reintroduce a disputed local code by borrowing the
                 # same code from a nearby grade or a national NGSS result.
-                blocked = set()
+                blocked, winners = set(), {}
                 resolve_standard_rows(cur, [r["code"] for r in fit], teacher_id=teacher_id,
-                                      state_code=state_code, grade=grade, subject=subject, disputed=blocked)
+                                      state_code=state_code, grade=grade, subject=subject, disputed=blocked,
+                                      publication_winners=winners)
+                blocked.update(winners)
                 fit = [r for r in fit if code_key(r["code"]) not in blocked]
             if fit:
                 matches = fit[:limit]

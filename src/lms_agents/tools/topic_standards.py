@@ -139,6 +139,9 @@ def find_typed(cur: Any, codes: list[str], *, state_code: Optional[str], subject
                      or (r["tier"] == "custom" and not r["subject"]))]
         if mine:
             best = min(map(rank, mine))
+            if any(rank(r) == best and r["code"].strip().casefold() == code.strip().casefold()
+                   and r["code"] not in resolved for r in mine):
+                continue
             choices = [r for r in mine if rank(r) == best and r["code"] in resolved
                        and str(resolved[r["code"]]["standard_id"]) == str(r["standard_id"])]
             if len(choices) == 1:
