@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Grade ranges in standards search** (2026-12-20). Reversed ranges such as `1-K` and `1-Pre-K` no longer appear as grades 1 through 12. Search, curriculum planning, course lists and the audit now recognize the same documented upper endpoints. The original records remain available for review.
+
 - **Review a standard before choosing it** (2026-12-20). Curriculum can filter standards with conflicting entries, different wording or codes absent from the indexed publication. The state pickers flag differences beside each affected standard and keep conflicting entries out of new selections. The selection dialog offers a retry when a request fails.
 - **Student slide answer space** (2026-12-20). Save taller response boxes for a class or choose them for one deck or weekly package. Printed worksheets and guided math fields keep their own spacing.
 

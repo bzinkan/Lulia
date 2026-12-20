@@ -201,6 +201,12 @@ Start reconciliation with those ten lists. In parallel, check Ohio’s duplicate
 
 In Curriculum, **Needs review** narrows the state list to conflicting entries, wording differences and codes absent from the indexed edition. It works with topic search and **Not taught yet**. Missing published codes have no row to select. Use the edition comparison to see them. An unflagged row alone does not establish a verified edition.
 
+### Recheck of legacy grade labels
+
+The first comparison included 4,805 public rows labeled `1-K` and 1,019 labeled `1-Pre-K`. The earlier lookup treated any text after a numbered lower bound as grade 12. The original grades cannot be reconstructed from those labels. Return to the agency documents before assigning them a range. The audit lists them under `other_subjects_or_course_labels`. The recognized secondary endpoints are VocationalTraining, HigherEducation and Undergraduate-LowerDivision, starting in grades 9–12.
+
+Replaying all 2,652 lists from the same public snapshot changed 574 lists. The number with conflicting codes fell from 1,483 to 1,388. Across grade lists, disputed code occurrences fell from 31,714 to 30,159. Of the 95 lists leaving the conflict category, 86 retained state entries and nine became unavailable. Four more previously unverified lists became unavailable. All 13 need social studies sources or new imports. Check Alaska, New Hampshire, New Jersey, Wisconsin and Wyoming grades 1–2 and Delaware grades 1–3. No stored standard or teacher selection was rewritten.
+
 ## Stage one state for review
 
 Use a dedicated staging database with current migrations. Importing accesses the Common Standards Project and writes a new, inactive state edition. The embedding command uses the configured paid model service and writes vectors. Run those jobs only for an authorized batch.

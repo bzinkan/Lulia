@@ -17,7 +17,7 @@ from typing import Any, Iterable, Optional
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.grade_levels import grade_label, grade_overlap_sql, grade_to_int
+from src.lms_agents.tools.grade_levels import grade_label, grade_overlap_sql, grade_span, grade_to_int, secondary_sql
 from src.lms_agents.tools.standards_match import STANDARDS_SUBJECTS, STATE_NAMES, standards_subject, state_is_loaded
 
 _PLACEHOLDER_CODE = re.compile(r"^\[\d+\]$")
@@ -226,8 +226,7 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
     grade_sql, grade_params = grade_overlap_sql(grade_col, grade_label(grade_level) or grade_level)
     if high_school:
         # Any section of a course sees the whole secondary band, including explicitly named HS bands.
-        grade_sql = (f"({grade_sql} OR {grade_col} ~ '^(10|11|12)($|-)' "
-                     f"OR upper({grade_col}) IN ('HS', 'HIGH SCHOOL', 'HIGH SCHOOL (9-12)'))")
+        grade_sql = f"({grade_sql} OR {secondary_sql(grade_col)})"
     canonical = standards_subject(subject) or subject
     if high_school or canonical in STANDARDS_SUBJECTS.values():
         subject_sql, subject_param = "s.subject = %s", canonical
@@ -250,18 +249,13 @@ def grade_fits(label: Optional[str], grade: Optional[str]) -> bool:
     """Whether a standard's grade label ("6", "6-8", "K-2") includes the class's grade."""
     if not label or not grade:
         return True
-    label, grade = str(label).strip().replace("–", "-").replace("—", "-"), str(grade).strip()
-    if label.upper() in ("HS", "HIGH SCHOOL", "HIGH SCHOOL (9-12)"):
-        label = "9-12"
-    if label.upper() == grade.upper():
-        return True
+    span = grade_span(label)
+    if span is None:
+        return str(label).strip().upper() == str(grade).strip().upper()
     wanted = grade_to_int(grade)
-    span = re.fullmatch(r"(K|\d{1,2})-(\d{1,2}|[A-Za-z].*)", label, re.IGNORECASE)
-    if wanted is None or not span:
-        return False
-    low = 0 if span.group(1).upper() == "K" else int(span.group(1))
-    high = int(span.group(2)) if span.group(2).isdigit() else 12
-    return low <= wanted <= high
+    if wanted is None:
+        return grade_span(grade) == span
+    return span[0] <= wanted <= span[1]
 
 
 def standard_details(

@@ -7,10 +7,10 @@ from contextlib import closing
 from itertools import groupby
 import json
 from pathlib import Path
-import re
 import sys
 
-from src.lms_agents.tools.curriculum_units import clean_standards, grade_fits
+from src.lms_agents.tools.curriculum_units import clean_standards
+from src.lms_agents.tools.grade_levels import grade_span
 from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, reviews
 from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison
 from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS
@@ -59,14 +59,8 @@ def _analyze(state, grade, subject, rows, receipts):
 
 def _catalog_grades(label):
     """Mirror the K labels accepted by _fetch_rows and grade_overlap_sql in the grade browser."""
-    text = str(label or "").strip().replace("–", "-").replace("—", "-")
-    if not text:
-        return ()
-    # Word-capped ranges are supported only with a numeric lower bound.
-    # Standalone K is an exact match, while the SQL uppercases bands such as k-2.
-    if text.upper().startswith("K") and text != "K" and not re.fullmatch(r"[Kk]-[0-9]+", text):
-        return ()
-    return [grade for grade in GRADES if grade_fits(text, grade)]
+    span = grade_span(label)
+    return GRADES[span[0]:span[1] + 1] if span else ()
 
 
 def inventory(rows, receipts=None):

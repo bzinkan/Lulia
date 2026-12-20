@@ -73,7 +73,7 @@ def resolve_standard_rows(
     often have only a code. Never guess between conflicting editions at one tier.
     """
     from src.lms_agents.tools.curriculum_units import grade_fits
-    from src.lms_agents.tools.grade_levels import grade_label
+    from src.lms_agents.tools.grade_levels import grade_label, grade_span
 
     wanted = {str(c).strip(): code_key(c) for c in codes or [] if c and str(c).strip()}
     if not wanted:
@@ -99,6 +99,9 @@ def resolve_standard_rows(
         else:
             row = dict(zip((field[0] for field in cur.description), row))
         label = grade_label(row.get("grade_level"))
+        if label and row["tier"] != "custom" and grade_span(label) is None and re.match(r"^(?:[Kk]|\d+)[–—-]", label):
+            # A malformed range is not evidence for a borrowed grade either.
+            continue
         fit = (not grade or (not label and row["tier"] == "custom")
                or (label and grade_fits(label, grade_label(grade))))
         if not fit and not allow_other_grade:

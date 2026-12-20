@@ -80,6 +80,14 @@ def test_owners_and_editions_are_scoped_in_the_actual_query(catalog):
     assert resolve(**here) == {}
 
 
+def test_invalid_public_band_cannot_supply_a_borrowed_standard(catalog):
+    catalog.add("OH-1", "Reversed legacy grade", grade="1-Pre-K")
+    params = dict(teacher_id="teacher", state_code="OH", grade="9", subject="Math", allow_other_grade=True)
+    assert sm.resolve_standard_rows(catalog, ["4.NF.A.1"], **params) == {}
+    catalog.add("OH-1", "A real adjacent grade", grade="8")
+    assert sm.resolve_standard_rows(catalog, ["4.NF.A.1"], **params)["4.NF.A.1"]["grade_level"] == "8"
+
+
 def test_saved_course_selection_beats_state_and_an_empty_choice_stays_empty(catalog, monkeypatch):
     from src.lms_agents.tools import course_standards
 

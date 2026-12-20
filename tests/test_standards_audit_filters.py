@@ -56,7 +56,8 @@ def test_inactive_rows_do_not_mask_fallback_or_create_conflicts():
     assert active["status"] == "unverified" and active["raw"] == 1
 
 
-@pytest.mark.parametrize("label", ["K-HS", "K-VocationalTraining", "k–HigherEducation", "k"])
+@pytest.mark.parametrize("label", ["K-HS", "K-VocationalTraining", "k–HigherEducation", "k",
+                                   "1-K", "1-Pre-K", "1—K", "5-Arbitrary", "8-9-10", "12-13", "8-6"])
 def test_unrecognized_kindergarten_labels_stay_in_the_review_queue(label):
     report = audit.inventory([_row(grade_level=label)], {})
     assert report["summary"] == {"unavailable": 2652}
@@ -73,3 +74,31 @@ def test_recognized_classroom_labels_still_match(label, grades):
     report = audit.inventory([_row(grade_level=label)], {})
     assert report["other_subjects_or_course_labels"] == []
     assert [r["grade"] for r in report["cells"] if r["count"]] == grades
+
+
+def test_grade_filters_agree_in_the_database_and_the_classroom():
+    from contextlib import closing
+    from src.lms_agents.tools.curriculum_units import grade_fits
+    from src.lms_agents.tools.db import get_connection
+    from src.lms_agents.tools.grade_levels import grade_overlap_named, grade_overlap_sql, secondary_sql
+
+    labels = ["1-K", "1-Pre-K", "K-Pre-K", "10-K", "11-Pre-K", "12-14", "1-3-extra",
+              "99999999999999-99999999999999", "1-999999999999999", "1-2", "K-2", "K", "1",
+              "6-8", "8-11", "9-12", "10", "10-11", "11-12", "11", "12", "HS", "High School (9-12)",
+              "9-VocationalTraining", "10-HigherEducation", "11-Undergraduate-LowerDivision"]
+    with closing(get_connection()) as db, db.cursor() as cur:
+        for grade in audit.GRADES:
+            expected = {label for label in labels if grade in audit._catalog_grades(label)}
+            assert {label for label in labels if grade_fits(label, grade)} == expected
+            sql, params = grade_overlap_sql("label", grade)
+            cur.execute(f"SELECT label FROM unnest(%s::text[]) t(label) WHERE {sql}", [labels, *params])
+            assert {r[0] for r in cur.fetchall()} == expected
+            sql, named = grade_overlap_named("label", grade, key="requested")
+            cur.execute(f"SELECT label FROM unnest(%(labels)s::text[]) t(label) WHERE {sql}", dict(named, labels=labels))
+            assert {r[0] for r in cur.fetchall()} == expected
+        sql, params = grade_overlap_sql("label", "9")
+        cur.execute(f"SELECT label FROM unnest(%s::text[]) t(label) WHERE {sql} OR {secondary_sql('label')}",
+                    [labels, *params])
+        assert {r[0] for r in cur.fetchall()} == {
+            label for label in labels if set(audit._catalog_grades(label)) & {"9", "10", "11", "12"}
+        }
