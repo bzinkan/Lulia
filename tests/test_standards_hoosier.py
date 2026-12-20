@@ -89,6 +89,39 @@ def test_course_reader_requires_both_printed_code_and_table_text():
         list(indiana._course_rows("Global Economics", [(5, text, cells)]))
 
 
+def test_guide_reads_current_column_only_and_keeps_empty_older_rows():
+    import pymupdf
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=792, height=612)
+        for y in (70, 130, 190, 250):
+            page.draw_rect(pymupdf.Rect(57, y, 119, y + 0.75))
+        for x, y, value in [(70, 95, "E.1.1"), (124, 95, "Identify costs."), (413, 95, "E.1.2"),
+                            (413, 150, "E.1.1"), (70, 215, "E.1.2"), (124, 215, "Choose.")]:
+            page.insert_text((x, y), value)
+        assert indiana._guide_fingerprints(pdf, "Economics") == {
+            "E.1.1": wording_digest("Identify costs."), "E.1.2": wording_digest("Choose."),
+        }
+        with pytest.raises(ValueError, match="Missing USG.2.4"):
+            indiana._guide_fingerprints(pdf, "U.S. Government")
+        page.insert_text((70, 155), "E.1.2")
+        with pytest.raises(ValueError, match="guide row"):
+            indiana._guide_fingerprints(pdf, "Economics")
+
+
+def test_review_only_guide_exceptions(tmp_path):
+    courses = json.loads(indiana.COURSE_FILE.read_text(encoding="utf-8"))["courses"]
+    guides = {k: v["guide"] for k, v in courses.items() if v.get("guide")}
+    assert len(guides) == 5 and sum(len(g["held_codes"]) for g in guides.values()) == 21
+    assert all(set(g["held_codes"]) <= courses[k]["wording"].keys() for k, g in guides.items())
+    assert len(guides["Economics"]["guide_only"]) == 14
+    (tmp_path / guides["Economics"]["file"]).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="correlation guide changed"):
+        indiana.checked_guides(tmp_path, courses)
+    del courses["Economics"]["guide"]
+    with pytest.raises(ValueError, match="guide inventory"):
+        indiana.checked_guides(tmp_path, courses)
+
+
 def test_pinned_registry_keeps_ambiguous_economics_statements_separate():
     registry = json.loads(indiana.COURSE_FILE.read_text(encoding="utf-8"))
     courses = registry["courses"]

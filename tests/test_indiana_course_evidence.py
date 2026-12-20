@@ -109,6 +109,29 @@ def test_opening_the_picker_keeps_a_saved_overlapping_grade_span(files, new_firs
             assert [v["standard_id"] for v in result["available_standards"]] == ["001"]
 
 
+def test_guide_differences_stay_manual_even_for_a_single_exact_choice(files):
+    files["courses"]["Economics"]["guide"]["held_codes"] = ["E.1.1"]
+    values = [row(), row("112", "Earlier wording")]
+    for ids in ([], ["112"], ["111"]):
+        result = catalog(values, ids)
+        evidence = result["course_evidence"]
+        assert "E.1.1" in evidence["check_codes"] and evidence["guide_url"].startswith("https://drive.google.com/")
+        assert not evidence["pages"] and not evidence["updates"] and not result["suggested_standard_ids"]
+        assert [r["standard_id"] for r in result["standards"]] == ids
+
+
+@pytest.mark.parametrize(("label", "title"), [
+    ("United States Government", "U.S. Government"),
+    ("United States History", "U.S. History"),
+    ("Geography & History of the World", "Geography and History of the World"),
+    ("World History & Civilization", "World History and Civilization"),
+])
+def test_state_course_table_labels_and_pdf_titles_have_the_same_scope(label, title):
+    assert evidence.review(label, []) == evidence.review(title, [])
+    assert evidence.review(label.lower(), [])["course"] == title
+    assert evidence.review("AP " + label, []) is None
+
+
 def test_verified_registry_dimensions_and_shared_codes():
     src = evidence.registry()
     assert src["state"] == "IN" and src["edition"] == "2026" and src["implementation"] == "2026-27"

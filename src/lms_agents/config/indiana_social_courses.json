@@ -142,6 +142,43 @@
         "GE.7.5": "fe9e92b69ec7850b9a4705a540bc951f60c154d4a202afbf7ec6f20f9140513c",
         "GE.8.1": "b072aafa5e7c98940c675444d3b80e9f3068f282c03ba3e6903fa56a129f6d62",
         "GE.8.2": "1e920a65e2d4390542184d13384b3e76f238cef612c3444ab5e59c1897d18d06"
+      },
+      "guide": {
+        "url": "https://drive.google.com/file/d/1Lh1Wykd-LKvPmvIO7UoOKyu_lug8iTlR/view?usp=sharing",
+        "file": "e.pdf",
+        "sha256": "72a89ec71b31d16fe1767dffc5ed87d2d58339fb8db46d668b1a154b5388baf8",
+        "held_codes": [
+          "GE.6.1",
+          "GE.6.2",
+          "GE.6.3",
+          "GE.6.4",
+          "GE.6.5",
+          "GE.6.6",
+          "GE.6.7",
+          "GE.7.1",
+          "GE.7.2",
+          "GE.7.3",
+          "GE.7.4",
+          "GE.7.5",
+          "GE.8.1",
+          "GE.8.2"
+        ],
+        "guide_only": [
+          "E.6.1",
+          "E.6.2",
+          "E.6.3",
+          "E.6.4",
+          "E.6.5",
+          "E.6.6",
+          "E.6.7",
+          "E.7.1",
+          "E.7.2",
+          "E.7.3",
+          "E.7.4",
+          "E.7.5",
+          "E.8.1",
+          "E.8.2"
+        ]
       }
     },
     "Geography and History of the World": {
@@ -249,6 +286,15 @@
         "GHW.12.1": "9c9ffd956038abd2b1baef40f1cb71fac4caa1646728df0a713fa100431074cd",
         "GHW.12.2": "18ae29c39af6aed9fa77f5fc8a738e7f1abd54352cd66b9990bc0ff4a5cce502",
         "GHW.12.3": "06eeb2fc573f8723a32542a7c67166a57b2dfde2925e2d80e6b7642d1fc8cf4f"
+      },
+      "guide": {
+        "url": "https://drive.google.com/file/d/14SnDrNR2g3fsSNaQ-959ERZ2uV9UZ66_/view?usp=sharing",
+        "file": "ghw.pdf",
+        "sha256": "cf45b04a4addd16d2f8cd05c52a1b11859a90b80461177483ec4567f3c6a6b62",
+        "held_codes": [
+          "GHW.6.1"
+        ],
+        "guide_only": []
       }
     },
     "U.S. Government": {
@@ -374,6 +420,18 @@
         "USG.5.7": "7e9f7e6bae04e7d3b972919bd30e7f7301560ddc51a11cc603f03092943c777f",
         "USG.5.8": "a51dfb0c103791b839204b17fa62a70cc31344623a97cf93e73f6fd51de5f949",
         "USG.5.9": "8e3f1afe242751fb72bc4acdea6425b9aafc1e8af2f114131064f879729f6b04"
+      },
+      "guide": {
+        "url": "https://drive.google.com/file/d/1ns8DtKt9D8aDTqVg1hLX9nU_QEe6xeWK/view?usp=sharing",
+        "file": "usg.pdf",
+        "sha256": "91ea18d0d4706d072bd4466c8257899b4f65306a24299c6c48653750d5fa7787",
+        "held_codes": [
+          "USG.3.11",
+          "USG.3.12",
+          "USG.3.13",
+          "USG.3.14"
+        ],
+        "guide_only": []
       }
     },
     "U.S. History": {
@@ -496,6 +554,13 @@
         "USH.7.6": "02e10de4e0f93908468a52f70cd454626f407b958ad69887c6db89a548ccafb0",
         "USH.7.7": "6f8aafdfc5c4df9fe3cfe164c9e401ddccabb10b1947d994fb3293421defb0fb",
         "USH.7.8": "d719cf995052fbb6be2a0c99cb41c53a798783ec85bffa78b9da3a0e02dc16ff"
+      },
+      "guide": {
+        "url": "https://drive.google.com/file/d/1NQ23mtLGGa4kh-3H0ib2cgTcEJ-KP8q3/view?usp=sharing",
+        "file": "ush.pdf",
+        "sha256": "9b5dcdbb45cc9183e5ce8a0e71ad7dc543be42f515c24363c8615e08a53ab841",
+        "held_codes": [],
+        "guide_only": []
       }
     },
     "World History and Civilization": {
@@ -636,6 +701,16 @@
         "WH.6.9": "15188eca731c952f670b5ab2d781e080edd2e4a1c2d5d8485cbd0c2b6f11a160",
         "WH.6.10": "e12c5af50ff40b7e35cf4170973d09bfc17a734a697530723ef65e8359afc0d5",
         "WH.6.11": "62c826d2cf4ecff81bb6e7f11801ae469a85a0b9dfc116978ddf6c877c03b68b"
+      },
+      "guide": {
+        "url": "https://drive.google.com/file/d/1FgUPCaYmBWQFlLB0JCIrkdHYNECNWT6D/view?usp=sharing",
+        "file": "wh.pdf",
+        "sha256": "466c03758a7147cd5ab6219733201dec99479fe5a643fe89a0b1776a5a657e6a",
+        "held_codes": [
+          "WH.1.5",
+          "WH.4.2"
+        ],
+        "guide_only": []
       }
     },
     "Global Economics": {

@@ -105,9 +105,14 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                   </p>
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm font-bold underline underline-offset-4">
                     <a href={evidence.url} target="_blank" rel="noopener noreferrer">Course PDF</a>
+                    {evidence.guide_url && <a href={evidence.guide_url} target="_blank" rel="noopener noreferrer">Compare 2023 and 2026</a>}
                     <a href={evidence.adoption_url} target="_blank" rel="noopener noreferrer">Adoption notice</a>
                     <a href={evidence.schedule_url} target="_blank" rel="noopener noreferrer">Implementation dates</a>
                   </div>
+                  {evidence.held_count > 0 && <p className="mt-2 text-sm">
+                    {evidence.held_count === 1 ? 'One entry needs' : evidence.held_count + ' entries need'} review because the course PDF and comparison guide differ.
+                    {' '}Check the code and wording before selecting these entries manually.
+                  </p>}
                   {reviewCount > 0 && <p className="mt-2 text-sm font-semibold">
                     Compare saved wording for {reviewCount} {reviewCount === 1 ? 'standard' : 'standards'} below.
                     {' '}Only an individual choice can replace a saved version.
@@ -156,6 +161,9 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                         <small className="block">{row.framework_name}</small>
                         {evidence?.pages[row.standard_id] && <small className="block font-bold text-[#21553F]">
                           Matches the course PDF · page {evidence.pages[row.standard_id]}
+                        </small>}
+                        {evidence?.check_codes?.includes(row.code) && <small className="block font-bold text-[#79431F]">
+                          Compare both state documents before using this code.
                         </small>}
                         {evidence?.shared_codes?.includes(row.code) && <small className="block font-bold text-[#79431F]">
                           Several courses use this code. Check the wording in your course PDF.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Indiana edition checks** (2026-12-20). Compared five state correlation guides with the 2026 course PDFs. The picker links to both documents and leaves 21 differences for manual review.
 - **Indiana course standards** (2026-12-20). Teachers can filter named high school social studies courses by matches to Indiana’s 2026 publications and check the PDF page before saving. Saved choices carry across periods. Teachers can compare wording and change versions in one save. Bulk selection respects the search filter and skips version changes. No grades or standards are assigned automatically.
 - **Nationwide comparison** (2026-12-20). Added 46 grade lists across Indiana, Georgia and West Virginia. The development catalog has 1,387 fewer disputed lookups. Mixed high school course lists no longer offer automatic full-year planning. No state catalog was activated.
 - **Moodle timing** (2026-12-20). The export preview and download instructions remind teachers to set the timer separately. Printed timing instructions survived a local Moodle import with the timer disabled.

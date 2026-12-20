@@ -200,6 +200,62 @@ def checked_courses(directory, registry):
     return courses
 
 
+def _guide_fingerprints(pages, name):
+    """Read only the 2026 side of the five pinned 2026/2023 correlation guides."""
+    statements = {}
+    continued = False
+    for number, page in enumerate(pages, 1):
+        # Read the first column's horizontal rules. A blank cell on one
+        # side is common when the board removed or added a standard.
+        lines = [shape["rect"] for shape in page.get_drawings()]
+        left = {round(line.y0, 1): line.x1 for line in lines
+                if line.width > 47 and line.height < 4 and 45 < line.x0 < 80}
+        words = page.get_text("words")
+        edges = sorted(left) + [546]
+        for start, end in zip(edges, edges[1:]):
+            row = [(x, word) for x, y, _, bottom, word, *_ in words if start <= (y + bottom) / 2 < end]
+            codes = [word for x, word in row if 54 < x < 100 and _COURSE_CODE.fullmatch(word)]
+            body = " ".join(word for x, word in row if left[start] < x < 394)
+            # USG.2.4 crosses a page break. Page 3 has no repeated code.
+            if name == "U.S. Government" and number == 3 and start == edges[0]:
+                if codes or not body or "USG.2.4" not in statements:
+                    raise ValueError("Check USG.2.4 continuation")
+                statements["USG.2.4"] += " " + body
+                continued = True
+            elif codes:
+                if len(codes) != 1 or not body or codes[0] in statements:
+                    raise ValueError(f"{name}: check guide row on page {number}")
+                statements[codes[0]] = body
+    if name == "U.S. Government" and not continued:
+        raise ValueError("Missing USG.2.4 continuation")
+    return {code: wording_digest(text) for code, text in statements.items()}
+
+
+def checked_guides(directory, courses):
+    """Fail on changes to either the files or the exact set of exceptions."""
+    import pymupdf
+
+    expected = {"Economics": 42, "Geography and History of the World": 32,
+                "U.S. Government": 37, "U.S. History": 37, "World History and Civilization": 43}
+    if {name for name, course in courses.items() if "guide" in course} != expected.keys():
+        raise ValueError("Check Indiana guide inventory")
+    matches = 0
+    for name, count in expected.items():
+        course = courses[name]
+        guide = course["guide"]
+        body = (directory / guide["file"]).read_bytes()
+        if hashlib.sha256(body).hexdigest() != guide["sha256"]:
+            raise ValueError(f"{name}: correlation guide changed")
+        with pymupdf.open(stream=body, filetype="pdf") as doc:
+            printed = _guide_fingerprints(doc, name)
+        different = {code for code, digest in course["wording"].items() if printed.get(code) != digest}
+        if (len(printed) != count or different != set(guide["held_codes"])
+                or printed.keys() - course["wording"].keys() != set(guide["guide_only"])):
+            raise ValueError(f"{name}: review correlation guide exceptions")
+        matches += len(course["wording"]) - len(different)
+    return matches
+
+
 def course_review(courses, catalog):
     """Report evidence per disputed key and grade without selecting a course or a winner."""
     from scripts.audit_standards import _catalog_grades
@@ -231,7 +287,8 @@ def course_review(courses, catalog):
             other = leads - direct
             exact = {(course, code) for course, code in direct for row in group
                      if row["code"].strip() == code and wording_digest(row["description"]) == courses[course]["wording"][code]}
-            first = bool(exact and not other and len(direct) == 1)
+            held = any(code in courses[course].get("guide", {}).get("held_codes", ()) for course, code in exact)
+            first = bool(exact and not other and len(direct) == 1 and not held)
             yield {
                 "grade": grade, "key": key, "exact_without_other_code": first,
                 "candidates": [
@@ -246,11 +303,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--catalog", type=Path, help="JSON array of public IN Social Studies records")
+    parser.add_argument("--guides", type=Path, help="Directory with the five IDOE correlation guide PDFs")
     args = parser.parse_args(argv)
     registry = json.loads(COURSE_FILE.read_text(encoding="utf-8"))
     courses = checked_courses(args.directory, registry)
     result = {"courses": len(courses), "statements": sum(_COURSES.values()),
               "repeated_codes": sorted(_COLLISIONS), "review_only": True}
+    if args.guides:
+        result["matching_guide_statements"] = checked_guides(args.guides, courses)
     if args.catalog:
         cases = list(course_review(courses, json.loads(args.catalog.read_text(encoding="utf-8"))))
         first = [row for row in cases if row["exact_without_other_code"]]
