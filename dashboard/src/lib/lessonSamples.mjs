@@ -81,6 +81,13 @@ export const lessons = [
   },
 ];
 
+export function sampleDescription(lesson, format, slide) {
+  const [, label] = formats.find(([id]) => id === format);
+  const material = `${lesson.grade} ${lesson.subject}. ${lesson.title}. ${label}.`;
+  if (format !== 'slides') return material;
+  return `${material} Slide ${slide + 1} of ${lesson.slides.length}. ${lesson.slides[slide][0]}`;
+}
+
 export function nextTab(key, current, count) {
   switch (key) {
     case 'Home': return 0;

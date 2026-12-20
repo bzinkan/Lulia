@@ -4,7 +4,7 @@ import { useRef, useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowRight, ChevronLeft, ChevronRight, ZoomIn, X } from 'lucide-react';
-import { formats, lessons, nextTab } from '@/lib/lessonSamples.mjs';
+import { formats, lessons, nextTab, sampleDescription } from '@/lib/lessonSamples.mjs';
 import { logSample, startRegistration } from '@/lib/sampleEvents.mjs';
 import SamplePage from './SamplePage';
 import styles from './Samples.module.css';
@@ -27,7 +27,7 @@ export default function SampleSheet() {
   const lesson = lessons[band];
   const [format, label] = formats[view];
   const enlargeLabel = `Enlarge ${label.toLowerCase()} for ${lesson.title}`;
-  const description = `${lesson.grade} ${lesson.subject}. ${lesson.title}. ${label}.`;
+  const description = sampleDescription(lesson, format, slide);
 
   useEffect(() => {
     logSample('visit');
@@ -113,7 +113,9 @@ export default function SampleSheet() {
           <button aria-label="Close preview" type="button" onClick={() => dialog.current.close()}><X size={21} /></button>
         </div>
         {open && <>
-          <section key={format} className={styles.viewport} aria-label={description} tabIndex={0}>
+          <span className="sr-only" aria-live="polite" aria-atomic="true">{description}</span>
+          {/* Start each slide at its top left while keeping the zoom and keyboard focus on the controls. */}
+          <section key={description} className={styles.viewport} aria-label={description} tabIndex={0}>
             <div className={zoomed ? styles.zoomed : undefined}>{page}</div>
           </section>
           <div className={styles.bottom}>{controls}{extras}</div>

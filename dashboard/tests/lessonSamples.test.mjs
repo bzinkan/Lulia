@@ -1,8 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { lessons, formats, nextTab } from '../src/lib/lessonSamples.mjs';
+import { lessons, formats, nextTab, sampleDescription } from '../src/lib/lessonSamples.mjs';
 import { sampleCounter } from '../src/lib/sampleCounts.mjs';
+
+test('every sample slide has its own spoken position and title without revealing the key', () => {
+  for (const lesson of lessons) {
+    const descriptions = lesson.slides.map(([title], i) => {
+      const description = sampleDescription(lesson, 'slides', i);
+      assert.equal(description, `${lesson.grade} ${lesson.subject}. ${lesson.title}. Teaching slides. `
+        + `Slide ${i + 1} of ${lesson.slides.length}. ${title}`);
+      return description;
+    });
+    assert.equal(new Set(descriptions).size, lesson.slides.length);
+    for (const [format, label] of formats) {
+      if (format === 'slides') continue;
+      assert.equal(sampleDescription(lesson, format, 2),
+        `${lesson.grade} ${lesson.subject}. ${lesson.title}. ${label}.`);
+    }
+  }
+});
 
 const post = (event, site = 'same-origin', body) => new Request('https://example.test/sample-events', {
   method: 'POST', headers: { 'sec-fetch-site': site, 'x-lulia-sample': event }, body,
