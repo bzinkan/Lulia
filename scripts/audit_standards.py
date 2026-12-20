@@ -13,7 +13,7 @@ from src.lms_agents.tools.curriculum_units import clean_standards
 from src.lms_agents.tools.grade_levels import grade_span
 from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, reviews, state_selection
 from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison
-from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS
+from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS, code_key
 
 
 GRADES = ("K", *(str(n) for n in range(1, 13)))
@@ -158,8 +158,28 @@ def source_gap_report(result, *, catalog_inspected):
     return report
 
 
+def _published_codes(published, evidence, row):
+    """Partition only identifiers printed by the agency. Never export a catalog key."""
+    missing = set(evidence.get("missing", ()))
+    disputed = set(row.get("conflicting_codes", ()))
+    changed = set(evidence.get("different_wording", ()))
+    groups = {"disputed": [], "wording": [], "missing": [], "exact": []}
+    for code in sorted(published):
+        if code in missing:
+            # A search alias does not prove the printed code is present.
+            groups["missing"].append(code)
+        elif code_key(code) in disputed:
+            # A single displayed representative can match despite other contenders.
+            groups["disputed"].append(code)
+        elif code in changed:
+            groups["wording"].append(code)
+        else:
+            groups["exact"].append(code)
+    return groups
+
+
 def review_html(result, mode):
-    """Only public agency metadata and aggregate counts leave the audit process."""
+    """Only agency metadata, agency identifiers and comparison results leave the audit."""
     if mode not in {"none", "fixture", "candidate", "database"}:
         raise ValueError("Unknown catalog type")
     cells, sources = [], {}
@@ -183,6 +203,12 @@ def review_html(result, mode):
             for field in ("uncoded_markers", "other_subject_rows", "attached_parts", "outlined_objectives"):
                 if row.get(field):
                     cell[field] = row[field]
+            # A missing or national list has no local text to hash. The
+            # comparison still knows that every state identifier is missing.
+            if (source and evidence.get("id") == source
+                    and ("different_wording" in evidence or len(evidence.get("missing", ())) == cell["expected"])
+                    and row["status"] in {"verified", "unverified", "ambiguous", "national_fallback", "unavailable"}):
+                cell["codes"] = _published_codes(PUBLICATIONS[source].codes[key[1]], evidence, row)
         cells.append(cell)
     data = {"catalog": mode, "states": {**STATE_NAMES, "DC": "District of Columbia"},
             "grades": GRADES, "subjects": SUBJECTS, "cells": cells, "sources": sources}

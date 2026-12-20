@@ -325,6 +325,8 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID --html c
 
 Choose a new `.html` path for each run. The command creates the file exclusively and refuses to overwrite an existing report. Open it locally to inspect publication sources and coverage. When a catalog is supplied, the page also shows aggregate matches and wording differences. Omit `--html` to use JSON output with those catalog inputs. The `--reviews` and `--summary` options are incompatible with HTML.
 
+With a catalog snapshot, select a grade and subject, then **Inspect published codes**. Search within that grade to see which published identifiers are disputed, differ in wording, are missing from the state list or match without a dispute. These four counts add up to the edition’s published total. A matching displayed statement can still have competitors. Count that identifier as disputed first. The HTML uses agency identifiers only. It omits underlying descriptions, unexpected catalog codes, framework IDs and teacher records.
+
 ## Find missing publication references
 
 Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **1,836 gaps** include 499 in Social Studies, 536 in Math, 402 in ELA and 399 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.

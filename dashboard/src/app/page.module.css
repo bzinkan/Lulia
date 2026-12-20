@@ -8,7 +8,7 @@
   color: var(--text-dark);
 }
 
-.home :is(a, button, summary, [tabindex]):focus-visible {
+.home :where(a, button, select, summary, [tabindex]):focus-visible {
   outline: 3px solid var(--action-focus);
   outline-offset: 4px;
 }
@@ -77,7 +77,7 @@
   padding-block: clamp(44px, 4.5vw, 75px) clamp(55px, 5vw, 85px);
 }
 
-.home h1, .home h2 {
+.home h1, .process h2, .faq h2, .closing h2 {
   font-family: var(--font-display);
   font-weight: 400;
   letter-spacing: -.035em;
@@ -137,7 +137,7 @@
 
 .art { width: 104%; max-width: none; height: auto; }
 
-.home h2 { font-size: clamp(47px, 4.9vw, 72px); }
+.process h2, .faq h2, .closing h2 { font-size: clamp(47px, 4.9vw, 72px); }
 
 .process {
   background-color: #e7eedf;

@@ -24,6 +24,85 @@ def inspect_selector(selector, label):
         raise ValueError(f"{label} needs {-free:.1f}px more space")
 
 
+def check_keyboard(page, sheet, dialog):
+    from playwright.sync_api import expect
+
+    press = page.keyboard.press
+    tabs = page.get_by_role("tablist", name="Grade band")
+    expect(page.get_by_role("heading", level=2, name="Explore a sample lesson")).to_have_count(1)
+    for _ in range(15):
+        if tabs.evaluate("el => el.contains(document.activeElement)"):
+            break
+        press("Tab")
+    else:
+        raise ValueError("Cannot reach the sample lesson tabs by keyboard")
+
+    def check_ring(selector):
+        expect(selector).to_be_focused()
+        if not selector.evaluate("""el => {
+          const css = getComputedStyle(el);
+          return el.matches(':focus-visible') && parseFloat(css.outlineWidth) >= 3 &&
+            css.outlineStyle !== 'none' && parseFloat(css.outlineOffset) <= 0;
+        }"""):
+            raise ValueError("Missing or clipped keyboard focus ring")
+
+    # A native dialog may briefly give focus to browser chrome at a Tab boundary.
+    def cross_edge(key, target):
+        press(key)
+        if page.evaluate("document.activeElement === document.body"):
+            press(key)
+        expect(target).to_be_focused()
+
+    for index, band in enumerate(("phonics", "water", "rates", "cells")):
+        press("Home" if index == 0 else "ArrowRight")
+        expect(tabs.get_by_role("tab", selected=True)).to_have_id(f"band-{band}")
+        expect(sheet).to_have_attribute("data-topic", band)
+        openers = sheet.get_by_role("button", name=re.compile(r"^Enlarge .+ for .+"))
+        expect(openers).to_have_count(2)
+        press("Tab")
+        expect(openers.first).to_be_focused()
+        press("Enter")
+        expect(dialog.get_by_role("heading", level=2)).to_have_count(1)
+        zoom = dialog.get_by_role("button", name="Zoom in")
+        expect(zoom).to_be_focused()
+        press("Tab")
+        expect(dialog.get_by_role("button", name="Close preview")).to_be_focused()
+        press("Tab")
+        check_ring(dialog.get_by_role("region"))
+        press("Tab")
+        expect(dialog.get_by_role("button", name="Previous format")).to_be_focused()
+        press("Tab")
+        selector = dialog.get_by_role("combobox", name="Lesson format")
+        check_ring(selector)
+        seen = set()
+        for step in range(len(FORMATS)):
+            press("Home" if step == 0 else "ArrowDown")
+            fmt = selector.input_value()
+            seen.add(fmt)
+            expect(dialog.locator(f'[data-format="{fmt}"]')).to_be_visible()
+            expect(selector).to_be_focused()
+        if seen != set(FORMATS):
+            raise ValueError(f"Keyboard missed formats for {band}: {set(FORMATS) - seen}")
+        press("Home")  # End with an overview, whose last control is Next format.
+        press("Escape")
+        expect(openers.first).to_be_focused()
+        press("Tab")
+        press("Tab")
+        check_ring(sheet.get_by_role("combobox", name="Lesson format"))
+        press("Tab")
+        press("Tab")
+        expect(openers.last).to_be_focused()
+        press("Enter")
+        expect(zoom).to_be_focused()
+        cross_edge("Shift+Tab", dialog.get_by_role("button", name="Next format"))
+        cross_edge("Tab", zoom)
+        press("Escape")
+        expect(openers.last).to_be_focused()
+        for _ in range(5):
+            press("Shift+Tab")
+        expect(tabs.get_by_role("tab", selected=True)).to_be_focused()
+
+
 def check(page, port):
     from playwright.sync_api import expect
 
@@ -43,6 +122,9 @@ def check(page, port):
         page.goto(origin, wait_until="domcontentloaded", timeout=120000)
     sheet = page.locator("#sample-sheet")
     dialog = page.get_by_role("dialog")
+    for width, height in ((1440, 960), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        check_keyboard(page, sheet, dialog)
     for i, (width, height) in enumerate(SIZES):
         page.set_viewport_size({"width": width, "height": height})
         band = ("phonics", "water", "rates", "cells")[i % 4]
@@ -50,7 +132,7 @@ def check(page, port):
         expect(sheet).to_have_attribute("data-topic", band)
         for area, name in ((sheet, "inline"), (dialog, "enlarged")):
             if name == "enlarged":
-                sheet.get_by_role("button", name=re.compile("^Enlarge .+")).click()
+                sheet.get_by_role("button", name=re.compile("^Enlarge .+")).first.click()
                 expect(dialog).to_be_visible()
             selector = area.get_by_role("combobox", name="Lesson format")
             for fmt in FORMATS:
@@ -90,6 +172,7 @@ def main():
             check(page, args.port)
         finally:
             browser.close()
+    print("Keyboard checks passed for four lessons at desktop and phone widths")
     print(len(SIZES) * len(FORMATS) * 2, "local lesson format checks passed")
 
 

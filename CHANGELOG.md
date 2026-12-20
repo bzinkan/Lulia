@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Accessible lesson previews and standards review** (2026-12-20). Both Enlarge buttons identify the sample and format. The dialog and selector now have clearer keyboard focus and heading structure. The offline standards report can search printed agency codes and distinguish missing, disputed, changed and matching entries without exposing catalog descriptions.
+
 - **State standards in plans and assignments** (2026-12-20). New state lists keep numbered details under their objective in four legacy imports. Lulia excludes known misfiled subjects from science lists and checks the approved wording again before writing an assignment. Thirty official PDFs add 132 grade and subject comparisons. The index now covers 816 of 2,652 core lists. No state catalog was activated.
 - **Word and PowerPoint accessibility** (2026-12-20). Exports describe 27 specimen photographs by visible traits and preserve credits without naming identification answers. PowerPoint marks decorative cover artwork separately. Unreviewed illustrations use neutral labels.
 

@@ -26,6 +26,7 @@ export default function SampleSheet() {
   const [zoomed, setZoomed] = useState(false);
   const lesson = lessons[band];
   const [format, label] = formats[view];
+  const enlargeLabel = `Enlarge ${label.toLowerCase()} for ${lesson.title}`;
   const description = `${lesson.grade} ${lesson.subject}. ${lesson.title}. ${label}.`;
 
   useEffect(() => {
@@ -78,7 +79,8 @@ export default function SampleSheet() {
     : format === 'exit' ? <details className={styles.hint} key={lesson.id}><summary>Check the answer</summary>{lesson.answer}</details> : null;
 
   return (
-    <section className={styles.demo} id="sample" aria-label="Explore a sample lesson">
+    <section className={styles.demo} id="sample" aria-labelledby="sample-heading">
+      <h2 id="sample-heading" className="sr-only">Explore a sample lesson</h2>
       <div role="tablist" aria-label="Grade band" className={styles.tabs} onKeyDown={moveTab}>
         {lessons.map(({ id, band: range, subject }, index) => (
           <button key={id} type="button" role="tab" data-topic={id} id={`band-${id}`} aria-selected={band === index}
@@ -91,12 +93,12 @@ export default function SampleSheet() {
         <div className={styles.preview}>
           {page}
           <button type="button" className={styles.expand} onClick={enlarge} aria-haspopup="dialog"
-            aria-label={`Enlarge ${label.toLowerCase()} for ${lesson.title}`} />
+            aria-label={enlargeLabel} />
           <Image src="/icons/pen.png" alt="" width={240} height={240} className={styles.pencil} unoptimized />
         </div>
         <div className={styles.bar}>
           {controls}
-          <button className={styles.enlarge} onClick={enlarge} type="button" aria-haspopup="dialog">
+          <button className={styles.enlarge} aria-label={enlargeLabel} onClick={enlarge} type="button" aria-haspopup="dialog">
             <ZoomIn size={18} aria-hidden="true" /> Enlarge
           </button>
         </div>
@@ -106,7 +108,7 @@ export default function SampleSheet() {
       <dialog ref={dialog} className={styles.dialog} aria-labelledby="enlarged-title"
         onClose={() => { setOpen(false); setZoomed(false); }}>
         <div className={styles.header}>
-          <h3 id="enlarged-title">{lesson.grade} · {lesson.subject}</h3>
+          <h2 id="enlarged-title">{lesson.grade} · {lesson.subject}</h2>
           <button className={styles.zoom} type="button" onClick={() => setZoomed(!zoomed)}>{zoomed ? 'Fit width' : 'Zoom in'}</button>
           <button aria-label="Close preview" type="button" onClick={() => dialog.current.close()}><X size={21} /></button>
         </div>

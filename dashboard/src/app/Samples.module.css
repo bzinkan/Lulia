@@ -101,7 +101,8 @@ html:has(.dialog[open]) { overflow: hidden; }
 .header { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px 5px 16px; gap: 8px; font-weight: 650; }
 .zoom { margin-left: auto; padding: 5px 10px; font-size: 14px; }
 .viewport { min-height: 110px; overflow: auto; overscroll-behavior: contain; }
-.viewport:focus-visible { outline-offset: -3px; }
+.dialog .viewport:focus-visible { outline-offset: 0; }
+.controls select:focus-visible { outline-offset: -3px; }
 .zoomed { width: max(140%, 800px); }
 .bottom { padding: 10px 12px; gap: 10px 20px; flex-wrap: wrap; justify-content: center; }
 .bottom .controls select { width: min(240px, 52vw); }
