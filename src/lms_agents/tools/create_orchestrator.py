@@ -2045,13 +2045,20 @@ async def run_turn(
                 override = class_supports.PracticePreferences.model_validate(once)
                 if tid == create_slides.STUDENT:
                     # A one-off slide choice must never carry worksheet counts or print settings into a deck.
-                    if override.student_slide_space is not None:
-                        prefs = {**cls, "student_slide_space": override.student_slide_space}
+                    slide_choices = override.model_dump(
+                        include={"student_slide_intro", "student_slide_space"}, exclude_none=True)
+                    prefs = {**cls, **slide_choices}
                 else:
                     prefs = override.applied(cls, payload["grade_level"], payload["subject"])
                 if tid == "worksheet" and override.question_count and not asked_count:
                     # Do not make this request's count the conversation's default.
                     count = payload["question_count"] = prefs["question_counts"]["worksheet"]
+            # Preserve explicit slide instructions through a "which kind?" turn.
+            # The reply can still change either choice when apply reads it below.
+            if slides == create_slides.STUDENT and pending_kind == "topic" and kept_words:
+                prefs = {**prefs,
+                         "student_slide_intro": class_supports.student_slide_intro(prefs, kept_words),
+                         "student_slide_space": class_supports.student_slide_space(prefs, kept_words)}
             class_supports.apply(payload, prefs, message or topic)
             sheet_level.apply(payload, prefs.get("level"))
             if assessment_flow.ordinary(payload):

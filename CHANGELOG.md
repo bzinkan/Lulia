@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One-time student slide choices** (2026-12-20). Create honors the API’s introduction and response-space choices for a single student deck. Teachers can revise their instructions when answering which kind of slides they want. The next deck still uses the saved class settings.
+
 - **State standards and source review** (2026-12-20). Teachers can open the state guidance and source document separately, distinguish national fallback from state evidence and read grade bands and edition notices. The public index adds 256 grade lists. The picker separates repeated outline labels from published objectives, filters more misfiled entries and keeps genuine wording conflicts visible. No state edition was activated.
 
 - **Accessible lesson previews and standards review** (2026-12-20). Both Enlarge buttons identify the sample and format. The dialog and selector now have clearer keyboard focus and heading structure. The offline standards report can search printed agency codes and distinguish missing, disputed, changed and matching entries without exposing catalog descriptions.
