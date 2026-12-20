@@ -82,6 +82,22 @@ def test_indiana_publication_matches_need_an_explicit_save_across_periods(catalo
     assert applied["source"] == "teacher" and "course_evidence" not in applied
     assert [s["standard_id"] for s in applied["standards"]] == [exact]
 
+    # Simulate a teacher who saved a previous edition before the new import.
+    _sql("UPDATE course_standard_selections SET standard_ids=ARRAY[%s::uuid] WHERE course_id=%s",
+         previous, applied["course_id"])
+    options = client.get(path, params={"include_available": True}, headers=headers).json()
+    assert [s["standard_id"] for s in options["standards"]] == [previous]
+    assert exact not in options["suggested_standard_ids"]
+    assert options["course_evidence"]["updates"][previous] == {
+        "standard_id": exact, "description": "Compare two choices.", "page": 5,
+    }
+    assert client.put(path, headers=headers, json={"standard_ids": [exact, previous]}).status_code == 422
+    assert client.put(path, headers=foreign, json={"standard_ids": [exact]}).status_code == 404
+    assert client.get(path, headers=headers).json()["standards"][0]["standard_id"] == previous
+    assert client.put(path, headers=headers, json={"standard_ids": [exact]}).status_code == 200
+    reopened = client.get(f"/api/v1/classes/{p4}/course-standards", headers=headers).json()
+    assert [s["standard_id"] for s in reopened["standards"]] == [exact]
+
 
 def test_edit_course_for_both_periods_and_keep_it_private(catalog):
     client, (owner, other), (p2, p4), (algebra, matrices, grade7) = catalog

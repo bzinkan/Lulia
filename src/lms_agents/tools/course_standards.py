@@ -161,8 +161,24 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
         if evidence and state_rows:
             pages = evidence["pages"]
             visible = {r["standard_id"]: pages[r["standard_id"]] for r in state_rows if r["standard_id"] in pages}
-            result["course_evidence"] = {**evidence, "pages": visible}
+            updates = {}
+            if evidence["updates"]:
+                # Evaluate alternatives separately. Keep the saved version in
+                # the picker and never include replacements in the bulk action.
+                replacement_ids = {item["standard_id"] for item in evidence["updates"].values()}
+                choices = clean_standards(rows, subject, include_parts=True, preferred_ids=replacement_ids)
+                alternatives = {s["standard_id"]: s for s in choices}
+                for old in selected:
+                    change = evidence["updates"].get(old["standard_id"])
+                    new = alternatives.get(change["standard_id"]) if change else None
+                    if new and old["code"] == new["code"] and old["framework_id"] == new["framework_id"]:
+                        updates[old["standard_id"]] = {**change, "description": new["description"]}
+            result["course_evidence"] = {**evidence, "pages": visible, "updates": updates}
             result["suggested_standard_ids"] = list(visible)
+        elif state_rows and state == "IN" and subject == "Social Studies":
+            # A strand named Economics can belong to Indiana Studies. An
+            # unrecognized course name requires a manual choice.
+            result["suggested_standard_ids"] = []
         else:
             result["suggested_standard_ids"] = _suggested_ids(course["name"], subject, state, state_rows, available)
     return result

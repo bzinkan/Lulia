@@ -38,15 +38,21 @@ def review(course_name, rows, preferred=()):
         for code, token in entry["normalized_words"].items():
             printed[token].add(code)
     candidates = defaultdict(list)
+    saved_codes = defaultdict(set)
     for row in rows:
         if (row.get("tier") != "state" or row.get("state_code") != "IN"
                 or row.get("subject") != "Social Studies" or row.get("uploaded_by") is not None
                 or not row.get("framework_id") or not row.get("standard_id")):
             continue
+        code = canonical_code(row.get("code"))
+        # The picker can also contain a saved grade band starting before 9.
+        # Preserve that choice even though it cannot establish course evidence.
+        if str(row["standard_id"]) in preferred:
+            saved_codes[code].add(str(row["standard_id"]))
         span = grade_span(row.get("grade_level"))
         if span and 9 <= span[0] <= span[1] <= 12:
-            candidates[canonical_code(row.get("code"))].append(row)
-    pages = {}
+            candidates[code].append(row)
+    pages, updates = {}, {}
     for code, digest in source["wording"].items():
         group = candidates[code]
         if (not group or occurrences[code] != 1
@@ -57,10 +63,14 @@ def review(course_name, rows, preferred=()):
         if exact:
             # Multiple identical records may have different internal IDs. Never
             # replace a saved variant or make a saved selection disappear.
-            saved = {str(r["standard_id"]) for r in group}.intersection(preferred)
+            saved = saved_codes[code]
             if saved and not saved.issubset(exact):
+                if len(saved) == 1 and any(str(r["standard_id"]) in saved for r in group):
+                    updates[min(saved)] = {"standard_id": min(exact), "page": source["pages"][code]}
                 continue
             pages[min(saved or exact)] = source["pages"][code]
     return {"course": name, "edition": catalog["edition"], "implementation": catalog["implementation"],
             "url": source["url"], "info_url": catalog["info_url"], "adoption_url": catalog["adoption_url"],
+            "updates": updates,
+            "shared_codes": sorted(code for code in source["wording"] if occurrences[code] > 1),
             "schedule_url": catalog["schedule_url"], "publication_count": len(source["wording"]), "pages": pages}

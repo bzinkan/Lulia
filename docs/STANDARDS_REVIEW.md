@@ -512,7 +512,7 @@ python -B -m scripts.standards_hoosier <directory> --catalog "<public-snapshot>/
 
 The separate comparison checks 474 course statements. Of 420 disputed lookup keys across 1,670 grade occurrences, **54 match the code and wording of one course without a competing wording match under another code**. These 216 grade occurrences remain open. The publications supply no evidence for assigning every course to each of the four grades.
 
-In Curriculum, open the standards picker for a named Indiana high school social studies course. Check the publication and page, select the intended statements, then save. A differing saved choice, multiple frameworks, reused code or competing wording rules out an automatic suggestion. Existing course selections remain in effect. No suggestion changes a teacher’s course or the statewide library.
+In Curriculum, open the standards picker for a named Indiana high school social studies course. Check the publication and page, select the intended statements, then save. A differing saved choice, multiple frameworks, reused code or competing wording rules out an automatic suggestion. A teacher who saved another version can compare both statements in the same framework, select the published version and save once. The bulk action only selects visible suggestions and skips replacements. Unrecognized Indiana social studies courses require manual selection. Saved choices remain in effect until the teacher saves a change. No suggestion changes a teacher’s course or the statewide library.
 
 #### Georgia and West Virginia
 

@@ -80,7 +80,33 @@ def test_explicit_course_not_keyword_and_duplicate_printed_codes_held(files):
     assert evidence.review("U.S. History", values)["pages"] == {}
     assert evidence.review("Economics", values)["pages"] == {"111": 5}
     files["courses"]["Global Economics"]["wording"]["E.1.1"] = _word("Other")
-    assert not evidence.review("Economics", values)["pages"]
+    collision = evidence.review("Economics", values)
+    assert not collision["pages"] and "E.1.1" in collision["shared_codes"]
+    assert not evidence.review("Economics", [*values, row("112", "Old")], {"112"})["updates"]
+
+
+@pytest.mark.parametrize("name", ["Honors Economics", "History", "Geography"])
+def test_unmatched_course_cannot_take_starters_from_an_unrelated_strand(files, name):
+    values = [row(code="IS.4.1", domain=name.removeprefix("Honors "))]
+    result = catalog(values, name=name)
+    assert "course_evidence" not in result
+    assert result["suggested_standard_ids"] == []
+    assert [v["standard_id"] for v in result["available_standards"]] == ["111"]
+
+
+@pytest.mark.parametrize("new_first", [True, False])
+def test_opening_the_picker_keeps_a_saved_overlapping_grade_span(files, new_first):
+    values = [row(), row("001", "Older wording", grade_level="8-12")]
+    if not new_first:
+        values.reverse()
+    for edit in (True, False):
+        result = catalog(values, ["001"], edit=edit)
+        assert [v["standard_id"] for v in result["standards"]] == ["001"]
+        assert not result.get("suggested_standard_ids")
+        if edit:
+            assert result["course_evidence"]["pages"] == {}
+            assert result["course_evidence"]["updates"] == {}
+            assert [v["standard_id"] for v in result["available_standards"]] == ["001"]
 
 
 def test_verified_registry_dimensions_and_shared_codes():

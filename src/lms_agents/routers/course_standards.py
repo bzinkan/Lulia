@@ -43,7 +43,12 @@ def set_course_standards(class_id: UUID, selection: CourseSelection, state_code:
             raise HTTPException(422, "Choose a state before saving course standards.")
         if selected and selection.tier != catalog["available_tier"]:
             raise HTTPException(422, "Choose the available framework for this course’s standards.")
-        if selected.difference(row["standard_id"] for row in catalog["available_standards"]):
+        allowed = {row["standard_id"] for row in catalog["available_standards"]}
+        for saved, change in catalog.get("course_evidence", {}).get("updates", {}).items():
+            if saved in selected and change["standard_id"] in selected:
+                raise HTTPException(422, "Choose only one version of each standard.")
+            allowed.add(change["standard_id"])
+        if selected - allowed:
             raise HTTPException(422, "Choose high school standards from the available framework and subject.")
         cur.execute("""
             INSERT INTO course_standard_selections (course_id, state_code, standard_ids)

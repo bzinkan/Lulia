@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
-import { courseChoices, standardMatches } from '@/lib/courseStandards.mjs';
+import { courseChoices, chooseVersion, visibleCourseChoices } from '@/lib/courseStandards.mjs';
 import { stateName } from '@/lib/usStates';
 
 export default function CourseStandards({ classId, courseName, state, onSaved, label = 'Edit course standards' }) {
@@ -63,9 +63,10 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
   }
 
   const evidence = data?.course_evidence;
-  const matches = data?.available_standards.filter(row =>
-    (!matchesOnly || evidence?.pages[row.standard_id]) && standardMatches(row, query)) || [];
-  const { suggested = [], current } = data ? courseChoices(data) : {};
+  const { rows: matches, suggested } = data ? visibleCourseChoices(data, query, matchesOnly) : { rows: [], suggested: [] };
+  const { current } = data ? courseChoices(data) : {};
+  const reviewCount = Object.keys(evidence?.updates || {}).length;
+  const matchCount = Object.keys(evidence?.pages || {}).length + reviewCount;
   const national = data?.available_tier === 'national';
   const replacingNational = data?.is_fallback && data.available_tier === 'state';
 
@@ -99,7 +100,7 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                 <section aria-label="Indiana course publication" className="rounded-xl border border-green-900/20 bg-[#EEF4EA] p-4 text-[#193E34]">
                   <h3 className="font-bold">{evidence.course} · Indiana {evidence.edition}</h3>
                   <p className="mt-1 text-sm">
-                    {suggested.length} of {evidence.publication_count} published standards match the code and wording here.
+                    {matchCount} of {evidence.publication_count} published standards match the code and wording here.
                     {' '}These are review suggestions for {evidence.implementation}. Only your saved choices apply to the course.
                   </p>
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm font-bold underline underline-offset-4">
@@ -107,7 +108,11 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                     <a href={evidence.adoption_url} target="_blank" rel="noopener noreferrer">Adoption notice</a>
                     <a href={evidence.schedule_url} target="_blank" rel="noopener noreferrer">Implementation dates</a>
                   </div>
-                  {suggested.length > 0 && <label className="mt-3 flex min-h-10 cursor-pointer items-center gap-2 text-sm font-bold">
+                  {reviewCount > 0 && <p className="mt-2 text-sm font-semibold">
+                    Compare saved wording for {reviewCount} {reviewCount === 1 ? 'standard' : 'standards'} below.
+                    {' '}Only an individual choice can replace a saved version.
+                  </p>}
+                  {matchCount > 0 && <label className="mt-3 flex min-h-10 cursor-pointer items-center gap-2 text-sm font-bold">
                     <input type="checkbox" checked={matchesOnly} onChange={e => setMatchesOnly(e.target.checked)} />
                     Show only publication matches
                   </label>}
@@ -123,17 +128,42 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
               </label>
               <fieldset className="max-h-72 overflow-y-auto space-y-2" disabled={busy}>
                 <legend className="sr-only">Standards for {courseName}</legend>
-                {matches.map(row => (
-                  <label key={row.standard_id} className="flex items-start gap-2 text-sm">
-                    <input type="checkbox" className="mt-1" checked={selected.has(row.standard_id)} onChange={() => toggle(row.standard_id)} />
-                    <span className="min-w-0 break-words"><strong>{row.code}</strong> {row.description}
-                      <small className="block">{row.framework_name}</small>
-                      {evidence?.pages[row.standard_id] && <small className="block font-bold text-[#21553F]">
-                        Matches the course PDF · page {evidence.pages[row.standard_id]}
-                      </small>}
-                    </span>
-                  </label>
-                ))}
+                {matches.map(row => {
+                  const id = row.standard_id;
+                  const update = evidence?.updates?.[id];
+                  if (update) {
+                    const published = update.standard_id;
+                    const choice = selected.has(id) ? id : selected.has(published) ? published : null;
+                    return (
+                      <fieldset key={id} className="min-w-0 space-y-1 rounded-lg border border-[#ADC4B6] p-3 text-sm">
+                        <legend className="px-1 font-bold">{row.code} · Compare wording</legend>
+                        {[[id, 'Saved version', row.description],
+                          [published, evidence.edition + ' course PDF · page ' + update.page, update.description],
+                          [null, 'Leave this standard out', '']].map(([value, label, text]) => (
+                          <label key={value ?? 'omit'} className="flex min-h-10 cursor-pointer items-start gap-2 rounded px-1 py-2 has-[:checked]:bg-[#EEF4EA]">
+                            <input type="radio" name={'version-' + classId + '-' + id} checked={choice === value}
+                              className="mt-1" onChange={() => setSelected(previous => chooseVersion(previous, id, published, value))} />
+                            <span className="min-w-0 break-words"><strong className="block">{label}</strong>{text}</span>
+                          </label>
+                        ))}
+                      </fieldset>
+                    );
+                  }
+                  return (
+                    <label key={row.standard_id} className="flex items-start gap-2 text-sm">
+                      <input type="checkbox" className="mt-1" checked={selected.has(row.standard_id)} onChange={() => toggle(row.standard_id)} />
+                      <span className="min-w-0 break-words"><strong>{row.code}</strong> {row.description}
+                        <small className="block">{row.framework_name}</small>
+                        {evidence?.pages[row.standard_id] && <small className="block font-bold text-[#21553F]">
+                          Matches the course PDF · page {evidence.pages[row.standard_id]}
+                        </small>}
+                        {evidence?.shared_codes?.includes(row.code) && <small className="block font-bold text-[#79431F]">
+                          Several courses use this code. Check the wording in your course PDF.
+                        </small>}
+                      </span>
+                    </label>
+                  );
+                })}
                 {!matches.length && <p role="status">No course standards match this search.</p>}
               </fieldset>
               <div className="flex flex-wrap items-center gap-3">
