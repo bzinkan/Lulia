@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from src.lms_agents.tools.grade_levels import grade_label, grade_span, grade_to_int
 from src.lms_agents.tools.standards_sources import (
-    PUBLICATIONS, REFERENCE, SOURCE_DISAGREEMENTS, canonical_code, comparison, wording_digest,
+    PUBLICATIONS, REFERENCE, SOURCE_HOLDS, canonical_code, comparison, wording_digest,
 )
 
 
@@ -102,7 +102,7 @@ def publication_choice(state, grade, subject, candidates):
                 return None
         else:
             return None
-    if printed in SOURCE_DISAGREEMENTS.get(name, ()):
+    if printed in SOURCE_HOLDS.get(name, ()):
         return None
     matches = [r for r in candidates if canonical_code(r["code"]) == printed
                and wording_digest(r.get("description")) == index.get(printed)]
@@ -158,6 +158,7 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
         return review
     publication = review.get("publication", {})
     contested = set(publication.get("source_disagreements", ()))
+    held = set(publication.get("source_review", ()))
     changed = set(publication.get("different_wording", ()))
     extra = set(publication.get("unexpected", ()))
     blocked = set(review.get("conflicting_codes", ()))
@@ -170,6 +171,8 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
             checks[code] = "conflict"
         elif canonical_code(code) in contested:
             checks[code] = "sources"
+        elif canonical_code(code) in held:
+            checks[code] = "review"
         elif canonical_code(code) in changed:
             checks[code] = "wording"
         elif canonical_code(code) in extra:
@@ -214,7 +217,7 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
     # an unrelated source or edition cannot attest to this agency publication.
     if publication and (
             publication["missing"] or publication["unexpected"] or publication.get("different_wording")
-            or publication.get("source_disagreements")
+            or publication.get("source_disagreements") or publication.get("source_review")
             or (publication.get("wording_available") and publication.get("matching_wording") != len(standards))
             or publication["expected"] != len(standards)
             or publication["source_url"] != url or publication["edition"] != edition):

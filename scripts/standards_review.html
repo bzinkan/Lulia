@@ -281,6 +281,9 @@ function inspect(button, cell) {
       link.rel = 'noopener noreferrer';
     }
     publicationLink(source.url, 'Open official publication ↗');
+    if (cell.source_review?.length) {
+      add(detail, 'p', 'Check the printed examples or numbering for ' + cell.source_review.join(', ') + ' before use.');
+    }
     if (cell.agency_disputes?.length) {
       add(detail, 'p', 'State publications disagree on ' + cell.agency_disputes.join(', ') + '. Confirm the wording before use.');
     }

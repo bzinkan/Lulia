@@ -2,7 +2,7 @@
 // It promised every teacher their state's standards. Lulia holds only some states' lists, so it now says which is true.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverageLine, standardCheck, gradeScope, publicationDetails, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
+import { stateGuidance, coverageLine, standardCheck, gradeScope, publicationDetails, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
 
 const said = (note) => note.before + note.strong + note.after;
 const LIVE = [{ state_code: 'OH', name: 'Ohio Learning Standards', framework_id: 'f1' }];   // what the live site answers
@@ -135,4 +135,26 @@ test('statement differences merit a warning even when every identifier matches',
   assert.match(publicationLine({ publication: full, status: 'unverified' }), /Edition review is pending/);
   assert.equal(publicationLine({ publication: full, status: 'custom' }), '');
   assert.equal(publicationLine({ publication: full, status: 'national_fallback' }), '');
+});
+
+test('a printed example or numbering hold prevents a clean comparison even when the text matches', () => {
+  const publication = { expected: 1, matched: 1, matching_wording: 1, missing: [], unexpected: [], source_review: ['8.NS.2'] };
+  const row = { status: 'unverified', publication, code_checks: { '8.NS.2': 'review' } };
+  assert.match(publicationLine(row), /numbering for 8\.NS\.2/);
+  assert.doesNotMatch(publicationLine(row), /statements match|publications disagree/);
+  assert.match(standardCheck(row, '8.NS.2'), /state PDF/);
+  assert.equal(standardCheck({ ...row, status: 'custom' }, '8.NS.2'), '');
+});
+
+test('Virginia agency guidance is separate from edition evidence, private and course selections', () => {
+  const review = { status: 'ambiguous', key: 'VA/4/Math' };
+  assert.match(stateGuidance(review).note, /2023 math/);
+  assert.equal(publicationDetails(review), null);
+  assert.match(stateGuidance({ key: 'VA/K/Science', status: 'unavailable' }).note, /2018 science/);
+  assert.match(stateGuidance({ key: 'VA/10/Science', status: 'unverified' }).note, /2025 expansion/);
+  for (const key of ['VA/8/ELA', 'VA/9/Math/Geometry', 'VA/13/Math', 'OH/4/Math']) {
+    assert.equal(stateGuidance({ ...review, key }), null);
+  }
+  for (const status of ['custom', 'verified', 'mixed']) assert.equal(stateGuidance({ ...review, status }), null);
+  assert.equal(stateGuidance({ ...review, publication: { source_url: 'https://example.org/test.pdf' } }), null);
 });

@@ -1,4 +1,4 @@
-"""Indiana's ten 2026 high school publications describe courses, not grade lists.
+"""Match Indiana's published high school expectations within a named course.
 
 Only show exact, scoped matches to a teacher editing a named course. A teacher
 still has to select the standards and save. No inference from code prefixes.
@@ -29,16 +29,32 @@ def registry():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=1)
+def science_registry():
+    path = Path(__file__).resolve().parents[1] / "config" / "indiana_science_courses.json"
+    catalog = json.loads(path.read_text(encoding="utf-8"))
+    for entry in catalog["courses"].values():
+        statements = entry["statements"]
+        entry["wording"] = {code: item["digest"] for code, item in statements.items()}
+        entry["pages"] = {code: item["page"] for code, item in statements.items()}
+    return catalog
+
+
 def _words(value):
     # Less strict text may veto a match, never establish one.
     text = re.sub(r"\s+\(E\)$", "", " ".join(value.split())).casefold()
     return wording_digest(" ".join(re.findall(r"\w+", text)))
 
 
-def review(course_name, rows, preferred=()):
-    catalog = registry()
+def review(course_name, rows, preferred=(), *, subject="Social Studies"):
+    if subject not in ("Science", "Social Studies"):
+        return None
+    science = subject == "Science"
+    catalog = science_registry() if science else registry()
     courses = catalog["courses"]
     query = " ".join(course_name.split()).casefold()
+    if science and query == "integrated chemistry & physics":
+        query = "integrated chemistry and physics"
     name = _TABLE_LABELS.get(query) or next((key for key in courses if key.casefold() == query), None)
     if name not in courses:
         return None
@@ -46,13 +62,13 @@ def review(course_name, rows, preferred=()):
     occurrences = Counter(code for entry in courses.values() for code in entry["wording"])
     printed = defaultdict(set)
     for entry in courses.values():
-        for code, token in entry["normalized_words"].items():
+        for code, token in (entry["wording"] if science else entry["normalized_words"]).items():
             printed[token].add(code)
     candidates = defaultdict(list)
     saved_codes = defaultdict(set)
     for row in rows:
         if (row.get("tier") != "state" or row.get("state_code") != "IN"
-                or row.get("subject") != "Social Studies" or row.get("uploaded_by") is not None
+                or row.get("subject") != subject or row.get("uploaded_by") is not None
                 or not row.get("framework_id") or not row.get("standard_id")):
             continue
         code = canonical_code(row.get("code"))
@@ -63,6 +79,9 @@ def review(course_name, rows, preferred=()):
         span = grade_span(row.get("grade_level"))
         if span and 9 <= span[0] <= span[1] <= 12:
             candidates[code].append(row)
+    # Science digests include the full bracketed clarifications. The Essential
+    # label belongs to a course and is never inferred from the code alone.
+    key_for_text = wording_digest if science else _words
     guide = source.get("guide", {})
     held = set(guide.get("held_codes", ()))
     pages, updates = {}, {}
@@ -70,7 +89,7 @@ def review(course_name, rows, preferred=()):
         group = candidates[code]
         if (not group or code in held or occurrences[code] != 1
                 or len({str(r["framework_id"]) for r in group}) != 1
-                or any(printed[_words(r.get("description") or "")] - {code} for r in group)):
+                or any(printed[key_for_text(r.get("description") or "")] - {code} for r in group)):
             continue
         exact = [str(r["standard_id"]) for r in group if wording_digest(r.get("description")) == digest]
         if exact:
@@ -82,6 +101,16 @@ def review(course_name, rows, preferred=()):
                     updates[min(saved)] = {"standard_id": min(exact), "page": source["pages"][code]}
                 continue
             pages[min(saved or exact)] = source["pages"][code]
+    if science:
+        return {
+            "course": name, "edition": catalog["edition"], "subject": subject,
+            "url": source["url"], "info_url": catalog["info_url"],
+            "publication_count": len(source["wording"]), "pages": pages, "updates": updates,
+            "course_codes": {
+                code: {"page": item["page"], "essential": item["essential"], "shared": occurrences[code] > 1}
+                for code, item in source["statements"].items()
+            },
+        }
     return {"course": name, "edition": catalog["edition"], "implementation": catalog["implementation"],
             "url": source["url"], "info_url": catalog["info_url"], "adoption_url": catalog["adoption_url"],
             "updates": updates, "guide_url": guide.get("url"),

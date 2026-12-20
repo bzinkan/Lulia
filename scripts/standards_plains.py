@@ -122,7 +122,7 @@ def _north_dakota_math(body):
     yield from rows
 
 
-_KS_MATH = re.compile(r"(([K12])\.[A-Z]+\.\d+)([a-z]?)")
+_KS_MATH = re.compile(r"(([K1-8])\.[A-Z]+\.\d+)([a-z]?)")
 
 
 def _ks_cells(blocks):
@@ -165,12 +165,14 @@ def _ks_cells(blocks):
 
 
 def _kansas_math(body):
-    # Stop before stacked fractions in the grade 3+ standards.
+    from scripts.standards_kansas import math_cells
+
     cells = (entry for n, page in _pages(body, 13, 25) if n not in (16, 21)
              for entry in _ks_cells(page.get_text("blocks")))
     rows = list(_ks_rows(cells, _KS_MATH))
     if Counter(grades[0] for grades, _, _ in rows) != {"K": 22, "1": 21, "2": 27}:
         raise ValueError("Check Kansas primary math totals")
+    rows.extend(_ks_rows(math_cells(body, _pages), _KS_MATH))
     yield from rows
 
 

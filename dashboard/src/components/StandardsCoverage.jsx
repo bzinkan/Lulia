@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react';
-import { coverageLine, publicationDetails, publicationLine, standardCheck } from '@/lib/stateStandards.mjs';
+import { coverageLine, publicationDetails, publicationLine, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
 
 function SourceLink({ href, children }) {
   return (
@@ -14,7 +14,16 @@ function SourceLink({ href, children }) {
 
 export function PublicationLinks({ review }) {
   const details = publicationDetails(review);
-  if (!details) return null;
+  if (!details) {
+    const guide = stateGuidance(review);
+    if (!guide) return null;
+    return (
+      <p className="mt-1 break-words rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
+        <strong>State guidance only</strong> · {guide.note}{' '}
+        <SourceLink href={guide.url}>{guide.label}</SourceLink>
+      </p>
+    );
+  }
   const { agency, source, fileType, edition, referenceOnly, transition, guidance } = details;
   return (
     <div className="mt-1 break-words">

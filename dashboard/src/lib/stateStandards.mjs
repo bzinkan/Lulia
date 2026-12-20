@@ -98,10 +98,32 @@ export function publicationDetails(review) {
   };
 }
 
+/** Adoption notes are guidance only. They never establish a match to an imported edition. */
+export function stateGuidance(review) {
+  if (review?.publication || !['unverified', 'ambiguous', 'national_fallback', 'unavailable'].includes(review?.status)) return null;
+  const match = /^VA\/(K|[1-9]|1[0-2])\/(Math|Science)$/.exec(review.key || '');
+  if (!match) return null;
+  const secondary = Number(match[1]) >= 9;
+  if (match[2] === 'Math') return {
+    url: 'https://content.govdelivery.com/accounts/VADOE/bulletins/38f8954',
+    label: 'Virginia math guidance',
+    note: 'Compare the 2023 math standards with your district materials. Lulia has not verified the wording for this class.',
+  };
+  return {
+    url: secondary ? 'https://content.govdelivery.com/accounts/VADOE/bulletins/3ff77b7'
+      : 'https://www.doe.virginia.gov/teaching-learning-assessment/k-12-standards-instruction/science/standards-of-learning',
+    label: secondary ? 'Virginia high school science update' : 'Virginia science standards',
+    note: secondary
+      ? 'Check which science course and edition your school uses. The 2025 expansion applies to specific courses.'
+      : 'Use the corrected 2018 science standards to check your grade. Lulia has not verified the wording for this class.',
+  };
+}
+
 /** Use the code as displayed. Only the server resolves framework aliases. */
 export function standardCheck(review, code) {
   if (!['unverified', 'ambiguous'].includes(review?.status)) return '';
   switch (review.code_checks?.[code]) {
+    case 'review': return 'Check the example or code in the state PDF before teaching';
     case 'sources': return 'State publications disagree · Confirm the wording before teaching';
     case 'conflict': return 'Conflicting entries · Check the edition';
     case 'wording': return 'Wording differs from the state publication';
@@ -124,10 +146,14 @@ export function publicationLine(review) {
   if (Array.isArray(disputed) && disputed.length) {
     lines.push(`State publications disagree on ${disputed.join(', ')}. Confirm the wording with your curriculum lead.`);
   }
+  const held = source.source_review;
+  if (Array.isArray(held) && held.length) {
+    lines.push('Check the printed examples or numbering for ' + held.join(', ') + ' with your curriculum lead.');
+  }
   const differences = source.different_wording?.length;
   if (differences) {
     lines.push(`The wording differs for ${differences} ${differences === 1 ? 'code' : 'codes'}. Check the state publication before teaching.`);
-  } else if (review.status === 'unverified' && source.matching_wording === source.expected && !extra && !disputed?.length) {
+  } else if (review.status === 'unverified' && source.matching_wording === source.expected && !extra && !disputed?.length && !held?.length) {
     lines.push('The statements match the source text. Edition review is pending.');
   }
   return lines.join(' ');

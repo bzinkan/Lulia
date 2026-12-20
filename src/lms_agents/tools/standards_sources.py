@@ -217,11 +217,24 @@ SOURCE_DISAGREEMENTS = {
 }
 
 
+# Printed examples or code assignments need confirmation within one PDF.
+# Keep the agency transcription intact. The review hold covers the parent
+# statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
+SOURCE_REVIEW = {
+    "ks-math-2025": frozenset({
+        "3.OA.8", "3.NF.3", "3.MD.8", "4.OA.3", "4.NF.6", "5.NBT.3", "6.RP.3", "6.NS.6",
+        "6.EE.4", "6.EE.5", "6.EE.7", "8.NS.2", "8.EE.1", "8.EE.5", "8.G.7", "8.G.9",
+    }),
+}
+SOURCE_HOLDS = {name: SOURCE_DISAGREEMENTS.get(name, frozenset()) | SOURCE_REVIEW.get(name, frozenset())
+                for name in SOURCE_DISAGREEMENTS.keys() | SOURCE_REVIEW.keys()}
+
+
 def source_disagreement(row):
     """Keep held state codes out of automatic planning, even in an adjacent grade search."""
     if row.get("tier") != "state" or row.get("uploaded_by") is not None:
         return False
-    for name, codes in SOURCE_DISAGREEMENTS.items():
+    for name, codes in SOURCE_HOLDS.items():
         pub = PUBLICATIONS[name]
         if (pub.state == row.get("state_code") and pub.subject.casefold() == (row.get("subject") or "").casefold()
                 and canonical_code(row.get("code")) in codes):
@@ -242,6 +255,8 @@ def comparison(state, grade, subject, codes, *, rows=None):
               "missing": sorted(expected - actual), "unexpected": sorted(actual - expected)}
     if disputed := expected.intersection(SOURCE_DISAGREEMENTS.get(name, ())):
         result["source_disagreements"] = sorted(disputed)
+    if held := expected.intersection(SOURCE_REVIEW.get(name, ())):
+        result["source_review"] = sorted(held)
     if source.info_url:
         result["info_url"] = source.info_url
     if source.wording is not None:

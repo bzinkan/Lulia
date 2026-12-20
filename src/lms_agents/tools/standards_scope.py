@@ -282,6 +282,68 @@ def projected_hits(cur, state, grade, subject, stems):
     return hits
 
 
+def _virginia_math_markers(grade, rows, counts):
+    """Keep unresolved parts in their trees, never promote a reused letter to a grade objective.
+
+    Unique parents have already absorbed their parts. Some archived outlines
+    also contain a second version of the numbered parent. Keep both versions
+    and any dispute between them. No edition or composite code is inferred.
+    """
+    from src.lms_agents.tools.curriculum_units import clean_standards, _SUPPORT_HEADING, _one_line
+    from src.lms_agents.tools.standards_match import code_key
+    from src.lms_agents.tools.standards_sources import REFERENCE
+
+    if (("VA", grade, "Math") in REFERENCE or len({r.get("framework_id") for r in rows}) != 1
+            or any(not r.get("framework_id") or r.get("tier") != "state" or r.get("uploaded_by") is not None
+                   or r.get("course_id") or r.get("state_code") != "VA" or r.get("subject") != "Math" for r in rows)):
+        return rows
+    ids = {str(r["standard_id"]): r for r in rows if r.get("standard_id")}
+    if len(ids) != len(rows):
+        return rows
+    groups = defaultdict(list)
+    siblings = defaultdict(list)
+    for row in rows:
+        key = code_key(row.get("code"))
+        if re.fullmatch(r"[A-E]\)", key):
+            groups[key].append(row)
+        if row.get("parent_id"):
+            siblings[str(row["parent_id"])].append(row)
+    if not any(len(group) > 1 for group in groups.values()):
+        return rows
+
+    before = clean_standards(rows, "Math")
+    visible = {r["code"] for r in before if r.get("grade_level") == grade}
+    proven = {}
+    for parent_id, parts in siblings.items():
+        parent = ids.get(parent_id)
+        if (not parent or parent.get("grade_level") != grade or parent.get("code") not in visible
+                or not re.fullmatch(rf"{grade}\.\d+", parent["code"]) or not _one_line(parent.get("description"))
+                or not 2 <= len(parts) <= 5):
+            continue
+        if ({p.get("code") for p in parts} != {letter + ")" for letter in "abcde"[:len(parts)]}
+                or any(p.get("grade_level") != grade or p.get("domain") != parent.get("domain")
+                       or str(p["standard_id"]) in siblings or not _one_line(p.get("description"))
+                       or _SUPPORT_HEADING.match(_one_line(p["description"])) for p in parts)):
+            continue
+        proven[parent_id] = parent["code"]
+
+    hidden = set()
+    for key, group in groups.items():
+        parents = {proven.get(str(r.get("parent_id"))) for r in group}
+        if None not in parents and len(parents) > 1:
+            hidden.add(key)
+    # Blank only the list marker on a temporary copy. Removing the entire row
+    # could make an incomplete heading look like a standalone standard.
+    if not hidden:
+        return rows
+    projected = [{**r, "code": ""} if code_key(r.get("code")) in hidden else r for r in rows]
+    if clean_standards(projected, "Math") != [r for r in before if code_key(r["code"]) not in hidden]:
+        return rows
+    if counts is not None:
+        counts["uncoded_markers"] = counts.get("uncoded_markers", 0) + sum(len(groups[k]) for k in hidden)
+    return projected
+
+
 def prepare_state_rows(state, grade, subject, rows, counts=None):
     """Preserve markers in context only for complete, unambiguous sibling sets."""
     from src.lms_agents.tools.standards_match import code_key
@@ -304,6 +366,9 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
                 kept.append({**row, "code": ""})
         else:
             kept.append(row)
+    if subject == "ELA":
+        from src.lms_agents.tools.standards_literacy_scope import core_ela_rows
+        kept = core_ela_rows(state, grade, kept, counts)
     if not patterns or not children:
         return _published_children(state, grade, subject, kept)
 
@@ -336,4 +401,7 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
     if counts is not None and attached:
         counts["attached_parts"] = len(attached)
         counts["outlined_objectives"] = len(merged)
-    return [merged.get(str(r.get("standard_id")), r) for r in kept if str(r.get("standard_id")) not in attached]
+    projected = [merged.get(str(r.get("standard_id")), r) for r in kept if str(r.get("standard_id")) not in attached]
+    if (state, subject) == ("VA", "Math"):
+        return _virginia_math_markers(grade_label(grade), projected, counts)
+    return projected

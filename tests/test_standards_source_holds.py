@@ -6,7 +6,7 @@ import pytest
 from src.lms_agents.tools import curriculum_units as units
 from src.lms_agents.tools.standards_coverage import classroom_coverage
 from src.lms_agents.tools.standards_match import match_topic, rank_topic_candidates, resolve_standard_rows
-from src.lms_agents.tools.standards_sources import PUBLICATIONS, SOURCE_DISAGREEMENTS
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, SOURCE_DISAGREEMENTS, SOURCE_REVIEW
 
 
 def _row(code="3.3.5.D", **overrides):
@@ -46,6 +46,28 @@ def test_single_local_entry_requires_review_even_without_a_local_conflict(monkey
     assert not review["conflicting_codes"]
     assert classroom_coverage(*scope, review["standards"])["code_checks"] == {code: "sources"}
     assert _lookup(db, code, grade=grade) == ({}, {code})
+
+
+@pytest.mark.parametrize("code", sorted(SOURCE_REVIEW["ks-math-2025"]))
+def test_kansas_review_codes_remain_visible_but_cannot_drive_automatic_work(monkeypatch, code):
+    grade = code[0]
+    scope = "KS", grade, "Math"
+    pub = PUBLICATIONS["ks-math-2025"]
+    assert code in pub.codes[grade]
+    held = _row(code, grade_level=grade, state_code="KS", subject="Math", framework_name="State math")
+    db = _cursor(held)
+    db.cursor.return_value = db
+    monkeypatch.setattr(units, "get_connection", lambda: db)
+    plan = units.load_state_units(*scope)
+    assert not plan["standards"] and not plan["units"] and not plan["is_fallback"]
+    shelf = units.load_state_units(*scope, for_review=True)
+    details = classroom_coverage(*scope, shelf["standards"])
+    assert details["code_checks"] == {code: "review"}
+    assert code in details["publication"]["source_review"]
+    assert "source_disagreements" not in details["publication"]
+    assert _lookup(db, code, grade=grade, state_code="KS", subject="Math") == ({}, {code})
+    own = dict(held, tier="custom", state_code=None)
+    assert _lookup(_cursor(own), code, grade=grade, state_code="KS", subject="Math") == ({code: own}, set())
 
 
 def test_hold_precedes_identical_copies_and_never_substitutes_national_or_another_grade():

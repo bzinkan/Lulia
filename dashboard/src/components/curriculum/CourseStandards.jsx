@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
-import { courseChoices, chooseVersion, visibleCourseChoices } from '@/lib/courseStandards.mjs';
+import { courseChoices, courseCode, chooseVersion, visibleCourseChoices } from '@/lib/courseStandards.mjs';
 import { stateName } from '@/lib/usStates';
 
 export default function CourseStandards({ classId, courseName, state, onSaved, label = 'Edit course standards' }) {
@@ -11,6 +11,7 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
   const [data, setData] = useState(null);
   const [selected, setSelected] = useState(new Set());
   const [query, setQuery] = useState('');
+  const [courseOnly, setCourseOnly] = useState(false);
   const [matchesOnly, setMatchesOnly] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -27,6 +28,7 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
     const controller = new AbortController();
     setData(null);
     setMatchesOnly(false);
+    setCourseOnly(false);
     setNotice('');
     apiFetch(readPath, { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
@@ -63,7 +65,7 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
   }
 
   const evidence = data?.course_evidence;
-  const { rows: matches, suggested } = data ? visibleCourseChoices(data, query, matchesOnly) : { rows: [], suggested: [] };
+  const { rows: matches, suggested } = data ? visibleCourseChoices(data, query, matchesOnly, courseOnly) : { rows: [], suggested: [] };
   const { current } = data ? courseChoices(data) : {};
   const reviewCount = Object.keys(evidence?.updates || {}).length;
   const matchCount = Object.keys(evidence?.pages || {}).length + reviewCount;
@@ -101,13 +103,16 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                   <h3 className="font-bold">{evidence.course} · Indiana {evidence.edition}</h3>
                   <p className="mt-1 text-sm">
                     {matchCount} of {evidence.publication_count} published standards match the code and wording here.
-                    {' '}These are review suggestions for {evidence.implementation}. Only your saved choices apply to the course.
+                    {evidence.implementation && <> These are review suggestions for {evidence.implementation}.</>}
+                    {evidence.course_codes && <> A code alone may have different wording or apply to several courses.</>}
+                    {' '}Only your saved choices apply to the course.
                   </p>
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm font-bold underline underline-offset-4">
                     <a href={evidence.url} target="_blank" rel="noopener noreferrer">Course PDF</a>
+                    {evidence.course_codes && evidence.info_url && <a href={evidence.info_url} target="_blank" rel="noopener noreferrer">Indiana science standards</a>}
                     {evidence.guide_url && <a href={evidence.guide_url} target="_blank" rel="noopener noreferrer">Compare 2023 and 2026</a>}
-                    <a href={evidence.adoption_url} target="_blank" rel="noopener noreferrer">Adoption notice</a>
-                    <a href={evidence.schedule_url} target="_blank" rel="noopener noreferrer">Implementation dates</a>
+                    {evidence.adoption_url && <a href={evidence.adoption_url} target="_blank" rel="noopener noreferrer">Adoption notice</a>}
+                    {evidence.schedule_url && <a href={evidence.schedule_url} target="_blank" rel="noopener noreferrer">Implementation dates</a>}
                   </div>
                   {evidence.held_count > 0 && <p className="mt-2 text-sm">
                     {evidence.held_count === 1 ? 'One entry needs' : evidence.held_count + ' entries need'} review because the course PDF and comparison guide differ.
@@ -117,6 +122,10 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                     Compare saved wording for {reviewCount} {reviewCount === 1 ? 'standard' : 'standards'} below.
                     {' '}Only an individual choice can replace a saved version.
                   </p>}
+                  {evidence.course_codes && <label className="mt-3 flex min-h-10 cursor-pointer items-center gap-2 text-sm font-bold">
+                    <input type="checkbox" checked={courseOnly} onChange={e => setCourseOnly(e.target.checked)} />
+                    Show only codes in this course PDF
+                  </label>}
                   {matchCount > 0 && <label className="mt-3 flex min-h-10 cursor-pointer items-center gap-2 text-sm font-bold">
                     <input type="checkbox" checked={matchesOnly} onChange={e => setMatchesOnly(e.target.checked)} />
                     Show only publication matches
@@ -135,13 +144,14 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                 <legend className="sr-only">Standards for {courseName}</legend>
                 {matches.map(row => {
                   const id = row.standard_id;
+                  const printed = courseCode(evidence, row);
                   const update = evidence?.updates?.[id];
                   if (update) {
                     const published = update.standard_id;
                     const choice = selected.has(id) ? id : selected.has(published) ? published : null;
                     return (
                       <fieldset key={id} className="min-w-0 space-y-1 rounded-lg border border-[#ADC4B6] p-3 text-sm">
-                        <legend className="px-1 font-bold">{row.code} · Compare wording</legend>
+                        <legend className="px-1 font-bold">{row.code} · Compare wording{printed?.essential && ' · Essential in ' + evidence.course}</legend>
                         {[[id, 'Saved version', row.description],
                           [published, evidence.edition + ' course PDF · page ' + update.page, update.description],
                           [null, 'Leave this standard out', '']].map(([value, label, text]) => (
@@ -159,7 +169,11 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                       <input type="checkbox" className="mt-1" checked={selected.has(row.standard_id)} onChange={() => toggle(row.standard_id)} />
                       <span className="min-w-0 break-words"><strong>{row.code}</strong> {row.description}
                         <small className="block">{row.framework_name}</small>
-                        {evidence?.pages[row.standard_id] && <small className="block font-bold text-[#21553F]">
+                        {printed?.essential && <small className="block font-bold text-[#21553F]">Essential in {evidence.course}</small>}
+                        {printed && !evidence.pages?.[id] && <small className="block font-bold text-[#79431F]">
+                          {printed.shared ? 'Several courses use this code.' : 'Code found.'} Check wording on page {printed.page}.
+                        </small>}
+                        {evidence?.pages?.[row.standard_id] && <small className="block font-bold text-[#21553F]">
                           Matches the course PDF · page {evidence.pages[row.standard_id]}
                         </small>}
                         {evidence?.check_codes?.includes(row.code) && <small className="block font-bold text-[#79431F]">
