@@ -156,3 +156,94 @@ def test_context_art_never_exposes_the_painting_request_in_student_metadata():
     for group in _pictures(row, deck):
         assert "Illustration for this question" in group
         assert all("PRIVATE" not in text for text in group)
+
+
+def test_verified_photo_observations_in_word_and_both_slide_paths_omit_identification():
+    from tests.test_specimen_photos import CHEEK_CREDIT, PHOTO_A
+
+    row, deck = lesson(), lesson(True)
+    for sample in row, deck:
+        sample["content_json"].update(
+            figures=[{**PHOTO_A, "caption": "First slide", "show": "PRIVATE specimen name"}],
+            questions=[{"question_number": 1, "question_text": "Identify Figure A.", "answer": "PRIVATE"}])
+    for group in _pictures(row, deck):
+        [text] = [s for s in group if "Figure A." in s]
+        assert "wrinkled outer edge" in text and "First slide" in text and CHEEK_CREDIT in text
+        assert not any(s in text.lower() for s in ("cheek", "nucleus", "private", ".jpg", "specimens/"))
+    assert ".photo" in assignment_docx.docx_key("a", row, "student")
+    assert "-photo" in assignment_pptx.slides_export_variant(deck, "student")
+    assert len(student_slides.drive_variant(row)) <= 16
+    assert re.fullmatch(student_slides.DRIVE_VARIANTS, student_slides.drive_variant(row))
+
+
+def test_specimen_descriptions_require_checked_photographs_and_never_name_the_specimen(monkeypatch):
+    from src.lms_agents.tools import office_pictures, specimen_photos as photos
+
+    for pid in photos.ids():
+        source = photos.get(pid)
+        credit = photos.credit(pid)
+        visible = office_pictures.describe({"type": "specimen_photo", "specimen": pid, "alt": "PRIVATE"})
+        assert credit in visible
+        cue = visible.replace(credit, "")
+        assert len(cue) > 24 and source["name"].casefold() not in cue.casefold()
+        assert not any(s in cue for s in ["PRIVATE", ".jpg", "http", "nucleus", "chloroplast", "vein"])
+    other = {**photos.get("cheek_cells"), "sha256": "0" * 64, "shows": "PRIVATE"}
+    monkeypatch.setattr(photos, "get", lambda _: other)
+    withheld = office_pictures.describe({"type": "specimen_photo", "specimen": "cheek_cells"})
+    assert not any(s in withheld for s in ("wrinkled", "cheek", "PRIVATE"))
+
+
+def test_individual_photo_in_office_files_carries_credit_without_the_species_or_prompt():
+    from tests.test_specimen_photos import CHEEK_CREDIT
+
+    row, deck = lesson(), lesson(True)
+    for sample in row, deck:
+        sample["content_json"]["questions"] = [{
+            "question_number": 1, "question_text": "Identify the tissue.", "answer": "PRIVATE",
+            "visual": {"type": "specimen_photo", "specimen": "cheek_cells", "alt": "PRIVATE"}}]
+    for group in _pictures(row, deck):
+        [text] = [s for s in group if CHEEK_CREDIT in s]
+        assert "wrinkled outer edge" in text and "cheek" not in text.lower() and "PRIVATE" not in text
+
+
+def test_tutorial_preserves_verified_photo_credit_and_uses_the_actual_image_bytes(monkeypatch):
+    from src.lms_agents.tools import lesson_photos
+    from tests.test_lesson_photos import ART, CELLS, HAND, _made, _science_row
+    from tests.test_specimen_photos import CHEEK_CREDIT
+
+    read = lesson_photos.art
+    row = _science_row({HAND: _made(1), CELLS: {"photo": "cheek_cells"}})
+    monkeypatch.setattr(lesson_photos, "art", lambda item: read(item) if lesson_photos.is_photo(item)
+                        else ART if item else "")
+    data, _ = student_slides.build_student_slides_bytes(row, pictures=False)
+    assert any("wrinkled outer edge" in s for s in descriptions(data))
+    assert "Illustration for this lesson" in descriptions(data)
+    assert any(s.has_text_frame and s.text == CHEEK_CREDIT for page in Presentation(io.BytesIO(data)).slides
+               for s in page.shapes)
+    monkeypatch.setattr(lesson_photos, "art", lambda item: ART if item else "")
+    replacement, _ = student_slides.build_student_slides_bytes(row, pictures=False)
+    assert all("wrinkled outer edge" not in s for s in descriptions(replacement))
+
+
+def test_freeform_slide_images_never_use_filenames_or_the_painter_prompt(monkeypatch):
+    from src.lms_agents.tools import lesson_photos
+    from tests.test_lesson_photos import ART, _made
+    from tests.test_specimen_photos import BCC_CREDIT, _deck_with
+
+    read = lesson_photos.art
+    monkeypatch.setattr(lesson_photos, "art", lambda item: read(item) if lesson_photos.is_photo(item) else ART)
+    for item in ({"photo": "blood"}, _made(1)):
+        content, order = _deck_with("PRIVATE content only the painter sees", item)
+        content["slide_artwork"] = ART
+        row = {"title": "Investigate", "output_template_id": "slide_deck", "work_order": order, "content_json": content}
+        data, _ = assignment_pptx.build_editable_pptx_bytes(row, "teacher", pictures=False)
+        cover, teach = list(Presentation(io.BytesIO(data)).slides)[:2]
+        assert cover._element.xpath(".//p:pic//*[local-name()='decorative' and @val='1']")
+        assert not teach._element.xpath(".//p:pic//*[local-name()='decorative']")
+        assert all(not any(s in alt for s in ["PRIVATE", ".jpg", ".jpeg", ".png", "photos/", "blood"])
+                   for alt in descriptions(data))
+        if "photo" in item:
+            assert any("round" in alt for alt in descriptions(data))
+            assert any(s.has_text_frame and BCC_CREDIT in s.text for s in teach.shapes)
+        else:
+            assert "Illustration for this lesson" in descriptions(data)

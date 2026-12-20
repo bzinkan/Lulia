@@ -1134,8 +1134,8 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
     # The teacher's three-tier scope + an ordering that prefers custom, then
     # their state, then national.
     _SCOPE = ("((f.tier = 'custom' AND f.uploaded_by = %(tid)s::uuid) "
-              "OR (f.tier = 'state' AND f.state_code = %(state)s) "
-              "OR f.tier = 'national')")
+              "OR (f.uploaded_by IS NULL AND ((f.tier = 'state' AND f.state_code = %(state)s) "
+              "OR f.tier = 'national')))")
     _ORDER = ("(CASE WHEN f.tier='custom' THEN 0 WHEN f.tier='state' THEN 1 "
               "ELSE 2 END), f.priority ASC")
 
@@ -1157,11 +1157,14 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
                 row = cur.fetchone()
                 # The calendar may use an abbreviated spelling. Pin the exact catalog
                 # spelling as well as the IDs, then keep the approved code on the sheet.
+                if (row and ref.get("description")
+                        and " ".join(row["description"].split()) != " ".join(ref["description"].split())):
+                    from src.lms_agents.tools.standards_scope import approved_outline
+                    row = approved_outline(cur, row, ref)
                 if (not row or row["code"] != ref.get("catalog_code", ref["code"])
                         or code_key(row["code"]) != code_key(ref["code"])
                         or (ref.get("subject") and row["subject"] != ref["subject"])
-                        or (ref.get("grade_level") and row["grade_level"] != ref["grade_level"])
-                        or (ref.get("description") and " ".join(row["description"].split()) != " ".join(ref["description"].split()))):
+                        or (ref.get("grade_level") and row["grade_level"] != ref["grade_level"])):
                     raise ValueError("The selected catalog standard is no longer available.")
                 standards.append({**row, "code": ref["code"]})
         except Exception:
@@ -1238,7 +1241,12 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
                 f"ORDER BY {_ORDER} LIMIT 20",
                 {"subj": standards_subject(subject), **_gnd, "tid": teacher_id, "state": teacher_state},
             )
-            standards = [dict(r) for r in cur.fetchall()]
+            # A failed topic match must not bypass the subject, conflict
+            # and outline checks used when a teacher types the same code.
+            codes = [r["code"] for r in cur.fetchall()]
+            standards = list(resolve_standard_rows(
+                cur, codes, teacher_id=teacher_id, state_code=teacher_state, grade=grade, subject=subject,
+            ).values())
 
     cur.close()
     conn.close()

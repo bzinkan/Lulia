@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **684 of 2,652** jurisdiction, grade and subject combinations across 27 states and DC. Its 65 structured publications contain **16,217 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **816 of 2,652** jurisdiction, grade and subject combinations across 33 states and DC. Its 95 structured publications contain **19,983 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -225,11 +225,69 @@ Kansas ELA uses KSDE's September 2025 vertical chart, PDF pp. 4–53. Each paren
 - Mathematics uses the grade, domain, cluster letter and item number described on MA PDF page 24 and reflected in [Rhode Island RICAS item references](https://ride.ri.gov/media/40911/download#page=22). Read the content sections within MA PDF pages 30–74 and RI pages 7–51. Keep inline examples and lettered subparts. Exclude separate shaded examples, footnotes and course-specific high school material. On MA PDF page 72 and RI page 49, 8.EE.A.2 uses an inline picture for √2. The reader checks both file pins before using the visually confirmed transcription. Preserve powers in 8.NS.A.2 and 8.EE.A.2 and fraction spans elsewhere.
 - Review source spacing in the RI math PDF before classroom activation. The public text layer joins words at K.CC.B.4, 2.OA.C.3, 3.MD.C.7, 4.MD.B.4, 5.NF.B.5, 7.NS.A.2, 7.SP.C.6 and 8.SP.A.1. The fingerprints retain those spellings. These comparisons do not approve the sources for teacher use.
 
+### Indiana, Arkansas, Illinois, Mississippi, New York, South Carolina and Wisconsin
+
+These 30 PDFs add 132 grade and subject lists. They contain 3,766 distinct entries and 4,142 grade placements. Use these exact filenames for the offline comparison.
+
+| File | Agency publication | Grades | Distinct codes |
+| --- | --- | --- | ---: |
+| `in-math-2023-k.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-kindergarten-mathematics.pdf) | K | 15 |
+| `in-math-2023-1.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-grade-1-mathematics.pdf) | 1 | 15 |
+| `in-math-2023-2.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-grade-2-mathematics.pdf) | 2 | 20 |
+| `in-math-2023-3.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-grade-3-mathematics.pdf) | 3 | 24 |
+| `in-math-2023-4.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-grade-4-mathematics.pdf) | 4 | 25 |
+| `in-math-2023-5.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-grade-5-mathematics.pdf) | 5 | 23 |
+| `in-math-2023-6.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-grade-6-mathematics.pdf) | 6 | 25 |
+| `in-math-2023-7.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-grade-7-mathematics.pdf) | 7 | 24 |
+| `in-math-2023-8.pdf` | [IN Math, 2023](https://media.doe.in.gov/standards/indiana-academic-standards-grade-8-mathematics.pdf) | 8 | 20 |
+| `in-social-2026-k.pdf` | [IN Social Studies, 2026](https://drive.google.com/uc?export=download&id=1NA4K5eCqsjNd8f0fK4TBBTU6ywp7rhpv) | K | 14 |
+| `in-social-2026-1.pdf` | [IN Social Studies, 2026](https://drive.google.com/uc?export=download&id=1FjeSpAsjRXCC8XpybjpejIhWDJThCJz4) | 1 | 21 |
+| `in-social-2026-2.pdf` | [IN Social Studies, 2026](https://drive.google.com/uc?export=download&id=11e7pdS7l3Uk2og_maK6ZN1SnABEOlSV-) | 2 | 23 |
+| `in-social-2026-3.pdf` | [IN Social Studies, 2026](https://www.in.gov/doe/files/2026-Indiana-Academic-Standards-Grade-3-Social-Studies.pdf) | 3 | 29 |
+| `in-social-2026-4.pdf` | [IN Social Studies, 2026](https://drive.google.com/uc?export=download&id=1LvSKJC1tp59fliH13SDqPgVsX4EQC9y_) | 4 | 32 |
+| `in-social-2026-5.pdf` | [IN Social Studies, 2026](https://drive.google.com/uc?export=download&id=1PpWCSOA5xfmxhudKUmlluBepH0WiMjot) | 5 | 40 |
+| `in-social-2026-6.pdf` | [IN Social Studies, 2026](https://www.in.gov/doe/files/2026-Indiana-Academic-Standards-Grade-6-Social-Studies.pdf) | 6 | 29 |
+| `in-social-2026-7.pdf` | [IN Social Studies, 2026](https://www.in.gov/doe/files/2026-Indiana-Academic-Standards-Grade-7-Social-Studies-3.pdf) | 7 | 28 |
+| `in-social-2026-8.pdf` | [IN Social Studies, 2026](https://www.in.gov/doe/files/2026-Indiana-Academic-Standards-Grade-8-Social-Studies_a.pdf) | 8 | 44 |
+| `ar-ela-2023.pdf` | [AR ELA, 2023](https://dese.ade.arkansas.gov/Files/AR_2023_K-12_ELA_Standards_LS_7.2023_LS.pdf) | K–12 | 876 |
+| `sc-science-2021.pdf` | [SC Science, 2021](https://ed.sc.gov/instruction/standards/science/standards/south-carolina-college-and-career-ready-science-standards-2021-approved/) | K–8 | 127 |
+| `il-science-2014.pdf` | [IL Science, 2014](https://www.isbe.net/Documents/Il-Learning-Standards-Science.pdf) | K–8 | 137 |
+| `wi-ela-2020.pdf` | [WI ELA, 2020](https://dpi.wi.gov/sites/default/files/imce/standards/New%20pdfs/ELA-Standards-23.pdf) | K–12 | 336 |
+| `ny-science-2016.pdf` | [NY Science, 2016](https://www.nysed.gov/sites/default/files/programs/curriculum-instruction/p-12-science-learning-standards.pdf) | K–8 | 142 |
+| `ar-math-2023.pdf` | [AR Math, 2023](https://dese.ade.arkansas.gov/Files/AR_2023_K-8%2C_Alg%2C_Geo_Math_Standards_LS_6.21.23_LS.pdf) | K–8 | 290 |
+| `ms-social-2022.pdf` | [MS Social Studies, 2022](https://www.sos.ms.gov/adminsearch/ACCode/00000685c.pdf) | K–8 | 110 |
+| `sc-ela-2024.pdf` | [SC ELA, 2024](https://ed.sc.gov/instruction/standards/english-language-arts/standards/2023-sc-ccr-ela-standards-approved/) | K–8 | 340 |
+| `sc-math-2025.pdf` | [SC Math, 2025](https://ed.sc.gov/instruction/standards/mathematics/standards/2025-south-carolina-college-and-career-ready-mathematics-standards/) | K–8 | 275 |
+| `ny-ela-2017.pdf` | [NY ELA, 2017](https://www.nysed.gov/sites/default/files/programs/standards-instruction/nys-next-generation-ela-standards.pdf) | K–12 | 296 |
+| `ny-math-2017.pdf` | [NY Math, 2017](https://www.nysed.gov/sites/default/files/programs/standards-instruction/nys-next-generation-mathematics-p-12-standards.pdf) | K–2 | 73 |
+| `ny-social-2017.pdf` | [NY Social Studies, 2017](https://www.nysed.gov/sites/default/files/programs/standards-instruction/ss-framework-k-8a2.pdf) | K–8 | 313 |
+
+**Indiana.** The [implementation schedule](https://drive.google.com/file/d/1aY6Nw9macgW7ymUpDjWHipFQvq6USrWp/view?usp=drive_link) places revised [social studies](https://www.in.gov/doe/students/indiana-academic-standards/social-studies) in 2026–27 and revised [math](https://www.in.gov/doe/students/indiana-academic-standards/mathematics) in 2027–28. Keep the grade PDFs separate. Include the 260 social studies statements from page 5 and 191 math statements from page 6 onward. Keep essential-standard markers, notes and continuations across pages. Exclude general process standards, learning outcomes and the separate [Grade 6 civics course](https://www.in.gov/doe/files/Grade-6-Civics-Course-FAQ-December-2023.pdf).
+
+**Arkansas.** Read the 2023 [ELA tables](https://dese.ade.arkansas.gov/Offices/learning-services/curriculum-support/english-language-arts-standards-and-courses) on pages 7–66 including vocabulary codes. Preserve the printed `1.RF.24.F` on page 12. For [math](https://dese.ade.arkansas.gov/Offices/learning-services/curriculum-support/mathematics-standards-and-courses), use pages 7–34. Discard the terminal punctuation on `K.CAR.1.:`. Retain the page 19 angle definition through page 20, the cubic units on page 22 and powers on page 32. Exclude Algebra I and Geometry.
+
+**Illinois.** Read [science](https://www.isbe.net/Pages/Science-Standards.aspx) performance expectations on pages 5–74 in the September 2017 arrangement of the [2014 standards](https://www.isbe.net/Documents/ISA-2024-2025-Technical-Report.pdf#page=9). Retain engineering asterisks. Exclude assessment boundaries, clarifications and repeated references. The 72 grade-specific entries, six shared elementary engineering expectations and 59 middle school expectations yield 267 grade placements. Confirm local sequencing before grade-level use.
+
+**Mississippi.** Use the left column of the [traditional social studies sequence](https://mdek12.org/secondaryeducation/social-studies/) on pages 21–77 and 94–102. Keep the three continuations across pages 30–31, 37–38 and 69–70. Normalize the spaces in `6. 3` and `6. 4` on page 64. Exclude the compacted Grade 7 course and the right-column objectives.
+
+**New York.** Review the [agency index](https://www.nysed.gov/standards-instruction) and the linked PDFs separately.
+
+- Science pages 4–52 use [2016 performance expectations](https://www.nysed.gov/standards-instruction/science-faq) including engineering asterisks. Exclude clarifications, assessment limits and cross-references. Retain K–2, 3–5 and 6–8 bands.
+- ELA pages 21–116 retain 306 subparts within their parents and the 9–10 and 11–12 bands. Rejoin the reversed text fragments in 5W2b on page 68 and exclude the grade tab in 8W2a on page 92. Exclude appendix anchors without grade codes, revision summaries and separate disciplinary literacy.
+- Use the June 2019 update of the [2017 math publication](https://www.nysed.gov/standards-instruction/mathematics). Read only the left side of pages 18–24, 26–34 and 36–44. Keep the three separately identified parts of `NY-1.MD.3`. Defer grades 3–8 because stacked fractions can yield duplicated denominators, including on pages 61 and 83.
+- The [social studies index](https://www.nysed.gov/standards-instruction/social-studies) says March 2016. The PDF cover says revised February 2017. Confirm the revision before use. Keep 76 key ideas and 237 conceptual understandings. Omit theme matrices, practices, suggested student activities and high school courses.
+
+**South Carolina.** Use the [2021 science](https://www.ed.sc.gov/instruction/standards/science/standards/) expectations on pages 14–169. Omit clarifications, assessment limits and supporting columns. Read [ELA](https://ed.sc.gov/instruction/standards/english-language-arts/standards/) pages 31–121 with August 2025 edits. Exclude 104 inapplicable or deferred indicators and retain the page 44 footnote for both affected items. Use [math](https://www.ed.sc.gov/instruction/standards/mathematics/standards/) pages 18–81 and 94–99 with July 2026 edits. Preserve the half in `4.NR.2.6` and printed punctuation in `5.MGSR.2.1`. Exclude the compacted track and secondary courses.
+
+**Wisconsin.** The ELA reissue and [original](https://dpi.wi.gov/sites/default/files/imce/standards/New%20pdfs/ELAStandards2020.pdf) share all 336 identifiers. Use the reissue for wording, including subparts and language references on pages 26–30, 33–43, 46–62, 65–73 and 76–93. Preserve the literal `W.9.10.9` in the shared 9–10 band on page 62. Check the spelling before introducing aliases.
+
+Two additional sources need manual review. [Montana science](https://opi.mt.gov/Academic-Outcomes/Content-Standards/Science-Standards) uses bullets without state identifiers. [West Virginia ELA](https://apps.sos.wv.gov/adlaw/csr/ruleview.aspx?document=17201) includes struck text in the editable version, including `ELA.3.30` and `ELA.7.39`. Compare against the scanned rule before using those statements.
+
 ### Offline evidence
 
 On December 19, 2026 the first 32 publications yielded 10,764 grade-specific wording checks. On December 20, three batches added eight editions covering 80 combinations, twelve editions covering 106, and two ELA editions covering 18. A further twelve editions added 123 combinations and 4,058 grade placements.
 
-The offline checks cover **66 publication digests and identifier sets**. The 65 structured editions account for **21,658 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
+The offline checks cover **96 publication digests and identifier sets**. The 95 structured editions account for **25,800 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
 
 ### Reproduce the source check
 
@@ -269,7 +327,7 @@ Choose a new `.html` path for each run. The command creates the file exclusively
 
 ## Find missing publication references
 
-Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **1,968 gaps** include 526 in Social Studies, 566 in Math, 450 in ELA and 426 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **1,836 gaps** include 499 in Social Studies, 536 in Math, 402 in ELA and 399 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
 
 ```sh
 python -m scripts.audit_standards --source-gaps --summary
@@ -325,7 +383,7 @@ After the grade fix and the first fourteen new references, 794 disputed code occ
 
 ### Recheck of aliases and math headings
 
-The next twelve publications, alias checks and grade-specific math hierarchy checks changed 168 of the 2,652 comparisons against the same development snapshot. The previous index in `2769c068` lacked 2,091 sources. The new index lacks 1,968.
+The next twelve publications, alias checks and grade-specific math hierarchy checks changed 168 of the 2,652 comparisons against the same development snapshot. The previous index in `2769c068` lacked 2,091 sources. That comparison left 1,968 gaps.
 
 Treat a public math cluster such as `3.OA.A` as a heading only where the parent links confirm numbered children in the same grade and framework, the state publication contains all their codes and it omits the parent. Lettered subparts stay with the standard. The search also recognizes the Common Core math prefix for a complete numbered cluster code. A missing cluster letter is never inferred. The first experiment based only on numbering and hierarchy exposed 23 newly disputed lists. The publication check limits the change to grades with direct source evidence.
 
@@ -340,6 +398,26 @@ Treat a public math cluster such as `3.OA.A` as a heading only where the parent 
 Eleven lists left the conflict category. Six now expose competing math statements previously hidden under headings, in Oregon grades 1 and 6, Rhode Island grades 1, 7 and 8, and Tennessee grade 6. Review the actual statements before deciding between them. No list lost its only entry. The number of disputed code occurrences fell by 996 to 28,369. Of those, 5,172 have a publication to compare and 23,197 still need a source. Across all lists, 2,112 occurrences in 225 lists have unique publication matches. This count includes earlier matches and newly visible numbered standards.
 
 Seventeen complete, unambiguous code lists match. Only Grade 2 New Jersey science also matches every statement. No catalog has review approval. Separately, a rollback-only rehearsal using all 65 structured publications in temporary PostgreSQL tables returned all 21,658 placements through the grade picker without a mismatch. That rehearsal does not reflect the contents of the development or production database.
+
+### Recheck of subject labels and numbered details
+
+Compared with `0bc6c7c3`, 30 publications cover another 132 lists. The same public snapshot now has 1,315 lists with competing entries, down 46. There are 27,361 disputed code occurrences across grades, down 1,008. Of the remaining occurrences, 6,208 have a source to compare and 21,153 lack one. Of the 290 lists whose status, counts, fingerprint or source results changed, 151 have fewer disputed codes. No list gained conflicts or lost its last entry. The remaining lists still need review.
+
+| Current development result | With publication | Without publication | All |
+| --- | ---: | ---: | ---: |
+| Conflicting entries | 459 | 856 | 1,315 |
+| State entries awaiting review | 324 | 877 | 1,201 |
+| National fallback | 13 | 53 | 66 |
+| Unavailable | 20 | 50 | 70 |
+| Total | 816 | 1,836 | 2,652 |
+
+The picker and [audit](../scripts/audit_standards.py) apply the same [public catalog checks](../src/lms_agents/tools/standards_scope.py).
+
+- Keep 1,003 numbered or lettered details under 222 parent objectives in Connecticut and DC science, Texas math and Virginia math. Require a unique grade-qualified parent with explicit links, a consistent grade and framework, matching child label format and distinct labels. Retain the parent ID and printed code. Do not manufacture a composite identifier. A repeated or mixed label stays separate for inspection.
+- Exclude 4,507 punctuation markers as standalone codes. Preserve their links for heading detection. In the legacy Science imports for Alabama, Arizona, California, Georgia, Illinois, Massachusetts, Oregon and Virginia, exclude 17,525 placements with known history, social studies or computing labels and codes. These are grade placements, including repeated bands. This does not reassign the rows or certify a different discipline.
+- The report shows these counts separately from 2,319 exact publication matches across 256 lists. A filter is not an edition match. The projected text is checked again when a teacher-approved selection reaches assignment generation. Existing rows, course choices and stored work remain unchanged.
+
+Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 science also matches every statement. No catalog is approved. Separately, the trial import of the source documents passed all 25,800 picker comparisons with zero mismatches. The rollback removed all candidates.
 
 ### Edition checks
 
@@ -374,7 +452,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 28 jurisdictions produced 684 candidate lists covering 16,217 records from 65 publications. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 34 jurisdictions produced 816 candidate lists covering 19,983 records from 95 publications. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

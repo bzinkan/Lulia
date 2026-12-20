@@ -841,9 +841,11 @@ def docx_key(assignment_id: str, row: dict, variant: str) -> str:
     suffix = ".secondary" if secondary(_work_order(row).get("grade_level")) else ""
     if structured_drawings(row):
         suffix += ".drawing3"
-    from src.lms_agents.tools.office_pictures import uses_picture_descriptions
+    from src.lms_agents.tools.office_pictures import uses_picture_descriptions, uses_specimens
     if uses_picture_descriptions(row):
         suffix += ".pictures1"
+    if uses_specimens(row):
+        suffix += ".photo1"
     if template_of(row) == "quiz_test":
         suffix += ".assessment3"
     elif template_of(row) == "study_guide":

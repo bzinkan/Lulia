@@ -96,6 +96,7 @@ def state_conflict(class_id: str, teacher_id: str, state_code: Optional[str], co
     from src.lms_agents.tools.curriculum_units import _fetch_rows
     from src.lms_agents.tools.grade_levels import grade_label
     from src.lms_agents.tools.standards_coverage import state_selection
+    from src.lms_agents.tools.standards_scope import prepare_state_rows
     from src.lms_agents.tools.standards_match import STATE_NAMES
     from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code, wording_digest
 
@@ -119,7 +120,7 @@ def state_conflict(class_id: str, teacher_id: str, state_code: Optional[str], co
     publication = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
     index = (publication.wording or {}).get(grade) if publication else None
     groups = {}
-    for row in rows:
+    for row in prepare_state_rows(state, grade, subject, rows):
         if code_key(row["code"]) != key:
             continue
         label = row["grade_level"]

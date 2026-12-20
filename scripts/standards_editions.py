@@ -20,6 +20,11 @@ from scripts.standards_ohio import OHIO_READERS
 from scripts.standards_oklahoma import ok_ela_2021
 from scripts.standards_south import SOUTH_READERS
 from scripts.standards_gulf import GULF_READERS
+from scripts.standards_indiana import INDIANA_READERS
+from scripts.standards_appalachia import APPALACHIA_READERS
+from scripts.standards_north import NORTH_READERS
+from scripts.standards_eastern import EASTERN_READERS
+from scripts.standards_coastal import COASTAL_READERS
 from scripts.standards_northeast import NORTHEAST_READERS
 from scripts.standards_plains import PLAINS_READERS
 from scripts.standards_west import WEST_READERS
@@ -779,6 +784,11 @@ _SUBJECT_READERS = {
     **OHIO_READERS,
     **SOUTH_READERS,
     **GULF_READERS,
+    **INDIANA_READERS,
+    **APPALACHIA_READERS,
+    **NORTH_READERS,
+    **EASTERN_READERS,
+    **COASTAL_READERS,
     **NORTHEAST_READERS,
     **PLAINS_READERS,
     **WEST_READERS,

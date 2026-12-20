@@ -145,7 +145,8 @@ def find_typed(cur: Any, codes: list[str], *, state_code: Optional[str], subject
             choices = [r for r in mine if rank(r) == best and r["code"] in resolved
                        and str(resolved[r["code"]]["standard_id"]) == str(r["standard_id"])]
             if len(choices) == 1:
-                found[code] = choices[0]
+                selected = choices[0]
+                found[code] = {**selected, "description": resolved[selected["code"]]["description"]}
     return found
 
 

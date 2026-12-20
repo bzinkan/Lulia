@@ -626,6 +626,11 @@ DRIVE_VARIANTS = r"^(chromebook|classroom)((-s)?[0-9]+(-a)?|-a|-r[0-9a-f]+a?)?$"
 def drive_variant(row: dict) -> str:
     """The name a Drive copy is kept under (``google_exports.variant``, 16 characters at most; ``DRIVE_VARIANTS``)."""
     layout = _layout(row)
+    from src.lms_agents.tools.office_pictures import uses_specimens
+    if uses_specimens(row):
+        # Four hex digits between 2000 and 5fff cannot collide with prior three-digit
+        # layouts (>= 7d0) with an optional 'a'. Keep the 16-character Drive limit.
+        return f"chromebook-r{0x2000 + 2 * layout + bool(encoded_art(row.get('content_json'))):x}"
     if layout >= 4096:
         # Four decimal digits leave room for the cover suffix in varchar(16).
         return f"chromebook{layout}" + ("-a" if encoded_art(row.get("content_json")) else "")
@@ -688,7 +693,7 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
     title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
     _textbox(cover, 0.6, 1.0, cover_width, 1.4, [(parts["title"], title_size, True, ink)])
     if art:
-        _place_art(cover, art, 8.0, 1.1, 4.7, 5.2, cover_caption, caption_colour=quiet)
+        _place_art(cover, art, 8.0, 1.1, 4.7, 5.2, cover_caption, caption_colour=quiet, decorative=True)
     _textbox(cover, 0.6, 2.5, 1.4, 0.6, [("Name", 22, True, ink)], anchor="middle")
     _answer_box(cover, 2.0, 2.5, 5.7 if art else 6.0, 0.7, "Type your name.")
     video_url = _video_url(row)
@@ -1078,7 +1083,11 @@ def slides_key(assignment_id: str, row: dict) -> str:
         version = max(1, int(row.get("version") or 1))
     except (TypeError, ValueError):
         version = 1
-    cover = ".illustrated" if encoded_art(row.get("content_json")) else ".house-cover"
+    from src.lms_agents.tools.office_pictures import uses_specimens
+    content = row.get("content_json") or {}
+    cover = ".illustrated" if encoded_art(content) else ".house-cover"
+    if uses_specimens(row) or any(content.get(k) for k in ("slide_artwork", TUTORIAL_FIELD, TUTORIAL_PICTURES)):
+        cover += ".art1"
     return f"assignments/{assignment_id}/v{version}/student-slides.s{_layout(row)}{cover}.pptx"
 
 

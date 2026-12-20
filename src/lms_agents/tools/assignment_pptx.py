@@ -60,9 +60,13 @@ def slides_export_variant(row: dict, variant: str) -> str:
     from src.lms_agents.tools.math_notation import contains_math
     from src.lms_agents.tools.visual_images import structured_drawings
     edition = variant + ("-drawing3" if structured_drawings(row) else "")
-    from src.lms_agents.tools.office_pictures import uses_picture_descriptions
+    from src.lms_agents.tools.office_pictures import uses_picture_descriptions, uses_specimens
     if uses_picture_descriptions(row):
         edition += "-pictures1"
+    if uses_specimens(row):
+        edition += "-photo1"
+    elif isinstance(content, dict) and (content.get("teaching_artwork") or content.get("slide_artwork")):
+        edition += "-art1"
     math_work = variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row))
     if math_work:
         edition += practice.MATH_DRIVE_SUFFIX
@@ -385,7 +389,7 @@ def _place_picture(slide, picture, x, y, w, h, *, visual=None) -> None:
 
 
 def _place_art(slide, art: str, x: float, y: float, w: float, h: float, caption: str = "", *, top: bool = False,
-               caption_colour: str = "", description: str = ""):
+               caption_colour: str = "", description: str = "", decorative: bool = False):
     """A base64 JPEG as large as fits the box, whole and centred (at the box's top when ``top``), with ``caption`` in a
     line just under it. Returns the picture's shape."""
     import base64
@@ -404,9 +408,12 @@ def _place_art(slide, art: str, x: float, y: float, w: float, h: float, caption:
     py = y if top else y + (room - ph) / 2
     shape = slide.shapes.add_picture(io.BytesIO(raw), Inches(x + (w - pw) / 2), Inches(py),
                                      width=Inches(pw), height=Inches(ph))
-    if description:
+    from src.lms_agents.tools.office_pictures import art_description, decorative_cover
+    if decorative:
+        decorative_cover(shape)
+    else:
         from src.lms_agents.tools.deck_assembler import set_picture_description
-        set_picture_description(shape, description)
+        set_picture_description(shape, description or art_description(raw))
     if caption:
         _textbox(slide, x, py + ph + 0.02, w, 0.4, [(caption, 12, False, caption_colour or GREY)], align="center")
     return shape
@@ -574,7 +581,7 @@ def _build_editable_pptx_bytes(row: dict, variant: str = "student", *, pictures:
             _textbox(slide, margin, 2.2, title_width, 2.4, [(s["title"], _size_for(s["title"], sizes), True, INK),
                                                     (s["sub"], 24, False, GREY)], align="center", anchor="middle")
             if cover_art:
-                _place_art(slide, cover_art, 7.8, 0.9, 4.8, 5.3, cover_caption)
+                _place_art(slide, cover_art, 7.8, 0.9, 4.8, 5.3, cover_caption, decorative=True)
             _textbox(slide, margin, 6.5, width, 0.5, [("Lulia Lesson Lab", 16, True, TEAL)], align="center")
         elif kind == "objective":
             paras = [("Our goal", 26, True, TEAL), (s["text"], _size_for(s["text"], ((90, 40), (160, 34), (999, 28))), False, INK)]

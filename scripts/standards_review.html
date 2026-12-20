@@ -254,6 +254,12 @@ function inspect(button, cell) {
     field(counts, 'Catalog standards', cell.count);
     if (cell.conflicts) field(counts, 'Conflicting codes', cell.conflicts, true);
     if (cell.resolved) field(counts, 'Conflicts resolved by wording', cell.resolved);
+    if (cell.other_subject_rows) field(counts, 'Rows from other subjects excluded', cell.other_subject_rows, true);
+    if (cell.uncoded_markers) field(counts, 'Bullets without codes excluded', cell.uncoded_markers, true);
+    if (cell.attached_parts) {
+      field(counts, 'Details kept with parent codes', cell.attached_parts);
+      field(counts, 'Objectives with these details', cell.outlined_objectives);
+    }
     if (source) {
       field(counts, 'Matching codes', cell.matched);
       field(counts, 'Matching wording', cell.wording);

@@ -47,8 +47,9 @@ def catalog_rows(conn, candidate):
 
 
 def _analyze(state, grade, subject, rows, receipts):
+    counts = {}
     if state:
-        cleaned, conflicts, matched = state_selection(state, grade, subject, rows)
+        cleaned, conflicts, matched = state_selection(state, grade, subject, rows, counts=counts)
     else:
         cleaned = clean_standards(rows, subject)
         conflicts, matched = conflicting_codes(cleaned, rows), []
@@ -58,6 +59,7 @@ def _analyze(state, grade, subject, rows, receipts):
     result["missing_embeddings"] = sum(1 for r in rows if str(r["standard_id"]) in ids and not r.get("embedded"))
     result["frameworks"] = sorted(set(r["framework_id"] for r in cleaned if r["framework_id"]))
     result["raw"] = len(rows)
+    result.update(counts)
     return result
 
 
@@ -111,7 +113,9 @@ def inventory(rows, receipts=None):
             for subject in SUBJECTS:
                 row = observed.get((state, grade, subject), {})
                 catalog = "state"
-                if not row.get("count"):
+                if not row.get("count") and (row.get("other_subject_rows") or row.get("uncoded_markers")):
+                    catalog = "unavailable"
+                elif not row.get("count"):
                     row = observed.get((None, grade, subject), {}) or row
                     catalog = "national" if row.get("count") else "unavailable"
                 cell = {"state": state, "grade": grade, "subject": subject, "catalog": catalog,
@@ -176,6 +180,9 @@ def review_html(result, mode):
                         conflicts=len(row.get("conflicting_codes", ())), resolved=len(row.get("source_matches", ())),
                         wording=evidence.get("matching_wording", 0), missing=len(evidence.get("missing", ())),
                         unexpected=len(evidence.get("unexpected", ())), changed=len(evidence.get("different_wording", ())))
+            for field in ("uncoded_markers", "other_subject_rows", "attached_parts", "outlined_objectives"):
+                if row.get(field):
+                    cell[field] = row[field]
         cells.append(cell)
     data = {"catalog": mode, "states": {**STATE_NAMES, "DC": "District of Columbia"},
             "grades": GRADES, "subjects": SUBJECTS, "cells": cells, "sources": sources}

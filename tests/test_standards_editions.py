@@ -33,7 +33,18 @@ def test_pinned_scope_and_exclusions():
         "nc-ela-2017": 343, "ok-ela-2021": 522,
         "al-science-2023": 122, "la-science-2017": 126, "la-ela-2016": 455, "la-social-2022": 186,
         "ks-ela-vertical-2025": 452, "ks-math-2025": 70, "nd-math-2023": 359,
-        "ma-ela-2017": 460, "ma-math-2017": 230, "ri-ela-2021": 418, "ri-math-2021": 230, "ms-ela-2025": 496}
+        "ma-ela-2017": 460, "ma-math-2017": 230, "ri-ela-2021": 418, "ri-math-2021": 230, "ms-ela-2025": 496,
+        "in-math-2023-k": 15, "in-math-2023-1": 15, "in-math-2023-2": 20,
+        "in-math-2023-3": 24, "in-math-2023-4": 25, "in-math-2023-5": 23,
+        "in-math-2023-6": 25, "in-math-2023-7": 24, "in-math-2023-8": 20,
+        "in-social-2026-k": 14, "in-social-2026-1": 21, "in-social-2026-2": 23,
+        "in-social-2026-3": 29, "in-social-2026-4": 32, "in-social-2026-5": 40,
+        "in-social-2026-6": 29, "in-social-2026-7": 28, "in-social-2026-8": 44,
+        "ar-ela-2023": 876, "sc-science-2021": 127, "il-science-2014": 137,
+        "wi-ela-2020": 336, "ny-science-2016": 142,
+        "ar-math-2023": 290, "ms-social-2022": 110, "sc-ela-2024": 340,
+        "sc-math-2025": 275,
+        "ny-ela-2017": 296, "ny-math-2017": 73, "ny-social-2017": 313}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -397,9 +408,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 684
-    assert len({s for s, _, _ in REFERENCE}) == 28
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 21658
+    assert len(REFERENCE) == 816
+    assert len({s for s, _, _ in REFERENCE}) == 34
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 25800
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "3", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

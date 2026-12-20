@@ -352,7 +352,8 @@ def load_state_units(state_code: str, grade_level: str, subject: str, *, for_rev
         from src.lms_agents.tools.standards_coverage import state_selection
         from src.lms_agents.tools.standards_match import code_key
         raw = _fetch_rows(cur, grade_level, subject, "f.tier = 'state' AND f.state_code = %s", (state_code,))
-        standards, conflicts, matches = state_selection(state_code, grade_level, canonical, raw)
+        counts = {}
+        standards, conflicts, matches = state_selection(state_code, grade_level, canonical, raw, counts=counts)
         note = None
         is_fallback = False
         if conflicts and not for_review:
@@ -361,6 +362,8 @@ def load_state_units(state_code: str, grade_level: str, subject: str, *, for_rev
             blocked = set(conflicts)
             standards = [s for s in standards if code_key(s["code"]) not in blocked]
             note = "Some state codes have conflicting entries. Review them in Curriculum before using them."
+        elif not standards and counts:
+            note = "No usable state codes remain for this class. Review the source before planning."
         elif not standards:
             # Two different things: Lulia has none of this state's standards, or it has the state and
             # found nothing for this grade and subject. Only the first is said about the whole state.
@@ -381,6 +384,13 @@ def load_state_units(state_code: str, grade_level: str, subject: str, *, for_rev
         cur.close()
         conn.close()
 
+    notices = [note] if note else []
+    if counts.get("other_subject_rows"):
+        notices.append("Entries labeled for another subject are excluded.")
+    if counts.get("uncoded_markers"):
+        notices.append("Bullets without a standard code are excluded.")
+    if counts.get("attached_parts"):
+        notices.append("Numbered or lettered details appear under their parent codes.")
     return {
         "state_code": state_code,
         "grade_level": grade_level,
@@ -389,7 +399,7 @@ def load_state_units(state_code: str, grade_level: str, subject: str, *, for_rev
         "is_fallback": is_fallback,
         "conflicting_codes": conflicts,
         "source_matches": matches,
-        "note": note,
+        "note": " ".join(notices) or None,
         "full_year_available": 0 < len(standards) <= MAX_FULL_YEAR_STANDARDS,
         "standards": standards,
         "units": group_units(standards),

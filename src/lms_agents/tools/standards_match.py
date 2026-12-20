@@ -115,13 +115,29 @@ def resolve_standard_rows(
         buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
 
     from src.lms_agents.tools.standards_coverage import publication_choice, state_selection
+    from src.lms_agents.tools.standards_scope import excluded_reason, outline_patterns, projected_objectives
     from src.lms_agents.tools.standards_sources import canonical_code
 
     resolved = {}
     eligible = None
+    patterns = outline_patterns(scope, grade, discipline)
+    outline = None
     for spelled, key in wanted.items():
         if ranks := buckets.get(key):
-            candidates = ranks[min(ranks)]
+            # Rank before excluding misfiled rows. A blocked state code
+            # must not fall through to a same-named national standard.
+            best = min(ranks)
+            candidates = [r for r in ranks[best] if not excluded_reason(r)]
+            if (patterns and candidates and best == (False, 1)
+                    and any(p.fullmatch(r["code"].strip()) for r in candidates for p in patterns)):
+                if outline is None:
+                    outline = projected_objectives(cur, scope, grade, discipline)
+                candidates = [{**r, "description": outline[r["standard_id"]]["description"]} for r in candidates
+                              if r["standard_id"] in outline]
+            if not candidates:
+                if disputed is not None:
+                    disputed.add(key)
+                continue
             # Identical text in overlapping bands of a single framework agrees
             # for this grade. Retain the band when borrowing or outside a grade.
             identities = {(r.get("framework_id"), r.get("grade_level") if not grade or min(ranks)[0] else None, r.get("subject"),
@@ -395,9 +411,22 @@ def rank_topic_candidates(
             LIMIT %s
         """
         cur.execute(sql, params)
-        return [dict(r) for r in cur.fetchall()]
+        from src.lms_agents.tools.standards_scope import excluded_reason
+        return [dict(r) for r in cur.fetchall() if not excluded_reason(r)]
 
     rows = fetch(require_hit=True, pool_size=max(MATCH_HAIKU_POOL, limit * 10)) if patterns else []
+    from src.lms_agents.tools.standards_scope import projected_hits
+    if extra_hits := projected_hits(cur, state_code, grade, subject, stems):
+        # A label can win SQL's tie before domain/parent context is known.
+        # Restore the matching objective, keeping the teacher's own rows first.
+        pooled = {code_key(r["code"]): r for r in rows}
+        for item in extra_hits:
+            key = code_key(item["code"])
+            if pooled.get(key, {}).get("tier") != "custom":
+                pooled[key] = item
+        priority = {"custom": 0, "state": 1, "national": 2}
+        rows = sorted(pooled.values(), key=lambda r: (not code_looks_real(r["code"]),
+                      priority[r["tier"]], -r["hits"]))[:max(MATCH_HAIKU_POOL, limit * 10)]
     if not rows:
         # No word of the topic appears in the pool: stage 2 picks from the
         # best-ranked codes of the pool instead.
@@ -420,6 +449,9 @@ def rank_topic_candidates(
                 if hits or not row["hits"]:
                     accepted.append({k: winner.get(k) if k != "hits" else hits for k in row})
             elif ((match := resolved.get(row["code"])) and match["tier"] == row["tier"]
+                  and str(row["standard_id"]) == str(match["standard_id"])):
+                accepted.append({**row, "description": match["description"]})
+            elif (match and match["tier"] == row["tier"]
                   and " ".join((row.get("description") or "").split()) == " ".join(match["description"].split())):
                 accepted.append(row)
         rows = accepted

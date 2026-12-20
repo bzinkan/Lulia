@@ -102,11 +102,14 @@ def publication_choice(state, grade, subject, candidates):
     return matches[0] if len(matches) == 1 else None
 
 
-def state_selection(state, grade, subject, rows):
+def state_selection(state, grade, subject, rows, *, counts=None):
     """Apply the same source comparison in the audit, Curriculum and new planning lists."""
     from src.lms_agents.tools.curriculum_units import clean_standards
     from src.lms_agents.tools.standards_match import code_key
 
+    from src.lms_agents.tools.standards_scope import prepare_state_rows
+
+    rows = prepare_state_rows(state, grade, subject, rows, counts)
     cleaned = clean_standards(rows, subject)
     conflicts = conflicting_codes(cleaned, rows)
     if not conflicts or (state, grade_label(grade), subject) not in REFERENCE:

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **State standards in plans and assignments** (2026-12-20). New state lists keep numbered details under their objective in four legacy imports. Lulia excludes known misfiled subjects from science lists and checks the approved wording again before writing an assignment. Thirty official PDFs add 132 grade and subject comparisons. The index now covers 816 of 2,652 core lists. No state catalog was activated.
+- **Word and PowerPoint accessibility** (2026-12-20). Exports describe 27 specimen photographs by visible traits and preserve credits without naming identification answers. PowerPoint marks decorative cover artwork separately. Unreviewed illustrations use neutral labels.
+
 - **Mobile lesson samples** (2026-12-20). Enlarged samples now give the format selector its own row on phones. Find the supported version under **Adapted copy**. The local preview check exercises all seven formats at nine sizes.
 
 - **Compare state standards** (2026-12-20). In Curriculum, select **Needs review** and then **Compare entries** to check competing wording, grade labels and frameworks. Lulia keeps unresolved codes out of automatic planning. The state selector wraps below the summary on narrow screens.
