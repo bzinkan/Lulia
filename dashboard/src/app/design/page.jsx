@@ -210,26 +210,26 @@ export default function DesignStudio() {
           </div>
 
           {/* Grade + Subject + Output Type row */}
-          <div style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
-            <div style={{ flex: 1 }}>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#78350F', marginBottom: 4 }}>Grade</label>
-              <select value={grade} disabled={loadingClass || suggestingStandards || generating} onChange={e => changeScope(setGrade, e.target.value)}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+            <div style={{ flex: '1 1 6.5rem', minWidth: 0 }}>
+              <label htmlFor="design-grade" style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#78350F', marginBottom: 4 }}>Grade</label>
+              <select id="design-grade" value={grade} disabled={loadingClass || suggestingStandards || generating} onChange={e => changeScope(setGrade, e.target.value)}
                 style={{ width: '100%', padding: '8px 10px', borderRadius: 10, border: '1px solid #E7E5E4', fontSize: 13, fontFamily: "'DM Sans'", outline: 'none' }}>
                 {!GRADES.includes(grade) && <option value={grade}>{grade}</option>}
                 {GRADES.map(g => <option key={g} value={g}>Grade {g}</option>)}
               </select>
             </div>
-            <div style={{ flex: 2 }}>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#78350F', marginBottom: 4 }}>Subject</label>
-              <select value={subject} disabled={loadingClass || suggestingStandards || generating} onChange={e => changeScope(setSubject, e.target.value)}
+            <div style={{ flex: '2 1 11.5rem', minWidth: 0 }}>
+              <label htmlFor="design-subject" style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#78350F', marginBottom: 4 }}>Subject</label>
+              <select id="design-subject" value={subject} disabled={loadingClass || suggestingStandards || generating} onChange={e => changeScope(setSubject, e.target.value)}
                 style={{ width: '100%', padding: '8px 10px', borderRadius: 10, border: '1px solid #E7E5E4', fontSize: 13, fontFamily: "'DM Sans'", outline: 'none' }}>
                 {!SUBJECTS.includes(subject) && <option value={subject}>{subject}</option>}
                 {SUBJECTS.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
-            <div style={{ flex: 2 }}>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#78350F', marginBottom: 4 }}>Output Type</label>
-              <select value={outputType} onChange={e => setOutputType(e.target.value)}
+            <div style={{ flex: '2 1 9rem', minWidth: 0 }}>
+              <label htmlFor="design-outputType" style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#78350F', marginBottom: 4 }}>Output Type</label>
+              <select id="design-outputType" value={outputType} onChange={e => setOutputType(e.target.value)}
                 style={{ width: '100%', padding: '8px 10px', borderRadius: 10, border: '1px solid #E7E5E4', fontSize: 13, fontFamily: "'DM Sans'", outline: 'none' }}>
                 {OUTPUT_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>
@@ -318,8 +318,8 @@ export default function DesignStudio() {
       {/* ── STEP 2: Review Content & Export ────────────────────────────── */}
       {step === 2 && generatedContent && (
         <div style={{ background: 'white', borderRadius: 14, padding: 24, border: '1px solid #E7E5E4' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
-            <div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start', marginBottom: 16 }}>
+            <div style={{ flex: '1 1 14rem', minWidth: 0, overflowWrap: 'anywhere' }}>
               <h2 style={{ fontFamily: "'DM Serif Display', serif", fontSize: 20, color: '#1C1917', marginBottom: 4 }}>
                 {generatedContent.title || 'Generated Content'}
               </h2>
@@ -329,7 +329,7 @@ export default function DesignStudio() {
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
               <span style={{ fontSize: 10, color: '#A8A29E' }}>Theme:</span>
               {THEMES.map(t => (
-                <button key={t.id} onClick={() => setSelectedTheme(t.id)} title={t.name}
+                <button key={t.id} onClick={() => setSelectedTheme(t.id)} title={t.name} aria-label={t.name} aria-pressed={selectedTheme === t.id}
                   style={{ width: 24, height: 24, borderRadius: '50%', border: selectedTheme === t.id ? '3px solid #1C1917' : '2px solid #E7E5E4', background: t.color, cursor: 'pointer' }} />
               ))}
             </div>
@@ -383,7 +383,7 @@ export default function DesignStudio() {
           )}
 
           {/* Export buttons */}
-          <div style={{ display: 'flex', gap: 8, marginTop: 20, borderTop: '1px solid #E7E5E4', paddingTop: 16 }}>
+          <div className="flex flex-col gap-2 sm:flex-row" style={{ marginTop: 20, borderTop: '1px solid #E7E5E4', paddingTop: 16 }}>
             <button onClick={() => setStep(1)}
               style={{ padding: '10px 16px', borderRadius: 10, border: '1px solid #E7E5E4', background: 'white', cursor: 'pointer', fontSize: 12, fontFamily: "'DM Sans'", color: '#78716C' }}>
               Back

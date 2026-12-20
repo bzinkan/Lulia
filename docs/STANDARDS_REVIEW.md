@@ -258,6 +258,18 @@ After the grade fix and the twelve new references, **769 disputed code occurrenc
 
 Fourteen complete, unambiguous code lists match. Only Grade 2 New Jersey science also matches every statement. No catalog has review approval. Separately, a rollback-only rehearsal using all 51 structured publications in temporary PostgreSQL tables returned all 16,735 placements through the grade picker without a mismatch. That rehearsal does not reflect the contents of the development or production database.
 
+### Next sources to check
+
+Rank missing sources separately for K–8 and for high school courses. The development snapshot has 26,552 disputed code occurrences in lists without a reference, including 8,264 for K–8. The largest three K–8 groups total 1,231 occurrences. A repeated high school code can count four times because a band spans four grade lists. For example, Tennessee social studies has 609 disputed occurrences in each of grades 9 through 12. Review those by course.
+
+| K–8 source | Disputed occurrences | Edition check for 2026–27 |
+| --- | ---: | --- |
+| [Virginia science](https://www.doe.virginia.gov/teaching-learning-assessment/k-12-standards-instruction/science/standards-of-learning) | 471 | Use the clean 2018 text with technical edits. Review the expanded 2025 high school courses separately. |
+| [Oklahoma ELA](https://oklahoma.gov/education/services/standards-learning/english-language-arts/standards.html) | 400 | Check the 2021 publication. The [proposed revision](https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards/new-standards.html) still requires approval. |
+| [North Carolina ELA](https://www.dpi.nc.gov/districts-schools/classroom-resources/office-teaching-and-learning/standard-course-study/english-language-arts/standard-course-study-supporting-resources) | 360 | The 2017 course remains in effect through 2026–27. Keep the 2026 course separate until 2027–28. |
+
+These agency pages are leads only. None of these three groups counts toward indexed coverage until the files, grade assignments and wording checks pass.
+
 ## Stage one state for review
 
 ### Build from the agency files
