@@ -107,10 +107,17 @@ def state_selection(state, grade, subject, rows, *, counts=None):
     from src.lms_agents.tools.curriculum_units import clean_standards
     from src.lms_agents.tools.standards_match import code_key
 
-    from src.lms_agents.tools.standards_scope import prepare_state_rows
+    from src.lms_agents.tools.standards_scope import prepare_state_rows, repeated_labels
 
     rows = prepare_state_rows(state, grade, subject, rows, counts)
     cleaned = clean_standards(rows, subject)
+    labels = repeated_labels(state, grade, subject, rows, cleaned)
+    if labels:
+        removed = sorted({code_key(r["code"]) for r in cleaned} & labels)
+        if counts is not None and removed:
+            counts["legacy_labels"] = len(removed)
+            counts["legacy_label_keys"] = removed
+        cleaned = [r for r in cleaned if code_key(r["code"]) not in labels]
     conflicts = conflicting_codes(cleaned, rows)
     if not conflicts or (state, grade_label(grade), subject) not in REFERENCE:
         return cleaned, conflicts, []
@@ -126,7 +133,8 @@ def state_selection(state, grade, subject, rows, *, counts=None):
     # Never reintroduce a heading, practice, support or excluded lettered part.
     selected = clean_standards(rows, subject, preferred_ids=set(preferred))
     resolved = {preferred[r["standard_id"]] for r in selected if r["standard_id"] in preferred}
-    selected = [r for r in selected if code_key(r["code"]) not in resolved or r["standard_id"] in preferred]
+    selected = [r for r in selected if code_key(r["code"]) not in labels
+                and (code_key(r["code"]) not in resolved or r["standard_id"] in preferred)]
     return selected, sorted(set(conflicts) - resolved), sorted(resolved)
 
 

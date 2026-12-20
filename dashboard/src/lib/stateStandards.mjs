@@ -54,6 +54,50 @@ export function coverageLine(review) {
   }
 }
 
+/** Keep the catalog's printed scope. A band is not an individual class grade. */
+export function gradeScope(value) {
+  const label = String(value ?? '').trim();
+  if (!label) return 'Grade not listed';
+  if (/^(?:grade\s+)?k(?:indergarten)?$/i.test(label)) return 'Kindergarten';
+  const single = label.match(/^(?:grade\s+)?([1-9]|1[0-2])$/i);
+  if (single) return 'Grade ' + single[1];
+  const band = label.match(/^(?:grades?\s+)?(K|[1-9]|1[0-2])\s*(?:-|–|to)\s*([1-9]|1[0-2])$/i);
+  if (band && (band[1].toUpperCase() === 'K' || Number(band[1]) < Number(band[2]))) {
+    return 'Grades ' + band[1].toUpperCase() + '–' + band[2];
+  }
+  return label;
+}
+
+function sourceLink(value) {
+  if (typeof value !== 'string' || !/^https:\/\/[^/\\\s]/i.test(value)) return '';
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? '' : url.href;
+  } catch {
+    return '';
+  }
+}
+
+/** A state may provide a comparison document even if this class uses a national list. */
+export function publicationDetails(review) {
+  if (!['unverified', 'verified', 'ambiguous', 'national_fallback', 'unavailable'].includes(review?.status)) return null;
+  const publication = review.publication;
+  const agency = sourceLink(publication?.info_url);
+  const source = sourceLink(publication?.source_url) || (review.status === 'verified' ? sourceLink(review.source_url) : '');
+  const transition = publication?.transition || '';
+  if (!source && !agency && !transition) return null;
+  const file = source && new URL(source).pathname.match(/\.(pdf|xlsx|docx|zip|csv)$/i);
+  return {
+    agency: agency === source ? '' : agency,
+    source,
+    fileType: file ? file[1].toUpperCase() : '',
+    edition: publication?.edition || review.edition || '',
+    referenceOnly: review.status === 'national_fallback' || review.status === 'unavailable',
+    transition,
+    guidance: transition ? sourceLink(publication.guidance_url) : '',
+  };
+}
+
 /** Use the code as displayed. Only the server resolves framework aliases. */
 export function standardCheck(review, code) {
   if (!['unverified', 'ambiguous'].includes(review?.status)) return '';
@@ -68,7 +112,9 @@ export function standardCheck(review, code) {
 /** Keep automated source comparisons separate from human review. */
 export function publicationLine(review) {
   const source = review?.publication;
-  if (!source || review.status !== 'unverified') return '';
+  if (!source || !['unverified', 'ambiguous'].includes(review.status) ||
+      !Array.isArray(source.unexpected) || !Array.isArray(source.missing) ||
+      !Number.isInteger(source.matched) || !Number.isInteger(source.expected)) return '';
   const extra = source.unexpected.length;
   const match = `${source.matched} of ${source.expected} published codes appear in this list.`;
   const lines = [match];
@@ -76,7 +122,7 @@ export function publicationLine(review) {
   const differences = source.different_wording?.length;
   if (differences) {
     lines.push(`The wording differs for ${differences} ${differences === 1 ? 'code' : 'codes'}. Check the state publication before teaching.`);
-  } else if (source.matching_wording === source.expected && !extra) {
+  } else if (review.status === 'unverified' && source.matching_wording === source.expected && !extra) {
     lines.push('The statements match the source text. Edition review is pending.');
   }
   return lines.join(' ');

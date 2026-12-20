@@ -44,7 +44,13 @@ def test_pinned_scope_and_exclusions():
         "wi-ela-2020": 336, "ny-science-2016": 142,
         "ar-math-2023": 290, "ms-social-2022": 110, "sc-ela-2024": 340,
         "sc-math-2025": 275,
-        "ny-ela-2017": 296, "ny-math-2017": 73, "ny-social-2017": 313}
+        "ny-ela-2017": 296, "ny-math-2017": 73, "ny-social-2017": 313,
+        "mo-math-2016": 372, "mo-science-2016": 214, "mo-ela-2016": 857, "mo-social-2016": 256,
+        "ia-ela-2024": 461, "ia-math-2024": 79, "id-ela-2022": 298,
+        "wv-ela-2020": 564, "wv-math-2024": 242, "wv-science-2022": 153, "wv-social-2025": 210,
+        "nv-social-2018": 438, "nv-science-2014": 208, "mt-math-2026": 76, "wa-social-2019": 544,
+        "ct-ngss-2015": 208, "dc-ngss-2013": 208, "de-ngss-2013": 208, "hi-ngss-2016": 208,
+        "md-ngss-2013": 208, "ri-ngss-2013": 208, "vt-ngss-2013": 208, "wa-ngss-2013": 208}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -408,9 +414,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 816
-    assert len({s for s, _, _ in REFERENCE}) == 34
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 25800
+    assert len(REFERENCE) == 1072
+    assert len({s for s, _, _ in REFERENCE}) == 43
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 36935
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "3", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

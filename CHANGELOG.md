@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **State standards and source review** (2026-12-20). Teachers can open the state guidance and source document separately, distinguish national fallback from state evidence and read grade bands and edition notices. The public index adds 256 grade lists. The picker separates repeated outline labels from published objectives, filters more misfiled entries and keeps genuine wording conflicts visible. No state edition was activated.
+
 - **Accessible lesson previews and standards review** (2026-12-20). Both Enlarge buttons identify the sample and format. The dialog and selector now have clearer keyboard focus and heading structure. The offline standards report can search printed agency codes and distinguish missing, disputed, changed and matching entries without exposing catalog descriptions.
 
 - **State standards in plans and assignments** (2026-12-20). New state lists keep numbered details under their objective in four legacy imports. Lulia excludes known misfiled subjects from science lists and checks the approved wording again before writing an assignment. Thirty official PDFs add 132 grade and subject comparisons. The index now covers 816 of 2,652 core lists. No state catalog was activated.

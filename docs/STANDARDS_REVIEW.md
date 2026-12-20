@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **816 of 2,652** jurisdiction, grade and subject combinations across 33 states and DC. Its 95 structured publications contain **19,983 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **1,072 of 2,652** jurisdiction, grade and subject combinations across 42 states and DC. The 118 structured state references contain **26,619 identifiers** counted once per reference. Eight jurisdictions use one shared science document. That brings the number of distinct structured source files to 111. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -283,11 +283,46 @@ These 30 PDFs add 132 grade and subject lists. They contain 3,766 distinct entri
 
 Two additional sources need manual review. [Montana science](https://opi.mt.gov/Academic-Outcomes/Content-Standards/Science-Standards) uses bullets without state identifiers. [West Virginia ELA](https://apps.sos.wv.gov/adlaw/csr/ruleview.aspx?document=17201) includes struck text in the editable version, including `ELA.3.30` and `ELA.7.39`. Compare against the scanned rule before using those statements.
 
+### Shared science standards and additional state publications
+
+Use each named file below for the local checker. Each first link identifies the agency or its adoption evidence. The second opens the exact source. Each grade in a band counts toward the comparison matrix. A band cannot identify a local high school course or sequence.
+
+| Local name | Jurisdiction and subject | Edition | Grades | Distinct codes |
+| --- | --- | --- | --- | ---: |
+| `ct-ngss-2015.pdf` | [CT Science](https://portal.ct.gov/SDE/Science/Science-Standards-and-Resources) | [NGSS (adopted 2015)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `dc-ngss-2013.pdf` | [DC Science](https://osse.dc.gov/service/next-generation-science-standards-ngss-page) | [NGSS (adopted 2013)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `de-ngss-2013.pdf` | [DE Science](https://education.delaware.gov/?page_id=18677) | [NGSS (adopted 2013)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `hi-ngss-2016.pdf` | [HI Science](https://hawaiipublicschools.org/academics/subject-matter-standards/) | [NGSS (adopted 2016)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `ia-ela-2024.pdf` | [IA ELA](https://educate.iowa.gov/pk-12/standards/academics/literacy) | [2024](https://educate.iowa.gov/media/8158/download?inline=) | K–12 | 461 |
+| `ia-math-2024.pdf` | [IA Math](https://educate.iowa.gov/pk-12/standards/academics/mathematics) | [2024](https://educate.iowa.gov/media/9845/download?inline=) | K–2 | 79 |
+| `id-ela-2022.pdf` | [ID ELA](https://www.sde.idaho.gov/about-us/departments/content-and-curriculum/idaho-content-standards/) | [2022](https://www.sde.idaho.gov/wp-content/uploads/2025/09/Idaho-K-12-State-Standards-for-ELA-Literacy.pdf) | K–12 | 298 |
+| `md-ngss-2013.pdf` | [MD Science](https://msde.maryland.gov/media/17896#page=17) | [NGSS (adopted 2013)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `mo-ela-2016.xlsx` | [MO ELA](https://dese.mo.gov/college-career-readiness/curriculum/missouri-learning-standards) | [2016](https://dese.mo.gov/sites/g/files/zuston521/files/media/file/2021/04/curr-mls-standards-ela-k-12-sboe-2016.xlsx) | K–12 | 857 |
+| `mo-math-2016.xlsx` | [MO Math](https://dese.mo.gov/college-career-readiness/curriculum/missouri-learning-standards) | [2016](https://dese.mo.gov/sites/g/files/zuston521/files/media/file/2021/04/curr-mls-standards-math-k-12-sboe-2016.xlsx) | K–8 | 372 |
+| `mo-science-2016.xlsx` | [MO Science](https://dese.mo.gov/college-career-readiness/curriculum/missouri-learning-standards) | [2016](https://dese.mo.gov/sites/g/files/zuston521/files/media/file/2024/09/curr-mls-standards-sci-k-12-sboe-2016-Reviewed.xlsx) | K–12 | 214 |
+| `mo-social-2016.xlsx` | [MO Social Studies](https://dese.mo.gov/college-career-readiness/curriculum/missouri-learning-standards) | [2016](https://dese.mo.gov/sites/g/files/zuston521/files/media/file/2021/04/curr-mls-standards-ss-k-12-sboe-2016.xlsx) | K–5 | 256 |
+| `mt-math-2026.pdf` | [MT Math](https://opi.mt.gov/Academic-Outcomes/Content-Standards/Mathematics-Standards) | [PK-12 mathematics, implemented 2026](https://opifiles.mt.gov/Portals/182/Page%20Files/K-12%20Content%20Standards%20%26%20Revision/Math/PK-12%20Montana%20Math%20Standards_PUBLIC.pdf) | K–2 | 76 |
+| `nv-science-2014.pdf` | [NV Science](https://doe.nv.gov/offices/office-of-teaching-and-learning/science) | [February 2014 NVACSS DCI](https://webapp-strapi-paas-prod-nde-001.azurewebsites.net/uploads/nvacss_dci_arrangements_226290ea15.pdf) | K–12 | 208 |
+| `nv-social-2018.pdf` | [NV Social Studies](https://doe.nv.gov/offices/office-of-teaching-and-learning/social-studies) | [September 2018](https://webapp-strapi-paas-prod-nde-001.azurewebsites.net/uploads/NVAC_Sfor_Social_Studies_ea0a1df6ac.pdf) | K–12 | 438 |
+| `ri-ngss-2013.pdf` | [RI Science](https://ride.ri.gov/instruction-assessment/content-standards) | [NGSS (adopted 2013)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `vt-ngss-2013.pdf` | [VT Science](https://education.vermont.gov/learning/content-areas/science) | [NGSS (adopted 2013)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `wa-ngss-2013.pdf` | [WA Science](https://ospi.k12.wa.us/student-success/resources-subject-area/science/science-k-12-learning-standards) | [NGSS (adopted 2013)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `wa-social-2019.pdf` | [WA Social Studies](https://ospi.k12.wa.us/student-success/resources-subject-area/social-studies/social-studies-learning-standards-graduation-requirements) | [September 2019](https://ospi.k12.wa.us/sites/default/files/2023-08/ospi_socstudies_standards_2019.pdf) | K–12 | 544 |
+| `wv-ela-2020.docx` | [WV ELA](https://apps.sos.wv.gov/adlaw/csr/ruleview.aspx?document=17201) | [2020](https://apps.sos.wv.gov/adlaw/csr/readfile.aspx?DocId=53436&Format=WORD&KeyWord=) | K–12 | 564 |
+| `wv-math-2024.docx` | [WV Math](https://apps.sos.wv.gov/adlaw/csr/ruleview.aspx?document=17801) | [2024](https://apps.sos.wv.gov/adlaw/csr/readfile.aspx?DocId=56641&Format=WORD&KeyWord=) | K–8 | 242 |
+| `wv-science-2022.docx` | [WV Science](https://apps.sos.wv.gov/adlaw/csr/ruleview.aspx?document=17430) | [2022](https://apps.sos.wv.gov/adlaw/csr/readfile.aspx?DocId=54673&Format=WORD&KeyWord=) | K–8 | 153 |
+| `wv-social-2025.docx` | [WV Social Studies](https://apps.sos.wv.gov/adlaw/csr/ruleview.aspx?document=18044) | [2025](https://apps.sos.wv.gov/adlaw/csr/readfile.aspx?DocId=57330&Format=WORD&KeyWord=) | K–8 | 210 |
+
+- [Science adoptions](../src/lms_agents/config/ngss_adoptions.json) share the [NGSS topic document](https://www.nextgenscience.org/overview-topics). Download it once and use the same bytes under each listed name. The [reader](../scripts/standards_ngss.py) compares 208 performance expectations in each adopting jurisdiction. It excludes clarification and assessment notes and removes the engineering footnote marker. It keeps K–2 and 3–5 engineering bands and the two secondary bands. Preserve Delaware's local topic order and Vermont's additional early learning expectations separately. Check [Washington's transition schedule](https://ospi.k12.wa.us/sites/default/files/2026-10/bulletin-035-26.pdf) and each district's edition before activation. The state adoption record is distinct from a national fallback.
+- [Missouri, Iowa and Idaho](../scripts/standards_midwest.py) use the printed grade assignments. Check Missouri elementary social studies keys `K.EG.4.A` and `4.GS.3.B.a` against the strand columns. Cross-check the duplicated Missouri middle school ecology label against the [secondary PDF](https://dese.mo.gov/college-career-readiness/curriculum/missouri-learning-standards) before approval. Iowa math above grade 2 requires reliable equation extraction. Compare Idaho ELA vocabulary and keyboarding with the progression companion. Named secondary courses need separate placement.
+- [West Virginia rules](../scripts/standards_virginia.py) distinguish run-level strikeouts from paragraph formatting. Retain superscripts and Roman-numbered literacy foundations. Check the scanned rule before approving the flagged ELA statements. Leave the integrated course appendix out of the grade lists.
+- [Western sources](../scripts/standards_western.py) keep Nevada's own science wording and its social studies bands. Keep the printed identifiers in Washington social studies, including spaces, and distinguish middle school course assignments from shared skills. Montana's math comparison stops after grade 2 pending review of equations in later grades.
+
 ### Offline evidence
 
 On December 19, 2026 the first 32 publications yielded 10,764 grade-specific wording checks. On December 20, three batches added eight editions covering 80 combinations, twelve editions covering 106, and two ELA editions covering 18. A further twelve editions added 123 combinations and 4,058 grade placements.
 
-The offline checks cover **96 publication digests and identifier sets**. The 95 structured editions account for **25,800 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
+The offline checks cover **119 publication references and identifier sets**. The 118 structured editions account for **36,935 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
 
 ### Reproduce the source check
 
@@ -329,7 +364,7 @@ With a catalog snapshot, select a grade and subject, then **Inspect published co
 
 ## Find missing publication references
 
-Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **1,836 gaps** include 499 in Social Studies, 536 in Math, 402 in ELA and 399 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **1,580 gaps** include 458 in Social Studies, 512 in Math, 350 in ELA and 260 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
 
 ```sh
 python -m scripts.audit_standards --source-gaps --summary
@@ -421,7 +456,24 @@ The picker and [audit](../scripts/audit_standards.py) apply the same [public cat
 
 Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 science also matches every statement. No catalog is approved. Separately, the trial import of the source documents passed all 25,800 picker comparisons with zero mismatches. The rollback removed all candidates.
 
-### Edition checks
+### Current public development comparison
+
+Compared with `93e67f39`, the 23 additional references cover 256 more grade lists. On the same public snapshot 70 lists cleared their last conflict. There are 25,564 disputed code occurrences, down 1,797. Of these, 6,690 have a publication to compare. The 18,874 without a source include 3,169 in K–8 and 15,705 in grades 9–12. No list lost its last entry. No production data was queried.
+
+| Current development result | With publication | Without publication | All |
+| --- | ---: | ---: | ---: |
+| Conflicting entries | 537 | 708 | 1,245 |
+| State entries awaiting review | 498 | 773 | 1,271 |
+| National fallback | 13 | 53 | 66 |
+| Unavailable | 24 | 46 | 70 |
+| Total | 1,072 | 1,580 | 2,652 |
+
+- The [public list checks](../src/lms_agents/tools/standards_scope.py) exclude 750 repeated list labels as independent objectives. They require complete coverage of the published identifiers, a known outline pattern, one public framework, different linked parents and no published code with that lookup key. The report shows those labels separately. Original records and teacher selections stay intact.
+- Additional checks exclude misfiled Vermont social studies and Maryland and Washington computing entries from science. In North Carolina and Rhode Island ELA and Oregon science the picker can distinguish numbered published objectives from their organizing headings. No automatic approvals result.
+- Of 1,818 occurrences no longer in dispute, some were misfiled or structural labels. Separately, the new Iowa K–2 math references revealed 21 conflicting codes within three already disputed lists. These remain unresolved. The cumulative number of exact choices among competing entries is 3,199 across 327 lists.
+- Of 52 unambiguous lists with matching identifiers, nine also match the full wording. These are grades 1 and 2 science in Delaware, Maryland, Rhode Island and Vermont and grade 2 science in New Jersey. All still require human review. The isolated import rehearsal reproduced all 36,935 grade placements and rolled back.
+
+### Earlier edition checks
 
 Rank missing sources separately for K–8 and for high school courses. Before adding the two ELA sources, the three largest K–8 gaps had 1,231 disputed occurrences. The updated snapshot has 25,792 disputed occurrences across lists without a reference, including 7,504 for K–8. A repeated high school code can count four times because a band spans four grade lists. For example, Tennessee social studies has 609 disputed occurrences in each of grades 9 through 12. Review those by course.
 
@@ -454,7 +506,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 34 jurisdictions produced 816 candidate lists covering 19,983 records from 95 publications. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 43 jurisdictions produced 1,072 candidate lists covering 26,619 records from 118 publication references. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

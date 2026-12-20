@@ -1,8 +1,9 @@
 'use client';
 import { useEffect, useId, useState } from 'react';
-import { ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import { StandardCheck } from '@/components/StandardsCoverage';
+import { gradeScope } from '@/lib/stateStandards.mjs';
+import { PublicationLinks, StandardCheck } from '@/components/StandardsCoverage';
 
 const labels = {
   matched: 'Code and wording match',
@@ -11,10 +12,9 @@ const labels = {
   unindexed: 'No publication on file',
 };
 
-function Entries({ code, classId, stateCode, publication }) {
+function Entries({ code, classId, stateCode, review }) {
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const link = publication?.info_url || publication?.source_url;
   useEffect(() => {
     const request = new AbortController();
     const params = new URLSearchParams({ state_code: stateCode, compare_code: code });
@@ -37,13 +37,11 @@ function Entries({ code, classId, stateCode, publication }) {
   return (
     <div className="mt-3 text-[13px] leading-relaxed" style={{ color: 'var(--text-mid)' }}>
       <p>Lulia leaves this code out of automatic planning. Check the edition your school uses.</p>
-      {link && <a className="inline-flex items-center gap-1 font-bold py-1 underline underline-offset-2" href={link} target="_blank" rel="noreferrer">
-        State publication ({publication.edition}) <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-      </a>}
+      <PublicationLinks review={review} />
       <ol className="mt-2 grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))' }}>
         {result.variants.map((item, i) => (
           <li key={i} className="min-w-0 bg-white rounded-xl px-3 py-3" style={{ border: '1px solid var(--border)', overflowWrap: 'anywhere' }}>
-            <p className="text-[12px] font-bold">{item.framework_name || 'State framework'} · Grade {item.grade_level}</p>
+            <p className="text-[12px] font-bold">{item.framework_name || 'State framework'} · {gradeScope(item.grade_level)}</p>
             <p className="mt-1 text-sm" style={{ color: 'var(--text-dark)' }}>
               <strong>{item.code}</strong> {item.description || 'No wording provided.'}
             </p>
@@ -71,7 +69,7 @@ export default function ConflictComparison({ code, comparison, review }) {
         <StandardCheck review={review} code={code} />
       </button>
       <div id={id} hidden={!open}>
-        {open && <Entries code={code} publication={review.publication} {...comparison} />}
+        {open && <Entries code={code} review={review} {...comparison} />}
       </div>
     </>
   );

@@ -2,10 +2,50 @@
 // It promised every teacher their state's standards. Lulia holds only some states' lists, so it now says which is true.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverageLine, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
+import { coverageLine, gradeScope, publicationDetails, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
 
 const said = (note) => note.before + note.strong + note.after;
 const LIVE = [{ state_code: 'OH', name: 'Ohio Learning Standards', framework_id: 'f1' }];   // what the live site answers
+
+test('state agency, exact publication and transition guidance stay distinct', () => {
+  const publication = { info_url: 'https://agency.example/math', source_url: 'https://files.example/Math.PDF?v=3#page=4',
+    edition: '2024', transition: 'The next edition begins in August.', guidance_url: 'https://agency.example/timeline' };
+  assert.deepEqual(publicationDetails({ status: 'unverified', publication }), {
+    agency: publication.info_url, source: publication.source_url, edition: '2024', fileType: 'PDF',
+    transition: publication.transition, guidance: publication.guidance_url, referenceOnly: false,
+  });
+  for (const status of ['national_fallback', 'unavailable']) {
+    assert.equal(publicationDetails({ status, publication }).referenceOnly, true);
+    assert.equal(publicationLine({ status, publication }), '');
+  }
+  for (const status of ['custom', 'mixed', 'unknown']) assert.equal(publicationDetails({ status, publication }), null);
+});
+
+test('show safe sources once and preserve transition text without an unsafe link', () => {
+  const url = 'https://agency.example/file.xlsx';
+  const source = publicationDetails({ status: 'verified', source_url: url });
+  assert.equal(source.fileType, 'XLSX');
+  assert.equal(publicationDetails({ status: 'unverified', source_url: url }), null);
+  assert.equal(publicationDetails({ status: 'ambiguous', publication: { info_url: url, source_url: url } }).agency, '');
+  const result = publicationDetails({ status: 'ambiguous', publication: { source_url: 'https://name:pwd@host.test',
+    info_url: 'javascript:alert(1)', transition: 'Check dates.', guidance_url: '//host.test' } });
+  assert.equal(result.transition, 'Check dates.');
+  assert.deepEqual([result.source, result.agency, result.guidance], ['', '', '']);
+});
+
+test('show identifier differences without claiming conflicting statements match', () => {
+  const publication = { expected: 2, matched: 2, missing: [], unexpected: [], matching_wording: 2 };
+  assert.equal(publicationLine({ status: 'ambiguous', publication }), '2 of 2 published codes appear in this list.');
+  assert.equal(publicationLine({ status: 'ambiguous', publication: { edition: '2023' } }), '');
+});
+
+test('grade differences preserve the printed band and unfamiliar course labels', () => {
+  for (const [label, display] of [['K', 'Kindergarten'], ['grade K', 'Kindergarten'], ['K-2', 'Grades K–2'],
+    ['Grades 6 to 8', 'Grades 6–8'], ['9–12', 'Grades 9–12'], [4, 'Grade 4'], ['Grade 6', 'Grade 6'],
+    ['9-HigherEducation', '9-HigherEducation'], ['8-4', '8-4'], [null, 'Grade not listed']]) {
+    assert.equal(gradeScope(label), display);
+  }
+});
 
 test('a state is loaded only when the list says so, and unknown until there is a list', () => {
   assert.equal(stateLoaded(LIVE, 'OH'), true);

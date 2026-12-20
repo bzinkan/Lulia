@@ -162,10 +162,43 @@ def _editions():
 
 PUBLICATIONS.update(_editions())
 
+
+def _adopted_science():
+    """Bind one publisher's document to each independently documented adoption."""
+    path = Path(__file__).resolve().parents[1] / "config" / "ngss_adoptions.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for state, (year, agency_url) in data["adoptions"].items():
+        wording = {g: dict(index) for g, index in data["wording"].items()}
+        transition = guidance = ""
+        if state == "WA":
+            transition = ("Washington begins implementing revised science standards in 2027–28. "
+                          "They are required in 2028–29. Check your district's edition.")
+            guidance = "https://ospi.k12.wa.us/sites/default/files/2026-10/bulletin-035-26.pdf"
+        yield f"{state.lower()}-ngss-{year}", Publication(
+            state, "Science", f"NGSS (adopted {year})", data["url"], data["sha256"], None,
+            {g: frozenset(index) for g, index in wording.items()}, info_url=agency_url, wording=wording,
+            transition=transition, guidance=guidance)
+
+
+PUBLICATIONS.update(_adopted_science())
+
+
 # Deliberately separate the adopted next edition from the one used for comparisons.
 # A calendar change must never switch a teacher's selected codes or authorize a release.
-REFERENCE = {(p.state, g, p.subject): name for name, p in PUBLICATIONS.items()
-             if name != "oh-ela-2026" for g in p.codes}
+def _references(publications):
+    references = {}
+    for name, pub in publications.items():
+        if name == "oh-ela-2026":
+            continue
+        for grade in pub.codes:
+            key = pub.state, grade, pub.subject
+            if key in references:
+                raise ValueError(f"Conflicting publications for {key}: {references[key]} and {name}")
+            references[key] = name
+    return references
+
+
+REFERENCE = _references(PUBLICATIONS)
 
 
 def comparison(state, grade, subject, codes, *, rows=None):
@@ -189,6 +222,6 @@ def comparison(state, grade, subject, codes, *, rows=None):
                        and wording_digest(row.get("description")) != hashes[key]}
             result["different_wording"] = sorted(changed)
             result["matching_wording"] = result["matched"] - len(changed)
-    if source.transition and grade in _OH_MATH:
+    if source.transition and (state != "OH" or grade in _OH_MATH):
         result.update(transition=source.transition, guidance_url=source.guidance)
     return result

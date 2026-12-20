@@ -91,8 +91,8 @@ def test_audit_compares_all_indexed_cells_without_counting_national_rows_as_stat
     monkeypatch.setattr(audit, "catalog", lambda candidate: iter(rows))
     assert audit.main(["--database", "--summary", "--publications"]) == 0
     assert json.loads(capsys.readouterr().out) == {
-        "indexed_grade_subjects": 816, "unindexed_grade_subjects": 1836,
-        "indexed_wording_lists": 816, "matching_wording_lists": 0,
+        "indexed_grade_subjects": 1072, "unindexed_grade_subjects": 1580,
+        "indexed_wording_lists": 1072, "matching_wording_lists": 0,
         "matching_code_lists": 1, "verified_catalogs": 0}
 
 
@@ -119,15 +119,15 @@ def test_source_gaps_cover_only_the_unindexed_matrix_without_reading_a_catalog(m
     monkeypatch.setattr(audit, "reviews", lambda: pytest.fail("No catalog receipts for the source index"))
     assert audit.main(["--source-gaps"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["indexed_grade_subjects"] == 816
-    assert report["unindexed_grade_subjects"] == 1836
-    assert report["by_subject"] == {"ELA": 402, "Math": 536, "Science": 399, "Social Studies": 499}
+    assert report["indexed_grade_subjects"] == 1072
+    assert report["unindexed_grade_subjects"] == 1580
+    assert report["by_subject"] == {"ELA": 350, "Math": 512, "Science": 260, "Social Studies": 458}
     assert report["catalog_inspected"] is False and "by_catalog" not in report
     groups = report["gaps"]
     assert all(set(group) == {"state", "subject", "grades"} for group in groups)
     gaps = [(g["state"], grade, g["subject"]) for g in groups for grade in g["grades"]]
-    assert len(gaps) == len(set(gaps)) == 1836 and set(gaps).isdisjoint(REFERENCE)
-    assert sum(state == "DC" for state, _, _ in gaps) == 43
+    assert len(gaps) == len(set(gaps)) == 1580 and set(gaps).isdisjoint(REFERENCE)
+    assert sum(state == "DC" for state, _, _ in gaps) == 30
     assert [g for g in groups if g["state"] == "OH" and g["subject"] == "Math"] == [
         {"state": "OH", "subject": "Math", "grades": ["9", "10", "11", "12"]}]
     assert audit.main(["--source-gaps", "--summary"]) == 0
@@ -140,7 +140,7 @@ def test_source_gaps_cover_only_the_unindexed_matrix_without_reading_a_catalog(m
 
 
 def test_source_gap_fixture_separates_local_rows_fallback_conflicts_and_unavailable(tmp_path, capsys):
-    row = dict(next(_rows()), state_code="DC", subject="Science", code="SC.1", grade_level="3-4")
+    row = dict(next(_rows()), state_code="DC", subject="ELA", code="R.1", grade_level="3-4")
     rows = [row, dict(row, tier="national", state_code=None, grade_level="4-5"),
             dict(row, grade_level="4", framework_id="second", standard_id="B"),
             dict(row, tier="custom", description="Private"), dict(row, state_code=None)]
@@ -149,9 +149,9 @@ def test_source_gap_fixture_separates_local_rows_fallback_conflicts_and_unavaila
     assert audit.main(["--source-gaps", "--fixture", str(path), "--require-verified"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["catalog_inspected"] is True and report["excluded_state_rows"] == 1
-    assert report["by_catalog"]["state"] == 2 and sum(report["by_catalog"].values()) == 1836
+    assert report["by_catalog"]["state"] == 2 and sum(report["by_catalog"].values()) == 1580
     grouped = {(g["catalog"], g["status"]): g["grades"] for g in report["gaps"]
-               if g["state"] == "DC" and g["subject"] == "Science"}
+               if g["state"] == "DC" and g["subject"] == "ELA"}
     assert grouped == {("state", "unverified"): ["3"], ("state", "ambiguous"): ["4"],
                        ("national", "national_fallback"): ["5"],
                        ("unavailable", "unavailable"): ["K", "1", "2", "6", "7", "8", "9", "10", "11", "12"]}

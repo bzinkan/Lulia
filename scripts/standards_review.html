@@ -295,6 +295,7 @@ function inspect(button, cell) {
     if (cell.resolved) field(counts, 'Conflicts resolved by wording', cell.resolved);
     if (cell.other_subject_rows) field(counts, 'Rows from other subjects excluded', cell.other_subject_rows, true);
     if (cell.uncoded_markers) field(counts, 'Bullets without codes excluded', cell.uncoded_markers, true);
+    if (cell.legacy_labels) field(counts, 'Repeated list labels excluded', cell.legacy_label_keys.join(', '), true);
     if (cell.attached_parts) {
       field(counts, 'Details kept with parent codes', cell.attached_parts);
       field(counts, 'Objectives with these details', cell.outlined_objectives);

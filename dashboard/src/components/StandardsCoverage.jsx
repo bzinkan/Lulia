@@ -1,4 +1,37 @@
-import { coverageLine, publicationLine, standardCheck } from '@/lib/stateStandards.mjs';
+import { ExternalLink } from 'lucide-react';
+import { coverageLine, publicationDetails, publicationLine, standardCheck } from '@/lib/stateStandards.mjs';
+
+function SourceLink({ href, children }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 min-h-8 rounded font-bold underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+      {children}
+      <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
+}
+
+export function PublicationLinks({ review }) {
+  const details = publicationDetails(review);
+  if (!details) return null;
+  const { agency, source, fileType, edition, referenceOnly, transition, guidance } = details;
+  return (
+    <div className="mt-1 break-words">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <span className="font-semibold">
+          {referenceOnly ? 'State reference only' : 'State publication'}{edition && ' · ' + edition}
+        </span>
+        {agency && <SourceLink href={agency}>State standards page</SourceLink>}
+        {source && <SourceLink href={source}>View source{fileType && ' (' + fileType + ')'}</SourceLink>}
+      </div>
+      {transition && <p className="mt-1 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
+        <strong>Edition change</strong> · {transition}{' '}
+        {guidance && <SourceLink href={guidance}>State guidance</SourceLink>}
+      </p>}
+    </div>
+  );
+}
 
 export function StandardCheck({ review, code }) {
   const text = standardCheck(review, code);
@@ -13,17 +46,12 @@ export function StandardCheck({ review, code }) {
 export default function StandardsCoverage({ review }) {
   if (!coverageLine(review)) return null;
   const publication = review.publication;
-  const link = publication?.info_url || publication?.source_url || (review.status === 'verified' && review.source_url);
   const summary = publicationLine(review);
   const differences = summary && (publication.missing.length || publication.unexpected.length || publication.different_wording?.length);
   return (
     <div className="text-[13px] mt-1 space-y-1 leading-relaxed" style={{ color: 'var(--text-mid)' }}>
-      <p>
-        {coverageLine(review)}
-        {link && <> · <a href={link} target="_blank" rel="noreferrer" className="font-bold underline underline-offset-2">
-          {publication ? <>State publication ({publication.edition})</> : 'View source'}
-        </a></>}
-      </p>
+      <p>{coverageLine(review)}</p>
+      <PublicationLinks review={review} />
       {summary && <p>{summary}</p>}
       {review.source_matches?.length > 0 && publication && (
         <details>
@@ -48,9 +76,6 @@ export default function StandardsCoverage({ review }) {
           </div>
         </details>
       )}
-      {publication?.transition && <p>{publication.transition}{' '}
-        <a href={publication.guidance_url} target="_blank" rel="noreferrer" className="font-bold underline underline-offset-2">State guidance</a>
-      </p>}
     </div>
   );
 }

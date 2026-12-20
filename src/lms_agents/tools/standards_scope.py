@@ -43,6 +43,96 @@ _STRANDS = {state: re.compile(terms) for state, terms in {
 }.items()}
 _UNCODED = frozenset({"•", "·", "–", "—", "-", "*", "●"})
 
+# In these older outlines the number or letter restarts under each parent.
+# A short identifier alone is never enough evidence to suppress a row.
+_LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
+    ("DE", "Science"): r"[A-Z]\.",
+    ("MD", "Science"): r"[A-Z]\.",
+    ("RI", "Science"): r"\d{1,2}[A-Z]",
+    ("DC", "Science"): r"\d{1,2}\.",
+    ("LA", "Science"): r"\d{1,2}\.",
+    ("MA", "Science"): r"\d{1,2}\.",
+    ("GA", "Social Studies"): r"\d{1,2}\.",
+    ("MS", "Social Studies"): r"[A-Z]\.",
+    ("TN", "ELA"): r"[a-z]\)",
+}.items()}
+_GROUPS = {
+    ("NC", "ELA"): re.compile(r"(?:RL|RI|L|RF|W|SL)\.[K1-8]"),
+    ("RI", "ELA"): re.compile(r"(?:RL|RI|L|RF|W|SL)\.[K1-8]"),
+    ("OR", "Science"): re.compile(r"(?:[K1-5]|MS|HS)\.(?:LS|PS|ESS|ETS)\d"),
+}
+
+
+def is_outline_label(state, subject, code):
+    """Identify possible label lookups that need the full grade context."""
+    return any(pattern and pattern.fullmatch(code.strip()) for pattern in (
+        _LABELS.get((state, subject)), _GROUPS.get((state, subject))))
+
+
+def repeated_labels(state, grade, subject, rows, cleaned):
+    """Separate repeated legacy list labels only with complete printed code coverage."""
+    from src.lms_agents.tools.standards_match import code_key
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code
+
+    pattern = _LABELS.get((state, subject))
+    grade = grade_label(grade)
+    source = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
+    if not pattern or not source or not source.wording:
+        return set()
+    expected = source.codes[grade]
+    if not expected or not expected.issubset({canonical_code(r["code"]) for r in cleaned}):
+        return set()
+    if (len({r.get("framework_id") for r in rows}) != 1
+            or any(not r.get("framework_id") or r.get("tier") != "state" or r.get("uploaded_by") is not None
+                   or r.get("state_code") != state or r.get("subject") != subject for r in rows)):
+        return set()
+    by_id = {str(r["standard_id"]): r for r in rows}
+    labels = defaultdict(list)
+    for row in rows:
+        key = code_key(row["code"])
+        if pattern.fullmatch(key):
+            labels[key].append(row)
+    omitted = set()
+    for key, variants in labels.items():
+        parents = {str(r.get("parent_id") or "") for r in variants}
+        if (len(parents) > 1 and "" not in parents and parents <= by_id.keys()
+                and all(r.get("grade_level") == by_id[str(r["parent_id"])].get("grade_level")
+                        for r in variants)):
+            omitted.add(key)
+    return omitted - {code_key(c) for c in expected}
+
+
+def _published_children(state, grade, subject, rows):
+    """Recognize a group heading only when its numbered children are printed objectives."""
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code
+
+    pattern = _GROUPS.get((state, subject))
+    grade = grade_label(grade)
+    source = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
+    if not pattern or not source:
+        return rows
+    codes = source.codes[grade]
+    children = defaultdict(list)
+    for row in rows:
+        if row.get("parent_id"):
+            children[str(row["parent_id"])].append(row)
+    output = []
+    for parent in rows:
+        code = (parent.get("code") or "").strip()
+        members = children.get(str(parent.get("standard_id")))
+        if (members and pattern.fullmatch(code) and canonical_code(code) not in codes
+                and parent.get("tier") == "state" and parent.get("state_code") == state
+                and parent.get("subject") == subject and parent.get("framework_id")
+                and parent.get("uploaded_by") is None
+                and all(all(c.get(field) == parent.get(field) for field in _SCOPE)
+                        and canonical_code(c["code"]) in codes and c.get("description")
+                        and re.fullmatch(re.escape(code) + r"\.\d+", c["code"].strip()) for c in members)):
+            # Keep the ancestor in the tree so the cleaner still checks its
+            # support status and its children retain their strand and topic.
+            parent = {**parent, "code": ""}
+        output.append(parent)
+    return output
+
 
 def excluded_reason(row):
     if row.get("tier") != "state" or row.get("uploaded_by") is not None or not row.get("state_code"):
@@ -51,9 +141,16 @@ def excluded_reason(row):
     if code in _UNCODED:
         return "uncoded_markers"
     state = row["state_code"]
-    if row.get("subject") != "Science" or state not in _STRANDS:
+    if row.get("subject") != "Science":
         return None
     domain = " ".join((row.get("domain") or "").casefold().split())
+    if (state == "VT" and code.startswith("H&SS") and domain in {
+            "civics, government and society", "physical and cultural geography", "history", "inquiry", "economics"}):
+        return "other_subject_rows"
+    if state in {"MD", "WA"} and (_COMPUTING.fullmatch(domain) or domain == "data analysis"):
+        return "other_subject_rows"
+    if state not in _STRANDS:
+        return None
     if ((_SOCIAL.fullmatch(domain) and state in {"VA", "CA", "AZ", "OR", "MA", "IL"})
             or _COMPUTING.fullmatch(domain) or _STRANDS[state].fullmatch(domain)
             or (state == "VA" and re.match(r"^(?:VS|USI|USII|CE|WG|WHI|WHII|VUS|GOV)\.\d", code))
@@ -144,14 +241,14 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
         if reason:
             if counts is not None:
                 counts[reason] = counts.get(reason, 0) + 1
-            if reason == "uncoded_markers" and row.get("parent_id"):
+            if row.get("parent_id"):
                 # Preserve the link for heading detection. Removing every
-                # bullet could turn its section heading into a new objective.
+                # child could turn its section heading into a new objective.
                 kept.append({**row, "code": ""})
         else:
             kept.append(row)
     if not patterns or not children:
-        return kept
+        return _published_children(state, grade, subject, kept)
 
     from src.lms_agents.tools.curriculum_units import _SUPPORT_HEADING, _natural_key, _one_line
     parent_pattern, marker_pattern = patterns

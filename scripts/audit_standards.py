@@ -200,7 +200,8 @@ def review_html(result, mode):
                         conflicts=len(row.get("conflicting_codes", ())), resolved=len(row.get("source_matches", ())),
                         wording=evidence.get("matching_wording", 0), missing=len(evidence.get("missing", ())),
                         unexpected=len(evidence.get("unexpected", ())), changed=len(evidence.get("different_wording", ())))
-            for field in ("uncoded_markers", "other_subject_rows", "attached_parts", "outlined_objectives"):
+            for field in ("uncoded_markers", "other_subject_rows", "attached_parts", "outlined_objectives",
+                          "legacy_labels", "legacy_label_keys"):
                 if row.get(field):
                     cell[field] = row[field]
             # A missing or national list has no local text to hash. The

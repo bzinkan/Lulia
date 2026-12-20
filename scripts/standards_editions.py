@@ -28,6 +28,10 @@ from scripts.standards_coastal import COASTAL_READERS
 from scripts.standards_northeast import NORTHEAST_READERS
 from scripts.standards_plains import PLAINS_READERS
 from scripts.standards_west import WEST_READERS
+from scripts.standards_ngss import ngss
+from scripts.standards_midwest import MIDWEST_READERS
+from scripts.standards_virginia import VIRGINIA_READERS
+from scripts.standards_western import WESTERN_READERS
 
 
 GRADES = ("K", *(str(g) for g in range(1, 13)))
@@ -778,6 +782,9 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    **MIDWEST_READERS,
+    **VIRGINIA_READERS,
+    **WESTERN_READERS,
     **ATLANTIC_READERS,
     **DAKOTA_READERS,
     **NEW_ENGLAND_READERS,
@@ -816,7 +823,14 @@ _SUBJECT_READERS = {
 
 def statements(state, subject, url, body):
     """Return the explicitly covered grades, preserving band membership and source wording."""
-    if reader := _SUBJECT_READERS.get((state, subject)):
+    if subject == "Science" and url == "https://www.nextgenscience.org/sites/default/files/AllTopic.pdf":
+        from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
+
+        name = REFERENCE.get((state, "K", subject))
+        if not name or PUBLICATIONS[name].url != url:
+            raise ValueError(f"{state}: missing state adoption reference")
+        rows = ngss(body)
+    elif reader := _SUBJECT_READERS.get((state, subject)):
         rows = reader(body)
     elif state == "FL":
         rows = _florida(body, subject)

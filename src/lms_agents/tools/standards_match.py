@@ -115,7 +115,7 @@ def resolve_standard_rows(
         buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
 
     from src.lms_agents.tools.standards_coverage import publication_choice, state_selection
-    from src.lms_agents.tools.standards_scope import excluded_reason, outline_patterns, projected_objectives
+    from src.lms_agents.tools.standards_scope import excluded_reason, is_outline_label, outline_patterns, projected_objectives
     from src.lms_agents.tools.standards_sources import canonical_code
 
     resolved = {}
@@ -128,8 +128,9 @@ def resolve_standard_rows(
             # must not fall through to a same-named national standard.
             best = min(ranks)
             candidates = [r for r in ranks[best] if not excluded_reason(r)]
-            if (patterns and candidates and best == (False, 1)
-                    and any(p.fullmatch(r["code"].strip()) for r in candidates for p in patterns)):
+            if (candidates and best == (False, 1) and grade
+                    and (is_outline_label(scope, discipline, key)
+                         or any(p.fullmatch(r["code"].strip()) for r in candidates for p in patterns or ()))):
                 if outline is None:
                     outline = projected_objectives(cur, scope, grade, discipline)
                 candidates = [{**r, "description": outline[r["standard_id"]]["description"]} for r in candidates
