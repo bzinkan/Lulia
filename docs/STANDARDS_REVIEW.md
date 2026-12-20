@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **1,194 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 133 structured state references contain **31,615 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 125 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **1,240 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 153 structured state references contain **33,425 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 145 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -32,9 +32,9 @@ Both Florida PDFs now support wording checks for their 623 benchmarks. The [Flor
 | `ca-ela.csv` | [California ELA, 2013](https://www2.cde.ca.gov/cacs/ela?dl=1) | K–12 | 457 |
 | `ca-history.csv` | [California history and social science, 1998](https://www2.cde.ca.gov/cacs/history?dl=1) | K–8, 10–12 | 618 |
 | `ca-science.csv` | [California NGSS, 2013](https://www2.cde.ca.gov/cacs/science?dl=1) | K–12 | 208 |
-| `ga-math.json` | [Georgia mathematics, CASE 2024-10-09](https://case.georgiastandards.org/ims/case/v1p0/CFPackages/e9dd7229-3558-4df2-85c6-57b8938f6180) | K–8 | 67 |
-| `ga-science.json` | [Georgia science, CASE 2025-05-29](https://case.georgiastandards.org/ims/case/v1p0/CFPackages/27a08dc6-416e-11e7-ba71-02bd89fdd987) | K–8 | 53 |
-| `ga-social.json` | [Georgia social studies, CASE 2026-08-04](https://case.georgiastandards.org/ims/case/v1p0/CFPackages/a446e74c-463e-11e7-94f5-b49cee8b2d8c) | K–8 | 158 |
+| `ga-math.json` | [Georgia mathematics, CASE 2024-10-09](https://case.georgiastandards.org/ims/case/v1p0/CFPackages/e9dd7229-3558-4df2-85c6-57b8938f6180) | K–12 | 185 |
+| `ga-science.json` | [Georgia science, CASE 2025-05-29](https://case.georgiastandards.org/ims/case/v1p0/CFPackages/27a08dc6-416e-11e7-ba71-02bd89fdd987) | K–12 | 160 |
+| `ga-social.json` | [Georgia social studies, CASE 2026-08-04](https://case.georgiastandards.org/ims/case/v1p0/CFPackages/a446e74c-463e-11e7-94f5-b49cee8b2d8c) | K–12 | 301 |
 | `ga-ela.json` | [Georgia ELA, CASE 2026-07-09](https://case.georgiastandards.org/ims/case/v1p0/CFPackages/391c3abe-c1ec-4a4a-a942-c9e152b35102) | K–12 | 415 |
 | `nj-ela-2023.docx` | [New Jersey ELA, 2023](https://www.nj.gov/education/standards/ela/Docs/2023_NJSLS_ELA.docx) | K–12 | 376 |
 | `nj-science-2026.docx` | [New Jersey science, 2026](https://www.nj.gov/education/standards/science/Docs/2026_NJSLS_Science.docx) | K–12 | 208 |
@@ -486,6 +486,40 @@ Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 scien
 
 ### Current public development comparison
 
+Compared with `0d77c3f4` on the same development records, 20 new publications and six expanded course inventories add 46 grade lists. Four New Mexico science lists (K, 2, 3 and 4) cleared their last duplicate. No list gained a conflict. The 1,222 conflicting lists and 1,412 lists without a source overlap in 586 cases. No production catalog was queried.
+
+| Development result | With publication | Without publication | Total |
+| --- | ---: | ---: | ---: |
+| Conflicting entries | 636 | 586 | 1,222 |
+| State entries awaiting review | 567 | 727 | 1,294 |
+| National fallback | 13 | 53 | 66 |
+| Unavailable | 24 | 46 | 70 |
+| Total | 1,240 | 1,412 | 2,652 |
+
+- Disputed lookups fell from 23,269 to 21,882. Exact published wording resolved 1,218. The remaining 169 were 99 inapplicable ELA notices and 70 repeated science list labels. The [scope tests](../tests/test_standards_scope_notices.py) cover exceptions for meaningful text and teacher records.
+- Of the remaining disputes, 9,178 have a reference and 12,704 need one. Grades 9–12 account for 14,754 occurrences. Preserve course, grade band and framework when checking these. The 51,367 published placements comprise 26,302 wording matches, 11,941 missing codes, 8,518 wording differences and 4,606 disputed codes. A local lookup can be disputed even if its identifier is absent from the publication.
+- Fourteen of 63 lists with matching codes also match wording. The 155 placements still need human confirmation. Alaska, Arizona and Virginia have no pinned core publication. Across all jurisdictions, 147 state and subject groups have a gap.
+
+#### Indiana publications and high school course evidence
+
+The 2023 [ELA](https://www.in.gov/doe/students/indiana-academic-standards/englishlanguage-arts/) and [science](https://www.in.gov/doe/students/indiana-academic-standards/science-and-computer-science/) PDFs add 324 and 133 identifiers respectively. Compare K–8 separately and keep ELA bands 9–10 and 11–12 together. Retain bracketed science clarifications.
+
+The Department of Education lists ten high school PDFs under [2026 social studies](https://www.in.gov/doe/students/indiana-academic-standards/social-studies/). Some PDF metadata still says draft. Check the [May adoption notice](https://secure.in.gov/doe/files/SAMS-5.15.2026.pdf) and the [2026–27 implementation schedule](https://drive.google.com/file/d/1aY6Nw9macgW7ymUpDjWHipFQvq6USrWp/view?usp=drive_link) together with each file digest. To reproduce, put the ten files named by the [course registry](../src/lms_agents/config/indiana_social_courses.json) in a directory and run the following. Omit the catalog argument to check the publications alone.
+
+```sh
+python -B -m scripts.standards_hoosier <directory> --catalog "<public-snapshot>/IN-Social Studies.json"
+```
+
+The separate comparison checks 474 course statements. Of 420 disputed lookup keys across 1,670 grade occurrences, **54 match the code and wording of one course without a competing wording match under another code**. These 216 grade occurrences remain open. The publications supply no evidence for assigning every course to each of the four grades.
+
+In Curriculum, open the standards picker for a named Indiana high school social studies course. Check the publication and page, select the intended statements, then save. A differing saved choice, multiple frameworks, reused code or competing wording rules out an automatic suggestion. Existing course selections remain in effect. No suggestion changes a teacher’s course or the statewide library.
+
+#### Georgia and West Virginia
+
+[Georgia CASE ancestry](../scripts/standards_peach.py) and [West Virginia course tables](../scripts/standards_mountain.py) extend math, science and social studies by 24 high school lists. Preserve the published exceptions for Algebra I, Geometry, senior transition math and US history. Course inventories spanning several courses can be searched. Full-year planning from a mixed state list stays unavailable even when the imported list is short. Inspect the course before selecting standards.
+
+### Earlier public development comparison
+
 Compared with the development snapshot at `1c24473b`, 15 new references and an expanded Tennessee reference cover 122 additional lists. The number of lists with conflicts fell by 19. The 1,226 conflicting lists and 1,458 lists without a publication overlap in 614 cases. No production catalog was queried.
 
 | Development result | With publication | Without publication | Total |
@@ -551,7 +585,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,194 candidate lists covering 31,615 records from 133 publication references. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,240 candidate lists covering 33,425 records from 153 publication references. All 51,367 grade placements matched the expected code and wording in the picker. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

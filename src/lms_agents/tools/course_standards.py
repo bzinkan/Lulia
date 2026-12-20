@@ -94,14 +94,19 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     saved = cur.fetchone()
     ids = set(saved["ids"]) if saved else set()
 
-    def options(where, params):
-        rows = _fetch_rows(cur, "9", subject, where, params, high_school=True)
-        return clean_standards(rows, subject, include_parts=True, preferred_ids=ids)
-
-    state_rows = options("f.tier = 'state' AND f.state_code = %s", (state,)) if state else []
+    rows = _fetch_rows(cur, "9", subject, "f.tier = 'state' AND f.state_code = %s", (state,),
+                       high_school=True) if state else []
+    evidence = None
+    if include_available and state == "IN" and subject == "Social Studies" and rows:
+        from src.lms_agents.tools.indiana_course_evidence import review
+        evidence = review(course["name"], rows, ids)
+    preferred = ids | set(evidence["pages"]) if evidence else ids
+    state_rows = clean_standards(rows, subject, include_parts=True, preferred_ids=preferred)
     national_rows = []
     if state and (not state_rows or ids.difference(s["standard_id"] for s in state_rows)):
-        national_rows = options("f.tier = 'national'", ())
+        national_rows = clean_standards(
+            _fetch_rows(cur, "9", subject, "f.tier = 'national'", (), high_school=True),
+            subject, include_parts=True, preferred_ids=ids)
     available = state_rows or national_rows
     available_tier = available[0]["tier"] if available else None
     recommendation = {}
@@ -153,7 +158,13 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     }
     if include_available:
         result["available_standards"] = available
-        result["suggested_standard_ids"] = _suggested_ids(course["name"], subject, state, state_rows, available)
+        if evidence and state_rows:
+            pages = evidence["pages"]
+            visible = {r["standard_id"]: pages[r["standard_id"]] for r in state_rows if r["standard_id"] in pages}
+            result["course_evidence"] = {**evidence, "pages": visible}
+            result["suggested_standard_ids"] = list(visible)
+        else:
+            result["suggested_standard_ids"] = _suggested_ids(course["name"], subject, state, state_rows, available)
     return result
 
 

@@ -23,6 +23,7 @@ from scripts.standards_southern import SOUTHERN_READERS
 from scripts.standards_minnesota import MINNESOTA_READERS
 from scripts.standards_gulf import GULF_READERS
 from scripts.standards_indiana import INDIANA_READERS
+from scripts.standards_hoosier import HOOSIER_READERS
 from scripts.standards_appalachia import APPALACHIA_READERS
 from scripts.standards_north import NORTH_READERS
 from scripts.standards_eastern import EASTERN_READERS
@@ -33,6 +34,8 @@ from scripts.standards_west import WEST_READERS
 from scripts.standards_ngss import new_mexico, ngss
 from scripts.standards_midwest import MIDWEST_READERS
 from scripts.standards_virginia import VIRGINIA_READERS
+from scripts.standards_mountain import MOUNTAIN_READERS
+from scripts.standards_peach import georgia_high_school
 from scripts.standards_western import WESTERN_READERS
 
 
@@ -108,6 +111,7 @@ def _georgia(body, subject, url):
         if row.get("educationLevel") != expected or ancestor.get("educationLevel") != expected:
             raise ValueError(f"{code}: conflicting CASE course and standard grades")
         yield (grade,), code, row["fullStatement"]
+    yield from georgia_high_school(subject, document, items, parents)
 
 
 _NJ_ELA = re.compile(r"^((?:RL|RI|W|SL|L)\.\s*[A-Z]+\.\s*(K|[1-8]|9-10|11-12)\.\d+)\.?\s*(.*)$")
@@ -786,6 +790,7 @@ def _minnesota_ela(body):
 _SUBJECT_READERS = {
     **MIDWEST_READERS,
     **VIRGINIA_READERS,
+    **MOUNTAIN_READERS,
     **WESTERN_READERS,
     **ATLANTIC_READERS,
     **DAKOTA_READERS,
@@ -796,6 +801,7 @@ _SUBJECT_READERS = {
     **MINNESOTA_READERS,
     **GULF_READERS,
     **INDIANA_READERS,
+    **HOOSIER_READERS,
     **APPALACHIA_READERS,
     **NORTH_READERS,
     **EASTERN_READERS,

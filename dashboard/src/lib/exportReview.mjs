@@ -3,7 +3,7 @@ export const instructorFiles = {
   qti: { file: 'Lulia-quiz-instructor.zip',
     message: 'This ZIP includes answers. Import it into a private Canvas course and check the key before sharing.' },
   moodle: { file: 'Lulia-moodle-instructor.xml',
-    message: 'This XML contains answers. In a private Moodle question bank, choose Import and select Moodle XML. Add the questions to a quiz and verify the key and points before sharing.' },
+    message: 'This XML contains answers. In a private Moodle question bank, choose Import and select Moodle XML. Add the questions to a quiz. Set the quiz timer separately in Moodle. Verify the key and points before sharing.' },
   schoology: { file: 'Lulia-schoology-instructor.imscc',
     message: 'Keep the cartridge private. In Schoology Personal Resources, import it as Common Cartridge 1.3 in a new private collection. Check the choices, directions, answers and scores. Leave the quiz unpublished.' },
   teams: { file: 'Lulia-teams-instructor.zip',
@@ -60,7 +60,7 @@ export function destinationReview(kind, { variant = 'student', keyTerms = false,
         return { blocked: false, detail: count + ' Import the Word file into Microsoft Forms. Set answers and points yourself before using Teams.' };
       }
       const intro = directions ? ' Add the ungraded directions first and keep question order fixed.' : '';
-      return { blocked: false, detail: `${count} Import into a private question bank.${intro} Check the key before sharing.` };
+      return { blocked: false, detail: `${count} Import into a private question bank.${intro} Set the quiz timer separately in Moodle. Check the key before sharing.` };
     }
     case 'qti':
       return { detail: review?.qti?.blocked || 'Text only, one correct choice and whole points. Check the key after importing to a private course.',

@@ -49,6 +49,40 @@ def catalog():
         conn.close()
 
 
+def test_indiana_publication_matches_need_an_explicit_save_across_periods(catalog, monkeypatch):
+    from copy import deepcopy
+    from src.lms_agents.tools import indiana_course_evidence as evidence
+    from src.lms_agents.tools.standards_sources import wording_digest
+
+    client, (owner, other), (p2, p4), (exact, previous, _) = catalog
+    sample = deepcopy(evidence.registry())
+    source = sample["courses"]["Economics"]
+    source["wording"]["E.1.1"] = wording_digest("Compare two choices.")
+    source["normalized_words"]["E.1.1"] = wording_digest("compare two choices")
+    monkeypatch.setattr(evidence, "registry", lambda: sample)
+    _sql("UPDATE teachers SET state_code='IN' WHERE teacher_id=%s", owner)
+    _sql("UPDATE teacher_courses SET name='Economics', subject='Social Studies' WHERE teacher_id=%s", owner)
+    _sql("UPDATE classes SET name='Economics', subject='Social Studies' WHERE teacher_id=%s", owner)
+    _sql("""UPDATE standards_frameworks SET state_code='IN' WHERE framework_id=(
+            SELECT framework_id FROM standards WHERE standard_id=%s)""", exact)
+    for key, text in [(previous, "An older statement."), (exact, "Compare two choices.")]:
+        _sql("""UPDATE standards SET code='E.1.1', subject='Social Studies', domain='Choices', description=%s
+                WHERE standard_id=%s""", text, key)
+
+    headers = {"Authorization": "Bearer " + make_token(owner, owner+"@example.com")}
+    foreign = {"Authorization": "Bearer " + make_token(other, other+"@example.com")}
+    path = f"/api/v1/classes/{p2}/course-standards"
+    options = client.get(path, params={"include_available": True}, headers=headers).json()
+    assert options["standards"] == [] and options["course_evidence"]["pages"][exact] == 5
+    assert exact in options["suggested_standard_ids"] and previous not in options["suggested_standard_ids"]
+    assert client.get(path, params={"include_available": True}, headers=foreign).status_code == 404
+    assert client.get(path, headers=headers).json()["standards"] == []
+    assert client.put(path, headers=headers, json={"standard_ids": [exact]}).status_code == 200
+    applied = client.get(f"/api/v1/classes/{p4}/course-standards", headers=headers).json()
+    assert applied["source"] == "teacher" and "course_evidence" not in applied
+    assert [s["standard_id"] for s in applied["standards"]] == [exact]
+
+
 def test_edit_course_for_both_periods_and_keep_it_private(catalog):
     client, (owner, other), (p2, p4), (algebra, matrices, grade7) = catalog
     headers = {"Authorization": "Bearer " + make_token(owner, owner+'@example.com')}

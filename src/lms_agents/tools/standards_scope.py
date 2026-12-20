@@ -8,7 +8,7 @@ selections and publication files alone.
 from collections import Counter, defaultdict
 import re
 
-from src.lms_agents.tools.grade_levels import grade_label
+from src.lms_agents.tools.grade_levels import grade_label, grade_span, grade_to_int
 
 
 # Match the complete strand name except where an agency appends a topic.
@@ -46,6 +46,9 @@ _UNCODED = frozenset({"•", "·", "–", "—", "-", "*", "●"})
 # In these older outlines the number or letter restarts under each parent.
 # A short identifier alone is never enough evidence to suppress a row.
 _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
+    ("ME", "Science"): r"[FG]\.",
+    ("NM", "Science"): r"[1-5]\.",
+    ("OK", "Science"): r"[1-5A-C]\.",
     ("CA", "Science"): r"LS[1-4]\.[A-D]",
     ("UT", "Science"): r"[A-Z]\.",
     ("DE", "Science"): r"[A-Z]\.",
@@ -58,6 +61,37 @@ _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
     ("MS", "Social Studies"): r"[A-Z]\.",
     ("TN", "ELA"): r"[a-z]\)",
 }.items()}
+# These old science outlines number items locally under each heading.
+_SCIENCE_PARENTS = {"ME": r"\[2\]", "NM": r"(?:I{1,3}:|[A-C]\.)", "OK": r"[1-6]:"}
+
+# Some ELA grids reserve an empty cell for the same skill across grades.
+# Match the entire notice as well as its exact location in the grid.
+_EMPTY_ELA = re.compile(
+    r"RL\.(?:[K1-8]|9-10|11-12)\.8|L\.[K1]\.3|W\.(?:[K12]\.(?:4|10)|[K123]\.9)|RF\.[2-5]\.[12]"
+)
+for _state in ("IA", "KS", "LA", "MS", "OH"):
+    _LABELS[_state, "ELA"] = _EMPTY_ELA
+
+
+def _empty_ela_cell(key, grade, variants):
+    field, label, number = key.split(".")
+    low, high = grade_span(label)
+    if not low <= grade_to_int(grade) <= high:
+        return False
+    if field == "RL":
+        notices = {"not applicable to literature", "not applicable for literature"}
+    elif field == "RF":
+        ordinal = {"2": "second", "3": "third", "4": "fourth", "5": "fifth"}[label]
+        notices = {f"not applicable {prep} {target}" for prep in ("to", "for", "in")
+                   for target in (f"grade {label}", f"{ordinal} grade")}
+    else:
+        start = {"3": 2, "4": 3, "10": 3, "9": 4}[number]
+        notices = {f"begins in grade {start}"}
+    return all(r.get("grade_level") == label and r["code"].strip() == key
+               and " ".join((r.get("description") or "").casefold().split()).strip(" ().") in notices
+               for r in variants)
+
+
 _GROUPS = {
     ("NE", "Science"): re.compile(r"SC\.[K1-8]\.\d{1,2}"),
     ("UT", "Science"): re.compile(r"[K1-8]\.\d"),
@@ -106,7 +140,15 @@ def repeated_labels(state, grade, subject, rows, cleaned):
                 r.get("grade_level") != "9-12" or r.get("domain") != "Disciplinary Core Ideas"
                 for r in variants):
             continue
+        if pattern is _EMPTY_ELA and not _empty_ela_cell(key, grade, variants):
+            continue
         parents = {str(r.get("parent_id") or "") for r in variants}
+        if subject == "Science" and state in _SCIENCE_PARENTS:
+            parent_code = _SCIENCE_PARENTS[state]
+            if state == "OK" and key[0].isalpha():
+                parent_code = r"[1-3]\."
+            if not all(re.fullmatch(parent_code, (by_id.get(p, {}).get("code") or "").strip()) for p in parents):
+                continue
         if (len(parents) > 1 and "" not in parents and parents <= by_id.keys()
                 and all(r.get("grade_level") == by_id[str(r["parent_id"])].get("grade_level")
                         for r in variants)):

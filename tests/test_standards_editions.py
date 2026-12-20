@@ -16,7 +16,7 @@ def test_pinned_scope_and_exclusions():
     counts = {name: len(set().union(*p.codes.values())) for name, p in PUBLICATIONS.items() if p.wording}
     assert counts == {
         "ca-math": 289, "ca-ela": 457, "ca-history": 618, "ca-science": 208,
-        "ga-ela": 415, "ga-social": 158, "ga-math": 67, "ga-science": 53,
+        "ga-ela": 415, "ga-social": 301, "ga-math": 185, "ga-science": 160,
         "nj-ela-2023": 376, "nj-science-2026": 208, "or-math-2021": 229,
         "co-math": 93, "co-ela": 110, "co-social": 90, "co-science": 117,
         "or-science": 220, "nd-science": 209, "ok-science": 128, "wy-science": 87,
@@ -37,6 +37,13 @@ def test_pinned_scope_and_exclusions():
         "in-math-2023-k": 15, "in-math-2023-1": 15, "in-math-2023-2": 20,
         "in-math-2023-3": 24, "in-math-2023-4": 25, "in-math-2023-5": 23,
         "in-math-2023-6": 25, "in-math-2023-7": 24, "in-math-2023-8": 20,
+        "in-ela-2023-k": 29, "in-ela-2023-1": 33, "in-ela-2023-2": 31,
+        "in-ela-2023-3": 34, "in-ela-2023-4": 30, "in-ela-2023-5": 30,
+        "in-ela-2023-6": 28, "in-ela-2023-7": 28, "in-ela-2023-8": 26,
+        "in-ela-2023-9-10": 28, "in-ela-2023-11-12": 27, "in-science-2023-k": 11,
+        "in-science-2023-1": 10, "in-science-2023-2": 9, "in-science-2023-3": 16,
+        "in-science-2023-4": 15, "in-science-2023-5": 11, "in-science-2023-6": 15,
+        "in-science-2023-7": 24, "in-science-2023-8": 22,
         "in-social-2026-k": 14, "in-social-2026-1": 21, "in-social-2026-2": 23,
         "in-social-2026-3": 29, "in-social-2026-4": 32, "in-social-2026-5": 40,
         "in-social-2026-6": 29, "in-social-2026-7": 28, "in-social-2026-8": 44,
@@ -47,7 +54,7 @@ def test_pinned_scope_and_exclusions():
         "ny-ela-2017": 296, "ny-math-2017": 73, "ny-social-2017": 313,
         "mo-math-2016": 372, "mo-science-2016": 214, "mo-ela-2016": 857, "mo-social-2016": 256,
         "ia-ela-2024": 461, "ia-math-2024": 79, "id-ela-2022": 298,
-        "wv-ela-2020": 564, "wv-math-2024": 242, "wv-science-2022": 153, "wv-social-2025": 210,
+        "wv-ela-2020": 564, "wv-math-2024": 724, "wv-science-2022": 384, "wv-social-2025": 482,
         "nv-social-2018": 438, "nv-science-2014": 208, "mt-math-2026": 76, "wa-social-2019": 544,
         "nm-science-2018": 214, "mn-social-2021": 398, "nh-ngss-2016": 208, "pa-science-2022": 289,
         "me-science-2019": 208, "me-math-2020": 318, "ok-math-2022": 276, "tx-ela-2017-a": 435, "tx-ela-2017-b": 220,
@@ -66,7 +73,7 @@ def test_pinned_scope_and_exclusions():
     assert comparison("CA", "9", "Math", []) is None
     assert {"W.K.10", "RL.K.8", "L.K.3"}.isdisjoint(PUBLICATIONS["ca-ela"].codes["K"])
     assert "K-2-ETS1-1" in PUBLICATIONS["ca-science"].codes["2"] - PUBLICATIONS["ca-science"].codes["3"]
-    assert comparison("GA", "9", "Science", []) is None
+    assert comparison("GA", "9", "Science", [])["expected"] == 107
     assert "5.GM.B.3" in PUBLICATIONS["or-math-2021"].codes["5"]
     assert comparison("OR", "9", "Math", []) is None
     nj = PUBLICATIONS["nj-science-2026"]
@@ -418,9 +425,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1194
+    assert len(REFERENCE) == 1240
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 45832
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 51367
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "3", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

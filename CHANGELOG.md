@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Indiana course standards** (2026-12-20). Teachers can filter named high school social studies courses by matches to Indiana’s 2026 publications and check the PDF page before saving. Saved choices carry across periods. No grades or standards are assigned automatically.
+- **Nationwide comparison** (2026-12-20). Added 46 grade lists across Indiana, Georgia and West Virginia. The development catalog has 1,387 fewer disputed lookups. Mixed high school course lists no longer offer automatic full-year planning. No state catalog was activated.
+- **Moodle timing** (2026-12-20). The export preview and download instructions remind teachers to set the timer separately. Printed timing instructions survived a local Moodle import with the timer disabled.
+
 - **Private source tables** (2026-12-20). The planner and pack downloads prevent teacher-only measurements from appearing in class diagrams, response materials and shared tables. The check applies even when private and public rows have identical values.
 
 - **Standards with conflicting sources** (2026-12-20). Six Pennsylvania science identifiers with competing agency wording stay visible for review. Automatic planning and course suggestions skip those entries even if there is only one local description. Teachers retain their explicit course selections.

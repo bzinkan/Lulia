@@ -26,6 +26,10 @@ The [offline tests](../tests/test_quiz_transfer_references.py) compare the Googl
 
 ## Moodle question bank
 
+A local rehearsal on Moodle 5.3.2 (build 20261207, PHP 8.4.29, PostgreSQL 18.1) imported three fictional XML files into separate private banks and hidden quizzes. Native scoring matched all 64 combinations for the three-question garden quiz and all four combinations each before and after a weather key correction. With the same responses the corrected score changed from 2/5 to 5/5. Check each response against the expected key because the score distributions alone were identical.
+
+The directions showed 12 minutes but the native time limit stayed at zero. Both the file instructions and destination preview now prompt teachers to set the quiz timer separately. This check exercised the local importer and scoring engine. Browser presentation, real account permissions and grade transfer remain open.
+
 The separate Moodle XML download is disabled by default. In an authorized test environment, set `LULIA_MOODLE_PILOT_TEACHERS` to the comma-separated IDs of participating teachers. The Canvas setting does not grant Moodle access. Removing access stops new downloads. Keep existing files private because they include answers.
 
 The [exporter](../src/lms_agents/tools/moodle_xml.py) uses an ungraded description for instructions and plain-text, single-answer multiple-choice questions. Teachers should check unsupported assets or grading rules before exporting. The export stays local and does not create or publish an assignment. The [tests](../tests/test_moodle_xml.py) exercise the generated XML and access checks.

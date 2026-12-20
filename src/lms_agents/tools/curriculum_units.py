@@ -51,6 +51,29 @@ _STRAND_FILLER = {"and", "for", "in", "of", "the", "standard", "standards"}
 # units from all of them would mean nothing.
 MAX_FULL_YEAR_STANDARDS = 120
 
+# These high school catalogs can mix courses even below the size limit,
+# especially when only part of a state list has been imported. The first
+# group identifies the course, not a strand within that course.
+_COURSE_CODE = {
+    ("GA", "Science"): re.compile(r"(S[A-Z]+)\d+"),
+    ("GA", "Math"): re.compile(r"([A-Z]+)\.[A-Z]+\.\d+"),
+    ("GA", "Social Studies"): re.compile(r"(SSPFL|SSSOC|SSP|SSE|SSCG|SSUSH|SSWG|SSWH|SSSUSS|SSINSS)[A-Z]*(?:\d+|L)"),
+    ("WV", "Science"): re.compile(r"S\.([A-Z]+)\.\d+"),
+    ("WV", "Math"): re.compile(r"M\.(A1HS|GHS|A2HS|4HSTP|ASHS|TMS|AMM|C|FAM|QR|PS|IMA)\.\d+"),
+    ("WV", "Social Studies"): re.compile(r"SS\.([A-Z]+)\.\d+"),
+}
+
+
+def _spans_courses(state, grade, subject, standards):
+    pattern = _COURSE_CODE.get((state, subject))
+    span = grade_span(grade_label(grade))
+    if not pattern or not span or span[0] < 9:
+        return False
+    courses = {match[1] for row in standards
+               if row.get("tier") == "state" and row.get("state_code") == state
+               and (match := pattern.fullmatch(row["code"].upper()))}
+    return len(courses) > 1
+
 
 def is_real_code(code: Optional[str]) -> bool:
     return bool(code and code.strip()) and not _PLACEHOLDER_CODE.match(code.strip())
@@ -406,7 +429,8 @@ def load_state_units(state_code: str, grade_level: str, subject: str, *, for_rev
         "conflicting_codes": conflicts,
         "source_matches": matches,
         "note": " ".join(notices) or None,
-        "full_year_available": 0 < len(standards) <= MAX_FULL_YEAR_STANDARDS,
+        "full_year_available": (0 < len(standards) <= MAX_FULL_YEAR_STANDARDS
+                                and not _spans_courses(state_code, grade_level, canonical, standards)),
         "standards": standards,
         "units": group_units(standards),
     }
