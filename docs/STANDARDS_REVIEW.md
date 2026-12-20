@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **543 of 2,652** jurisdiction, grade and subject combinations across 23 states and DC. Its 51 structured publications contain **11,748 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **561 of 2,652** jurisdiction, grade and subject combinations across 24 states and DC. Its 53 structured publications contain **12,613 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -158,15 +158,25 @@ The [Utah science](https://schools.utah.gov/curr/science) edition uses the K–8
 
 The [Idaho Department of Education](https://www.sde.idaho.gov/about-us/departments/content-and-curriculum/idaho-content-standards/) science list on PDF pages 7–89 uses performance expectations only. MS and HS are shared bands. The optional `HS-PSC-3.4*` on page 71 is excluded. Idaho social studies uses K–5 on pages 8–27. Later grades require course-specific review.
 
+### North Carolina and Oklahoma English language arts
+
+| File | Official publication | Grades | Distinct codes |
+| --- | --- | --- | ---: |
+| `nc-ela-2017.txt` | [North Carolina ELA, 2017](https://docs.google.com/document/d/1Kk3iJDWkjS8noQVUfDiN8IjH8dpPfscc2h40_emDieg/export?format=txt) | K–8 | 343 |
+| `ok-ela-2021.pdf` | [Oklahoma ELA, 2021](https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/english-language-arts/ela-standards/2021%20Oklahoma%20Academic%20Standards%20for%20English%20Language%20Arts.pdf) | K–8 | 522 |
+
+- [North Carolina](https://www.dpi.nc.gov/districts-schools/classroom-resources/office-teaching-and-learning/standard-course-study/english-language-arts/standard-course-study-supporting-resources) links to a public document whose title omits the year. Keep the plain-text export unchanged, including the byte order mark and line endings. Two text downloads and an independent Word export agreed on 343 K–8 entries. Keep lettered items and bullets within the parent. Exclude the placeholders at `RI.K.8`, `L.K.3` and `L.1.3`. Both formats contain unmatched quotation marks in 27 statements. Preserve them for comparison and flag them for editorial review.
+- [Oklahoma](https://oklahoma.gov/education/services/standards-learning/english-language-arts/standards.html) uses a two-column format. Check the coded objectives on printed pages 16–95. Retain all 43 unnumbered codes as printed, keep the ten sequential skill notes and exclude uncoded review guidance on pages 54 and 63. The subject page and [statewide index](https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards.html) provide distinct PDF files with matching text on all 127 pages. Use the subject-page file for the byte check.
+
 ### Offline evidence
 
-On December 19, 2026 the first 32 publications yielded 10,764 grade-specific wording checks. Two December 20 batches added eight editions covering 80 more combinations, followed by twelve editions covering another 106.
+On December 19, 2026 the first 32 publications yielded 10,764 grade-specific wording checks. On December 20, three batches added eight editions covering 80 combinations, twelve editions covering 106, and two ELA editions covering 18.
 
-The offline checks cover **52 publication digests and identifier sets**. The 51 structured editions account for **16,735 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
+The offline checks cover **54 publication digests and identifier sets**. The 53 structured editions account for **17,600 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
 
 ### Reproduce the source check
 
-Place local copies of the 52 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
+Place local copies of the 54 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
 
 ```sh
 python -m scripts.check_standards_sources /path/to/publications
@@ -202,7 +212,7 @@ Choose a new `.html` path for each run. The command creates the file exclusively
 
 ## Find missing publication references
 
-Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **2,109 gaps** include 535 in Social Studies, 600 in Math, 530 in ELA and 444 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **2,091 gaps** include 535 in Social Studies, 600 in Math, 512 in ELA and 444 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
 
 ```sh
 python -m scripts.audit_standards --source-gaps --summary
@@ -254,13 +264,13 @@ Replaying all 2,652 lists from the same public snapshot changed 574 lists. The n
 
 For a disputed code, the comparison tests one public state framework, grade label, subject and exact code at a time. Exactly one eligible entry must match the current publication's wording. A match can supply a teaching suggestion. It never authorizes an edition, resolves two framework IDs or replaces an explicit course selection. Check `source_matches` separately from unresolved `conflicting_codes`. An edition with competing records still requires a clean candidate before approval.
 
-After the grade fix and the twelve new references, **769 disputed code occurrences in 89 lists** had a unique wording match. Another 22 lists left the conflict category. The development snapshot now has 1,366 lists with conflicts, 1,150 state lists awaiting review, 66 national fallbacks and 70 unavailable. There are 29,390 unresolved code occurrences across grades. Inspect the 276 conflicted lists with pinned publications first. The other 1,090 need source work as well.
+After the grade fix and the fourteen new references, **794 disputed code occurrences in 102 lists** had a unique wording match. Another 22 lists left the conflict category. The development snapshot now has 1,366 lists with conflicts, 1,150 state lists awaiting review, 66 national fallbacks and 70 unavailable. There are 29,365 unresolved code occurrences across grades. Inspect the 294 conflicted lists with pinned publications first. The other 1,072 need source work as well.
 
-Fourteen complete, unambiguous code lists match. Only Grade 2 New Jersey science also matches every statement. No catalog has review approval. Separately, a rollback-only rehearsal using all 51 structured publications in temporary PostgreSQL tables returned all 16,735 placements through the grade picker without a mismatch. That rehearsal does not reflect the contents of the development or production database.
+Fourteen complete, unambiguous code lists match. Only Grade 2 New Jersey science also matches every statement. No catalog has review approval. Separately, a rollback-only rehearsal using all 53 structured publications in temporary PostgreSQL tables returned all 17,600 placements through the grade picker without a mismatch. That rehearsal does not reflect the contents of the development or production database.
 
-### Next sources to check
+### Edition checks
 
-Rank missing sources separately for K–8 and for high school courses. The development snapshot has 26,552 disputed code occurrences in lists without a reference, including 8,264 for K–8. The largest three K–8 groups total 1,231 occurrences. A repeated high school code can count four times because a band spans four grade lists. For example, Tennessee social studies has 609 disputed occurrences in each of grades 9 through 12. Review those by course.
+Rank missing sources separately for K–8 and for high school courses. Before adding the two ELA sources, the three largest K–8 gaps had 1,231 disputed occurrences. The updated snapshot has 25,792 disputed occurrences across lists without a reference, including 7,504 for K–8. A repeated high school code can count four times because a band spans four grade lists. For example, Tennessee social studies has 609 disputed occurrences in each of grades 9 through 12. Review those by course.
 
 | K–8 source | Disputed occurrences | Edition check for 2026–27 |
 | --- | ---: | --- |
@@ -268,7 +278,7 @@ Rank missing sources separately for K–8 and for high school courses. The devel
 | [Oklahoma ELA](https://oklahoma.gov/education/services/standards-learning/english-language-arts/standards.html) | 400 | Check the 2021 publication. The [proposed revision](https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards/new-standards.html) still requires approval. |
 | [North Carolina ELA](https://www.dpi.nc.gov/districts-schools/classroom-resources/office-teaching-and-learning/standard-course-study/english-language-arts/standard-course-study-supporting-resources) | 360 | The 2017 course remains in effect through 2026–27. Keep the 2026 course separate until 2027–28. |
 
-These agency pages are leads only. None of these three groups counts toward indexed coverage until the files, grade assignments and wording checks pass.
+The two ELA references now cover K–8. Combined, they resolved 25 of 760 disputed occurrences. Virginia still needs clean files. Review K–6 by grade, with Life Science and Physical Science separately by course. The [grade 8 assessment blueprint](https://www.doe.virginia.gov/home/showpublisheddocument/15812/639057943817530000#page=4) does not assign either course to a specific grade.
 
 ## Stage one state for review
 
@@ -291,7 +301,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 24 jurisdictions produced 543 candidate lists covering 11,748 records from 51 publications. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 25 jurisdictions produced 561 candidate lists covering 12,613 records from 53 publications. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

@@ -29,7 +29,8 @@ def test_pinned_scope_and_exclusions():
         "ct-social-2024": 342, "ma-science-2016": 152, "ri-social-2023": 160,
         "tn-social-2017": 406, "tn-math-2021": 231, "tn-ela-2019": 86, "tn-science-2022": 176,
         "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151,
-        "id-science-2022": 197, "id-social-2025": 137}
+        "id-science-2022": 197, "id-social-2025": 137,
+        "nc-ela-2017": 343, "ok-ela-2021": 522}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -393,9 +394,14 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 543
-    assert len({s for s, _, _ in REFERENCE}) == 24
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 16735
+    assert len(REFERENCE) == 561
+    assert len({s for s, _, _ in REFERENCE}) == 25
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 17600
+    for state in ("NC", "OK"):
+        assert comparison(state, "8", "ELA", [])["wording_available"]
+        assert comparison(state, "9", "ELA", []) is None
+    assert {"RI.K.8", "L.K.3"}.isdisjoint(PUBLICATIONS["nc-ela-2017"].codes["K"])
+    assert "L.1.3" not in PUBLICATIONS["nc-ela-2017"].codes["1"]
     assert comparison("CO", "9", "Math", []) is None
     assert "SC.MS.3.11" in PUBLICATIONS["co-science"].codes["8"] - PUBLICATIONS["co-science"].codes["9"]
     assert "1.ETS1.1" in PUBLICATIONS["or-science"].codes["1"] - PUBLICATIONS["or-science"].codes["K"]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **K–8 English language arts** (2026-12-20). The North Carolina and Oklahoma publication checks cover 865 additional statements in 18 grade lists. The index keeps future editions separate and preserves the wording printed in each source.
+
 - **Stage official editions for review** (2026-12-20). Preview all indexed publications for one state offline or load them as one inactive candidate. A failed comparison rolls back the batch. No existing teacher selections change.
 - **Consistent classroom standards** (2026-12-20). Week Plan, Design Studio and retained game lookups use the teacher's own class context. Design suggestions and generation share the same catalog. The standards picker keeps confirmation controls available when source details are open on a short screen.
 
