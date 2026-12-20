@@ -7,11 +7,12 @@ from contextlib import closing
 from itertools import groupby
 import json
 from pathlib import Path
+import re
 import sys
 
 from src.lms_agents.tools.curriculum_units import clean_standards, grade_fits
 from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, reviews
-from src.lms_agents.tools.standards_sources import REFERENCE, comparison
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison
 from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS
 
 
@@ -56,6 +57,18 @@ def _analyze(state, grade, subject, rows, receipts):
     return result
 
 
+def _catalog_grades(label):
+    """Mirror the K labels accepted by _fetch_rows and grade_overlap_sql in the grade browser."""
+    text = str(label or "").strip().replace("–", "-").replace("—", "-")
+    if not text:
+        return ()
+    # Word-capped ranges are supported only with a numeric lower bound.
+    # Standalone K is an exact match, while the SQL uppercases bands such as k-2.
+    if text.upper().startswith("K") and text != "K" and not re.fullmatch(r"[Kk]-[0-9]+", text):
+        return ()
+    return [grade for grade in GRADES if grade_fits(text, grade)]
+
+
 def inventory(rows, receipts=None):
     """Stream one state/discipline at a time. All inputs ordered by tier, state_code, subject."""
     receipts = reviews() if receipts is None else receipts
@@ -64,7 +77,10 @@ def inventory(rows, receipts=None):
     def group(row):
         return row["tier"], row.get("state_code"), row.get("subject")
 
-    for (tier, state, subject), subset in groupby(rows, group):
+    # A public fixture may include retired editions. The database query already
+    # selects either active rows or an explicit candidate and omits this flag.
+    eligible = (row for row in rows if row.get("is_active", True) is True)
+    for (tier, state, subject), subset in groupby(eligible, group):
         if tier not in {"state", "national"}:
             continue
         if tier == "national":
@@ -78,7 +94,7 @@ def inventory(rows, receipts=None):
         unassigned = Counter()
         for row in subset:
             label = row.get("grade_level")
-            grades = [grade for grade in GRADES if label and grade_fits(label, grade)] if subject in SUBJECTS else []
+            grades = _catalog_grades(label) if subject in SUBJECTS else ()
             if not grades:
                 unassigned[label or "unspecified"] += 1
             for grade in grades:
@@ -140,8 +156,38 @@ def source_gap_report(result, *, catalog_inspected):
     return report
 
 
+def review_html(result, mode):
+    """Only public agency metadata and aggregate counts leave the audit process."""
+    if mode not in {"none", "fixture", "candidate", "database"}:
+        raise ValueError("Unknown catalog type")
+    cells, sources = [], {}
+    for row in result["cells"]:
+        key = row["state"], row["grade"], row["subject"]
+        source = REFERENCE.get(key)
+        evidence = row.get("publication", {})
+        if source and source not in sources:
+            pub = PUBLICATIONS[source]
+            sources[source] = {"edition": pub.edition, "url": pub.info_url or pub.url}
+        cell = {"state": key[0], "grade": key[1], "subject": key[2], "source": source,
+                "expected": evidence.get("expected", 0), "status": "not_checked"}
+        if evidence.get("transition"):
+            cell["transition"] = PUBLICATIONS[source].transition
+            cell["guidance"] = PUBLICATIONS[source].guidance
+        if mode != "none":
+            cell.update(status=row["status"], count=row["count"], matched=evidence.get("matched", 0),
+                        wording=evidence.get("matching_wording", 0), missing=len(evidence.get("missing", ())),
+                        unexpected=len(evidence.get("unexpected", ())), changed=len(evidence.get("different_wording", ())))
+        cells.append(cell)
+    data = {"catalog": mode, "states": {**STATE_NAMES, "DC": "District of Columbia"},
+            "grades": GRADES, "subjects": SUBJECTS, "cells": cells, "sources": sources}
+    # A closing script tag is parsed even within a JSON string.
+    payload = json.dumps(data, separators=(",", ":")).replace("<", r"\u003c")
+    template = Path(__file__).with_name("standards_review.html").read_text(encoding="utf-8")
+    return template.replace("__REPORT__", payload)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Audit K–12 public catalog availability. No writes or model calls.")
+    parser = argparse.ArgumentParser(description="Audit K–12 public catalog availability. No database writes or model calls.")
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--database", action="store_true", help="read the configured database in a read-only transaction")
     inputs.add_argument("--fixture", type=Path, help="public catalog JSON rows for local verification")
@@ -152,15 +198,21 @@ def main(argv=None):
                        help="show grade-level comparisons to pinned official publications only")
     views.add_argument("--source-gaps", action="store_true",
                        help="group grades missing an official reference, optionally comparing a supplied catalog")
+    views.add_argument("--html", type=Path, help="create an offline review page, optionally comparing a supplied catalog")
     parser.add_argument("--summary", action="store_true", help="print summary totals only")
     parser.add_argument("--require-verified", action="store_true", help="fail if any core cell lacks a valid state review")
     args = parser.parse_args(argv)
     if args.candidate and not args.database:
         parser.error("--candidate requires --database")
+    if args.html:
+        if args.summary or args.reviews:
+            parser.error("--html cannot be combined with --summary or --reviews")
+        if args.html.suffix.lower() != ".html" or args.html.exists():
+            parser.error("Choose a new .html path for the report.")
     catalog_inspected = args.database or args.fixture is not None
     if not catalog_inspected:
-        if not args.source_gaps or args.reviews or args.require_verified:
-            parser.error("Supply --database or --fixture for a catalog audit, or use --source-gaps alone.")
+        if not (args.source_gaps or args.html) or args.reviews or args.require_verified:
+            parser.error("Supply --database or --fixture for a catalog audit, or use --source-gaps or --html alone.")
         result = inventory((), receipts={})
     else:
         rows = catalog(args.candidate) if args.database else sorted(json.loads(args.fixture.read_text(encoding="utf-8")),
@@ -169,6 +221,13 @@ def main(argv=None):
         result = inventory(rows, receipts)
     if args.candidate and not any(r["count"] for r in result["cells"]):
         parser.error("No usable core standards found for that inactive framework.")
+    failed = int(args.require_verified and result["summary"].get("verified", 0) != result["total"])
+    if args.html:
+        mode = "candidate" if args.candidate else "database" if args.database else "fixture" if args.fixture else "none"
+        page = review_html(result, mode)
+        with args.html.open("x", encoding="utf-8") as out:
+            out.write(page)
+        return failed
     if args.source_gaps:
         report = source_gap_report(result, catalog_inspected=catalog_inspected)
     else:
@@ -178,7 +237,7 @@ def main(argv=None):
     if args.summary:
         report = {k: v for k, v in report.items() if k not in {"cells", "gaps", "other_subjects_or_course_labels"}}
     print(json.dumps(report, sort_keys=True))
-    return int(args.require_verified and result["summary"].get("verified", 0) != result["total"])
+    return failed
 
 
 if __name__ == "__main__":

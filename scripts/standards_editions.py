@@ -12,6 +12,10 @@ import re
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from scripts.standards_atlantic import READERS as ATLANTIC_READERS
+from scripts.standards_dakota import DAKOTA_READERS
+from scripts.standards_ohio import OHIO_READERS
+
 
 GRADES = ("K", *(str(g) for g in range(1, 13)))
 # Explicit course lists avoid accelerated courses, electives and duplicate copies.
@@ -673,7 +677,99 @@ def _michigan_rows(rows):
         yield _BANDS.get(band, (band,)), code, text
 
 
+# PDF page numbers, including the title pages. DC assigns secondary courses
+# separately, so the high school section beginning on page 100 is excluded.
+_DC_GRADES = ((22, 26, 27), (28, 32, 35), (33, 38, 32), (41, 45, 42), (48, 54, 54),
+              (56, 64, 56), (67, 76, 68), (78, 88, 80), (91, 99, 67))
+_DC_CODE = re.compile(r"^([K0-9]+\.\d+)(?=\s|$)", re.MULTILINE)
+_LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi"})
+
+
+def _dc_grade(blocks, grade, last_number):
+    # Grade 3 includes several numbered expectations in the same text block,
+    # sometimes preceded by the introduction. Page 59 jumps from 5.21 to 5.23.
+    expected = [f"{grade}.{n}" for n in range(1, last_number + 1)
+                if not (grade == "5" and n == 22)]
+    rows = []
+    for block in blocks:
+        parts = _DC_CODE.split(block.translate(_LIGATURES))
+        for code, raw in zip(parts[1::2], parts[2::2], strict=True):
+            # Keep the space in "short- and" on p. 87. Join only the wrapped
+            # compound on p. 36 and omit the marker for the note on p. 35.
+            if code == "2.17":
+                raw = raw.replace("text-\nbased", "text-based")
+            text = " ".join(raw.split())
+            if code == "2.9":
+                text = text.removesuffix(" *")
+            if not text:
+                raise ValueError(f"{code}: DC statement is empty")
+            rows.append(((grade,), code, text))
+    if [code for _, code, _ in rows] != expected:
+        raise ValueError(f"DC grade {grade}: review numbering and page boundaries")
+    yield from rows
+
+
+def _dc_social(body):
+    import pymupdf
+
+    with pymupdf.open(stream=body, filetype="pdf") as pdf:
+        for grade, (first, last, count) in zip(GRADES[:9], _DC_GRADES, strict=True):
+            blocks = (b[4] for p in range(first - 1, last) for b in pdf[p].get_text("blocks") if b[6] == 0)
+            yield from _dc_grade(blocks, grade, count)
+
+
+_MN_STRANDS = {
+    "Reading": ("1", "R"),
+    "Writing": ("2", "W"),
+    "Listening, Speaking, Viewing and Exchanging Ideas": ("3", "LSVEI "),
+}
+
+
+def _minnesota_ela(body):
+    from openpyxl import load_workbook
+
+    book = load_workbook(BytesIO(body), read_only=True)
+    try:
+        # A formatted but empty column near the far edge of this sheet otherwise
+        # expands each five-field record to more than 16,000 cells.
+        rows = book["K-12 ELA Benchmarks"].iter_rows(max_col=5, values_only=True)
+        if next(rows, None) != ("Grade", "Strand", "Anchor Standard", "Code", "Benchmark"):
+            raise ValueError("Unexpected Minnesota ELA headings")
+        for grade, strand, anchor, code, benchmark in rows:
+            if grade == "end of worksheet":
+                if benchmark != "February 2024 (Corrected)" or any(any(line) for line in rows):
+                    raise ValueError("Check Minnesota ELA edition and worksheet extent")
+                return
+            match = re.fullmatch(r"(\d+)\.(\d)\.(\d+)\.\d+", str(code))
+            if (not match or grade not in ("K", *range(1, 11), "11–12") or strand not in _MN_STRANDS
+                    or not isinstance(anchor, str) or not isinstance(benchmark, str) or not benchmark.strip()):
+                raise ValueError(f"{code}: incomplete Minnesota ELA benchmark")
+            number, prefix = _MN_STRANDS[strand]
+            grades = ("11", "12") if grade == "11–12" else (str(grade),)
+            index = GRADES.index(grades[0])
+            if (match[1] != str(index) or match[2] != number or not anchor.startswith(prefix + match[3] + " ")):
+                raise ValueError(f"{code}: inconsistent Minnesota grade, strand or anchor")
+            note = " ".join(benchmark.split())
+            if note == "No benchmark at this grade level.":
+                continue
+            if note.startswith("Benchmark"):
+                # The source includes both “begin” and “begins”.
+                marker = re.fullmatch(r"Benchmarks (begins?|end) in grade ([123])\.", note)
+                if marker and (index > int(marker[2]) if marker[1] == "end" else index < int(marker[2])):
+                    continue
+                raise ValueError(f"{code}: unexpected benchmark availability note")
+            yield grades, code, benchmark
+        raise ValueError("Missing Minnesota ELA worksheet footer")
+    finally:
+        book.close()
+
+
 _SUBJECT_READERS = {
+    **ATLANTIC_READERS,
+    **DAKOTA_READERS,
+    **OHIO_READERS,
+    ("DC", "Social Studies"): _dc_social,
+    ("MN", "ELA"): _minnesota_ela,
     ("IA", "Science"): _iowa_science,
     ("IA", "Social Studies"): _iowa_social,
     ("MI", "Science"): _michigan_science,

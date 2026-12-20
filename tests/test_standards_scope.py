@@ -131,7 +131,20 @@ def test_all_jurisdictions_and_grades_and_no_extrapolation():
     assert "Never report this" not in json.dumps(report)
 
 
-def test_review_is_bound_to_edition_source_and_exact_content():
+@pytest.fixture
+def fictional_science(monkeypatch):
+    """Bind positive receipts to the same synthetic code and wording as the test catalog."""
+    from src.lms_agents.tools.standards_sources import Publication, wording_digest
+
+    code = row()["code"]
+    example = Publication("OH", "Science", "2025", "https://education.example.org/standards",
+                          "a" * 64, None, {"1": frozenset([code])},
+                          wording={"1": {code: wording_digest(row()["description"])}})
+    monkeypatch.setitem(coverage.PUBLICATIONS, "fixture", example)
+    monkeypatch.setitem(coverage.REFERENCE, ("OH", "1", "Science"), "fixture")
+
+
+def test_review_is_bound_to_edition_source_and_exact_content(fictional_science):
     record = dict(source_url="https://education.example.org/standards", edition="2025",
                   reviewer="Fixture Reviewer", reviewed_at="2025-02-15")
     review = {"OH/1/Science": record}
@@ -188,7 +201,7 @@ def test_state_imports_are_inactive_and_insert_sql_has_no_missing_bindings(tier)
     assert args[7] is (tier == "national")
 
 
-def test_additive_review_requires_every_loaded_cell_and_never_replaces(monkeypatch):
+def test_additive_review_requires_every_loaded_cell_and_never_replaces(monkeypatch, fictional_science):
     from contextlib import nullcontext
     from scripts import activate_reviewed_standards as rollout
 

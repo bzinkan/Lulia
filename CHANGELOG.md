@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Keep a teacher’s selected framework** (2026-12-20). A newly available state standard with the same short code no longer displaces a teacher’s national or custom selection during planning or revision. Course changes trigger a fresh match.
+- **Eight additional standards publications** (2026-12-20). The reference index adds 80 grade and subject combinations across DC, Minnesota, New Jersey, North Dakota, Ohio and Oregon. None of the catalogs have been activated by this update.
+- **Nationwide standards review** (2026-12-20). Browse every state and DC in an offline report. Open a grade to inspect the edition, its source and optional comparison counts. Availability checks exclude inactive editions and unsupported grade labels.
+
 - **Compare measurements before approval** (2026-12-19). For supported math units, switch between exact scale drawings and the source table on any lesson day. Every rectangle uses the same scale. The preview follows the current revision and stays out of saved work.
 - **Print space for the first question** (2026-12-19). When the first large-print grid question already includes the directions table, an eligible illustrated student quiz can share that copy. The five-question trial now fits on five pages with the drawing and writing space intact.
 - **Google Forms export preview** (2026-12-19). A quiz waiting for grading checks or privacy review shows the reason in place of an automatic scoring estimate. The preview omits private review details.

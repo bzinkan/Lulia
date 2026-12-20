@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **357 of 2,652** jurisdiction, grade and subject combinations across 16 states. The 31 reference publications contain 7,244 codes counted once per publication. Of these, 1,305 come from the four Florida and Ohio references below. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. A fifth publication covers the upcoming Ohio K–8 ELA edition separately. No classroom catalog has been approved by adding these references.
+The index covers **437 of 2,652** jurisdiction, grade and subject combinations across 17 states and DC. Its 39 structured publications contain **9,394 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -13,12 +13,14 @@ The index covers **357 of 2,652** jurisdiction, grade and subject combinations a
 | `fl-math-best.pdf` | [Florida B.E.S.T. mathematics, adopted 2020](https://cpalmsmediaprod.blob.core.windows.net/uploads/docs/standards/best/ma/mathbeststandardsfinal.pdf) | K–8 | 18–100 | 298 |
 | `fl-ela-best.pdf` | [Florida B.E.S.T. English language arts, 2025 printing](https://cdn.fldoe.org/core/fileparse.php/7539/urlt/elabeststandardsfinal.pdf) | K–12 | 27–142 | 325 |
 | `oh-ela-2026.pdf` | [Ohio revised ELA, 2026](https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/English-Language-Art/English-Language-Arts-Standards/2026-Revised-ELA-Standards-K-12.pdf.aspx?lang=en-US) | Upcoming K–8 | 6–71 | 402 |
+| `oh-science-2018.pdf` | [Ohio science, February 2018](https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Science/Ohios-Learning-Standards-and-MC/SciFinalStandardsMC060719.pdf.aspx?lang=en-US) | K–8 | 19–206 | 74 |
+| `oh-social-2018.pdf` | [Ohio social studies, February 2018](https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies_01-2019.pdf.aspx?lang=en-US) | K–8 | 11–29 | 166 |
 
 Use the publications listed above. [Ohio’s mathematics page](https://education.ohio.gov/Topics/Learning-in-Ohio/Mathematics/Ohio-s-Learning-Standards-in-Mathematics) also offers a companion workbook. The [adopted mathematics PDF, page 50](https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Mathematics/Ohio-s-Learning-Standards-in-Mathematics/MATH-Standards-2017.pdf.aspx?lang=en-US#page=50) marks `7.SP.4` as deleted. Exclude that slot from the 23 active grade 7 codes. Flag a catalog that still lists it. [Ohio’s ELA guidance](https://education.ohio.gov/Topics/Learning-in-Ohio/English-Language-Art/English-Language-Arts-Standards) identifies 2026–27 as the transition year and 2027–28 as the first year of revised K–8 instruction. The link labeled 2017 Excel returned the 2026 workbook during this check. Grades 9–12 retain the 2017 standards. [Florida’s mathematics page](https://www.fldoe.org/academics/standards/subject-areas/math-science/mathematics/) links to the department’s publication on CPALMS.
 
 ### Grade and wording references
 
-Ohio’s two 2017 PDFs add **682** distinct expectations and **764** grade-specific comparisons across the remaining 22 indexed grade and subject pairs. In ELA, follow each grade column through its lettered clauses. The foundational skills table on page 29 has only two columns. Preserve the missing period in `SL.6.2`. High school band statements belong to both grades. Keep the 2026 K–8 transition list separate.
+Ohio’s two 2017 PDFs add **682** distinct expectations and **764** grade-specific comparisons across 22 indexed grade and subject pairs. In ELA, follow each grade column through its lettered clauses. The foundational skills table on page 29 has only two columns. Preserve the missing period in `SL.6.2`. High school band statements belong to both grades. Keep the 2026 K–8 transition list separate.
 
 In Ohio mathematics, retain inline examples and subparts. Omit the raised glossary marker. Check the printed answer boxes in `1.OA.8` (page 14) and `3.OA.4` (page 23) visually because the PDF stores them as drawing paths and unmapped glyphs. Transcribe each as □. Preserve the raised negative powers in `8.EE.1` and the powers of ten in `8.EE.3` (page 53). Ordinary fractions retain their slash. The checker compares the resulting grade lists with the independent code counts before accepting a wording match.
 
@@ -53,8 +55,14 @@ Both Florida PDFs now support wording checks for their 623 benchmarks. The [Flor
 | `ia-social-2026.pdf` | [Iowa social studies, January 2026](https://educate.iowa.gov/media/5527/download?inline=) | K–8 | 277 |
 | `mi-science-2015.pdf` | [Michigan science, November 2015](https://www.michigan.gov/-/media/Project/Websites/mde/Literacy/Content-Standards/Science_Standards.pdf) | K–12 | 215 |
 | `ky-science-2022.pdf` | [Kentucky Academic Standards for Science, December 2022](https://www.education.ky.gov/curriculum/standards/kyacadstand/Documents/Kentucky_Academic_Standards_for_Science_2022.pdf) | K–12 | 208 |
+| `dc-social-2023.pdf` | [DC social studies, June 2023](https://osse.dc.gov/sites/default/files/dc/sites/osse/page_content/attachments/Adopted%20Standards%20%28July%202023%29.pdf) | K–8 | 460 |
+| `mn-ela-2020.xlsx` | [Minnesota ELA, 2020 with February 2024 correction](https://education.mn.gov/api/assets/published/7722de1a-075b-489f-9841-685c4d0dc367/slug/2020-minnesota-k-12-academic-standards-in-english-language-arts-ela/native) | K–12 | 490 |
+| `nd-ela.pdf` | [North Dakota ELA, June 2023](https://www.nd.gov/dpi/sites/default/files/documents/Academic%20Support/ELA%20Standards%202023-ada.pdf) | K–12 | 334 |
+| `nd-social.pdf` | [North Dakota social studies, 2019 revised November 2023](https://www.nd.gov/dpi/sites/www/files/documents/Academic%20Support/Rev7_2023.11.30_Social_Studies_Content%20Standards.pdf) | K–5 | 52 |
+| `nj-social-2020.pdf` | [New Jersey social studies, 2020](https://www.nj.gov/education/standards/socst/docs/2020NJSLS-SS_by_Standard.pdf) | K–8 | 263 |
+| `or-social-2024.pdf` | [Oregon social science, 2024](https://www.oregon.gov/ode/educator-resources/standards/socialsciences/Documents/2024_Social_Science_Standards_2024_PDF_Version.pdf) | 1–12 | 311 |
 
-The 31 structured references include Ohio’s 2017 publications and both Florida PDFs above. They cover **357** combinations and **7,244** publication codes. Each statement is compared by its code and grade with a SHA-256 fingerprint of the source wording. Unicode NFC and repeated whitespace are normalized. Case, punctuation and mathematical symbols in the wording are preserved. Only identifiers, hashes and source metadata are stored in `src/lms_agents/config/standards_editions.json`. Review content permissions before any redistribution. The import preview reads source statements in memory and never saves their text to the application.
+The structured references include the four Ohio and two Florida publications above with grade-specific wording checks. Each statement is compared by its code and grade with a SHA-256 fingerprint of the source wording. Unicode NFC and repeated whitespace are normalized. Case, punctuation and mathematical symbols in the wording are preserved. Only identifiers, hashes and source metadata are stored in `src/lms_agents/config/standards_editions.json`. Review content permissions before any redistribution. The import preview reads source statements in memory and never saves their text to the application.
 
 - [California](https://www.cde.ca.gov/BE/st/ss/) publishes CSV results in its content standards browser. Match the exact grade range, omit course pathways and ELA cross-disciplinary literacy strands, and skip codes marked inapplicable or reserved for later grades. History includes separately identified substandards and both grade 12 courses. Grade 9 has no history rows. For science, compare the performance expectation paragraph.
 - [Georgia](https://case.georgiastandards.org/) supplies adopted CASE packages. Dates above identify document snapshots by last change, not implementation years. The parser walks each item's ancestry to a specific general course and checks the stated grade. It uses standard-level items, omits separate skills, practice headings and accelerated course copies, and never infers high school grade assignments from course names. These packages specify CC BY-NC-SA. Keep the comparison separate from reuse or publication of the prose.
@@ -74,6 +82,25 @@ The 31 structured references include Ohio’s 2017 publications and both Florida
 - [Iowa social studies](https://educate.iowa.gov/pk-12/standards/academics/social-studies) uses the PDF statement column on pages 15–122. Its [companion sheet](https://educate.iowa.gov/media/13062/download?inline=) assigns `SS.7.33` to two different statements. Use the two distinct entries on PDF page 100. Retain the missing period in `SS.6.50` and join hyphenated words across line breaks. High school courses await separate review. Page 141 prints `SS.9-12.FL3` where the workbook has `SS.9-12.FL.3`.
 - [Michigan science](https://www.michigan.gov/-/media/Project/Websites/mde/Literacy/Content-Standards/Science_Standards.pdf#page=7) uses PDF pages 7–25. Keep all seven state supplements distinct by retaining the MI suffix, including the wrapped suffix in `MS-ESS2-5MI` on page 19. Omit the state-shaped icon and trailing footnote markers. Page 12 lacks a period on `4-ESS2-1`. Compare the repeated K–2 and 3–5 engineering expectations before counting each once per band. Middle school spans grades 6–8 and high school spans 9–12.
 
+### Ohio K–8 science and social studies
+
+For [Ohio science](https://education.ohio.gov/Topics/Learning-in-Ohio/Science/Ohios-Learning-Standards-and-MC), compare the leading statement under each content statement heading. Omit elaborations, examples and duplicated summaries. Check four wording differences between detailed statements and the overview before approving an edition. They occur at K.PS.2, 6.ESS.4, 6.ESS.5 and 8.PS.1. The index uses the detailed wording, including punctuation. Course-specific high school science remains separate.
+
+For [Ohio social studies](https://education.ohio.gov/Topics/Learning-in-Ohio/Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies), numbers restart in each grade. Each comparison key joins the printed grade and statement number. For example, `4.1` means grade 4, statement 1. These are local review keys. No catalog alias or alignment to extended standards is implied. The [July 2026 revision](https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies_K-8-7-2026.pdf.aspx?lang=en-US) is separate. Ohio anticipates district implementation beginning in 2027–28. Confirm the school year and district edition before activation. High school courses are outside this grade index.
+
+### North Dakota language arts and elementary social studies
+
+[Language arts](https://www.nd.gov/dpi/districtsschools/north-dakota-education-content-standards/english-language-arts) on PDF pages 10–40 uses the K–8 grade lists and shared 9–10 and 11–12 lists. Keep lettered parts and bullet examples with the parent statement. Exclude mastery notices, introductory guidance, footnotes and the repeated progression tables. The punctuation after the printed `11-12.R.3b` separates the identifier from its statement.
+
+[Social studies](https://www.nd.gov/dpi/districtsschools/north-dakota-education-content-standards/social-studies) assigns 19 statements to K–2 and 33 to grades 3–5. Each grade comparison represents the full band. Use the four numbered strand lists on PDF pages 11, 13, 15 and 17. Exclude repeated teaching tables, optional progressions and the diamond marker for curriculum requirements explained on PDF page 10. On page 13 the main list has `E.K_2.5`, while the teaching table has `E.K._2.5`. Check the discrepancy before approval. Never silently alias these codes. Grades 6–12 need separate strand, course and benchmark review.
+
+### DC, Minnesota, New Jersey and Oregon source checks
+
+- [DC social studies](https://osse.dc.gov/page/social-studies-0) has 460 identifiers on PDF pages 22–99. Page 59 skips `5.22`. Preserve this gap and exclude the footnote from the statement wording. High school courses beginning on page 100 require separate review.
+- [Minnesota ELA](https://education.mn.gov/MDE/dse/stds/ela) took effect in July 2025. Use the February 2024 correction of the 2020 standards. Read columns A–E on the `K-12 ELA Benchmarks` sheet. Exclude 24 numbered placeholders from 514 rows to obtain 490 benchmarks. Grade zero means kindergarten. Compare the shared 11–12 benchmarks in both grades.
+- [New Jersey](https://www.nj.gov/education/standards/socst/) assigns performance expectations to bands. Districts decide grade placement. PDF pages 31–52, 74–79 and 90–95 agree with the [grade-band edition](https://www.nj.gov/education/standards/socst/docs/2020NJSLS-SS_by_GradeBand.pdf) on 54 K–2, 100 grades 3–5 and 109 grades 6–8 statements. Exclude high school pending resolution of distinct statements bearing `6.1.12.EconEM.5.a` (pages 58–59) and `6.2.12.EconGE.1.a` (page 80).
+- [Oregon](https://www.oregon.gov/ode/educator-resources/standards/socialsciences/pages/default.aspx) identifies 2026–27 for implementation. Read the code and standard columns on PDF pages 16–102, excluding practice overviews and examples. Preserve the published `6/7/E.MI.5` and `6/7.E.10.ST`–`6/7.E.12.ST` identifiers. Treat grades 6–7 and high school as bands. Exclude kindergarten because page 12 uses `K.G.GR.2` for two different statements. Neither band membership nor a high school publication determines a local course sequence.
+
 ### Kentucky science review
 
 Use the [state’s download catalog](https://kystandards.org/home/ky-acad-standards/) to identify the science file. The [department’s adoption summary](https://www.education.ky.gov/curriculum/standards/kyacadstand/Documents/KAS_for_Science_At_a_Glance.pdf) confirms the December 2022 edition. The PDF retains an old draft label in its searchable cover text. The rendered cover, catalog link and file fingerprint identify the edition checked here.
@@ -90,11 +117,13 @@ Save the workbook as `ne-science-2024.xlsx` and the guide as `ne-science-2024-gu
 
 ### Offline evidence
 
-On December 19, 2026, all 32 pinned publication digests and identifier checks passed offline. The 31 structured publications also passed **10,764 grade-specific wording checks**, counting a shared statement in every applicable grade. All 31 previews passed cleaning and remained unverified. The index covers California, Colorado, Florida, Georgia, Iowa, Kansas, Kentucky, Michigan, Nebraska, New Jersey, North Dakota, Ohio, Oklahoma, Oregon, South Dakota and Wyoming. **2,295 combinations lack a reference**. Only the separate Ohio 2026 transition document remains an identifier-only check. No teacher review, production catalog comparison, import or activation took place.
+The December 19, 2026 check covered 32 publications, including 31 structured editions with 10,764 grade-specific wording checks. The December 20 expansion adds eight editions and **80 grade and subject combinations**. The index now covers California, Colorado, DC, Florida, Georgia, Iowa, Kansas, Kentucky, Michigan, Minnesota, Nebraska, New Jersey, North Dakota, Ohio, Oklahoma, Oregon, South Dakota and Wyoming.
+
+The offline checks cover **40 publication digests and identifier sets**. The 39 structured editions account for **13,931 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
 
 ### Reproduce the source check
 
-Place local copies of the 32 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
+Place local copies of the 40 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
 
 ```sh
 python -m scripts.check_standards_sources /path/to/publications
@@ -115,9 +144,22 @@ Curriculum and the state grade browser compare the whole list before filtering o
 
 For indexed cells the review receipt must use the exact edition and agency file URL in `PUBLICATIONS` and the code list must match in both directions. Each indexed receipt also binds the exact agency file fingerprint, so a replacement at the same address needs a new review. Where source statements are indexed, any wording discrepancy blocks verification even with a new review receipt. Automated matches always leave the human review pending. Changing the Ohio ELA reference requires a reviewed change to `REFERENCE` and new receipts. No passage of time changes the selected edition.
 
+## Open the nationwide report
+
+Run the first command to create a standalone, offline page covering all 2,652 combinations. It reads the repository index alone. Catalog status remains unchecked. To compare an actual catalog, choose a public fixture, a read-only database audit or a single inactive candidate.
+
+```sh
+python -m scripts.audit_standards --html nationwide.html
+python -m scripts.audit_standards --fixture public-rows.json --html fixture.html
+python -m scripts.audit_standards --database --html catalog.html
+python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID --html candidate.html
+```
+
+Choose a new `.html` path for each run. The command creates the file exclusively and refuses to overwrite an existing report. Open it locally to inspect publication sources and coverage. When a catalog is supplied, the page also shows aggregate matches and wording differences. Omit `--html` to use JSON output with those catalog inputs. The `--reviews` and `--summary` options are incompatible with HTML.
+
 ## Find missing publication references
 
-Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The 2,295 gaps include 620 in Social Studies, 609 in Math, 573 in ELA and 493 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **2,215 gaps** include 575 in Social Studies, 609 in Math, 547 in ELA and 484 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
 
 ```sh
 python -m scripts.audit_standards --source-gaps --summary
