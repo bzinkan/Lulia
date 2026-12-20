@@ -14,7 +14,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from src.lms_agents.tools.grade_levels import grade_label, grade_span, grade_to_int
-from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code, comparison, wording_digest
+from src.lms_agents.tools.standards_sources import (
+    PUBLICATIONS, REFERENCE, SOURCE_DISAGREEMENTS, canonical_code, comparison, wording_digest,
+)
 
 
 @lru_cache(maxsize=1)
@@ -32,6 +34,8 @@ def digest(state, grade, subject, standards, source_url="", edition=""):
     if name := REFERENCE.get((state, grade, subject)):
         # An agency can replace a file in place without changing the URL or year.
         payload.append(PUBLICATIONS[name].sha256)
+        if companion := PUBLICATIONS[name].companion_sha256:
+            payload.append(companion)
     data = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
@@ -57,7 +61,8 @@ def publication_choice(state, grade, subject, candidates):
     two objectives are equivalent or that a sentence identifies an edition.
     """
     grade = grade_label(grade)
-    source = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
+    name = REFERENCE.get((state, grade, subject))
+    source = PUBLICATIONS.get(name)
     if not source or not source.wording or len(candidates) < 2:
         return None
     scopes = {(r.get("framework_id"), r.get("grade_level")) for r in candidates}
@@ -97,6 +102,8 @@ def publication_choice(state, grade, subject, candidates):
                 return None
         else:
             return None
+    if printed in SOURCE_DISAGREEMENTS.get(name, ()):
+        return None
     matches = [r for r in candidates if canonical_code(r["code"]) == printed
                and wording_digest(r.get("description")) == index.get(printed)]
     return matches[0] if len(matches) == 1 else None
@@ -150,6 +157,7 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
     if course or review["status"] not in {"ambiguous", "unverified"}:
         return review
     publication = review.get("publication", {})
+    contested = set(publication.get("source_disagreements", ()))
     changed = set(publication.get("different_wording", ()))
     extra = set(publication.get("unexpected", ()))
     blocked = set(review.get("conflicting_codes", ()))
@@ -160,6 +168,8 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
             continue
         if code_key(code) in blocked:
             checks[code] = "conflict"
+        elif canonical_code(code) in contested:
+            checks[code] = "sources"
         elif canonical_code(code) in changed:
             checks[code] = "wording"
         elif canonical_code(code) in extra:
@@ -204,6 +214,7 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
     # an unrelated source or edition cannot attest to this agency publication.
     if publication and (
             publication["missing"] or publication["unexpected"] or publication.get("different_wording")
+            or publication.get("source_disagreements")
             or (publication.get("wording_available") and publication.get("matching_wording") != len(standards))
             or publication["expected"] != len(standards)
             or publication["source_url"] != url or publication["edition"] != edition):

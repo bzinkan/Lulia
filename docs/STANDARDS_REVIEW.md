@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **1,072 of 2,652** jurisdiction, grade and subject combinations across 42 states and DC. The 118 structured state references contain **26,619 identifiers** counted once per reference. Eight jurisdictions use one shared science document. That brings the number of distinct structured source files to 111. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **1,194 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 133 structured state references contain **31,615 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 125 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -135,7 +135,7 @@ Review secondary courses separately in these three publications.
 | --- | --- | --- | --- | ---: |
 | `tn-math-2021.pdf` | [State Board mathematics](https://www.tn.gov/content/dam/tn/stateboardofeducation/documents/standards/math/TN_Revised_Standards_K-4th_year_math_6-9-2022.pdf) | K–8 | 3–70, content standards | 231 |
 | `tn-science-2022.pdf` | [State Board science](https://www.tn.gov/content/dam/tn/stateboardofeducation/documents/standards/science/New%2010-28-22%20Science%20Standards.pdf) | K–8 | 23–62, academic standards | 176 |
-| `tn-social-2017.pdf` | [Department of Education social studies](https://www.tn.gov/content/dam/tn/education/standards/ss/Social_Studies_Standards.pdf) | K–8 | 24–116, content standards | 406 |
+| `tn-social-2017.pdf` | [Department of Education social studies](https://www.tn.gov/content/dam/tn/education/standards/ss/Social_Studies_Standards.pdf) | K–12 | 24–116 and 120–245, content standards | 1,024 |
 | `tn-ela-2019.pdf` | [State Board English language arts](https://www.tn.gov/content/dam/tn/stateboardofeducation/documents/standards/ela-standards-2024-25/2-8-19%20IV%20C%20English%20Language%20Arts%20Standards%20Attachment%20Clean%20Copy.pdf) | 9–12 | 21–69, high school rows | 86 |
 
 The [2021 math adoption](https://www.tn.gov/sbe/committees-and-initiatives/standards-review/math.html) uses the linked board PDF dated June 2022. Keep the printed exponents in grade 8. The [2022 science standards](https://www.tn.gov/education/districts/academic-standards/science-standards.html.html) use each disciplinary core idea and the statement number beneath it, including statements that continue onto the next page. Exclude separate high school courses for both subjects.
@@ -318,15 +318,43 @@ Use each named file below for the local checker. Each first link identifies the 
 - [West Virginia rules](../scripts/standards_virginia.py) distinguish run-level strikeouts from paragraph formatting. Retain superscripts and Roman-numbered literacy foundations. Check the scanned rule before approving the flagged ELA statements. Leave the integrated course appendix out of the grade lists.
 - [Western sources](../scripts/standards_western.py) keep Nevada's own science wording and its social studies bands. Keep the printed identifiers in Washington social studies, including spaces, and distinguish middle school course assignments from shared skills. Montana's math comparison stops after grade 2 pending review of equations in later grades.
 
+### Added grade lists and course checks
+
+| Local name | Jurisdiction and subject | Edition | Grades | Distinct codes |
+| --- | --- | --- | --- | ---: |
+| `me-math-2020.pdf` | [ME Math](https://www3.maine.gov/doe/learning/standards/mathematics) | [2020](https://www3.maine.gov/doe/sites/maine.gov.doe/files/inline-files/Standards%20%26%20Instruction%20-%20Math%20Standards%20Overview%20-%202.18.2020.pdf) | K–8 | 318 |
+| `me-science-2019.pdf` | [ME Science](https://www3.maine.gov/doe/learning/standardsreview/science) | [2019](https://www3.maine.gov/doe/sites/maine.gov.doe/files/inline-files/Content%20%26%20Standards%20-%202019%20MLR%20Science%20and%20Engineering%20-%204.1.2026.pdf) | K–12 | 208 |
+| `mn-social-2021.pdf` | [MN Social Studies](https://education.mn.gov/MDE/dse/stds/soc) | [2021](https://www.lrl.mn.gov/docs/2025/mandated/251895.pdf) | K–12 | 398 |
+| `nh-ngss-2016.pdf` | [NH Science](https://gc.nh.gov/rules/state_agencies/ed300.html) | [NGSS (adopted 2016)](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) | K–12 | 208 |
+| `nm-science-2018.pdf` | [NM Science](https://web.ped.nm.gov/bureaus/math-and-science-bureau/nm-stem-ready-science/nm-stem-ready-science-standards/) | [STEM-Ready 2018](https://www.srca.nm.gov/wp-content/uploads/attachments/06.029.0010.pdf) | K–12 | 214 |
+| `ok-math-2022.pdf` | [OK Math](https://oklahoma.gov/education/services/standards-learning/mathematics.html) | [February 2022 (K–7)](https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/mathematics/2022%20OAS%20Math.pdf) | K–7 | 276 |
+| `pa-science-2022.pdf` | [PA Science](https://www.pa.gov/agencies/education/programs-and-services/instruction/elementary-and-secondary-education/curriculum/science/science-standards) | [STEELS 2022](https://files5.pdesas.org/098101110046208014204216076055002229178022119083/Download.ashx?hash=2.2) | K–12 | 289 |
+| `tx-ela-2017-a.pdf` | [TX ELA](https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-110) | [TEKS 2017 (August 2019 update, Subchapter A)](https://tea.texas.gov/laws-and-rules/sboe-rules-tac/sboe-tac-currently-effect/ch110a.pdf) | K–5 | 435 |
+| `tx-ela-2017-b.pdf` | [TX ELA](https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-110) | [TEKS 2017 (August 2019 update, Subchapter B)](https://tea.texas.gov/laws-and-rules/sboe-rules-tac/sboe-tac-currently-effect/ch110b.pdf) | 6–8 | 220 |
+| `tx-math-2012-a.pdf` | [TX Math](https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-111) | [TEKS 2012 (December 2014 update, Subchapter A)](https://tea.texas.gov/laws-and-rules/sboe-rules-tac/sboe-tac-currently-effect/ch111a.pdf) | K–5 | 342 |
+| `tx-math-2012-b.pdf` | [TX Math](https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-111) | [TEKS 2012 (July 2025 update, §§111.26–28, regular courses)](https://tea.texas.gov/laws-and-rules/sboe-rules-tac/sboe-tac-currently-effect/ch111b.pdf) | 6–8 | 196 |
+| `tx-science-2021-a.pdf` | [TX Science](https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-112) | [TEKS 2021 (August 2024 update, Subchapter A)](https://tea.texas.gov/laws-and-rules/sboe-rules-tac/sboe-tac-currently-effect/ch112a.pdf) | K–5 | 329 |
+| `tx-science-2021-b.pdf` | [TX Science](https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-112) | [TEKS 2021 (August 2024 update, Subchapter B)](https://tea.texas.gov/laws-and-rules/sboe-rules-tac/sboe-tac-currently-effect/ch112b.pdf) | 6–8 | 190 |
+| `tx-social-2022-a.pdf` | [TX Social Studies](https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-113) | [TEKS 2022 (August 2024 update, Subchapter A)](https://tea.texas.gov/laws-and-rules/sboe-rules-tac/sboe-tac-currently-effect/ch113a.pdf) | K–5 | 439 |
+| `tx-social-2022-b.pdf` | [TX Social Studies](https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-113) | [TEKS 2022 (August 2024 update, Subchapter B)](https://tea.texas.gov/laws-and-rules/sboe-rules-tac/sboe-tac-currently-effect/ch113b.pdf) | 6–8 | 316 |
+
+- [Tennessee](https://www.tn.gov/sbe/committees-and-initiatives/standards-review/social-studies.html) uses the existing 2017 document through 2026–27. The [reader](../scripts/standards_south.py) adds 618 content standards in 11 courses on pages 120–245. Keep each course prefix. Do not assign a course from the grade alone. Exclude shared practice codes and strand abbreviations. In wrapped lists, read a continuation with the bullet in its own column. On page 243 the final line of W.74 crosses the table border.
+- [Minnesota](../scripts/standards_minnesota.py) uses the benchmark column on pages 10–110. A leading 9 marks the full high school band. The statewide implementation year starts in 2026. Distinguish a repeated group heading from the coded benchmark.
+- [Texas and Oklahoma](../scripts/standards_southern.py) use separate grade and course ranges. In Texas, retain the numbered knowledge statement, lettered expectations and nested Roman details. Exclude reading and speech electives and separate advanced math pathways. In Oklahoma, preserve printed fractions and exponents. The reference stops before Pre-Algebra.
+- [Maine](../scripts/standards_northeast.py) uses its own science wording. Seventeen statements differ from the common topic document. Check K–8 math subparts with their parents. High school math requires separate course review.
+- [New Hampshire](https://gc.nh.gov/rules/state_agencies/ed300.html) names the 2017 edition in Ed 306.36(b). The [2016 board minutes](https://www.education.nh.gov/sites/g/files/ehbemt326/files/inline-documents/state-board-minutes-20161103.pdf#page=2) record adoption of the performance expectations. Compare the indexed publisher document against the [state copy](https://www.education.nh.gov/sites/g/files/ehbemt326/files/inline-documents/standards-science.pdf) before approval.
+- New Mexico requires **both** the two-page state rule and the [common topic PDF](https://www.nextgenscience.org/sites/default/files/AllTopic.pdf) saved as `nm-science-2018-ngss.pdf`. Check the six state additions in section 6.29.10.8. The NM suffix distinguishes two additions from national codes with the same number. A missing or altered companion fails the check.
+- Pennsylvania uses integrated STEELS standards in K–5, then science, environment and ecology in 6–12. The [State Board tables](https://www.pa.gov/agencies/stateboard/resources/regulations--policy/state-academic-standards) differ from six statements in the coded file. The [hold list](../src/lms_agents/tools/standards_sources.py) blocks automatic choices and verified status for those grades. Review 3.3.5.D on page 31, 3.4.K-2.D, 3.4.6-8.G and 3.4.9-12.G on page 36, and 3.5.3-5.B and 3.5.K-2.W in the technology section. Keep each held identifier visible, including when a local copy matches the coded file.
+
 ### Offline evidence
 
 On December 19, 2026 the first 32 publications yielded 10,764 grade-specific wording checks. On December 20, three batches added eight editions covering 80 combinations, twelve editions covering 106, and two ELA editions covering 18. A further twelve editions added 123 combinations and 4,058 grade placements.
 
-The offline checks cover **119 publication references and identifier sets**. The 118 structured editions account for **36,935 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
+The offline checks cover **134 publication references and identifier sets**. The 133 structured editions account for **45,832 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
 
 ### Reproduce the source check
 
-Place local copies of the 54 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
+Place local copies of the 134 named publications and the New Mexico companion in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
 
 ```sh
 python -m scripts.check_standards_sources /path/to/publications
@@ -364,7 +392,7 @@ With a catalog snapshot, select a grade and subject, then **Inspect published co
 
 ## Find missing publication references
 
-Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **1,580 gaps** include 458 in Social Studies, 512 in Math, 350 in ELA and 260 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **1,458 gaps** include 432 in Social Studies, 486 in Math, 341 in ELA and 199 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
 
 ```sh
 python -m scripts.audit_standards --source-gaps --summary
@@ -458,6 +486,23 @@ Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 scien
 
 ### Current public development comparison
 
+Compared with the development snapshot at `1c24473b`, 15 new references and an expanded Tennessee reference cover 122 additional lists. The number of lists with conflicts fell by 19. The 1,226 conflicting lists and 1,458 lists without a publication overlap in 614 cases. No production catalog was queried.
+
+| Development result | With publication | Without publication | Total |
+| --- | ---: | ---: | ---: |
+| Conflicting entries | 612 | 614 | 1,226 |
+| State entries awaiting review | 545 | 745 | 1,290 |
+| National fallback | 13 | 53 | 66 |
+| Unavailable | 24 | 46 | 70 |
+| Total | 1,194 | 1,458 | 2,652 |
+
+- The number of disputed lookups fell from 25,564 to 23,269. Exact published wording resolved 2,168 previous disputes. Another 89 were repeated list labels, 29 were organizing headings and 12 belonged to computing. The expanded kindergarten science comparison in Utah exposed three additional conflicts that remain open.
+- Of the 23,269 remaining disputes, 8,228 have a publication for comparison. High school bands account for 15,996 occurrences across lists with and without publications. Keep the course prefix when reviewing repeated codes.
+- Fourteen of the 63 lists with matching identifiers also match the wording. Review science in Delaware, Maryland, Rhode Island and Vermont (grades 1 and 2), Nebraska (K–2), New Hampshire and New Jersey (grade 2), and Utah kindergarten social studies. The 155 placements still require human confirmation. Alaska, Arizona and Virginia have no pinned core publication.
+- The reader also separates published children from legacy headings in Georgia ELA, Nebraska science and Utah science and social studies. Only a public state framework with explicit parent links and the correct grade, subject and published children qualifies. California and Utah repeated science labels require complete printed code coverage. Missouri computing exclusions require a known domain and code pattern together.
+
+### Previous public comparison
+
 Compared with `93e67f39`, the 23 additional references cover 256 more grade lists. On the same public snapshot 70 lists cleared their last conflict. There are 25,564 disputed code occurrences, down 1,797. Of these, 6,690 have a publication to compare. The 18,874 without a source include 3,169 in K–8 and 15,705 in grades 9–12. No list lost its last entry. No production data was queried.
 
 | Current development result | With publication | Without publication | All |
@@ -506,7 +551,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 43 jurisdictions produced 1,072 candidate lists covering 26,619 records from 118 publication references. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,194 candidate lists covering 31,615 records from 133 publication references. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

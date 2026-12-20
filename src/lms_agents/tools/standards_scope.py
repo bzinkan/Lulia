@@ -46,6 +46,8 @@ _UNCODED = frozenset({"•", "·", "–", "—", "-", "*", "●"})
 # In these older outlines the number or letter restarts under each parent.
 # A short identifier alone is never enough evidence to suppress a row.
 _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
+    ("CA", "Science"): r"LS[1-4]\.[A-D]",
+    ("UT", "Science"): r"[A-Z]\.",
     ("DE", "Science"): r"[A-Z]\.",
     ("MD", "Science"): r"[A-Z]\.",
     ("RI", "Science"): r"\d{1,2}[A-Z]",
@@ -57,6 +59,10 @@ _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
     ("TN", "ELA"): r"[a-z]\)",
 }.items()}
 _GROUPS = {
+    ("NE", "Science"): re.compile(r"SC\.[K1-8]\.\d{1,2}"),
+    ("UT", "Science"): re.compile(r"[K1-8]\.\d"),
+    ("UT", "Social Studies"): re.compile(r"[K1-6]\.\d"),
+    ("GA", "ELA"): re.compile(r"(?:[K1-9]|1[0-2])\.[FLPT]\.[A-Z]+"),
     ("NC", "ELA"): re.compile(r"(?:RL|RI|L|RF|W|SL)\.[K1-8]"),
     ("RI", "ELA"): re.compile(r"(?:RL|RI|L|RF|W|SL)\.[K1-8]"),
     ("OR", "Science"): re.compile(r"(?:[K1-5]|MS|HS)\.(?:LS|PS|ESS|ETS)\d"),
@@ -94,6 +100,12 @@ def repeated_labels(state, grade, subject, rows, cleaned):
             labels[key].append(row)
     omitted = set()
     for key, variants in labels.items():
+        # California's repeated life science DCI labels are support material
+        # within the high school band. Keep every other use of these codes.
+        if (state, subject) == ("CA", "Science") and any(
+                r.get("grade_level") != "9-12" or r.get("domain") != "Disciplinary Core Ideas"
+                for r in variants):
+            continue
         parents = {str(r.get("parent_id") or "") for r in variants}
         if (len(parents) > 1 and "" not in parents and parents <= by_id.keys()
                 and all(r.get("grade_level") == by_id[str(r["parent_id"])].get("grade_level")
@@ -146,6 +158,9 @@ def excluded_reason(row):
     domain = " ".join((row.get("domain") or "").casefold().split())
     if (state == "VT" and code.startswith("H&SS") and domain in {
             "civics, government and society", "physical and cultural geography", "history", "inquiry", "economics"}):
+        return "other_subject_rows"
+    if (state == "MO" and (_COMPUTING.fullmatch(domain) or domain == "networks & the internet")
+            and re.fullmatch(r"(?:[K1-8]|3-5|6-8|9-12)\.(?:AP|CS|DA|IC|NI)\.[A-Z]+\.\d{2}", code)):
         return "other_subject_rows"
     if state in {"MD", "WA"} and (_COMPUTING.fullmatch(domain) or domain == "data analysis"):
         return "other_subject_rows"

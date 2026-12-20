@@ -26,8 +26,9 @@ export function PublicationLinks({ review }) {
         {source && <SourceLink href={source}>View source{fileType && ' (' + fileType + ')'}</SourceLink>}
       </div>
       {transition && <p className="mt-1 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
-        <strong>Edition change</strong> · {transition}{' '}
-        {guidance && <SourceLink href={guidance}>State guidance</SourceLink>}
+        <strong>Source notes</strong> · {transition}{' '}
+        {guidance && guidance !== agency && guidance !== source &&
+          <SourceLink href={guidance}>{review.publication.id === 'nm-science-2018' ? 'NGSS source (PDF)' : 'State guidance'}</SourceLink>}
       </p>}
     </div>
   );

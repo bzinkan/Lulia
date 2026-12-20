@@ -2,7 +2,7 @@
 // It promised every teacher their state's standards. Lulia holds only some states' lists, so it now says which is true.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverageLine, gradeScope, publicationDetails, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
+import { coverageLine, standardCheck, gradeScope, publicationDetails, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
 
 const said = (note) => note.before + note.strong + note.after;
 const LIVE = [{ state_code: 'OH', name: 'Ohio Learning Standards', framework_id: 'f1' }];   // what the live site answers
@@ -112,6 +112,18 @@ test('a code comparison never claims an edition review or credits national fallb
   assert.equal(publicationLine({ publication, status: 'unavailable' }), '');
   assert.doesNotMatch(publicationLine({ publication: { ...publication, matched: 23, missing: [], unexpected: [] },
     status: 'unverified' }), /verified/i);
+});
+
+test('agency disagreement marks the affected code even when the local copy matches one publication', () => {
+  const publication = { expected: 2, matched: 2, missing: [], unexpected: [], matching_wording: 2,
+    source_disagreements: ['3.3.5.D'] };
+  const review = { publication, status: 'unverified', code_checks: { '3.3.5.D': 'sources' } };
+  assert.match(publicationLine(review), /publications disagree on 3\.3\.5\.D/);
+  assert.doesNotMatch(publicationLine(review), /statements match/);
+  assert.match(standardCheck(review, '3.3.5.D'), /Confirm the wording/);
+  assert.equal(standardCheck(review, '3.3.5.A'), '');
+  assert.equal(standardCheck({ ...review, status: 'custom' }, '3.3.5.D'), '');
+  assert.equal(publicationLine({ ...review, status: 'national_fallback' }), '');
 });
 
 test('statement differences merit a warning even when every identifier matches', () => {

@@ -32,9 +32,12 @@ class Batch:
 
     @property
     def title(self):
-        # Same source set always has the same identity, regardless of directory or run date.
-        parts = [(p["id"], p["sha256"], p["edition"]) for p in self.publications]
-        key = hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
+        # A reader can add courses or fix wrapped text without the agency changing
+        # the PDF. Distinguish those revisions while ignoring file and row order.
+        sources = sorted((p["id"], p["sha256"], p.get("companion_sha256", ""), p["edition"],
+                          sorted(p["grades"].items())) for p in self.publications)
+        records = sorted((r["subject"], r["grade_level"], r["code"], r["description"]) for r in self.rows)
+        key = hashlib.sha256(json.dumps([sources, records]).encode()).hexdigest()[:16]
         return f"{self.state} published standards ({key})"
 
 

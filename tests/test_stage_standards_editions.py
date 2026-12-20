@@ -36,6 +36,20 @@ def agency(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_candidate_identity_tracks_grade_scope_and_content_even_when_files_are_unchanged(agency):
+    batch = stage.prepare(agency, "AK")
+    original = batch.title
+    batch.publications.reverse()
+    batch.rows.reverse()
+    assert batch.title == original
+    batch.publications[0]["grades"]["10"] = 1
+    assert batch.title != original
+    del batch.publications[0]["grades"]["10"]
+    assert batch.title == original
+    batch.rows[0]["description"] += " Check the next line."
+    assert batch.title != original
+
+
 def test_preview_and_failed_file_checks_never_open_database(agency, monkeypatch, capsys):
     import json
     monkeypatch.setattr(stage, "get_connection", lambda: pytest.fail("unexpected database call"))

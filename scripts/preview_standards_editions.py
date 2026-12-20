@@ -118,6 +118,7 @@ def preview(name, rows):
         raise ValueError(f"{name}: incomplete grade coverage")
     return {"id": name, "state": publication.state, "subject": publication.subject, "edition": publication.edition,
             "sha256": publication.sha256, "source_url": publication.url, "grades": grades,
+            **({"companion_sha256": publication.companion_sha256} if publication.companion_sha256 else {}),
             "status": "unverified", "distinct_codes": len(set().union(*publication.codes.values()))}
 
 

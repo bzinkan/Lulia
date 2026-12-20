@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Standards by grade and course** (2026-12-20). Added 122 grade lists across eight states, including Tennessee high school courses, and resolved a net 2,295 disputed lookups in the development catalog. Source checks preserve wrapped list items, verify the New Mexico companion document and flag six differences between Pennsylvania publications. No public framework was activated.
+
 - **One-time student slide choices** (2026-12-20). Create honors the API’s introduction and response-space choices for a single student deck. Teachers can revise their instructions when answering which kind of slides they want. The next deck still uses the saved class settings.
 
 - **State standards and source review** (2026-12-20). Teachers can open the state guidance and source document separately, distinguish national fallback from state evidence and read grade bands and edition notices. The public index adds 256 grade lists. The picker separates repeated outline labels from published objectives, filters more misfiled entries and keeps genuine wording conflicts visible. No state edition was activated.

@@ -91,3 +91,59 @@ def test_private_lookup_and_curriculum_do_not_promote_legacy_labels(lists, monke
     with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
         for lookup in (resolve_standard_rows, find_typed):
             assert list(lookup(cur, [code, "A."], **scope)) == [code]
+
+
+@pytest.mark.parametrize("subject, state, heading, code", [
+    ("Science", "UT", "4.1", "4.1.1"),
+    ("Social Studies", "UT", "4.2", "4.2.3"),
+    ("Science", "NE", "SC.4.13", "SC.4.13.4"),
+    ("ELA", "GA", "4.T.T", "4.T.T.1"),
+    ("ELA", "GA", "4.P.AC", "4.P.AC.1"),
+])
+def test_published_children_retain_their_own_code_and_original_scope(monkeypatch, subject, state, heading, code):
+    scope = state, "4", subject
+    parent = row(heading, "Section", state_code=state, subject=subject)
+    objective = child(parent, code, "Compare two examples.")
+    _publish(monkeypatch, *scope, {code: objective["description"]})
+    result, blocked, _ = state_selection(*scope, [parent, objective])
+    assert not blocked and [r["standard_id"] for r in result] == [objective["standard_id"]]
+    assert parent["code"] == heading
+    for extra in [child(parent, heading + ".99", "Not in this publication."),
+                  dict(objective, grade_level="5"), dict(objective, tier="custom", uploaded_by="teacher")]:
+        kept, _, _ = state_selection(*scope, [parent, objective, extra])
+        assert [r["code"] for r in kept] == [heading]
+    _publish(monkeypatch, *scope, {code: objective["description"], heading: "Section"})
+    assert [r["code"] for r in state_selection(*scope, [parent, objective])[0]] == [heading]
+
+
+@pytest.mark.parametrize("state, grade, label, code, domain, span", [
+    ("CA", "10", "LS1.A", "HS-LS1-1", "Disciplinary Core Ideas", "9-12"),
+    ("UT", "3", "a.", "3.2.1", "Archived topics", "3"),
+])
+def test_only_repeated_support_labels_outside_a_complete_public_list_are_omitted(
+        monkeypatch, state, grade, label, code, domain, span):
+    scope = state, grade, "Science"
+    item = row(code, "Use data.", state_code=state, grade_level=span)
+    _publish(monkeypatch, *scope, {code: "Use data."})
+    headings = [row("[1]", title, grade_level=span, state_code=state, domain=domain)
+                for title in ("First", "Second")]
+    a, b = [child(h, label, "Study " + h["description"]) for h in headings]
+    records = [item, *headings, a, b]
+    counts = {}
+    actual = state_selection(*scope, records, counts=counts)
+    assert not actual[1] and counts["legacy_label_keys"] == [label.upper()]
+    assert [r["code"] for r in actual[0]] == [code]
+    assert state_selection(*scope, records[1:])[1] == [label.upper()]
+    if state == "CA":
+        assert state_selection(*scope, records[:-1] + [dict(b, domain="Biology")])[1] == [label]
+
+
+@pytest.mark.parametrize("code,domain", [
+    ("3.AP.A.01", "ALGORITHMS & PROGRAMMING"), ("6-8.NI.NCO.01", "Networks & the Internet"),
+    ("5.DA.S.01", "Data & Analysis")])
+def test_missouri_programming_requires_both_computing_code_and_domain(code, domain):
+    item = row(code, state_code="MO", domain=domain)
+    assert excluded_reason(item) == "other_subject_rows"
+    for fields in [dict(code="5.ESS2.B.1"), dict(domain="Weather"), dict(subject="Computer Science"),
+                   dict(tier="custom"), dict(uploaded_by="teacher")]:
+        assert excluded_reason(dict(item, **fields)) is None

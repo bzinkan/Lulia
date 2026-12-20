@@ -24,7 +24,10 @@ def checked_statements(name, path):
     if publication.wording is None:
         raise ValueError(f"{name}: no structured reference for wording comparison")
     body = _read_pinned(name, path)
-    rows = statements(publication.state, publication.subject, publication.url, body)
+    extra = {}
+    if name == "nm-science-2018":
+        extra["topics"] = path.with_name("nm-science-2018-ngss.pdf").read_bytes()
+    rows = statements(publication.state, publication.subject, publication.url, body, **extra)
     observed = {grade: {canonical_code(code): wording_digest(text) for code, text in group.items()}
                 for grade, group in rows.items()}
     if observed != publication.wording:

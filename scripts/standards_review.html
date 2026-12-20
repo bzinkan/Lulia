@@ -281,8 +281,11 @@ function inspect(button, cell) {
       link.rel = 'noopener noreferrer';
     }
     publicationLink(source.url, 'Open official publication ↗');
+    if (cell.agency_disputes?.length) {
+      add(detail, 'p', 'State publications disagree on ' + cell.agency_disputes.join(', ') + '. Confirm the wording before use.');
+    }
     if (cell.transition) add(detail, 'p', cell.transition);
-    if (cell.guidance) publicationLink(cell.guidance, 'Review transition guidance ↗');
+    if (cell.guidance) publicationLink(cell.guidance, 'Review source notes ↗');
   } else {
     add(detail, 'p', 'No indexed publication for this combination. The state may still have an applicable framework.');
   }

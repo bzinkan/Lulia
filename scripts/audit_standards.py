@@ -162,6 +162,7 @@ def _published_codes(published, evidence, row):
     """Partition only identifiers printed by the agency. Never export a catalog key."""
     missing = set(evidence.get("missing", ()))
     disputed = set(row.get("conflicting_codes", ()))
+    disputed.update(code_key(code) for code in evidence.get("source_disagreements", ()))
     changed = set(evidence.get("different_wording", ()))
     groups = {"disputed": [], "wording": [], "missing": [], "exact": []}
     for code in sorted(published):
@@ -192,6 +193,11 @@ def review_html(result, mode):
             sources[source] = {"edition": pub.edition, "url": pub.info_url or pub.url}
         cell = {"state": key[0], "grade": key[1], "subject": key[2], "source": source,
                 "expected": evidence.get("expected", 0), "status": "not_checked"}
+        if source and evidence.get("source_disagreements"):
+            # Only approved publication identifiers may appear in this offline file.
+            held = PUBLICATIONS[source].codes[key[1]].intersection(evidence["source_disagreements"])
+            if held:
+                cell["agency_disputes"] = sorted(held)
         if evidence.get("transition"):
             cell["transition"] = PUBLICATIONS[source].transition
             cell["guidance"] = PUBLICATIONS[source].guidance

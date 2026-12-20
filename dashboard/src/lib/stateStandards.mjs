@@ -102,6 +102,7 @@ export function publicationDetails(review) {
 export function standardCheck(review, code) {
   if (!['unverified', 'ambiguous'].includes(review?.status)) return '';
   switch (review.code_checks?.[code]) {
+    case 'sources': return 'State publications disagree · Confirm the wording before teaching';
     case 'conflict': return 'Conflicting entries · Check the edition';
     case 'wording': return 'Wording differs from the state publication';
     case 'other': return 'Code absent from this state publication';
@@ -119,10 +120,14 @@ export function publicationLine(review) {
   const match = `${source.matched} of ${source.expected} published codes appear in this list.`;
   const lines = [match];
   if (extra) lines.push(`${extra} other ${extra === 1 ? 'code needs' : 'codes need'} review.`);
+  const disputed = source.source_disagreements;
+  if (Array.isArray(disputed) && disputed.length) {
+    lines.push(`State publications disagree on ${disputed.join(', ')}. Confirm the wording with your curriculum lead.`);
+  }
   const differences = source.different_wording?.length;
   if (differences) {
     lines.push(`The wording differs for ${differences} ${differences === 1 ? 'code' : 'codes'}. Check the state publication before teaching.`);
-  } else if (review.status === 'unverified' && source.matching_wording === source.expected && !extra) {
+  } else if (review.status === 'unverified' && source.matching_wording === source.expected && !extra && !disputed?.length) {
     lines.push('The statements match the source text. Edition review is pending.');
   }
   return lines.join(' ');

@@ -27,6 +27,7 @@ class Publication:
     suffix: str = "pdf"
     info_url: str = ""
     wording: dict[str, dict[str, str]] | None = None
+    companion_sha256: str = ""
 
 
 def _numbered(prefix, counts):
@@ -170,7 +171,12 @@ def _adopted_science():
     for state, (year, agency_url) in data["adoptions"].items():
         wording = {g: dict(index) for g, index in data["wording"].items()}
         transition = guidance = ""
-        if state == "WA":
+        if state == "NH":
+            transition = ("New Hampshire names the 2017 edition in Ed 306.36(b). "
+                          "Compare the performance expectations with the state copy before use.")
+            guidance = ("https://www.education.nh.gov/sites/g/files/ehbemt326/files/inline-documents/"
+                        "standards-science.pdf")
+        elif state == "WA":
             transition = ("Washington begins implementing revised science standards in 2027–28. "
                           "They are required in 2028–29. Check your district's edition.")
             guidance = "https://ospi.k12.wa.us/sites/default/files/2026-10/bulletin-035-26.pdf"
@@ -201,6 +207,16 @@ def _references(publications):
 REFERENCE = _references(PUBLICATIONS)
 
 
+# These STEELS statements differ from the corresponding State Board tables.
+# Keep their printed identifiers in comparisons, but do not use them to decide
+# between descriptions or to certify a list. See docs/STANDARDS_REVIEW.md.
+SOURCE_DISAGREEMENTS = {
+    "pa-science-2022": frozenset({
+        "3.3.5.D", "3.4.K-2.D", "3.4.6-8.G", "3.4.9-12.G", "3.5.3-5.B", "3.5.K-2.W",
+    }),
+}
+
+
 def comparison(state, grade, subject, codes, *, rows=None):
     name = REFERENCE.get((state, grade, subject))
     if not name:
@@ -212,6 +228,8 @@ def comparison(state, grade, subject, codes, *, rows=None):
     result = {"id": name, "source_url": source.url, "edition": source.edition,
               "expected": len(expected), "matched": len(expected & actual),
               "missing": sorted(expected - actual), "unexpected": sorted(actual - expected)}
+    if disputed := expected.intersection(SOURCE_DISAGREEMENTS.get(name, ())):
+        result["source_disagreements"] = sorted(disputed)
     if source.info_url:
         result["info_url"] = source.info_url
     if source.wording is not None:

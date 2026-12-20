@@ -1,4 +1,4 @@
-"""Offline readers for Tennessee's grade-specific publications. No high school course inference."""
+"""Offline readers for Tennessee's grade-specific publications. High school content retains its course code."""
 from __future__ import annotations
 
 import re
@@ -104,6 +104,25 @@ def _math(body):
         raise ValueError("Check Tennessee mathematics totals")
 
 
+def _content_lines(lines):
+    """Keep wrapped bullet text with its own column, preserving printed bullet order."""
+    items = []
+    anchors = sorted({round(x) for x, _, text in lines if text.startswith("•")})
+    current = {}
+    for x, _, text in lines:
+        if text.startswith("•"):
+            current[round(x)] = len(items)
+            items.append([text])
+        elif not current:
+            items.append([text])
+        else:
+            column = max((a for a in anchors if a <= round(x)), default=None)
+            if column not in current:
+                raise ValueError("Check Tennessee list continuation")
+            items[current[column]].append(text)
+    return [part for item in items for part in item]
+
+
 def _social(body):
     counts = dict.fromkeys(_GRADES, 0)
     for grade, page, lines, rules in _pages(body, zip(_GRADES, _SOCIAL, strict=True), borders=True):
@@ -118,14 +137,66 @@ def _social(body):
             if top is None or bottom is None or code != f"{grade}.{counts[grade]:02d}":
                 raise ValueError(f"Check social studies numbering and table borders on page {page}")
             # From grade three, the final column contains subject strand abbreviations.
-            words = [text for left, y, text in lines
-                     if top < y < bottom and 145 < left < (720 if grade in "K12" else 650)]
+            words = _content_lines([(left, y, text) for left, y, text in lines
+                                    if top < y < bottom and 145 < left < (720 if grade in "K12" else 650)])
             if not words:
                 raise ValueError(f"Missing social studies statement for {code}")
             # In 5.24 and 5.35 the line-wrapped statute citation uses a soft hyphen.
             yield (grade,), code, _join(words).replace("49-6\xad 1028", "49-6-1028")
     if tuple(counts.values()) != (20, 26, 32, 31, 41, 54, 62, 65, 75):
         raise ValueError("Check Tennessee social studies totals")
+    for course, (first, last, total) in _COURSES.items():
+        pages = _pages(body, [(course, (first, last))], borders=True)
+        yield from _course_rows(pages, course, total)
+
+
+# Content only. The six shared practice identifiers recur in each course.
+_COURSES = {
+    "AAH": (120, 127, 52), "AH": (131, 139, 60), "CI": (143, 146, 27),
+    "E": (150, 155, 50), "P": (159, 167, 61), "S": (171, 175, 32),
+    "TN": (179, 189, 64), "GC": (193, 199, 35), "US": (203, 219, 95),
+    "WG": (223, 230, 53), "W": (234, 245, 89),
+}
+
+# The PDF text layer joins these four strand labels to the content column.
+_STRAND_ENDS = {"TN.48": " C, E, H, P,", "US.44": " C, E, H, P",
+                "WG.40": " C, E, G, H,", "W.38": " C, E, G, H,"}
+
+
+def _course_rows(pages, course, total):
+    count = 0
+    for _, page, lines, rules in pages:
+        for x, center, code in lines:
+            if x >= 145 or not re.fullmatch(r"[A-Z]+\.\d{2}", code):
+                continue
+            count += 1
+            top = max((y for y in rules if y < center), default=None)
+            bottom = min((y for y in rules if y > center), default=None)
+            if top is None or bottom is None or code != f"{course}.{count:02d}":
+                raise ValueError(f"Check Tennessee course and table on page {page}")
+            # On page 243 the final line of W.74 extends below its border.
+            if code == "W.74":
+                bottom += 4
+            if code == "W.75":
+                top += 4
+            parts = _content_lines([(left, y, text) for left, y, text in lines
+                                    if top < y < bottom and 145 < left < 650])
+            text = _join(parts)
+            if code in _STRAND_ENDS:
+                suffix = _STRAND_ENDS[code]
+                if not text.endswith(suffix):
+                    raise ValueError(f"Check strand placement for {code}")
+                text = text.removesuffix(suffix)
+            if not text or (code == "W.74" and not text.endswith("Yugoslavia")):
+                raise ValueError(f"Check content for {code}")
+            # Only join a hyphen at a physical line break. Preserve spaced pairs in S.30.
+            text = text.replace("\xad ", "-")
+            for part in parts[:-1]:
+                if part.endswith("-"):
+                    text = text.replace(part + " ", part)
+            yield ("9", "10", "11", "12"), code, text
+    if count != total:
+        raise ValueError(f"Check {course} content count")
 
 
 _ELA_PAGES = (21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 34, 35, 36, 38, 39, 41,

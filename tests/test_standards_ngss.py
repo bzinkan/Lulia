@@ -11,14 +11,16 @@ from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, _ref
 def test_adoption_scope_and_editions_are_jurisdiction_specific():
     names = {name for name in PUBLICATIONS if "-ngss-" in name}
     assert names == {"ct-ngss-2015", "dc-ngss-2013", "de-ngss-2013", "hi-ngss-2016", "md-ngss-2013",
-                     "ri-ngss-2013", "vt-ngss-2013", "wa-ngss-2013"}
-    assert len({PUBLICATIONS[n].info_url for n in names}) == 8
+                     "nh-ngss-2016", "ri-ngss-2013", "vt-ngss-2013", "wa-ngss-2013"}
+    assert len({PUBLICATIONS[n].info_url for n in names}) == 9
     for name in names:
         pub = PUBLICATIONS[name]
         assert len(pub.codes) == 13 and sum(map(len, pub.codes.values())) == 551
         assert all(REFERENCE[pub.state, g, "Science"] == name for g in pub.codes)
         assert {g for g, codes in pub.codes.items() if "3-5-ETS1-1" in codes} == {"3", "4", "5"}
         assert "MS-ESS1-4" in pub.codes["6"] and "MS-ESS1-4" not in pub.codes["9"]
+    nh = comparison("NH", "6", "Science", [])
+    assert "2017" in nh["transition"] and "education.nh.gov" in nh["guidance_url"]
     assert "2028" in comparison("WA", "12", "Science", [])["transition"]
     assert "transition" not in comparison("VT", "12", "Science", [])
     assert "transition" not in comparison("OH", "12", "ELA", [])

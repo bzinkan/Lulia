@@ -19,6 +19,8 @@ from scripts.standards_new_england import READERS as NEW_ENGLAND_READERS
 from scripts.standards_ohio import OHIO_READERS
 from scripts.standards_oklahoma import ok_ela_2021
 from scripts.standards_south import SOUTH_READERS
+from scripts.standards_southern import SOUTHERN_READERS
+from scripts.standards_minnesota import MINNESOTA_READERS
 from scripts.standards_gulf import GULF_READERS
 from scripts.standards_indiana import INDIANA_READERS
 from scripts.standards_appalachia import APPALACHIA_READERS
@@ -28,7 +30,7 @@ from scripts.standards_coastal import COASTAL_READERS
 from scripts.standards_northeast import NORTHEAST_READERS
 from scripts.standards_plains import PLAINS_READERS
 from scripts.standards_west import WEST_READERS
-from scripts.standards_ngss import ngss
+from scripts.standards_ngss import new_mexico, ngss
 from scripts.standards_midwest import MIDWEST_READERS
 from scripts.standards_virginia import VIRGINIA_READERS
 from scripts.standards_western import WESTERN_READERS
@@ -790,6 +792,8 @@ _SUBJECT_READERS = {
     **NEW_ENGLAND_READERS,
     **OHIO_READERS,
     **SOUTH_READERS,
+    **SOUTHERN_READERS,
+    **MINNESOTA_READERS,
     **GULF_READERS,
     **INDIANA_READERS,
     **APPALACHIA_READERS,
@@ -821,9 +825,11 @@ _SUBJECT_READERS = {
 }
 
 
-def statements(state, subject, url, body):
+def statements(state, subject, url, body, *, topics=None):
     """Return the explicitly covered grades, preserving band membership and source wording."""
-    if subject == "Science" and url == "https://www.nextgenscience.org/sites/default/files/AllTopic.pdf":
+    if (state, subject) == ("NM", "Science"):
+        rows = new_mexico(body, topics)
+    elif subject == "Science" and url == "https://www.nextgenscience.org/sites/default/files/AllTopic.pdf":
         from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
 
         name = REFERENCE.get((state, "K", subject))
