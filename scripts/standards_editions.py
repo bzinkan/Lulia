@@ -14,7 +14,10 @@ from zipfile import ZipFile
 
 from scripts.standards_atlantic import READERS as ATLANTIC_READERS
 from scripts.standards_dakota import DAKOTA_READERS
+from scripts.standards_new_england import READERS as NEW_ENGLAND_READERS
 from scripts.standards_ohio import OHIO_READERS
+from scripts.standards_south import SOUTH_READERS
+from scripts.standards_west import WEST_READERS
 
 
 GRADES = ("K", *(str(g) for g in range(1, 13)))
@@ -767,7 +770,10 @@ def _minnesota_ela(body):
 _SUBJECT_READERS = {
     **ATLANTIC_READERS,
     **DAKOTA_READERS,
+    **NEW_ENGLAND_READERS,
     **OHIO_READERS,
+    **SOUTH_READERS,
+    **WEST_READERS,
     ("DC", "Social Studies"): _dc_social,
     ("MN", "ELA"): _minnesota_ela,
     ("IA", "Science"): _iowa_science,

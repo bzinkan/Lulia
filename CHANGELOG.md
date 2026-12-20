@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Compare competing standards with agency publications** (2026-12-20). Curriculum shows when one entry matches the published wording for the grade and code. Automatic planning skips unresolved conflicts. Lesson plans keep subparts tied to the selected standard and teacher.
+- **Twelve more standards references** (2026-12-20). Added 106 grade and subject combinations from Connecticut, Idaho, Massachusetts, Rhode Island, Tennessee and Utah. The index now covers 543 combinations. Adding a reference does not activate a catalog.
+
 - **Grade ranges in standards search** (2026-12-20). Reversed ranges such as `1-K` and `1-Pre-K` no longer appear as grades 1 through 12. Search, curriculum planning, course lists and the audit now recognize the same documented upper endpoints. The original records remain available for review.
 
 - **Review a standard before choosing it** (2026-12-20). Curriculum can filter standards with conflicting entries, different wording or codes absent from the indexed publication. The state pickers flag differences beside each affected standard and keep conflicting entries out of new selections. The selection dialog offers a retry when a request fails.

@@ -25,6 +25,13 @@ export default function StandardsCoverage({ review }) {
         </a></>}
       </p>
       {summary && <p>{summary}</p>}
+      {review.source_matches?.length > 0 && publication && (
+        <details>
+          <summary className="cursor-pointer font-bold">Wording matched to the publication ({review.source_matches.length})</summary>
+          <p>These codes had competing entries. Only one entry per code matched the published wording. The edition still needs review.</p>
+          <p className="max-h-24 overflow-y-auto break-words" tabIndex={0}>{review.source_matches.join(', ')}</p>
+        </details>
+      )}
       {review.conflicting_codes?.length > 0 && (
         <details>
           <summary className="cursor-pointer font-bold">Codes to check</summary>

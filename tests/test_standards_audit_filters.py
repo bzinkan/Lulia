@@ -33,6 +33,30 @@ def test_teacher_checks_follow_display_codes_and_never_apply_state_rules_to_othe
         assert "code_checks" not in classroom_coverage("OH", "4", "Math", [dict(row, tier=tier)])
 
 
+def test_only_one_exact_public_wording_can_resolve_a_duplicate(monkeypatch):
+    from dataclasses import replace
+    from src.lms_agents.tools.standards_coverage import publication_choice
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, wording_digest
+
+    src = PUBLICATIONS["oh-math-2017"]
+    one = _row(state_code="OH", grade_level="4", subject="Math", code="4.OA.1", description="Compare 2.5.")
+    two = dict(one, standard_id="s2", description="Compare 25.")
+    monkeypatch.setitem(PUBLICATIONS, "oh-math-2017",
+                        replace(src, wording={"4": {one["code"]: wording_digest(one["description"])}}))
+    def choose(*rows):
+        return publication_choice("OH", "4", "Math", rows)
+    assert choose(two, one) == choose(one, two) == one
+    assert choose(two, one, dict(one, standard_id="duplicate")) is None
+    for changes in ({"state_code": "IL"}, {"grade_level": "4-5"}, {"code": "CCSS.Math.Content.4.OA.1"},
+                    {"subject": "Science"}, {"tier": "custom"}, {"framework_id": "another"},
+                    {"uploaded_by": "owner"}, {"description": "Compare 2.5!"}):
+        assert choose(two, dict(one, **changes)) is None
+    report = audit.inventory([two, one], {})
+    cell = next(c for c in report["cells"] if c["key"] == "OH/4/Math")
+    assert cell["status"] == "unverified" and cell["source_matches"] == ["4.OA.1"]
+    assert cell["publication"]["matching_wording"] == 1
+
+
 def test_fixture_activation_is_independent_of_the_review_receipt(monkeypatch):
     # Isolate the human review rule from new publications added to the index.
     monkeypatch.delitem(audit.REFERENCE, ("AL", "3", "Science"), raising=False)

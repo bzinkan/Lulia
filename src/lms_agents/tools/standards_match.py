@@ -65,7 +65,7 @@ def code_key(code: str) -> str:
 
 
 def resolve_standard_rows(
-    cur: Any, codes, *, teacher_id, state_code, grade, subject, allow_other_grade=False,
+    cur: Any, codes, *, teacher_id, state_code, grade, subject, allow_other_grade=False, disputed=None,
 ) -> dict[str, dict]:
     """Resolve printed codes only inside the applicable frameworks.
 
@@ -98,8 +98,10 @@ def resolve_standard_rows(
             row = dict(row)
         else:
             row = dict(zip((field[0] for field in cur.description), row))
-        label = grade_label(row.get("grade_level"))
-        if label and row["tier"] != "custom" and grade_span(label) is None and re.match(r"^(?:[Kk]|\d+)[–—-]", label):
+        label = row.get("grade_level")
+        if row["tier"] == "custom":
+            label = grade_label(label)
+        elif grade and grade_span(label) is None and label != grade:
             # A malformed range is not evidence for a borrowed grade either.
             continue
         fit = (not grade or (not label and row["tier"] == "custom")
@@ -109,16 +111,22 @@ def resolve_standard_rows(
         rank = (not fit, {"custom": 0, "state": 1, "national": 2}[row["tier"]])
         buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
 
+    from src.lms_agents.tools.standards_coverage import publication_choice
+
     resolved = {}
     for spelled, key in wanted.items():
         if ranks := buckets.get(key):
             candidates = ranks[min(ranks)]
-            # Same wording duplicated inside one framework is harmless. Distinct
-            # framework IDs or meanings need an explicit selection.
-            identities = {(r.get("framework_id"), r.get("grade_level"), r.get("subject"),
+            # Identical text in overlapping bands of a single framework agrees
+            # for this grade. Retain the band when borrowing or outside a grade.
+            identities = {(r.get("framework_id"), r.get("grade_level") if not grade or min(ranks)[0] else None, r.get("subject"),
                            " ".join(r["description"].split())) for r in candidates}
             if len(identities) == 1:
                 resolved[spelled] = min(candidates, key=lambda r: str(r.get("standard_id")))
+            elif choice := publication_choice(scope, grade, discipline, candidates):
+                resolved[spelled] = choice
+            elif disputed is not None:
+                disputed.add(key)
     return resolved
 
 
@@ -374,6 +382,15 @@ def rank_topic_candidates(
         # No word of the topic appears in the pool: stage 2 picks from the
         # best-ranked codes of the pool instead.
         rows = fetch(require_hit=False, pool_size=MATCH_HAIKU_POOL)
+
+    if rows and state_code and grade and subject:
+        # A keyword hit can find only one side of a conflict. Check the whole
+        # class scope before sending candidates to the writer or returning hits.
+        resolved = resolve_standard_rows(cur, [r["code"] for r in rows], teacher_id=teacher_id,
+                                         state_code=state_code, grade=grade, subject=subject)
+        rows = [r for r in rows if (match := resolved.get(r["code"]))
+                and match["tier"] == r["tier"]
+                and " ".join((r.get("description") or "").split()) == " ".join(match["description"].split())]
 
     # A framework that adopted a standard verbatim under its own code scheme
     # would otherwise show the same sentence twice; keep the first spelling.
@@ -656,6 +673,13 @@ def match_topic(
                 cur, topic, subject=subject, teacher_id=teacher_id, limit=limit, **scope,
             )
             fit = fitting_rows(rows, fb_stems)
+            if cur is not None and fit and state_code and grade and subject:
+                # Do not reintroduce a disputed local code by borrowing the
+                # same code from a nearby grade or a national NGSS result.
+                blocked = set()
+                resolve_standard_rows(cur, [r["code"] for r in fit], teacher_id=teacher_id,
+                                      state_code=state_code, grade=grade, subject=subject, disputed=blocked)
+                fit = [r for r in fit if code_key(r["code"]) not in blocked]
             if fit:
                 matches = fit[:limit]
                 note["used"] = used

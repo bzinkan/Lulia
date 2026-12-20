@@ -11,7 +11,7 @@ import sys
 
 from src.lms_agents.tools.curriculum_units import clean_standards
 from src.lms_agents.tools.grade_levels import grade_span
-from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, reviews
+from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, reviews, state_selection
 from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison
 from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS
 
@@ -47,9 +47,13 @@ def catalog_rows(conn, candidate):
 
 
 def _analyze(state, grade, subject, rows, receipts):
-    cleaned = clean_standards(rows, subject)
+    if state:
+        cleaned, conflicts, matched = state_selection(state, grade, subject, rows)
+    else:
+        cleaned = clean_standards(rows, subject)
+        conflicts, matched = conflicting_codes(cleaned, rows), []
     result = coverage_for(state, grade, subject, cleaned, receipts=receipts,
-                          conflicts=conflicting_codes(cleaned, rows))
+                          conflicts=conflicts, source_matches=matched)
     ids = {s["standard_id"] for s in cleaned}
     result["missing_embeddings"] = sum(1 for r in rows if str(r["standard_id"]) in ids and not r.get("embedded"))
     result["frameworks"] = sorted(set(r["framework_id"] for r in cleaned if r["framework_id"]))
@@ -169,6 +173,7 @@ def review_html(result, mode):
             cell["guidance"] = PUBLICATIONS[source].guidance
         if mode != "none":
             cell.update(status=row["status"], count=row["count"], matched=evidence.get("matched", 0),
+                        conflicts=len(row.get("conflicting_codes", ())), resolved=len(row.get("source_matches", ())),
                         wording=evidence.get("matching_wording", 0), missing=len(evidence.get("missing", ())),
                         unexpected=len(evidence.get("unexpected", ())), changed=len(evidence.get("different_wording", ())))
         cells.append(cell)

@@ -25,7 +25,11 @@ def test_pinned_scope_and_exclusions():
         "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208,
         "ia-science-2025": 228, "ia-social-2026": 277, "mi-science-2015": 215,
         "dc-social-2023": 460, "mn-ela-2020": 490, "oh-science-2018": 74, "oh-social-2018": 166,
-        "nd-ela": 334, "nd-social": 52, "nj-social-2020": 263, "or-social-2024": 311}
+        "nd-ela": 334, "nd-social": 52, "nj-social-2020": 263, "or-social-2024": 311,
+        "ct-social-2024": 342, "ma-science-2016": 152, "ri-social-2023": 160,
+        "tn-social-2017": 406, "tn-math-2021": 231, "tn-ela-2019": 86, "tn-science-2022": 176,
+        "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151,
+        "id-science-2022": 197, "id-social-2025": 137}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -389,9 +393,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 437
-    assert len({s for s, _, _ in REFERENCE}) == 18
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 13931
+    assert len(REFERENCE) == 543
+    assert len({s for s, _, _ in REFERENCE}) == 24
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 16735
     assert comparison("CO", "9", "Math", []) is None
     assert "SC.MS.3.11" in PUBLICATIONS["co-science"].codes["8"] - PUBLICATIONS["co-science"].codes["9"]
     assert "1.ETS1.1" in PUBLICATIONS["or-science"].codes["1"] - PUBLICATIONS["or-science"].codes["K"]

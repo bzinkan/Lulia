@@ -23,7 +23,7 @@ from typing import Any, Optional
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.standards_match import (
-    CODE_KEY_SQL, STATE_NAMES, code_key, fitting_rows, grade_phrase, match_stems, standards_subject,
+    CODE_KEY_SQL, STATE_NAMES, code_key, fitting_rows, grade_phrase, match_stems, resolve_standard_rows, standards_subject,
 )
 
 log = logging.getLogger(__name__)
@@ -113,7 +113,7 @@ def find_typed(cur: Any, codes: list[str], *, state_code: Optional[str], subject
                    s.grade_level, s.subject, f.tier, f.state_code
               FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
              WHERE f.is_active = true
-               AND ((f.tier = 'state' AND f.state_code = %s) OR f.tier = 'national'
+               AND (((f.tier = 'state' AND f.state_code = %s OR f.tier = 'national') AND f.uploaded_by IS NULL)
                     OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
                AND ({CODE_KEY_SQL} = ANY(%s) OR {_SHORT_KEY_SQL} = ANY(%s))
              ORDER BY s.standard_id""",
@@ -121,23 +121,35 @@ def find_typed(cur: Any, codes: list[str], *, state_code: Optional[str], subject
     )
     rows = [dict(r) for r in cur.fetchall()]
     wanted_subject = standards_subject(subject)
+    resolved = resolve_standard_rows(cur, [r["code"] for r in rows], teacher_id=teacher_id,
+                                     state_code=state_code, grade=grade, subject=subject, allow_other_grade=True)
+    from src.lms_agents.tools.curriculum_units import grade_fits
     tiers = {"custom": 0, "state": 1, "national": 2}
     found: dict[str, dict] = {}
     for code, keys in by_code.items():
         def rank(row: dict) -> tuple:
             k, short = row["code_key"], row["short_key"]
             near = keys.index(k) if k in keys else len(keys) + keys.index(short)
-            return (tiers.get(row["tier"], 3), row["subject"] != wanted_subject, near, str(row["standard_id"]))
-        mine = [r for r in rows if r["code_key"] in keys or r["short_key"] in keys]
+            return (not grade_fits(row["grade_level"], grade), tiers.get(row["tier"], 3),
+                    row["subject"] != wanted_subject, near)
+        # Choose the applicable tier before filtering conflicts. Otherwise an
+        # unresolved exact state code can disappear in favor of a national alias.
+        mine = [r for r in rows if (r["code_key"] in keys or r["short_key"] in keys)
+                and (not wanted_subject or r["subject"] == wanted_subject
+                     or (r["tier"] == "custom" and not r["subject"]))]
         if mine:
-            found[code] = min(mine, key=rank)
+            best = min(map(rank, mine))
+            choices = [r for r in mine if rank(r) == best and r["code"] in resolved
+                       and str(resolved[r["code"]]["standard_id"]) == str(r["standard_id"])]
+            if len(choices) == 1:
+                found[code] = choices[0]
     return found
 
 
 def catalog(*, state_code: Optional[str], subject: Optional[str], grade: Optional[str],
             teacher_id: Optional[str]) -> list[dict]:
     """The closed list a topic is matched to: the teacher's own uploads, then the state's, each with its lettered parts.
-    Empty when Lulia does not have the state's list. Reads on its own connection, so a failure never spoils the turn's."""
+    Teacher uploads remain available when the public list has no usable matches."""
     from psycopg2.extras import RealDictCursor
 
     from src.lms_agents.tools.curriculum_units import _fetch_rows, is_real_code
@@ -145,22 +157,32 @@ def catalog(*, state_code: Optional[str], subject: Optional[str], grade: Optiona
     from src.lms_agents.tools.db import get_connection
     from src.lms_agents.tools.lesson_standards import _with_parts
 
-    if not (state_code and subject and grade):
+    if not (subject and grade and (state_code or teacher_id)):
         return []
-    found = grade_catalog(state_code, str(grade), subject)
-    if found["fallback"] or not found["standards"]:
+    found = grade_catalog(state_code, str(grade), subject) if state_code else None
+    public = found["standards"] if found and not found["fallback"] else []
+    if not public and not teacher_id:
         return []
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         uploads = _fetch_rows(cur, str(grade), subject, "f.tier = 'custom' AND f.uploaded_by = %s::uuid",
                               (teacher_id,)) if teacher_id else []
-        own = [{"code": r["code"], "tier": "custom", "description": re.sub(r"\s+", " ", r["description"] or "").strip(),
-                "grade": r["grade_level"] or str(grade), "domain": r.get("domain") or "", "other_grade": False}
-               for r in uploads if is_real_code(r["code"])]
-        seen = {o["code"] for o in own}
-        listed = own + [x for x in found["standards"] if x["code"] not in seen]
-        return _with_parts(cur, {"state_code": state_code, "standards": listed})["standards"]
+        from src.lms_agents.tools.standards_coverage import conflicting_codes
+        entries = [r for r in uploads if is_real_code(r["code"])]
+        seen = {code_key(r["code"]) for r in entries}
+        blocked = set(conflicting_codes(entries, entries))
+        own = {}
+        for row in entries:
+            key = code_key(row["code"])
+            text = " ".join((row.get("description") or "").split())
+            if key in blocked or not text or key in own:
+                continue
+            own[key] = {"code": row["code"], "tier": "custom", "description": text,
+                        "standard_id": str(row["standard_id"]), "grade": row["grade_level"] or str(grade),
+                        "domain": row.get("domain") or "", "other_grade": False}
+        listed = list(own.values()) + [x for x in public if code_key(x["code"]) not in seen]
+        return _with_parts(cur, {"state_code": state_code, "subject": subject, "standards": listed})["standards"]
     finally:
         cur.close()
         conn.close()
@@ -173,7 +195,7 @@ def _pick(topic: str, standards: list[dict], *, grade: str, subject: str, teache
 
     if client is None and not llm_api_key():
         return None
-    memo = (topic.casefold(), grade, subject, tuple((s["code"], s.get("standard_id")) for s in standards))
+    memo = (teacher_id, topic.casefold(), grade, subject, tuple((s["code"], s.get("standard_id")) for s in standards))
     if memo in _MEMO:
         return list(_MEMO[memo])
     listing = "\n".join(

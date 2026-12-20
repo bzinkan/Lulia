@@ -107,7 +107,7 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
             return base
         loaded = course_catalog(cur, info["teacher_id"], class_id, state) if info.get("course_id") else None
         if loaded is None:
-            loaded = load_state_units(state, grade, subject)
+            loaded = load_state_units(state, grade, subject, for_review=True)
         standards = [s for unit in loaded["units"] for s in unit["standards"]]
         cover = coverage(cur, class_id, str(info["teacher_id"]), [s["code"] for s in standards]) if standards else {}
     finally:
@@ -116,7 +116,8 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
     units = [{"unit_id": unit["unit_id"], "name": unit["name"], "strand": unit["strand"],
               "standards": [_view(s, cover) for s in unit["standards"]]} for unit in loaded["units"]]
     review = classroom_coverage(state, grade, loaded.get("subject") or subject, standards,
-                                course=loaded.get("course_name"), conflicts=loaded.get("conflicting_codes"))
+                                course=loaded.get("course_name"), conflicts=loaded.get("conflicting_codes"),
+                                source_matches=loaded.get("source_matches"))
     return {**base, "coverage": review, "available_tier": loaded.get("available_tier"), "is_fallback": loaded["is_fallback"], "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
 
 

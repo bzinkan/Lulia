@@ -308,19 +308,25 @@ def standard_wordings(
     return {code: detail["description"] for code, detail in details.items()}
 
 
-def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
+def load_state_units(state_code: str, grade_level: str, subject: str, *, for_review: bool = False) -> dict:
     """The units a teacher can choose from. A state that is not loaded falls back to Common Core and says so."""
     canonical = standards_subject(subject) or subject
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        from src.lms_agents.tools.standards_coverage import conflicting_codes
+        from src.lms_agents.tools.standards_coverage import state_selection
+        from src.lms_agents.tools.standards_match import code_key
         raw = _fetch_rows(cur, grade_level, subject, "f.tier = 'state' AND f.state_code = %s", (state_code,))
-        standards = clean_standards(raw, canonical)
-        conflicts = conflicting_codes(standards, raw)
+        standards, conflicts, matches = state_selection(state_code, grade_level, canonical, raw)
         note = None
         is_fallback = False
-        if not standards:
+        if conflicts and not for_review:
+            # Keep the complete shelf for inspection, never teach an arbitrary
+            # variant or silently substitute a national list for a disputed code.
+            blocked = set(conflicts)
+            standards = [s for s in standards if code_key(s["code"]) not in blocked]
+            note = "Some state codes have conflicting entries. Review them in Curriculum before using them."
+        elif not standards:
             # Two different things: Lulia has none of this state's standards, or it has the state and
             # found nothing for this grade and subject. Only the first is said about the whole state.
             missing = state_is_loaded(cur, state_code) is False
@@ -347,6 +353,7 @@ def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
         "framework_name": standards[0]["framework_name"] if standards else None,
         "is_fallback": is_fallback,
         "conflicting_codes": conflicts,
+        "source_matches": matches,
         "note": note,
         "full_year_available": 0 < len(standards) <= MAX_FULL_YEAR_STANDARDS,
         "standards": standards,

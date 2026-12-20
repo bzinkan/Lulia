@@ -12,8 +12,8 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from src.lms_agents.tools.grade_levels import grade_label
-from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code, comparison
+from src.lms_agents.tools.grade_levels import grade_label, grade_span, grade_to_int
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code, comparison, wording_digest
 
 
 @lru_cache(maxsize=1)
@@ -49,11 +49,61 @@ def conflicting_codes(standards, raw_rows):
     return sorted(key for key, meanings in variants.items() if len(meanings) > 1)
 
 
-def classroom_coverage(state, grade, subject, standards, *, course=None, conflicts=None):
+def publication_choice(state, grade, subject, candidates):
+    """Resolve competing text only inside one public framework, grade label and exact code.
+
+    Multiple aliases, course bands, teacher selections and edition boundaries
+    require separate decisions. A matching sentence cannot identify its edition.
+    """
+    grade = grade_label(grade)
+    source = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
+    if not source or not source.wording or len(candidates) < 2:
+        return None
+    scopes = {(str(r.get("code") or "").strip(), r.get("framework_id"), r.get("grade_level")) for r in candidates}
+    if len(scopes) != 1:
+        return None
+    code, framework, label = scopes.pop()
+    span = grade_span(label)
+    if not framework or not span or not span[0] <= grade_to_int(grade) <= span[1]:
+        return None
+    if any(r.get("tier") != "state" or r.get("state_code") != state or r.get("subject") != subject
+           or r.get("uploaded_by") is not None or not r.get("standard_id") for r in candidates):
+        return None
+    expected = source.wording.get(grade, {}).get(canonical_code(code))
+    matches = [r for r in candidates if wording_digest(r.get("description")) == expected]
+    return matches[0] if len(matches) == 1 else None
+
+
+def state_selection(state, grade, subject, rows):
+    """Apply the same source comparison in the audit, Curriculum and new planning lists."""
+    from src.lms_agents.tools.curriculum_units import clean_standards
+    from src.lms_agents.tools.standards_match import code_key
+
+    cleaned = clean_standards(rows, subject)
+    conflicts = conflicting_codes(cleaned, rows)
+    if not conflicts or (state, grade_label(grade), subject) not in REFERENCE:
+        return cleaned, conflicts, []
+    variants = {key: [] for key in conflicts}
+    for row in rows:
+        key = code_key(row["code"])
+        if key in variants:
+            variants[key].append(row)
+    preferred = {str(choice["standard_id"]): key for key, group in variants.items()
+                 if (choice := publication_choice(state, grade, subject, group))}
+    if not preferred:
+        return cleaned, conflicts, []
+    # Never reintroduce a heading, practice, support or excluded lettered part.
+    selected = clean_standards(rows, subject, preferred_ids=set(preferred))
+    resolved = {preferred[r["standard_id"]] for r in selected if r["standard_id"] in preferred}
+    return selected, sorted(set(conflicts) - resolved), sorted(resolved)
+
+
+def classroom_coverage(state, grade, subject, standards, *, course=None, conflicts=None, source_matches=None):
     """Explain differences next to the displayed codes without saving flags in lesson content."""
     from src.lms_agents.tools.standards_match import code_key
 
-    review = coverage_for(state, grade, subject, standards, course=course, conflicts=conflicts)
+    review = coverage_for(state, grade, subject, standards, course=course, conflicts=conflicts,
+                          source_matches=source_matches)
     if course or review["status"] not in {"ambiguous", "unverified"}:
         return review
     publication = review.get("publication", {})
@@ -74,7 +124,7 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
     return {**review, "code_checks": checks} if checks else review
 
 
-def coverage_for(state, grade, subject, standards, *, receipts=None, course=None, conflicts=None):
+def coverage_for(state, grade, subject, standards, *, receipts=None, course=None, conflicts=None, source_matches=None):
     """Used both by Curriculum and the read-only operator report. No student or teacher data."""
     grade = grade_label(grade)
     key = f"{state}/{grade}/{subject}" + (f"/{course}" if course else "")
@@ -86,6 +136,8 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
             base["publication"] = publication
     if not standards:
         return {**base, "status": "unavailable"}
+    if source_matches:
+        base["source_matches"] = source_matches
     if conflicts:
         return {**base, "status": "ambiguous", "conflicting_codes": conflicts}
     tiers = {row.get("tier") for row in standards}
@@ -102,6 +154,9 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
     edition = str(record.get("edition") or "").strip()
     value = digest(state, grade, subject, standards, url, edition)
     base.update(status="unverified", digest=value)
+    if source_matches:
+        # A comparison may guide new work but it never authorizes a mixed import.
+        return base
     # An exact list of codes is necessary but never sufficient. Reviews for
     # an unrelated source or edition cannot attest to this agency publication.
     if publication and (

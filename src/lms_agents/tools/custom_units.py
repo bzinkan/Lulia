@@ -28,6 +28,7 @@ from src.lms_agents.tools.course_standards import course_catalog
 from src.lms_agents.tools.curriculum_units import grade_fits, load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_to_int
+from src.lms_agents.tools.standards_match import code_key
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.roster_privacy import load_roster
 
@@ -146,6 +147,8 @@ def unit_catalog(class_id: str, *, suggestions: bool = False) -> dict:
 def _unit_standard(standard: dict, grade: str, fallback_grade: str) -> dict:
     label = standard.get("grade_level") or fallback_grade
     return {"code": standard["code"], "tier": standard.get("tier"), "description": standard["description"],
+            "standard_id": standard.get("standard_id"), "framework_id": standard.get("framework_id"),
+            "subject": standard.get("subject"),
             "grade": label, "domain": standard.get("topic") or standard.get("strand") or "",
             "other_grade": not grade_fits(label, grade)}
 
@@ -156,17 +159,19 @@ def grade_catalog(state: str, grade: str, subject: str) -> dict:
     seen: set[str] = set()
     standards: list[dict] = []
     own: dict = {"note": None, "units": [], "is_fallback": False}
+    blocked = set()
     for index, nearby in enumerate(_nearby_grades(grade)):
         loaded = load_state_units(state, nearby, subject)
         if index == 0:
             own = loaded
+            blocked.update(loaded.get("conflicting_codes") or ())
         elif bool(loaded.get("is_fallback")) != bool(own.get("is_fallback")):
             # A state's list and Common Core are never mixed. A grade beside the class's joins only when it
             # comes from the same place, or Common Core codes would be offered as the state's own.
             continue
         for unit in loaded["units"]:
             for standard in unit["standards"]:
-                if standard["code"] in seen:
+                if standard["code"] in seen or code_key(standard["code"]) in blocked:
                     continue
                 seen.add(standard["code"])
                 standards.append(_unit_standard(standard, grade, nearby))

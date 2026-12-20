@@ -252,6 +252,8 @@ function inspect(button, cell) {
   if (source) field(counts, 'Published standards', cell.expected);
   if (inspected(cell)) {
     field(counts, 'Catalog standards', cell.count);
+    if (cell.conflicts) field(counts, 'Conflicting codes', cell.conflicts, true);
+    if (cell.resolved) field(counts, 'Conflicts resolved by wording', cell.resolved);
     if (source) {
       field(counts, 'Matching codes', cell.matched);
       field(counts, 'Matching wording', cell.wording);

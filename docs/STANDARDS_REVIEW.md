@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **437 of 2,652** jurisdiction, grade and subject combinations across 17 states and DC. Its 39 structured publications contain **9,394 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **543 of 2,652** jurisdiction, grade and subject combinations across 23 states and DC. Its 51 structured publications contain **11,748 identifiers** counted once per publication. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -115,15 +115,58 @@ The [Nebraska Department of Education](https://www.education.ne.gov/science/stan
 
 Save the workbook as `ne-science-2024.xlsx` and the guide as `ne-science-2024-guide-4.pdf` beside the adopted PDF. The preview reports `workbook.status` as `pdf_corroborated` only after checking the pinned files, the precise difference and all six guide headings. It retains `SC.4.4.2` in `different_wording`. A missing guide leaves the discrepancy at `needs_review`. A missing workbook yields `not_checked`. Changed files or an unexpected difference stop the comparison. The publication remains `unverified` pending a separate catalog and teacher review.
 
+### Connecticut, Massachusetts and Rhode Island
+
+| File | Official publication | Grades | Distinct codes |
+| --- | --- | --- | ---: |
+| `ct-social-2024.pdf` | [Connecticut social studies, 2024](https://portal.ct.gov/-/media/sde/social-studies/socialstudiesstandards.pdf?hash=D5F20EAB1AE0FF4FE6CFF219E9525390&rev=372e0602df964cb095b469230ee47ee8) | K–8 | 342 |
+| `ma-science-2016.pdf` | [Massachusetts science and technology/engineering, 2016](https://www.doe.mass.edu/frameworks/scitech/2016-04.pdf) | K–8 | 152 |
+| `ri-social-2023.pdf` | [Rhode Island social studies, February 2023](https://ride.ri.gov/sites/g/files/xkgbur806/files/2023-10/0_RhodeIslandSocialStudiesStandards%20%5BFULL%5D%20%281%29.pdf) | K–8 | 160 |
+
+- [Connecticut](https://portal.ct.gov/sde/social-studies/social-studies-frameworks-and-resources) includes both inquiry and content standards on PDF pages 16–54. Exclude related literacy codes and vocabulary. A period after the final lowercase identifier letter is a separator.
+- [Massachusetts](https://www.doe.mass.edu/frameworks/current.html) assigns each science and engineering expectation on PDF pages 35–74 to the year at the start of its code, including banded engineering codes such as `2.K-2-ETS1-3`. Keep the `(MA)` suffix. Exclude engineering asterisks, clarifications, cross-grade references and assessment boundaries.
+- [Rhode Island](https://ride.ri.gov/instruction-assessment/social-studies) pairs each grade outline with the detailed instructions on PDF pages 18–193. Check the two sets of identifiers independently. The comparison uses the expectation below each title and excludes anchor links and discussion questions.
+
+Review secondary courses separately in these three publications.
+
+### Tennessee
+
+| File | Official publication | Scope | PDF pages | Distinct codes |
+| --- | --- | --- | --- | ---: |
+| `tn-math-2021.pdf` | [State Board mathematics](https://www.tn.gov/content/dam/tn/stateboardofeducation/documents/standards/math/TN_Revised_Standards_K-4th_year_math_6-9-2022.pdf) | K–8 | 3–70, content standards | 231 |
+| `tn-science-2022.pdf` | [State Board science](https://www.tn.gov/content/dam/tn/stateboardofeducation/documents/standards/science/New%2010-28-22%20Science%20Standards.pdf) | K–8 | 23–62, academic standards | 176 |
+| `tn-social-2017.pdf` | [Department of Education social studies](https://www.tn.gov/content/dam/tn/education/standards/ss/Social_Studies_Standards.pdf) | K–8 | 24–116, content standards | 406 |
+| `tn-ela-2019.pdf` | [State Board English language arts](https://www.tn.gov/content/dam/tn/stateboardofeducation/documents/standards/ela-standards-2024-25/2-8-19%20IV%20C%20English%20Language%20Arts%20Standards%20Attachment%20Clean%20Copy.pdf) | 9–12 | 21–69, high school rows | 86 |
+
+The [2021 math adoption](https://www.tn.gov/sbe/committees-and-initiatives/standards-review/math.html) uses the linked board PDF dated June 2022. Keep the printed exponents in grade 8. The [2022 science standards](https://www.tn.gov/education/districts/academic-standards/science-standards.html.html) use each disciplinary core idea and the statement number beneath it, including statements that continue onto the next page. Exclude separate high school courses for both subjects.
+
+The [social studies implementation schedule](https://www.tn.gov/education/districts/academic-standards/social-studies-standards.html.html) places the 2024 revision in 2027–28. The 2017 content list retains both parts of grades 3 and 5, excludes separately numbered practices and strand labels, and preserves the hyphen in the line-wrapped statute cited by 5.24 and 5.35.
+
+The [ELA implementation schedule](https://www.tn.gov/sbe/committees-and-initiatives/standards-review/english-language-arts.html) keeps the 2019 standards until 2029–30. Grades 9–10 and 11–12 share most statements. Reading standard 10 has individual grade rows. Exclude cross-references from the linking standards column. Hold K–8 ELA for review of the Kindergarten code on PDF page 7 and the incomplete text on pages 36 and 61.
+
+### Utah and Idaho
+
+| File | Official publication | Grades | Distinct codes |
+| --- | --- | --- | ---: |
+| `ut-ela-2023.pdf` | [UT ELA, May 2023](https://schools.utah.gov/curr/englishlanguagearts/_elaresources_/-English%20Language%20Arts%20Standards.pdf) | K–12 | 185 |
+| `ut-science-2023.pdf` | [UT Science, June 2023](https://schools.utah.gov/curr/science/_science_/UtahSEEdStandards.pdf) | K–8 | 131 |
+| `ut-social-2022.pdf` | [UT Social Studies, December 2022](https://schools.utah.gov/curr/socialstudies/utah_core_standards/UtahCoreStandardsElementarySocialStudies.pdf) | K–6 | 151 |
+| `id-science-2022.pdf` | [ID Science, January 2022](https://www.sde.idaho.gov/wp-content/uploads/2025/09/Idaho-K-12-State-Standards-for-Science.pdf) | K–12 | 197 |
+| `id-social-2025.pdf` | [ID Social Studies, November 2025 revision](https://www.sde.idaho.gov/wp-content/uploads/2026/05/K-12-Social-Studies-Standards.pdf) | K–5 | 137 |
+
+The [Utah science](https://schools.utah.gov/curr/science) edition uses the K–8 SEEd statements on PDF pages 18–59. High school courses remain separate. [Utah elementary social studies](https://schools.utah.gov/curr/socialstudies) uses pages 13–45 and joins statements continued over page breaks. The [Utah ELA](https://schools.utah.gov/curr/englishlanguagearts/) list uses pages 21–60, preserves the printed `2.R13` on page 29, and omits preschool and 35 numbered slots describing skills already mastered or introduced in a later grade. Grades 7–8, 9–10 and 11–12 use their published bands.
+
+The [Idaho Department of Education](https://www.sde.idaho.gov/about-us/departments/content-and-curriculum/idaho-content-standards/) science list on PDF pages 7–89 uses performance expectations only. MS and HS are shared bands. The optional `HS-PSC-3.4*` on page 71 is excluded. Idaho social studies uses K–5 on pages 8–27. Later grades require course-specific review.
+
 ### Offline evidence
 
-The December 19, 2026 check covered 32 publications, including 31 structured editions with 10,764 grade-specific wording checks. The December 20 expansion adds eight editions and **80 grade and subject combinations**. The index now covers California, Colorado, DC, Florida, Georgia, Iowa, Kansas, Kentucky, Michigan, Minnesota, Nebraska, New Jersey, North Dakota, Ohio, Oklahoma, Oregon, South Dakota and Wyoming.
+On December 19, 2026 the first 32 publications yielded 10,764 grade-specific wording checks. Two December 20 batches added eight editions covering 80 more combinations, followed by twelve editions covering another 106.
 
-The offline checks cover **40 publication digests and identifier sets**. The 39 structured editions account for **13,931 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
+The offline checks cover **52 publication digests and identifier sets**. The 51 structured editions account for **16,735 grade-specific wording checks**, counting a shared statement in every applicable grade. The Ohio 2026 ELA transition document remains a separate identifier-only check. These checks involve no teacher approval, production catalog comparison, import or activation.
 
 ### Reproduce the source check
 
-Place local copies of the 40 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
+Place local copies of the 52 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
 
 ```sh
 python -m scripts.check_standards_sources /path/to/publications
@@ -159,7 +202,7 @@ Choose a new `.html` path for each run. The command creates the file exclusively
 
 ## Find missing publication references
 
-Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **2,215 gaps** include 575 in Social Studies, 609 in Math, 547 in ELA and 484 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The **2,109 gaps** include 535 in Social Studies, 600 in Math, 530 in ELA and 444 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
 
 ```sh
 python -m scripts.audit_standards --source-gaps --summary
@@ -206,6 +249,14 @@ In Curriculum, **Needs review** narrows the state list to conflicting entries, w
 The first comparison included 4,805 public rows labeled `1-K` and 1,019 labeled `1-Pre-K`. The earlier lookup treated any text after a numbered lower bound as grade 12. The original grades cannot be reconstructed from those labels. Return to the agency documents before assigning them a range. The audit lists them under `other_subjects_or_course_labels`. The recognized secondary endpoints are VocationalTraining, HigherEducation and Undergraduate-LowerDivision, starting in grades 9–12.
 
 Replaying all 2,652 lists from the same public snapshot changed 574 lists. The number with conflicting codes fell from 1,483 to 1,388. Across grade lists, disputed code occurrences fell from 31,714 to 30,159. Of the 95 lists leaving the conflict category, 86 retained state entries and nine became unavailable. Four more previously unverified lists became unavailable. All 13 need social studies sources or new imports. Check Alaska, New Hampshire, New Jersey, Wisconsin and Wyoming grades 1–2 and Delaware grades 1–3. No stored standard or teacher selection was rewritten.
+
+### Comparing competing entries against the publication
+
+For a disputed code, the comparison tests one public state framework, grade label, subject and exact code at a time. Exactly one eligible entry must match the current publication's wording. A match can supply a teaching suggestion. It never authorizes an edition, resolves two framework IDs or replaces an explicit course selection. Check `source_matches` separately from unresolved `conflicting_codes`. An edition with competing records still requires a clean candidate before approval.
+
+After the grade fix and the twelve new references, **769 disputed code occurrences in 89 lists** had a unique wording match. Another 22 lists left the conflict category. The development snapshot now has 1,366 lists with conflicts, 1,150 state lists awaiting review, 66 national fallbacks and 70 unavailable. There are 29,390 unresolved code occurrences across grades. Inspect the 276 conflicted lists with pinned publications first. The other 1,090 need source work as well.
+
+Fourteen complete, unambiguous code lists match. Only Grade 2 New Jersey science also matches every statement. No catalog has review approval. Separately, a rollback-only rehearsal using all 51 structured publications in temporary PostgreSQL tables returned all 16,735 placements through the grade picker without a mismatch. That rehearsal does not reflect the contents of the development or production database.
 
 ## Stage one state for review
 
