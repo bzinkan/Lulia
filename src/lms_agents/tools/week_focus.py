@@ -74,9 +74,7 @@ def focus_options(class_id: str) -> dict:
     grade, subject, state = info.get("grade_level"), info.get("subject"), info.get("state_code")
     if rows:
         all_codes = [c for r in rows for c in _extract_standard_codes(r["standards_scheduled"]) if c]
-        course_rows = {s["code"]: reference(s) for s in (catalog or {}).get("standards", [])}
-        details = standard_details(set(all_codes) - course_rows.keys(), state, grade, subject, info.get("teacher_id"))
-        details.update(course_rows)
+        details = standard_details(all_codes, state, grade, subject, info.get("teacher_id"), course=catalog)
         context = get_current_curriculum_context(class_id) or {}
         units = []
         for row in rows:

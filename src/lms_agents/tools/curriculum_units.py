@@ -269,20 +269,35 @@ def standard_details(
     grade_level: Optional[str],
     subject: Optional[str],
     teacher_id: Optional[str] = None,
+    *,
+    course: Optional[dict] = None,
 ) -> dict[str, dict]:
-    """For an existing unit allow a different grade only when its own grade has no match."""
+    """Resolve calendar spellings against the course selection before searching the teacher's lists."""
     from contextlib import closing
-    from src.lms_agents.tools.standards_match import resolve_standard_rows
+    from src.lms_agents.tools.standards_match import code_key, resolve_standard_rows
 
     wanted = {code for code in codes if is_real_code(code)}
     if not wanted:
         return {}
-    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
-        found = resolve_standard_rows(
-            cur, wanted, teacher_id=teacher_id, state_code=state_code, grade=grade_level,
-            subject=subject, allow_other_grade=True,
-        )
-    return {code: {**row, "code": code, "description": _one_line(row["description"])}
+    chosen = defaultdict(list)
+    for row in (course or {}).get("standards", []):
+        chosen[code_key(row["code"])].append(row)
+    found = {}
+    for code in list(wanted):
+        if matches := chosen.get(code_key(code)):
+            # Never replace an ambiguous course choice with a different state's or tier's row.
+            wanted.remove(code)
+            candidates = [r for r in matches if r["code"] == code] or matches
+            if len(candidates) == 1:
+                found[code] = candidates[0]
+    if wanted:
+        with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            found.update(resolve_standard_rows(
+                cur, wanted, teacher_id=teacher_id, state_code=state_code, grade=grade_level,
+                subject=subject, allow_other_grade=True,
+            ))
+    return {code: {**row, "code": code, "description": _one_line(row["description"]),
+                   **({"catalog_code": row["code"]} if row["code"] != code else {})}
             for code, row in found.items()}
 
 

@@ -28,7 +28,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.math_notation import plain_fields, unreadable_fields
 from src.lms_agents.tools.grade_levels import grade_label, grade_to_int, grade_overlap_named
-from src.lms_agents.tools.standards_match import match_topic, resolve_standard_rows, standards_subject
+from src.lms_agents.tools.standards_match import code_key, match_topic, resolve_standard_rows, standards_subject
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
@@ -1155,12 +1155,15 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
                     {"tid": teacher_id, "state": teacher_state, "sid": ref["standard_id"], "fid": ref["framework_id"]},
                 )
                 row = cur.fetchone()
-                if (not row or row["code"] != ref["code"]
+                # The calendar may use an abbreviated spelling. Pin the exact catalog
+                # spelling as well as the IDs, then keep the approved code on the sheet.
+                if (not row or row["code"] != ref.get("catalog_code", ref["code"])
+                        or code_key(row["code"]) != code_key(ref["code"])
                         or (ref.get("subject") and row["subject"] != ref["subject"])
                         or (ref.get("grade_level") and row["grade_level"] != ref["grade_level"])
                         or (ref.get("description") and " ".join(row["description"].split()) != " ".join(ref["description"].split()))):
                     raise ValueError("The selected catalog standard is no longer available.")
-                standards.append(dict(row))
+                standards.append({**row, "code": ref["code"]})
         except Exception:
             cur.close()
             conn.close()

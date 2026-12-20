@@ -39,6 +39,7 @@ def reference(row):
     return {
         "standard_id": str(row["standard_id"]), "framework_id": str(row["framework_id"]),
         "framework_name": row["framework_name"], "code": row["code"],
+        **({"catalog_code": row["catalog_code"]} if row.get("catalog_code") else {}),
         "short": normalize_standard_code(row["code"]) or row["code"],
         "description": row["description"], "grade_level": row["grade_level"],
         "subject": row["subject"], "state_code": row.get("state_code"), "tier": row["tier"],

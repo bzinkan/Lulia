@@ -54,10 +54,8 @@ def _class_info(cur, class_id: str) -> dict:
 def details_for_class(class_id, info, codes):
     """Resolve course selections by framework, with the regular class lookup for other codes."""
     course = load_course_catalog(class_id) if info.get("course_id") else None
-    selected = {row["code"]: row for row in (course or {}).get("standards", []) if row["code"] in codes}
-    other = standard_details(set(codes) - selected.keys(), info.get("state_code"), info.get("grade_level"),
-                             info.get("subject"), info.get("teacher_id"))
-    return {**other, **selected}
+    return standard_details(codes, info.get("state_code"), info.get("grade_level"),
+                            info.get("subject"), info.get("teacher_id"), course=course)
 
 
 def _scheduled_codes(cur, class_id: str) -> list[str]:
