@@ -586,6 +586,7 @@ def run_planner(
     print_size = "normal"
     columns = "normal"
     slide_intro = "normal"
+    slide_space = "normal"
     once = {}
     if not reader and teacher_id and str(class_info.get("teacher_id")) == str(teacher_id):
         prefs = class_info.get("template_prefs") or {}
@@ -598,6 +599,7 @@ def run_planner(
         print_size = class_supports.worksheet_print_size(prefs, requested_topic)
         columns = class_supports.worksheet_columns(prefs, requested_topic)
         slide_intro = class_supports.student_slide_intro(prefs, requested_topic)
+        slide_space = class_supports.student_slide_space(prefs, requested_topic)
         system += class_supports.guidance({class_supports.FIELD: supports}, planning=True)
     level = sheet_level.clean(level) or sheet_level.DEFAULT
     if level_line := sheet_level.planner_line(level):
@@ -922,6 +924,8 @@ materials_needed, differentiation, homework and work_orders (empty array)."""
         shape["worksheet_columns"] = columns
     if slide_intro != "normal":
         shape["student_slide_intro"] = slide_intro
+    if slide_space != "normal":
+        shape["student_slide_space"] = slide_space
     if once:
         shape["practice_preferences"] = once
     if materials_by_lesson:

@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 LAYOUT = 1                 # raise when the layout changes, so cached files are built again
 DRAWING_LAYOUT_OFFSET = 202  # was 200. Reserve final digits 3, 4, 7, 8 and stay within three hex digits.
 WRITING_LAYOUT_OFFSET = 400   # distinct from drawing, equations, secondary and source editions
+LARGE_RESPONSE_OFFSET = 600   # keep automatic and expanded response decks distinct even on illustrated questions
 LESSON_LAYOUT_OFFSET = 10
 ARTWORK_LAYOUT_OFFSET = 20
 TUTORIAL_LAYOUT_OFFSET = 40    # the tutorial as several slides, each with its own picture (Phase 174)
@@ -181,6 +182,8 @@ def _layout(row: dict) -> int:
         layout += ARTWORK_LAYOUT_OFFSET
     if practice.uses_math_work(content, row.get("work_order") or {}):
         return layout + practice.MATH_STUDENT_LAYOUT_OFFSET
+    if (row.get("work_order") or {}).get("student_slide_space") == "large":
+        return layout + LARGE_RESPONSE_OFFSET
     if week_figures.of_content(content) or any(
         slide_layout.adaptive(str(q.get("question_text") or q.get("text") or ""),
                               bool(q.get("visual") or question_art(content, q.get("question_number"))),
@@ -191,11 +194,12 @@ def _layout(row: dict) -> int:
     return layout
 
 
-def _question_plan(q: dict, content: dict, picture: bool, *, legacy: bool = False) -> slide_layout.QuestionLayout:
+def _question_plan(q: dict, content: dict, picture: bool, *, order: dict, legacy: bool = False) -> slide_layout.QuestionLayout:
     # Classroom may rebuild a missing original without drawing images. Preserve each answer's location.
     try:
+        extra = bool(content.get("_extra_answer_space")) or order.get("student_slide_space") == "large"
         return slide_layout.question(q.get("text") or "", picture or bool(q.get("visual") and not legacy),
-                                     extra_space=bool(content.get("_extra_answer_space")), sheet=True, legacy=legacy)
+                                     extra_space=extra, sheet=True, legacy=legacy)
     except slide_layout.SlideTooFull as exc:
         raise StudentSlidesUnavailable(f"Question {q.get('number')}. {exc}") from None
 
@@ -755,7 +759,7 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
             prompt = (0.6, 0.9, text_w, question_height)
             media = (0.9 + text_w, 0.9, width - text_w - 0.3, question_height)
         else:
-            plan = _question_plan(q, content, bool(picture or scene), legacy=legacy_math == "single")
+            plan = _question_plan(q, content, bool(picture or scene), order=order, legacy=legacy_math == "single")
             prompt, size, media = plan.prompt, plan.size, plan.art
         _textbox(slide, *prompt, [(text, size, False, INK)])
         if picture:
@@ -1018,7 +1022,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
             prompt = (0.6, 0.9, text_w, question_height)
             media = (0.9 + text_w, 0.9, width - text_w - 0.3, question_height)
         else:
-            plan = _question_plan(q, content, bool(drawing))
+            plan = _question_plan(q, content, bool(drawing), order=order)
             prompt, size, media = plan.prompt, plan.size, plan.art
             response = _html_answer(*plan.response, top=plan.top)
         inner = _html_box(*prompt, _html_text(

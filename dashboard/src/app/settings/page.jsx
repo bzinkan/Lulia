@@ -9,7 +9,7 @@ import LuliaBookmark from '@/components/bookmarks/LuliaBookmark';
 import StateSetting from '@/components/settings/StateSetting';
 import ArchivedClasses from '@/components/settings/ArchivedClasses';
 import { useAuth } from '@/components/AuthContext';
-import { ClassPrintSize, ClassWorksheetColumns, ClassSlideIntro } from '@/components/ClassAnswerSpace';
+import { ClassPrintSize, ClassWorksheetColumns, ClassSlideIntro, ClassSlideSpace } from '@/components/ClassAnswerSpace';
 import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
@@ -87,6 +87,8 @@ export default function SettingsPage() {
             saved={activeClass.template_prefs?.worksheet_print_size || 'normal'} />
           <ClassSlideIntro key={`intro-${activeClass.class_id}`} classId={activeClass.class_id}
             saved={activeClass.template_prefs?.student_slide_intro || 'normal'} />
+          <ClassSlideSpace key={`slide-space-${activeClass.class_id}`} classId={activeClass.class_id}
+            saved={activeClass.template_prefs?.student_slide_space || 'normal'} />
         </section>
       )}
       <ArchivedClasses />

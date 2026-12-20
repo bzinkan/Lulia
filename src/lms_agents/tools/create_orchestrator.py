@@ -536,6 +536,7 @@ def load_class(cur, teacher_id: str, class_id: str | None) -> dict | None:
         "c.template_prefs->>'worksheet_print_size' AS worksheet_print_size, "
         "c.template_prefs->>'worksheet_columns' AS worksheet_columns, "
         "c.template_prefs->>'student_slide_intro' AS student_slide_intro, "
+        "c.template_prefs->>'student_slide_space' AS student_slide_space, "
         "c.template_prefs->>'level' AS level, c.template_prefs->'question_counts' AS question_counts "
         "FROM classes c JOIN teachers t ON t.teacher_id = c.teacher_id "
         "LEFT JOIN teacher_courses co ON co.course_id = c.course_id AND co.teacher_id = c.teacher_id "
@@ -2037,13 +2038,18 @@ async def run_turn(
                     payload["question_count"] = ctx["question_count"] = int(count)
             prefs = cls or {}
             once = ctx.pop("practice_preferences", None)
-            if (once and cls and tid == "worksheet" and not plain and not video_turn and not mistake_note
+            if (once and cls and tid in ("worksheet", create_slides.STUDENT) and not plain and not video_turn and not mistake_note
                     and not intervention_step and not payload.get("shape_reference")
                     and not payload.get("browser_material") and not payload.get("reader_source")
                     and not payload.get("humanities_activity") and not assessment_plan):
                 override = class_supports.PracticePreferences.model_validate(once)
-                prefs = override.applied(cls, payload["grade_level"], payload["subject"])
-                if override.question_count and not asked_count:
+                if tid == create_slides.STUDENT:
+                    # A one-off slide choice must never carry worksheet counts or print settings into a deck.
+                    if override.student_slide_space is not None:
+                        prefs = {**cls, "student_slide_space": override.student_slide_space}
+                else:
+                    prefs = override.applied(cls, payload["grade_level"], payload["subject"])
+                if tid == "worksheet" and override.question_count and not asked_count:
                     # Do not make this request's count the conversation's default.
                     count = payload["question_count"] = prefs["question_counts"]["worksheet"]
             class_supports.apply(payload, prefs, message or topic)

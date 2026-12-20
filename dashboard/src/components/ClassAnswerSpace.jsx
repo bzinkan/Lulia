@@ -5,7 +5,7 @@ import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import {
   answerSpacePatch, answerSpaces, printSizePatch, savedSpaceEdit, worksheetColumns, worksheetColumnsPatch, worksheetPrintSizes,
-  slideIntros, slideIntroPatch,
+  slideIntros, slideIntroPatch, slideSpaces, slideSpacePatch,
 } from '@/lib/practicePreferences.mjs';
 import { useClassContext } from './ClassContext';
 import { WorksheetLayoutSelect } from './PracticePreferences';
@@ -15,6 +15,7 @@ const patches = {
   worksheet_print_size: printSizePatch,
   worksheet_columns: worksheetColumnsPatch,
   student_slide_intro: slideIntroPatch,
+  student_slide_space: slideSpacePatch,
 };
 
 function useSaveLayout(classId, field = 'answer_space') {
@@ -67,6 +68,12 @@ export function ClassPrintSize(props) {
 export function ClassSlideIntro(props) {
   return <ClassLayoutDefault {...props} field="student_slide_intro" label="Student slide introduction" options={slideIntros}>
     Choose how new student decks begin. Required readings and data stay with the questions. Teaching slides and existing decks stay the same.
+  </ClassLayoutDefault>;
+}
+
+export function ClassSlideSpace(props) {
+  return <ClassLayoutDefault {...props} field="student_slide_space" label="Student slide answer space" options={slideSpaces}>
+    Give students more room to type where the question and pictures allow. Guided math steps and existing decks stay the same.
   </ClassLayoutDefault>;
 }
 

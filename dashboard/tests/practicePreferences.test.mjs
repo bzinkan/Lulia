@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   answerSpacePatch, practiceChoices, printSizePatch, savedSpaceEdit, worksheetColumnsPatch, worksheetSizes, slideIntroPatch,
+  slideSpacePatch,
 } from '../src/lib/practicePreferences.mjs';
 
 test('a student intro can be changed for one pack or explicitly saved for one class', () => {
@@ -14,6 +15,18 @@ test('a student intro can be changed for one pack or explicitly saved for one cl
   assert.equal(slideIntroPatch(null, 'tutorial'), null);
   assert.equal(slideIntroPatch('class', '__proto__'), null);
   assert.equal(practiceChoices({ student_slide_intro: 'hello' }, { slides: true }), undefined);
+});
+
+test('student answer boxes only apply to student slides and can be reset independently', () => {
+  for (const student_slide_space of ['normal', 'large']) {
+    const draft = { student_slide_space };
+    assert.deepEqual(practiceChoices(draft, { slides: true, worksheet: false }), draft);
+    assert.equal(practiceChoices(draft), undefined);
+    assert.deepEqual(slideSpacePatch('room', student_slide_space), { class_id: 'room', ...draft });
+  }
+  assert.equal(slideSpacePatch(null, 'large'), null);
+  assert.equal(slideSpacePatch('room', '__proto__'), null);
+  assert.equal(practiceChoices({ student_slide_space: 'box' }, { slides: true }), undefined);
 });
 
 test('a single-use choice retains false, omits unset fields and observes the grade ceiling', () => {

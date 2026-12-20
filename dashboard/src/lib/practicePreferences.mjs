@@ -7,6 +7,17 @@ export function slideIntroPatch(classId, value) {
   return classId && validIntro(value) ? { class_id: classId, student_slide_intro: value } : null;
 }
 
+export const slideSpaces = {
+  normal: 'Automatic height',
+  large: 'Taller answer boxes',
+};
+
+const validSlideSpace = value => typeof value === 'string' && Object.hasOwn(slideSpaces, value);
+
+export function slideSpacePatch(classId, value) {
+  return classId && validSlideSpace(value) ? { class_id: classId, student_slide_space: value } : null;
+}
+
 export const answerSpaces = {
   normal: 'Standard space',
   lines: 'Three extra lines',
@@ -59,6 +70,7 @@ export function worksheetSizes(grade) {
 export function practiceChoices(draft = {}, { worksheet = true, slides = false, studentSupport, choices } = {}) {
   const result = {};
   if (slides && validIntro(draft.student_slide_intro)) result.student_slide_intro = draft.student_slide_intro;
+  if (slides && validSlideSpace(draft.student_slide_space)) result.student_slide_space = draft.student_slide_space;
   if (LEVELS.some(l => l.id === draft.level)) result.level = draft.level;
   if (worksheet && choices?.includes(draft.question_count)) result.question_count = draft.question_count;
   if (worksheet && validColumns(draft.worksheet_columns)) result.worksheet_columns = draft.worksheet_columns;

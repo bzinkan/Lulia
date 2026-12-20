@@ -11,7 +11,8 @@ AnswerSpace = Literal["normal", "lines", "box"]
 PrintSize = Literal["normal", "large", "extra_large"]
 WorksheetColumns = Literal["normal", "single"]
 SlideIntro = Literal["normal", "tutorial", "reading", "questions_only"]
-LAYOUT_FIELDS = ("answer_space", "worksheet_print_size", "worksheet_columns", "student_slide_intro")
+SlideSpace = Literal["normal", "large"]
+LAYOUT_FIELDS = ("answer_space", "worksheet_print_size", "worksheet_columns", "student_slide_intro", "student_slide_space")
 FIELD = "instructional_supports"
 _LABELS = {
     "clear_steps": "Give directions one step at a time",
@@ -52,6 +53,7 @@ class PracticePreferences(BaseModel):
     worksheet_print_size: PrintSize | None = None
     worksheet_columns: WorksheetColumns | None = None
     student_slide_intro: SlideIntro | None = None
+    student_slide_space: SlideSpace | None = None
 
     def applied(self, prefs: dict, grade, subject) -> dict:
         from src.lms_agents.tools import sheet_counts
@@ -88,9 +90,16 @@ def for_request(prefs, request: str) -> list[str]:
         r"(?:(?:a|an|the|any|extra|worked|sample|step-by-step) ){0,3}(?:" + _EXCLUSIONS[key] + r")\b", words)]
 
 
+_SLIDE_SPACE = re.compile(
+    r"\b(?P<size>standard|normal|default|automatic|large|larger|bigger|taller|extra|more) "
+    r"(?:(?:student )?slide (?:answer|response|writing) (?:space|box(?:es)?)"
+    r"|(?:answer|response|writing) (?:space|box(?:es)?) (?:on|for) (?:the )?(?:student )?slides)\b")
+
+
 def answer_space(prefs, request="") -> AnswerSpace:
     """Resolve explicit writing space before the confirmed class choice."""
-    words = " ".join(str(request or "").lower().split())
+    # A package can ask for taller slide answer boxes but keep lines on paper.
+    words = _SLIDE_SPACE.sub("", " ".join(str(request or "").lower().split()))
     # Remove negated requests before looking for a replacement, e.g. "No answer
     # lines, use a work box." Leave subject matter such as number lines alone.
     words, cleared = re.subn(
@@ -179,6 +188,20 @@ def student_slide_intro(prefs, request="") -> SlideIntro:
     return saved if saved in ("tutorial", "reading", "questions_only") else "normal"
 
 
+def student_slide_space(prefs, request="") -> SlideSpace:
+    """Only interpret requests about slide responses, never the size of a worksheet or a drawing."""
+    words = " ".join(str(request or "").casefold().split())
+    if re.search(r"\b(?:ignore|skip|without|no) (?:the |my )?(?:class )?(?:preferences|defaults|supports)\b", words):
+        return "normal"
+    choice = _SLIDE_SPACE.search(words)
+    if choice:
+        if (choice["size"] in ("standard", "normal", "default", "automatic")
+                or re.search(r"\b(?:no|without|avoid|skip|do not use|don['’]t use) (?:a |the )?$", words[:choice.start()])):
+            return "normal"
+        return "large"
+    return "large" if isinstance(prefs, dict) and prefs.get("student_slide_space") == "large" else "normal"
+
+
 def apply(order: dict, prefs, request: str = "") -> None:
     """Attach only validated IDs. Preserve explicit choices, assessments and isolated source jobs."""
     template = order.get("output_template_id")
@@ -192,7 +215,10 @@ def apply(order: dict, prefs, request: str = "") -> None:
     if (order.get("delivery") == "student_slides" and template in ("worksheet", "student_slides")
             and not order.get("sources")
             and not order.get("humanities_activity") and not order.get("humanities_map_id")):
-        intro = order.get("student_support") or student_slide_intro(prefs, request or order.get("original_prompt"))
+        slide_request = request or order.get("original_prompt")
+        if student_slide_space(prefs, slide_request) == "large":
+            order.setdefault("student_slide_space", "large")
+        intro = order.get("student_support") or student_slide_intro(prefs, slide_request)
         if intro != "normal":
             order["student_support"] = intro
             if intro in ("reading", "questions_only"):

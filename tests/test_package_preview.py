@@ -8,7 +8,7 @@ from src.lms_agents.crews import planning_crew
 from tests.test_reader_lesson import lesson  # noqa: F401 - authenticated teacher and test database fixture
 
 
-def _preview(lesson, monkeypatch, count):
+def _preview(lesson, monkeypatch, count, *, preferences=None):
     dates = ["2026-12-16", "2026-12-17", "2026-12-18"][:count]
     raw = [{
         "title": "Wetland food webs", "day": key,
@@ -31,6 +31,8 @@ def _preview(lesson, monkeypatch, count):
                "note": "A wetland lesson with illustrated worksheets for Rowan Sparks", "period_length_minutes": 40,
                "package_request": {"mode": "lesson" if count == 1 else "unit", "profiles": ["ell_beginner"],
                                    "quiz_day": "fri" if count > 1 else "wed"}}
+    if preferences is not None:
+        request["practice_preferences"] = preferences
     response = lesson.client.post("/next-week/preview", json=request)
     assert response.status_code == 200, response.text
     pid = response.json()["plan_id"]
@@ -41,6 +43,23 @@ def _preview(lesson, monkeypatch, count):
     assert "Each day should have 1 work_order" not in lesson.prompts[-1]
     lesson.send.assert_not_awaited()
     return saved["plan"]
+
+
+@pytest.mark.parametrize("once,expected", [(None, "large"), ({"student_slide_space": "normal"}, None)])
+def test_unit_snapshots_student_response_space_only_for_student_decks(lesson, monkeypatch, once, expected):
+    settings = "/next-week/class-settings"
+    assert lesson.client.put(settings, json={"class_id": lesson.cid, "student_slide_space": "large"}).status_code == 200
+    plan = _preview(lesson, monkeypatch, 3, preferences=once)
+    assert plan["day_shape"].get("student_slide_space") == expected
+    saved = lesson.client.get("/next-week/focus", params={"class_id": lesson.cid}).json()["class_settings"]
+    assert saved["student_slide_space"] == "large"
+    # Edits to the class after the preview cannot silently change this unit.
+    assert lesson.client.put(settings, json={"class_id": lesson.cid, "student_slide_space": "normal"}).status_code == 200
+    orders = planning_crew._build_plan_work_orders(plan["plan_id"], lesson.stored()[-1]["plan_data"],
+                                                  lesson.cid, lesson.teacher, "Science", "6")
+    assert sum(item["template"] == "student_slides" for item in orders) == 3
+    for item in orders:
+        assert item["work_order"].get("student_slide_space") == (expected if item["template"] == "student_slides" else None)
 
 
 @pytest.mark.parametrize("count", [1, 3])

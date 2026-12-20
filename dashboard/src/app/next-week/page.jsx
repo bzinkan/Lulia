@@ -4,7 +4,7 @@ import PlannedHumanities from '@/components/next-week/PlannedHumanities';
 import { CollectionChoices, LessonOutline, SharedDetails, SupportChoices } from '@/components/next-week/LessonOutline';
 import LessonDownloads from '@/components/next-week/LessonDownloads';
 import PracticePreferences from '@/components/PracticePreferences';
-import { ClassAnswerSpace, ClassPrintSize, ClassWorksheetColumns, ClassSlideIntro } from '@/components/ClassAnswerSpace';
+import { ClassAnswerSpace, ClassPrintSize, ClassWorksheetColumns, ClassSlideIntro, ClassSlideSpace } from '@/components/ClassAnswerSpace';
 import { practiceChoices } from '@/lib/practicePreferences.mjs';
 import { extras, supportProfiles, versionTargets, versionPayload } from '@/lib/lessonCollection.mjs';
 import { packageDefaults, reschedulePackage } from '@/lib/packageRequest.mjs';
@@ -1539,6 +1539,12 @@ function ClassNextWeek({ teacherId, studio, activeClassId, activeClass, sourcePi
             <ClassSlideIntro key={`intro-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.student_slide_intro}
               disabled={planningBusy} onSaved={student_slide_intro => setFocus(current => current && ({
                 ...current, class_settings: { ...current.class_settings, student_slide_intro },
+              }))} />
+          )}
+          {activeClassId && focus?.class_settings?.student_slide_space && (
+            <ClassSlideSpace key={`slide-space-${activeClassId}`} classId={activeClassId} saved={focus.class_settings.student_slide_space}
+              disabled={planningBusy} onSaved={student_slide_space => setFocus(current => current && ({
+                ...current, class_settings: { ...current.class_settings, student_slide_space },
               }))} />
           )}
           {activeClassId && focus?.class_settings?.worksheet_columns && (
