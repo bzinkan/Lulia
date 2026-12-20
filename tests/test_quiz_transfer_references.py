@@ -40,7 +40,7 @@ def _read(pilot, raw):
             return [lines[n].text for n in (1, 2, 5)]
         path = "assessment.xml" if pilot == "qti" else schoology.FILE
         quiz = ET.fromstring(archive.read(path)).find("{*}assessment")
-        tag = "presentation_material" if pilot == "qti" else "rubric"
+        tag = "presentation_material/{*}flow_mat" if pilot == "qti" else "rubric"
         return [quiz.findtext(f"{{*}}{tag}/{{*}}material/{{*}}mattext"),
                 *(q.findtext("{*}presentation/{*}material/{*}mattext") for q in quiz.find("{*}section"))]
 

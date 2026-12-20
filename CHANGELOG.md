@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Canvas pilot** (2026-12-20). QTI directions now use the required assessment material container. Download a fresh copy for testing. The fix preserves time instructions, repeated public reference tables, corrected keys and score weights. No external import or publication was performed.
+
 - **Complete lesson and unit planning** (2026-12-20). Create carries Week Plan’s saved partner, group and station preferences into the preview. A one-time choice leaves the class settings intact. The planner accounts for short periods, transitions and single-day lessons.
 
 - **Standards review** (2026-12-20). Indiana teachers can compare five high school science courses against state PDFs. Kansas math adds six grades with 16 codes held for review. Virginia shows agency guidance. The public development snapshot has 23 fewer wording conflicts and 201 fewer out-of-scope lookups. No edition was activated.

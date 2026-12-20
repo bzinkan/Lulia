@@ -26,6 +26,22 @@ def quiz():
                              ]}}
 
 
+@pytest.mark.parametrize("directions", ["", "Compare < and >.\nThen choose a value in °C."])
+def test_qti_assessment_directions_require_flow_material(directions):
+    row = quiz()
+    row["content_json"]["instructions"] = directions
+    with ZipFile(BytesIO(qti.package(row))) as archive:
+        assessment = ET.fromstring(archive.read("assessment.xml")).find("{*}assessment")
+    presentation = assessment.find("{*}presentation_material")
+    if not directions:
+        assert presentation is None
+        return
+    # QTI 1.2.1 presentation_materialType requires one or more flow_mat
+    # children. Item-level presentation and CC rubric use different structures.
+    assert [node.tag for node in presentation] == ["{http://www.imsglobal.org/xsd/ims_qtiasiv1p2}flow_mat"]
+    assert presentation.findtext("{*}flow_mat/{*}material/{*}mattext") == directions
+
+
 def test_zip_manifest_items_points_utf8_and_teacher_correction():
     row = quiz()
     with ZipFile(BytesIO(qti.package(row))) as archive:

@@ -48,7 +48,9 @@ def assessment_tree(row):
     tree = ET.Element("questestinterop", xmlns="http://www.imsglobal.org/xsd/ims_qtiasiv1p2")
     assessment = ET.SubElement(tree, "assessment", ident=identity, title=quiz.title)
     if quiz.instructions:
-        _text(ET.SubElement(assessment, "presentation_material"), quiz.instructions)
+        # QTI 1.2.1 requires flow_mat around assessment-level material.
+        directions = ET.SubElement(assessment, "presentation_material")
+        _text(ET.SubElement(directions, "flow_mat"), quiz.instructions)
     section = ET.SubElement(assessment, "section", ident="main")
     for index, entry in enumerate(quiz.items, 1):
         _item(section, entry, index)

@@ -38,6 +38,12 @@ The [exporter](../src/lms_agents/tools/moodle_xml.py) uses an ungraded descripti
 
 For the sandbox pilot, use a fictional class, import the XML into a private question bank, then build an unpublished quiz. Include the description, compare order and point values, preview all choices and check a known right and wrong response. Verify the final quiz total separately. Record the Moodle version and differences before expanding access. See the Moodle documentation on [question XML](https://docs.moodle.org/503/en/Moodle_XML_format) and [descriptions](https://docs.moodle.org/503/en/Description_question_type).
 
+## Check the Canvas package before import
+
+Regenerate earlier pilot ZIPs containing quiz instructions. The assessment directions must nest `material` inside `presentation_material/flow_mat`. This requirement is specific to the QTI assessment. Leave item prompts and Common Cartridge rubric paths separate. A quiz with no instructions, timing or public table omits the directions element.
+
+Check `assessment.xml` against the [1EdTech QTI 1.2.1 schema](https://www.imsglobal.org/xsd/ims_qtiasiv1p2p1.xsd) and `imsmanifest.xml` against the [content package schema](https://www.imsglobal.org/xsd/imscp_v1p1p4.xsd). Use the matching W3C namespace schemas locally. The December 20 rehearsal checked seven fresh fictional downloads, 14 answer keys and 63 pairs of responses including skips. All seven assessments and manifests passed. The [export tests](../tests/test_qti.py) check the element paths without downloading schemas in CI. A successful file check still requires separate student preview and scoring verification in the target Canvas engine.
+
 ## Schoology and Teams handoffs
 
 Both downloads start disabled. Set `LULIA_SCHOOLOGY_PILOT_TEACHERS` or `LULIA_TEAMS_PILOT_TEACHERS` to the comma-separated teacher UUIDs for that pilot in an authorized sandbox. Neither switch enables another destination. Removing a teacher stops new downloads. The archives already downloaded contain answers and must stay private.
