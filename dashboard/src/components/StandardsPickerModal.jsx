@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { X, Search, Loader2, ChevronDown, ChevronRight } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useCloseGuard } from '@/components/CloseGuard';
-import StandardsCoverage from '@/components/StandardsCoverage';
+import StandardsCoverage, { StandardCheck } from '@/components/StandardsCoverage';
 import { changedFrom } from '@/lib/closeGuard.mjs';
 
 /**
@@ -24,6 +24,8 @@ export default function StandardsPickerModal({
 }) {
   const [coverage, setCoverage] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [standards, setStandards] = useState([]);
   const [selected, setSelected] = useState(new Set(initialSelected));
   const [search, setSearch] = useState('');
@@ -32,6 +34,7 @@ export default function StandardsPickerModal({
   useEffect(() => {
     const controller = new AbortController();
     setCoverage(null);
+    setFailed(false);
     setLoading(true);
     const params = new URLSearchParams();
     if (subject) params.set('subject', subject);
@@ -61,10 +64,14 @@ export default function StandardsPickerModal({
         const domains = [...new Set(filtered.map(s => s.domain).filter(Boolean))];
         setExpandedDomains(new Set(domains.slice(0, 3)));
       })
-      .catch(() => { if (!controller.signal.aborted) setStandards([]); })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setFailed(true);
+        setStandards([]);
+      })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [subject, gradeLevel, stateCode]);
+  }, [subject, gradeLevel, stateCode, retry]);
 
   // Group standards by domain
   const grouped = useMemo(() => {
@@ -176,7 +183,13 @@ export default function StandardsPickerModal({
             </div>
           )}
 
-          {!loading && Object.keys(filteredGroups).length === 0 && (
+          {!loading && failed && (
+            <p role="alert" className="text-center py-8 text-[14px]">
+              Couldn’t load standards.{' '}
+              <button type="button" className="font-bold underline" onClick={() => setRetry(value => value + 1)}>Try again</button>
+            </p>
+          )}
+          {!loading && !failed && Object.keys(filteredGroups).length === 0 && (
             <div className="text-center py-8">
               <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
                 {search ? 'No standards match your search.' : 'No standards found for this class.'}
@@ -270,6 +283,7 @@ export default function StandardsPickerModal({
                             <p className="text-[12px]" style={{ color: 'var(--text-dark)' }}>
                               {std.description}
                             </p>
+                            <StandardCheck review={coverage} code={std.code} />
                           </div>
                         </label>
                       );

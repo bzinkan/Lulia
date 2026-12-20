@@ -183,6 +183,24 @@ The strict check exits with status 1 while any cell lacks state verification. Th
 
 If a public state row has a missing or unrecognized jurisdiction, the audit excludes it and reports the number of affected rows in `excluded_state_rows`. Check the framework’s state code before reviewing its coverage. Only national-tier rows can supply the fallback.
 
+## Development catalog comparison
+
+On December 20, 2026, a read-only comparison of the local development catalog with the index in `6c0340e6` covered all 2,652 grade and subject pairs. The query excluded inactive editions and teacher uploads. These numbers describe a development snapshot only.
+
+| Catalog result | With an indexed publication | Without one | Total |
+| --- | ---: | ---: | ---: |
+| Conflicting entries | 232 | 1,251 | 1,483 |
+| State list awaiting review | 174 | 872 | 1,046 |
+| National fallback | 13 | 53 | 66 |
+| Unavailable | 18 | 39 | 57 |
+| Verified | 0 | 0 | 0 |
+
+Of the 437 indexed pairs, ten California lists had exactly the expected identifiers without a conflict. None matched every statement. The automated check preserves punctuation, case and mathematical symbols. A difference can reflect formatting, import scope or an edition change. Inspect the agency publication before deciding which.
+
+Start reconciliation with those ten lists. In parallel, check Ohio’s duplicate entries before relying on code counts. Grade 4 science, for instance, had seven of seven expected identifiers but conflicting entries and only two matching statements among the representatives. Preserve the original records and reconcile in an inactive candidate. Exclude ambiguous rows from new selections.
+
+In Curriculum, **Needs review** narrows the state list to conflicting entries, wording differences and codes absent from the indexed edition. It works with topic search and **Not taught yet**. Missing published codes have no row to select. Use the edition comparison to see them. An unflagged row alone does not establish a verified edition.
+
 ## Stage one state for review
 
 Use a dedicated staging database with current migrations. Importing accesses the Common Standards Project and writes a new, inactive state edition. The embedding command uses the configured paid model service and writes vectors. Run those jobs only for an authorized batch.

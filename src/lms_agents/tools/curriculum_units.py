@@ -238,7 +238,8 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
                    s.domain, s.framework_id, f.state_code, f.name AS framework_name, f.tier
               FROM standards s
               JOIN standards_frameworks f ON f.framework_id = s.framework_id
-             WHERE f.is_active = true AND {where} AND {grade_sql} AND {subject_sql}
+             WHERE f.is_active = true AND (f.tier = 'custom' OR f.uploaded_by IS NULL)
+               AND {where} AND {grade_sql} AND {subject_sql}
              ORDER BY s.code, s.standard_id""",
         (*params, *grade_params, subject_param),
     )

@@ -100,7 +100,7 @@ async def query_standards(
     if curriculum_view:
         from src.lms_agents.tools.curriculum_units import _fetch_rows, clean_standards
         from src.lms_agents.tools.grade_levels import grade_label
-        from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for
+        from src.lms_agents.tools.standards_coverage import classroom_coverage, conflicting_codes
         from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS, code_key
 
         state = (state_code or "").strip().upper()
@@ -116,7 +116,7 @@ async def query_standards(
                                    "f.tier = 'state' AND f.state_code = %s AND f.uploaded_by IS NULL", (state,))
             items = clean_standards(rows, discipline)
             conflicts = conflicting_codes(items, rows)
-            review = coverage_for(state, grade, discipline, items, conflicts=conflicts)
+            review = classroom_coverage(state, grade, discipline, items, conflicts=conflicts)
             blocked = set(conflicts)
             term = (search or "").strip().casefold()
             hits = [r for r in items if code_key(r["code"]) not in blocked
@@ -278,7 +278,7 @@ async def list_states(conn=Depends(get_db)):
     cur.execute(
         """SELECT DISTINCT state_code, name, framework_id
            FROM standards_frameworks f
-           WHERE tier = 'state' AND is_active = true AND state_code IS NOT NULL
+           WHERE tier = 'state' AND is_active = true AND state_code IS NOT NULL AND f.uploaded_by IS NULL
              AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)
            ORDER BY state_code ASC""",
     )

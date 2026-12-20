@@ -85,7 +85,7 @@ def resolve_standard_rows(
                    s.subject, s.domain, f.name AS framework_name, f.tier, f.state_code
               FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
              WHERE {CODE_KEY_SQL} = ANY(%s) AND f.is_active
-               AND (f.tier = 'national' OR (f.tier = 'state' AND f.state_code = %s)
+               AND ((f.uploaded_by IS NULL AND (f.tier = 'national' OR (f.tier = 'state' AND f.state_code = %s)))
                     OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
                AND btrim(s.description) <> ''
                AND (%s::text IS NULL OR lower(s.subject) = lower(%s)
@@ -214,7 +214,8 @@ def description_key(description: Optional[str]) -> str:
 # "Mathematics", "English Language Arts", "Social Studies"...; "Mathematics"
 # ILIKE-matched nothing, so every class with that subject got no codes.
 # State and national standards, and only the signed-in teacher's own uploads. Takes one teacher_id.
-OWN_STANDARDS_SQL = "(f.tier <> 'custom' OR f.uploaded_by = %s::uuid)"
+OWN_STANDARDS_SQL = ("((f.tier IN ('state', 'national') AND f.uploaded_by IS NULL) "
+                     "OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))")
 
 STANDARDS_SUBJECTS = {"math": "Math", "ela": "ELA", "science": "Science", "social": "Social Studies"}
 
@@ -258,7 +259,7 @@ def rank_topic_candidates(
     stems = match_stems(topic)
     patterns = [like_param(s) for s in stems]
 
-    conditions = ["f.is_active = true"]
+    conditions = ["f.is_active = true", "(f.tier = 'custom' OR f.uploaded_by IS NULL)"]
     where_params: list = []
     subject = standards_subject(subject)
     if subject:
@@ -509,7 +510,7 @@ def state_is_loaded(cur: Any, state_code: Optional[str]) -> Optional[bool]:
     try:
         cur.execute(
             "SELECT EXISTS (SELECT 1 FROM standards_frameworks f "
-            "WHERE tier = 'state' AND state_code = %s AND is_active = true "
+            "WHERE tier = 'state' AND state_code = %s AND is_active = true AND f.uploaded_by IS NULL "
             "AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)) AS loaded",
             (sc,),
         )

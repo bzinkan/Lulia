@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from src.lms_agents.tools.grade_levels import grade_label
-from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code, comparison
 
 
 @lru_cache(maxsize=1)
@@ -47,6 +47,31 @@ def conflicting_codes(standards, raw_rows):
             variants.setdefault(key, set()).add(
                 (str(row.get("framework_id")), " ".join((row.get("description") or "").split())))
     return sorted(key for key, meanings in variants.items() if len(meanings) > 1)
+
+
+def classroom_coverage(state, grade, subject, standards, *, course=None, conflicts=None):
+    """Explain differences next to the displayed codes without saving flags in lesson content."""
+    from src.lms_agents.tools.standards_match import code_key
+
+    review = coverage_for(state, grade, subject, standards, course=course, conflicts=conflicts)
+    if course or review["status"] not in {"ambiguous", "unverified"}:
+        return review
+    publication = review.get("publication", {})
+    changed = set(publication.get("different_wording", ()))
+    extra = set(publication.get("unexpected", ()))
+    blocked = set(review.get("conflicting_codes", ()))
+    checks = {}
+    for row in standards:
+        code = row["code"]
+        if row.get("tier") != "state" or row.get("state_code") != state:
+            continue
+        if code_key(code) in blocked:
+            checks[code] = "conflict"
+        elif canonical_code(code) in changed:
+            checks[code] = "wording"
+        elif canonical_code(code) in extra:
+            checks[code] = "other"
+    return {**review, "code_checks": checks} if checks else review
 
 
 def coverage_for(state, grade, subject, standards, *, receipts=None, course=None, conflicts=None):

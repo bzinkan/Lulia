@@ -64,7 +64,7 @@ export default function StateStandards({ classId, className, courseName, state, 
         )}
       </div>
       {data.units.length > 0
-        ? <StandardsList key={data.state_code} units={data.units} onOpen={onOpen} onMark={onMark} marking={marking} />
+        ? <StandardsList key={data.state_code} units={data.units} review={data.coverage} onOpen={onOpen} onMark={onMark} marking={marking} />
         : (!courseName || !data.state_code || data.available_tier) && !(data.note && data.state_code && !courseName) && (
           <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
             {!data.state_code ? <>Add your state in <Link href="/settings" className="font-bold underline underline-offset-2">Settings</Link> to see its standards here.</>

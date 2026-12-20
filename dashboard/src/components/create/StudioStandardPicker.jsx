@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { standardMatches } from '@/lib/courseStandards.mjs';
-import StandardsCoverage from '@/components/StandardsCoverage';
+import StandardsCoverage, { StandardCheck } from '@/components/StandardsCoverage';
 import CourseStandards from '@/components/curriculum/CourseStandards';
 
 const GRADES = ['K', '1', '2', '3', '4', '5', '6', '7', '8'];
@@ -92,6 +92,7 @@ export default function StudioStandardPicker({ section, stateCode, selected, onS
         : <><ul className="cw-catalog-list">{visible.map(row => <li key={row.standard_id}>
           <button type="button" onClick={() => { onSelect({ row, grade: course ? null : grade }); setExpanded(false); }}>
             <strong>{row.code}</strong> · Grade {row.grade_level} · {row.framework_name}<span>{row.description}</span>
+            {!course && <StandardCheck review={response.data.coverage} code={row.code} />}
           </button>
         </li>)}</ul>
         {total > PAGE && <div className="cw-catalog-pages">

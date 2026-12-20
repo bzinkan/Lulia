@@ -54,6 +54,17 @@ export function coverageLine(review) {
   }
 }
 
+/** Use the code as displayed. Only the server resolves framework aliases. */
+export function standardCheck(review, code) {
+  if (!['unverified', 'ambiguous'].includes(review?.status)) return '';
+  switch (review.code_checks?.[code]) {
+    case 'conflict': return 'Conflicting entries · Check the edition';
+    case 'wording': return 'Wording differs from the state publication';
+    case 'other': return 'Code absent from this state publication';
+    default: return '';
+  }
+}
+
 /** Keep automated source comparisons separate from human review. */
 export function publicationLine(review) {
   const source = review?.publication;

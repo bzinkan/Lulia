@@ -17,7 +17,7 @@ from src.lms_agents.tools.curriculum_units import _natural_key, load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 from src.lms_agents.tools.standards_match import code_key, standards_subject
-from src.lms_agents.tools.standards_coverage import coverage_for
+from src.lms_agents.tools.standards_coverage import classroom_coverage
 
 MAX_OWN = 1500
 
@@ -34,7 +34,7 @@ def _class_row(cur, class_id: str) -> dict:
 
 def loaded_states(cur) -> list[str]:
     cur.execute("""SELECT DISTINCT state_code FROM standards_frameworks f
-                    WHERE tier = 'state' AND is_active AND state_code IS NOT NULL
+                    WHERE tier = 'state' AND is_active AND state_code IS NOT NULL AND f.uploaded_by IS NULL
                       AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)""")
     return sorted(row["state_code"] for row in cur.fetchall())
 
@@ -115,8 +115,8 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
         conn.close()
     units = [{"unit_id": unit["unit_id"], "name": unit["name"], "strand": unit["strand"],
               "standards": [_view(s, cover) for s in unit["standards"]]} for unit in loaded["units"]]
-    review = coverage_for(state, grade, loaded.get("subject") or subject, standards,
-                          course=loaded.get("course_name"), conflicts=loaded.get("conflicting_codes"))
+    review = classroom_coverage(state, grade, loaded.get("subject") or subject, standards,
+                                course=loaded.get("course_name"), conflicts=loaded.get("conflicting_codes"))
     return {**base, "coverage": review, "available_tier": loaded.get("available_tier"), "is_fallback": loaded["is_fallback"], "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
 
 

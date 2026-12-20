@@ -367,6 +367,9 @@ def test_picker_compares_the_whole_grade_before_filtering_and_matches_curriculum
                     ("MA.7.AR.1.2", "A second example.", "7", "Math", "Algebra"),
                     ("MA.6.AR.1.1", unique, "6", "Math", "Algebra")], state="FL")
     lists("custom", [("MA.7.AR.1.1", unique, "7", "Math", "Algebra")], owner=teacher["teacher_id"])
+    # A user-owned import with an incorrectly assigned tier cannot affect the public list or its review.
+    lists("state", [("MA.7.AR.1.1", "Uploaded text", "7", "Math", "Algebra")],
+          owner=teacher["teacher_id"], state="FL")
     params = dict(state_code="FL", grade="Grade 7", subject="Mathematics", search=unique,
                   limit=1, tier="state", curriculum_view="true")
     response = client.get("/api/v1/standards", params=params)
@@ -375,6 +378,8 @@ def test_picker_compares_the_whole_grade_before_filtering_and_matches_curriculum
     assert view["total"] == 1 and view["standards"][0]["code"] == "MA.7.AR.1.1"
     assert view["coverage"]["count"] >= 2 and view["coverage"]["publication"]["matched"] >= 2
     assert view["coverage"]["publication"]["expected"] == 34
+    assert view["coverage"]["code_checks"]["MA.7.AR.1.1"] == "wording"
+    assert view["coverage"]["code_checks"]["MA.7.AR.1.2"] == "wording"
     shelf = client.get(_url(class_id, "/state-standards")).json()
     assert view["coverage"] == shelf["coverage"]
     assert client.get("/api/v1/standards", params={**params, "state_code": ""}).status_code == 422
@@ -382,4 +387,6 @@ def test_picker_compares_the_whole_grade_before_filtering_and_matches_curriculum
     ambiguous = client.get("/api/v1/standards", params=params).json()
     assert ambiguous["coverage"]["status"] == "ambiguous" and not ambiguous["standards"]
     assert "MA.7.AR.1.1" in ambiguous["coverage"]["conflicting_codes"]
+    assert ambiguous["coverage"]["code_checks"]["MA.7.AR.1.1"] == "conflict"
+    assert ambiguous["coverage"]["code_checks"]["MA.7.AR.1.2"] == "wording"
     assert client.get(_url(class_id, "/state-standards")).json()["coverage"] == ambiguous["coverage"]

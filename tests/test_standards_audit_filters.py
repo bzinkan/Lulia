@@ -18,6 +18,21 @@ def _cell(report):
     return next(row for row in report["cells"] if row["key"] == "AL/3/Science")
 
 
+def test_teacher_checks_follow_display_codes_and_never_apply_state_rules_to_other_sources():
+    from src.lms_agents.tools.standards_coverage import classroom_coverage
+
+    row = _row(code="4.oa.1", state_code="OH", subject="Math", grade_level="4")
+    extra = dict(row, code="X.4.1", standard_id="s2")
+    alias = dict(row, code="CCSS.Math.Content.4.OA.1")
+    reviewed = classroom_coverage("OH", "4", "Math", [row, extra])
+    assert reviewed["code_checks"] == {"4.oa.1": "wording", "X.4.1": "other"}
+    conflict = classroom_coverage("OH", "4", "Math", [alias, extra], conflicts=["4.OA.1"])
+    assert conflict["code_checks"] == {alias["code"]: "conflict", "X.4.1": "other"}
+    assert "code_checks" not in classroom_coverage("OH", "4", "Math", [row], course="Course")
+    for tier in ("national", "custom"):
+        assert "code_checks" not in classroom_coverage("OH", "4", "Math", [dict(row, tier=tier)])
+
+
 def test_fixture_activation_is_independent_of_the_review_receipt(monkeypatch):
     # Isolate the human review rule from new publications added to the index.
     monkeypatch.delitem(audit.REFERENCE, ("AL", "3", "Science"), raising=False)

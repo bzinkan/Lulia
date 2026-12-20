@@ -1,4 +1,5 @@
 // What the standards tabs of Curriculum show (Phase 124): a state's list, and the teacher's uploads.
+import { standardCheck } from './stateStandards.mjs';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -18,13 +19,14 @@ export function coverLine(standard) {
     .filter(Boolean).join(' · ');
 }
 
-/** The units and standards that hold every word typed, and only the ones not taught when asked. */
-export function searchStandards(units, query, { onlyOpen = false } = {}) {
+/** Search topics and codes, optionally filtering by teaching status or edition checks. */
+export function searchStandards(units, query, { onlyOpen = false, checkReview = null } = {}) {
   const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length && !onlyOpen) return units || [];
+  if (!words.length && !onlyOpen && !checkReview) return units || [];
   return (units || []).map((unit) => ({
     ...unit,
-    standards: unit.standards.filter((s) => (!onlyOpen || !s.taught) && words.every((word) =>
+    standards: unit.standards.filter((s) => (!checkReview || standardCheck(checkReview, s.code)) &&
+      (!onlyOpen || !s.taught) && words.every((word) =>
       [unit.name, unit.strand, s.code, s.description, ...(s.hmh || []).map((h) => h.title)].filter(Boolean).join(' ').toLowerCase().includes(word))),
   })).filter((unit) => unit.standards.length);
 }

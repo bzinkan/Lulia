@@ -1,4 +1,14 @@
-import { coverageLine, publicationLine } from '@/lib/stateStandards.mjs';
+import { coverageLine, publicationLine, standardCheck } from '@/lib/stateStandards.mjs';
+
+export function StandardCheck({ review, code }) {
+  const text = standardCheck(review, code);
+  return text ? (
+    <span className="mt-1 block w-fit rounded-md px-2 py-1 text-[12px] font-semibold leading-snug"
+      style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
+      {text}
+    </span>
+  ) : null;
+}
 
 export default function StandardsCoverage({ review }) {
   if (!coverageLine(review)) return null;

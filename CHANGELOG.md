@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Review a standard before choosing it** (2026-12-20). Curriculum can filter standards with conflicting entries, different wording or codes absent from the indexed publication. The state pickers flag differences beside each affected standard and keep conflicting entries out of new selections. The selection dialog offers a retry when a request fails.
+- **Student slide answer space** (2026-12-20). Save taller response boxes for a class or choose them for one deck or weekly package. Printed worksheets and guided math fields keep their own spacing.
+
 - **Keep a teacher’s selected framework** (2026-12-20). A newly available state standard with the same short code no longer displaces a teacher’s national or custom selection during planning or revision. Course changes trigger a fresh match.
 - **Eight additional standards publications** (2026-12-20). The reference index adds 80 grade and subject combinations across DC, Minnesota, New Jersey, North Dakota, Ohio and Oregon. None of the catalogs have been activated by this update.
 - **Nationwide standards review** (2026-12-20). Browse every state and DC in an offline report. Open a grade to inspect the edition, its source and optional comparison counts. Availability checks exclude inactive editions and unsupported grade labels.
