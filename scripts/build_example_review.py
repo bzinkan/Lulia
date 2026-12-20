@@ -18,6 +18,7 @@ from src.lms_agents.tools import teaching_examples
 
 SCHEMA = "lulia-draft-notes-v1"
 MAX_BYTES = 4_000_000
+PILOT = (("ela", "k2"), ("science", "g35"), ("math", "g68"), ("languages", "g912"))
 
 
 def inventory():
@@ -25,8 +26,10 @@ def inventory():
             for packet in teaching_examples._packets(family, band)]
 
 
-def render():
+def render(*, pilot=False):
     rows = inventory()
+    if pilot:
+        rows = [p for cell in PILOT for p in rows if (p["family"], p["band"]) == cell]
     ids = {row["id"] for row in rows}
     if not rows or len(ids) != len(rows):
         raise ValueError("The draft list is empty or contains duplicate identifiers.")
@@ -62,7 +65,9 @@ def validate(document):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", type=Path, help="Check a specialist's recommendations against the current drafts.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", type=Path, help="Check a specialist's recommendations against the current drafts.")
+    mode.add_argument("--pilot", action="store_true", help="Include only the four pilot classrooms.")
     parser.add_argument("--output", type=Path, help="Write an offline review page instead of sending it to stdout.")
     args = parser.parse_args()
     try:
@@ -71,9 +76,9 @@ def main():
                 parser.error("Review file exceeds the size limit.")
             print(json.dumps(validate(json.loads(args.check.read_text(encoding="utf-8-sig")))))
         elif args.output:
-            args.output.write_text(render(), encoding="utf-8")
+            args.output.write_text(render(pilot=args.pilot), encoding="utf-8")
         else:
-            sys.stdout.buffer.write(render().encode("utf-8"))
+            sys.stdout.buffer.write(render(pilot=args.pilot).encode("utf-8"))
     except (ValueError, OSError) as error:
         parser.error(str(error))
 

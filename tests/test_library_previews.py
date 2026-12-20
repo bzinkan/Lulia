@@ -133,3 +133,60 @@ def test_preview_declines_names_markup_answer_lines_and_untrusted_visual_sources
         {"type": "unknown"}, {"type": "clock", "hide_labels": True}, {"type": "flowchart"},
     ):
         assert library_previews._sample({**row, "visual": visual}, roster) is None
+
+
+def test_first_teaching_slide_needs_no_practice_questions_or_extra_request(monkeypatch):
+    teacher, other, room, second, foreign = _classes()
+    monkeypatch.setitem(app.dependency_overrides, auth.require_teacher, lambda: teacher)
+    client = TestClient(app)
+    title = "Reading a row"
+    bullets = ["Find the garden name.", "Read across to the width."]
+    table = dict(type="data_table", headers=["Garden", "Width"], rows=[["Oak", 5]])
+
+    def deck(owner=teacher, scope=room, *, approved=True, **changes):
+        aid = _native(owner, scope, "slide_deck", deck_from="topic")
+        intro = dict(title=title, bullets=bullets, visual=table, notes="PRIVATE NOTES")
+        intro.update(changes)
+        content = dict(questions=[], deck=dict(meta={"from": "topic"}, teach=[intro, {"title": "PRIVATE LATER"}],
+                                               worked_example={"solution": "PRIVATE SOLUTION"}))
+        _sql("UPDATE assignments SET content_json=%s,qa_report=%s WHERE assignment_id=%s",
+             Json(content), Json({"approved": approved}), aid)
+        return aid
+
+    sample = deck()
+    response = _native(teacher, room, prompt="Trace both paths.", delivery="student_slides",
+                       visual=dict(type="rectangle_grid", columns=7, rows=5, name="Oak", boundary_arrows=True,
+                                   notes="PRIVATE GRID NOTE"))
+    ids = [sample, response, deck(teacher, second), deck(other, foreign), deck(approved=False),
+           deck(teacher_only=True), deck(student_name="PRIVATE"), deck(bullets=["Step", "Answer: 5"]),
+           deck(bullets=["Look", {"notes": "PRIVATE"}]), deck(title="PRIVATE <script>"),
+           deck(visual={"type": "file_picture"}), deck(bullets=["Word"] * 5)]
+    result = client.get(ROUTE, params={"class_id": room, "ids": ids})
+    assert result.status_code == 200 and "PRIVATE" not in result.text
+    found = {row["id"]: row for row in result.json()["items"]}
+    assert set(found) == {sample, response}
+    assert found[sample] == dict(id=sample, prompt=title, bullets=bullets, version=2,
+                                 table=[["Garden", "Width"], ["Oak", "5"]])
+    assert "Arrows point right" in found[response]["alt"]
+    with Image.open(io.BytesIO(base64.b64decode(found[response]["png"], validate=True))) as img:
+        assert img.format == "PNG" and img.width <= 480 and img.height <= 240
+    # Presence of a teaching excerpt must never bypass the exclusions for personal copies.
+    _sql("UPDATE assignments SET content_json=jsonb_set(content_json,'{questions}',%s::jsonb) WHERE assignment_id=%s",
+         Json([{"student_name": "PRIVATE", "question_text": "Who am I?"}]), sample)
+    assert client.get(ROUTE, params={"class_id": room, "ids": [sample]}).json() == {"items": []}
+
+
+def test_diagram_marks_and_teaching_bullets_are_scoped_to_students():
+    roster = Roster([{"student_id": "mock", "class_id": "room", "display_name": "Fictional Larston"}])
+    grid = dict(type="rectangle_grid", columns=6, rows=3, name="Oak", unmarked=True)
+    row = dict(id="sheet", version=1, visual=grid, prompt="Compare the rows.")
+    assert "unmarked" in library_previews._sample(row, roster)["alt"]
+    count = library_previews._sample({**row, "visual": {**grid, "count_rows": True}}, roster)
+    assert "4 horizontal" in count["alt"] and "3 rows" not in count["alt"]
+    for change in (dict(name="Larston"), dict(compare="Larston", other_columns=5, other_rows=3),
+                   dict(unmarked="true"), dict(edge_dots=True), dict(teacher_only=True)):
+        assert library_previews._sample({**row, "visual": {**grid, **change}}, roster) is None
+    for bullets in (None, [], ["Larston", "Other"], ["Text", "x" * 181], ["Text", "Teacher notes"]):
+        assert library_previews._sample({**row, "teaching": True, "bullets": bullets}, roster) is None
+    table = {"type": "data_table", "headers": ["Prompt", "Answers"], "rows": [["A", "PRIVATE"]]}
+    assert library_previews._sample({**row, "visual": table}, roster) is None

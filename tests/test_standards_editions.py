@@ -22,7 +22,8 @@ def test_pinned_scope_and_exclusions():
         "or-science": 220, "nd-science": 209, "ok-science": 128, "wy-science": 87,
         "ks-science": 208, "sd-science": 204, "sd-ela": 428,
         "fl-math-best": 298, "fl-ela-best": 325,
-        "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208}
+        "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208,
+        "ia-science-2025": 228, "ia-social-2026": 277, "mi-science-2015": 215}
     for name in counts:
         p = PUBLICATIONS[name]
         assert p.url.startswith("https://") and p.info_url.startswith("https://")
@@ -361,10 +362,34 @@ def test_kentucky_preserves_numbered_middle_grades_and_engineering_bands():
             _kentucky_expectation(229, invalid, "HS")
 
 
+def test_iowa_and_michigan_science_retain_their_grade_and_state_specific_codes():
+    ia = PUBLICATIONS["ia-science-2025"].codes
+    mi = PUBLICATIONS["mi-science-2015"].codes
+    assert [g for g in GRADES if "6-ETS1-1" in ia[g]] == ["6"]
+    assert [g for g in GRADES if "K-2-ETS1-1" in mi[g]] == ["K", "1", "2"]
+    assert {"MS-ESS2-5", "MS-ESS2-5MI"} <= mi["7"]
+    assert "4-ESS1-1MI" in mi["4"] and "4-ESS1-1MI" not in ia["4"]
+    ss = PUBLICATIONS["ia-social-2026"].codes
+    assert ss["7"] == {f"SS.7.{i}" for i in range(1, 40)}
+    assert comparison("IA", "9", "Social Studies", []) is None
+
+
+def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeated_rows():
+    from scripts.standards_editions import _michigan_rows
+
+    rows = [("MS-ESS2-5", "MS", "A task. * **"), ("MS-ESS2-5", "MS", " MI A local task.**"),
+            ("K-2-ETS1-1", "K-2", "An engineering task.")]
+    assert list(_michigan_rows(rows + [rows[-1]])) == [
+        (GRADES[6:9], "MS-ESS2-5", "A task."), (GRADES[6:9], "MS-ESS2-5MI", "A local task."),
+        (GRADES[:3], "K-2-ETS1-1", "An engineering task.")]
+    with pytest.raises(ValueError, match="Michigan repetition"):
+        list(_michigan_rows(rows + [("K-2-ETS1-1", "K-2", "A changed task.")]))
+
+
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 322
-    assert len({s for s, _, _ in REFERENCE}) == 14
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 9486
+    assert len(REFERENCE) == 357
+    assert len({s for s, _, _ in REFERENCE}) == 16
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 10764
     assert comparison("CO", "9", "Math", []) is None
     assert "SC.MS.3.11" in PUBLICATIONS["co-science"].codes["8"] - PUBLICATIONS["co-science"].codes["9"]
     assert "1.ETS1.1" in PUBLICATIONS["or-science"].codes["1"] - PUBLICATIONS["or-science"].codes["K"]

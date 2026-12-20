@@ -5,6 +5,25 @@ import pytest
 from scripts import build_example_review as desk
 
 
+def test_pilot_uses_balanced_classrooms_and_the_same_drafts_as_the_full_review():
+    page = desk.render(pilot=True)
+    rows = json.loads(page.split('id="packets">', 1)[1].split("</script>", 1)[0])
+    cells = {(p["family"], p["band"]) for p in rows}
+    assert cells == {("ela", "k2"), ("science", "g35"), ("math", "g68"), ("languages", "g912")}
+    # Compare the delivered JSON in both files (tuples become arrays in the browser).
+    full = json.loads(desk.render().split('id="packets">', 1)[1].split("</script>", 1)[0])
+    original = {p["id"]: p for p in full}
+    for family, band in cells:
+        group = [p for p in rows if (p["family"], p["band"]) == (family, band)]
+        assert any(p.get("drawing_svg") for p in group)
+        assert sum(p.get("kind") == "failure" for p in group) == 3
+        assert sum(p.get("kind", "exemplar") == "exemplar" for p in group) == 5
+        assert all(p == original[p["id"]] for p in group)
+    assert desk.validate({"schema": desk.SCHEMA, "notes": [
+        {"id": item["id"], "sha256": item["content_sha256"], "rating": "Revise", "reason": "Fixture only"}
+        for item in rows]})["checked"] == len(rows)
+
+
 def test_all_drafts_with_their_exact_digest(monkeypatch):
     data = desk.inventory()
     assert len([p for p in data if p.get("kind") != "visual"]) == 384
@@ -39,7 +58,8 @@ def test_offline_desk_uses_the_exact_local_student_svgs_and_invalidates_changed_
     page = desk.render()
     packets = json.loads(page.split('id="packets">', 1)[1].split("</script>", 1)[0])
     drawings = [packet for packet in packets if packet.get("drawing_svg")]
-    assert len(drawings) == 16 and all(not p["reviewed"] for p in drawings)
+    assert {(p["family"], p["band"]) for p in drawings} == set(desk.teaching_examples.CASES)
+    assert all(not p["reviewed"] for p in drawings)
     assert "img-src data:" in page and "data:image/svg+xml" in page and "figure.alt=d.drawing_description" in page
     assert 'id="drawing"' in page and 'id="mono"' in page
     draft = drawings[0]

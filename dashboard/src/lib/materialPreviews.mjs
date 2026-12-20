@@ -12,6 +12,11 @@ export function previewCandidate(item) {
 export function checkedSample(row, version) {
   if (!version || row?.version !== version || !isText(row.prompt, 420) || !row.prompt.trim()) return null;
   const sample = { prompt: row.prompt, version };
+  if (row.bullets !== undefined) {
+    if (row.prompt.length > 120 || !Array.isArray(row.bullets) || row.bullets.length < 2 || row.bullets.length > 4
+      || !row.bullets.every(line => isText(line, 180) && line.trim())) return null;
+    sample.bullets = row.bullets;
+  }
   if (row.png !== undefined) {
     // Never load a URL supplied by a record. The only picture transport is a bounded inline PNG.
     if (row.table !== undefined || typeof row.png !== 'string' || row.png.length > 86000

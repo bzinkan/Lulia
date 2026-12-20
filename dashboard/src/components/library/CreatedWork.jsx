@@ -104,8 +104,13 @@ function MaterialSample({ item, sample, href }) {
   return <>
     <button type="button" className={styles.sampleButton} aria-label={'Preview ' + item.title}
       aria-haspopup="dialog" onClick={() => setViewing(true)}>
-      <span className={styles.samplePaper} aria-hidden="true">
-        {sample.table
+      <span className={styles.samplePaper} data-teaching={sample.bullets ? true : undefined} aria-hidden="true">
+        {sample.bullets
+          ? <span className={styles.miniSlide}>
+              <strong>{sample.prompt}</strong>
+              {sample.bullets.map((line, i) => <span key={i}>{line}</span>)}
+            </span>
+          : sample.table
           ? <span className={styles.miniTable} style={{ gridTemplateColumns: 'repeat(' + sample.table[0].length + ', minmax(0,1fr))' }}>
               {sample.table.flat().map((cell, i) => <span key={i} data-heading={i < sample.table[0].length || undefined}>{cell}</span>)}
             </span>
@@ -124,8 +129,16 @@ function MaterialSample({ item, sample, href }) {
           <form method="dialog"><button type="submit" aria-label="Close preview"><X size={22} aria-hidden /></button></form>
         </div>
         <div className={styles.sampleBody}>
-          <h4>First student question</h4>
-          <p>{sample.prompt}</p>
+          {sample.bullets ? <>
+            <h4>First teaching slide</h4>
+            <div className={styles.teachingSlide}>
+              <h5>{sample.prompt}</h5>
+              <ul>{sample.bullets.map((line, i) => <li key={i}>{line}</li>)}</ul>
+            </div>
+          </> : <>
+            <h4>First student question</h4>
+            <p>{sample.prompt}</p>
+          </>}
           {picture}
         </div>
         <div className={styles.sampleFoot}>

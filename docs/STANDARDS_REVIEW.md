@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **322 of 2,652** jurisdiction, grade and subject combinations across 14 states. The 28 reference publications contain 6,524 codes counted once per publication. Of these, 1,305 come from the four Florida and Ohio references below. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. A fifth publication covers the upcoming Ohio K–8 ELA edition separately. No classroom catalog has been approved by adding these references.
+The index covers **357 of 2,652** jurisdiction, grade and subject combinations across 16 states. The 31 reference publications contain 7,244 codes counted once per publication. Of these, 1,305 come from the four Florida and Ohio references below. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. A fifth publication covers the upcoming Ohio K–8 ELA edition separately. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -49,9 +49,12 @@ Both Florida PDFs now support wording checks for their 623 benchmarks. The [Flor
 | `sd-science.pdf` | [South Dakota science, 2024](https://doe.sd.gov/ContentStandards/documents/24-SciStandards.pdf) | K–12 | 204 |
 | `sd-ela.pdf` | [South Dakota ELA, 2025](https://doe.sd.gov/ContentStandards/documents/ELAStandards-25.pdf) | K–5, 7–12 | 428 |
 | `ne-science-2024.pdf` | [Nebraska Department of Education science, adopted 2024](https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf) | K–8 | 39 |
+| `ia-science-2025.xlsx` | [Iowa science, May 2025](https://educate.iowa.gov/media/12050/download?inline=) | K–12 | 228 |
+| `ia-social-2026.pdf` | [Iowa social studies, January 2026](https://educate.iowa.gov/media/5527/download?inline=) | K–8 | 277 |
+| `mi-science-2015.pdf` | [Michigan science, November 2015](https://www.michigan.gov/-/media/Project/Websites/mde/Literacy/Content-Standards/Science_Standards.pdf) | K–12 | 215 |
 | `ky-science-2022.pdf` | [Kentucky Academic Standards for Science, December 2022](https://www.education.ky.gov/curriculum/standards/kyacadstand/Documents/Kentucky_Academic_Standards_for_Science_2022.pdf) | K–12 | 208 |
 
-The 28 structured references include Ohio’s 2017 publications and both Florida PDFs above. They cover **322** combinations and **6,524** publication codes. Each statement is compared by its code and grade with a SHA-256 fingerprint of the source wording. Unicode NFC and repeated whitespace are normalized. Case, punctuation and mathematical symbols in the wording are preserved. Only identifiers, hashes and source metadata are stored in `src/lms_agents/config/standards_editions.json`. Review content permissions before any redistribution. The import preview reads source statements in memory and never saves their text to the application.
+The 31 structured references include Ohio’s 2017 publications and both Florida PDFs above. They cover **357** combinations and **7,244** publication codes. Each statement is compared by its code and grade with a SHA-256 fingerprint of the source wording. Unicode NFC and repeated whitespace are normalized. Case, punctuation and mathematical symbols in the wording are preserved. Only identifiers, hashes and source metadata are stored in `src/lms_agents/config/standards_editions.json`. Review content permissions before any redistribution. The import preview reads source statements in memory and never saves their text to the application.
 
 - [California](https://www.cde.ca.gov/BE/st/ss/) publishes CSV results in its content standards browser. Match the exact grade range, omit course pathways and ELA cross-disciplinary literacy strands, and skip codes marked inapplicable or reserved for later grades. History includes separately identified substandards and both grade 12 courses. Grade 9 has no history rows. For science, compare the performance expectation paragraph.
 - [Georgia](https://case.georgiastandards.org/) supplies adopted CASE packages. Dates above identify document snapshots by last change, not implementation years. The parser walks each item's ancestry to a specific general course and checks the stated grade. It uses standard-level items, omits separate skills, practice headings and accelerated course copies, and never infers high school grade assignments from course names. These packages specify CC BY-NC-SA. Keep the comparison separate from reuse or publication of the prose.
@@ -64,6 +67,12 @@ The 28 structured references include Ohio’s 2017 publications and both Florida
 - [Kansas](https://www.ksde.gov/student-success/resources-by-subject-area/science/science-standards) uses numbered performance expectations from pages 5–102, excluding bracketed guidance. In Kansas the code `K-2-ETS1-1` applies to a band. [Wyoming](https://edu.wyoming.gov/wp-content/uploads/2025/08/Science-Ch.-10-WYCPS.pdf) places it under grade 1. Use the grade headings on pages 2–14 in Wyoming and exclude separate proficiency descriptions.
 - [Oklahoma](https://oklahoma.gov/education/services/standards-learning/science.html) compares the 2026 K–8 expectations above their clarification statements on pages 11–118. The [state index](https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards.html) also lists 2020. Check the version in use for the class before reviewing a catalog.
 - [South Dakota science](https://doe.sd.gov/ContentStandards/Science.aspx) uses the left-column codes on pages 11–40. Exclude references in alignment notes. Require three matching copies of each elementary engineering expectation. [ELA](https://doe.sd.gov/ContentStandards/ELA.aspx) uses pages 7–62, including lettered clauses. Exclude inapplicable and future-grade entries. Grade 6 remains unindexed because page 37 repeats `5.RI.5` from page 31 in the grade 6 sequence. Confirm the intended identifier with the publisher before adding that grade. The [2026 math PDF](https://doe.sd.gov/ContentStandards/documents/0526-MathStandards.pdf) needs another extraction check because some variable glyphs appear twice in the text layer, including on page 28.
+
+### Iowa and Michigan source checks
+
+- [Iowa science](https://educate.iowa.gov/pk-12/standards/academics/science) uses the workbook’s first two columns on each grade tab and the four high school tabs. Keep the individual K–8 engineering codes. Exclude the separate clarification columns. The [full science PDF](https://educate.iowa.gov/media/8211/download?inline=) contains the same 228 identifiers. Preserve the workbook’s missing final period for `2-PS1-1`.
+- [Iowa social studies](https://educate.iowa.gov/pk-12/standards/academics/social-studies) uses the PDF statement column on pages 15–122. Its [companion sheet](https://educate.iowa.gov/media/13062/download?inline=) assigns `SS.7.33` to two different statements. Use the two distinct entries on PDF page 100. Retain the missing period in `SS.6.50` and join hyphenated words across line breaks. High school courses await separate review. Page 141 prints `SS.9-12.FL3` where the workbook has `SS.9-12.FL.3`.
+- [Michigan science](https://www.michigan.gov/-/media/Project/Websites/mde/Literacy/Content-Standards/Science_Standards.pdf#page=7) uses PDF pages 7–25. Keep all seven state supplements distinct by retaining the MI suffix, including the wrapped suffix in `MS-ESS2-5MI` on page 19. Omit the state-shaped icon and trailing footnote markers. Page 12 lacks a period on `4-ESS2-1`. Compare the repeated K–2 and 3–5 engineering expectations before counting each once per band. Middle school spans grades 6–8 and high school spans 9–12.
 
 ### Kentucky science review
 
@@ -81,11 +90,11 @@ Save the workbook as `ne-science-2024.xlsx` and the guide as `ne-science-2024-gu
 
 ### Offline evidence
 
-On December 19, 2026, all 29 pinned publication digests and identifier checks passed offline. The 28 structured publications also passed **9,486 grade-specific wording checks**, counting a shared statement in every applicable grade. All 28 previews passed cleaning and remained unverified. The index covers California, Colorado, Florida, Georgia, Kansas, Kentucky, Nebraska, New Jersey, North Dakota, Ohio, Oklahoma, Oregon, South Dakota and Wyoming. **2,330 combinations lack a reference**. Only the separate Ohio 2026 transition document remains an identifier-only check. No teacher review, production catalog comparison, import or activation took place.
+On December 19, 2026, all 32 pinned publication digests and identifier checks passed offline. The 31 structured publications also passed **10,764 grade-specific wording checks**, counting a shared statement in every applicable grade. All 31 previews passed cleaning and remained unverified. The index covers California, Colorado, Florida, Georgia, Iowa, Kansas, Kentucky, Michigan, Nebraska, New Jersey, North Dakota, Ohio, Oklahoma, Oregon, South Dakota and Wyoming. **2,295 combinations lack a reference**. Only the separate Ohio 2026 transition document remains an identifier-only check. No teacher review, production catalog comparison, import or activation took place.
 
 ### Reproduce the source check
 
-Place local copies of the 29 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
+Place local copies of the 32 public documents in a single directory outside the checkout. Include the separate Nebraska workbook and Grade 4 Teacher Guide to reproduce the punctuation check. Run the following commands in the API environment, substituting the directory available there. The first four commands read only local files. They make no downloads, paid model calls, or database connections.
 
 ```sh
 python -m scripts.check_standards_sources /path/to/publications
@@ -108,7 +117,7 @@ For indexed cells the review receipt must use the exact edition and agency file 
 
 ## Find missing publication references
 
-Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The 2,330 gaps include 629 in Social Studies, 609 in Math, 573 in ELA and 519 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
+Run the first two commands offline to plan the next source review. They inspect the repository index alone and report `catalog_inspected: false`. The full list groups the exact missing grades by jurisdiction and subject. The 2,295 gaps include 620 in Social Studies, 609 in Math, 573 in ELA and 493 in Science. A gap means the index lacks a pinned publication for that combination. Classroom availability is a separate question.
 
 ```sh
 python -m scripts.audit_standards --source-gaps --summary

@@ -595,7 +595,88 @@ def _kentucky_science(body):
                 yield _kentucky_expectation(page, doc[page - 1].get_text(), band)
 
 
+def _iowa_science(body):
+    """The agency's individual grade tabs and four high school strands."""
+    from openpyxl import load_workbook
+
+    book = load_workbook(BytesIO(body), read_only=True)
+    try:
+        for tab in book:
+            if tab.title == "Standards":
+                continue
+            rows = tab.values
+            if next(rows)[:2] != ("Standard Code", "Iowa Academic Standard in Science"):
+                raise ValueError("Unexpected Iowa science headings")
+            band = "K" if tab.title == "Kindergarten" else tab.title[:2] if tab.title.startswith("HS ") else tab.title[0]
+            for code, text, *_ in rows:
+                if not code.startswith(band + "-") or (band == "HS" and not code.startswith("HS-" + tab.title[3:])):
+                    raise ValueError(f"{code}: conflicting Iowa science grade or strand")
+                yield _BANDS.get(band, (band,)), code, text
+    finally:
+        book.close()
+
+
+_IA_SOCIAL_PAGES = ((15, 20), (21, 28), (30, 38), (40, 44), (45, 51),
+                    (52, 61), (62, 85), (87, 104), (105, 122))
+
+
+def _iowa_social(body):
+    """The numbered statement column only. The companion sheet repeats SS.7.33."""
+    import pymupdf
+
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for grade, (first, last) in zip(GRADES[:9], _IA_SOCIAL_PAGES, strict=True):
+            for page in range(first, last + 1):
+                for block in doc[page - 1].get_text("blocks"):
+                    if not (110 <= block[0] < 160 and block[4].startswith("SS.")):
+                        continue
+                    code, _, text = " ".join(re.sub(r"-[ \t]*\n", "-", block[4]).split()).partition(" ")
+                    if not code.startswith(f"SS.{grade}."):
+                        raise ValueError(f"{code}: conflicting Iowa social studies grade")
+                    yield (grade,), code.removesuffix("."), text
+
+
+def _michigan_science(body):
+    """Agency-specific supplements retain the printed MI suffix, including a wrapped one."""
+    import pymupdf
+
+    rows = []
+    with pymupdf.open(stream=body, filetype="pdf") as doc:
+        for page in range(7, 26):
+            for block in doc[page - 1].get_text("dict")["blocks"]:
+                for line in block.get("lines", ()):
+                    text = "".join(s["text"] for s in line["spans"]
+                                   if (s["font"] in ("Verdana", "Verdana-Bold") and round(s["size"], 1) == 10.5)
+                                   or (s["font"] == "Verdana" and round(s["size"]) == 11)).strip()
+                    if not text or text == "Engineering, Technology, and Applications of Science (ETS)":
+                        continue
+                    if m := _SCIENCE_CODE.match(re.sub(r"(\d)MI\b", r"\1 MI", text)):
+                        rows.append([m[1], m[2], m[3]])
+                    elif rows:
+                        rows[-1][2] += " " + text
+    yield from _michigan_rows(rows)
+
+
+def _michigan_rows(rows):
+    seen = {}
+    for code, band, raw in rows:
+        text = " ".join(raw.split()).rstrip(" *")
+        if text.startswith("MI "):
+            code, text = code + "MI", text[3:]
+        if not text.endswith(".") and code != "4-ESS2-1":  # PDF page 12 omits the period.
+            raise ValueError(f"{code}: incomplete Michigan expectation")
+        if code in seen:
+            if band not in ("K-2", "3-5") or seen[code] != text:
+                raise ValueError(f"{code}: unexpected Michigan repetition")
+            continue
+        seen[code] = text
+        yield _BANDS.get(band, (band,)), code, text
+
+
 _SUBJECT_READERS = {
+    ("IA", "Science"): _iowa_science,
+    ("IA", "Social Studies"): _iowa_social,
+    ("MI", "Science"): _michigan_science,
     ("KY", "Science"): _kentucky_science,
     ("NE", "Science"): _nebraska_science,
     ("OH", "Math"): _ohio_math,

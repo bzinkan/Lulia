@@ -74,7 +74,10 @@ With the project's Python dependencies available, run these commands from the re
 
 ```powershell
 python -B -m scripts.build_example_review --output "D:\Codex\Outputs\Lulia\Specialist-review.html"
+python -B -m scripts.build_example_review --pilot --output "D:\Codex\Outputs\Lulia\Four-classroom-review.html"
 python -B -m scripts.build_example_review --check "D:\Codex\Outputs\Lulia\Lulia-review-notes.json"
 ```
+
+The pilot file focuses on K–2 literacy, grades 3–5 science, grades 6–8 math and grades 9–12 world languages. Its 32 teaching drafts and 11 visuals have the same IDs and versions as the full collection. Use either file for review and keep the downloaded notes private.
 
 Filter by band, subject and collection. Solve the task before checking its solution. Record a recommendation and specific reasoning, then download notes. Notes remain local and can be reloaded. Loading skips overwritten, duplicated and obsolete entries. The command-line check rejects incomplete decisions and mismatched content hashes. A maintainer must verify the reviewer, date and exact draft before recording a decision in the review registry. Neither the page nor its notes activate examples or train a model.

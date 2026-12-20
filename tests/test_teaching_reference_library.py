@@ -278,7 +278,7 @@ def test_fraction_models_keep_equal_wholes_and_exact_part_counts():
 
 def test_closed_diagram_schema_and_fingerprints_keep_unchecked_models_out_of_prompts():
     keys = set(diagrams.DRAFTS)
-    assert len(keys) == 16 and {key.split(".")[1] for key in keys} == {"k2", "g35", "g68", "g912"}
+    assert {tuple(key.split(".")[:2]) for key in keys} == set(CASES)
     assert keys == {key for key, ref in lib._REFERENCES.items() if ref.kind == "visual"
                     and not isinstance(ref.visual, lib.Table)}
     assert len({lib.review_packet(*key.split("."))["drawing_svg"] for key in keys}) == len(keys)
@@ -295,3 +295,34 @@ def test_closed_diagram_schema_and_fingerprints_keep_unchecked_models_out_of_pro
         lib._REFERENCES[key] = replace(original, visual=bad)
         with pytest.raises(KeyError):
             lib.review_packet(*key.split("."))
+
+
+def test_student_cues_preserve_spacing_labels_and_counts_without_the_criteria():
+    for key, (_, _, _, model) in diagrams.DRAFTS.items():
+        svg = _figure(key)
+        if isinstance(model, diagrams.Word):
+            assert [node.text for node in svg.findall("text")] == [model.text]
+        elif isinstance(model, diagrams.DotArray):
+            points = [(int(n.get("cx")), int(n.get("cy"))) for n in svg.findall("circle")]
+            assert len(set(points)) == len(points) == model.rows * model.columns
+            assert len({p[0] for p in points}) == model.columns
+            assert len({p[1] for p in points}) == model.rows
+        elif isinstance(model, diagrams.PositionGrid):
+            circles = svg.findall("circle")
+            assert len(circles) == len(model.points)
+            assert [t.text for t in svg.findall("text") if t.text in "ABCD"] == list("ABCD"[:len(circles)])
+            grid = [n for n in svg.findall("line") if n.get("stroke-width") == "1"]
+            xs = sorted({float(n.get("x1")) for n in grid if n.get("x1") == n.get("x2")})
+            ys = sorted({float(n.get("y1")) for n in grid if n.get("y1") == n.get("y2")}, reverse=True)
+            assert len(xs) == len(ys) == 9
+            for node, (x, y) in zip(circles, model.points):
+                assert (float(node.get("cx")), float(node.get("cy"))) == (xs[x], ys[y])
+
+
+def test_review_drawings_reject_untrusted_text_and_invalid_positions():
+    for word in ["", "a b", "<b>", "https://school", "overflow" * 6]:
+        assert not diagrams.specification(diagrams.Word(word))
+    for rows, cols in [(True, 2), (0, 4), (5, 13)]:
+        assert not diagrams.specification(diagrams.DotArray(rows, cols))
+    for points in [(), ((1, 0),), ((1, 8),), ((1, True),), ((1, 2), (1, 2)), ((3, 1, "A"),)]:
+        assert not diagrams.specification(diagrams.PositionGrid(points))

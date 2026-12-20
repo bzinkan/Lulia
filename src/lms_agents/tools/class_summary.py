@@ -138,8 +138,12 @@ def _skill_results(items, questions, grades):
         ready = priority and needs_look and not gaps
         evidence = None
         if ready:
+            # A teacher can set aside one paper and approve another with identical
+            # scores, or make two corrections that cancel out. Bind the preview to
+            # the exact included marks, without hashing names or student answers.
             snapshot = [group["name"], group["code"], papers, [
-                [q[field] for field in ("n", "text", "key", "marked", "right", "earned", "possible")]
+                [q["n"], q["text"], q["key"], q["marked"], q["right"], q["earned"], q["possible"],
+                 sorted(row["mark_revision"] for row in grades[q["n"]])]
                 for q in selected]]
             evidence = sha256(json.dumps(snapshot, ensure_ascii=False).encode()).hexdigest()
         out.append({**group, "questions": numbers, "papers": papers, "marked": len(marks),
@@ -337,7 +341,7 @@ def _assessment(cur, teacher_id, assignment_id, class_id):
     totals = defaultdict(lambda: [0, 0])
     if kept:
         cur.execute(
-            """SELECT submission_id::text, question_number, student_response, correct_answer,
+            """SELECT submission_id::text, mark_revision::text, question_number, student_response, correct_answer,
                       points_earned, points_possible, criterion_scores
                  FROM grades WHERE submission_id = ANY(%s::uuid[]) AND question_number IS NOT NULL
                    AND points_possible > 0 AND points_earned IS NOT NULL ORDER BY question_number, submission_id""",

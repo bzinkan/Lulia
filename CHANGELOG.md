@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Classroom and specialist review** (2026-12-19). Each of the 48 subject and grade-band combinations now has a diagram and a table. Reviewers can open a smaller collection for the four pilot classrooms. Draft materials remain excluded from shared generation until approved.
+- **Library and Grades** (2026-12-19). Library shows examples from supported teaching and student decks. Changing the underlying approved marks requires a fresh follow-up preview even when the class totals stay the same.
+- **Iowa and Michigan standards** (2026-12-19). The offline publication index adds science for both states and K–8 social studies for Iowa. Iowa high school social studies codes still need reconciliation. No framework was activated.
 - **Student slide preferences** (2026-12-19). Choose a short tutorial, reading or questions only for new student decks. Save the choice for a class or override it for one pack. Printed practice and teaching slides keep their own settings.
 - **Classroom printing and transfers** (2026-12-19). Eligible illustrated warm-ups keep two short tasks and their diagrams on one student page. The four assessment export pilots retain timing instructions and supported public tables. Invalid table references stop export.
 - **Kentucky science** (2026-12-19). The offline standards index now checks 208 identifiers from Kentucky’s 2022 publication. Activation remains separate from source verification.

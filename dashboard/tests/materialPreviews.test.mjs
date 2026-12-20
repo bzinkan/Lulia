@@ -32,6 +32,17 @@ test('accept only plain student fields, the right revision and a bounded local t
   }
 });
 
+test('a teaching sample accepts only a bounded title and student bullet text', () => {
+  const base = { ...sample(0), prompt: 'Compare paths', bullets: ['Start in the corner.', 'Trace each edge.'] };
+  assert.deepEqual(checkedSample({ ...base, notes: 'Hidden', worked_example: 'Hidden' }, 2),
+    { prompt: base.prompt, version: 2, bullets: base.bullets });
+  for (const bullets of [null, 'not a list', [], ['one'], [' ', 'two'], ['a', '<img>'], ['a', {}],
+    ['a', 'x'.repeat(181)], Array(5).fill('yes')]) {
+    assert.equal(checkedSample({ ...base, bullets }, 2), null);
+  }
+  assert.equal(checkedSample({ ...base, prompt: 'a'.repeat(121) }, 2), null);
+});
+
 function fixture(count, classId) {
   const targets = Array.from({ length: count }, (_, i) => ({ dataset: { sampleId: id(i), sampleVersion: '2' } }));
   const requests = [], published = [], observed = new Set();

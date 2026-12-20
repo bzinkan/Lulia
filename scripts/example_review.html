@@ -115,14 +115,18 @@ const labels = {
     pe:'Physical education',health:'Health',business:'Business and careers'},
   band:{k2:'K–2',g35:'3–5',g68:'6–8',g912:'9–12'},
   kind:{exemplar:'Exemplar',failure:'Annotated failure',visual:'Visual reference'},
-  drawing:{clock:'Clock',fraction_bar:'Fraction bars',fraction_circle:'Fraction circles',number_line:'Number line',data_table:'Table'}
+  drawing:{clock:'Clock',fraction_bar:'Fraction bars',fraction_circle:'Fraction circles',number_line:'Number line',
+    data_table:'Table',word_box:'Word card',coordinate_grid:'Coordinate grid',array:'Dot pattern'}
 };
 const notes = new Map();
 const kind = item => item.kind || 'exemplar';
 const complete = note => note?.rating && note.reason.trim();
 const text = (id, value) => { el(id).textContent = value || ''; };
 const visuals = drafts.filter(d => kind(d)==='visual').length;
-text('inventory',(drafts.length-visuals)+' teaching drafts and '+visuals+' visual references across 12 subjects and four grade bands.');
+const subjects = new Set(drafts.map(d=>d.family));
+const bands = new Set(drafts.map(d=>d.band));
+const types = new Set(drafts.map(d=>d.visual?.type).filter(Boolean));
+text('inventory',(drafts.length-visuals)+' teaching drafts and '+visuals+' visual references across '+subjects.size+' subjects and '+bands.size+' grade bands.');
 let active = [], current, dirty=false;
 function count(){
   text('progress',Array.from(notes.values()).filter(complete).length+' of '+drafts.length+' decisions recorded');
@@ -181,9 +185,19 @@ function filter(){
 }
 for(const [id,choices] of Object.entries(labels)){
   el(id).append(new Option('All '+({family:'subjects',band:'grades',kind:'collections',drawing:'types'})[id],''));
-  for(const [key,name] of Object.entries(choices))el(id).append(new Option(name,key));
+  const allowed = {family:subjects,band:bands,drawing:types}[id];
+  for(const [key,name] of Object.entries(choices))if(!allowed || allowed.has(key))el(id).append(new Option(name,key));
   el(id).onchange=filter;
 }
+// The pilot has one band per subject. Never leave an incompatible band selected.
+el('family').onchange=()=>{
+  if(el('family').value && !drafts.some(d=>d.family===el('family').value && d.band===el('band').value))el('band').value='';
+  filter();
+};
+el('band').onchange=()=>{
+  if(el('band').value && !drafts.some(d=>d.family===el('family').value && d.band===el('band').value))el('family').value='';
+  filter();
+};
 el('status').onchange=filter;
 el('drawing').onchange=()=>{ if(el('drawing').value)el('kind').value='visual'; filter(); };
 el('kind').onchange=()=>{ if(el('kind').value!=='visual')el('drawing').value=''; filter(); };

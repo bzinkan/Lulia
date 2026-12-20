@@ -120,6 +120,12 @@
 }
 .samplePaper img, .sampleBody img { width: 100%; object-fit: contain; }
 .samplePaper img { height: 2.7rem; }
+.samplePaper[data-teaching] { background: #f4f8f4; }
+.miniSlide { width: 100%; min-width: 0; display: grid; gap: 2px; }
+.miniSlide > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+.miniSlide strong { color: #164b45; font-size: 7px; }
+.miniSlide span { font-size: 5px; }
+.miniSlide span::before { content: '•'; color: #995025; padding-right: 2px; }
 .miniTable { display: grid; width: 100%; gap: 1px; padding: 1px; background: #829993; font: 5px/1.05 sans-serif; }
 .miniTable span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding-inline: 1px; background: white; }
 .miniTable [data-heading], .sampleBody th { background: #e5f1e9; }
@@ -141,6 +147,13 @@
 }
 .sampleBody h4 { color: #235e57; }
 .sampleBody p { white-space: pre-wrap; }
+.teachingSlide {
+  margin-top: .7rem; padding: 1rem; border-radius: 10px;
+  background: #f4f8f4; border-top: 4px solid #235e57;
+}
+.teachingSlide h5 { font-size: clamp(1.15rem, 3vw, 1.45rem); line-height: 1.25; font-weight: 700; color: #164b45; }
+.teachingSlide ul { display: grid; gap: .5rem; margin-top: .75rem; padding-left: 1.15rem; list-style: disc; }
+.teachingSlide li::marker { color: #995025; }
 .sampleBody img { max-height: 15rem; height: auto; margin-top: 1rem; }
 .sampleBody table { margin-top: 1rem; font-size: .94rem; width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
 .sampleBody :is(th,td) { padding: .4rem; border: 1px solid #829993; }
