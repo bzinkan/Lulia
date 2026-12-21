@@ -210,10 +210,12 @@ function move(dir){
 }
 el('next').onclick=()=>move(1);
 el('prev').onclick=()=>move(-1);
+// Keep partial notes, but never let a blank placeholder claim the draft on resume.
+const hasNote = row => Boolean(row.rating || row.reason.trim());
 function record(){
   if(!current)return;
   const row={id:current.id,sha256:current.content_sha256,rating:el('rating').value,reason:el('reason').value};
-  if(row.rating || row.reason)notes.set(row.id,row);
+  if(hasNote(row))notes.set(row.id,row);
   else notes.delete(row.id);
   dirty=true;
   text('notice','');
@@ -240,12 +242,12 @@ el('load').onchange=async e=>{
     let added=0;
     for(const n of data.notes){
       if(!n || !lookup.has(n.id) || notes.has(n.id) || lookup.get(n.id)!==n.sha256 ||
-         !['','Recommend','Revise','Block'].includes(n.rating) || typeof n.reason!=='string'||n.reason.length>1800)continue;
+         !['','Recommend','Revise','Block'].includes(n.rating) || typeof n.reason!=='string'||n.reason.length>1800||!hasNote(n))continue;
       notes.set(n.id,{id:n.id,sha256:n.sha256,rating:n.rating,reason:n.reason});
       added++;
     }
     filter();
-    text('notice','Loaded '+added+' of '+data.notes.length+' notes. Existing entries and outdated versions were skipped.');
+    text('notice','Loaded '+added+' of '+data.notes.length+' notes. Blank, existing or mismatched entries were skipped.');
   }catch{ text('notice','Choose a valid Lulia review notes file.'); }
   finally{e.target.value='';}
 };

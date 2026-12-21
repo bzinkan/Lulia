@@ -71,3 +71,36 @@ def test_offline_desk_uses_the_exact_local_student_svgs_and_invalidates_changed_
                         original(visual).replace("<svg ", '<svg data-altered="1" '))
     with pytest.raises(ValueError, match="outdated"):
         desk.validate(doc)
+
+def test_notes_ignore_blank_or_foreign_rows_but_preserve_partial_work():
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as runtime:
+        try:
+            browser = runtime.chromium.launch()
+        except api.Error as exc:
+            pytest.skip(f"Chromium not available: {exc}")
+        try:
+            page = browser.new_page(offline=True, accept_downloads=False)
+            page.set_content(desk.render(pilot=True))
+            draft = json.loads(page.locator("#packets").text_content())[0]
+            row = {"id": draft["id"], "sha256": draft["content_sha256"], "rating": "", "reason": "Draft text"}
+            reason = page.locator("#reason")
+            reason.fill("   ")
+            assert page.evaluate("notes.size") == 0
+
+            def resume(rows):
+                page.locator("#load").set_input_files({
+                    "name": "notes.json", "mimeType": "application/json",
+                    "buffer": json.dumps({"schema": desk.SCHEMA, "notes": rows}).encode(),
+                })
+
+            resume([dict(row, id="foreign"), dict(row, sha256="old"), dict(row, reason=""),
+                    dict(row, reason=" \t "), row])
+            api.expect(page.locator("#notice")).to_contain_text("Loaded 1 of 5")
+            api.expect(reason).to_have_value("Draft text")
+            resume([dict(row, reason="Replacement")])
+            api.expect(page.locator("#notice")).to_contain_text("Loaded 0 of 1")
+            api.expect(reason).to_have_value("Draft text")
+            assert page.locator("#progress").inner_text().startswith("0 of ")
+        finally:
+            browser.close()

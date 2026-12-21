@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Standards review** (2026-12-20). Washington K–8 math includes a workbook and PDF comparison. Idaho teachers can check seven social studies courses by PDF page. Arizona ELA flags 21 grade exceptions. No edition was activated.
+- **Phone previews** (2026-12-20). Open a lesson in Read mode, switch to its original page and zoom in on details. Water cycle markers and directions remain legible in reading view.
+- **Specialist review** (2026-12-20). Blank imported entries no longer prevent a reviewer from restoring a partial note.
+
 - **Canvas pilot** (2026-12-20). QTI directions now use the required assessment material container. Download a fresh copy for testing. The fix preserves time instructions, repeated public reference tables, corrected keys and score weights. No external import or publication was performed.
 
 - **Complete lesson and unit planning** (2026-12-20). Create carries Week Plan’s saved partner, group and station preferences into the preview. A one-time choice leaves the class settings intact. The planner accounts for short periods, transitions and single-day lessons.
