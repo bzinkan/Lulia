@@ -32,6 +32,12 @@ from scripts.standards_wyoming_social import wyoming_social
 from scripts.standards_massachusetts import MASSACHUSETTS_READERS
 from scripts.standards_nc_core import NC_READERS
 from scripts.standards_pa_social import pennsylvania_social
+from scripts.standards_ct_ela import connecticut_ela
+from scripts.standards_nc_social import north_carolina_social
+from scripts.standards_minnesota_science import minnesota_science
+from scripts.standards_ct_math import connecticut_math
+from scripts.standards_ny_high_social import new_york_social
+from scripts.standards_florida_high_math import florida_high_math
 from scripts.standards_illinois import ILLINOIS_READERS
 from scripts.standards_minnesota import MINNESOTA_READERS
 from scripts.standards_gulf import GULF_READERS
@@ -806,6 +812,10 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    ("CT", "Math"): connecticut_math,
+    ("MN", "Science"): minnesota_science,
+    ("NC", "Social Studies"): north_carolina_social,
+    ("CT", "ELA"): connecticut_ela,
     ("PA", "Social Studies"): pennsylvania_social,
     **NC_READERS,
     **MASSACHUSETTS_READERS,
@@ -839,6 +849,7 @@ _SUBJECT_READERS = {
     **APPALACHIA_READERS,
     **NORTH_READERS,
     **EASTERN_READERS,
+    ("NY", "Social Studies"): new_york_social,
     **COASTAL_READERS,
     **NORTHEAST_READERS,
     **PLAINS_READERS,
@@ -881,6 +892,8 @@ def statements(state, subject, url, body, *, topics=None, corrections=None):
         if not name or PUBLICATIONS[name].url != url:
             raise ValueError(f"{state}: missing state adoption reference")
         rows = ngss(body)
+    elif (state, subject) == ("FL", "Math") and url.endswith("#page=124"):
+        rows = florida_high_math(body)
     elif reader := _SUBJECT_READERS.get((state, subject)):
         rows = reader(body)
     elif state == "FL":

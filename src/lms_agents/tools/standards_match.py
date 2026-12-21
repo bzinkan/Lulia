@@ -32,6 +32,7 @@ import os
 import re
 from typing import Any, Optional
 
+from src.lms_agents.tools.standards_recovery import public_grade
 from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_to_int
 
 log = logging.getLogger(__name__)
@@ -101,6 +102,7 @@ def resolve_standard_rows(
             row = dict(row)
         else:
             row = dict(zip((field[0] for field in cur.description), row))
+        row = public_grade(row)
         label = row.get("grade_level")
         if row["tier"] == "custom":
             label = grade_label(label)
@@ -114,7 +116,7 @@ def resolve_standard_rows(
         rank = (not fit, {"custom": 0, "state": 1, "national": 2}[row["tier"]])
         buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
 
-    from src.lms_agents.tools.standards_coverage import publication_choice, state_selection
+    from src.lms_agents.tools.standards_coverage import publication_choice, same_public_prose, state_selection
     from src.lms_agents.tools.new_jersey_math_scope import cluster_lookup
     from src.lms_agents.tools.standards_scope import needs_grade_context
     from src.lms_agents.tools.standards_scope import excluded_reason, is_outline_label, outline_patterns, projected_objectives
@@ -152,7 +154,7 @@ def resolve_standard_rows(
             # for this grade. Retain the band when borrowing or outside a grade.
             identities = {(r.get("framework_id"), r.get("grade_level") if not grade or min(ranks)[0] else None, r.get("subject"),
                            " ".join(r["description"].split())) for r in candidates}
-            if len(identities) == 1:
+            if len(identities) == 1 or same_public_prose(candidates):
                 resolved[spelled] = min(candidates, key=lambda r: str(r.get("standard_id")))
                 continue
             choice = publication_choice(scope, grade, discipline, candidates)

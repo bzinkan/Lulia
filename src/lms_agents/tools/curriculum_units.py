@@ -285,12 +285,17 @@ def group_units(standards: list[dict]) -> list[dict]:
 
 
 def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tuple, *, high_school: bool = False) -> list[dict]:
+    from src.lms_agents.tools.standards_recovery import has_early_import, public_grade
+
     grade_col = "translate(trim(s.grade_level), '–—', '--')"
     grade_sql, grade_params = grade_overlap_sql(grade_col, grade_label(grade_level) or grade_level)
     if high_school:
         # Any section of a course sees the whole secondary band, including explicitly named HS bands.
         grade_sql = f"({grade_sql} OR {secondary_sql(grade_col)})"
     canonical = standards_subject(subject) or subject
+    recover = not high_school and len(params) == 1 and has_early_import(params[0], grade_level, canonical)
+    if recover:
+        grade_sql = f"({grade_sql} OR s.grade_level = '1-K')"
     if high_school or canonical in STANDARDS_SUBJECTS.values():
         subject_sql, subject_param = "s.subject = %s", canonical
     else:
@@ -305,8 +310,11 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
              ORDER BY s.code, s.standard_id""",
         (*params, *grade_params, subject_param),
     )
-    return [dict(r) if isinstance(r, dict) else dict(zip((field[0] for field in cur.description), r))
+    rows = [dict(r) if isinstance(r, dict) else dict(zip((field[0] for field in cur.description), r))
             for r in cur.fetchall()]
+    if not recover:
+        return rows
+    return [item for item in map(public_grade, rows) if grade_fits(item["grade_level"], grade_label(grade_level))]
 
 
 def grade_fits(label: Optional[str], grade: Optional[str]) -> bool:

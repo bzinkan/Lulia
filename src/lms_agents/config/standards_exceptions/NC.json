@@ -22,5 +22,17 @@
     ],
     "agency_url": "https://www.dpi.nc.gov/districts-schools/classroom-resources/office-teaching-and-learning/standard-course-study/science/standard-course-study-supporting-resources",
     "reason": "After grade 8, North Carolina publishes science standards by course, including biology, chemistry, earth and environmental science, physical science and physics. No single annual high school grade list is assigned."
+  },
+  {
+    "state": "NC",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.dpi.nc.gov/districts-schools/classroom-resources/office-teaching-and-learning/standard-course-study/social-studies/standard-course-study-supporting-resources",
+    "reason": "North Carolina lists a separate social studies document for every grade through grade 8. The next four documents are for American History, Economics and Personal Finance, Civic Literacy and World History. Each covers a named course without a fixed grade assignment."
   }
 ]
