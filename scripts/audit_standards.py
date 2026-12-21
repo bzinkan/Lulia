@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 from src.lms_agents.tools.curriculum_units import clean_standards
-from src.lms_agents.tools.standards_recovery import public_grade, social_copy
+from src.lms_agents.tools.standards_recovery import has_misfiled_social, public_grade, social_copy
 from src.lms_agents.tools.grade_levels import grade_span
 from src.lms_agents.tools.standards_batches import matches_readback
 from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, read_reviews, reviews, state_selection
@@ -79,7 +79,7 @@ def subject_groups(rows):
     for (tier, state), region in groupby(rows, lambda r: (r["tier"], r.get("state_code"))):
         pending = []
         for subject, subset in groupby(region, lambda r: r.get("subject")):
-            if tier == "state" and subject == "Science" and state in {"IL", "OR"}:
+            if tier == "state" and subject == "Science" and has_misfiled_social(state):
                 yield (tier, state, subject), _collect_social(subset, pending)
             elif subject == "Social Studies" and pending:
                 yield (tier, state, subject), chain(subset, pending)

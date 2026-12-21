@@ -18,9 +18,10 @@ def social(state="OR", **changes):
     code, text = {
         "OR": ("1.C.DP.4", "Define important concepts and values of civic life."),
         "IL": ("SS.1.EC.1", "Explain and give examples of when choices are made that something else is given up."),
+        "CA": ("1.1", "Students describe the rights and individual responsibilities of citizenship."),
     }[state]
     return {"state_code": state, "subject": "Science", "grade_level": "1",
-            "code": code, "tier": "state", "domain": "Civics" if state == "OR" else "Economics",
+            "code": code, "tier": "state", "domain": {"OR": "Civics", "IL": "Economics", "CA": "A Child's Place in Time and Space"}[state],
             "description": text, "standard_id": str(uuid4()), "framework_id": str(uuid4()),
             "framework_name": "Historical import", **changes}
 
@@ -42,6 +43,36 @@ def test_checked_subject_scope_is_strict_and_never_mutates_public_rows(state, mo
     assert social_copy(row) is None
 
 
+def test_state_aliases_are_scoped_and_source_holds_apply_to_both_identifiers(monkeypatch):
+    from src.lms_agents.tools.standards_scope import excluded_reason
+
+    ca = social("CA")
+    ma = social(state_code="MA", code="K.T1.2", grade_level="K",
+                domain="Kindergarten: Many Roles in Living Learning and Working Together",
+                description="Take on responsibilities and follow through on them, being helpful to and respectful "
+                            "of others (e.g., volunteer for and carry out tasks in the classroom and at home).")
+    for row, edition, printed in [(ca, "ca-history", "HSS-1.1"), (ma, "ma-social-2018", "HSS.K.T1.02")]:
+        assert social_copy(row) == dict(row, subject="Social Studies")
+        assert excluded_reason(row) == "other_subject_rows"
+        assert excluded_reason(dict(row, domain="Physical Science")) is None
+        assert not social_copy(dict(row, grade_level="2"))
+        assert not social_copy(dict(row, description="Changed."))
+        assert not social_copy(dict(row, tier="custom"))
+        report = [c for c in audit.inventory([row], {})["cells"] if c["count"]]
+        assert [(c["subject"], c["status"]) for c in report] == [("Social Studies", "unverified")]
+        monkeypatch.setitem(SOURCE_HOLDS, edition, {printed})
+        assert social_copy(row) is None
+
+
+def test_california_does_not_guess_the_course_or_use_the_elective_grade():
+    ca = social("CA", domain="Principles of American Democracy and Economics", grade_level="12", code="12.7",
+                description="Students analyze and compare the powers and procedures of the national, state, "
+                            "tribal, and local governments.")
+    assert social_copy(ca) == dict(ca, subject="Social Studies")
+    assert not social_copy(dict(ca, grade_level="9"))
+    assert not social_copy(dict(ca, code="12.1"))
+
+
 def test_audit_uses_both_sets_of_rows_and_keeps_real_conflicts():
     row = social()
     first = audit.inventory([row], {})
@@ -56,7 +87,7 @@ def test_audit_uses_both_sets_of_rows_and_keeps_real_conflicts():
     assert not any(c["count"] for c in audit.inventory([dict(row, is_active=False)], {})["cells"])
 
 
-@pytest.mark.parametrize("state,topic", [("IL", "choices"), ("OR", "civic")])
+@pytest.mark.parametrize("state,topic", [("IL", "choices"), ("OR", "civic"), ("CA", "citizenship")])
 def test_teacher_selection_and_crew_revalidate_published_subject(state, topic, monkeypatch):
     from src.lms_agents.routers.standards import query_standards
     from src.lms_agents.crews import assignment_crew as crew

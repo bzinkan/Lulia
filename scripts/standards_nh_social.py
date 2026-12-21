@@ -16,7 +16,7 @@ _COUNTS = {"2": (10, 6, 12, 8, 3), "4": (6, 16, 24, 15, 5), "6": (10, 8, 18, 10,
 _EXPECTATION = re.compile(r"(SS:(?:CV|EC|GE|HI|WH):(\d+):\d+\.\d+): ?(.+)")
 
 
-def _table(number, lines):
+def _table(number, lines, *, include_themes=False):
     # The two columns interleave on page 19, splitting the second K–2
     # expectation in half. Keep each column intact and use its own heading.
     bands = ("K-2", "3-4") if number <= 43 else ("5-6", "7-8") if number <= 76 else ("9-12",)
@@ -44,11 +44,12 @@ def _table(number, lines):
                 raise ValueError(f"NH page {number}: unexpected expectation text")
         for code, parts in rows.items():
             # Themes are cross-references, not part of the expectation.
-            statement, marker, _ = "\n".join(parts).replace("-\n", "-").partition("(Themes")
+            full = "\n".join(parts).replace("-\n", "-")
+            statement, marker, _ = full.partition("(Themes")
             statement = " ".join(statement.split())
             if not marker or len(statement) < 30:
                 raise ValueError(f"NH page {number}: incomplete expectation {code}")
-            yield grades, code, statement
+            yield grades, code, " ".join(full.split()) if include_themes else statement
 
 
 def _lines(page):
@@ -63,7 +64,7 @@ def _lines(page):
                 yield round(x), round(y), text
 
 
-def new_hampshire_social(body):
+def new_hampshire_social(body, *, include_themes=False):
     if sha256(body).hexdigest() != _SHA:
         raise ValueError("NH social studies: unrecognized publication")
     import pymupdf
@@ -72,7 +73,7 @@ def new_hampshire_social(body):
     # the MuPDF diagnostic on stderr so it cannot corrupt offline JSON.
     with redirect_stdout(sys.stderr), pymupdf.open(stream=body, filetype="pdf") as pdf:
         rows = [row for number in range(16, 102)
-                for row in _table(number, list(_lines(pdf[number - 1])))]
+                for row in _table(number, list(_lines(pdf[number - 1])), include_themes=include_themes)]
     counts = Counter((grades[-1], code.split(":")[1]) for grades, code, _ in rows)
     expected = {(grade, strand): n for grade, group in _COUNTS.items()
                 for strand, n in zip(("CV", "EC", "GE", "HI", "WH"), group, strict=True)}

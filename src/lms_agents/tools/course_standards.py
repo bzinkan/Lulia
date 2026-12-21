@@ -76,6 +76,43 @@ def _starter_ids(name, subject, available):
             if _course_name(row["strand"]) == name or (pattern and re.fullmatch(pattern, code_key(row["code"])))]
 
 
+def _state_course_rows(cur, state, subject, saved_ids):
+    """Course sections share every high-school grade. Preserve each selected row's ID."""
+    from src.lms_agents.tools.standards_coverage import conflicting_codes
+    from src.lms_agents.tools.standards_recovery import has_social_import, social_copy
+    from src.lms_agents.tools.standards_scope import excluded_reason
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    if not state:
+        return [], set()
+    where = "f.tier = 'state' AND f.state_code = %s"
+    rows = _fetch_rows(cur, "9", subject, where, (state,), high_school=True)
+    conflicts = set()
+    if subject == "Social Studies" and any(
+            has_social_import(state, grade, subject) for grade in ("9", "10", "11", "12")):
+        science = _fetch_rows(cur, "9", "Science", where, (state,), high_school=True)
+        copies = [copy for row in science if (copy := social_copy(row))]
+        # Do not let a recovered ID displace a competing native meaning.
+        rows = rows + copies
+        conflicts = set(conflicting_codes(copies, rows))
+    elif subject != "Science" or state not in {"IL", "OR", "CA", "MA"}:
+        # MA has a documented mixed import even though only the kindergarten
+        # guide supports moving those entries into Social Studies.
+        return rows, set()
+
+    kept, prior_only = [], set()
+    for row in rows:
+        if excluded_reason(row) or source_disagreement(row) or code_key(row["code"]) in conflicts:
+            # Keep the old checkbox until its owner removes it. Never include
+            # these IDs in suggestions, or admit them again after a removal.
+            key = str(row["standard_id"])
+            if key not in saved_ids:
+                continue
+            prior_only.add(key)
+        kept.append(row)
+    return kept, prior_only
+
+
 def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_available=False):
     """Return None for an ordinary class. An unmapped Studio course has an empty scope."""
     cur.execute("""
@@ -94,8 +131,7 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     saved = cur.fetchone()
     ids = set(saved["ids"]) if saved else set()
 
-    rows = _fetch_rows(cur, "9", subject, "f.tier = 'state' AND f.state_code = %s", (state,),
-                       high_school=True) if state else []
+    rows, prior_only = _state_course_rows(cur, state, subject, ids)
     evidence = None
     indiana_course = state == "IN" and subject in ("Science", "Social Studies")
     idaho_course = state == "ID" and subject == "Social Studies"
@@ -185,7 +221,8 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
             # unrecognized course name requires a manual choice.
             result["suggested_standard_ids"] = []
         else:
-            result["suggested_standard_ids"] = _suggested_ids(course["name"], subject, state, state_rows, available)
+            suggestions = _suggested_ids(course["name"], subject, state, state_rows, available)
+            result["suggested_standard_ids"] = [key for key in suggestions if key not in prior_only]
     return result
 
 

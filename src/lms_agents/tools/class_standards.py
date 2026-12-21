@@ -164,12 +164,24 @@ def _known(cur, class_id: str, info: dict, code: str) -> bool:
         )
         if cur.fetchone():
             return True
+    subject = standards_subject(info.get("subject")) or ""
     cur.execute(
         f"""SELECT 1 FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
              WHERE f.is_active = true AND {OWN_STANDARDS_SQL} AND s.subject ILIKE %s AND s.code = %s LIMIT 1""",
-        (str(info["teacher_id"]), standards_subject(info.get("subject")) or "", code),
+        (str(info["teacher_id"]), subject, code),
     )
-    return cur.fetchone() is not None
+    if cur.fetchone() is not None:
+        return True
+
+    # Some public social studies rows are filed under Science. Only admit the
+    # exact codes the state picker retained for this class after conflict checks.
+    from src.lms_agents.tools.standards_recovery import has_social_import
+    from src.lms_agents.tools.standards_scope import projected_objectives
+
+    state, grade = info.get("state_code"), info.get("grade_level")
+    if not has_social_import(state, grade, subject):
+        return False
+    return any(row["code"] == code for row in projected_objectives(cur, state, grade, subject).values())
 
 
 def standard_detail(class_id: str, code: str) -> Optional[dict]:

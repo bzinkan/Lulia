@@ -346,6 +346,15 @@ def oklahoma_ela_grade(row):
     return None
 
 
+_HISTORY_TITLES = {
+    ("CA", "K"): "learning and working now and long ago",
+    ("CA", "1"): "a child's place in time and space",
+    ("CA", "2"): "people who make a difference",
+    ("CA", "3"): "continuity and change",
+    ("MA", "K"): "kindergarten: many roles in living learning and working together",
+}
+
+
 def excluded_reason(row, grade=None):
     if row.get("tier") != "state" or row.get("uploaded_by") is not None or not row.get("state_code"):
         return None
@@ -358,6 +367,11 @@ def excluded_reason(row, grade=None):
     if row.get("subject") != "Science":
         return None
     domain = " ".join((row.get("domain") or "").casefold().split())
+    grade_key = row.get("grade_level")
+    if (not row.get("course_id") and _HISTORY_TITLES.get((state, grade_key)) == domain
+            and (state == "CA" and re.fullmatch(rf"{grade_key}(?:\.\d+)+", code)
+                 or state == "MA" and re.fullmatch(r"K\.T[1-4]\.\d+(?:\.[a-d])?", code))):
+        return "other_subject_rows"
     if state == "VA" and not row.get("course_id") and _virginia_other_subject(row.get("grade_level"), code, domain):
         return "other_subject_rows"
     if state == "WI" and not row.get("course_id"):
