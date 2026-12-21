@@ -186,7 +186,23 @@ def _adopted_science():
             transition=transition, guidance=guidance)
 
 
+def _adopted_common_core():
+    """Each state must name the publisher's edition and retain its local adoption terms."""
+    path = Path(__file__).resolve().parents[1] / "config" / "ccss_adoptions.json"
+    for subject, data in json.loads(path.read_text(encoding="utf-8")).items():
+        for state, (agency_url, transition) in data["adoptions"].items():
+            wording = {g: dict(index) for g, index in data["wording"].items()}
+            name = f"{state.lower()}-ccss-{subject.lower()}-2010"
+            yield name, Publication(
+                state, subject, data["edition"], data["url"], data["sha256"], None,
+                {g: frozenset(index) for g, index in wording.items()},
+                transition=transition, guidance=agency_url if transition else "",
+                info_url=agency_url, wording=wording,
+            )
+
+
 PUBLICATIONS.update(_adopted_science())
+PUBLICATIONS.update(_adopted_common_core())
 
 
 # Deliberately separate the adopted next edition from the one used for comparisons.
@@ -224,6 +240,9 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    "ar-social-2022": frozenset({
+        "E.1.3.7E.G.,", "H.1.4.4", "H32.7.7", *(f"G.1.5.{i}" for i in range(1, 8)),
+    }),
     "hi-social-2018": frozenset({"SS 1.3.17.1"}),
     # Duplicated line at a page break, and two atypical printed course separators.
     "pa-social-2026": frozenset({"7.4.12.B"}),

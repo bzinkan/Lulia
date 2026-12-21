@@ -248,6 +248,8 @@ def state_selection(state, grade, subject, rows, *, counts=None):
                     if k in allowed or len({r.get("grade_level") for r in group}) == 1}
     preferred = {str(choice["standard_id"]): key for key, group in variants.items()
                  if (choice := publication_choice(state, grade, subject, group))}
+    from src.lms_agents.tools.standards_leaf_copies import repeated_leaf_choices
+    preferred.update(repeated_leaf_choices(state, grade, subject, rows, variants))
     if not preferred:
         return cleaned, conflicts, []
     # Never reintroduce a heading, practice, support or excluded lettered part.

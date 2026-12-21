@@ -1,5 +1,7 @@
 # Public standards review
 
+The latest [launch comparison](STANDARDS_LAUNCH.md) includes the [adoption records](standards/common-core-adoptions.md), [Kansas and North Dakota](standards/kansas-north-dakota-social.md), [Arkansas](standards/arkansas-social.md) and [Oregon](standards/oregon-grade-bands.md). See also the [partial Alaska placement evidence](standards/alaska.md) and [repeated course objectives](standards/repeated-leaves.md).
+
 The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA, Science and Social Studies. Its 2,652 cells are an inventory of possible combinations. See the [nationwide scoreboard](STANDARDS_LAUNCH.md) for current totals, course exceptions and reader changes. An imported catalog alone carries an unverified label. Eligible agency batches may use a state spot check. Keep individual evidence for exceptions.
 
 ## Compare official publications
@@ -58,7 +60,7 @@ Both Florida PDFs now support wording checks for their 623 benchmarks. The [Flor
 | `dc-social-2023.pdf` | [DC social studies, June 2023](https://osse.dc.gov/sites/default/files/dc/sites/osse/page_content/attachments/Adopted%20Standards%20%28July%202023%29.pdf) | K–8 | 460 |
 | `mn-ela-2020.xlsx` | [Minnesota ELA, 2020 with February 2024 correction](https://education.mn.gov/api/assets/published/7722de1a-075b-489f-9841-685c4d0dc367/slug/2020-minnesota-k-12-academic-standards-in-english-language-arts-ela/native) | K–12 | 490 |
 | `nd-ela.pdf` | [North Dakota ELA, June 2023](https://www.nd.gov/dpi/sites/default/files/documents/Academic%20Support/ELA%20Standards%202023-ada.pdf) | K–12 | 334 |
-| `nd-social.pdf` | [North Dakota social studies, 2019 revised November 2023](https://www.nd.gov/dpi/sites/www/files/documents/Academic%20Support/Rev7_2023.11.30_Social_Studies_Content%20Standards.pdf) | K–5 | 52 |
+| `nd-social.pdf` | [North Dakota social studies, 2019 revised November 2023](https://www.nd.gov/dpi/sites/www/files/documents/Academic%20Support/Rev7_2023.11.30_Social_Studies_Content%20Standards.pdf) | K–12 | 89 |
 | `nj-social-2020.pdf` | [New Jersey social studies, 2020](https://www.nj.gov/education/standards/socst/docs/2020NJSLS-SS_by_Standard.pdf) | K–8 | 263 |
 | `or-social-2024.pdf` | [Oregon social science, 2024](https://www.oregon.gov/ode/educator-resources/standards/socialsciences/Documents/2024_Social_Science_Standards_2024_PDF_Version.pdf) | 1–12 | 311 |
 
