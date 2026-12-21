@@ -1,0 +1,14 @@
+[
+  {
+    "state": "NY",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.nysed.gov/sites/default/files/programs/standards-instruction/nys-next-generation-mathematics-p-12-standards.pdf#page=105",
+    "reason": "New York organizes high school mathematics by Algebra I, Geometry and Algebra II, with additional plus standards. The state does not assign each of those courses to one high school grade."
+  }
+]

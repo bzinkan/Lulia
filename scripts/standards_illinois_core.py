@@ -63,7 +63,7 @@ def _row(subject, page, fields):
 
 def _families(entries):
     """Group printed children only with an explicitly present parent in order."""
-    parent = None
+    label, parent, pieces = None, None, []
     seen = set()
     for entry in entries:
         if entry is None:
