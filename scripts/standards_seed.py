@@ -158,15 +158,35 @@ def ohio_crosswalk(incoming, live):
     if not source_ids or len(source_ids) != len(target_ids):
         raise SeedError("Ohio has different row counts. Keep the active edition for review.")
     common = source_ids & target_ids
+    # Ohio repeats container names such as "[0]". Sort by UUID only after
+    # proving two subtrees interchangeable, including any shared row IDs.
+    # Intern exact tuples across both trees so depth does not grow the keys.
+    shapes = {}
+
+    def classify(children, ids):
+        order = list(children[None])
+        for row_id, _ in order:
+            order.extend(children.get(row_id, ()))
+        if len(order) != len(ids):
+            raise SeedError("Ohio contains disconnected records or parent cycles.")
+        labels = {}
+        for row_id, values in reversed(order):
+            descendants = tuple(sorted(labels[child] for child, _ in children.get(row_id, ())))
+            key = (values, row_id if row_id in common else None, descendants)
+            labels[row_id] = shapes.setdefault(key, len(shapes))
+        return labels
+
+    source_labels = classify(source_children, source_ids)
+    target_labels = classify(target_children, target_ids)
     pending = [(None, None)]
     pairs = {}
     while pending:
         left, right = pending.pop()
         choices = defaultdict(list)
-        for row_id, values in sorted(target_children[right], reverse=True):
-            choices[values, row_id if row_id in common else None].append(row_id)
-        for row_id, values in sorted(source_children[left]):
-            options = choices[values, row_id if row_id in common else None]
+        for row_id, _ in sorted(target_children[right], reverse=True):
+            choices[target_labels[row_id]].append(row_id)
+        for row_id, _ in sorted(source_children[left]):
+            options = choices[source_labels[row_id]]
             if not options:
                 raise SeedError("Ohio code, grade, subject, wording or parent changed. Review before migration.")
             pairs[row_id] = options.pop()

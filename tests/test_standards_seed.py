@@ -74,6 +74,30 @@ def test_existing_ohio_protects_old_references_across_a_different_set_of_uuids()
     assert live == snapshot
 
 
+def test_ohio_duplicate_parents_match_descendants_before_uuid_order():
+    # Identical container rows have grandchildren in opposite orders on the two sites.
+    incoming = [("1", None, "[0]"), ("2", None, "[0]"),
+                ("3", "1", "[1]"), ("4", "2", "[1]"),
+                ("5", "3", "A"), ("6", "4", "B")]
+    live = [("a", None, "[0]"), ("b", None, "[0]"),
+            ("c", "a", "[1]"), ("d", "b", "[1]"),
+            ("e", "c", "B"), ("f", "d", "A")]
+    expected = {"1": "b", "2": "a", "3": "d", "4": "c", "5": "f", "6": "e"}
+    assert standards_seed.ohio_crosswalk(incoming, live) == expected
+    assert standards_seed.ohio_crosswalk(incoming[::-1], live[::-1]) == expected
+    with pytest.raises(prod_seed.SeedError, match="Ohio"):
+        standards_seed.ohio_crosswalk(incoming, [*live[:-1], ("f", "c", "A")])
+
+
+def test_ohio_common_child_id_identifies_its_parent_in_duplicate_trees():
+    incoming = [("1", None, "[0]"), ("2", None, "[0]"), ("3", "1", "A"), ("4", "2", "A")]
+    live = [("a", None, "[0]"), ("b", None, "[0]"), ("3", "b", "A"), ("c", "a", "A")]
+    assert standards_seed.ohio_crosswalk(incoming, live) == {"1": "b", "2": "a", "3": "3", "4": "c"}
+    # Never treat two still-existing IDs as interchangeable when their child moved.
+    with pytest.raises(prod_seed.SeedError, match="Ohio"):
+        standards_seed.ohio_crosswalk(incoming, [("1", None, "[0]"), *live[1:3], ("c", "1", "A")])
+
+
 @pytest.mark.parametrize("change", [
     lambda rows: rows.pop(),
     lambda rows: rows[0].__setitem__(2, "Different code"),

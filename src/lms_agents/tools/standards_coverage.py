@@ -301,7 +301,8 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
             reviewed_at = date.fromisoformat(record.get("reviewed_at", ""))
         except (TypeError, ValueError):
             reviewed_at = None
-        if (reviewed_at and reviewed_at <= date.today() and str(record.get("reviewer") or "").strip()
+        if (reviewed_at and reviewed_at <= date.today()
+                and isinstance(record.get("reviewer"), str) and record["reviewer"].strip()
                 and str(record.get("source_url") or "").strip() == url
                 and str(record.get("edition") or "").strip() == edition and record.get("digest") == value):
             return {**base, "status": "verified", "source_url": url, "edition": edition,

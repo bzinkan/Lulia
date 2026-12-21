@@ -94,10 +94,10 @@ async def query_standards(
     signed-in teacher's own.
     """
     if curriculum_view:
-        from src.lms_agents.tools.curriculum_units import _fetch_rows
+        from src.lms_agents.tools.create_catalog import browse_rows
         from src.lms_agents.tools.grade_levels import grade_label
-        from src.lms_agents.tools.standards_coverage import classroom_coverage, state_selection
-        from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS, code_key
+        from src.lms_agents.tools.standards_coverage import classroom_coverage
+        from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS
 
         state = (state_code or "").strip().upper()
         grade = grade_label(grade)
@@ -108,15 +108,11 @@ async def query_standards(
             # Evaluate the complete list shown in Curriculum before applying the
             # teacher's search. A page of eight results cannot certify an edition.
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                rows = _fetch_rows(cur, grade, discipline,
-                                   "f.tier = 'state' AND f.state_code = %s AND f.uploaded_by IS NULL", (state,))
-                items, conflicts, matches = state_selection(state, grade, discipline, rows)
+                items, conflicts, matches, choices = browse_rows(cur, state, grade, discipline)
                 review = classroom_coverage(state, grade, discipline, items, conflicts=conflicts,
                                             source_matches=matches, cursor=cur)
-            blocked = set(conflicts)
             term = (search or "").strip().casefold()
-            hits = [r for r in items if code_key(r["code"]) not in blocked
-                    and (term in r["code"].casefold() or term in r["description"].casefold())]
+            hits = [r for r in choices if term in r["code"].casefold() or term in r["description"].casefold()]
             return {"standards": [{**r, "domain": r["strand"]} for r in hits[offset:offset + limit]],
                     "total": len(hits), "offset": offset, "limit": limit, "coverage": review}
 
