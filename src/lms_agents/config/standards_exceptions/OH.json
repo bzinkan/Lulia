@@ -22,5 +22,17 @@
     ],
     "agency_url": "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies_01-2019.pdf.aspx?lang=en-US#page=30",
     "reason": "Ohio publishes six high school social studies courses including American History, American Government and Modern World History. Page 30 introduces the course themes and standards, which require the selected course to identify the appropriate list."
+  },
+  {
+    "state": "OH",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://education.ohio.gov/Topics/Learning-in-Ohio/Mathematics/Ohio-s-Learning-Standards-in-Mathematics",
+    "reason": "Ohio lists high school mathematics by course, with both traditional and integrated pathways. Page 89 of the 2017 mathematics standards leaves the course sequence open. Confirm the student's course before choosing standards."
   }
 ]

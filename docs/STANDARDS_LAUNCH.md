@@ -6,9 +6,9 @@ December 21, 2026 · 50 states and DC · staging only
 
 ## Collection
 
-Of 2,652 grade and subject lists, **1,843** have agency files and reproducible readers. **215** have an [agency link and specific explanation](../src/lms_agents/config/standards_exceptions/) for why there is no separate list for that grade. **594** need research, including 185 in high school. The 221 references cover 49,996 identifiers counted per reference and 79,504 grade placements.
+Of 2,652 grade and subject lists, **1,843** have agency files and reproducible readers. **235** have an [agency link and specific explanation](../src/lms_agents/config/standards_exceptions/) for why there is no separate list for that grade. **574** need research, including 165 in high school. The 221 references cover 49,996 identifiers counted per reference and 79,504 grade placements.
 
-The inactive candidate rehearsal replayed all 48 state batches from the local binary staging archive with 44,026 row IDs. Pennsylvania has 39 economics codes stored separately at grades 9 and 12. **33** batches qualify for a sample of three lists with five codes each. Hawaiʻi and Montana now qualify. Use fresh forms for North Carolina and Pennsylvania. All 29 other pending samples retained identical database IDs, selections and digests. The other 15 batches still need individual review or broader subject coverage. No decisions were made. Preserve the ID-bound rows for any future transfer. Never rebuild a reviewed batch from source files on the destination.
+The [course notes](standards/high-school-courses.md) explain the 20 additional positions for Iowa, New Jersey, Ohio, Rhode Island and Washington. They leave the selectable imports and their review status unchanged. Preserve the ID-bound rows for any future transfer. Never rebuild a reviewed batch from source files on the destination.
 
 | New agency reader | Lists added | Indexed to date |
 |---|---:|---:|
@@ -52,7 +52,7 @@ The inactive candidate rehearsal replayed all 48 state batches from the local bi
 
 Five prior exceptions cover North Carolina high school social studies and Minnesota grade 12 mathematics under the indexed edition. The [Florida social studies rule attachment](https://flrules.org/gateway/reference.asp?No=Ref-19653) returned HTTP 403. Recheck adoption and applicability when the publication is accessible.
 
-Alaska returned rejection pages. Arizona and Virginia denied file retrieval. Stop collection for those jurisdictions pending usable agency files. Further retrievals were blocked for Kentucky and Nebraska ELA and Michigan math, ELA and social studies. Florida science needs the applicable new publication. Oregon kindergarten social studies has conflicting text under K.G.GR.2. See the [collection notes](standards/). No access failure counts as an exception. An exception for a course does not verify a classroom's course assignment.
+Alaska returned rejection pages. Arizona and Virginia denied file retrieval. Stop collection for those jurisdictions pending usable agency files. Further retrievals were blocked for Kentucky and Nebraska ELA, math and social studies, Michigan math, ELA and social studies, Idaho math and the Maryland grade 1 math framework. Florida science needs the applicable new publication. Oregon kindergarten social studies has conflicting text under K.G.GR.2. See the [collection notes](standards/). No access failure counts as an exception. An exception for a course does not verify a classroom's course assignment.
 
 ## What teachers can use
 
@@ -66,7 +66,7 @@ Compared with the 1,794-list rehearsal, 243 placements became selectable, includ
 
 Of the 19 remaining empty positions, 13 in Vermont and four in Connecticut have state sample candidates. Oregon kindergarten has a dispute and California grade 9 is a local elective year. Utah grade 2 science is a separate list with all options on hold.
 
-The inactive file rehearsal replayed 50,035 row IDs for 48 jurisdictions. Of 1,843 positions, 1,568 are candidates for 40 state samples, 146 require individual review and 129 have source holds. Maine gained a sample. Montana, Washington and Wyoming require new forms. The other 36 samples are unchanged. A sample cannot clear separate holds. No reviewer decision was inferred.
+The inactive file rehearsal replayed 50,035 row IDs for 48 jurisdictions. Each state sample covers three lists of five codes each. Of 1,843 positions, 1,568 are candidates for 40 state samples, 146 require individual review and 129 have source holds. Maine gained a sample. Montana, Washington and Wyoming require new forms. The other 36 samples are unchanged. A sample cannot clear separate holds. No reviewer decision was inferred.
 
 A rollback-only PostgreSQL rehearsal checked the picker across all 2,652 groups using the same staging export. The 256,960 selectable placements and all coverage labels matched this report. A separate authenticated Create test checked selection and preservation of an exact national ID. A search with zero hits and a fully disputed state list must never substitute a national selection.
 
@@ -86,7 +86,7 @@ The table counts grade placements, so a code available for three grades counts t
 | Florida | 0 | 52 | 0 | 0 | 19,003 | 0 | 71 | 0 | 26 | 0 | 26 | 219 | 0 |
 | Georgia | 0 | 52 | 0 | 0 | 5,886 | 0 | 489 | 0 | 52 | 0 | 0 | 1,467 | 377 |
 | Hawaii | 0 | 52 | 0 | 0 | 3,816 | 0 | 12 | 0 | 39 | 0 | 13 | 24 | 0 |
-| Iowa | 0 | 52 | 0 | 0 | 4,069 | 0 | 169 | 0 | 44 | 4 | 4 | 945 | 148 |
+| Iowa | 0 | 52 | 0 | 0 | 4,069 | 0 | 169 | 0 | 44 | 8 | 0 | 945 | 148 |
 | Idaho | 0 | 52 | 0 | 0 | 4,737 | 0 | 738 | 0 | 32 | 7 | 13 | 738 | 0 |
 | Illinois | 0 | 52 | 0 | 0 | 2,802 | 0 | 0 | 0 | 52 | 0 | 0 | 3,493 | 442 |
 | Indiana | 0 | 52 | 0 | 0 | 8,892 | 0 | 3,118 | 0 | 40 | 12 | 0 | 4,174 | 0 |
@@ -105,15 +105,15 @@ The table counts grade placements, so a code available for three grades counts t
 | North Dakota | 0 | 52 | 0 | 0 | 3,913 | 0 | 902 | 0 | 52 | 0 | 0 | 1,130 | 0 |
 | Nebraska | 0 | 52 | 0 | 0 | 1,813 | 0 | 43 | 3 | 9 | 0 | 43 | 178 | 39 |
 | New Hampshire | 0 | 52 | 0 | 0 | 4,339 | 0 | 81 | 0 | 52 | 0 | 0 | 1,951 | 39 |
-| New Jersey | 0 | 52 | 0 | 0 | 6,370 | 0 | 536 | 0 | 44 | 0 | 8 | 2,137 | 226 |
+| New Jersey | 0 | 52 | 0 | 0 | 6,370 | 0 | 536 | 0 | 44 | 4 | 4 | 2,137 | 226 |
 | New Mexico | 0 | 52 | 0 | 0 | 4,235 | 0 | 36 | 0 | 39 | 0 | 13 | 148 | 0 |
 | Nevada | 0 | 52 | 0 | 0 | 4,746 | 0 | 1 | 0 | 26 | 0 | 26 | 1 | 0 |
 | New York | 0 | 52 | 0 | 0 | 7,652 | 0 | 581 | 0 | 42 | 4 | 6 | 1,825 | 0 |
-| Ohio | 0 | 52 | 0 | 0 | 3,333 | 0 | 1,057 | 0 | 40 | 8 | 4 | 1,259 | 0 |
+| Ohio | 0 | 52 | 0 | 0 | 3,333 | 0 | 1,057 | 0 | 40 | 12 | 0 | 1,259 | 0 |
 | Oklahoma | 0 | 52 | 0 | 0 | 3,517 | 0 | 596 | 3 | 30 | 8 | 14 | 1,229 | 0 |
 | Oregon | 0 | 51 | 0 | 1 | 4,265 | 0 | 87 | 0 | 45 | 0 | 7 | 1,044 | 889 |
 | Pennsylvania | 0 | 52 | 0 | 0 | 6,198 | 0 | 77 | 0 | 39 | 4 | 9 | 302 | 0 |
-| Rhode Island | 0 | 52 | 0 | 0 | 4,150 | 0 | 333 | 0 | 43 | 4 | 5 | 1,416 | 231 |
+| Rhode Island | 0 | 52 | 0 | 0 | 4,150 | 0 | 333 | 0 | 43 | 8 | 1 | 1,416 | 231 |
 | South Carolina | 0 | 52 | 0 | 0 | 6,718 | 0 | 86 | 0 | 36 | 12 | 4 | 100 | 84 |
 | South Dakota | 0 | 52 | 0 | 0 | 4,111 | 0 | 146 | 0 | 25 | 0 | 27 | 146 | 0 |
 | Tennessee | 0 | 52 | 0 | 0 | 13,585 | 0 | 1,198 | 0 | 35 | 8 | 9 | 1,217 | 148 |
@@ -121,11 +121,11 @@ The table counts grade placements, so a code available for three grades counts t
 | Utah | 0 | 52 | 0 | 0 | 2,127 | 0 | 266 | 4 | 29 | 12 | 11 | 353 | 184 |
 | Virginia | 0 | 39 | 13 | 0 | 4,485 | 537 | 1,108 | 4 | 0 | 10 | 42 | 2,576 | 6 |
 | Vermont | 0 | 39 | 0 | 13 | 1,941 | 0 | 0 | 0 | 52 | 0 | 0 | 260 | 0 |
-| Washington | 0 | 52 | 0 | 0 | 3,857 | 0 | 265 | 0 | 48 | 0 | 4 | 949 | 0 |
+| Washington | 0 | 52 | 0 | 0 | 3,857 | 0 | 265 | 0 | 48 | 4 | 0 | 949 | 0 |
 | Wisconsin | 0 | 52 | 0 | 0 | 4,200 | 0 | 511 | 0 | 48 | 4 | 0 | 7,718 | 286 |
 | West Virginia | 0 | 52 | 0 | 0 | 10,848 | 0 | 711 | 0 | 52 | 0 | 0 | 1,227 | 0 |
 | Wyoming | 0 | 39 | 13 | 0 | 1,916 | 537 | 61 | 0 | 52 | 0 | 0 | 567 | 10 |
-| Total | 0 | 2,567 | 66 | 19 | 254,119 | 2,841 | 20,317 | 34 | 1,843 | 215 | 594 | 58,879 | 3,985 |
+| Total | 0 | 2,567 | 66 | 19 | 254,119 | 2,841 | 20,317 | 34 | 1,843 | 235 | 574 | 58,879 | 3,985 |
 
 ## Code changes and Ohio
 

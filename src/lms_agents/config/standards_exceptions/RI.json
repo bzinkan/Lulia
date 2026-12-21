@@ -10,5 +10,17 @@
     ],
     "agency_url": "https://ride.ri.gov/sites/g/files/xkgbur806/files/2023-03/RhodeIsland_SocialStudiesStandards_FULL.pdf#page=12",
     "reason": "Rhode Island gives one list per grade through grade 8. Its five high school progressions are Civics, United States History I and II, and World History I and II. The state does not assign them to individual grades."
+  },
+  {
+    "state": "RI",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://ride.ri.gov/media/39096/download#page=2",
+    "reason": "Rhode Island explains the move from K–8 grade lists to high school content categories on page 2. Its April 2025 model distributes the standards across Algebra 1, Geometry and Algebra 2 on pages 4, 11 and 17. Use the local course placement to choose the relevant standards."
   }
 ]
