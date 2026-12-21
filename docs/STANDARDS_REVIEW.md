@@ -487,19 +487,19 @@ Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 scien
 
 ### Current public development comparison
 
-Compared with the same public development snapshot at 32807d81, the number of conflicting lists fell from 1,222 to **1,209**. Another 44 lists have publication evidence, leaving **1,353** without it. The two remaining groups overlap in **537** lists. No production catalog was queried.
+Compared with the same public development snapshot at 32807d81, the number of conflicting lists fell from 1,222 to **1,185**. Another 44 lists have publication evidence, leaving **1,353** without it. The two remaining groups overlap in **537** lists. No production catalog was queried.
 
 | Development result | With publication | Without publication | Total |
 | --- | ---: | ---: | ---: |
-| Conflicting entries | 672 | 537 | 1,209 |
-| State entries awaiting review | 590 | 717 | 1,307 |
+| Conflicting entries | 648 | 537 | 1,185 |
+| State entries awaiting review | 614 | 717 | 1,331 |
 | National fallback | 13 | 53 | 66 |
 | Unavailable | 24 | 46 | 70 |
 | Total | 1,299 | 1,353 | 2,652 |
 
-- Disputed lookups fell from 21,658 to **21,526**. Of 249 cleared lookups, 61 have a single exact Oklahoma ELA wording, 126 were math headings and 62 belonged to another subject. Comparing the newly visible numbered math objectives exposed **117** disputes, 56 in Iowa and 61 in New Jersey. All remain open. Grade, course and explicit teacher selections must be preserved.
-- Of the remaining disputes, 9,471 have a reference and 12,055 need one. Grades 9–12 account for 14,586 occurrences. The 53,064 published placements comprise 26,710 wording matches, 12,626 missing codes, 8,829 wording differences and 4,899 disputed or held codes. A local lookup can be disputed even if its identifier is absent from the publication.
-- Fourteen of 63 lists with matching codes also match wording. Those 155 placements still need human confirmation. Alaska, Arizona and Virginia have no pinned core publication. Across all jurisdictions, 145 state and subject groups have a gap.
+- Disputed lookups fell from 21,658 to **21,034**. Of 741 cleared lookups, 61 have a single exact Oklahoma ELA wording, 126 were math headings, 114 belonged to other subjects, 40 were repeated science labels and 400 belonged to separate Arkansas courses. Comparing the newly visible numbered math objectives exposed **117** disputes, 56 in Iowa and 61 in New Jersey. All remain open. Grade, course and explicit teacher selections must be preserved.
+- Of the remaining disputes, 8,979 have a reference and 12,055 need one. Grades 9–12 account for 14,226 occurrences. The 53,064 published placements comprise 26,710 wording matches, 12,626 missing codes, 8,829 wording differences and 4,899 disputed or held codes. A local lookup can be disputed even if its identifier is absent from the publication.
+- Fourteen of 64 lists with matching codes also match wording. Those 155 placements still need human confirmation. Alaska, Arizona and Virginia have no pinned core publication. Across all jurisdictions, 145 state and subject groups have a gap.
 
 #### Alabama, Iowa, New Jersey and Oklahoma
 
@@ -516,6 +516,14 @@ The [Alabama reader](../scripts/standards_alabama.py) qualifies each printed num
 In New Jersey math, [complete linked groups](../src/lms_agents/tools/new_jersey_math_scope.py) restore 44 measurement and data literacy objectives. Eight expectations still lack complete local evidence. Never silently renumber a malformed code. In South Carolina math, 28 complete K–6 groups restore 84 printed indicators, 75 with the same wording. Exclude grades 7–8 from that correction while compacted courses are under review.
 
 The [science scope checks](../tests/test_standards_scopes_pinned.py) keep computing in Oklahoma and Arkansas and career readiness in Michigan out of new science selections when the public grade, identifier and strand agree. Thirteen lists are clear of conflicts. Eight affected high school science lists still lack publication evidence. No changes to stored rows or approvals.
+
+#### Course and subject checks in Arkansas, Oregon and Maine
+
+- [Arkansas ELA](https://dese.ade.arkansas.gov/Offices/learning-services/curriculum-support/english-language-arts-standards-and-courses) has a separate core grade list and named courses. The [course identifiers](../src/lms_agents/tools/arkansas_ela_scope.py) cover 212 distinct codes in eight 2016 documents, with course numbers and grade bands on page 2. [Strategic Reading](https://dese.ade.arkansas.gov/Files/20201209124407_Strategic_Reading_2016.pdf) accounts for 60 disputed lookups across grades 6–8. The [2024 guide](https://dese.ade.arkansas.gov/Files/AR_Strategic_Reading_Standards_6.24_LS.pdf) uses different codes. Creative Writing, Dramatic Literature and Journalism I–IV account for 340 lookups across grades 9–12. The two Creative Writing courses share 13 codes. Do not pick a course, edition or description from a shared identifier. The filter requires complete core coverage, the public framework, grade band, exact code, strand and parent links. It retains all 449 core placements in the seven grades.
+- Oregon science K–8 had 52 conflicts under social studies headings. Check both the parent and the domain before separating an entry. A numeric code alone does not identify the subject.
+- Maine science had 40 repeated lowercase labels beneath distinct sections in grades 5–12. Keep uppercase strand headings intact. A complete set of published codes and consistent ancestry must be present. Grades 3 and 4 remain unresolved.
+
+These scope checks cleared 24 more lists. They affect new automatic selections. They leave stored assignments, teacher uploads and course-specific choices intact. A list with no conflicts still needs human review.
 
 #### Washington mathematics
 

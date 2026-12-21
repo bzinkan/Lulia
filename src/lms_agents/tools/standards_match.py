@@ -115,7 +115,8 @@ def resolve_standard_rows(
         buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
 
     from src.lms_agents.tools.standards_coverage import publication_choice, state_selection
-    from src.lms_agents.tools.new_jersey_math_scope import cluster_lookup, requires_context
+    from src.lms_agents.tools.new_jersey_math_scope import cluster_lookup
+    from src.lms_agents.tools.standards_scope import needs_grade_context
     from src.lms_agents.tools.standards_scope import excluded_reason, is_outline_label, outline_patterns, projected_objectives
     from src.lms_agents.tools.standards_sources import canonical_code, source_disagreement
 
@@ -129,8 +130,8 @@ def resolve_standard_rows(
             # must not fall through to a same-named national standard.
             best = min(ranks)
             candidates = [r for r in ranks[best] if not excluded_reason(r, grade)]
-            if ((best != (False, 1) or not grade or discipline != "Math" or scope != "NJ")
-                    and any(requires_context(r) for r in candidates)):
+            if ((best != (False, 1) or not grade or not discipline or not scope)
+                    and any(needs_grade_context(r) for r in candidates)):
                 candidates = []
             if (candidates and best == (False, 1) and grade
                     and (is_outline_label(scope, discipline, key)
@@ -418,12 +419,11 @@ def rank_topic_candidates(
             LIMIT %s
         """
         cur.execute(sql, params)
-        from src.lms_agents.tools.standards_scope import excluded_reason
+        from src.lms_agents.tools.standards_scope import excluded_reason, needs_grade_context
         from src.lms_agents.tools.standards_sources import source_disagreement
         # Searches without a full class scope do not pass through resolve_standard_rows.
-        from src.lms_agents.tools.new_jersey_math_scope import requires_context
         return [dict(r) for r in cur.fetchall() if not excluded_reason(r, grade) and not source_disagreement(r)
-                and ((state_code and grade and subject) or not requires_context(r))]
+                and ((state_code and grade and subject) or not needs_grade_context(r))]
 
     rows = fetch(require_hit=True, pool_size=max(MATCH_HAIKU_POOL, limit * 10)) if patterns else []
     from src.lms_agents.tools.standards_scope import projected_hits

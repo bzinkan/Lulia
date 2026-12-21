@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Class standards** (2026-12-20). Keep Arkansas reading, writing, literature and journalism courses separate from core English. Check Oregon science entries against subject headings and preserve Maine strand headings when filtering repeated lowercase labels.
+
 - **Projection readability** (2026-12-20). Short passages in student decks use larger type when they fit. Section labels on white use the dark subject color. Credited sources retain their layout and the Classroom reader still recognizes previously assigned decks.
 
 - **Standards review** (2026-12-20). Compared 44 more grade lists with official publications. Corrected mixed science courses, Oklahoma grade placement and linked math headings. Iowa's grade 7 inequality example stays available for review and excluded from automatic planning.

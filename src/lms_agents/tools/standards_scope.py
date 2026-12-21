@@ -46,7 +46,7 @@ _UNCODED = frozenset({"•", "·", "–", "—", "-", "*", "●"})
 # In these older outlines the number or letter restarts under each parent.
 # A short identifier alone is never enough evidence to suppress a row.
 _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
-    ("ME", "Science"): r"[FG]\.",
+    ("ME", "Science"): r"[A-G]\.",
     ("NM", "Science"): r"[1-5]\.",
     ("OK", "Science"): r"[1-5A-C]\.",
     ("CA", "Science"): r"LS[1-4]\.[A-D]",
@@ -107,8 +107,26 @@ _GROUPS = {
 
 def is_outline_label(state, subject, code):
     """Identify possible label lookups that need the full grade context."""
+    if (state, subject) == ("AR", "ELA"):
+        from src.lms_agents.tools.arkansas_ela_scope import is_course_code
+        return is_course_code(code.strip().upper())
+    if (state, subject) == ("OR", "Science") and re.fullmatch(r"[K1-8]\.\d+", code.strip()):
+        return True
     return any(pattern and pattern.fullmatch(code.strip()) for pattern in (
         _LABELS.get((state, subject)), _GROUPS.get((state, subject))))
+
+
+def needs_grade_context(row):
+    """Context-dependent labels must pass a full public tree check before a new match."""
+    if row.get("tier") != "state" or row.get("uploaded_by") is not None or row.get("course_id"):
+        return False
+    state, subject = row.get("state_code"), row.get("subject")
+    if (state, subject) == ("NJ", "Math"):
+        from src.lms_agents.tools.new_jersey_math_scope import requires_context
+        return requires_context(row)
+    if (state, subject) in {("OR", "Science"), ("ME", "Science"), ("AR", "ELA")}:
+        return is_outline_label(state, subject, row.get("code") or "")
+    return False
 
 
 def repeated_labels(state, grade, subject, rows, cleaned):
@@ -144,6 +162,25 @@ def repeated_labels(state, grade, subject, rows, cleaned):
             continue
         if pattern is _EMPTY_ELA and not _empty_ela_cell(key, grade, variants):
             continue
+        if (state, subject) == ("ME", "Science") and key[0] in "ABCDE":
+            # A. is a strand heading above A1, A2, etc. The same import
+            # restarts lowercase a. under many unrelated [2] sections.
+            # Keep the heading in the tree; only the parts are local labels.
+            roots = [r for r in variants if r["code"] == key and not r.get("parent_id")]
+            if len(roots) != 1 or not roots[0].get("standard_id"):
+                continue
+            root = roots[0]
+            band = root.get("grade_level")
+            if (band not in {"3-5", "6-8", "9-12"} or not grade_span(band)[0] <= grade_to_int(grade) <= grade_span(band)[1]
+                    or any(r.get("grade_level") != band or r.get("course_id") for r in variants)
+                    or not any(r.get("parent_id") == root["standard_id"] and r.get("code") == key[0] + "1"
+                               and r.get("grade_level") == band for r in rows)):
+                continue
+            variants = [r for r in variants if r is not root]
+            if (any(r["code"] != key.lower() or not r.get("standard_id") for r in variants)
+                    or len({r.get("parent_id") for r in variants}) != len(variants)
+                    or any(r["standard_id"] == root["standard_id"] for r in cleaned)):
+                continue
         parents = {str(r.get("parent_id") or "") for r in variants}
         if subject == "Science" and state in _SCIENCE_PARENTS:
             parent_code = _SCIENCE_PARENTS[state]
@@ -421,12 +458,36 @@ def _virginia_math_markers(grade, rows, counts):
     return projected
 
 
+def _oregon_social_child(row, grade, by_id):
+    """Some K–8 social studies outlines share both a subject and a code with science."""
+    if (row.get("tier") != "state" or row.get("uploaded_by") is not None or row.get("course_id")
+            or row.get("state_code") != "OR" or row.get("subject") != "Science"
+            or not row.get("framework_id") or row.get("grade_level") != grade
+            or not re.fullmatch(r"[K1-8]", grade or "")
+            or not re.fullmatch(rf"{grade}\.\d+", row.get("code") or "")):
+        return False
+    parent = by_id.get(row.get("parent_id"))
+    if (not parent or parent.get("course_id") or not row.get("parent_id")
+            or any(parent.get(k) != row.get(k) for k in (*_SCOPE, "domain"))):
+        return False
+    domain = row.get("domain")
+    if parent.get("code") == "[1]" and domain == "Grade Level Standards":
+        return parent.get("description") in {
+            "Historical Knowledge", "Historical Thinking", "Geography",
+            "Civics and Government", "Economics/Financial Literacy", "Social Science Analysis",
+        }
+    return (grade == "7" and parent.get("code") == "[0]" and parent.get("description") == domain
+            and domain in {"Civics and Government—Eastern Hemisphere", "Economics—Eastern Hemisphere",
+                           "Geography—Eastern Hemisphere", "Historical Knowledge"})
+
+
 def prepare_state_rows(state, grade, subject, rows, counts=None):
     """Preserve markers in context only for complete, unambiguous sibling sets."""
     from src.lms_agents.tools.standards_match import code_key
 
     patterns = outline_patterns(state, grade, subject)
     children = defaultdict(list)
+    oregon = {r.get("standard_id"): r for r in rows} if (state, subject) == ("OR", "Science") else {}
     kept = []
     for row in rows:
         # Retain the original child links for the completeness check, even
@@ -434,6 +495,8 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
         if patterns and row.get("parent_id"):
             children[str(row["parent_id"])].append(row)
         reason = excluded_reason(row, grade) if row.get("state_code") == state and row.get("subject") == subject else None
+        if not reason and oregon and _oregon_social_child(row, grade_label(grade), oregon):
+            reason = "other_subject_rows"
         if reason:
             if counts is not None:
                 counts[reason] = counts.get(reason, 0) + 1
@@ -446,6 +509,9 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
     if subject == "ELA":
         from src.lms_agents.tools.standards_literacy_scope import core_ela_rows
         kept = core_ela_rows(state, grade, kept, counts)
+        if state == "AR":
+            from src.lms_agents.tools.arkansas_ela_scope import core_rows
+            kept = core_rows(grade, kept, counts)
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import project_clusters
         return project_clusters(grade_label(grade), kept, counts)
