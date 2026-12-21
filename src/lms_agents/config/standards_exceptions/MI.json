@@ -1,0 +1,26 @@
+[
+  {
+    "state": "MI",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.michigan.gov/mde/-/media/Project/Websites/mde/Literacy/Content-Standards/Math_Standards.pdf?hash=E928B99608A2C6642EA3E19E67CCCD39&rev=1e793e2b1e314e4fa1abc754251b5dc9#page=56",
+    "reason": "Michigan publishes grade lists through grade 8, then six high school conceptual categories. An individual high school grade cannot establish the course sequence or assign a category to that year."
+  },
+  {
+    "state": "MI",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.michigan.gov/mde/-/media/Project/Websites/mde/Academic-Standards/Social_Studies_Standards.pdf?hash=E2F7B23E51EAC1696D9586B67E006F5C&rev=7ec086ebb7814277baf6702705fb8007#page=9",
+    "reason": "Michigan's 2019 sequence lists separate grades K–8. High school expectations use four courses covering world history and geography, United States history and geography, civics and economics. Inquiry skills span grades 9–12. No course is assigned to a particular high school grade."
+  }
+]

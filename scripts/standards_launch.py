@@ -11,38 +11,18 @@ import csv
 import hashlib
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from scripts import audit_standards as audit
 from scripts.capture_standards_baseline import public_rows
+from src.lms_agents.tools.standards_guidance import exceptions
 from src.lms_agents.tools.standards_match import STATE_NAMES, code_key
 from src.lms_agents.tools.standards_sources import REFERENCE
 
-EXCEPTIONS = Path(__file__).resolve().parents[1] / "src/lms_agents/config/standards_exceptions"
 FIELDS = ("verified", "spot_checked", "unchecked", "national_fallback", "nothing",
           "usable_state_codes", "usable_national_codes", "held_conflicts", "held_source",
           "thin_state_lists", "fully_held_lists", "indexed", "no_grade_list", "unresolved",
           "codes_dropped", "codes_added")
 BUCKETS = FIELDS[:5]
-
-
-def exceptions(directory=EXCEPTIONS):
-    """A download error is never a curriculum exception. Only explicit agency decisions belong here."""
-    result = {}
-    for file in sorted(directory.glob("*.json")):
-        for row in json.loads(file.read_text("utf8")):
-            state, subject, grades = row["state"], row["subject"], row["grades"]
-            reason, link = row["reason"].strip(), urlsplit(row["agency_url"])
-            if (state not in STATE_NAMES or state != file.stem or subject not in audit.SUBJECTS
-                    or not isinstance(grades, list) or not grades or not reason
-                    or link.scheme != "https" or not link.hostname or link.username or link.password):
-                raise ValueError(f"Invalid agency explanation in {file.name}")
-            for grade in grades:
-                key = state, grade, subject
-                if grade not in audit.GRADES or key in REFERENCE or key in result:
-                    raise ValueError(f"Duplicate, indexed or invalid exception {key}")
-                result[key] = row
-    return result
 
 
 def source_rows(notes):

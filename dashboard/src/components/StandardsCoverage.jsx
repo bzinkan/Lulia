@@ -91,7 +91,8 @@ function CompareCodes({ review }) {
   return (
     <details className="mt-2 rounded-xl border border-emerald-950/15 bg-white/60 px-3">
       <summary className="cursor-pointer py-2.5 text-sm font-bold text-emerald-950 focus-visible:outline-offset-2">
-        Compare standard codes
+        {review.status === 'national_fallback' || review.status === 'unavailable'
+          ? 'Browse published state codes' : 'Compare standard codes'}
       </summary>
       <label className="flex items-center gap-2 rounded-lg border border-emerald-950/30 bg-white px-3 focus-within:ring-2 focus-within:ring-emerald-700">
         <Search aria-hidden="true" className="h-4 w-4 shrink-0" />

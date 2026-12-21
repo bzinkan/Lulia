@@ -1,0 +1,26 @@
+[
+  {
+    "state": "MD",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.marylandpublicschools.org/about/Pages/DCAA/Social-Studies/HSUSH.aspx",
+    "reason": "Maryland’s grade and course framework index moves from grade 8 to three high school courses, United States History, American Government and Modern World History. It does not assign one list to each of grades 9–12."
+  },
+  {
+    "state": "MD",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://marylandpublicschools.org/about/documents/dcaa/prt/2024-2025-mcap-technical-report_2025-a.pdf#page=16",
+    "reason": "Maryland publishes its high school mathematics standards by course. Its standards table switches after grade 8 to Algebra I, Geometry and Algebra II. The course documents do not assign their standards to a single grade. The teacher's course and edition determine the list."
+  }
+]

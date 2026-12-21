@@ -1,0 +1,26 @@
+[
+  {
+    "state": "AL",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.alabamaachieves.org/wp-content/uploads/2022/09/AS_2022923_2019-Alabama-Mathematics-COS_V1.0.pdf#page=198",
+    "reason": "Alabama describes several pathways through Geometry with Data Analysis, Algebra I with Probability and later courses. Students can enter these courses at different times, so a grade alone cannot select an annual mathematics list."
+  },
+  {
+    "state": "AL",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.alabamaachieves.org/wp-content/uploads/2024/08/AS_20240816_2023-Alabama-Course-of-Study-Science_V1.1.pdf#page=6",
+    "reason": "Alabama's 2023 science contents and the overview on PDF page 70 introduce separate high school course standards, including biology, chemistry and physics. The state does not publish a single list for each of grades 9 through 12."
+  }
+]

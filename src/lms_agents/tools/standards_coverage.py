@@ -192,6 +192,10 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
 
     review = coverage_for(state, grade, subject, standards, course=course, conflicts=conflicts,
                           source_matches=source_matches)
+    if not course and not review.get("publication"):
+        from src.lms_agents.tools.standards_guidance import agency_note
+        if note := agency_note(state, grade_label(grade), subject, review["status"]):
+            review["agency_note"] = note
     if review["status"] == "spot_checked":
         # One list alone cannot establish that the other sampled grades
         # still belong to the reviewed batch. Keep showing the codes on drift.

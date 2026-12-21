@@ -106,6 +106,11 @@ export function publicationDetails(review) {
 /** Adoption notes are guidance only. They never establish a match to an imported edition. */
 export function stateGuidance(review) {
   if (review?.publication || !['unverified', 'ambiguous', 'national_fallback', 'unavailable'].includes(review?.status)) return null;
+  const hint = review.agency_note;
+  const url = sourceLink(hint?.url);
+  if (url && typeof hint.note === 'string' && hint.note.trim() && review.key?.split('/').length === 3) {
+    return { url, label: 'Open state guidance', note: hint.note };
+  }
   const match = /^VA\/(K|[1-9]|1[0-2])\/(Math|Science)$/.exec(review.key || '');
   if (!match) return null;
   const secondary = Number(match[1]) >= 9;
@@ -197,6 +202,15 @@ export function publicationLine(review) {
 
 // A code can have more than one issue. Keep each reason visible and preserve printed punctuation.
 export function comparisonGroups(review, query = '') {
+  if (['national_fallback', 'unavailable'].includes(review?.status)) {
+    const source = review.publication;
+    if (!source?.id || !sourceLink(source.source_url) || !Array.isArray(source.missing)
+        || source.matched !== 0 || source.expected !== source.missing.length) return [];
+    const term = query.trim().toLowerCase();
+    const codes = source.missing.filter(code => typeof code === 'string' && code.trim() && code.toLowerCase().includes(term));
+    return codes.length ? [{ label: 'Published state codes', codes,
+      note: 'For reference only. These codes are not selected or available for automatic planning.' }] : [];
+  }
   if (!['ambiguous', 'unverified'].includes(review?.status)) return [];
   const groups = [['Conflicting entries', review.conflicting_codes]];
   if (publicationLine(review)) {

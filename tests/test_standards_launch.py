@@ -79,3 +79,32 @@ def test_previous_grade_filter_and_csv_safety(tmp_path):
     launch.write_csv(dest, [{"code": "=1+1"}])
     with dest.open(encoding="utf-8-sig") as fp:
         assert next(csv.DictReader(fp))["code"] == "'=1+1"
+
+
+def test_reference_only_guidance_stays_out_of_custom_and_course_lists():
+    from src.lms_agents.tools.standards_coverage import classroom_coverage
+    assert "elective" in classroom_coverage("CA", "9", "Social Studies", [])["agency_note"]["note"]
+    assert "K.G.GR.2" in classroom_coverage("OR", "K", "Social Studies", [])["agency_note"]["note"]
+    assert "agency_note" not in classroom_coverage("CA", "9", "Social Studies", [], course="World History")
+    assert "agency_note" not in classroom_coverage("CA", "9", "Social Studies", [dict(tier="custom", code="A")])
+    assert "agency_note" not in classroom_coverage("IL", "1", "Social Studies", [])
+
+
+def test_standards_alignment_uses_shared_openai_client(monkeypatch):
+    from types import SimpleNamespace
+    from src.lms_agents.tools import alignment_providers as providers
+
+    assert set(providers.list_providers()) == {"openai-batch", "openai-sync"}
+    with pytest.raises(ValueError):
+        providers.get_provider("anthropic")
+    calls = []
+
+    def fake_client(**options):
+        calls.append(options)
+        return SimpleNamespace(messages=SimpleNamespace(create=lambda **kwargs: kwargs))
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(providers, "get_client", fake_client)
+    monkeypatch.setattr(providers, "response_text", lambda response: '{"alignments":[]}')
+    assert providers.get_provider("openai-sync")("sample") == {"alignments": []}
+    assert calls == [{"provider": "openai"}]

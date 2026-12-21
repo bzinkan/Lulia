@@ -1,0 +1,26 @@
+[
+  {
+    "state": "LA",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://doe.louisiana.gov/docs/default-source/teacher-toolbox-resources/louisiana-student-standards-for-K-12-math.pdf#page=2",
+    "reason": "Louisiana presents its high school mathematics standards by course. Algebra I, Geometry and Algebra II have different course prefixes and content, with no common annual list for each high school grade."
+  },
+  {
+    "state": "LA",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://doe.louisiana.gov/docs/default-source/academic-curriculum/k-12-louisiana-student-standards-for-social-studies.pdf#page=1",
+    "reason": "Louisiana's 2022 contents list grades through grade 8. The remaining sections cover high school Civics, United States History, World History and World Geography by course, without assigning these lists to specific high school grades."
+  }
+]

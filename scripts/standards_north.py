@@ -113,13 +113,16 @@ def _wi_ela(body):
         yield _WI_BAND_GRADES.get(band, (band,)), code, text
 
 
-_NY_CODE = re.compile(r"((K-2|3-5|[K1-5]|MS)-(?:PS|LS|ESS|ETS)\d-\d+)\.?(?=\s|$)")
-_NY_BANDS = {"K-2": tuple("K12"), "3-5": tuple("345"), "MS": tuple("678")}
-_NY_COUNTS = {"K": 11, "1": 9, "2": 11, "K-2": 3, "3": 16, "4": 14, "5": 13, "3-5": 3, "MS": 62}
+# The high school Earth and Space Science pages include four literal
+# dot-prefixed identifiers. Two physics labels run directly into the verb.
+_NY_CODE = re.compile(r"((K-2|3-5|[K1-5]|MS|HS)(?:-|\. ?(?=ESS[23]-))(?:PS|LS|ESS|ETS)\d-\d+)"
+                      r"(?:\.(?=[A-Z])|\.?(?=\s|$))")
+_NY_BANDS = {"K-2": tuple("K12"), "3-5": tuple("345"), "MS": tuple("678"), "HS": ("9", "10", "11", "12")}
+_NY_COUNTS = {"K": 11, "1": 9, "2": 11, "K-2": 3, "3": 16, "4": 14, "5": 13, "3-5": 3, "MS": 62, "HS": 79}
 _NY_GRADES = {n: band for band, start, end in (
     ("K", 4, 7), ("1", 9, 11), ("2", 12, 14), ("K-2", 15, 15),
     ("3", 16, 19), ("4", 20, 24), ("5", 25, 28), ("3-5", 29, 29),
-    ("MS", 30, 52),
+    ("MS", 30, 52), ("HS", 54, 83),
 ) for n in range(start, end + 1)}
 
 
@@ -154,7 +157,9 @@ def _ny_science(body):
     for code, lines in rows.items():
         band = _NY_CODE.fullmatch(code)[2]
         text = _join(lines)
-        if len(text) < 40 or not text.endswith((".", "*")):
+        # Page 64 has no period before the LS1-3 clarification. Do not add one.
+        unpunctuated = code == "HS-LS1-3" and text.endswith("maintain homeostasis")
+        if len(text) < 40 or not (unpunctuated or text.endswith((".", "*"))):
             raise ValueError(f"NY science: truncated {code}")
         yield _NY_BANDS.get(band, (band,)), code, text
 

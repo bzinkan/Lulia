@@ -52,3 +52,13 @@ test('explain when none of the codes line up without claiming a match or approva
   assert.doesNotMatch(publicationLine(review), /check the framework/i);
   assert.equal(publicationLine({ status: 'unverified', publication: { ...publication, matched: 3 } }), '');
 });
+
+test('a national fallback can show official reference codes without assigning them', () => {
+  const publication = { id: 'example', source_url: 'https://agency.gov/doc', missing: ['K.1', 'K.2'], expected: 2, matched: 0 };
+  for (const status of ['national_fallback', 'unavailable']) {
+    const [group] = comparisonGroups({ publication, status }, 'k.1');
+    assert.deepEqual(group.codes, ['K.1']);
+    assert.match(group.note, /reference only/);
+    assert.deepEqual(comparisonGroups({ publication: { ...publication, source_url: 'javascript:x' }, status }), []);
+  }
+});

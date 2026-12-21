@@ -221,6 +221,14 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    "nc-math-2017": frozenset({"NC.2.MD.4", "NC.4.NBT. 7", "NC.5MD.1", "NC.8.EE.2"}),
+    "nc-science-2023": frozenset({"PS.3 1.3", "ESS.8.4.1"}),
+    "ny-science-2016": frozenset({"HS. ESS2-2", "HS. ESS2-3", "HS. ESS2-4", "HS.ESS3-6"}),
+    # Irregular print, punctuation, truncated or overwritten lines. Never infer a correction.
+    "wy-social-2018": frozenset({"SS.5.2.1", "SS5.1.2", "SS8.1.2", "SS8.1.5", "SS5.4.2", "SS12.6.4"}),
+    "pa-ela-2014-k5": frozenset({"CC.1.4.5G"}),
+    "pa-ela-2014-612": frozenset({"CC.1.5.11-12E"}),
+    "pa-math-2014-core": frozenset({"C.2.3.4.A.2"}),
     "il-ela-2010": frozenset({"CC.3.L.1"}),
     "il-math-2010": frozenset({"CC.8.NS.1", "CC.9-12.N.CN.2"}),
     # ISBE reprints a few labels with an omitted S, a space or a missing period.

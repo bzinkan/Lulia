@@ -1,25 +1,6 @@
-"""
-Provider abstraction for chunk-to-standards alignment.
-
-Each provider function takes a single prompt (str) and returns a parsed dict
-with keys: alignments, reading_level, grade_bands. The prompt template is
-built by the caller (see build_alignment_prompt below) so every provider sees
-the same input.
-
-Why this exists
----------------
-scripts/align_standards_offline.py needs to run alignment via any of:
-  - OpenAI Batch API (default, cheapest, prepare-only writes JSONL)
-  - OpenAI synchronous (same API, 2x cost, immediate)
-  - Anthropic synchronous (existing path)
-  - Groq (Llama 3.3 70B, very fast)
-  - Ollama (local, free)
-
-Rather than branching inside the script, callers pick a provider via the
-ALIGN_PROVIDER env var and dispatch through get_provider(name).
-"""
-
+"""OpenAI batch preparation and immediate standards alignment."""
 from __future__ import annotations
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, response_text
 
 import json
@@ -132,107 +113,21 @@ def parse_response(text: str) -> dict | None:
 # ---------------------------------------------------------------------------
 
 def _openai_sync(prompt: str) -> dict | None:
-    """Synchronous OpenAI GPT-4o-mini call. Env: OPENAI_API_KEY, optional OPENAI_ALIGN_MODEL."""
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
+    """Use the shared metered OpenAI client for immediate offline alignment."""
+    if not os.getenv("OPENAI_API_KEY"):
         log.warning("OPENAI_API_KEY not set")
         return None
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=api_key)
-        model = os.environ.get("OPENAI_ALIGN_MODEL", "gpt-4o-mini")
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=1024,
-            response_format={"type": "json_object"},
-        )
-        text = resp.choices[0].message.content
-        return parse_response(text)
-    except Exception as e:
-        log.warning(f"OpenAI sync alignment call failed: {e}")
-        return None
-
-
-def _anthropic_sync(prompt: str) -> dict | None:
-    """Synchronous Anthropic Haiku call (matches existing standards_alignment.py behavior)."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        log.warning("ANTHROPIC_API_KEY not set")
-        return None
-    try:
-        import anthropic
-        client = get_client(api_key=api_key, provider="anthropic")  # this provider was chosen by name
-        model = os.environ.get("ANTHROPIC_ALIGN_MODEL", "claude-haiku-5-5")
-        resp = client.messages.create(
-            model=model,
+        resp = get_client(provider="openai").messages.create(
+            model=os.getenv("OPENAI_ALIGN_MODEL") or model_for("extraction"),
             max_tokens=1024,
             messages=[{"role": "user", "content": prompt}],
         )
-        text = response_text(resp)
-        return parse_response(text)
-    except Exception as e:
-        log.warning(f"Anthropic sync alignment call failed: {e}")
+        return parse_response(response_text(resp))
+    except Exception as exc:
+        log.warning("OpenAI sync alignment failed (%s)", type(exc).__name__)
         return None
 
-
-def _groq_sync(prompt: str) -> dict | None:
-    """Groq OpenAI-compatible endpoint with Llama 3.3 70B."""
-    api_key = os.environ.get("GROQ_API_KEY")
-    if not api_key:
-        log.warning("GROQ_API_KEY not set")
-        return None
-    try:
-        from openai import OpenAI
-        client = OpenAI(
-            api_key=api_key,
-            base_url=os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
-        )
-        model = os.environ.get("GROQ_ALIGN_MODEL", "llama-3.3-70b-versatile")
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=1024,
-            response_format={"type": "json_object"},
-        )
-        text = resp.choices[0].message.content
-        return parse_response(text)
-    except Exception as e:
-        log.warning(f"Groq alignment call failed: {e}")
-        return None
-
-
-def _ollama_sync(prompt: str) -> dict | None:
-    """Local Ollama via its OpenAI-compatible /v1 endpoint."""
-    try:
-        from openai import OpenAI
-        client = OpenAI(
-            api_key="ollama",  # Ollama ignores the key but the SDK requires one
-            base_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
-        )
-        model = os.environ.get("OLLAMA_ALIGN_MODEL", "llama3.1:8b")
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=1024,
-            response_format={"type": "json_object"},
-        )
-        text = resp.choices[0].message.content
-        return parse_response(text)
-    except Exception as e:
-        log.warning(f"Ollama alignment call failed: {e}")
-        return None
-
-
-# ---------------------------------------------------------------------------
-# Dispatch
-# ---------------------------------------------------------------------------
-
-# openai-batch is a special case — it does NOT expose a synchronous call. The
-# offline script writes a JSONL file and uploads it via the Batch API directly
-# (see align_standards_offline.py). Calling get_provider("openai-batch") and
-# then invoking its return value will raise, which is intentional — it's a
-# prepare-only mode.
 
 def _openai_batch_stub(prompt: str) -> dict | None:
     raise RuntimeError(
@@ -244,9 +139,6 @@ def _openai_batch_stub(prompt: str) -> dict | None:
 _PROVIDERS: dict[str, Callable[[str], dict | None]] = {
     "openai-batch": _openai_batch_stub,
     "openai-sync": _openai_sync,
-    "anthropic-sync": _anthropic_sync,
-    "groq": _groq_sync,
-    "ollama": _ollama_sync,
 }
 
 

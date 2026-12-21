@@ -1,0 +1,50 @@
+[
+  {
+    "state": "TX",
+    "subject": "ELA",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-110",
+    "reason": "Texas lists high school English language arts and reading by credit-bearing course in Subchapter C of Chapter 110. Sections 110.36 through 110.39 address English I through IV. A student's grade alone does not identify the enrolled course."
+  },
+  {
+    "state": "TX",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-111",
+    "reason": "Texas publishes high school mathematics TEKS by course in Subchapter C of Chapter 111. Sections 111.39 through 111.41 cover Algebra I, Algebra II and Geometry. The state also offers Algebra I in advanced middle school mathematics, so grade alone cannot select the course."
+  },
+  {
+    "state": "TX",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-112",
+    "reason": "Texas publishes separate high school science TEKS in Subchapter C of Chapter 112. Sections 112.42 through 112.45 distinguish Biology, Chemistry, Integrated Physics and Chemistry, and Physics. Select the class course to determine the applicable standards."
+  },
+  {
+    "state": "TX",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://tea.texas.gov/laws-and-rules/texas-administrative-code/19-tac-chapter-113",
+    "reason": "Texas organizes high school social studies in Subchapter C of Chapter 113 by courses including United States History Studies Since 1877, World History Studies, World Geography Studies and United States Government. There is no single statewide list for each high school grade."
+  }
+]

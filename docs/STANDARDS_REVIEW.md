@@ -1,10 +1,10 @@
 # Public standards review
 
-The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA, Science and Social Studies. Its 2,652 cells are an inventory of possible combinations. Each one requires its own evidence. An imported catalog alone carries an unverified label. The review file starts empty.
+The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA, Science and Social Studies. Its 2,652 cells are an inventory of possible combinations. See the [nationwide scoreboard](STANDARDS_LAUNCH.md) for current totals, course exceptions and reader changes. An imported catalog alone carries an unverified label. Eligible agency batches may use a state spot check. Keep individual evidence for exceptions.
 
 ## Compare official publications
 
-The index covers **1,342 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 169 structured state references contain **36,112 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 163 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+Before the nationwide collection pass the index covered **1,342 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 169 structured state references contain **36,112 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 163 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -485,7 +485,7 @@ The picker and [audit](../scripts/audit_standards.py) apply the same [public cat
 
 Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 science also matches every statement. No catalog is approved. Separately, the trial import of the source documents passed all 25,800 picker comparisons with zero mismatches. The rollback removed all candidates.
 
-### Current public development comparison
+### Public development comparison before the nationwide pass
 
 The comparison with 287c7381 uses the same local development snapshot of public rows. **1,162 lists have conflicts** (down 21) and **1,310 need publication references** (down 30). These counts overlap in 505 lists.
 

@@ -27,6 +27,15 @@ def test_pinned_scope_and_exclusions():
         "de-social-2018": 85,
         "il-ela-2010": 455,
         "il-math-2010": 384,
+        "wi-social-2018": 254,
+        "pa-ela-2014-k5": 332,
+        "pa-ela-2014-612": 270,
+        "pa-math-2014-core": 104,
+        "wy-social-2018": 101,
+        "ma-social-2018": 297,
+        "nc-math-2017": 210,
+        "nc-science-2023": 161,
+        "pa-social-2026": 180,
         "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208,
         "ia-science-2025": 228, "ia-social-2026": 277, "mi-science-2015": 215,
         "dc-social-2023": 460, "mn-ela-2020": 490, "oh-science-2018": 74, "oh-social-2018": 166,
@@ -53,7 +62,7 @@ def test_pinned_scope_and_exclusions():
         "in-social-2026-3": 29, "in-social-2026-4": 32, "in-social-2026-5": 40,
         "in-social-2026-6": 29, "in-social-2026-7": 28, "in-social-2026-8": 44,
         "ar-ela-2023": 876, "sc-science-2021": 127, "il-science-2014": 208, "il-social-2025": 236,
-        "wi-ela-2020": 336, "wi-science-2017": 239, "ny-science-2016": 142,
+        "wi-ela-2020": 336, "wi-science-2017": 239, "ny-science-2016": 221,
         "ar-math-2023": 290, "ms-social-2022": 110, "sc-ela-2024": 340,
         "sc-math-2025": 275, "sc-social-2019": 216,
         "mn-math-2007": 306, "wi-math-2021": 229,
@@ -435,9 +444,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1424
+    assert len(REFERENCE) == 1505
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 58655
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 61662
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "9", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

@@ -289,7 +289,7 @@ def test_next_week_carries_the_standards_to_the_day_its_sheets_and_back(monkeypa
     other = _register("lesson-week-other")
     client = TestClient(app, headers=_auth(teacher))
     model = _Model(_answer({"Adding": [codes["fractions"]], "GCF": [codes["gcf"]]}))
-    monkeypatch.setattr(ls, "llm_api_key", lambda: "key")
+    monkeypatch.setattr(ls, "llm_api_key", lambda provider: {"openai": "key"}[provider])
     monkeypatch.setattr(ls, "get_client", lambda **_: model)
     try:
         focus = client.get("/api/v1/next-week/focus", params={"class_id": class_id, "week_start": "2026-11-30"}).json()
