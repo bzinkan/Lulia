@@ -162,6 +162,10 @@ def test_review_is_bound_to_edition_source_and_exact_content(fictional_science):
     assert first["status"] == "unverified"
     record["digest"] = first["digest"]
     assert status(row())["status"] == "verified"
+    for invalid in (True, 1, ["name"], "   "):
+        record["reviewer"] = invalid
+        assert status(row())["status"] == "unverified"
+    record["reviewer"] = "Fixture Reviewer"
     assert status(row(description="Changed"))["status"] == "unverified"
     assert status(row(), row(standard_id="2", framework_id="OH-2"))["status"] == "ambiguous"
     assert status(row(embedded=False))["missing_embeddings"] == 1

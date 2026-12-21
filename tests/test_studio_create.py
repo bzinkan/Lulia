@@ -49,6 +49,52 @@ def studio(monkeypatch):
         _sql("DELETE FROM teachers WHERE teacher_id=%s", (owner,))
 
 
+def test_grade_picker_uses_national_only_for_an_absent_list_and_keeps_saved_selection(studio, monkeypatch):
+    client, owner, section, _, code, rows = studio
+    fid, sid = rows[0]
+    _sql("UPDATE teachers SET state_code='MN' WHERE teacher_id=%s", (owner,))
+    _sql("UPDATE standards_frameworks SET tier='national', state_code=NULL WHERE framework_id=%s", (fid,))
+    _sql("UPDATE standards SET grade_level='8' WHERE standard_id=%s", (sid,))
+    params = dict(state_code="MN", subject="Math", grade="8", tier="state", curriculum_view="true")
+    body = dict(class_id=section, action="from_catalog", catalog_grade="8", template_id="worksheet",
+                catalog_standard_id=sid)
+    sent = []
+
+    async def capture(assignment_id, work_order):
+        sent.append(work_order)
+
+    monkeypatch.setattr(assignments, "dispatch_generation", capture)
+    monkeypatch.setattr(orch, "shelf_cards", lambda *args: [])
+    picker = client.get("/api/v1/standards", params={**params, "search": code}).json()
+    assert picker["coverage"]["status"] == "national_fallback"
+    assert [(r["standard_id"], r["tier"]) for r in picker["standards"]] == [(sid, "national")]
+    assert client.post("/api/v1/create/turns", json=body).status_code == 200
+    saved, = sent
+    ref, = saved["catalog_standards"]
+    assert (ref["standard_id"], ref["framework_id"], ref["tier"]) == (sid, fid, "national")
+
+    # A disputed state code is held from new work. Even an entirely held
+    # state list is present, so never substitute the national list for it.
+    state_fid, held = rows[2]
+    _sql("UPDATE standards_frameworks SET state_code='MN' WHERE framework_id=%s", (state_fid,))
+    _sql("UPDATE standards SET grade_level='8', code='8.2.4.7' WHERE standard_id=%s", (held,))
+    blocked = client.get("/api/v1/standards", params=params).json()
+    assert blocked["coverage"]["code_checks"]["8.2.4.7"] == "review"
+    assert blocked["coverage"]["status"] == "unverified" and blocked["total"] == 0
+    for unavailable in (held, sid):
+        assert client.post("/api/v1/create/turns", json={**body, "catalog_standard_id": unavailable}).status_code == 400
+    assert crew.run_curriculum_agent(None, saved)["standards"][0]["standard_id"] == sid
+
+    # Safe unchecked entries remain selectable. No national substitution on a search miss.
+    _sql("UPDATE standards SET code='8.2.4.6' WHERE standard_id=%s", (held,))
+    assert client.get("/api/v1/standards", params={**params, "search": code}).json()["total"] == 0
+    safe = client.get("/api/v1/standards", params=params).json()
+    assert safe["coverage"]["status"] == "unverified"
+    assert [s["standard_id"] for s in safe["standards"]] == [held]
+    assert client.post("/api/v1/create/turns", json={**body, "catalog_standard_id": held}).status_code == 200
+    assert len(sent) == 2
+
+
 def test_grade_7_catalog_pick_keeps_period_2_audience_key_and_exact_alignment(studio, monkeypatch):
     client, owner, section, other_period, code, rows = studio
     fid, sid = rows[0]
