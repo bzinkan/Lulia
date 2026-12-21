@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import { waterActivity } from '@/lib/lessonSamples.mjs';
 import styles from './SamplePage.module.css';
 
 // Everything inside the paper is static, readable content. Controls live outside
@@ -84,13 +85,40 @@ function Biology({ answers, ink, support }) {
   </>;
 }
 
+const waterSupport = 'Listen as each word is read aloud. Point to its place first. Then write the word.';
+
+// The print sample is a single image. In reading view keep its numbered diagram,
+// with real, reflowable text for the directions, labels and word bank.
+const markerPositions = [[31, 203], [31, 118], [590, 130], [590, 260], [31, 290]];
+
+function WaterReading({ format }) {
+  const { prompts, terms } = waterActivity(format);
+  const ink = format === 'ink';
+  return <>
+    {format !== 'key' && <p>{format === 'support' ? waterSupport : 'Match each number with the correct term.'} Label the water cycle processes and where water collects.</p>}
+    <div className={styles.diagram}>
+      <Image unoptimized src={`/samples/water-cycle-${ink ? 'ink' : 'student'}.webp`} width={1224} height={960}
+        alt="Water rises from a lake to clouds. Rain falls on a mountain and a river flows back to the lake." />
+      {markerPositions.map(([x, y], index) => <span key={index} aria-hidden="true"
+        style={{ left: `${100 * x / 624}%`, top: `${100 * y / 340}%` }}>{index + 1}</span>)}
+    </div>
+    <ol className={styles.labels}>
+      {prompts.map(prompt => <li key={prompt}>{prompt}</li>)}
+    </ol>
+    {terms.length > 0 && <div className={styles.bank}>
+      <strong>Word bank</strong>
+      <ul>{terms.map(term => <li key={term}>{term}</li>)}</ul>
+    </div>}
+  </>;
+}
+
 function Water({ answers, ink, support }) {
   const variant = answers ? 'key' : ink ? 'ink' : 'student';
   return <div className={styles.water}>
     <Image unoptimized priority={variant === 'student'} src={`/samples/water-cycle-${variant}.webp`} width={1224} height={960}
       alt={answers ? 'Water cycle key. 1 evaporation, 2 condensation, 3 precipitation, 4 runoff, 5 collection.'
         : 'The water cycle. Label 1 rising water, 2 cloud, 3 falling rain, 4 river and 5 lake. Word bank includes collection, condensation, evaporation, precipitation and runoff.'} />
-    {support && <p>Listen as each word is read aloud. Point to its place first. Then write the word.</p>}
+    {support && <p>{waterSupport}</p>}
   </div>;
 }
 
@@ -115,12 +143,12 @@ function Plan({ lesson }) {
   </>;
 }
 
-export default function SamplePage({ lesson, format, slide }) {
+export default function SamplePage({ lesson, format, slide, reading = false }) {
   const options = { answers: format === 'key', ink: format === 'ink', support: format === 'support' };
   const sheet = ['student', 'key', 'ink', 'support'].includes(format);
   const headings = { plan: 'Lesson overview', exit: 'Exit ticket', key: 'Answer key', slides: 'Teaching slides' };
-  return <div className={styles.paper} data-topic={lesson.id} data-format={format}>
-    {sheet && lesson.id === 'water' ? <Water {...options} /> :
+  return <div className={styles.paper} data-reading={reading || undefined} data-topic={lesson.id} data-format={format}>
+    {sheet && lesson.id === 'water' && !reading ? <Water {...options} /> :
       <div className={styles.content}>
         <div className={styles.heading}>
           <span>{lesson.grade} · {lesson.subject}</span>
@@ -138,6 +166,7 @@ export default function SamplePage({ lesson, format, slide }) {
           <p>{lesson.exit}</p>
           {lesson.id === 'phonics' ? <strong>h _ t</strong> : <><div className={styles.line} /><div className={styles.line} /></>}
         </div>}
+        {sheet && lesson.id === 'water' && <WaterReading format={format} />}
         {sheet && lesson.id === 'phonics' && <Phonics {...options} />}
         {sheet && lesson.id === 'rates' && <Rates {...options} />}
         {sheet && lesson.id === 'cells' && <Biology {...options} />}

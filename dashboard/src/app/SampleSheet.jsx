@@ -3,7 +3,7 @@
 import { useRef, useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, ChevronLeft, ChevronRight, ZoomIn, X } from 'lucide-react';
+import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, FileText, ZoomIn, X } from 'lucide-react';
 import { formats, lessons, nextTab, sampleDescription } from '@/lib/lessonSamples.mjs';
 import { logSample, startRegistration } from '@/lib/sampleEvents.mjs';
 import SamplePage from './SamplePage';
@@ -23,7 +23,7 @@ export default function SampleSheet() {
   const [slide, setSlide] = useState(0);
   const dialog = useRef(null);
   const [open, setOpen] = useState(false);
-  const [zoomed, setZoomed] = useState(false);
+  const [mode, setMode] = useState('page');
   const lesson = lessons[band];
   const [format, label] = formats[view];
   const enlargeLabel = `Enlarge ${label.toLowerCase()} for ${lesson.title}`;
@@ -49,6 +49,8 @@ export default function SampleSheet() {
   }
 
   function enlarge() {
+    // An exact page fit puts lesson text below 16px on narrow screens.
+    setMode(window.matchMedia('(max-width: 680px)').matches ? 'read' : 'page');
     setOpen(true);
     dialog.current.showModal();
     logSample('enlarge', lesson.id, format);
@@ -106,17 +108,28 @@ export default function SampleSheet() {
         <span className="sr-only" aria-live="polite">{description}</span>
       </div>
       <dialog ref={dialog} className={styles.dialog} aria-labelledby="enlarged-title"
-        onClose={() => { setOpen(false); setZoomed(false); }}>
+        onClose={() => setOpen(false)}>
         <div className={styles.header}>
-          <h2 id="enlarged-title">{lesson.grade} · {lesson.subject}</h2>
-          <button className={styles.zoom} type="button" onClick={() => setZoomed(!zoomed)}>{zoomed ? 'Fit width' : 'Zoom in'}</button>
+          <h2 id="enlarged-title">{lesson.grade} <span aria-hidden="true">· </span><span>{lesson.subject}</span></h2>
+          <div className={styles.modes} role="group" aria-label="Preview layout">
+            <button type="button" aria-pressed={mode === 'read'} onClick={() => setMode('read')}>
+              <BookOpen size={17} aria-hidden="true" /> Read
+            </button>
+            <button type="button" aria-pressed={mode === 'page'} onClick={() => setMode('page')}>
+              <FileText size={17} aria-hidden="true" /> Page
+            </button>
+            <button type="button" aria-pressed={mode === 'zoom'} onClick={() => setMode('zoom')}>
+              <ZoomIn size={17} aria-hidden="true" /> Zoom in
+            </button>
+          </div>
           <button aria-label="Close preview" type="button" onClick={() => dialog.current.close()}><X size={21} /></button>
         </div>
         {open && <>
           <span className="sr-only" aria-live="polite" aria-atomic="true">{description}</span>
-          {/* Start each slide at its top left while keeping the zoom and keyboard focus on the controls. */}
-          <section key={description} className={styles.viewport} aria-label={description} tabIndex={0}>
-            <div className={zoomed ? styles.zoomed : undefined}>{page}</div>
+          {/* Reset pan on a page or layout change without moving keyboard focus off the controls. */}
+          <section key={mode + description} className={styles.viewport} aria-label={description} tabIndex={0}>
+            {mode === 'read' ? <SamplePage lesson={lesson} format={format} slide={slide} reading /> :
+              <div className={mode === 'zoom' ? styles.zoomed : undefined}>{page}</div>}
           </section>
           <div className={styles.bottom}>{controls}{extras}</div>
         </>}

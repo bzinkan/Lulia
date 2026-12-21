@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { lessons, formats, nextTab, sampleDescription } from '../src/lib/lessonSamples.mjs';
+import { lessons, formats, nextTab, sampleDescription, waterActivity } from '../src/lib/lessonSamples.mjs';
 import { sampleCounter } from '../src/lib/sampleCounts.mjs';
+
+test('water reading view preserves the numbered diagram and keeps the key out of student prompts', () => {
+  const answers = ['evaporation', 'condensation', 'precipitation', 'runoff', 'collection'];
+  assert.deepEqual(waterActivity('key'), { prompts: answers, terms: [] });
+  for (const format of ['student', 'support', 'ink']) {
+    const { prompts, terms } = waterActivity(format);
+    assert.deepEqual(prompts, ['Rising water', 'Cloud', 'Falling rain', 'River', 'Lake']);
+    assert.deepEqual(terms, [...answers].sort());
+    assert.notDeepEqual(terms, answers);
+  }
+});
 
 test('every sample slide has its own spoken position and title without revealing the key', () => {
   for (const lesson of lessons) {

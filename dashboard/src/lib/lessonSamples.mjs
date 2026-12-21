@@ -81,6 +81,21 @@ export const lessons = [
   },
 ];
 
+// Pointers 1–5 in both fixed water-cycle diagrams. Keep student labels separate
+// from the key and alphabetize the word bank so its order gives no clues.
+const waterLabels = [
+  ['Rising water', 'evaporation'], ['Cloud', 'condensation'], ['Falling rain', 'precipitation'],
+  ['River', 'runoff'], ['Lake', 'collection'],
+];
+
+export function waterActivity(format) {
+  const key = format === 'key';
+  return {
+    prompts: waterLabels.map(([feature, answer]) => key ? answer : feature),
+    terms: key ? [] : waterLabels.map(([, term]) => term).sort(),
+  };
+}
+
 export function sampleDescription(lesson, format, slide) {
   const [, label] = formats.find(([id]) => id === format);
   const material = `${lesson.grade} ${lesson.subject}. ${lesson.title}. ${label}.`;

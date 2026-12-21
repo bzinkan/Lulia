@@ -99,7 +99,42 @@
 .dialog::backdrop { background: rgb(8 35 33 / 67%); }
 html:has(.dialog[open]) { overflow: hidden; }
 .header { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px 5px 16px; gap: 8px; font-weight: 650; }
-.zoom { margin-left: auto; padding: 5px 10px; font-size: 14px; }
+.modes {
+  display: flex;
+  margin-left: auto;
+  background: #fff;
+  color: var(--text-dark);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 2px;
+}
+.header .modes button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.header .modes button[aria-pressed="true"] { background: var(--text-dark); color: white; }
+.header .modes button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  width: 16px;
+  border-bottom: 2px solid;
+}
+.modes button { position: relative; }
+.header .modes button:focus-visible { outline-offset: 1px; z-index: 1; }
+.header .modes button:focus-visible[aria-pressed="true"] { outline-color: var(--text-dark); }
+@media (max-width: 590px) {
+  .header { padding-inline: 10px 5px; gap: 4px; text-align: left; }
+  .header h2 { font-size: 14px; line-height: 1.25; }
+  .header h2 span { display: block; }
+  .header h2 [aria-hidden] { display: none; }
+  .header .modes button { padding-inline: 8px; font-size: 13px; }
+  .modes svg { display: none; }
+}
 .viewport { min-height: 110px; overflow: auto; overscroll-behavior: contain; }
 .dialog .viewport:focus-visible { outline-offset: 0; }
 .controls select:focus-visible { outline-offset: -3px; }
@@ -129,9 +164,10 @@ html:has(.dialog[open]) { overflow: hidden; }
   .controls select { flex: 1; }
   .enlarge { font-size: 0; justify-content: center; gap: 0; background: #fffaf0; }
   .enlarge svg { width: 22px; height: 22px; }
-  .header { line-height: 1.2; font-size: 14px; }
+  .header { line-height: 1.2; }
 }
 @media (max-width: 365px) {
   .controls select { font-size: 12px; }
   .controls button { min-width: 35px; }
+  .header .modes button { padding-inline: 6px; }
 }

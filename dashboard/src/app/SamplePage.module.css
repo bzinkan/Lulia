@@ -136,3 +136,76 @@
 .ticket strong { font: 600 8cqi/1.25 var(--font-sans); }
 .ticket .pencils { height: 22cqi; }
 .ticket .pencils i { width: 26cqi; }
+
+/* Reading view shares the actual lesson content with the fixed page. Let text
+   reflow independently of paper size and keep the diagrams in proportion. */
+.paper[data-reading] {
+  aspect-ratio: auto;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  font-size: clamp(1rem, 2.2vw, 1.22rem);
+  line-height: 1.45;
+}
+.paper[data-reading] .content { font: inherit; padding: clamp(16px, 4cqi, 36px); }
+.paper[data-reading] .heading { font-size: .88em; padding-top: .65em; border-top-width: 4px; }
+.paper[data-reading] .heading span:first-child { display: none; }
+.paper[data-reading] h3 { font-size: 1.65em; margin: .18em 0 .65em; padding-bottom: .4em; }
+.paper[data-reading] .line { min-height: 1.85em; margin-top: .6em; padding-block: .22em; }
+.paper[data-reading] :is(.packs, .words, .cells) { gap: .7em; margin: 1em 0; }
+.paper[data-reading] :is(.packs, .words) > div { padding: .8em .45em; border-radius: .65em; }
+.paper[data-reading] .words b { font-size: 1.35em; }
+.paper[data-reading] .words img { width: 4em; height: 4em; }
+.paper[data-reading] .words span { width: 1.7em; font-size: 1.1em; line-height: 1.5; border-width: 2px; }
+.paper[data-reading] .packs strong { font-size: 1.12em; }
+.paper[data-reading] .pencils { height: auto; gap: .25em; margin: .5em auto; }
+.paper[data-reading] .pencils i { width: 7em; height: .65em; }
+.paper[data-reading] .cells p { font-size: 1em; }
+.paper[data-reading] .objective { gap: 1em; padding: 1em; margin-bottom: 1em; border-radius: .6em; }
+.paper[data-reading] .agenda p { grid-template-columns: 4.25em 1fr; padding-block: .7em; }
+.paper[data-reading] .duration { font-size: 1em; margin-top: .8em; }
+.paper[data-reading] :is(.slide, .ticket) { height: auto; gap: .8em; font-size: 1.1em; }
+.paper[data-reading] .slide { padding: 1.25em; border-radius: .6em; }
+.paper[data-reading] :is(.slide, .ticket) :is(svg, img) { width: 100%; height: clamp(6em, 29cqi, 10em); }
+.paper[data-reading] :is(.slide, .ticket) strong { font-size: 1.75em; }
+@container (max-width: 37rem) {
+  .paper[data-reading] :is(.packs, .cells, .objective) { grid-template-columns: minmax(0, 1fr); }
+  .paper[data-reading] .words { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .paper[data-reading] .objective :is(img, svg) { height: 6em; }
+  .paper[data-reading] .slide { padding: 1em; gap: .6em; font-size: 1em; }
+  .paper[data-reading] .slide strong { font-size: 1.65em; }
+}
+
+/* The ink illustration sits 28px higher in its 1224 × 960 sheet. */
+.diagram {
+  position: relative;
+  aspect-ratio: 624 / 340;
+  max-width: 27em;
+  margin: 1em auto;
+  overflow: hidden;
+}
+.diagram img {
+  position: absolute;
+  max-width: none;
+  width: calc(100% * 1224 / 624);
+  left: calc(-100% * 300 / 624);
+  top: calc(-100% * 396 / 340);
+}
+.paper[data-format="ink"] .diagram img { top: calc(-100% * 368 / 340); }
+.diagram span {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: white;
+  background: var(--ink);
+  width: 1.55em;
+  height: 1.55em;
+  border-radius: 50%;
+  font-weight: 750;
+}
+.labels { list-style: decimal inside; columns: 2 13em; column-gap: 1.75em; }
+.labels li { break-inside: avoid; padding-block: .3em; border-bottom: 1px solid #a7b2ae; }
+.labels li::marker { color: var(--ink); font-weight: 750; }
+.bank { color: var(--ink); margin-top: 1em; }
+.bank ul { display: flex; flex-wrap: wrap; gap: .35em; margin-top: .4em; }
+.bank li { background: var(--wash); border: 1px solid; padding: .2em .55em; border-radius: .5em; }
