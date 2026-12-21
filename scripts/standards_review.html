@@ -307,6 +307,8 @@ function inspect(button, cell) {
     if (cell.resolved) field(counts, 'Conflicts resolved by wording', cell.resolved);
     if (cell.other_subject_rows) field(counts, 'Rows from other subjects excluded', cell.other_subject_rows, true);
     if (cell.uncoded_markers) field(counts, 'List markers without codes excluded', cell.uncoded_markers, true);
+    if (cell.wisconsin_math_placeholders) field(counts, 'Entries marked “Not applicable” excluded', cell.wisconsin_math_placeholders, true);
+    if (cell.wisconsin_math_parent_links) field(counts, 'Math parent links corrected for this view', cell.wisconsin_math_parent_links, true);
     if (cell.legacy_labels) field(counts, 'Repeated list labels excluded', cell.legacy_label_keys.join(', '), true);
     if (cell.alternate_ladder_keys?.length) {
       const levels = add(detail, 'details');

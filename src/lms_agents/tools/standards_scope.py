@@ -575,6 +575,9 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
     if (state, subject) == ("WI", "Science"):
         from src.lms_agents.tools.wisconsin_science_scope import core_rows as wisconsin_core_rows
         kept = wisconsin_core_rows(grade, kept, counts)
+    if (state, subject) == ("WI", "Math"):
+        from src.lms_agents.tools.wisconsin_math_scope import core_rows as wisconsin_math_rows
+        kept = wisconsin_math_rows(grade, kept, counts)
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import project_clusters
         return project_clusters(grade_label(grade), kept, counts)

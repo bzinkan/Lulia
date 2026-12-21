@@ -147,7 +147,11 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
     # an organizing heading from a standard with lettered subparts.
     clusters = set()
     if subject == "Math":
+        from src.lms_agents.tools.minnesota_math_scope import benchmark_parents
         from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code
+
+        if not include_parts and any(r.get("state_code") == "MN" for r in rows):
+            clusters.update(benchmark_parents(rows))
 
         for parent_id, members in children.items():
             parent = by_id.get(parent_id)
@@ -420,6 +424,10 @@ def load_state_units(state_code: str, grade_level: str, subject: str, *, for_rev
         notices.append("Bullets without a standard code are excluded.")
     if counts.get("legacy_labels"):
         notices.append("Repeated list labels absent from the published grade standards are excluded.")
+    if counts.get("wisconsin_math_placeholders"):
+        notices.append("The math list skips numbered entries marked “Not applicable.”")
+    if counts.get("wisconsin_math_parent_links"):
+        notices.append("M.6.NS.A.1 and M.6.NS.B.2 appear under their published groups.")
     if counts.get("alternate_ladders"):
         notices.append("Alternate assessment levels that share a code are separate from this core science list.")
     if counts.get("attached_parts"):

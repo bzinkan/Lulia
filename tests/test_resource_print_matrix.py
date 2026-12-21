@@ -79,6 +79,33 @@ def test_color_ink_and_teacher_prints(paper, family, band):
                 assert data[::3] == data[1::3] == data[2::3]
 
 
+@pytest.mark.parametrize("family,band", sorted(CASES))
+def test_large_print_unit_keeps_space_and_criteria_on_the_right_copy(paper, family, band):
+    from src.lms_agents.tools.worksheet_layout import apply_answer_space
+
+    case = CASES[family, band]
+    order = dict(grade_level=_GRADES[band], subject=_SUBJECTS[family], output_template_id="worksheet",
+                 worksheet_columns="single", worksheet_print_size="extra_large", answer_space="box")
+    question = dict(question_number=1, question_text=case.task, question_type="short_answer",
+                    points=1, answer=case.criteria)
+    sheet = apply_answer_space(order, dict(title=case.topics[0].capitalize(),
+                                           instructions="Draft for teacher review", questions=[question]))
+    key = dict(answer_key=[dict(question_number=1, correct_answer=case.criteria, points=1)], total_points=1)
+    for teacher in (False, True):
+        html = render_python_view("worksheet", sheet, key, "retro_earth", teacher, order)
+        with _print(paper, html) as pdf:
+            assert len(pdf) == 1
+            text = _words(pdf[0].get_text())
+            assert _words(case.task) in text
+            assert (_words(case.criteria) in text) == teacher
+            space = paper.locator('[data-extra-space="box"]')
+            if teacher:
+                assert not space.count()
+            else:
+                bounds = space.bounding_box()
+                assert bounds and bounds["width"] > 100 and bounds["height"] > 40
+
+
 @pytest.mark.parametrize("grade,per_page", [("K", 4), ("5", 6), ("8", 6), ("11", 6)])
 def test_cut_apart_cards_retain_the_examples(paper, grade, per_page):
     items = [dict(question_number=i, question_text=f"Word {i}", answer=f"Meaning {i}",

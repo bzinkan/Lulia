@@ -214,6 +214,7 @@ def review_html(result, mode):
             for field in ("uncoded_markers", "other_subject_rows", "other_grade_rows", "other_course_rows",
                           "attached_parts", "outlined_objectives",
                           "alternate_ladders", "alternate_ladder_keys",
+                          "wisconsin_math_placeholders", "wisconsin_math_parent_links",
                           "legacy_labels", "legacy_label_keys"):
                 if row.get(field):
                     cell[field] = row[field]

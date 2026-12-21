@@ -487,17 +487,17 @@ Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 scien
 
 ### Current public development comparison
 
-The comparison with 287c7381 uses the same local development snapshot of public rows. **1,171 lists have conflicts** (down 12) and **1,310 need publication references** (down 30). These counts overlap in 505 lists.
+The comparison with 287c7381 uses the same local development snapshot of public rows. **1,162 lists have conflicts** (down 21) and **1,310 need publication references** (down 30). These counts overlap in 505 lists.
 
 | Local status | With reference | Without reference | Total |
 | --- | ---: | ---: | ---: |
-| Conflicting entries | 666 | 505 | 1,171 |
-| State list awaiting review | 638 | 707 | 1,345 |
+| Conflicting entries | 657 | 505 | 1,162 |
+| State list awaiting review | 647 | 707 | 1,354 |
 | National fallback | 13 | 53 | 66 |
 | Unavailable | 25 | 45 | 70 |
 | Total | 1,342 | 1,310 | 2,652 |
 
-Of 20,676 disputed grade and code lookups, 8,992 have a publication and 11,684 still need one. Grades 9–12 account for 14,045. Across all referenced grades, 27,083 published identifiers have an exact undisputed statement, 8,987 differ in wording, 4,924 are disputed and 13,614 are missing from the local selection. Only 64 lists have the same code set and 14 also have the same wording. No edition is certified.
+Of 20,610 disputed grade and code lookups, 8,926 have a publication and 11,684 still need one. Grades 9–12 account for 14,045. Across all referenced grades, 27,305 published identifiers have an exact undisputed statement, 8,998 differ in wording, 4,865 are disputed and 13,440 are missing from the local selection. Only 64 lists have the same code set and 14 also have the same wording. No edition is certified.
 
 #### Reproduce the new comparisons
 
@@ -509,11 +509,12 @@ Keep the following files in the same input directory. Each publication has a pin
 | [`wi-math-2021.pdf`](https://dpi.wi.gov/media/44405/download?inline) | 229 K–8 standards | In the 239-page [DPI edition](https://dpi.wi.gov/math/standards), check the repeated subpart in M.3.NF.A.3 on page 71 and the exponent in M.8.NS.A.2 on page 130. High school years of study do not establish grade placements. |
 | [`sc-social-2019.pdf`](https://www.ed.sc.gov/instruction/standards/social-studies/standards/2019-south-carolina-social-studies-college-and-career-ready-standards/) and [`sc-social-2019-corrections.pdf`](https://www.ed.sc.gov/instruction/standards/social-studies/standards/corrective-edits-to-the-2019-south-carolina-social-studies-college-and-career-ready-standards/) | 216 K–8 indicators | Apply 15 indicator replacements from the November 2023 notice. Exclude changes to contextual guidance and government coursework. The local list has 180 exact and 36 different statements. |
 
-The local comparison removed 188 disputed lookups and added none. Nine New Mexico science lists and three Wisconsin math lists moved to pending edition review.
+The local comparison removed 254 disputed lookups and added none. Nine New Mexico science lists, eight Wisconsin math lists and four Minnesota math lists moved to pending edition review.
 
 - **New Mexico science** separated 88 repeated outline numbers. The filter requires the complete public outline, publication evidence and matching state additions. It keeps the saved codes and leaves incomplete outlines for review.
 - **Wisconsin science** separated 70 alternate assessment lookups only when all three levels match one of the 19 patterns checked against the [DPI document](https://dpi.wi.gov/media/48639/download?inline). The other 113 disputes remain open. The source rows and existing teacher selections are unchanged.
-- **Wisconsin math** separated 30 organizing headings using parent links, printed child identifiers and the existing grade and framework checks. These changes surface assessable standards in new planning lists. A raw code anywhere in a file does not guarantee a matching grade selection.
+- **Wisconsin math** separated 30 organizing headings using parent links, printed child identifiers and the existing grade and framework checks. For grade 6, a sibling linked to the wrong parent had hidden M.6.NS.A.1. The selection now checks both complete sibling sets and the wording of M.6.NS.B.2 before grouping them. It also skips 53 archived leaves marked “Not applicable” (41 grade and code combinations, six disputed). All 163 alternate objectives remain. All 229 published codes appear, with 104 exact statements, 123 wording differences and two holds. Kindergarten headings A and B still need review.
+- **Minnesota math** now shows the four-part benchmark codes under 73 complete K–8 groups. This resolves 60 previously disputed lookups by exact wording. Of 235 printed benchmarks, 222 have matching undisputed wording. Ten differ and three require review, including the grade 8 hold. The other high school tree and the 9–11 band still need course and edition review. Combining both would exceed the 120-standard limit for a full year. Saved records and manual selections keep their original IDs.
 
 In Curriculum and Create, open **Compare standard codes** to search local disputes, source differences and missing codes together. A code can have several reasons for review. A warning asks teachers to check the framework when the two lists share no published code. This comparison does not change saved selections or certify a publication.
 

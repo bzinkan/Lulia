@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Math planning** (2026-12-21). See numbered Minnesota K–8 benchmarks and the missing Wisconsin sixth-grade fraction standard. Skip verified “Not applicable” entries on new Wisconsin math lists. Saved selections keep their original IDs.
+
 - **Class standards** (2026-12-21). Search a code across missing entries, wording differences and conflicting versions before planning. Compare Minnesota and Wisconsin math and South Carolina social studies with state documents. Separate repeated New Mexico outline numbers and Wisconsin alternate assessment levels from core science choices.
 
 - **Science and math standards** (2026-12-20). Compare Wisconsin science by grade and flag six printed ambiguities. Separate misfiled courses in Virginia and Wisconsin, repeated math labels in Virginia and alternate assessment levels in Iowa. Resolve 89 West Virginia grade 9 math conflicts by exact published wording and matching course. Reviewers can see conflict counts by grade.

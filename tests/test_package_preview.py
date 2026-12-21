@@ -9,7 +9,12 @@ from tests.test_reader_lesson import lesson  # noqa: F401 - authenticated teache
 
 
 def _preview(lesson, monkeypatch, count, *, preferences=None, grouping=None):
-    dates = ["2026-12-16", "2026-12-17", "2026-12-18"][:count]
+    dates = ["2026-12-16", "2026-12-17", "2026-12-18"]
+    weekdays = ["Wednesday", "Thursday", "Friday"]
+    if count == 5:
+        dates = ["2026-12-14", "2026-12-15", *dates]
+        weekdays = ["Monday", "Tuesday", *weekdays]
+    dates = dates[:count]
     raw = [{
         "title": "Wetland food webs", "day": key,
         "learning_objectives": ["I can identify a producer in a wetland food web."],
@@ -19,7 +24,7 @@ def _preview(lesson, monkeypatch, count, *, preferences=None, grouping=None):
                         "standards_addressed": ["INVENTED"]},
                        {"phase":"Direct Instruction", "duration_minutes": 15, "description":"Model a chain."},
                        {"phase":"Practice", "duration_minutes": 20, "description":"Label a chain."}],
-    } for key in ["Wednesday", "Thursday", "Friday"][:count]]
+    } for key in weekdays[:count]]
 
     def model(client, model, system, user, **kwargs):
         lesson.prompts.append(user)
@@ -81,6 +86,46 @@ def test_unit_snapshots_student_response_space_only_for_student_decks(lesson, mo
     assert sum(item["template"] == "student_slides" for item in orders) == 3
     for item in orders:
         assert item["work_order"].get("student_slide_space") == (expected if item["template"] == "student_slides" else None)
+
+
+def test_five_day_layout_choices_survive_default_reset_between_preview_and_approval(lesson, monkeypatch):
+    """A teacher reviews one package, changes future defaults and then approves the reviewed week."""
+    client = lesson.client
+    defaults = {"answer_space": "lines", "worksheet_print_size": "large", "worksheet_columns": "single",
+                "student_slide_intro": "tutorial", "student_slide_space": "large"}
+    once = {"answer_space": "box", "worksheet_print_size": "extra_large", "student_slide_intro": "questions_only"}
+    settings = "/next-week/class-settings"
+    assert client.put(settings, json={"class_id": lesson.cid, **defaults}).status_code == 200
+    plan = _preview(lesson, monkeypatch, 5, preferences=once)
+    saved = client.get("/next-week/focus", params={"class_id": lesson.cid}).json()["class_settings"]
+    assert {key: saved[key] for key in defaults} == defaults
+
+    reset = dict.fromkeys(defaults, "normal")
+    assert client.put(settings, json={"class_id": lesson.cid, **reset}).status_code == 200
+    lesson.send.assert_not_awaited()
+    path = f"/next-week/{plan['plan_id']}/approve"
+    assert client.put(path, json={"revision": 0, "sync_to_classroom": False}).status_code == 200
+    lesson.send.assert_awaited_once()
+    assert client.put(path, json={"revision": 0}).status_code == 409
+    lesson.send.assert_awaited_once()
+    stored = lesson.stored()[-1]["plan_data"]
+    orders = planning_crew._build_plan_work_orders(plan["plan_id"], stored, lesson.cid, lesson.teacher, "Science", "6")
+    assert len(orders) == 36
+    assert sum(o["template"] == "student_slides" for o in orders) == 5
+    assert any(o["template"] == "worksheet" for o in orders)
+    for item in orders:
+        work = item["work_order"]
+        layout = {key: work[key] for key in defaults if key in work}
+        if item["template"] == "student_slides":
+            assert layout == {"student_slide_space": "large"}
+            assert work["student_support"] == "questions_only" and work["retain_slide_record"]
+        elif item["template"] == "worksheet":
+            assert layout == {"answer_space": "box", "worksheet_print_size": "extra_large",
+                              "worksheet_columns": "single"}
+        else:
+            assert layout == {}
+    saved = client.get("/next-week/focus", params={"class_id": lesson.cid}).json()["class_settings"]
+    assert {key: saved[key] for key in defaults} == reset
 
 
 @pytest.mark.parametrize("count", [1, 3])
