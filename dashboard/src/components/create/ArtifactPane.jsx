@@ -561,7 +561,8 @@ export default function ArtifactPane({
           {html && isDeck && tab === 'student' ? (
             <ProjectionDeck key={artifact.assignment_id} title={artifact.title} html={html} notesHtml={assignment.answer_key_html} />
           ) : html ? (
-            <SheetFrame title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`} html={html} />
+            <SheetFrame key={artifactId + tab} controls={!isDeck && tab !== 'slides'}
+              title={`${artifact.title} (${tab === 'teacher' ? 'answer key' : 'student'})`} html={html} />
           ) : tab === 'slides' ? (
             <div className="h-full min-h-[320px] flex items-center justify-center gap-2 text-[13px] text-center px-6" style={{ color: 'var(--text-light)' }}>
               {slides?.error || <><Loader2 className="w-4 h-4 animate-spin" /> Loading the slides…</>}
