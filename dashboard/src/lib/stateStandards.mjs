@@ -119,9 +119,30 @@ export function stateGuidance(review) {
   };
 }
 
+function pageNote(note) {
+  if (note?.kind === 'geometry') return 'Washington’s workbook and PDF use different geometry codes. Check page 59.';
+  if (note?.kind === 'not_applicable') return 'Arizona marks this standard as inapplicable to literature.';
+  if (note?.kind !== 'deferred' || !/^(?:[1-9]|1[0-2])$/.test(note.starts_in)) return '';
+  return sourceLink(note.related)
+    ? 'Arizona’s grade 3 documents differ. Confirm the grade before teaching.'
+    : 'Arizona introduces this standard in grade ' + note.starts_in + '.';
+}
+
+export function reviewPages(review) {
+  if (!['unverified', 'ambiguous'].includes(review?.status)) return [];
+  return Object.entries(review.review_pages || {}).flatMap(([code, note]) => {
+    const label = pageNote(note);
+    const url = sourceLink(note?.url);
+    if (!label || !url || !Number.isSafeInteger(note.page) || note.page < 1) return [];
+    return [{ code, label, page: note.page, href: url.split('#')[0] + '#page=' + note.page, related: sourceLink(note.related) }];
+  });
+}
+
 /** Use the code as displayed. Only the server resolves framework aliases. */
 export function standardCheck(review, code) {
   if (!['unverified', 'ambiguous'].includes(review?.status)) return '';
+  const note = pageNote(review.review_pages?.[code]);
+  if (note) return (review.code_checks?.[code] === 'conflict' ? 'Conflicting entries · ' : '') + note;
   switch (review.code_checks?.[code]) {
     case 'review': return 'Check the example or code in the state PDF before teaching';
     case 'sources': return 'State publications disagree · Confirm the wording before teaching';
@@ -148,7 +169,9 @@ export function publicationLine(review) {
   }
   const held = source.source_review;
   if (Array.isArray(held) && held.length) {
-    lines.push('Check the printed examples or numbering for ' + held.join(', ') + ' with your curriculum lead.');
+    lines.push(source.id === 'wa-math-2026'
+      ? 'Compare the workbook and PDF for ' + held.join(', ') + ' before teaching.'
+      : 'Check the printed examples or numbering for ' + held.join(', ') + ' with your curriculum lead.');
   }
   const differences = source.different_wording?.length;
   if (differences) {

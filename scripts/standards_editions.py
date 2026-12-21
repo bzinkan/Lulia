@@ -13,6 +13,7 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from scripts.standards_atlantic import READERS as ATLANTIC_READERS
+from scripts.standards_washington import math_2026 as washington_math
 from scripts.standards_carolina import nc_ela_2017
 from scripts.standards_dakota import DAKOTA_READERS
 from scripts.standards_new_england import READERS as NEW_ENGLAND_READERS
@@ -809,6 +810,7 @@ _SUBJECT_READERS = {
     **NORTHEAST_READERS,
     **PLAINS_READERS,
     **WEST_READERS,
+    ("WA", "Math"): washington_math,
     ("DC", "Social Studies"): _dc_social,
     ("MN", "ELA"): _minnesota_ela,
     ("IA", "Science"): _iowa_science,

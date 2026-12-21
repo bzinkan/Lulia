@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **1,246 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 153 structured state references contain **33,582 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 145 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **1,255 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 154 structured state references contain **33,846 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 147 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -487,19 +487,33 @@ Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 scien
 
 ### Current public development comparison
 
-Compared with `ebe56099` on the same development records, Kansas mathematics adds six grade lists. Of 1,222 lists with conflicts and 1,406 lacking a publication, 580 belong to both groups. No list changed overall conflict status. No production catalog was queried.
+Compared with the development records at 8b9bda06, Washington mathematics adds nine grade lists. Of 1,222 lists with conflicts and 1,397 lacking a publication, 571 belong to both groups. None of the 133 disputed lookups in the nine lists has a literal match to a new Washington code. No production catalog was queried.
 
 | Development result | With publication | Without publication | Total |
 | --- | ---: | ---: | ---: |
-| Conflicting entries | 642 | 580 | 1,222 |
+| Conflicting entries | 651 | 571 | 1,222 |
 | State entries awaiting review | 567 | 727 | 1,294 |
 | National fallback | 13 | 53 | 66 |
 | Unavailable | 24 | 46 | 70 |
-| Total | 1,246 | 1,406 | 2,652 |
+| Total | 1,255 | 1,397 | 2,652 |
 
-- Disputed lookups fell from 21,882 to 21,658. **23** had unique published wording. The remaining **201** are scope corrections. [Four public ELA catalogs](../tests/test_standards_scope_review.py) move 173 disputed and 410 undisputed subject-literacy entries out of automatic core lists. Virginia accounts for the other 28 disputes. All stored entries and manual selections remain intact.
-- Of the outstanding disputes, 9,088 have a reference and 12,570 need one. Grades 9–12 account for 14,650 occurrences. Preserve course, grade band and framework when checking these. The 51,524 published placements comprise 26,339 wording matches, 11,941 missing codes, 8,553 wording differences and 4,691 disputed or held codes. A local lookup can be disputed even if its identifier is absent from the publication.
+- Disputed lookups remain at 21,658. In the preceding review, the count fell from 21,882. **23** had unique published wording. The remaining **201** are scope corrections. [Four public ELA catalogs](../tests/test_standards_scope_review.py) move 173 disputed and 410 undisputed subject-literacy entries out of automatic core lists. Virginia accounts for the other 28 disputes. All stored entries and manual selections remain intact.
+- Of the outstanding disputes, 9,221 have a reference and 12,437 need one. Grades 9–12 account for 14,650 occurrences. Preserve course, grade band and framework when checking these. The 51,788 published placements comprise 26,339 wording matches, 12,205 missing codes, 8,553 wording differences and 4,691 disputed or held codes. A local lookup can be disputed even if its identifier is absent from the publication.
 - Fourteen of 63 lists with matching codes also match wording. Those 155 placements still need human confirmation. Alaska, Arizona and Virginia have no pinned core publication. Across all jurisdictions, 147 state and subject groups have a gap.
+
+#### Washington mathematics
+
+Save the [November v4.0 adoption workbook](https://ospi.k12.wa.us/sites/default/files/2026-08/math26-final-adoption-spreadsheet.xlsx) as **wa-math-2026.xlsx** and its [PDF companion](https://ospi.k12.wa.us/sites/default/files/2026-08/wa-learning-standards-mathematics.pdf) alongside it as **wa-math-2026.pdf**. The [reader](../scripts/standards_washington.py) checks both fingerprints through the source checker. The 264 K–8 rows must carry the printed grade and domain. Exclude high school courses and the crosswalk. Check the [agency timeline](https://ospi.k12.wa.us/student-success/resources-subject-area/mathematics/mathematics-k-12-learning-standards) with the district before switching editions.
+
+For 238 rows the identifier and complete whitespace-normalized statement occur on the same PDF page. Hold the other 26 for manual comparison, including symbols and examples. Page 59 prints M.8.G.B.6 where the workbook uses M.8.SR.G.6. Neither spelling can be suggested automatically. The discrepancy count describes the limits of the comparison. Some differences may arise from text extraction.
+
+#### Idaho social studies courses
+
+Run `python -m scripts.standards_idaho_courses id-social-2025.pdf` against the [same publication as K–5](https://www.sde.idaho.gov/wp-content/uploads/2026/05/K-12-Social-Studies-Standards.pdf). The [index](../src/lms_agents/config/idaho_social_courses.json) keeps seven course bands, PDF page ranges and 328 statement fingerprints separate from the grade inventory. In a grade 9 review with the frozen catalog, 177 were exact options. The remaining 22 shared descriptions, 17 differing statements and 112 absent codes require review. Each course needs an explicit teacher selection and save. Switching wording never replaces a saved version silently.
+
+#### Arizona English language arts
+
+The [state directory](https://www.azed.gov/standards-practices/k-12standards/english-language-arts-standards) separates grade standards from supplemental guides. The [page markers](../src/lms_agents/config/arizona_ela_markers.json) cover 11 literature exclusions and ten deferred standards, including two shared grade bands. The [grade 3 PDF](https://www.azed.gov/sites/default/files/2025/03/ELA%20Grade%203%20Final%202025.pdf#page=9) and [related guide](https://www.azed.gov/sites/default/files/2026-10/3rd%20Grade%20ELA%20Essential%20and%20Related%20Standards.pdf#page=4) differ on 3.W.9. The picker explains these holds and links to the relevant pages. Direct file downloads returned HTTP 403. No Arizona digest, edition or grade coverage is inferred from these partial references.
 
 #### Kansas mathematics
 
@@ -606,7 +620,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,246 candidate lists covering 33,582 records from 153 publication references. All 51,524 grade placements matched the expected code and wording in the picker. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,255 candidate lists covering 33,846 records from 154 publication references. All 51,788 grade placements matched the expected code and wording in the picker. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

@@ -28,6 +28,14 @@ def checked_statements(name, path):
     if name == "nm-science-2018":
         extra["topics"] = path.with_name("nm-science-2018-ngss.pdf").read_bytes()
     rows = statements(publication.state, publication.subject, publication.url, body, **extra)
+    if name == "wa-math-2026":
+        from scripts.standards_washington import check_companion
+        from src.lms_agents.tools.standards_sources import SOURCE_REVIEW
+
+        companion = path.with_suffix(".pdf").read_bytes()
+        if hashlib.sha256(companion).hexdigest() != publication.companion_sha256:
+            raise ValueError("Washington math PDF changed. Check both state publications.")
+        check_companion(rows, companion, SOURCE_REVIEW[name])
     observed = {grade: {canonical_code(code): wording_digest(text) for code, text in group.items()}
                 for grade, group in rows.items()}
     if observed != publication.wording:

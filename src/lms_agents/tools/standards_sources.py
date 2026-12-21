@@ -221,6 +221,16 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    # The workbook and PDF do not have both a matching code and verbatim
+    # wording on one page for these rows. Keep discrepancies for manual review.
+    "wa-math-2026": frozenset({
+        "M.1.Q.OA.1", "M.1.R.NBT.4", "M.2.R.OA.1", "M.2.SR.G.2", "M.3.Q.OA.9",
+        "M.4.R.MD.5", "M.5.DA.OA.3", "M.5.Q.NBT.3", "M.5.Q.NF.4", "M.5.R.OA.2",
+        "M.5.SR.G.1", "M.5.SR.G.3", "M.5.SR.MD.5", "M.6.Q.NS.7", "M.6.R.EE.7",
+        "M.6.R.RP.3", "M.6.SR.G.2", "M.6.SR.G.3", "M.6.SR.NS.8", "M.7.SR.G.5",
+        "M.8.Q.EE.4", "M.8.R.F.3", "M.8.R.F.4", "M.8.SR.G.3", "M.8.SR.G.4",
+        "M.8.SR.G.6",
+    }),
     "ks-math-2025": frozenset({
         "3.OA.8", "3.NF.3", "3.MD.8", "4.OA.3", "4.NF.6", "5.NBT.3", "6.RP.3", "6.NS.6",
         "6.EE.4", "6.EE.5", "6.EE.7", "8.NS.2", "8.EE.1", "8.EE.5", "8.G.7", "8.G.9",
@@ -230,10 +240,31 @@ SOURCE_HOLDS = {name: SOURCE_DISAGREEMENTS.get(name, frozenset()) | SOURCE_REVIE
                 for name in SOURCE_DISAGREEMENTS.keys() | SOURCE_REVIEW.keys()}
 
 
+# Partial page evidence, not a verified Arizona edition. These identifiers
+# denote non-objectives or deferred learning in the original grade documents.
+ARIZONA_ELA = json.loads((Path(__file__).resolve().parents[1] / "config" / "arizona_ela_markers.json")
+                         .read_text(encoding="utf-8"))
+
+
+def page_hold(row):
+    """Only a literal public state code can acquire these source notes."""
+    if row.get("tier") != "state" or row.get("uploaded_by") is not None:
+        return None
+    code = canonical_code(row.get("code"))
+    scope = row.get("state_code"), (row.get("subject") or "").casefold()
+    if scope == ("AZ", "ela"):
+        return ARIZONA_ELA.get(code)
+    if scope == ("WA", "math") and code in {"M.8.SR.G.6", "M.8.G.B.6"}:
+        return {"kind": "geometry", "page": 59, "url": PUBLICATIONS["wa-math-2026"].guidance}
+    return None
+
+
 def source_disagreement(row):
     """Keep held state codes out of automatic planning, even in an adjacent grade search."""
     if row.get("tier") != "state" or row.get("uploaded_by") is not None:
         return False
+    if page_hold(row):
+        return True
     for name, codes in SOURCE_HOLDS.items():
         pub = PUBLICATIONS[name]
         if (pub.state == row.get("state_code") and pub.subject.casefold() == (row.get("subject") or "").casefold()

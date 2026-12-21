@@ -2,7 +2,7 @@
 // It promised every teacher their state's standards. Lulia holds only some states' lists, so it now says which is true.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stateGuidance, coverageLine, standardCheck, gradeScope, publicationDetails, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
+import { reviewPages, stateGuidance, coverageLine, standardCheck, gradeScope, publicationDetails, publicationLine, MEANWHILE, savedWithoutStandards, standardsNote, stateLoaded } from '../src/lib/stateStandards.mjs';
 
 const said = (note) => note.before + note.strong + note.after;
 const LIVE = [{ state_code: 'OH', name: 'Ohio Learning Standards', framework_id: 'f1' }];   // what the live site answers
@@ -157,4 +157,29 @@ test('Virginia agency guidance is separate from edition evidence, private and co
   }
   for (const status of ['custom', 'verified', 'mixed']) assert.equal(stateGuidance({ ...review, status }), null);
   assert.equal(stateGuidance({ ...review, publication: { source_url: 'https://example.org/test.pdf' } }), null);
+});
+
+test('page references distinguish non-objectives, later grades and inconsistent publications', () => {
+  const url = 'https://agency.example/standards.pdf#page=80';
+  const marker = { url, page: 9, kind: 'deferred', starts_in: '4' };
+  const review = { status: 'ambiguous', code_checks: { '3.W.9': 'conflict' }, review_pages: {
+    '3.W.9': { ...marker, related: 'https://agency.example/comparison.pdf#page=4' },
+    'K.W.9': { ...marker, related: 'javascript:alert(1)' },
+    'K.RL.8': { url, page: 3, kind: 'not_applicable' },
+    'M.8.G.B.6': { url, page: 59, kind: 'geometry' },
+    bad: { ...marker, page: -1 }, insecure: { ...marker, url: 'http://agency.example/a' }, other: null,
+  } };
+  const pages = reviewPages(review);
+  assert.equal(pages.length, 4);
+  assert.equal(pages[0].href, 'https://agency.example/standards.pdf#page=9');
+  assert.ok(pages[0].related.endsWith('#page=4'));
+  assert.equal(pages[1].related, '');
+  assert.match(standardCheck(review, '3.W.9'), /Conflicting entries.*grade 3 documents differ/);
+  assert.match(standardCheck(review, 'K.W.9'), /grade 4/);
+  assert.match(standardCheck(review, 'K.RL.8'), /inapplicable/);
+  assert.match(standardCheck(review, 'M.8.G.B.6'), /page 59/);
+  for (const status of ['national_fallback', 'custom', 'verified', 'mixed', 'unavailable']) {
+    assert.deepEqual(reviewPages({ ...review, status }), []);
+    assert.equal(standardCheck({ ...review, status }, '3.W.9'), '');
+  }
 });

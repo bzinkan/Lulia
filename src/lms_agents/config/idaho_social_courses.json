@@ -1,0 +1,1366 @@
+{
+  "source": "id-social-2025",
+  "sha256": "c5249cb8d80a215096cd780d3921b3c1e4296a01c2cc8f5fe9fc7f6e6a3c67b9",
+  "courses": {
+    "World Geography": {
+      "grade_band": "6-9",
+      "statements": {
+        "6-9.WG.1.1": {
+          "page": 28,
+          "digest": "7f4005adc4341eead4f2f317e01681b39629233c1f02c80d2ecd17f219f3af77"
+        },
+        "6-9.WG.1.2": {
+          "page": 28,
+          "digest": "dcac47afce81b83a584f514d46766f8bc3bc745a6bcc7ac6a4f8cdfa6e430d2a"
+        },
+        "6-9.WG.1.3": {
+          "page": 28,
+          "digest": "7705b2521dfba721225d6998c3950e2576123079e0ec836d50ade98be33e5861"
+        },
+        "6-9.WG.1.4": {
+          "page": 28,
+          "digest": "297328075510f8edec4db14a231c248fd27edd288ba69fd25066f222d2c42a9c"
+        },
+        "6-9.WG.2.1": {
+          "page": 29,
+          "digest": "ff01b100f3895117e8e19a7f0f52e45f8901fe77c496d7828e0b3520671b68ac"
+        },
+        "6-9.WG.2.2": {
+          "page": 29,
+          "digest": "382242079209493fd9e128138103eb67cbe4dddc470af1f0a5004890d81eb7ab"
+        },
+        "6-9.WG.2.3": {
+          "page": 29,
+          "digest": "85b9cc44e0ac499dd2934420b80ca2d3cbaae7f6d23a43d9bf30959784b03f1c"
+        },
+        "6-9.WG.2.4": {
+          "page": 29,
+          "digest": "b08e5ab0f0927dd1ec20216388c9d82c0934dc7872bce6dae3a862d21ede307b"
+        },
+        "6-9.WG.2.5": {
+          "page": 29,
+          "digest": "42dd32c7446d4c0d473860b2c812518f3ee89efe5bac866dbb9bba553ff66232"
+        },
+        "6-9.WG.2.6": {
+          "page": 29,
+          "digest": "a0102605bbd753f1ca6333b77ed5ccba2d7cdb5006965f50e4f7f6ce6172bcbf"
+        },
+        "6-9.WG.2.7": {
+          "page": 29,
+          "digest": "db07c1c99000269f58034f94f3d9677c241c3240a1eff6576d8a796358a1190d"
+        },
+        "6-9.WG.2.8": {
+          "page": 29,
+          "digest": "892033669405d90418cef6d5fa8b98abb3161180a519afbf994d44069fad5455"
+        },
+        "6-9.WG.2.9": {
+          "page": 29,
+          "digest": "7d58d7059be4729772e574bfac7208bcd6e974b5e2cc2725c8796ac2d1b1103c"
+        },
+        "6-9.WG.2.10": {
+          "page": 29,
+          "digest": "8e2084e2c92890857065223e0c121971a22b38877bff28c3360f9208309f8e1d"
+        },
+        "6-9.WG.2.11": {
+          "page": 29,
+          "digest": "3dbd3e062d06090b1838c109c424d08764fd6f5ab970121e3e5cd5434584ca14"
+        },
+        "6-9.WG.2.12": {
+          "page": 30,
+          "digest": "f5ebdcb75966b591fabcc83800b156b6bd1bc523f08727e7d74c1c6cc73f5cee"
+        },
+        "6-9.WG.2.13": {
+          "page": 30,
+          "digest": "05b2046341ff8f36854eb51a19d90a1b2520cbaf33deb1691a8d8e20ee9428f4"
+        },
+        "6-9.WG.2.14": {
+          "page": 30,
+          "digest": "da114eba5419c5b000cb84fa658d3e2a9adcfcd20c9b30c38680461d1b856bf4"
+        },
+        "6-9.WG.2.15": {
+          "page": 30,
+          "digest": "82cfb904847c2b678e6de641763d4b72ab832ecdd985e2af514bb1cff20e9c91"
+        },
+        "6-9.WG.2.16": {
+          "page": 30,
+          "digest": "91309e0b1b3eaae5b726f399d55e8be5e9ed5534204c77d0ad600bff76661fd3"
+        },
+        "6-9.WG.3.1": {
+          "page": 30,
+          "digest": "4a527465c999beecf93273e8e7465961a6d0fcc47a4ef5e64737a79ae270984b"
+        },
+        "6-9.WG.3.2": {
+          "page": 30,
+          "digest": "81d077e092a305984c84bde1795422291231cb0e1cc72590dea2d3d85a27f65a"
+        },
+        "6-9.WG.3.3": {
+          "page": 30,
+          "digest": "1c9c9af5574c82e9f12ecd54c76aa07ed95087500896cb1b8f9cf479d59e85ca"
+        },
+        "6-9.WG.3.4": {
+          "page": 30,
+          "digest": "d0966d1c2496459964d05e5ad102ad108a38a8fb898e0dc7f641ff7b62cbf9d9"
+        },
+        "6-9.WG.3.5": {
+          "page": 31,
+          "digest": "df555a259a6e6b5dafb45f2c6e0c514bdebe7686d71cb921ddc0b9d72d2cb4c4"
+        },
+        "6-9.WG.3.6": {
+          "page": 31,
+          "digest": "5bd8b406ac161830caebaf939df7fc3e2cd37d04c7bb343668802b83520075bb"
+        },
+        "6-9.WG.3.7": {
+          "page": 31,
+          "digest": "b22969f0ddb05e8f17413d19b65400ebadba9202fdf02a2db832fc4ee8400f86"
+        },
+        "6-9.WG.4.1": {
+          "page": 31,
+          "digest": "8f2d05a84b4a7e6532f8e21e302f7e92025097c363850246f0f47b5f3c749daa"
+        },
+        "6-9.WG.5.1": {
+          "page": 31,
+          "digest": "cd069f4b8468d0065a4c312ad6ee1d43ef70c1f481015950e6d72b6a3e55ebd5"
+        },
+        "6-9.WG.5.2": {
+          "page": 31,
+          "digest": "56537d18b6609c3d02aae377c77af713d07685086fd000dd1a4550de52189b24"
+        },
+        "6-9.WG.5.3": {
+          "page": 31,
+          "digest": "b12f9c3b2183d954509bfd01b9442eaaec0f4505be8d5f5b01980408f09e4201"
+        },
+        "6-9.WG.5.4": {
+          "page": 31,
+          "digest": "702692a9135817f30b093c5805cb5eb92d6e5d93195c562e6dcedfbc461fa90d"
+        },
+        "6-9.WG.5.5": {
+          "page": 31,
+          "digest": "92f677796a2950539317e012ab55cc6bc6b0d16ef9615c9d7306ac9ef1fa7c2d"
+        },
+        "6-9.WG.5.6": {
+          "page": 32,
+          "digest": "0664dba0da787e04885ccdf2607d855c856006b38508f346fcace89da68955df"
+        },
+        "6-9.WG.6.1": {
+          "page": 32,
+          "digest": "b559f15c1a57ebf2a5160b4d1e5bf7632bcdf2cc59701ef6bcd1212b97c095bf"
+        },
+        "6-9.WG.6.2": {
+          "page": 32,
+          "digest": "9796d9ec8269dfc22c3811541d0a71440dfa90ee2f6d8289853ac584946d7018"
+        },
+        "6-9.WG.6.3": {
+          "page": 32,
+          "digest": "b0304c5ab55461474d2e4b7abd608d5934ea74c61f38cb4545b4c4a581a2a4f1"
+        }
+      }
+    },
+    "World History and Civilizations": {
+      "grade_band": "6-9",
+      "statements": {
+        "6-9.WH.1.1": {
+          "page": 33,
+          "digest": "0b178563f02a93802b6116e47bbd5b64bd4633f9f843e4fec1ef1d208ec9f7ca"
+        },
+        "6-9.WH.1.2": {
+          "page": 33,
+          "digest": "d3fa48d593246866b936d9bd2611d96faa66c0b2cf0afb44e3bc2e9d01194208"
+        },
+        "6-9.WH.1.3": {
+          "page": 33,
+          "digest": "bacd77b0aec20bf97520138c7b4db2d33e3a00915091413a5796ead9f905154c"
+        },
+        "6-9.WH.1.4": {
+          "page": 33,
+          "digest": "725025aa591bf3e4c9296e81e1060bc61c88e9a88196de58e55660bbc66f512e"
+        },
+        "6-9.WH.1.5": {
+          "page": 33,
+          "digest": "dd1ac1efc63b874ff471a3269bb39bc571ce1a07d0be302494bd58a6ab140545"
+        },
+        "6-9.WH.1.6": {
+          "page": 33,
+          "digest": "c4d92312781d8a88d54593c6f79cbee4e4d328c0db630c51834df9198673dafb"
+        },
+        "6-9.WH.1.7": {
+          "page": 33,
+          "digest": "f88646b09dc2a81552988940e06fae7f4e805ef7ba8365440a98082f90ef38d2"
+        },
+        "6-9.WH.1.8": {
+          "page": 33,
+          "digest": "f66152b56ec453e506edf0d40fdbf1aef01d28754ff448e45f42d0b23d6fb3a2"
+        },
+        "6-9.WH.1.9": {
+          "page": 33,
+          "digest": "43b8f32c926a3d8241bf263112c2b9a2e43ac93b3d4708e52de5f33da1901f81"
+        },
+        "6-9.WH.1.10": {
+          "page": 33,
+          "digest": "f21840f3b9c8ffe17aa15dd5e33f517153295b7cf19ca4faf2e7859e4bde252c"
+        },
+        "6-9.WH.1.11": {
+          "page": 34,
+          "digest": "fe49177823851badf7cd04da7e1a735bc9133cb8ef87c3909a3d69385e65aa8a"
+        },
+        "6-9.WH.1.12": {
+          "page": 34,
+          "digest": "18d4da0ed45e6b97955a53d86448c04d293fbadaa72970a8629f10304e14a69b"
+        },
+        "6-9.WH.2.1": {
+          "page": 34,
+          "digest": "cfd71afc35f77e926f0ebfa5d6ae95069f76d693ebfd2550643bf47f9b3feb22"
+        },
+        "6-9.WH.2.2": {
+          "page": 34,
+          "digest": "cfb8636168d5e7bba379be6ab749f1f6584578499cb730afb303b275ce917b46"
+        },
+        "6-9.WH.2.3": {
+          "page": 34,
+          "digest": "7e58842cf54ceeb241f142afed2688efcea84d9f7424bad12405d0f2afd9809d"
+        },
+        "6-9.WH.2.4": {
+          "page": 34,
+          "digest": "007cbf7f513093d88ad4729379798472ccd8fc743ade5fa0e8505e997a563dd3"
+        },
+        "6-9.WH.2.5": {
+          "page": 34,
+          "digest": "fe943dd73e4e1ab22d111de05976b648abc0347501d57b01bd29fdc7ac23f96e"
+        },
+        "6-9.WH.2.6": {
+          "page": 34,
+          "digest": "bf83fbb8af747dfb3360cdc1f85adbdbdfb2f40b6986c3348693d7de4937bd5f"
+        },
+        "6-9.WH.2.7": {
+          "page": 34,
+          "digest": "94709a0843d8a4255f8ac8eb1cb4e298c738c407aebeb69df702bc05fa446715"
+        },
+        "6-9.WH.2.8": {
+          "page": 34,
+          "digest": "082d773169b3bde419d143056d468295f6d4018a5b3eb32504ce46a13f838c5b"
+        },
+        "6-9.WH.2.9": {
+          "page": 34,
+          "digest": "677b6b022129541d00e2399c3e1721e4d8134280aab565c6383f1945baa57d14"
+        },
+        "6-9.WH.2.10": {
+          "page": 34,
+          "digest": "8f8627c4c830232d6c2b2613d99b069001999d5e8edc6d8f48bb7b6068897868"
+        },
+        "6-9.WH.3.1": {
+          "page": 35,
+          "digest": "075ff4f360dc30b46f6f5c96c31da23fdbca2692b5afab39f7bea19c2483bb0b"
+        },
+        "6-9.WH.3.2": {
+          "page": 35,
+          "digest": "c3367e8acb698a841285c2d738daae4659bc174c18eafb8053626a2a2a9f1534"
+        },
+        "6-9.WH.3.3": {
+          "page": 35,
+          "digest": "cd4579ce062815aabe7bbd200eeb5f653f9a091c7378d7436312f6a92f8eae01"
+        },
+        "6-9.WH.3.4": {
+          "page": 35,
+          "digest": "ac1e4aab01290f3fe4b4109161bd00b6760e78ae23e9f557079f8cba0bf17027"
+        },
+        "6-9.WH.3.5": {
+          "page": 35,
+          "digest": "a3e3e52d2320290ed036639e047c3cb622acf80bb59fed9e26767dc4312e531a"
+        },
+        "6-9.WH.4.1": {
+          "page": 35,
+          "digest": "d93e1f8763399189cf2fd170fd790588493aacacc7556bd42170e41e187fee57"
+        },
+        "6-9.WH.4.2": {
+          "page": 35,
+          "digest": "b548aba8565489d5f2ccaadf3ed7ebe2dff0fa4287cca807c7aae291c04ec68c"
+        },
+        "6-9.WH.4.3": {
+          "page": 35,
+          "digest": "43559500040c61c9132daed534e76cacbc6f71f2f18e52aba89a36d4384ab683"
+        },
+        "6-9.WH.5.1": {
+          "page": 36,
+          "digest": "bd0671d2c00b5639d9a5f86dc69875e45ba8a6dbede092f526818ab1e739961a"
+        },
+        "6-9.WH.5.2": {
+          "page": 36,
+          "digest": "271349f38b0c8bc0b81ba453f27067d644de650f76a3169d4a4f761ecc99a8ba"
+        },
+        "6-9.WH.5.3": {
+          "page": 36,
+          "digest": "d50932d75b6e6f680039d0d2b00afd0158cab9cbd68b6b6628ed3a57c63e18af"
+        },
+        "6-9.WH.5.4": {
+          "page": 36,
+          "digest": "bf4bf41f7355bc96a0d56ab3fee9cec24dc864372b8d5fd2113896fde2a7824d"
+        },
+        "6-9.WH.6.1": {
+          "page": 36,
+          "digest": "5fa89d717bb31ce3dc374d2d49c2ea3c5119e32ffcaed66155a7fd3b11b3ca44"
+        },
+        "6-9.WH.6.2": {
+          "page": 36,
+          "digest": "e79ec3801f61e31a2e5e49e6e9edd92b2dd5f340238bcf943e429d0853694a00"
+        },
+        "6-9.WH.6.3": {
+          "page": 36,
+          "digest": "b559f15c1a57ebf2a5160b4d1e5bf7632bcdf2cc59701ef6bcd1212b97c095bf"
+        },
+        "6-9.WH.6.4": {
+          "page": 36,
+          "digest": "0f7dac5e3d6bae2eaea7d047eb8d904b391510dd055fe519eccd8edf6ceacd69"
+        },
+        "6-9.WH.6.5": {
+          "page": 36,
+          "digest": "74ecfa6f9d8423e942331f304c150de6c7170c1743984bbc591e11cbddec107d"
+        }
+      }
+    },
+    "United States History I": {
+      "grade_band": "6-12",
+      "statements": {
+        "6-12.US1.1": {
+          "page": 37,
+          "digest": "4523218ea7b2a590d5f66eb7c05b12d5c0b4d21d4e58e371806326b6902eb899"
+        },
+        "6-12.US1.2": {
+          "page": 37,
+          "digest": "96f28b9989fd5756dd4c284fa4c2da1dedb82c74024af8377140e175a34f8ee4"
+        },
+        "6-12.US1.3": {
+          "page": 37,
+          "digest": "60c6155f5a3afee737c62b3674af55ce542e27a9746b94ba320c887379acead0"
+        },
+        "6-12.US1.4": {
+          "page": 38,
+          "digest": "da6983ebfed00ac0ac2882085dcb957bfe67957298282f87b62e78424fb8f371"
+        },
+        "6-12.US1.5": {
+          "page": 38,
+          "digest": "a51f1b15edd41fa9ea9be2fdb1f55ae9a85356c903762fb70049e37a58154b21"
+        },
+        "6-12.US1.6": {
+          "page": 38,
+          "digest": "a51f1b15edd41fa9ea9be2fdb1f55ae9a85356c903762fb70049e37a58154b21"
+        },
+        "6-12.US1.7": {
+          "page": 38,
+          "digest": "4f82c739e204192898d57b9ccde2079ca8a0d067454c069a5e2abe291eb7b72f"
+        },
+        "6-12.US1.8": {
+          "page": 38,
+          "digest": "88fa04c5902cb2b78d140b61c7a371e41c8d401f6da1955fb740c5cb71f60271",
+          "through": 39
+        },
+        "6-12.US1.9": {
+          "page": 39,
+          "digest": "922f27f85a4e2261946f06cd7eaf023da106315fed3e9b70a7a2765eed818a5e"
+        },
+        "6-12.US1.10": {
+          "page": 39,
+          "digest": "b5b796ef28fdcc35ee72057cfb1a9931c2ec7840f1d24d044804b42879d531ad"
+        },
+        "6-12.US1.11": {
+          "page": 39,
+          "digest": "46ce371dccf8cbbf972214283c41aa0e2804d93f9645fddea9e3bc3ad0b01f05"
+        },
+        "6-12.US1.12": {
+          "page": 39,
+          "digest": "b607f17acac7536125919449b13a66444cc9b4154d5c5fc9c8e226fcd81db8b9"
+        },
+        "6-12.US1.13": {
+          "page": 39,
+          "digest": "efb7317900b0d88694ddd58a29e46bf073611448b6fe908c4faa6dcd1c7f973e"
+        },
+        "6-12.US1.14": {
+          "page": 39,
+          "digest": "6128bef81321decbeb6e0c8dea599b794c629b36c6a84546a7129cda62aba60b",
+          "through": 40
+        },
+        "6-12.US1.15": {
+          "page": 40,
+          "digest": "0daeb95b3795f8e092cd1480447ec60f1919de820f2c60a806c0524fae6c98e2"
+        },
+        "6-12.US1.16": {
+          "page": 40,
+          "digest": "20c74d5915ad43de43f0fd37a9caee0bce85fa01623eab42c98158c6a91d65b6"
+        },
+        "6-12.US1.17": {
+          "page": 40,
+          "digest": "2622165406e94e8365560f17a3312079aea9ae205e73834fa56548cf75c24cc9"
+        },
+        "6-12.US1.18": {
+          "page": 40,
+          "digest": "4016e9b9ebf483ede16bd2037c4852cbb650dd95c2b71fc293f10277ada56629"
+        },
+        "6-12.US1.19": {
+          "page": 40,
+          "digest": "598b8de514358ebcae31b9291e4649fc1a07f70169c393e86633d59abc0a9915"
+        },
+        "6-12.US1.20": {
+          "page": 40,
+          "digest": "b4010888059375e8af01a329d30951761ede4d44ece79e4819dd19aaa4f30a4f"
+        },
+        "6-12.US1.21": {
+          "page": 40,
+          "digest": "5ab437808c01522803129a6f952f30fc6466a9ba3f29c0449f06d995fead2940",
+          "through": 41
+        },
+        "6-12.US1.22": {
+          "page": 41,
+          "digest": "1268cc2b8d3a77d9b1a28c74ede8f1d2e4109225ff05b962a89bc3c52660ed3a"
+        },
+        "6-12.US1.23": {
+          "page": 41,
+          "digest": "0c062bcf5b55b8a77169f9c7f4b2de5ad4c1deb6a4ed32277761fea5e68d9be7"
+        },
+        "6-12.US1.24": {
+          "page": 41,
+          "digest": "9f30785b40554c181680feddbfc1163a13edd178110a59853ae373d524b0fa86",
+          "through": 42
+        },
+        "6-12.US1.25": {
+          "page": 42,
+          "digest": "fc9cb17bb5aaff77d445fd6a7dfa8811be270d530786e2bb26cc8f66a8603914"
+        },
+        "6-12.US1.26": {
+          "page": 42,
+          "digest": "50b96c5e02e9e79128d470e115fa08622887cd629496abc1f850aa487785642f"
+        },
+        "6-12.US1.27": {
+          "page": 42,
+          "digest": "b104f17aeec4a0bcb61f6660e520ed20fb2ebd1da665aba6d7d2d7d02d420b95"
+        },
+        "6-12.US1.28": {
+          "page": 42,
+          "digest": "0236656876571652987122504a60f06bbb4a92678ea8bb9df2cf7477f797125c",
+          "through": 43
+        },
+        "6-12.US1.29": {
+          "page": 43,
+          "digest": "6758beb141ad947fedf2012bf5956ef8f146eafd38d777950ced29ddb6424f82"
+        },
+        "6-12.US1.30": {
+          "page": 43,
+          "digest": "e9b1ad8db9b46567635ce1ef5a9ab0f849b3d5517cc0483e936d462e5121eaca"
+        },
+        "6-12.US1.31": {
+          "page": 43,
+          "digest": "1b4d629d91d0335406ba93574c5d2ad8329204bf95925575def6cd0debad7ab3"
+        },
+        "6-12.US1.32": {
+          "page": 43,
+          "digest": "69535259a47ba69c35a28b4b6d546bfa911b6b6054c1e39c2c4ff70029bfdf07"
+        },
+        "6-12.US1.33": {
+          "page": 43,
+          "digest": "29b3b548397161fd8de3a72402d29bd9c821c47bdbc5f255e61eaea983a15682"
+        },
+        "6-12.US1.34": {
+          "page": 43,
+          "digest": "98402d59bcdc6a0bd3eae64b29715430381ab2980391a2b2282607c91cf6fdbe"
+        },
+        "6-12.US1.35": {
+          "page": 43,
+          "digest": "0b047f72d9cded9383f57847ad06aeb4d81d7d4823ee3a58fb30527243f1707d",
+          "through": 44
+        },
+        "6-12.US1.36": {
+          "page": 44,
+          "digest": "a25f4a387cddf6621801fc53e85916553a8ccbfa578a7a6301ae6b63ba1eac93"
+        },
+        "6-12.US1.37": {
+          "page": 44,
+          "digest": "1d52cfc455b971df9b8a45a9d15686dd300b8d77a5b3cf8c5a88beac5788a3b4"
+        },
+        "6-12.US1.38": {
+          "page": 44,
+          "digest": "1b1f0a74fe32347bec7bf5904248caf723922dbfc3c42a2d83478e92f34c6e84"
+        },
+        "6-12.US1.39": {
+          "page": 44,
+          "digest": "b804835ae6d22dbef6b2bbb16a09925b12df645b4aad37d100602e26b241c6e1"
+        },
+        "6-12.US1.40": {
+          "page": 44,
+          "digest": "72d2fcf249e20bf2a13488d61a68d322d0b563f8c1e8cd0e5c1d9455ca3a1c2f"
+        },
+        "6-12.US1.41": {
+          "page": 44,
+          "digest": "2802f7dc45df2776dba46a7aeffc44168f43ee2b859e447f677ac7655657da71",
+          "through": 45
+        },
+        "6-12.US1.42": {
+          "page": 45,
+          "digest": "8c19d106515ed3c95f3999723b505235bcfb0810696e677d94da46e4cae0a3f7"
+        },
+        "6-12.US1.43": {
+          "page": 45,
+          "digest": "9ea469313f1fc5008519fdc305953693189b61a89b9fe733355e55160db2ce11"
+        },
+        "6-12.US1.44": {
+          "page": 45,
+          "digest": "3ff42945e8f4fd078006bbfc2656dcd0abe82084eda7b2a786358c113b79d711"
+        },
+        "6-12.US1.45": {
+          "page": 46,
+          "digest": "5f9c4403e62f482767ec4cc7b4917bfb696785b73587949d5420cf9a78645bab"
+        },
+        "6-12.US1.46": {
+          "page": 46,
+          "digest": "b56a840de29681d1659f04309e2c884b1ad3eab512da6e27a6b42c0a53657d78"
+        },
+        "6-12.US1.47": {
+          "page": 46,
+          "digest": "1f116a01efb850ede59a9c4b1423e91dec042ff957520ac886042e63fe59adc8"
+        },
+        "6-12.US1.48": {
+          "page": 46,
+          "digest": "c3dd89911079e41ac745dd3ec8b757c1902f35c1c2001f2b038fc77464ccea54"
+        },
+        "6-12.US1.49": {
+          "page": 46,
+          "digest": "211bad54728eea08732892f933e65233168aabe32ec5241b12f8a1370e2ba8e5"
+        },
+        "6-12.US1.50": {
+          "page": 46,
+          "digest": "c7c9338b9e5d8c48fe89e8a6097eada420d3265a89c7bfc1f6a6d65b40661d81"
+        },
+        "6-12.US1.51": {
+          "page": 46,
+          "digest": "2884a1d42e053a66bd6a08c5671e7ae1f015a26ef00c7130ae979907a295d685"
+        },
+        "6-12.US1.52": {
+          "page": 46,
+          "digest": "29d279aea438e2c50d6529b3df1a09aa606af774e73ff970eb1a4c9d16fca524"
+        },
+        "6-12.US1.53": {
+          "page": 46,
+          "digest": "207c062225659da5fd3af7d3519642add3a5c7254f044dd8a78efa4251149c8c"
+        },
+        "6-12.US1.54": {
+          "page": 46,
+          "digest": "b029eba22e1ca41040cecfa5586ae8119f4b631463df51c6148b95975398ed38",
+          "through": 47
+        },
+        "6-12.HT1.1": {
+          "page": 47,
+          "digest": "01d3f73b71a54d397006ea7656332e8644d8dc1029b269fbc6353b6971c761f2"
+        },
+        "6-12.HT1.2": {
+          "page": 47,
+          "digest": "edaddc3b6dd577e079ba19feb82080b910bd7c9c22d7aa152bfd7b9fb1954c5f"
+        },
+        "6-12.HT1.3": {
+          "page": 47,
+          "digest": "8fb00f354ef57aa5a4ce35713f95081bfa85bd201922430343cdb18727a1bb45"
+        },
+        "6-12.HT1.4": {
+          "page": 47,
+          "digest": "1c21d23aaf08ec940ee2c54d1492b1356d42df30b62314d2d5e7b7665d7dde95"
+        },
+        "6-12.HT1.5": {
+          "page": 47,
+          "digest": "2a0326a555e0cb317b41e29fe64e59269949836b7adf4a53f59d3cdc773e3427"
+        },
+        "6-12.HT1.6": {
+          "page": 47,
+          "digest": "2a806702b336891a6a706629539fe83ba1a83b7ce994c13979597e7ea38ff67b"
+        },
+        "6-12.HT1.7": {
+          "page": 47,
+          "digest": "27f7efaf9e50853a335a3b468ef6f2730b795876e9d6deed3eb73bad0a2aa2e0"
+        },
+        "6-12.HT1.8": {
+          "page": 47,
+          "digest": "60fdde40f04bc75f77a9602c8fc72b30c363cc09b259cd92dbe4f4721a9a10ec"
+        },
+        "6-12.HT1.9": {
+          "page": 47,
+          "digest": "441662fb61b106a9a4e258fc3841c340f068a786c15dda13c39aeb595510d91f"
+        }
+      }
+    },
+    "United States History II": {
+      "grade_band": "9-12",
+      "statements": {
+        "9-12.US2.1": {
+          "page": 48,
+          "digest": "b0d26e496e87cba0d36e3789b0c75a1784070b3e4449cfef32632c22deb02f23"
+        },
+        "9-12.US2.2": {
+          "page": 48,
+          "digest": "b20e5604f05a679600e6f01dd2132254404569917af99fad33617752b5486977",
+          "through": 49
+        },
+        "9-12.US2.3": {
+          "page": 49,
+          "digest": "a492b5773531bbdf0b7a6764b22ea923bf9303686a318ade9da5cb7d57dcfaae"
+        },
+        "9-12.US2.4": {
+          "page": 49,
+          "digest": "870004ccb0f9f986d40854b7d5498396c47cff416d6e29863edeb5769e89b8de"
+        },
+        "9-12.US2.5": {
+          "page": 49,
+          "digest": "1197012c006f08fc7158c8c545a3dfe1ff1a56b75cc5997ed239c1e0e31fd5fe"
+        },
+        "9-12.US2.6": {
+          "page": 49,
+          "digest": "f270b228c5a5c3c335a2f308d99063cf927561e40ee4f082d5e5a9a009f9dadb"
+        },
+        "9-12.US2.7": {
+          "page": 49,
+          "digest": "02e9b322dc00479af73bbbc645bf896d7fe06167050731286daf3c07f4204b29"
+        },
+        "9-12.US2.8": {
+          "page": 49,
+          "digest": "2d13a97ce1b69a0daa25a993e0c2b314cd9624a918dfa471bd68d1a210a9a92c"
+        },
+        "9-12.US2.9": {
+          "page": 49,
+          "digest": "eb8330c5b7356d2c9c2b96923c824387a2d4cfa4d603e51834b6a4fa90f4a03d"
+        },
+        "9-12.US2.10": {
+          "page": 49,
+          "digest": "33d7cfb1ae8817801037eb06051742cce40b1d66f4bf7b65e3819b90d956e4d2",
+          "through": 50
+        },
+        "9-12.US2.11": {
+          "page": 50,
+          "digest": "770839a7670d46ab17d463e93ada6134e508985e8223158fb76d850b9f356b79"
+        },
+        "9-12.US2.12": {
+          "page": 50,
+          "digest": "5d600284672ad7f753719bdea984179b3240d3fb19eda0aca3cec2a4a9b424f4"
+        },
+        "9-12.US2.13": {
+          "page": 50,
+          "digest": "42a59b9e12a335df8bc5ec551fadabf05f2125fc88bcccc43d488348b67116c0"
+        },
+        "9-12.US2.14": {
+          "page": 50,
+          "digest": "0a800e90c6c4a81ace35c5dcc4a8eeb8ec9e078239bca90b345e89f27b368041"
+        },
+        "9-12.US2.15": {
+          "page": 50,
+          "digest": "93736ba3d16c7386a42e49a7dfd755bdd1c98d4f2bdebf0feb125de57471216d"
+        },
+        "9-12.US2.16": {
+          "page": 50,
+          "digest": "5f16611f83f4c16a8990fc32b54837f3049a8528cee9c3feb9d00973b027d5ca"
+        },
+        "9-12.US2.17": {
+          "page": 50,
+          "digest": "750ea5f5ccce24c7caf54f3f2cd305e73d657a22f3687ff79ddbccb2414a0c3c"
+        },
+        "9-12.US2.18": {
+          "page": 51,
+          "digest": "84e3b2957b32ba1eb3890903c153ef8a17525c88df5c9dc2c3a007052c16865c"
+        },
+        "9-12.US2.19": {
+          "page": 51,
+          "digest": "7e0e54b678d9ed9eb3ec3421553bdd99d2f2b8d1d8fdb7783fe11d79ed2ad460"
+        },
+        "9-12.US2.20": {
+          "page": 51,
+          "digest": "f2802d962e50c7982878bb75c881588d712a5b4b53356fb7cc2e68f9098802d2"
+        },
+        "9-12.US2.21": {
+          "page": 51,
+          "digest": "87d84577811695a130a9b295fd205e25d8892c88c070fef86f1d4cdbe333eda2"
+        },
+        "9-12.US2.22": {
+          "page": 51,
+          "digest": "43ea6364a0839d297685f5e44a9a88cb79fafead05b15869490daf383d85a5a0"
+        },
+        "9-12.US2.23": {
+          "page": 51,
+          "digest": "a83d58830c3f29459f40adc9de6d1909a42218221f48fc7f8058109def5daaf7"
+        },
+        "9-12.US2.24": {
+          "page": 51,
+          "digest": "ab0f2040152db336ad43d1153e61136dce8dc3b16f9c3c6fec0200d4bc47672a"
+        },
+        "9-12.US2.25": {
+          "page": 52,
+          "digest": "70e5b4180dbeb9524945528d352f90eb2073d12e6b4b6b9fc26e58506fe3df99"
+        },
+        "9-12.US2.26": {
+          "page": 52,
+          "digest": "6df869b5adce2a76f84a6998c5d55fe997c0dd91c4e50a637d136a8d3edba9dd"
+        },
+        "9-12.US2.27": {
+          "page": 52,
+          "digest": "8f5c4b081cfb20a2d2f647fe13d8dcde80da1ef26aae39de631aa02786612270"
+        },
+        "9-12.US2.28": {
+          "page": 52,
+          "digest": "1ef6178b8a845ed03531b8281191f6e34f2bc0b48582ec4737bf57cec4b1703c"
+        },
+        "9-12.US2.29": {
+          "page": 52,
+          "digest": "ead06ccfcc0a23504d9909775ebc6a91a36383b563a2376a1a071d797e9d597f"
+        },
+        "9-12.US2.30": {
+          "page": 52,
+          "digest": "92934acc3d3ecdb2f5277d87545d0c85c1640d06b2f20d967345fc6681b1c193"
+        },
+        "9-12.US2.31": {
+          "page": 52,
+          "digest": "0aee1de0f0e98b54be407d86c546f6442f64634f88992153a11ce75295e9db16"
+        },
+        "9-12.US2.32": {
+          "page": 52,
+          "digest": "a77b532d904ed5779fc4d6a785d619e4b4e66a16bbe7b80a8c16e455470669c1"
+        },
+        "9-12.US2.33": {
+          "page": 52,
+          "digest": "881c6dc2b5f7cde9dd4003b9ceea741e40d375beb685297a6ebcf14201d68fa3",
+          "through": 53
+        },
+        "9-12.US2.34": {
+          "page": 53,
+          "digest": "158d3dc5695b2e08765884cae01168b279f0ff9f6826e18080e99261b3f3919c"
+        },
+        "9-12.US2.35": {
+          "page": 53,
+          "digest": "ee28792b16d35df3738136eed422f668e7e717a0a7190aa9b88b3ee2e0be8e3c"
+        },
+        "9-12.US2.36": {
+          "page": 53,
+          "digest": "a516f1ba9297e1955158e7f56166c4fdcd9d6c27d856bbe325b3589088c11543"
+        },
+        "9-12.US2.37": {
+          "page": 53,
+          "digest": "802eaa9d5ccfe047de1d31737767cd63f36ec11eb7e14547d87dc91b89c59a3f"
+        },
+        "9-12.US2.38": {
+          "page": 53,
+          "digest": "ca15c41d96abf34c854a95f2b3e4a0cfc416607bbd4e199503e28300cc91aed4"
+        },
+        "9-12.US2.39": {
+          "page": 53,
+          "digest": "b603f242e9474a86b950b4fc12c1e82719a5b46dbccd9801ab2a36cac198b6ad",
+          "through": 54
+        },
+        "9-12.US2.40": {
+          "page": 54,
+          "digest": "2536972342d947a0d95e2183739c9ed90bf46d19f1d5d3fad5340024e8f68d3c"
+        },
+        "9-12.US2.41": {
+          "page": 54,
+          "digest": "12063905fb4f826324c807018b8d47e8f0a9e67d60244adac4bc936a86dbb95f"
+        },
+        "9-12.US2.42": {
+          "page": 54,
+          "digest": "10788b91cb446fabc79c22a67c648d8ebf6388138d0805eb0ca8da9c3de0d2a5"
+        },
+        "9-12.US2.43": {
+          "page": 54,
+          "digest": "6c3352778bf059c289128c0687b2ad66eddb28c580fd1ee3b0a21ea770d55a67"
+        },
+        "9-12.US2.44": {
+          "page": 54,
+          "digest": "9b415864fb8d6febe3f3fc781afad38e09bbbdc1c564d8574fdd0c83333492e6"
+        },
+        "9-12.US2.45": {
+          "page": 54,
+          "digest": "64414acf12a819293e157c67fc7bdc78e19c858c02de3621ac6b98aa231d951d"
+        },
+        "9-12.US2.46": {
+          "page": 55,
+          "digest": "7a03664add817e523281b9c6c3d327e529924aa78a11bb82a6a1475a10093143"
+        },
+        "9-12.US2.47": {
+          "page": 55,
+          "digest": "62c01a9dcff83936cfc00932f14638c48783e903c525a176b092bd04e1642490"
+        },
+        "9-12.US2.48": {
+          "page": 55,
+          "digest": "3fcc81a63328c70a1de6e1a346ceacee9ae490385fe694afa8c2fa9681bcbef4"
+        },
+        "6-12.HT2.1": {
+          "page": 55,
+          "digest": "dfffe8d73d2ab32c2d6e735e674b50cb251eff79f3d4ac7c308de4dc0e88c8ca"
+        },
+        "6-12.HT2.2": {
+          "page": 55,
+          "digest": "1718b2d2f7e42a03656b4c6e4b3e3e4537133e37f1a9375e52548d0d061491cf"
+        },
+        "6-12.HT2.3": {
+          "page": 55,
+          "digest": "144e43412c3625e6ffd547e0eb41a010b9ee980c323c7806864049e403a04c75"
+        },
+        "6-12.HT2.4": {
+          "page": 55,
+          "digest": "230b5cdb11a363797d13be8e937a280b73fcca3e081bbcc8e88582bdbe22c898"
+        },
+        "6-12.HT2.5": {
+          "page": 55,
+          "digest": "60fdde40f04bc75f77a9602c8fc72b30c363cc09b259cd92dbe4f4721a9a10ec"
+        },
+        "6-12.HT2.6": {
+          "page": 55,
+          "digest": "99c4e7cf02cfec2e73902e764511612a12155bd9a560d17d7b0f79347c45c2cc"
+        },
+        "6-12.HT2.7": {
+          "page": 55,
+          "digest": "29a2efd22da6fc22b6a5493e37a9b817b24d2480b6bd5405b0dbd408f8e70ab0"
+        },
+        "6-12.HT2.8": {
+          "page": 56,
+          "digest": "7b8a99a398ee74c713f1df12dffc50a5184fc64a87f7aa39fcd7c47611ade877"
+        },
+        "6-12.HT2.9": {
+          "page": 56,
+          "digest": "50d2ec38f1d088f0ef66b866a4ced4bb16831998ef162ea93ac6a473d3e82126"
+        }
+      }
+    },
+    "American Government": {
+      "grade_band": "9-12",
+      "statements": {
+        "9-12.GOV.1": {
+          "page": 57,
+          "digest": "15943dee3bc6e4215d23d0661ac2df14da2566835a7ab1c8c71a328c9310d503"
+        },
+        "9-12.GOV.2": {
+          "page": 57,
+          "digest": "34eaf629d31cfde2e713c2ed07f8afc4e5cd0e7adbe629d94b763e857d8f5d7b"
+        },
+        "9-12.GOV.3": {
+          "page": 57,
+          "digest": "58c4f232dfa745151672397fcae2e29ce119bada6513801f3ad1ff40e76dd7a9"
+        },
+        "9-12.GOV.4": {
+          "page": 57,
+          "digest": "d08a76ccc95b7b6a2c17c84918de8bf636780abbe676988088c015c102477ee4"
+        },
+        "9-12.GOV.5": {
+          "page": 57,
+          "digest": "2777fc8e4b54792ec98921c3010346bc01a834f93ed269299140e3e14d5d5092"
+        },
+        "9-12.GOV.6": {
+          "page": 57,
+          "digest": "b671d9cd27939c2cf4ce1a94c1c28c3a65f32676746ae60558741a78dcdea367"
+        },
+        "9-12.GOV.7": {
+          "page": 57,
+          "digest": "87be59faf0bbb699661bacdcdbbb50a4cb7186184659a5e702e0eb11621002e0",
+          "through": 58
+        },
+        "9-12.GOV.8": {
+          "page": 58,
+          "digest": "a9821b3b75abb003afcbebd1e605a15f102a96248cc96ea2516d8eaabefda16b"
+        },
+        "9-12.GOV.9": {
+          "page": 58,
+          "digest": "37b36ffbcb1c27e68fdf15cddeaebffd07beee859b5dab88d5ff445ab4abf3f4"
+        },
+        "9-12.GOV.10": {
+          "page": 58,
+          "digest": "5f6fcf0a47b33dc23a45068fe5293ca91f5ca0f5d1d18ea77f0bc3fb43972873"
+        },
+        "9-12.GOV.11": {
+          "page": 58,
+          "digest": "23c40c80a36cc803850b967451312f999d8345885365597e904cac8c3dbd0e68"
+        },
+        "9-12.GOV.12": {
+          "page": 58,
+          "digest": "d85a55aecc2f3b2816d003a65daaf74e2511acacba426305e549658f87a7c99d"
+        },
+        "9-12.GOV.13": {
+          "page": 58,
+          "digest": "5c92c9a4d1be9331e1618d79cc256aa98944fb56839bf93bd7745c331b57be7b"
+        },
+        "9-12.GOV.14": {
+          "page": 58,
+          "digest": "5c43c160f4a68a7465077784ddf758ff6cd99390dca895c4e0aa1437d9b14bf9"
+        },
+        "9-12.GOV.15": {
+          "page": 58,
+          "digest": "7704ded5a24991b98aba98583875b86c9aeb09a3d8991ebd5411c4ffe919e93a"
+        },
+        "9-12.GOV.16": {
+          "page": 58,
+          "digest": "6282444a2e4cc372bd8dd1f6c5cdb52f25a7faffaec60c3bc38ece7ff74bf8be"
+        },
+        "9-12.GOV.17": {
+          "page": 59,
+          "digest": "632a010f46db4287111843f7ea90e309888d3b67aa036841bf5d0950ad0524cc"
+        },
+        "9-12.GOV.18": {
+          "page": 59,
+          "digest": "f9246d3f7512e125f1627ce0289fe51ade562532c438abc76d51b18dafcfe205"
+        },
+        "9-12.GOV.19": {
+          "page": 59,
+          "digest": "c192abf4de218ff9dec154a9c56c0ef977d2d3c87a1708f1acbb8579cac70ec3"
+        },
+        "9-12.GOV.20": {
+          "page": 59,
+          "digest": "28f10877233bfa810518fe7d1d6d0af64530c407794c78311bb948de06c06fd1"
+        },
+        "9-12.GOV.21": {
+          "page": 59,
+          "digest": "ed8f879fb02e48eb2e663388f4b27a6f7b844f64f1e0bafae94d66a998e6ed02"
+        },
+        "9-12.GOV.22": {
+          "page": 59,
+          "digest": "b6005bf4cf06a746fcc4e00d7a6e8a4c0248464737fb287acd55c8ead0a8de7c"
+        },
+        "9-12.GOV.23": {
+          "page": 59,
+          "digest": "31950ab35a42ef309fcac04f5e645df95e46e2f8b7f69fe72f57f7dc7275ae9d"
+        },
+        "9-12.GOV.24": {
+          "page": 59,
+          "digest": "6e6f5ecb85abe324e9d312ad033ba2c2357c5eaa96857b7655422d1da972e8ea"
+        },
+        "9-12.GOV.25": {
+          "page": 59,
+          "digest": "3564f5fb36f397af6ff9f47a6eee58151abff1a41fd7d8efc17df77dc209c32c"
+        },
+        "9-12.GOV.26": {
+          "page": 60,
+          "digest": "47c7141d31020ec88f89635f4aed9ecf92916cbff8fd5c5bec342b03827bbe42"
+        },
+        "9-12.GOV.27": {
+          "page": 60,
+          "digest": "4af53b22cbd3b38a883a71a9f90085915ddbfda5ead5c486c6766c8f9cf9e17d"
+        },
+        "9-12.GOV.28": {
+          "page": 60,
+          "digest": "e334c80334bb9000e970d68705ebf05a39252aa1297eebaf33cb4a1b6fd54d31"
+        },
+        "9-12.GOV.29": {
+          "page": 60,
+          "digest": "089bbf9ee516873627279abdbbe67f3238d0ec5f05e2155bb0847b367be0a4f2"
+        },
+        "9-12.GOV.30": {
+          "page": 60,
+          "digest": "e7b880d894c74e49f6878da42acddfc4514176700cee0ecdf11d099f207d704e"
+        },
+        "9-12.GOV.31": {
+          "page": 60,
+          "digest": "276a16890e86b4773b6fc3c78d0652e11c1280b4c9bc7e84a22a35c260ae1c7a"
+        },
+        "9-12.GOV.32": {
+          "page": 60,
+          "digest": "5d8b2c52270cbdd549bcade1283c3d8f185023f8d8f362ec82732bb8ba888a61"
+        },
+        "9-12.GOV.33": {
+          "page": 60,
+          "digest": "201d7df5e8cbba6fefd32f428db7b33b049b85269bee35e2c97f9d8d3218b405"
+        },
+        "9-12.GOV.34": {
+          "page": 61,
+          "digest": "9d023e49a9c0d961c25fafad4d4348cff110bf1f34c11dba4084c3e8ef608e81"
+        },
+        "9-12.GOV.35": {
+          "page": 61,
+          "digest": "a5cfc1e574af1f0e48d9f27bf4d012f14325a01fcb58287f1ca6b7ad29429bfa"
+        },
+        "9-12.GOV.36": {
+          "page": 61,
+          "digest": "94448b2c8fda92d8fab73b680d65319b40ec6e53c5e54548d67ae2715e113c08"
+        },
+        "9-12.GOV.37": {
+          "page": 61,
+          "digest": "6d7b047369baf7bd800071419cbcd25f6c233fad4779d93888407f21252936b8"
+        },
+        "9-12.GOV.38": {
+          "page": 61,
+          "digest": "380d197d97cd3780818e6ae401116f155f68b276d2f30cdd9dd6e4bd6c23851b"
+        },
+        "9-12.GOV.39": {
+          "page": 61,
+          "digest": "79acbc64961ad3ef587851bf1ab999bda995845eaa68c71ce0e4a2451a51c94b"
+        },
+        "9-12.GOV.40": {
+          "page": 61,
+          "digest": "e434d9e08968e6edd8bd4ff6ceb11a4f6c3bec87ad0e1f4ec207871f7d718b2e"
+        },
+        "9-12.GOV.41": {
+          "page": 61,
+          "digest": "0311111683f4a8067f57b846c4a7580ad090c490d7eb50ebdcb05d97606a4646"
+        },
+        "9-12.GOV.42": {
+          "page": 61,
+          "digest": "cc43f4114cb7740720e8074587fe834c88cfddb794cfcc5af2cff85295cb73b3"
+        },
+        "9-12.GOV.43": {
+          "page": 61,
+          "digest": "1a14df8d438ac0aca3f03cadd6ab5dd92cede351a1989810e2dbcc7bbd316637"
+        },
+        "9-12.GOV.44": {
+          "page": 62,
+          "digest": "e46871050a7e11c7e74a8fb334d0a5fdf1f28030107706b5f609ce7ff0dbec90"
+        },
+        "9-12.GOV.45": {
+          "page": 62,
+          "digest": "0cead02ea6dbbd07361576cb90ab9826bc52a3f860077cd69820c2fb74e357da"
+        },
+        "9-12.GOV.46": {
+          "page": 62,
+          "digest": "e47ef12963b89d663d44e3e187c371cd449deb4dbff1681aaf2fc88306191f89"
+        },
+        "9-12.GOV.47": {
+          "page": 62,
+          "digest": "4848a3b996810d3215563e260cdcff04df54c201bf6ff3d298aa738256ea1c4a"
+        },
+        "9-12.GOV.48": {
+          "page": 62,
+          "digest": "e12f5e0c6f410083cb65f53fcae0aa29af6796cfe2bfdcad26e7d00a93b6c19b"
+        },
+        "9-12.GOV.49": {
+          "page": 62,
+          "digest": "463c8944515ea5d86d6df5b6c15743e3dac61c25f067cfb536a3fc78cd24ae3c"
+        },
+        "9-12.GOV.50": {
+          "page": 62,
+          "digest": "c3098a1fc90eac970a45fe921c5c19bdb007d3076ba2dc1f561f8f5deab73d8e"
+        },
+        "9-12.GOV.51": {
+          "page": 62,
+          "digest": "748788c8e092848618a4068d7c9b164fb5a05c18faee65b9a51ef7b8078c520b"
+        },
+        "9-12.GOV.52": {
+          "page": 62,
+          "digest": "2c4016df67e7ca0cd90abbcaf0a59d43e29b6f3263484132d916f13d45bd4757"
+        },
+        "9-12.GOV.53": {
+          "page": 63,
+          "digest": "f15a2bdfb91d200691171d3e28b444551fde131590510d61d38d3ab48311db0c"
+        },
+        "9-12.GOV.54": {
+          "page": 63,
+          "digest": "a1031f97c8520238c349a2efbc14c258741a0cd00fcb80ab68e7851c1d70fb57"
+        },
+        "9-12.GOV.55": {
+          "page": 63,
+          "digest": "0816f5dc92c72c2e8b6d6389767918039b55930bee312fe61242e724cb70f1d1"
+        },
+        "9-12.GOV.56": {
+          "page": 63,
+          "digest": "17d25ddedb57ed30b9d3644ab98d27d1acd5d25783a2608224dfaba8d409ff8c"
+        },
+        "9-12.GOV.57": {
+          "page": 63,
+          "digest": "95574c83343e2b94f2e4c7d30f014070ed963cc35002a62edd76fe832fc6bbba"
+        },
+        "9-12.GOV.58": {
+          "page": 63,
+          "digest": "b1df9d2af3c08cab951f4a22f6dfae1b4147ceae5376c6fdaee70aa4504a8672"
+        },
+        "9-12.GOV.59": {
+          "page": 63,
+          "digest": "6f6b85ce07285e90ae0c3a33b764a8c29052ebbf578842f43ea4f582e66481e0"
+        }
+      }
+    },
+    "Economics": {
+      "grade_band": "9-12",
+      "statements": {
+        "9-12.EC.1": {
+          "page": 64,
+          "digest": "456c45500b008dbfca2398b9e22d3d71c50530bf73c5c4a3e7e8ec15c833cc18"
+        },
+        "9-12.EC.2": {
+          "page": 64,
+          "digest": "78ae496f2cc0467a263a270b482d53f3eb35f942ed5436b3f9d44c22317043fd"
+        },
+        "9-12.EC.3": {
+          "page": 64,
+          "digest": "3b4222bd8f2dd8a9671af93c5687f871bd5f7d0f8fb4197ca87e09e4700bfb86"
+        },
+        "9-12.EC.4": {
+          "page": 64,
+          "digest": "12fc59670816c0de27c2cedd5b5345c675fecca78b9b836e2a08871067ed3d5b"
+        },
+        "9-12.EC.5": {
+          "page": 64,
+          "digest": "28edff49a50e07cf232f3ca185aebaf2c56d48717568735d685e166e5cd56b67"
+        },
+        "9-12.EC.6": {
+          "page": 64,
+          "digest": "cc7a6f51d517d6df011abfb0966632d8e4d53d52dc351c9f12db3271b7f77242"
+        },
+        "9-12.EC.7": {
+          "page": 64,
+          "digest": "e0eee0e04417e8d4f74108928c8a98ce65f6df251e943277ed69d9dc5731b689"
+        },
+        "9-12.EC.8": {
+          "page": 64,
+          "digest": "389e5f46249bb11c8b7ae1e5db19e6e9fcb150c28b4227264fd6cd0656b20fb0"
+        },
+        "9-12.EC.9": {
+          "page": 65,
+          "digest": "873efe8c0015a99ac2ac24d9265cc9d307c22dc1f073e16b602686d83bce9dc3"
+        },
+        "9-12.EC.10": {
+          "page": 65,
+          "digest": "00a489a72282f696262bade47784fb61eb0d388e8b6eea0dcc3640168a79bae7"
+        },
+        "9-12.EC.11": {
+          "page": 65,
+          "digest": "f843502d47417d86f659726dd366ffe672b3fc7c5bfc37988e40b320333a9533"
+        },
+        "9-12.EC.12": {
+          "page": 65,
+          "digest": "8a9e0385451f5a05a095d515f918a822b74ae36f77c2961633f6cda97459142c"
+        },
+        "9-12.EC.13": {
+          "page": 65,
+          "digest": "a6e1c3a09c18bda4878025827230cb0eea9354f6423891238bfacaa14c060100"
+        },
+        "9-12.EC.14": {
+          "page": 65,
+          "digest": "5d760bad8a75791ca70d8a2505308dfcd7e504aebe89c4e706ecdfd0ef1278d4"
+        },
+        "9-12.EC.15": {
+          "page": 65,
+          "digest": "10c67bd8f21b2c4f3f3d1e09e06485d35acf8f3dfbf7e4af738c86d0939b6457"
+        },
+        "9-12.EC.16": {
+          "page": 65,
+          "digest": "a6cf43e329f879400eb4391f723f8f157356652db142c99336786aec71a3c7ce"
+        },
+        "9-12.EC.17": {
+          "page": 65,
+          "digest": "338d5f1393593358025793283ac79fe274c57b5f389a6ed1180ad76a68812fbc"
+        },
+        "9-12.EC.18": {
+          "page": 65,
+          "digest": "b7bc66c6965955705b26758792c88e2eb33a468938de1fadb68ede336654775e"
+        },
+        "9-12.EC.19": {
+          "page": 65,
+          "digest": "55c76db8d0d48419f1efabb8930ea100ddfe1bc6047a046ae531f7d5dad30498"
+        },
+        "9-12.EC.20": {
+          "page": 65,
+          "digest": "e276907a3b05d493a2ef2f08122bf3b587048aa380770cd829391f8ff4694c3e"
+        },
+        "9-12.EC.21": {
+          "page": 66,
+          "digest": "c0a74409dbdc951b3ed51cd8a6d44dc4a50611d3dc6fead54e1b0d3343059b32"
+        },
+        "9-12.EC.22": {
+          "page": 66,
+          "digest": "7ac5137437a69df7933164d1ebabc8adc8401b8a022d2adeaa2989d3e8fc2d3b"
+        },
+        "9-12.EC.23": {
+          "page": 66,
+          "digest": "78400c9585409f072a63d610c7a693695a584bfc352cdd033db73a2553ccb664"
+        },
+        "9-12.EC.24": {
+          "page": 66,
+          "digest": "942abb8381fc8a67be90042b7b4f7836c4b13872102e2406834a02e8af126c57"
+        }
+      }
+    },
+    "Foundations of Western Civilization": {
+      "grade_band": "9-12",
+      "statements": {
+        "9-12.WC.1": {
+          "page": 68,
+          "digest": "b069a12abc9009236696b0e0f2f09b50cba42b38fde9730df9bc7d4215c1dfa4"
+        },
+        "9-12.WC.2": {
+          "page": 68,
+          "digest": "1478077e7e900a93c03794d9cc9538da478c4824f670f30afcd0d92579b67611"
+        },
+        "9-12.WC.3": {
+          "page": 68,
+          "digest": "e6a9ba1fcb72a85afaf7c0e2c92ce2c874afaa9a9d122acf6237caa170c5f711"
+        },
+        "9-12.WC.4": {
+          "page": 68,
+          "digest": "4eea612fe39085b3c616bcfa63985aa9d327cdd1fc1ddaf55901dcaaf197f367"
+        },
+        "9-12.WC.5": {
+          "page": 68,
+          "digest": "bbe45e5635dd325435c9a7f854b857108b9ea67abc3a3f4eaae25ccfb5bb7522"
+        },
+        "9-12.WC.6": {
+          "page": 68,
+          "digest": "2ee871152c5bf164ec3b9649a4387621af85b0e23216b9390db80f643d666dd7"
+        },
+        "9-12.WC.7": {
+          "page": 68,
+          "digest": "518f21ea96e4537aa1c95c88a5b1f54070b6774e90eb93b0c80da6a4d9765efe"
+        },
+        "9-12.WC.8": {
+          "page": 69,
+          "digest": "303ac4743a0ad8c3e7f458e081d58c2fa94b7525ab8a9e9f084d174fac122f1b"
+        },
+        "9-12.WC.9": {
+          "page": 69,
+          "digest": "caa34fe1721606abcbd3eaa068d4df2901262292a1fc588ad2134dd807f6bf93"
+        },
+        "9-12.WC.10": {
+          "page": 69,
+          "digest": "cd8076ca29cea6f131f571dad40444d0113a6b8d26697e2f5eb9ec3248d4c1cf"
+        },
+        "9-12.WC.11": {
+          "page": 69,
+          "digest": "0334e1aefd64ba42a895ff065fa6a5904312f307669de81853853a04e56e04cf"
+        },
+        "9-12.WC.12": {
+          "page": 69,
+          "digest": "9b2a89942ae3d7f4fd9c7422adf445fb35df2bdb91092b2465bbd229be1cc267"
+        },
+        "9-12.WC.13": {
+          "page": 69,
+          "digest": "9fd18acb6b6f66572b3e68bc321d280efd327c2d43947248e432b59a133dcb38"
+        },
+        "9-12.WC.14": {
+          "page": 69,
+          "digest": "fdd3f59f7bab764be1a14ec2b71c6a0d7e7a38a8abd7cd8510e6c369dc2c0784"
+        },
+        "9-12.WC.15": {
+          "page": 69,
+          "digest": "f898f7d69d39b4e4cc96fe1fe3329295a1fe58da449ffe6a99216bc0698b73fc"
+        },
+        "9-12.WC.16": {
+          "page": 69,
+          "digest": "0a3569227a55c3e198fcbf2437827ea6a5719fc2f19e17b88409aad515cf4338"
+        },
+        "9-12.WC.17": {
+          "page": 69,
+          "digest": "ef9ac9c5bd3cd3906f0c2eeacd52a89722ae9f7c718d86af93b86b5b7073fea2"
+        },
+        "9-12.WC.18": {
+          "page": 69,
+          "digest": "90ef83ea309c2f3d62ed5c2f8682086971d5f63ea025802396c46145dae7f392"
+        },
+        "9-12.WC.19": {
+          "page": 69,
+          "digest": "915029c7327ffca8822660dca50d3ac148fb9e8c39708aae38eae511636b1bcd"
+        },
+        "9-12.WC.20": {
+          "page": 70,
+          "digest": "7e8b5c07094c4fe2fac5396e82c334d803e729ff6ad5a1c5d532fa98a02d1d2f"
+        },
+        "9-12.WC.21": {
+          "page": 70,
+          "digest": "e1f88def63b855e002a4c8c05a7c2346d005a9dfc734ad701b7a3b2f380951c2"
+        },
+        "9-12.WC.22": {
+          "page": 70,
+          "digest": "413b063d919636b008f4c0b4f9a7252d72648f2e16a289a49c982961b9a60ca1"
+        },
+        "9-12.WC.23": {
+          "page": 70,
+          "digest": "64f30c73b68912fdd5fbd80875440389812b656ac1c5e23f72800a1a69f0ee70"
+        },
+        "9-12.WC.24": {
+          "page": 70,
+          "digest": "878eb2d09e5cfd7fb77da4362f397fc5b3276dbdfadb4e8db4481a51d2c1c000"
+        },
+        "9-12.WC.25": {
+          "page": 70,
+          "digest": "4938fd68be7345ed41ebf963390ca2f74441ca5ca712f3722edb8e9f7719dd1a"
+        },
+        "9-12.WC.26": {
+          "page": 70,
+          "digest": "9004162005df24f09cd7db4f50f7269d1eaa3603c46ad505a67de49f64b7ed87"
+        },
+        "9-12.WC.27": {
+          "page": 70,
+          "digest": "591cd2b5170c81775cd4731b9364a347f728fa70093da780915cc5c7297634d5"
+        },
+        "9-12.WC.28": {
+          "page": 70,
+          "digest": "ce29c6cf2f0db54c533068a6afc7031a76461fad444faba99066a824c783f097"
+        },
+        "9-12.WC.29": {
+          "page": 70,
+          "digest": "c729e1e1e8a8ab075794515149b5eb87e163b270de8ba1e1b2cb3804d64d529a"
+        },
+        "9-12.WC.30": {
+          "page": 70,
+          "digest": "04791184e49eea89c444f1c7b80e4c0a38de5bdbe76d06f2416390bb306f4091"
+        },
+        "9-12.WC.31": {
+          "page": 71,
+          "digest": "dca2c1cd64501f2a4fa685a8210f9fdefea5d9be11e716e8900f73fb5776ed73"
+        },
+        "9-12.WC.32": {
+          "page": 71,
+          "digest": "e3c69081b84d5fb31f83e9c48da65f19818ed5b93456509dad72a7594e981be3"
+        },
+        "9-12.WC.33": {
+          "page": 71,
+          "digest": "506bab9ba2b7f3a513b93c04ce220b26296c24cdf4f3cc07886649580e530f9e"
+        },
+        "9-12.WC.34": {
+          "page": 71,
+          "digest": "4b818e7e5ec33d4d8216339e5407fdfe764c07a547c163751c867b5d3af00ca8"
+        },
+        "9-12.WC.35": {
+          "page": 71,
+          "digest": "c2a4c5fa622111a3973c72ac8920713a812d175309bf75e3effc79246a5fb330"
+        },
+        "9-12.WC.36": {
+          "page": 71,
+          "digest": "9e8d1ff401107874f0044b301b15422821d603e2592bf836b42fb9c5cf658620"
+        },
+        "9-12.WC.37": {
+          "page": 71,
+          "digest": "b4d4bbbc77b168db1ac83cdcaed6a1ee901f2a12ac68ad1580747c9276bf03ee"
+        },
+        "9-12.WC.38": {
+          "page": 71,
+          "digest": "fed5df5d18986294e2407262f6601479e5c9f6ee9a7dc95eb1e7a3731b54a3b7"
+        },
+        "9-12.WC.39": {
+          "page": 71,
+          "digest": "76bae7d3c4b8d54f96ffe710993446f7b8008225b6c1ab28e4eb3c518e47c4ec"
+        },
+        "9-12.WC.40": {
+          "page": 71,
+          "digest": "c71832b4a652df661f2d17623cbe0e7f02d8c68f703cfda281569a1ca2e7326a"
+        },
+        "9-12.WC.41": {
+          "page": 72,
+          "digest": "d373ce0662b6d13386f3f7395043573520710e5108f4554b17db6d24585cc02f"
+        },
+        "9-12.WC.42": {
+          "page": 72,
+          "digest": "95087080162b16a485ab3c5448fb93c75f7ab0b80e8dc91d7ac7a02c379d722b"
+        },
+        "9-12.WC.43": {
+          "page": 72,
+          "digest": "6637e3a7c89b6337ff0c56d93335ea3b17cfe8a3076724fe5da6a93ee80817ed"
+        },
+        "9-12.WC.44": {
+          "page": 72,
+          "digest": "75e676399af93e3744f27cfcafa4b535c714323125a347247f1cae5f6cdaf0a9"
+        },
+        "9-12.WC.45": {
+          "page": 72,
+          "digest": "fb01d33ae8c1f101cb44e776437502a8252f6fca84b75b24a12f32182def3dd5"
+        },
+        "9-12.WC.46": {
+          "page": 72,
+          "digest": "fdcd0d556d149471ab020d2130861fe65327a4fe66d417fddd7313562f03d733"
+        },
+        "9-12.WC.47": {
+          "page": 72,
+          "digest": "bd841c9797746df7d2122891dca8917dbf8a571e03b65d4da6828fc5d6a161c2"
+        },
+        "9-12.WC.48": {
+          "page": 72,
+          "digest": "72ccf1ac731684b15fb3a4e811ff7ba423bd9e0bf1f9f0fb497dfe4dd3462bb2"
+        },
+        "9-12.WC.49": {
+          "page": 72,
+          "digest": "1f1b4ac351a8669396c836c565c9d701bd8bbaf312fd629b6183b26a2755a48d"
+        }
+      }
+    }
+  }
+}

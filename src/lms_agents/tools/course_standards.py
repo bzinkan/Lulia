@@ -98,6 +98,10 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
                        high_school=True) if state else []
     evidence = None
     indiana_course = state == "IN" and subject in ("Science", "Social Studies")
+    idaho_course = state == "ID" and subject == "Social Studies"
+    if include_available and idaho_course and rows:
+        from src.lms_agents.tools.idaho_course_evidence import review as review_idaho
+        evidence = review_idaho(course["name"], rows, ids, subject=subject, grade=course["grade_level"])
     if include_available and indiana_course and rows:
         from src.lms_agents.tools.indiana_course_evidence import review
         evidence = review(course["name"], rows, ids, subject=subject)
@@ -176,7 +180,7 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
                         updates[old["standard_id"]] = {**change, "description": new["description"]}
             result["course_evidence"] = {**evidence, "pages": visible, "updates": updates}
             result["suggested_standard_ids"] = list(visible)
-        elif state_rows and indiana_course:
+        elif state_rows and (indiana_course or idaho_course):
             # A strand named Economics can belong to Indiana Studies. An
             # unrecognized course name requires a manual choice.
             result["suggested_standard_ids"] = []

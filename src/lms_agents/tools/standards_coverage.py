@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from src.lms_agents.tools.grade_levels import grade_label, grade_span, grade_to_int
 from src.lms_agents.tools.standards_sources import (
-    PUBLICATIONS, REFERENCE, SOURCE_HOLDS, canonical_code, comparison, wording_digest,
+    PUBLICATIONS, REFERENCE, SOURCE_HOLDS, canonical_code, comparison, page_hold, wording_digest,
 )
 
 
@@ -163,12 +163,17 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
     extra = set(publication.get("unexpected", ()))
     blocked = set(review.get("conflicting_codes", ()))
     checks = {}
+    pages = {}
     for row in standards:
         code = row["code"]
         if row.get("tier") != "state" or row.get("state_code") != state:
             continue
+        if note := page_hold(row):
+            pages[code] = note
         if code_key(code) in blocked:
             checks[code] = "conflict"
+        elif note:
+            checks[code] = "review"
         elif canonical_code(code) in contested:
             checks[code] = "sources"
         elif canonical_code(code) in held:
@@ -177,6 +182,8 @@ def classroom_coverage(state, grade, subject, standards, *, course=None, conflic
             checks[code] = "wording"
         elif canonical_code(code) in extra:
             checks[code] = "other"
+    if pages:
+        review["review_pages"] = pages
     return {**review, "code_checks": checks} if checks else review
 
 
@@ -210,7 +217,7 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
     edition = str(record.get("edition") or "").strip()
     value = digest(state, grade, subject, standards, url, edition)
     base.update(status="unverified", digest=value)
-    if source_matches:
+    if source_matches or (not course and any(page_hold(r) for r in standards)):
         # A comparison may guide new work but it never authorizes a mixed import.
         return base
     # An exact list of codes is necessary but never sufficient. Reviews for

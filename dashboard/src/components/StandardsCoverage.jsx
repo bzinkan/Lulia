@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react';
-import { coverageLine, publicationDetails, publicationLine, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
+import { coverageLine, publicationDetails, publicationLine, reviewPages, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
 
 function SourceLink({ href, children }) {
   return (
@@ -13,6 +13,31 @@ function SourceLink({ href, children }) {
 }
 
 export function PublicationLinks({ review }) {
+  const pages = reviewPages(review);
+  return (
+    <>
+      <StatePublication review={review} />
+      {pages.length > 0 && (
+        <details className="my-2 rounded-lg border border-amber-800/25 bg-[#fffaed] px-3 py-2 text-[#603910]">
+          <summary className="cursor-pointer font-bold">Check grade and wording ({pages.length})</summary>
+          <ul className="divide-y divide-amber-800/20">
+            {pages.map(({ code, label, href, page, related }) => (
+              <li key={code} className="py-2 break-words">
+                <strong>{code}</strong> · {label}
+                <div className="flex flex-wrap gap-x-4">
+                  <SourceLink href={href}>{code} · PDF page {page}</SourceLink>
+                  {related && <SourceLink href={related}>{code} · Related guide</SourceLink>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+function StatePublication({ review }) {
   const details = publicationDetails(review);
   if (!details) {
     const guide = stateGuidance(review);

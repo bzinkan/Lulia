@@ -65,6 +65,8 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
   }
 
   const evidence = data?.course_evidence;
+  const idaho = evidence?.state === 'ID';
+  const agency = idaho ? 'Idaho' : 'Indiana';
   const { rows: matches, suggested } = data ? visibleCourseChoices(data, query, matchesOnly, courseOnly) : { rows: [], suggested: [] };
   const { current } = data ? courseChoices(data) : {};
   const reviewCount = Object.keys(evidence?.updates || {}).length;
@@ -99,8 +101,8 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
             {replacingNational && <p className="text-sm">This course currently uses {data.framework_name}. Saving state standards replaces its national selections.</p>}
             {data.available_standards.length > 0 && <>
               {evidence && (
-                <section aria-label="Indiana course publication" className="rounded-xl border border-green-900/20 bg-[#EEF4EA] p-4 text-[#193E34]">
-                  <h3 className="font-bold">{evidence.course} · Indiana {evidence.edition}</h3>
+                <section aria-label={agency + ' course publication'} className="rounded-xl border border-green-900/20 bg-[#EEF4EA] p-4 text-[#193E34]">
+                  <h3 className="font-bold">{evidence.course} · {agency} {evidence.edition}</h3>
                   <p className="mt-1 text-sm">
                     {matchCount} of {evidence.publication_count} published standards match the code and wording here.
                     {evidence.implementation && <> These are review suggestions for {evidence.implementation}.</>}
@@ -109,11 +111,28 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                   </p>
                   <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm font-bold underline underline-offset-4">
                     <a href={evidence.url} target="_blank" rel="noopener noreferrer">Course PDF</a>
-                    {evidence.course_codes && evidence.info_url && <a href={evidence.info_url} target="_blank" rel="noopener noreferrer">Indiana science standards</a>}
+                    {evidence.course_codes && evidence.info_url && <a href={evidence.info_url} target="_blank" rel="noopener noreferrer">
+                      {idaho ? 'Idaho content standards' : 'Indiana science standards'}
+                    </a>}
                     {evidence.guide_url && <a href={evidence.guide_url} target="_blank" rel="noopener noreferrer">Compare 2023 and 2026</a>}
                     {evidence.adoption_url && <a href={evidence.adoption_url} target="_blank" rel="noopener noreferrer">Adoption notice</a>}
                     {evidence.schedule_url && <a href={evidence.schedule_url} target="_blank" rel="noopener noreferrer">Implementation dates</a>}
                   </div>
+                  {idaho && <details className="mt-2 text-sm">
+                    <summary className="cursor-pointer py-2 font-bold">See all printed codes · Grades {evidence.grade_band.replace('-', '–')}</summary>
+                    <p>Open a page to compare wording. A code missing from your class list needs manual review.</p>
+                    <ul className="mt-2 max-h-52 overflow-y-auto divide-y divide-green-900/15" tabIndex={0}>
+                      {Object.entries(evidence.course_codes).map(([code, location]) => (
+                        <li key={code} className="flex flex-wrap items-center justify-between gap-x-2 py-1">
+                          <strong>{code}</strong>
+                          <a href={evidence.url + '#page=' + location.page} target="_blank" rel="noopener noreferrer"
+                            aria-label={code + ', PDF page ' + location.page} className="inline-flex min-h-10 items-center font-bold underline">
+                            {location.through ? 'Pages ' + location.page + '–' + location.through : 'Page ' + location.page}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>}
                   {evidence.held_count > 0 && <p className="mt-2 text-sm">
                     {evidence.held_count === 1 ? 'One entry needs' : evidence.held_count + ' entries need'} review because the course PDF and comparison guide differ.
                     {' '}Check the code and wording before selecting these entries manually.
@@ -171,7 +190,7 @@ export default function CourseStandards({ classId, courseName, state, onSaved, l
                         <small className="block">{row.framework_name}</small>
                         {printed?.essential && <small className="block font-bold text-[#21553F]">Essential in {evidence.course}</small>}
                         {printed && !evidence.pages?.[id] && <small className="block font-bold text-[#79431F]">
-                          {printed.shared ? 'Several courses use this code.' : 'Code found.'} Check wording on page {printed.page}.
+                          {printed.shared ? (idaho ? 'Wording appears under more than one code.' : 'Several courses use this code.') : 'Code found.'} Check wording on page {printed.page}.
                         </small>}
                         {evidence?.pages?.[row.standard_id] && <small className="block font-bold text-[#21553F]">
                           Matches the course PDF · page {evidence.pages[row.standard_id]}
