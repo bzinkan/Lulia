@@ -48,6 +48,10 @@ from scripts.standards_hawaii_social import hawaii_social
 from scripts.standards_ks_social import kansas_social
 from scripts.standards_ar_social import arkansas_social
 from scripts.standards_oregon_courses import high_school_math, oregon_ela
+from scripts.standards_wa_ela import washington_ela
+from scripts.standards_wyoming_math import wyoming_math
+from scripts.standards_mt_ela import montana_ela
+from scripts.standards_maine_social import maine_social
 from scripts.standards_illinois import ILLINOIS_READERS
 from scripts.standards_minnesota import MINNESOTA_READERS
 from scripts.standards_gulf import GULF_READERS
@@ -822,6 +826,10 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    ("ME", "Social Studies"): maine_social,
+    ("MT", "ELA"): montana_ela,
+    ("WY", "Math"): wyoming_math,
+    ("WA", "ELA"): washington_ela,
     ("OR", "ELA"): oregon_ela,
     ("AR", "Social Studies"): arkansas_social,
     ("KS", "Social Studies"): kansas_social,

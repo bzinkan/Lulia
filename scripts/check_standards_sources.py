@@ -38,6 +38,11 @@ def checked_statements(name, path):
         if hashlib.sha256(companion).hexdigest() != publication.companion_sha256:
             raise ValueError("Washington math PDF changed. Check both state publications.")
         check_companion(rows, companion, SOURCE_REVIEW[name])
+    if name == "wa-ela-2026":
+        from scripts.standards_wa_ela import check_ela_companion
+        from src.lms_agents.tools.standards_sources import SOURCE_REVIEW
+
+        check_ela_companion(rows, path.with_suffix(".pdf").read_bytes(), SOURCE_REVIEW[name])
     observed = {grade: {canonical_code(code): wording_digest(text) for code, text in group.items()}
                 for grade, group in rows.items()}
     if observed != publication.wording:

@@ -240,6 +240,68 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    "mt-ela-1-2011": frozenset({
+        "RF.1.1", "RF.1.2", "W.1.7",
+    }),
+    "mt-ela-2-2011": frozenset({
+        "RW.2.1", "RW.2.2", "RW.2.3", "RW.2.5",
+        "RW.2.6", "RW.2.7", "RW.2.8",
+    }),
+    "mt-ela-3-2011": frozenset({
+        "L.3.3", "RF.3.4A", "RF.3.4B", "RF.3.4C",
+        "RF.3.4D", "RI.3.5",
+    }),
+    "mt-ela-4-2011": frozenset({
+        "SL.4.1", "SL.4.6", "W..4.1", "W..4.10",
+        "W..4.2", "W..4.3", "W..4.4", "W..4.5",
+        "W..4.6", "W..4.7", "W..4.8", "W..4.9",
+    }),
+    "mt-ela-5-2011": frozenset({
+        "L.5.6", "SL.5.6",
+    }),
+    "mt-ela-6-2011": frozenset({
+        "L.6.2", "L.6.3", "L.6.4", "L.6.5",
+        "L.6.6", "SL.6.4",
+    }),
+    "mt-ela-7-2011": frozenset({
+        "L.7.3", "L.7.4", "L.7.5", "L.7.6",
+        "RW.7.1", "RW.7.10", "RW.7.2", "RW.7.3",
+        "RW.7.4", "RW.7.5", "RW.7.6", "RW.7.7",
+        "RW.7.8", "RW.7.9",
+    }),
+    "mt-ela-8-2011": frozenset({
+        "L.8.3", "L.8.4", "L.8.5", "L.8.6",
+        "RW.8.1", "RW.8.10", "RW.8.2", "RW.8.3",
+        "RW.8.4", "RW.8.5", "RW.8.6", "RW.8.7",
+        "RW.8.8", "RW.8.9",
+    }),
+    "mt-ela-11-12-2011": frozenset({
+        "L.11-12.4", "L.11-12.5", "RL.11-12.1", "RL.11-12.10",
+        "RL.11-12.2", "RL.11-12.3", "RL.11-12.4", "RL.11-12.5",
+        "RL.11-12.6", "RL.11-12.7", "RL.11-12.9",
+    }),
+    "wa-ela-2026": frozenset({
+        "ELA.1.R.2", "ELA.1.R.3", "ELA.1.RML.5", "ELA.1.W.1",
+        "ELA.11-12.L.1", "ELA.11-12.L.3", "ELA.11-12.R.1", "ELA.11-12.R.4",
+        "ELA.11-12.R.5", "ELA.11-12.R.6", "ELA.11-12.RML.1", "ELA.11-12.RML.4",
+        "ELA.11-12.RML.5", "ELA.11-12.SLDF.1", "ELA.11-12.SLDF.2", "ELA.11-12.SLDF.3",
+        "ELA.11-12.SLDF.4", "ELA.11-12.SLDF.5", "ELA.11-12.W.2", "ELA.11-12.W.3",
+        "ELA.11-12.W.4", "ELA.11-12.W.5", "ELA.2.L.4", "ELA.2.R.3",
+        "ELA.2.R.4", "ELA.2.RML.5", "ELA.2.SLDF.1", "ELA.3.L.1",
+        "ELA.3.L.2", "ELA.3.L.3", "ELA.3.R.3", "ELA.3.R.5",
+        "ELA.3.RML.2", "ELA.3.SLDF.1", "ELA.3.W.3", "ELA.4.L.3",
+        "ELA.4.R.3", "ELA.4.R.4", "ELA.4.RML.2", "ELA.5.L.3",
+        "ELA.5.RML.2", "ELA.5.W.3", "ELA.6.L.4", "ELA.6.R.4",
+        "ELA.6.RML.5", "ELA.6.W.3", "ELA.6.W.5", "ELA.7.L.1",
+        "ELA.7.R.6", "ELA.7.RML.4", "ELA.7.RML.5", "ELA.7.W.5",
+        "ELA.8.R.1", "ELA.8.R.6", "ELA.8.RML.5", "ELA.8.SLDF.3",
+        "ELA.8.SLDF.5", "ELA.8.W.2", "ELA.8.W.5", "ELA.9-10.L.1",
+        "ELA.9-10.L.4", "ELA.9-10.R.6", "ELA.9-10.RML.2", "ELA.9-10.RML.4",
+        "ELA.9-10.RML.5", "ELA.9-10.SLDF.1", "ELA.9-10.SLDF.2", "ELA.9-10.W.2",
+        "ELA.9-10.W.3", "ELA.9-10.W.5", "ELA.K.L.5", "ELA.K.R.1",
+        "ELA.K.R.3", "ELA.K.R.4", "ELA.K.RML.1", "ELA.K.SLDF.4",
+        "ELA.K.W.1",
+    }),
     "ar-social-2022": frozenset({
         "E.1.3.7E.G.,", "H.1.4.4", "H32.7.7", *(f"G.1.5.{i}" for i in range(1, 8)),
     }),
