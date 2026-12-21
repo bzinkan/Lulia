@@ -56,9 +56,9 @@ _LAYOUTS = {
 def _benchmark(area, pages):
     sections, bottom = _LAYOUTS[area]
     for topic, (first, last, count) in enumerate(sections, 1):
-        for grade, low, high in (("3", 0, 195), ("6", 195, 385)):
+        for grade, low, high in (("3", 0, 195), ("6", 195, 385), ("9", 385, 572), ("12", 572, 800)):
             prefix = f"{area}.{topic}.{grade}."
-            if not any(text.startswith(prefix) for x, y, text in pages[first - 1]):
+            if not any(low <= x < high and text.startswith(prefix) for x, y, text in pages[first - 1]):
                 raise ValueError(f"Missing column {prefix}")
             groups = []
             for n in range(first, last + 1):
@@ -74,23 +74,33 @@ def _benchmark(area, pages):
             if len(groups) != count:
                 raise ValueError(f"Missing entries {prefix} {len(groups)}")
             for i, parts in enumerate(groups):
-                text = " ".join(" ".join(parts).split()).replace("¾", "•")
+                # Join line-wrapped compounds without changing internal spaces
+                # in phrases such as "short- and long-term".
+                joined = "\n".join(parts).replace("-\n", "-")
+                text = " ".join(joined.split()).replace("¾", "•")
                 yield (grade,), prefix + chr(65 + i), text
 
 
 def _economics(pages):
-    for grade, low, high, band in (("3", 289, 308, "3-5"), ("6", 410, 430, "6-8")):
+    # Only attach economics to lists with the other three benchmark
+    # subjects. Preserve the complete band label in every economics code.
+    for grades, low, high, band in (
+        (("3",), 289, 308, "3-5"), (("6",), 410, 430, "6-8"), (("9", "12"), 560, 581, "9-12"),
+    ):
         for page in pages[2:]:
             cells = []
             for x, y, text in sorted(page, key=lambda v: (v[1], v[0])):
-                if not (low <= x <= high and 120 < y < 550) or text == "Intentionally blank":
+                # Continuations on pages 4–9 begin at y=97 or y=116.
+                if not (low <= x <= high and 90 < y < 550) or text == "Intentionally blank":
                     continue
                 if re.fullmatch(r"6\.[1-4]\." + band + r"\.[A-Z]", text):
                     cells.append((text, []))
-                elif cells:
+                elif text.startswith("6.") or not cells:
+                    raise ValueError(f"Unexpected economics entry in {band}")
+                else:
                     cells[-1][1].append(text)
             for code, parts in cells:
-                yield (grade,), code, " ".join(parts).replace("decision- making", "decision-making")
+                yield grades, code, " ".join(parts).replace("decision- making", "decision-making")
 
 
 def pennsylvania_social(body):
@@ -105,8 +115,9 @@ def pennsylvania_social(body):
             with pymupdf.open(stream=data, filetype="pdf") as pdf:
                 pages = [list(_lines(page)) for page in pdf]
             output.extend(_economics(pages) if area == "6" else _benchmark(area, pages))
-    if (Counter(g[0] for g, _, _ in output) != {"3": 85, "6": 95}
-            or len({code for _, code, _ in output}) != 180
+    counts = Counter(grade for grades, _, _ in output for grade in grades)
+    if (counts != {"3": 88, "6": 100, "9": 102, "12": 102}
+            or len({code for _, code, _ in output}) != 353
             or any(len(text) < 16 for _, _, text in output)):
         raise ValueError("Incomplete Pennsylvania social studies benchmark table")
     return output

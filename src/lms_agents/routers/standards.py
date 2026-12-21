@@ -121,20 +121,26 @@ async def query_standards(
     conditions = ["f.is_active = true", OWN_STANDARDS_SQL]
     params: list = [teacher_id]
 
+    subject_sql = "s.subject ILIKE %s"
     if subject:
-        conditions.append("s.subject ILIKE %s")
         params.append(standards_subject(subject) if tier == "state" else f"%{subject}%")
     recovered = {}
     if grade:
         gsql, gparams = grade_filter(grade) if tier == "state" else grade_overlap_sql("s.grade_level", grade)
         if tier == "state" and state_code and subject:
-            from src.lms_agents.tools.standards_recovery import early_rows
-            recovered = early_rows(cur, state_code.upper(), grade, standards_subject(subject))
-            if recovered:
-                gsql = f"({gsql} OR s.standard_id = ANY(%s::uuid[]))"
-                gparams = [*gparams, list(recovered)]
+            from src.lms_agents.tools.standards_recovery import additional_rows
+            recovered = additional_rows(cur, state_code.upper(), grade, standards_subject(subject))
+        if recovered:
+            # Recovered IDs carry both predicates. Keep ownership, framework,
+            # state, visibility, and text filters outside this disjunction.
+            gsql = f"(({subject_sql} AND {gsql}) OR s.standard_id = ANY(%s::uuid[]))"
+            gparams = [*gparams, list(recovered)]
+        elif subject:
+            conditions.append(subject_sql)
         conditions.append(gsql)
         params.extend(gparams)
+    elif subject:
+        conditions.append(subject_sql)
     if tier:
         conditions.append("f.tier = %s")
         params.append(tier)
@@ -170,8 +176,8 @@ async def query_standards(
     rows = cur.fetchall()
     if recovered:
         for row in rows:
-            if label := recovered.get(str(row["standard_id"])):
-                row["grade_level"] = label
+            if corrected := recovered.get(str(row["standard_id"])):
+                row["grade_level"], row["subject"] = corrected
 
     # Get total count for pagination
     cur.execute(

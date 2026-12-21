@@ -38,3 +38,36 @@ def test_lettered_standards_require_grade_header_and_sequence():
     pages[5] = [(86, 106, "5.1.3. GRADE 3"), (28, 158, "B. Orphan statement.")]
     with pytest.raises(ValueError, match="Unexpected letter"):
         list(_benchmark("5", pages))
+
+
+def test_economics_keeps_the_first_row_of_each_continuation_and_respects_bands():
+    pages = [[], [], [], [
+        (290.7, 97.2, "6.2.3-5.E"), (290.7, 111.5, "First elementary item."),
+        (411.2, 97.2, "6.2.6-8.E"), (411.2, 111.5, "First middle item."),
+        (567.9, 97.2, "6.2.9-12.E"), (567.9, 111.5, "First high school item."),
+    ], [(567.9, 115.7, "6.3.9-12.A"), (567.9, 130, "New section.")]]
+    assert list(_economics(pages)) == [
+        (("3",), "6.2.3-5.E", "First elementary item."),
+        (("6",), "6.2.6-8.E", "First middle item."),
+        (("9", "12"), "6.2.9-12.E", "First high school item."),
+        (("9", "12"), "6.3.9-12.A", "New section."),
+    ]
+    pages[-1][0] = (567.9, 115.7, "6.3.6-8.A")
+    with pytest.raises(ValueError, match="entry in 9-12"):
+        list(_economics(pages))
+
+
+def test_published_benchmarks_include_all_four_areas_without_inventing_grade_lists():
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS
+
+    codes = PUBLICATIONS["pa-social-2026"].codes
+    assert {k: len(v) for k, v in codes.items()} == {"3": 88, "6": 100, "9": 102, "12": 102}
+    assert {"6.2.3-5.E", "6.3.3-5.A", "6.3.3-5.F"} <= codes["3"]
+    assert {"6.1.6-8.E", "6.1.6-8.L", "6.2.6-8.E", "6.3.6-8.A", "6.3.6-8.F"} <= codes["6"]
+    assert codes["9"] & codes["12"] == {
+        f"6.{topic}.9-12.{letter}"
+        for topic, count in enumerate((13, 10, 9, 7), 1) for letter in "ABCDEFGHIJKLM"[:count]
+    }
+    for grade, entries in codes.items():
+        assert {code.split(".")[0] for code in entries} == {"5", "6", "7", "8"}
+        assert all(code.startswith("6.") or code.split(".")[2] == grade for code in entries)

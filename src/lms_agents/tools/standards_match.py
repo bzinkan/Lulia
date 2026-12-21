@@ -32,7 +32,7 @@ import os
 import re
 from typing import Any, Optional
 
-from src.lms_agents.tools.standards_recovery import public_grade
+from src.lms_agents.tools.standards_recovery import has_social_import, public_grade, social_copy
 from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_to_int
 
 log = logging.getLogger(__name__)
@@ -84,6 +84,8 @@ def resolve_standard_rows(
         return {}
     discipline = standards_subject(subject)
     scope = (state_code or "").strip().upper() or None
+    recover_social = has_social_import(scope, grade, discipline)
+    extra = "OR (f.tier = 'state' AND s.subject = 'Science')" if recover_social else ""
     cur.execute(
         f"""SELECT s.standard_id::text, s.framework_id::text, s.code, s.description, s.grade_level,
                    s.subject, s.domain, f.name AS framework_name, f.tier, f.state_code
@@ -92,7 +94,7 @@ def resolve_standard_rows(
                AND ((f.uploaded_by IS NULL AND (f.tier = 'national' OR (f.tier = 'state' AND f.state_code = %s)))
                     OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
                AND btrim(s.description) <> ''
-               AND (%s::text IS NULL OR lower(s.subject) = lower(%s)
+               AND (%s::text IS NULL OR lower(s.subject) = lower(%s) {extra}
                     OR (f.tier = 'custom' AND coalesce(s.subject, '') = ''))""",
         (sorted(set(wanted.values())), scope, teacher_id, discipline, discipline),
     )
@@ -102,6 +104,9 @@ def resolve_standard_rows(
             row = dict(row)
         else:
             row = dict(zip((field[0] for field in cur.description), row))
+        if recover_social and row["tier"] == "state" and row["subject"] == "Science":
+            if not (row := social_copy(row)):
+                continue
         row = public_grade(row)
         label = row.get("grade_level")
         if row["tier"] == "custom":

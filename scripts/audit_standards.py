@@ -4,13 +4,13 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from contextlib import closing
-from itertools import groupby
+from itertools import chain, groupby
 import json
 from pathlib import Path
 import sys
 
 from src.lms_agents.tools.curriculum_units import clean_standards
-from src.lms_agents.tools.standards_recovery import public_grade
+from src.lms_agents.tools.standards_recovery import public_grade, social_copy
 from src.lms_agents.tools.grade_levels import grade_span
 from src.lms_agents.tools.standards_batches import matches_readback
 from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, read_reviews, reviews, state_selection
@@ -74,6 +74,29 @@ def _catalog_grades(label):
     return GRADES[span[0]:span[1] + 1] if span else ()
 
 
+def subject_groups(rows):
+    """Read Science once and retain only the proved, misfiled public objectives until Social Studies."""
+    for (tier, state), region in groupby(rows, lambda r: (r["tier"], r.get("state_code"))):
+        pending = []
+        for subject, subset in groupby(region, lambda r: r.get("subject")):
+            if tier == "state" and subject == "Science" and state in {"IL", "OR"}:
+                yield (tier, state, subject), _collect_social(subset, pending)
+            elif subject == "Social Studies" and pending:
+                yield (tier, state, subject), chain(subset, pending)
+                pending = []
+            else:
+                yield (tier, state, subject), subset
+        if pending:
+            yield (tier, state, "Social Studies"), pending
+
+
+def _collect_social(rows, pending):
+    for row in rows:
+        if copy := social_copy(row):
+            pending.append(copy)
+        yield row
+
+
 def inventory(rows, receipts=None, *, include_codes=False):
     """Stream one state/discipline at a time. All inputs ordered by tier, state_code, subject."""
     receipts = reviews() if receipts is None else receipts
@@ -81,13 +104,20 @@ def inventory(rows, receipts=None, *, include_codes=False):
     batches = receipts.get("state_batches", {})
     batch_rows = defaultdict(list)
     excluded_state_rows = 0
-    def group(row):
-        return row["tier"], row.get("state_code"), row.get("subject")
+
+    def active_rows():
+        for row in rows:
+            if row.get("is_active", True) is not True:
+                continue
+            state = row.get("state_code")
+            batch = batches.get(state) if isinstance(batches, dict) and state and row["tier"] == "state" else None
+            if isinstance(batch, dict) and batch.get("framework_id") == row.get("framework_id"):
+                batch_rows[state].append(row)
+            yield row
 
     # A public fixture may include retired editions. The database query already
     # selects either active rows or an explicit candidate and omits this flag.
-    eligible = (row for row in rows if row.get("is_active", True) is True)
-    for (tier, state, subject), subset in groupby(eligible, group):
+    for (tier, state, subject), subset in subject_groups(active_rows()):
         if tier not in {"state", "national"}:
             continue
         if tier == "national":
@@ -100,10 +130,6 @@ def inventory(rows, receipts=None, *, include_codes=False):
         by_grade = defaultdict(list)
         unassigned = Counter()
         for row in subset:
-            if state and isinstance(batches, dict) and state in batches:
-                batch = batches[state]
-                if isinstance(batch, dict) and batch.get("framework_id") == row.get("framework_id"):
-                    batch_rows[state].append(row)
             row = public_grade(row)
             label = row.get("grade_level")
             grades = _catalog_grades(label) if subject in SUBJECTS else ()
