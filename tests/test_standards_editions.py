@@ -73,12 +73,22 @@ def test_pinned_scope_and_exclusions():
         "mt-ela-8-2011": 41,
         "mt-ela-11-12-2011": 41,
         "me-social-2019": 95,
+        "nv-math-k": 22,
+        "nv-math-1": 21,
+        "nv-math-2": 26,
+        "nv-math-3": 25,
+        "nv-math-4": 28,
+        "nv-math-5": 26,
+        "nv-math-6": 29,
+        "nv-math-7": 24,
+        "nv-math-8": 28,
+        "nv-ela-v1-3": 455,
         "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208,
         "ia-science-2025": 228, "ia-social-2026": 277, "mi-science-2015": 215,
         "dc-social-2023": 460, "mn-ela-2020": 490, "oh-science-2018": 74, "oh-social-2018": 166,
-        "nd-ela": 334, "nd-social": 89, "nj-social-2020": 263, "or-social-2024": 311,
+        "nd-ela": 334, "nd-social": 89, "nj-social-2020": 527, "or-social-2024": 311,
         "ct-social-2024": 342, "ma-science-2016": 152, "ri-social-2023": 160,
-        "tn-social-2017": 1024, "tn-math-2021": 231, "tn-ela-2019": 86, "tn-science-2022": 176,
+        "tn-social-2017": 1024, "tn-math-2021": 231, "tn-ela-2019": 168, "tn-science-2022": 176,
         "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151,
         "id-science-2022": 197, "id-social-2025": 137,
         "nc-ela-2017": 415, "ok-ela-2021": 732,
@@ -103,7 +113,7 @@ def test_pinned_scope_and_exclusions():
         "ar-math-2023": 290, "ms-social-2022": 110, "sc-ela-2024": 340,
         "sc-math-2025": 275, "sc-social-2019": 216,
         "mn-math-2007": 306, "wi-math-2021": 229,
-        "ny-ela-2017": 296, "ny-math-2017": 73, "ny-social-2017": 313,
+        "ny-ela-2017": 296, "ny-math-2017": 236, "ny-social-2017": 313,
         "mo-math-2016": 372, "mo-science-2016": 214, "mo-ela-2016": 857, "mo-social-2016": 256,
         "al-ela-2021": 464, "al-social-2024": 197,
         "nj-math-2023-k": 23, "nj-math-2023-1": 23, "nj-math-2023-2": 28,
@@ -501,9 +511,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1843
+    assert len(REFERENCE) == 1877
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 79504
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 81571
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "9", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

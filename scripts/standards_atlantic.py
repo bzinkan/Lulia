@@ -22,8 +22,7 @@ def _pages(body, ranges):
 
 
 def _nj_social(body):
-    # 6.1, 6.2 and 6.3 alternate with high school sections. The high school
-    # publication reuses two codes for different statements. Leave it out.
+    # K–8 only. The high school tables require both NJ publications.
     pending = None
     for lines in _pages(body, ((31, 52), (74, 79), (90, 95))):
         for x, text in lines:

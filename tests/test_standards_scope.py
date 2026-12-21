@@ -80,6 +80,25 @@ def test_owners_and_editions_are_scoped_in_the_actual_query(catalog):
     assert resolve(**here) == {}
 
 
+@pytest.mark.parametrize("grade,subject,code,prefix", [
+    ("2", "ELA", "W.2.2", "CCSS.ELA-Literacy."),
+    ("1", "Math", "1.G.A.3", "CCSS.Math.Content."),
+])
+def test_typed_state_hold_cannot_use_a_prefixed_alias(catalog, grade, subject, code, prefix):
+    catalog.conn.execute("INSERT INTO standards_frameworks VALUES ('NV','Nevada','state','NV',1,NULL)")
+    args = dict(teacher_id="teacher", state_code="NV", grade=grade, subject=subject)
+    catalog.add("N", "National version", grade, subject, prefix + code)
+    assert sm.resolve_standard_rows(catalog, [code], **args)[code]["tier"] == "national"
+    catalog.add("NV", "Imported version", grade, subject, prefix + code)
+    disputed = set()
+    found = sm.resolve_standard_rows(catalog, [code, prefix + code], disputed=disputed, **args)
+    assert disputed == {code}
+    assert list(found) == [prefix + code]
+    assert found[prefix + code]["description"] == "Imported version"
+    catalog.add("private", "Personal version", grade, subject, code)
+    assert sm.resolve_standard_rows(catalog, [code], **args)[code]["tier"] == "custom"
+
+
 def test_invalid_public_band_cannot_supply_a_borrowed_standard(catalog):
     catalog.add("OH-1", "Reversed legacy grade", grade="1-Pre-K")
     params = dict(teacher_id="teacher", state_code="OH", grade="9", subject="Math", allow_other_grade=True)

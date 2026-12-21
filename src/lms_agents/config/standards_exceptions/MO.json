@@ -22,5 +22,16 @@
     ],
     "agency_url": "https://dese.mo.gov/sites/g/files/zuston521/files/media/file/2021/04/curr-mls-standards-ss-k-12-sboe-2016.xlsx",
     "reason": "Missouri's Courses worksheet requires both a grade range and a course. Every 9–12 record identifies American History (AH), World History (WH) or Government (GV). Selecting one grade cannot determine which of the three course-specific lists applies."
+  },
+  {
+    "state": "MO",
+    "subject": "Social Studies",
+    "grades": [
+      "6",
+      "7",
+      "8"
+    ],
+    "agency_url": "https://dese.mo.gov/sites/g/files/zuston521/files/media/file/2021/04/curr-mls-standards-ss-k-12-sboe-2016.xlsx",
+    "reason": "Missouri's Courses worksheet assigns all 176 middle school entries to the 6–8 band and one of three courses. Columns C–E identify American History (AH), World History (WH) or Geography (GEO). A grade alone cannot identify the course taught locally."
   }
 ]

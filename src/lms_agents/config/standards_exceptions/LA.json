@@ -22,5 +22,17 @@
     ],
     "agency_url": "https://doe.louisiana.gov/docs/default-source/academic-curriculum/k-12-louisiana-student-standards-for-social-studies.pdf#page=1",
     "reason": "Louisiana's 2022 contents list grades through grade 8. The remaining sections cover high school Civics, United States History, World History and World Geography by course, without assigning these lists to specific high school grades."
+  },
+  {
+    "state": "LA",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://doe.louisiana.gov/docs/default-source/teacher-toolbox-resources/k-12-louisiana-student-standards-for-science.zip",
+    "reason": "Louisiana's science introduction on page 1 groups expectations by grade through 8 and by content area in high school. The state provides separate chemistry, physics, physical, life, earth and environmental science files. Select the area taught locally. Some identifiers occur in more than one file."
   }
 ]
