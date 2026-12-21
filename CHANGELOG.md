@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Review and accessibility checks** (2026-12-21). Check all three homepage preview modes with the keyboard and confirm that closing the preview returns focus. Record Moodle mobile submissions and grade corrections with two fictional learners.
+
 - **Math planning** (2026-12-21). See numbered Minnesota K–8 benchmarks and the missing Wisconsin sixth-grade fraction standard. Skip verified “Not applicable” entries on new Wisconsin math lists. Saved selections keep their original IDs.
 
 - **Class standards** (2026-12-21). Search a code across missing entries, wording differences and conflicting versions before planning. Compare Minnesota and Wisconsin math and South Carolina social studies with state documents. Separate repeated New Mexico outline numbers and Wisconsin alternate assessment levels from core science choices.

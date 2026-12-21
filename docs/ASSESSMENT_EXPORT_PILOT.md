@@ -34,7 +34,24 @@ Four more XML files (first sounds, food chains, unit rates and language directio
 
 **After correcting a mark, recheck visibility for the entire quiz.** With Moodle review marks disabled (`reviewmarks=0`), Moodle stored a provisional score immediately. The teacher marked and released a 1.5/2, then corrected it to 1/2. The correction hid the grade item for both learners until the teacher released it again. Confirm intended visibility before releasing. This check ran only inside the isolated local installation. It provides no evidence of remote grade transfers.
 
-The local tests exercise Moodle’s importer, permissions and scoring engine. Verify the full browser workflow, actual site policies and any external grade transfer in an authorized sandbox before expanding the pilot.
+### Browser submission and gradebook check
+
+On December 21, 2026, an isolated Moodle 5.3.2 site loaded four fictional two-question banks through the XML importer. Two fictional learners used Chromium to open the activities, choose answers, review the saved state and submit all four quizzes. The teacher used the Moodle report and correction screens. The site had no external network or exposed ports. All marks were scripted test values.
+
+| Quiz | First attempt | Classmate | Narrowest browser width |
+| --- | ---: | ---: | ---: |
+| First sounds | 2/2 | 1/2 | 390 px |
+| Food chains | 1/2 | 2/2 | 320 px |
+| Unit rates | 2/2 | 1/2 | 390 px |
+| Directions | 1/2 | 2/2 | 390 px |
+
+- All eight finished attempts matched quiz results, gradebook records and teacher CSV rows. Match each learner by the roster identifier and exclude the average row. Both fictional learners had the same display name.
+- On Food chains the teacher changed the second question from zero to half credit, then back to zero. The teacher CSV tracked the intermediate 1.5/2 and the corrected 1/2. Repeating the correction with both attempts present left the classmate at 2/2. The grade columns stayed hidden under this test policy. The learner could see completion with no score, answer key or repeat attempt.
+- At 320 and 390 CSS pixels, the Moodle page extended four pixels past the viewport. The directions and question blocks fit. Both choices per question were reachable when scrolled into view. Check fixed navigation and scrolling on the target theme and physical devices.
+
+The import and course setup were scripted. A CSV readback checks what the destination recorded. A transfer to another gradebook, teacher approval in a real class and school-specific access controls still require an authorized pilot.
+
+### School sandbox requirements
 
 The separate Moodle XML download is disabled by default. In an authorized test environment, set `LULIA_MOODLE_PILOT_TEACHERS` to the comma-separated IDs of participating teachers. The Canvas setting does not grant Moodle access. Removing access stops new downloads. Keep existing files private because they include answers.
 
