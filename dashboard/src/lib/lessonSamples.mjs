@@ -112,3 +112,13 @@ export function nextTab(key, current, count) {
     default: return null;
   }
 }
+
+// A worksheet can only be paired with another student copy. Keep teacher-only
+// formats out of the comparison even if an old selection survives a resize.
+export function sampleComparison(format, selected, sideBySide) {
+  const copies = ['student', 'ink', 'support'];
+  if (!copies.includes(format)) return null;
+  const alternate = copies.includes(selected) && !(sideBySide && selected === 'student')
+    ? selected : format === 'ink' ? 'ink' : 'support';
+  return sideBySide ? ['student', alternate] : [alternate];
+}

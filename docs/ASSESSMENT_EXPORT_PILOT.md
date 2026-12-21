@@ -97,3 +97,16 @@ The [Teams exporter](../src/lms_agents/tools/teams_quiz.py) creates a private ZI
 python -m pytest tests/test_assessment_handoffs.py tests/test_qti.py tests/test_moodle_xml.py tests/test_export_fidelity.py tests/test_quiz_transfer_references.py tests/test_google_forms_unit_sources.py -p no:cacheprovider
 node --test dashboard/tests/exportReview.test.mjs
 ```
+
+## Isolated Moodle gradebook rehearsal
+
+On December 21, 2026 a disposable Moodle 5.3.2 installation imported four two-question Lulia XML quizzes into separate hidden banks. Each included ungraded directions. In addition to 36 scoring patterns, two fictional learners with logins disabled submitted each quiz through Moodle's native question and attempt APIs. All eight persisted attempts passed through submitted and finished states. Sixteen responses were checked.
+
+For each quiz, verify these results before assessing a hosted integration.
+
+1. Read the two initial marks of 1 and 2 out of 2 from the gradebook by learner ID.
+2. Correct the first mark to 1.5 with a local gradebook override. Expect one new history entry and an unchanged second mark and history.
+3. Repeat the correction. Expect no duplicate grade or extra history entry.
+4. Resynchronize quiz grades. The override should remain 1.5 and the second mark 2. Recheck the original attempt scores and confirm the course, activities and grade items are hidden.
+
+All four cases passed. These checks used the local command line. A hosted submission, student login, teacher-approved Lulia transfer and external visibility check still require a designated fictional class.
