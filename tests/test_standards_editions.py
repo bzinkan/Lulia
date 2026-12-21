@@ -61,6 +61,18 @@ def test_pinned_scope_and_exclusions():
         "ar-social-2022": 360,
         "or-ela-2019": 557,
         "or-hs-math-2021": 55,
+        "wa-ela-2026": 275,
+        "wy-math-2023": 141,
+        "mt-ela-1-2011": 41,
+        "mt-ela-2-2011": 40,
+        "mt-ela-3-2011": 45,
+        "mt-ela-4-2011": 43,
+        "mt-ela-5-2011": 43,
+        "mt-ela-6-2011": 41,
+        "mt-ela-7-2011": 41,
+        "mt-ela-8-2011": 41,
+        "mt-ela-11-12-2011": 41,
+        "me-social-2019": 95,
         "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208,
         "ia-science-2025": 228, "ia-social-2026": 277, "mi-science-2015": 215,
         "dc-social-2023": 460, "mn-ela-2020": 490, "oh-science-2018": 74, "oh-social-2018": 166,
@@ -489,9 +501,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1794
+    assert len(REFERENCE) == 1843
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 78361
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 79504
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "9", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

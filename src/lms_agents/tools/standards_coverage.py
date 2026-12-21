@@ -60,8 +60,36 @@ def digest(state, grade, subject, standards, source_url="", edition=""):
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def _prose_spacing(text):
+    # Restrict punctuation folding to apostrophes inside words and a
+    # detached final period after a word. Primes, quotes and decimals stay exact.
+    text = re.sub(r"(?<=[a-zA-Z])’(?=[a-z])", "'", text)
+    return re.sub(r"(?<=[a-z]) +\.$", ".", text)
+
+
+def _same_printed_words(first, texts):
+    # Only the documented pairs within the named strand and grade. Never
+    # remove spaces, dashes, or other operators throughout an expression.
+    pairs = {
+        ("ID", "Math", "5", "5.MD.C"): ("Geometric measurement: Understand concepts", "Geometric measurement: understand concepts"),
+        ("ID", "Math", "8", "8.G.A"): ("trans- parencies", "transparencies"),
+        ("ID", "Science", "4", "LS1-4-2"): ("differentways.", "different ways."),
+        ("RI", "Math", "1", "1.G.A.2"): ("quarter- circles", "quarter-circles"),
+        ("RI", "Math", "K", "K.CC.B.5"): ("number from 1—20,", "number from 1–20,"),
+        ("LA", "Math", "K", "K.NBT.A"): ("numbers 11—19 to", "numbers 11–19 to"),
+        ("PA", "Math", "6", "M06.A-N.3.1.2"): ("– ( – 3) = 3;", "–(–3) = 3;"),
+        ("MO", "Math", "5", "5.GM.A"): ("two- and three- dimensional", "two-and three-dimensional"),
+    }
+    key = (first["state_code"], first["subject"], first["grade_level"],
+           first["code"].removeprefix("CCSS.Math.Content."))
+    if key not in pairs:
+        return False
+    before, after = pairs[key]
+    return any(text.count(before) == 1 and text.replace(before, after) in texts for text in texts)
+
+
 def same_public_prose(rows):
-    """Ignore a final full stop on copies of the same prose within one public strand.
+    """Recognize narrowly equivalent printed copies in the same public strand.
 
     Keep literal spelling, scope, internal punctuation, quotations, numeric
     endings and all review fingerprints exact. Never rewrite the chosen row.
@@ -69,9 +97,20 @@ def same_public_prose(rows):
     if len(rows) < 2:
         return False
     first = rows[0]
-    scope = ("state_code", "subject", "grade_level", "code", "framework_id", "domain")
-    if not all(str(first.get(k) or "").strip() for k in scope):
+    scope = ("state_code", "subject", "grade_level", "framework_id")
+    if not all(str(first.get(k) or "").strip() for k in (*scope, "domain")):
         return False
+    if not first.get("code") or any(not r.get("domain") or not r.get("code") for r in rows):
+        return False
+    domains = {_prose_spacing(" ".join(r["domain"].split())) for r in rows}
+    if len(domains) != 1:
+        return False
+    codes = {r["code"] for r in rows}
+    if len(codes) != 1:
+        # A Common Core prefix may accompany only the documented pairs below.
+        plain = first["code"].removeprefix("CCSS.Math.Content.")
+        if first["subject"] != "Math" or codes != {plain, "CCSS.Math.Content." + plain}:
+            return False
     from src.lms_agents.tools.standards_sources import source_disagreement
 
     texts = set()
@@ -83,6 +122,10 @@ def same_public_prose(rows):
         texts.add(" ".join((row.get("description") or "").split()))
     if len(texts) != 2:
         return False
+    if len(codes) > 1:
+        return _same_printed_words(first, texts)
+    if len({_prose_spacing(text) for text in texts}) == 1 or _same_printed_words(first, texts):
+        return True
     short, long = sorted(texts, key=len)
     return long == short + "." and len(short.split()) >= 5 and bool(re.search(r" [a-z]{4,}$", short))
 

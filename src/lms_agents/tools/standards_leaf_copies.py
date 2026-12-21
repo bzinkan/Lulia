@@ -2,6 +2,7 @@
 import re
 
 from src.lms_agents.tools.grade_levels import grade_label, grade_span
+from src.lms_agents.tools.standards_grade_copies import GRADE_EDITIONS, grade_choice, grade_copies
 from src.lms_agents.tools.standards_sources import (
     PUBLICATIONS, REFERENCE, SOURCE_HOLDS, wording_digest,
 )
@@ -35,6 +36,8 @@ def printed_copies(state, grade, subject, candidates):
     """Possible exact copies, never a choice without the complete grade tree."""
     grade = grade_label(grade)
     name = REFERENCE.get((state, grade, subject))
+    if name in GRADE_EDITIONS:
+        return grade_copies(name, state, grade, subject, candidates)
     if name not in _PINNED or grade not in {"9", "10", "11", "12"}:
         return []
     source = PUBLICATIONS[name]
@@ -126,6 +129,8 @@ def _tn_course(paths, old):
 
 
 def _confirmed(state, copies, group, by_id, parents):
+    if state in {"OH", "IN", "TN", "KS", "LA"} and copies[0]["subject"] != "Social Studies":
+        return grade_choice(state, copies, group, by_id, parents)
     if any(str(r["standard_id"]) in parents for r in copies):
         return None
     paths = [_path(r, by_id) for r in copies]
@@ -158,7 +163,8 @@ def _confirmed(state, copies, group, by_id, parents):
 
 
 def repeated_leaf_choices(state, grade, subject, rows, variants):
-    if REFERENCE.get((state, grade_label(grade), subject)) not in _PINNED:
+    name = REFERENCE.get((state, grade_label(grade), subject))
+    if name not in _PINNED and name not in GRADE_EDITIONS:
         return {}
     by_id = {str(r["standard_id"]): r for r in rows if r.get("standard_id")}
     if len(by_id) != len(rows):
