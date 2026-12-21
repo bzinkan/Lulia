@@ -1,3 +1,5 @@
+import { STATE_NAME } from './usStates.js';
+
 // What a teacher is told about standards when they pick their state: at sign-up, in onboarding and in Settings.
 //
 // The note used to promise "<State> state standards" to every teacher, though Lulia holds only some states' lists.
@@ -42,9 +44,12 @@ export function savedWithoutStandards(name) {
 
 /** A state-wide catalog is separate from the edition used by a specific class. */
 export function coverageLine(review) {
+  const state = STATE_NAME[String(review?.key || review?.state_code || '').split('/')[0].toUpperCase()];
+  const owner = state ? `${state}'s` : "your state's";
   switch (review?.status) {
     case 'verified': return `Verified against the ${review.edition} edition`;
-    case 'unverified': return 'State standards · Edition review pending';
+    case 'spot_checked': return `Spot-checked against ${owner} published ${review.edition || review.publication?.edition || 'standards'}`;
+    case 'unverified': return `Not yet checked against ${owner} published standards`;
     case 'national_fallback': return 'National standards used for this class';
     case 'custom': return 'Your uploaded standards';
     case 'ambiguous': return 'Some codes have conflicting editions or wording. Check the source before using them.';
@@ -80,10 +85,10 @@ function sourceLink(value) {
 
 /** A state may provide a comparison document even if this class uses a national list. */
 export function publicationDetails(review) {
-  if (!['unverified', 'verified', 'ambiguous', 'national_fallback', 'unavailable'].includes(review?.status)) return null;
+  if (!['unverified', 'verified', 'spot_checked', 'ambiguous', 'national_fallback', 'unavailable'].includes(review?.status)) return null;
   const publication = review.publication;
   const agency = sourceLink(publication?.info_url);
-  const source = sourceLink(publication?.source_url) || (review.status === 'verified' ? sourceLink(review.source_url) : '');
+  const source = sourceLink(publication?.source_url) || (['verified', 'spot_checked'].includes(review.status) ? sourceLink(review.source_url) : '');
   const transition = publication?.transition || '';
   if (!source && !agency && !transition) return null;
   const file = source && new URL(source).pathname.match(/\.(pdf|xlsx|docx|zip|csv)$/i);
@@ -101,6 +106,11 @@ export function publicationDetails(review) {
 /** Adoption notes are guidance only. They never establish a match to an imported edition. */
 export function stateGuidance(review) {
   if (review?.publication || !['unverified', 'ambiguous', 'national_fallback', 'unavailable'].includes(review?.status)) return null;
+  const hint = review.agency_note;
+  const url = sourceLink(hint?.url);
+  if (url && typeof hint.note === 'string' && hint.note.trim() && review.key?.split('/').length === 3) {
+    return { url, label: 'Open state guidance', note: hint.note };
+  }
   const match = /^VA\/(K|[1-9]|1[0-2])\/(Math|Science)$/.exec(review.key || '');
   if (!match) return null;
   const secondary = Number(match[1]) >= 9;
@@ -185,13 +195,22 @@ export function publicationLine(review) {
   if (differences) {
     lines.push(`The wording differs for ${differences} ${differences === 1 ? 'code' : 'codes'}. Check the state publication before teaching.`);
   } else if (review.status === 'unverified' && source.matching_wording === source.expected && !extra && !disputed?.length && !held?.length) {
-    lines.push('The statements match the source text. Edition review is pending.');
+    lines.push('The automated wording comparison found no differences.');
   }
   return lines.join(' ');
 }
 
 // A code can have more than one issue. Keep each reason visible and preserve printed punctuation.
 export function comparisonGroups(review, query = '') {
+  if (['national_fallback', 'unavailable'].includes(review?.status)) {
+    const source = review.publication;
+    if (!source?.id || !sourceLink(source.source_url) || !Array.isArray(source.missing)
+        || source.matched !== 0 || source.expected !== source.missing.length) return [];
+    const term = query.trim().toLowerCase();
+    const codes = source.missing.filter(code => typeof code === 'string' && code.trim() && code.toLowerCase().includes(term));
+    return codes.length ? [{ label: 'Published state codes', codes,
+      note: 'For reference only. These codes are not selected or available for automatic planning.' }] : [];
+  }
   if (!['ambiguous', 'unverified'].includes(review?.status)) return [];
   const groups = [['Conflicting entries', review.conflicting_codes]];
   if (publicationLine(review)) {

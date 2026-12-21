@@ -4,6 +4,10 @@ Development branch · December 21, 2026 · [Draft PR 229](https://github.com/bzi
 
 **The 14-phase plan is incomplete.** The branch contains working features, verification tools and pilots. A successful build cannot establish classroom quality, production coverage or customer outcomes. No production release is recorded here.
 
+## Nationwide standards
+
+[Draft PR 230](https://github.com/bzinkan/Lulia/pull/230) now carries the standards changes independently against main. This draft builds on that branch. The [staging scoreboard](STANDARDS_LAUNCH.md) supersedes the earlier standards counts below. Ohio is already active. The [load procedure](STANDARDS_LOAD.md) requires separate authorization and preserves the existing catalog and teaching history.
+
 ## Latest checks on the draft branch
 
 - Checked Read, Page and Zoom in for all four homepage demos with a keyboard on desktop and phone. All 126 inline and enlarged format checks passed on the locally compiled dashboard. The [Moodle browser rehearsal](ASSESSMENT_EXPORT_PILOT.md#browser-submission-and-gradebook-check) matched eight submissions to CSV and gradebook records. The narrow Moodle page still extended four pixels beyond the screen.

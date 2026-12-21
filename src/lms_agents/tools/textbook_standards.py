@@ -197,7 +197,7 @@ def _ask(lessons: list[dict], listed: list[dict], grade: str, subject: str, teac
 
     numbered = list(enumerate(lessons))
     try:
-        model = client or get_client(api_key=llm_api_key())
+        model = client or get_client(provider="openai", api_key=llm_api_key("openai"))
         model_id = os.getenv("OPENAI_LESSON_STANDARDS_MODEL") or model_for("routine")
         with usage_context(agent="textbook_standards", teacher_id=teacher_id):
             response = model.messages.create(
@@ -250,7 +250,7 @@ def match(class_id: str, teacher_id: str, client=None) -> dict:
     listed = catalog(info["state_code"], info["subject"], info["grade_level"], _programs(found))
     if not listed:
         return {"matched": 0, "left": len(waiting), "note": NO_LIST}
-    if client is None and not llm_api_key():
+    if client is None and not llm_api_key("openai"):
         return {"matched": 0, "left": len(waiting), "note": COULD_NOT}
     names = {s["code"]: s["grade"] for s in listed}
     done, failed = 0, False

@@ -348,7 +348,7 @@ async def generate_content(
     """
     req.teacher_id = teacher_id
     _assert_class_owner(req.class_id, teacher_id, conn)
-    api_key = llm_api_key()
+    api_key = llm_api_key("openai")
     if not api_key:
         return JSONResponse(
             {"error": "OPENAI_API_KEY not configured"},
@@ -436,7 +436,7 @@ Requirements:
 Return ONLY the JSON object, no markdown fences."""
 
     try:
-        client = get_client(api_key=api_key)
+        client = get_client(provider="openai", api_key=api_key)
         resp = client.messages.create(
             model=model_for("design"),
             max_tokens=4096,

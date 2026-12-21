@@ -1,7 +1,7 @@
 """Edition-specific review of the exact standards a teacher can see.
 
-A raw import is not a review. Each receipt covers one jurisdiction, grade, subject
-and ordered catalog. Source, edition or content changes invalidate the receipt.
+A raw import is not a review. Per-list receipts and agency batch spot checks
+bind their edition and database IDs. Source or content changes invalidate them.
 """
 from __future__ import annotations
 
@@ -9,20 +9,40 @@ from datetime import date
 from functools import lru_cache
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from src.lms_agents.tools.grade_levels import grade_label, grade_span, grade_to_int
+from src.lms_agents.tools.standards_batches import approved_batch, matches_active_batch
 from src.lms_agents.tools.standards_sources import (
     PUBLICATIONS, REFERENCE, SOURCE_HOLDS, canonical_code, comparison, page_hold, wording_digest,
 )
 
 
+def read_reviews(path):
+    """A second decision for the same sampled code must never overwrite a failure."""
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate key in the standards review file.")
+        return result
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    if not isinstance(data, dict) or any(not isinstance(value, dict) for value in data.values()):
+        raise ValueError("Expected an object of standards review records.")
+    return data
+
+
 @lru_cache(maxsize=1)
 def reviews():
     path = Path(__file__).resolve().parents[1] / "config" / "standards_reviews.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return read_reviews(path)
+    except (OSError, ValueError):
+        logging.getLogger(__name__).error("Invalid or missing review file. State lists are unchecked.")
+        return {}
 
 
 def digest(state, grade, subject, standards, source_url="", edition=""):
@@ -165,12 +185,22 @@ def state_selection(state, grade, subject, rows, *, counts=None):
     return selected, sorted(set(conflicts) - resolved), sorted(resolved)
 
 
-def classroom_coverage(state, grade, subject, standards, *, course=None, conflicts=None, source_matches=None):
+def classroom_coverage(state, grade, subject, standards, *, course=None, conflicts=None,
+                       source_matches=None, cursor=None):
     """Explain differences next to the displayed codes without saving flags in lesson content."""
     from src.lms_agents.tools.standards_match import code_key
 
     review = coverage_for(state, grade, subject, standards, course=course, conflicts=conflicts,
                           source_matches=source_matches)
+    if not course and not review.get("publication"):
+        from src.lms_agents.tools.standards_guidance import agency_note
+        if note := agency_note(state, grade_label(grade), subject, review["status"]):
+            review["agency_note"] = note
+    if review["status"] == "spot_checked":
+        # One list alone cannot establish that the other sampled grades
+        # still belong to the reviewed batch. Keep showing the codes on drift.
+        if cursor is None or not matches_active_batch(cursor, state, reviews()["state_batches"][state]):
+            review = coverage_for(state, grade, subject, standards, receipts={})
     if source_matches:
         matched = set(source_matches)
         review["source_matches"] = [r["code"] for r in standards if code_key(r["code"]) in matched]
@@ -232,9 +262,17 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
         return {**base, "status": "custom"}
     if tiers != {"state"} or any(r.get("state_code") != state for r in standards):
         return {**base, "status": "mixed"}
-    record = (reviews() if receipts is None else receipts).get(key) or {}
-    url = str(record.get("source_url") or "").strip()
-    edition = str(record.get("edition") or "").strip()
+    receipts = reviews() if receipts is None else receipts
+    record = receipts.get(key) or {}
+    batches = receipts.get("state_batches", {})
+    batch = batches.get(state) if isinstance(batches, dict) else None
+    candidate = (publication and isinstance(batch, dict)
+                 and all(r.get("framework_id") == batch.get("framework_id")
+                         and r.get("framework_name") == batch.get("title")
+                         and r.get("subject") == subject and r.get("uploaded_by") is None
+                         and not r.get("course_id") for r in standards))
+    url = publication["source_url"] if candidate else str(record.get("source_url") or "").strip()
+    edition = publication["edition"] if candidate else str(record.get("edition") or "").strip()
     value = digest(state, grade, subject, standards, url, edition)
     base.update(status="unverified", digest=value)
     if source_matches or (not course and any(page_hold(r) for r in standards)):
@@ -252,12 +290,24 @@ def coverage_for(state, grade, subject, standards, *, receipts=None, course=None
     if not url.startswith("https://") or not edition:
         return base
     try:
-        reviewed_at = date.fromisoformat(record.get("reviewed_at", ""))
         source = urlsplit(url)
-    except (TypeError, ValueError):
+    except ValueError:
         return base
-    if (source.hostname and not source.username and not source.password and reviewed_at <= date.today()
-            and str(record.get("reviewer") or "").strip() and record.get("digest") == value
-            and all(r.get("framework_id") and r.get("standard_id") and r.get("description") for r in standards)):
-        base.update(status="verified", source_url=url, edition=edition, reviewed_at=reviewed_at.isoformat())
+    if (not source.hostname or source.username or source.password
+            or not all(r.get("framework_id") and r.get("standard_id") and r.get("description") for r in standards)):
+        return base
+    if record:
+        try:
+            reviewed_at = date.fromisoformat(record.get("reviewed_at", ""))
+        except (TypeError, ValueError):
+            reviewed_at = None
+        if (reviewed_at and reviewed_at <= date.today() and str(record.get("reviewer") or "").strip()
+                and str(record.get("source_url") or "").strip() == url
+                and str(record.get("edition") or "").strip() == edition and record.get("digest") == value):
+            return {**base, "status": "verified", "source_url": url, "edition": edition,
+                    "reviewed_at": reviewed_at.isoformat()}
+    if (candidate and publication.get("matching_wording") == len(standards)
+            and not any(canonical_code(r["code"]) in SOURCE_HOLDS.get(publication["id"], ()) for r in standards)
+            and approved_batch(state, batch) and batch["lists"].get(key) == value):
+        base.update(status="spot_checked", source_url=url, edition=edition, reviewed_at=batch["reviewed_at"])
     return base

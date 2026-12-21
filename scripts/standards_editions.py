@@ -22,6 +22,17 @@ from scripts.standards_ohio import OHIO_READERS
 from scripts.standards_oklahoma import ok_ela_2021
 from scripts.standards_south import SOUTH_READERS
 from scripts.standards_southern import SOUTHERN_READERS
+from scripts.standards_wyoming import wyoming_ela
+from scripts.standards_vermont_social import VERMONT_READERS
+from scripts.standards_delaware import DELAWARE_READERS
+from scripts.standards_illinois_core import illinois_math, illinois_ela
+from scripts.standards_wisconsin_social import WISCONSIN_SOCIAL_READERS
+from scripts.standards_pennsylvania import PENNSYLVANIA_READERS
+from scripts.standards_wyoming_social import wyoming_social
+from scripts.standards_massachusetts import MASSACHUSETTS_READERS
+from scripts.standards_nc_core import NC_READERS
+from scripts.standards_pa_social import pennsylvania_social
+from scripts.standards_illinois import ILLINOIS_READERS
 from scripts.standards_minnesota import MINNESOTA_READERS
 from scripts.standards_gulf import GULF_READERS
 from scripts.standards_indiana import INDIANA_READERS
@@ -795,6 +806,18 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    ("PA", "Social Studies"): pennsylvania_social,
+    **NC_READERS,
+    **MASSACHUSETTS_READERS,
+    ("WY", "Social Studies"): wyoming_social,
+    **PENNSYLVANIA_READERS,
+    **WISCONSIN_SOCIAL_READERS,
+    ("IL", "Math"): illinois_math,
+    ("IL", "ELA"): illinois_ela,
+    **DELAWARE_READERS,
+    **VERMONT_READERS,
+    ("WY", "ELA"): wyoming_ela,
+    **ILLINOIS_READERS,
     **MINNESOTA_MATH_READERS,
     ("WI", "Math"): wisconsin_math,
     ("WI", "Science"): wisconsin_science,

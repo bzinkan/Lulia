@@ -203,7 +203,7 @@ def _suggest(entries: list[dict], catalog: dict, teacher_id: str, client=None) -
     """One cheap call. Returns the codes per unit, or None when the model could not answer."""
     from src.lms_agents.tools.curriculum_generator import _extract_json
 
-    if client is None and not llm_api_key():
+    if client is None and not llm_api_key("openai"):
         return None
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -235,7 +235,7 @@ RULES:
 Return a JSON object: {{"units": [{{"index": 0, "codes": ["CODE"]}}]}}
 Respond with ONLY the JSON object."""
     try:
-        model = client or get_client(api_key=llm_api_key())
+        model = client or get_client(provider="openai", api_key=llm_api_key("openai"))
         model_id = os.environ.get("OPENAI_UNITS_MODEL") or model_for("fast")
         with usage_context(agent="custom_units", teacher_id=teacher_id):
             response = model.messages.create(

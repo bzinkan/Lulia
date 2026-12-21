@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 from dataclasses import dataclass
-import hashlib
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -16,6 +15,7 @@ from scripts.check_standards_sources import checked_statements
 from scripts.import_standards import upsert_framework
 from scripts.preview_standards_editions import catalog_rows as publication_rows, preview
 from src.lms_agents.tools.db import get_connection
+from src.lms_agents.tools.standards_batches import staged_title
 from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
 
 
@@ -32,13 +32,7 @@ class Batch:
 
     @property
     def title(self):
-        # A reader can add courses or fix wrapped text without the agency changing
-        # the PDF. Distinguish those revisions while ignoring file and row order.
-        sources = sorted((p["id"], p["sha256"], p.get("companion_sha256", ""), p["edition"],
-                          sorted(p["grades"].items())) for p in self.publications)
-        records = sorted((r["subject"], r["grade_level"], r["code"], r["description"]) for r in self.rows)
-        key = hashlib.sha256(json.dumps([sources, records]).encode()).hexdigest()[:16]
-        return f"{self.state} published standards ({key})"
+        return staged_title(self.state, self.publications, self.rows)
 
 
 def prepare(directory, state):

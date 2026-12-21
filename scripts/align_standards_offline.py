@@ -31,10 +31,8 @@ Writeback results to DB (merge-safe):
     python scripts/align_standards_offline.py writeback <batch_id>
 
 Direct synchronous run (bypass batch, use any provider):
-    ALIGN_PROVIDER=groq python scripts/align_standards_offline.py run-sync --limit 100
     ALIGN_PROVIDER=openai-sync python scripts/align_standards_offline.py run-sync --full-kb
     ALIGN_PROVIDER=openai-sync python scripts/align_standards_offline.py run-sync --teacher-only
-    ALIGN_PROVIDER=ollama python scripts/align_standards_offline.py run-sync --limit 20
 
 Output artifacts
 ----------------

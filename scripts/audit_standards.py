@@ -11,8 +11,9 @@ import sys
 
 from src.lms_agents.tools.curriculum_units import clean_standards
 from src.lms_agents.tools.grade_levels import grade_span
-from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, reviews, state_selection
-from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison
+from src.lms_agents.tools.standards_batches import matches_readback
+from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, read_reviews, reviews, state_selection
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison, source_disagreement
 from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS, code_key
 
 
@@ -46,7 +47,7 @@ def catalog_rows(conn, candidate):
         yield from cur
 
 
-def _analyze(state, grade, subject, rows, receipts):
+def _analyze(state, grade, subject, rows, receipts, *, include_codes=False):
     counts = {}
     if state:
         cleaned, conflicts, matched = state_selection(state, grade, subject, rows, counts=counts)
@@ -60,6 +61,9 @@ def _analyze(state, grade, subject, rows, receipts):
     result["frameworks"] = sorted(set(r["framework_id"] for r in cleaned if r["framework_id"]))
     result["raw"] = len(rows)
     result.update(counts)
+    if include_codes:
+        result["reader_codes"] = sorted({r["code"] for r in cleaned})
+        result["disputed_keys"] = sorted(set(conflicts) | {code_key(s["code"]) for s in cleaned if source_disagreement(s)})
     return result
 
 
@@ -69,10 +73,12 @@ def _catalog_grades(label):
     return GRADES[span[0]:span[1] + 1] if span else ()
 
 
-def inventory(rows, receipts=None):
+def inventory(rows, receipts=None, *, include_codes=False):
     """Stream one state/discipline at a time. All inputs ordered by tier, state_code, subject."""
     receipts = reviews() if receipts is None else receipts
     observed, other = {}, []
+    batches = receipts.get("state_batches", {})
+    batch_rows = defaultdict(list)
     excluded_state_rows = 0
     def group(row):
         return row["tier"], row.get("state_code"), row.get("subject")
@@ -93,6 +99,10 @@ def inventory(rows, receipts=None):
         by_grade = defaultdict(list)
         unassigned = Counter()
         for row in subset:
+            if state and isinstance(batches, dict) and state in batches:
+                batch = batches[state]
+                if isinstance(batch, dict) and batch.get("framework_id") == row.get("framework_id"):
+                    batch_rows[state].append(row)
             label = row.get("grade_level")
             grades = _catalog_grades(label) if subject in SUBJECTS else ()
             if not grades:
@@ -105,8 +115,17 @@ def inventory(rows, receipts=None):
             identity = state, grade, subject
             if identity in observed:
                 raise ValueError("Expected one ordered group per state and subject.")
-            observed[identity] = _analyze(state, grade, subject, group_rows, receipts)
+            observed[identity] = _analyze(state, grade, subject, group_rows, receipts, include_codes=include_codes)
 
+    # A changed row in another grade must block the whole candidate. Bind
+    # the exact raw rows too, including any additions hidden by the cleaner.
+    blocked = sorted(s for s, items in batch_rows.items()
+                     if not matches_readback(s, batches[s], items))
+    for (state, _, _), row in observed.items():
+        if state in blocked and row["status"] == "spot_checked":
+            row.update(status="unverified")
+            for field in ("source_url", "edition", "reviewed_at"):
+                row.pop(field, None)
     cells = []
     for state in sorted(STATE_NAMES):
         for grade in GRADES:
@@ -125,19 +144,21 @@ def inventory(rows, receipts=None):
                     cell["publication"] = comparison(state, grade, subject, ())
                 cells.append(cell)
     return {"total": len(cells), "summary": dict(Counter(r["status"] for r in cells)),
+            **({"blocked_batches": blocked} if blocked else {}),
             **({"excluded_state_rows": excluded_state_rows} if excluded_state_rows else {}),
             "cells": cells, "other_subjects_or_course_labels": other}
 
 
 def publication_report(result):
     cells = [row for row in result["cells"] if "publication" in row]
-    complete = [r for r in cells if r["status"] in ("verified", "unverified")
+    complete = [r for r in cells if r["status"] in ("verified", "spot_checked", "unverified")
                 and not r["publication"]["missing"] and not r["publication"]["unexpected"]
                 and r["count"] == r["publication"]["expected"]]
     return {"indexed_grade_subjects": len(cells), "unindexed_grade_subjects": result["total"] - len(cells),
             "indexed_wording_lists": sum(bool(r["publication"].get("wording_available")) for r in cells),
             "matching_code_lists": len(complete),
             "matching_wording_lists": sum(r["publication"].get("matching_wording") == r["count"] for r in complete),
+            "spot_checked_catalogs": sum(r["status"] == "spot_checked" for r in cells),
             "verified_catalogs": sum(r["status"] == "verified" for r in cells),
             "cells": cells}
 
@@ -222,7 +243,7 @@ def review_html(result, mode):
             # comparison still knows that every state identifier is missing.
             if (source and evidence.get("id") == source
                     and ("different_wording" in evidence or len(evidence.get("missing", ())) == cell["expected"])
-                    and row["status"] in {"verified", "unverified", "ambiguous", "national_fallback", "unavailable"}):
+                    and row["status"] in {"verified", "spot_checked", "unverified", "ambiguous", "national_fallback", "unavailable"}):
                 cell["codes"] = _published_codes(PUBLICATIONS[source].codes[key[1]], evidence, row)
         cells.append(cell)
     data = {"catalog": mode, "states": {**STATE_NAMES, "DC": "District of Columbia"},
@@ -247,7 +268,7 @@ def main(argv=None):
                        help="group grades missing an official reference, optionally comparing a supplied catalog")
     views.add_argument("--html", type=Path, help="create an offline review page, optionally comparing a supplied catalog")
     parser.add_argument("--summary", action="store_true", help="print summary totals only")
-    parser.add_argument("--require-verified", action="store_true", help="fail if any core cell lacks a valid state review")
+    parser.add_argument("--require-verified", action="store_true", help="require per-list verification for every core cell (stricter than activation)")
     args = parser.parse_args(argv)
     if args.candidate and not args.database:
         parser.error("--candidate requires --database")
@@ -264,7 +285,7 @@ def main(argv=None):
     else:
         rows = catalog(args.candidate) if args.database else sorted(json.loads(args.fixture.read_text(encoding="utf-8")),
             key=lambda r: (r["tier"], r.get("state_code") or "", r.get("subject") or "", r["code"], r["standard_id"]))
-        receipts = json.loads(args.reviews.read_text(encoding="utf-8")) if args.reviews else None
+        receipts = read_reviews(args.reviews) if args.reviews else None
         result = inventory(rows, receipts)
     if args.candidate and not any(r["count"] for r in result["cells"]):
         parser.error("No usable core standards found for that inactive framework.")

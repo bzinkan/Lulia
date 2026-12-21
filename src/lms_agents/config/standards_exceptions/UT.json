@@ -1,0 +1,38 @@
+[
+  {
+    "state": "UT",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://schools.utah.gov/curr/mathematics/core",
+    "reason": "Utah's core ends the numbered grade sequence at grade 8. The high school standards describe Secondary Mathematics I, II and III and separate advanced and applied courses. Check the student's pathway and course."
+  },
+  {
+    "state": "UT",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://schools.utah.gov/curr/science/_science_/2023SEEdK12.pdf#page=7",
+    "reason": "Utah’s SEEd contents switch after grade 8 to Biology, Chemistry, Earth and Space Science and Physics, with additional course options. High school standards are organized by course, without a separate yearly list for each grade."
+  },
+  {
+    "state": "UT",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://schools.utah.gov/curr/socialstudies",
+    "reason": "Utah publishes secondary social studies standards by course. U.S. history, government, world geography and world history have separate documents. The state index does not assign one set of standards per high school grade."
+  }
+]

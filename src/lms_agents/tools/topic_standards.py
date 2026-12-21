@@ -197,7 +197,7 @@ def _pick(topic: str, standards: list[dict], *, grade: str, subject: str, teache
     """One call: the codes of the list that teach the topic, [] when none does, None when the model could not answer."""
     from src.lms_agents.crews.assignment_crew import _extract_json
 
-    if client is None and not llm_api_key():
+    if client is None and not llm_api_key("openai"):
         return None
     memo = (teacher_id, topic.casefold(), grade, subject, tuple((s["code"], s.get("standard_id")) for s in standards))
     if memo in _MEMO:
@@ -220,7 +220,7 @@ RULES:
 
 Return ONLY a JSON object: {{"codes": ["CODE"]}}"""
     try:
-        model = client or get_client(api_key=llm_api_key())
+        model = client or get_client(provider="openai", api_key=llm_api_key("openai"))
         model_id = os.getenv("OPENAI_LESSON_STANDARDS_MODEL") or model_for("routine")
         with usage_context(agent="topic_standards", teacher_id=teacher_id):
             response = model.messages.create(

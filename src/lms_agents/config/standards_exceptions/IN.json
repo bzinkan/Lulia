@@ -1,0 +1,38 @@
+[
+  {
+    "state": "IN",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.in.gov/doe/students/indiana-academic-standards/mathematics/",
+    "reason": "Indiana's mathematics standards table lists grade-specific standards through grade 8. The secondary entries are named courses including Algebra I, Algebra II, Analytical Algebra II and Geometry. Match the enrolled mathematics course rather than inferring it from grade."
+  },
+  {
+    "state": "IN",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.in.gov/doe/students/indiana-academic-standards/science-and-computer-science/",
+    "reason": "Indiana's science standards table divides elementary and middle school instruction by grade through grade 8. Its secondary entries include Biology, Chemistry and Integrated Chemistry and Physics. Each course has its own standards file, so a student's grade cannot determine one statewide list."
+  },
+  {
+    "state": "IN",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.in.gov/doe/students/indiana-academic-standards/social-studies/",
+    "reason": "Indiana's social studies standards table switches after grade 8 to courses including Economics, Geography and History of the World, United States Government, United States History and World History and Civilization. The course determines which state document applies."
+  }
+]

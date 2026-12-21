@@ -1,0 +1,26 @@
+[
+  {
+    "state": "OH",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Science/Ohios-Learning-Standards-and-MC/SciFinalStandardsMC060719.pdf.aspx?lang=en-US#page=2",
+    "reason": "Ohio's science publication switches from grade 8 to seven course sections beginning on page 207. The courses include Physical Science, Biology, Chemistry, Environmental Science, Physical Geology, Physics and Human Anatomy and Physiology. Ohio does not publish an annual grade-specific list for these courses."
+  },
+  {
+    "state": "OH",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies_01-2019.pdf.aspx?lang=en-US#page=30",
+    "reason": "Ohio publishes six high school social studies courses including American History, American Government and Modern World History. Page 30 introduces the course themes and standards, which require the selected course to identify the appropriate list."
+  }
+]

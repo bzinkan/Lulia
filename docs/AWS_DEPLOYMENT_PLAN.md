@@ -92,6 +92,8 @@ Steps marked **Brian** need his login or his word. Every `aws` command uses `--p
 
 ## Loading the shared data
 
+For the existing Ohio site, use the [national public standards migration](STANDARDS_LOAD.md). The version 2 bundle preserves reviewed row IDs and leaves Ohio's selections and taught marks intact. The steps below describe the older bootstrap bundle for a new database. A national production load needs Brian's separate authorization.
+
 `scripts/prod_seed.py` copies only what every teacher shares: standards for the chosen states plus the national set, the open textbooks (OpenStax, LibreTexts, Library of Congress), published prebuilt activities and feature flags. It never copies a teacher, class, student, sheet, grade or upload, and the test accounts stay local. Loading only adds rows, so a state can be added later by running it again. For Ohio plus the national set, the bundle is about 560 MB and the new database about 1.3 GB, against 16 GB for the local one.
 
 ```powershell

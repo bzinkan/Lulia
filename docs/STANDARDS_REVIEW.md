@@ -1,10 +1,10 @@
 # Public standards review
 
-The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA, Science and Social Studies. Its 2,652 cells are an inventory of possible combinations. Each one requires its own evidence. An imported catalog alone carries an unverified label. The review file starts empty.
+The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA, Science and Social Studies. Its 2,652 cells are an inventory of possible combinations. See the [nationwide scoreboard](STANDARDS_LAUNCH.md) for current totals, course exceptions and reader changes. An imported catalog alone carries an unverified label. Eligible agency batches may use a state spot check. Keep individual evidence for exceptions.
 
 ## Compare official publications
 
-The index covers **1,342 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 169 structured state references contain **36,112 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 163 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+Before the nationwide collection pass the index covered **1,342 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 169 structured state references contain **36,112 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 163 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -485,7 +485,7 @@ The picker and [audit](../scripts/audit_standards.py) apply the same [public cat
 
 Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 science also matches every statement. No catalog is approved. Separately, the trial import of the source documents passed all 25,800 picker comparisons with zero mismatches. The rollback removed all candidates.
 
-### Current public development comparison
+### Public development comparison before the nationwide pass
 
 The comparison with 287c7381 uses the same local development snapshot of public rows. **1,162 lists have conflicts** (down 21) and **1,310 need publication references** (down 30). These counts overlap in 505 lists.
 
@@ -684,13 +684,13 @@ The two ELA references now cover K–8. The first exact-spelling pass resolved 2
 
 ### Build from the agency files
 
-Use this path when the public catalog contains conflicting descriptions, broken grade ranges or gaps and the indexed publications cover the intended classes. Use a dedicated staging database with current migrations. Confirm permission to store the publication text before importing. First preview one jurisdiction from the local files listed above. For example, New Jersey needs the ELA, science and social studies publications.
+Use this path when the public catalog contains conflicting descriptions, broken grade ranges or gaps and the indexed publications cover the intended classes. Use a dedicated staging database with current migrations. Confirm permission to store the publication text before importing. First preview one jurisdiction from the local files listed above. For example, New Jersey needs the ELA, mathematics, science and social studies publications.
 
 ```sh
 python -m scripts.stage_standards_editions /path/to/publications --state NJ
 ```
 
-The preview runs offline, checks all current references for that state and returns the editions, links, file digests and counts. Compare the listed grades and subjects with the intended scope. The index can cover part of a state. New Jersey has no math reference in this batch and the social studies boundaries above still apply. A transition document never substitutes for a current source.
+The preview runs offline, checks all current references for that state and returns the editions, links, file digests and counts. Compare the listed grades and subjects with the intended scope. The index can cover part of a state. New Jersey’s math and social studies sources cover specific grades. Review the boundaries above. A transition document never substitutes for a current source.
 
 For an approved staging batch, run the command with the explicit write option. Use the resulting candidate ID to inspect the inactive edition.
 
@@ -717,12 +717,28 @@ Use the framework UUID emitted by the importer. A repeated title, missing source
 
 ## Record the evidence
 
+### State spot check for a batch built from the agency files
+
+Use the same local agency files and the inactive framework ID from staging. This read-only command checks the files, compares the full stored data with the freshly parsed statements and emits a pending record. It never recreates database rows.
+
+~~~sh
+python -m scripts.spot_check_standards /path/to/publications --state NJ --candidate FRAMEWORK_UUID
+~~~
+
+1. Merge the single state entry under **state_batches** in a draft copy of the review file. Keep the other states and individual list records intact. The batch digest includes the title, framework ID, source versions, original database row identities and a digest for every list. Changing a file, selection, row ID or description invalidates the corresponding evidence.
+2. Review the three lists in **samples**. The batch digest determines the selections, including five codes per list. They cover three different subjects and each available band from K–5, 6–8 and 9–12. If a draw cannot meet these requirements, use the per-list path or stage a broader set of agency files. An abbreviated sample cannot pass.
+3. Compare each sampled code, grade, wording and scope with the linked publication. The candidate inventory identifies the edition and source URL. Read the exact candidate rows on staging using the framework ID and subject. Check any course or grade-band restrictions in the publication. Record each decision as a JSON boolean in the sampled list’s **codes** object. Use **false** for any failure and leave an unexamined entry **null**. Either blocks that batch for the entire state. Fill in **reviewer** and **reviewed_at** (YYYY-MM-DD). Never redraw a failed sample or copy an earlier decision to different rows.
+4. Run the audit with **--database --candidate FRAMEWORK_UUID --reviews draft.json**. Spot-checked lists are reported separately from individually verified lists. A source hold, a dispute, an unexpected identifier or a wording difference cannot be overridden by the spot check. Leave the affected list inactive unless it independently passes all existing per-list checks. An incomplete or failed batch cannot activate. The optional **--require-verified** report remains strictly per-list.
+5. Review the resulting change to **src/lms_agents/config/standards_reviews.json**. Carry the exact stored rows, including IDs, forward in the release bundle. **Do not run the file importer in production.** Restart the app when the installed review file changes. The release runbook governs any production load. Ohio already has an active edition and requires a migration preserving prior selections and taught marks.
+
+### Individual lists
+
 1. Prepare a review JSON object keyed by jurisdiction, grade and subject, for example `OH/4/Math`. Each value needs the official HTTPS `source_url`, `edition`, `reviewer` and ISO date `reviewed_at`.
 2. Run `python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID --reviews draft.json`. After the reviewer confirms the exact catalog, copy its cell digest into the corresponding record as `digest`. Rerun the audit. The digest binds the edition, URL, catalog IDs, grade, subject, codes and descriptions. A matching digest cannot establish the authority or completeness of the source on its own.
 3. Review the resulting additions to `src/lms_agents/config/standards_reviews.json` through the normal code review process. Keep records for unrelated jurisdictions intact. The digest includes database identities, so independently reimported UUIDs require separate verification. Restart the app when the installed review file changes.
 
 ## First activation only
 
-Run `python -m scripts.activate_reviewed_standards --candidate FRAMEWORK_UUID` for a read-only eligibility check. It requires at least one loaded core cell, verified evidence on every loaded cell and embeddings on its cleaned standards. It rejects unreviewed course labels and any existing active edition in that state. Review empty cells against the intended scope separately. The operator may add `--apply` for an authorized first activation. That operation locks both tables, rechecks eligibility and activates one framework in a single transaction.
+Run `python -m scripts.activate_reviewed_standards --candidate FRAMEWORK_UUID` for a read-only eligibility check. It requires at least one loaded core cell, verified or spot-checked evidence on every loaded cell and embeddings on its cleaned standards. It rejects unreviewed course labels and any existing active edition in that state. Review empty cells against the intended scope separately. The operator may add `--apply` for an authorized first activation. That operation locks both tables, rechecks eligibility and activates one framework in a single transaction.
 
 Courses, electives and replacements need a separate reviewed migration that preserves prior selections. After an approved activation, rerun the inventory and check the teacher picker against the reviewed state, grade and subject. Check that prior work, unrelated states and teacher uploads remain unchanged.

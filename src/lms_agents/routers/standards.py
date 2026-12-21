@@ -110,8 +110,9 @@ async def query_standards(
             with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
                 rows = _fetch_rows(cur, grade, discipline,
                                    "f.tier = 'state' AND f.state_code = %s AND f.uploaded_by IS NULL", (state,))
-            items, conflicts, matches = state_selection(state, grade, discipline, rows)
-            review = classroom_coverage(state, grade, discipline, items, conflicts=conflicts, source_matches=matches)
+                items, conflicts, matches = state_selection(state, grade, discipline, rows)
+                review = classroom_coverage(state, grade, discipline, items, conflicts=conflicts,
+                                            source_matches=matches, cursor=cur)
             blocked = set(conflicts)
             term = (search or "").strip().casefold()
             hits = [r for r in items if code_key(r["code"]) not in blocked

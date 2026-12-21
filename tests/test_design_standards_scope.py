@@ -72,7 +72,7 @@ def test_conflicts_and_unknown_codes_cannot_fall_through(studio, monkeypatch):
     s.add("Private.", tier="custom", author=s.other, code="SECRET")
     assert lookup.design_standards(s.request(), s.owner, s.conn) == []
     assert lookup.design_standards(s.request("5.NF.1", "SECRET"), s.owner, s.conn) == []
-    monkeypatch.setattr(design, "llm_api_key", lambda: "fixture")
+    monkeypatch.setattr(design, "llm_api_key", lambda provider: "fixture" if provider == "openai" else pytest.fail("Unexpected provider"))
     monkeypatch.setattr(design, "search_kb", lambda **kw: pytest.fail("Unresolved codes reached retrieval"))
     response = asyncio.run(design.generate_content(s.request("5.NF.1"), s.owner, s.conn))
     assert response.status_code == 422
@@ -118,7 +118,7 @@ def test_generation_uses_resolved_scope_and_filters_unsupported_citations(studio
         calls["prompt"] = kwargs["messages"][0]["content"]
         return '{"questions":[{"standard_code":"5.nf.1"},{"standard_code":"4.NF.1"}]}'
 
-    monkeypatch.setattr(design, "llm_api_key", lambda: "fixture")
+    monkeypatch.setattr(design, "llm_api_key", lambda provider: "fixture" if provider == "openai" else pytest.fail("Unexpected provider"))
     monkeypatch.setattr(design, "search_kb", retrieve)
     monkeypatch.setattr(design, "get_client", lambda **kw: SimpleNamespace(messages=SimpleNamespace(create=write)))
     monkeypatch.setattr(design, "response_text", lambda result: result)

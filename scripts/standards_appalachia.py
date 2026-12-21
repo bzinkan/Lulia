@@ -117,13 +117,14 @@ def _south_carolina(body):
         raise ValueError("Check South Carolina grade counts")
 
 
-_IL_CODE = re.compile(r"((K-2|3-5|[K1-5]|MS)-(?:PS|LS|ESS|ETS)\d-\d+)\.\s*(.*)")
+_IL_CODE = re.compile(r"((K-2|3-5|[K1-5]|MS|HS)-(?:PS|LS|ESS|ETS)\d-\d+)\.\s*(.*)")
 _IL_SCOPES = {
     # First page, last page, expected codes, grades covered by the published prefix.
     "K": (5, 9, 10, ("K",)), "1": (11, 14, 9, ("1",)), "2": (16, 20, 11, ("2",)),
     "K-2": (21, 21, 3, ("K", "1", "2")), "3": (23, 29, 15, ("3",)),
     "4": (31, 36, 14, ("4",)), "5": (38, 45, 13, ("5",)),
     "3-5": (46, 46, 3, ("3", "4", "5")), "MS": (49, 74, 59, ("6", "7", "8")),
+    "HS": (77, 103, 71, ("9", "10", "11", "12")),
 }
 
 
@@ -165,7 +166,7 @@ def _illinois_page(page, lines):
 def _illinois(body):
     counts = Counter()
     seen = set()
-    for page, lines in _pages(body, 103, 5, 74):
+    for page, lines in _pages(body, 103, 5, 103):
         for prefix, grades, code, text in _illinois_page(page, lines):
             if code in seen:
                 raise ValueError(f"Repeated Illinois code {code}")

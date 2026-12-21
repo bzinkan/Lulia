@@ -116,14 +116,14 @@ def embed_all_standards(batch_size=50):
 # ---------------------------------------------------------------------------
 
 def _call_haiku(prompt: str) -> dict | None:
-    """Call Claude Haiku and parse JSON response. Returns None on failure."""
-    api_key = llm_api_key()
+    """Request a standards alignment and parse the JSON response. Returns None on failure."""
+    api_key = llm_api_key("openai")
     if not api_key:
         log.warning("OPENAI_API_KEY not set — skipping alignment")
         return None
 
     try:
-        client = get_client(api_key=api_key)
+        client = get_client(provider="openai", api_key=api_key)
         resp = client.messages.create(
             model=model_for("fast"),
             max_tokens=1024,

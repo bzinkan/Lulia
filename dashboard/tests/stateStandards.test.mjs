@@ -94,7 +94,15 @@ test('Settings says the same thing after a state Lulia does not have is saved', 
 
 test('only an independently reviewed edition is presented as verified', () => {
   assert.equal(coverageLine(undefined), '');
-  assert.match(coverageLine({ status: 'unverified' }), /review pending/);
+  assert.equal(coverageLine({ status: 'unverified', key: 'AK/3/ELA' }),
+    "Not yet checked against Alaska's published standards");
+  assert.equal(coverageLine({ status: 'unverified', key: 'DC/K/Science' }),
+    "Not yet checked against District of Columbia's published standards");
+  const spot = { status: 'spot_checked', key: 'OH/5/Math', edition: '2017 Mathematics',
+    source_url: 'https://education.ohio.gov/math.pdf' };
+  assert.equal(coverageLine(spot), "Spot-checked against Ohio's published 2017 Mathematics");
+  assert.equal(publicationDetails(spot).source, spot.source_url);
+  assert.match(coverageLine({ status: 'unverified' }), /Not yet checked/);
   assert.match(coverageLine({ status: 'ambiguous' }), /conflicting/);
   assert.match(coverageLine({ status: 'national_fallback' }), /National standards/);
   assert.match(coverageLine({ status: 'custom' }), /uploaded/);
@@ -132,7 +140,7 @@ test('statement differences merit a warning even when every identifier matches',
   assert.match(text, /wording differs for 1 code\./);
   assert.doesNotMatch(text, /statements match/);
   const full = { ...publication, different_wording: [], matching_wording: 2 };
-  assert.match(publicationLine({ publication: full, status: 'unverified' }), /Edition review is pending/);
+  assert.match(publicationLine({ publication: full, status: 'unverified' }), /automated wording comparison/);
   assert.equal(publicationLine({ publication: full, status: 'custom' }), '');
   assert.equal(publicationLine({ publication: full, status: 'national_fallback' }), '');
 });

@@ -1,0 +1,110 @@
+"""Public launch evidence is distinct from activation or a claim of verified coverage."""
+import csv
+import json
+
+import pytest
+
+from scripts import standards_launch as launch
+from scripts.capture_standards_baseline import before_grades
+from src.lms_agents.tools.standards_coverage import coverage_for
+
+
+def test_unchecked_state_copy_is_counted_and_usable():
+    row = dict(tier="state", state_code="AK", code="A.3", description="A local import.")
+    review = coverage_for("AK", "3", "Math", [row], receipts={})
+    assert review["status"] == "unverified" and review["count"] == 1
+    before = {"codes": ["A.3"], "catalog": "state"}
+    summary, changes = launch.evaluate({**review, "catalog": "state", "reader_codes": ["A.3"]}, before, 5)
+    assert summary["bucket"] == "unchecked" and summary["usable_state_codes"] == 1
+    assert summary["thin_state_lists"] == 1 and not changes
+
+
+@pytest.mark.parametrize("bucket", ["spot_checked", "verified", "unchecked", "national_fallback", "nothing"])
+def test_one_bucket_per_grade(bucket):
+    row = {"status": "unverified" if bucket == "unchecked" else bucket,
+           "catalog": "national" if bucket == "national_fallback" else "state",
+           "reader_codes": [] if bucket == "nothing" else ["K.2"]}
+    summary, _ = launch.evaluate(row, {"catalog": "unavailable", "codes": []}, 5)
+    assert summary["bucket"] == bucket
+    assert summary["usable_national_codes"] == int(bucket == "national_fallback")
+
+
+def test_exact_spelling_losses_and_blocked_teacher_choices_are_separate():
+    before = {"catalog": "state", "codes": ["3.1", "3.2", "CCSS.ELA-Literacy.L.3.2", "3.4"]}
+    row = {"catalog": "state", "status": "ambiguous",
+           "reader_codes": ["3.1", "3.2", "L.3.2", "3.5"],
+           "conflicting_codes": ["3.1"], "disputed_keys": ["3.1", "3.2"]}
+    stats, delta = launch.evaluate(row, before, 5)
+    assert stats["usable_state_codes"] == 2
+    assert stats["held_conflicts"] == stats["held_source"] == 1
+    assert stats["codes_dropped"] == 4 and stats["codes_added"] == 2
+    reasons = {d["code"]: d["reason"] for d in delta if d["direction"] == "dropped"}
+    assert reasons == {"3.1": "conflict", "3.2": "source hold",
+                       "CCSS.ELA-Literacy.L.3.2": "alternate spelling", "3.4": "reader change"}
+
+
+def test_every_grade_once_and_ohio_is_included():
+    sources = list(launch.source_rows(launch.exceptions()))
+    assert len(sources) == 2652
+    assert all(s["agency_url"].startswith("https://") and s["reason"]
+               for s in sources if s["source"] == "no_grade_list")
+    before = {f"{s['state']}/{s['grade']}/{s['subject']}": {"codes": [], "catalog": "unavailable"} for s in sources}
+    before["OH/3/Math"] = {"catalog": "state", "codes": ["3.A"]}
+    cells = [{"key": key, "status": "unavailable", "catalog": "unavailable"} for key in before]
+    totals, details, changes = launch.compare({"cells": cells}, before, sources)
+    assert len(totals) == 51 and len(details) == 2652 and len(changes) == 1
+    assert all(state["nothing"] == 52 and state["codes_dropped"] == int(state["state"] == "OH") for state in totals)
+    assert changes[0]["code"] == "3.A"
+    with pytest.raises(ValueError):
+        launch.compare({"cells": cells[:-1]}, before, sources)
+
+
+def test_exception_conflicts_and_duplicate_entries_are_rejected(tmp_path):
+    path = tmp_path / "AK.json"
+    note = {"state": "AK", "subject": "Math", "grades": ["11"], "reason": "Grouped by course.",
+            "agency_url": "https://education.alaska.gov/"}
+    for invalid in [[note, note], [dict(note, grades=["13"])], [dict(note, agency_url="")],
+                    [dict(note, reason=" ")], [dict(note, state="AZ")]]:
+        path.write_text(json.dumps(invalid))
+        with pytest.raises(ValueError):
+            launch.exceptions(tmp_path)
+
+
+def test_previous_grade_filter_and_csv_safety(tmp_path):
+    assert before_grades("K-2") == ("K",)
+    assert before_grades("9-VocationalTraining") == ("9", "10", "11", "12")
+    assert before_grades("7-8") == ("7", "8")
+    assert before_grades("HS") == ()
+    dest = tmp_path / "check.csv"
+    launch.write_csv(dest, [{"code": "=1+1"}])
+    with dest.open(encoding="utf-8-sig") as fp:
+        assert next(csv.DictReader(fp))["code"] == "'=1+1"
+
+
+def test_reference_only_guidance_stays_out_of_custom_and_course_lists():
+    from src.lms_agents.tools.standards_coverage import classroom_coverage
+    assert "elective" in classroom_coverage("CA", "9", "Social Studies", [])["agency_note"]["note"]
+    assert "K.G.GR.2" in classroom_coverage("OR", "K", "Social Studies", [])["agency_note"]["note"]
+    assert "agency_note" not in classroom_coverage("CA", "9", "Social Studies", [], course="World History")
+    assert "agency_note" not in classroom_coverage("CA", "9", "Social Studies", [dict(tier="custom", code="A")])
+    assert "agency_note" not in classroom_coverage("IL", "1", "Social Studies", [])
+
+
+def test_standards_alignment_uses_shared_openai_client(monkeypatch):
+    from types import SimpleNamespace
+    from src.lms_agents.tools import alignment_providers as providers
+
+    assert set(providers.list_providers()) == {"openai-batch", "openai-sync"}
+    with pytest.raises(ValueError):
+        providers.get_provider("anthropic")
+    calls = []
+
+    def fake_client(**options):
+        calls.append(options)
+        return SimpleNamespace(messages=SimpleNamespace(create=lambda **kwargs: kwargs))
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(providers, "get_client", fake_client)
+    monkeypatch.setattr(providers, "response_text", lambda response: '{"alignments":[]}')
+    assert providers.get_provider("openai-sync")("sample") == {"alignments": []}
+    assert calls == [{"provider": "openai"}]

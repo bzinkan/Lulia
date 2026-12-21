@@ -14,13 +14,15 @@ def check_candidate(report, state, candidate):
         raise ValueError("Unknown jurisdiction.")
     if report["other_subjects_or_course_labels"]:
         raise ValueError("Separate course and elective rows for their own review before activating this core edition.")
+    if state in report.get("blocked_batches", ()):
+        raise ValueError(f"{state} batch spot check failed or the staged rows changed.")
     loaded = [row for row in report["cells"] if row.get("raw")]
     if not loaded:
         raise ValueError("No loaded core standards.")
     for row in loaded:
-        if (row["state"] != state or row["status"] != "verified"
+        if (row["state"] != state or row["status"] not in {"verified", "spot_checked"}
                 or row.get("frameworks") != [candidate] or row["missing_embeddings"]):
-            raise ValueError(f"{row['key']} needs a verified, unambiguous edition with complete embeddings.")
+            raise ValueError(f"{row['key']} needs a verified or spot-checked, unambiguous edition with complete embeddings.")
     return len(loaded)
 
 

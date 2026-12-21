@@ -161,7 +161,7 @@ def _ask(units: list[dict], numbers: dict[str, int], catalog: dict, teacher_id: 
     """One call for every lesson numbered here. The codes per number, or None when the model could not answer."""
     from src.lms_agents.tools.curriculum_generator import _extract_json
 
-    if client is None and not llm_api_key():
+    if client is None and not llm_api_key("openai"):
         return None
     lines = []
     for unit in units:
@@ -193,7 +193,7 @@ RULES:
 Return a JSON object: {{"lessons": [{{"index": 0, "codes": ["CODE"]}}]}} with one entry for every numbered lesson.
 Respond with ONLY the JSON object."""
     try:
-        model = client or get_client(api_key=llm_api_key())
+        model = client or get_client(provider="openai", api_key=llm_api_key("openai"))
         # The main tier, not the fast one: one call a unit ($0.004), kept. On 32 lessons of Brian's two calendars asked
         # three times, 93 of 96 answers were right and the three others were blank; the fast tier's 94 had a wrong code.
         model_id = os.getenv("OPENAI_LESSON_STANDARDS_MODEL") or model_for("routine")

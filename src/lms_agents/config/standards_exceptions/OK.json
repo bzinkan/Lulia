@@ -1,0 +1,26 @@
+[
+  {
+    "state": "OK",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/mathematics/2022%20OAS%20Math.pdf#page=3",
+    "reason": "Oklahoma sets secondary mathematics expectations by full-year course. The introduction distinguishes Pre-Algebra, Algebra I, Geometry, Algebra II, Precalculus, and Statistics and Probability, with prerequisites between courses. Grade 9, 10, 11 or 12 alone does not identify the course."
+  },
+  {
+    "state": "OK",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/social-studies/OAS%20Social%20Studies%207.10.26.pdf#page=2",
+    "reason": "The 2026 Oklahoma social studies table of contents ends the numbered grades at grade 8. High school sections identify courses such as Oklahoma History and Government, Modern World History, United States History and United States Government. Use the selected course and confirm the district's edition during transition."
+  }
+]

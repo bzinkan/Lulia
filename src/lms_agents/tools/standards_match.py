@@ -660,7 +660,7 @@ def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
     pick none. [] when no key, on any error, or when nothing fits."""
     from src.lms_agents.tools.claude_client import llm_api_key
 
-    api_key = llm_api_key()
+    api_key = llm_api_key("openai")
     if not api_key:
         return []
     candidates = ordered[:MATCH_HAIKU_POOL]
@@ -677,7 +677,7 @@ def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
     if codes is None:
         try:
             from src.lms_agents.tools.claude_client import get_client, response_text
-            client = get_client(api_key=api_key)
+            client = get_client(provider="openai", api_key=api_key)
             msg = client.messages.create(
                 model=model_for("fast"),
                 max_tokens=200,

@@ -184,12 +184,12 @@ const mode = {
   fixture: 'Local catalog file · Offline comparison',
 };
 const status = {
-  verified:'Verified', unverified:'Unverified', ambiguous:'Ambiguous match',
+  verified:'Verified', spot_checked:'Spot-checked', unverified:'Not yet checked', ambiguous:'Ambiguous match',
   national_fallback:'National fallback', unavailable:'Unavailable',
   mixed:'Mixed sources', not_checked:'Catalog not checked',
 };
 const inspected = c => catalog !== 'none' && c.status !== 'not_checked';
-const issue = c => inspected(c) && (c.status !== 'verified' ||
+const issue = c => inspected(c) && (!['verified','spot_checked'].includes(c.status) ||
   (c.source && (c.missing || c.unexpected || c.changed || c.wording !== c.expected)));
 const fmt = n => n.toLocaleString('en-US');
 function add(parent, tag, text, className) {
@@ -218,6 +218,7 @@ field(byId('totals'), 'With a source', total);
 field(byId('totals'), 'Without a source', cells.length - total);
 field(byId('totals'), 'Jurisdictions with sources', summary.filter(s => s.indexed).length);
 if (catalog !== 'none') {
+  field(byId('totals'), 'Spot-checked in snapshot', cells.filter(c => inspected(c) && c.status === 'spot_checked').length);
   field(byId('totals'), 'Verified in snapshot', cells.filter(c => inspected(c) && c.status === 'verified').length);
   add(byId('filter'), 'option', 'Catalog needs review').value = 'attention';
   add(byId('filter'), 'option', 'Conflicting codes').value = 'conflicts';
@@ -226,7 +227,7 @@ if (catalog !== 'none') {
 }
 for (const title of ['Grade', ...subjects]) add(byId('subjects'), 'th', title).scope = 'col';
 const coverageLegend = 'Choose a grade and subject to inspect it. Numbers count published standards. A dash means no indexed source.' +
-  (catalog === 'none' ? '' : '  ✓ Verified   ·   ! Review needed   ·   No symbol means unchecked.');
+  (catalog === 'none' ? '' : '  ✓ Verified or spot-checked   ·   ! Review needed   ·   No symbol means unchecked.');
 
 const detail = byId('detail');
 const matrix = byId('levels');
