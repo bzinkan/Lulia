@@ -59,6 +59,26 @@ def test_every_grade_once_and_ohio_is_included():
         launch.compare({"cells": cells[:-1]}, before, sources)
 
 
+@pytest.mark.parametrize(("state", "subject", "url", "detail"), [
+    ("IA", "Social Studies", "educate.iowa.gov", "examples"),
+    ("OH", "Math", "education.ohio.gov", "integrated"),
+    ("NJ", "Math", "www.nj.gov", "recommend"),
+    ("RI", "Math", "ride.ri.gov", "model"),
+    ("WA", "Math", "ospi.k12.wa.us", "optional 2026–27"),
+])
+def test_high_school_course_guidance_keeps_middle_school_lists(state, subject, url, detail):
+    from urllib.parse import urlsplit
+
+    cells = {s["grade"]: s for s in launch.source_rows(launch.exceptions())
+             if s["state"] == state and s["subject"] == subject}
+    for grade in ("9", "10", "11", "12"):
+        note = cells[grade]
+        assert note["source"] == "no_grade_list" and not note["document"]
+        assert urlsplit(note["agency_url"]).hostname == url
+        assert detail in note["reason"].lower()
+    assert cells["8"]["source"] == "indexed" and cells["8"]["document"]
+
+
 def test_exception_conflicts_and_duplicate_entries_are_rejected(tmp_path):
     path = tmp_path / "AK.json"
     note = {"state": "AK", "subject": "Math", "grades": ["11"], "reason": "Grouped by course.",
