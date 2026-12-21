@@ -46,7 +46,7 @@ TUTORIAL_LAYOUT_OFFSET = 40    # the tutorial as several slides, each with its o
 TUTORIAL_LABELS = {"hook": "Think about it", "idea": "Learn", "compare": "Compare", "look": "Look closely"}
 # The tutorial's layouts (Phase 178, from Gemini 4 Neon's photo tutorial) are drawn in the teal look's colours, which
 # `subject_themes.hue` turns into the sheet's subject theme: its dark, its pale panel, its tint.
-DARK, SOFT, SURFACE, WHITE, ACCENT_SOFT, LIGHT = "12414B", "DCEDEF", "F1F8F9", "FFFFFF", "FCEDE8", "6FB1BB"
+DARK, SOFT, SURFACE, WHITE, ACCENT_SOFT = "12414B", "DCEDEF", "F1F8F9", "FFFFFF", "FCEDE8"
 # The box on a Look closely slide: practice, never read or graded (it has no "Question" label; slide_answers).
 NOTICE_PROMPT = "Type what you notice."
 HAND_IN_PROMPT = "Check your work. Follow your teacher’s directions to turn it in."
@@ -620,7 +620,7 @@ def _html_art(art: str, label: str, caption: str = "") -> str:
 # Every name drive_variant gives, and its "classroom" twin for a Classroom draft (a POSIX pattern, so the database
 # can use it). Grade from Classroom knows Lulia's student slides by it: a name it misses is graded as the teacher's
 # own slides. Change it with drive_variant; tests/test_classroom_work.py checks every layout.
-DRIVE_VARIANTS = r"^(chromebook|classroom)((-s)?[0-9]+(-a)?|-a|-r[0-9a-f]+a?)?$"
+DRIVE_VARIANTS = r"^(chromebook|classroom)((-s)?[0-9]+(-a)?|-a|-r[0-9a-f]+a?|-p[0-9a-f]{4})?$"
 
 
 def drive_variant(row: dict) -> str:
@@ -628,9 +628,9 @@ def drive_variant(row: dict) -> str:
     layout = _layout(row)
     from src.lms_agents.tools.office_pictures import uses_specimens
     if uses_specimens(row):
-        # Four hex digits between 2000 and 5fff cannot collide with prior three-digit
-        # layouts (>= 7d0) with an optional 'a'. Keep the 16-character Drive limit.
-        return f"chromebook-r{0x2000 + 2 * layout + bool(encoded_art(row.get('content_json'))):x}"
+        # Preserve prior assigned -r decks for readback. Newly projected specimen
+        # pairs use a distinct cache edition within the 16-character Drive limit.
+        return f"chromebook-p{2 * layout + bool(encoded_art(row.get('content_json'))):04x}"
     if layout >= 4096:
         # Four decimal digits leave room for the cover suffix in varchar(16).
         return f"chromebook{layout}" + ("-a" if encoded_art(row.get("content_json")) else "")
@@ -687,7 +687,7 @@ def _build_student_slides_bytes(row: dict, *, pictures: bool = True, legacy_math
     # A cover with a picture is a dark hero (Phase 178): the slide in the theme's dark, the words light, the boxes white.
     if art:
         _panel(cover, 0, 0, SLIDE_W, SLIDE_H, DARK)
-    ink, quiet, head = (WHITE, SOFT, LIGHT) if art else (INK, GREY, TEAL)
+    ink, quiet, head = (WHITE, SOFT, SOFT) if art else (INK, GREY, TEAL)
     _band(cover, prs, "")
     cover_width = 7.1 if art else width
     title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
@@ -846,7 +846,7 @@ def _html_panel(x, y, w, h, colour: str, shape: str = "rect") -> str:
 
 def _html_answer(x, y, w, h, prompt: str = "Type your answer here.", *, top: bool = False) -> str:
     from html import escape
-    style = "justify-content:flex-start;padding-top:0.9cqw;color:#6B625B" if top else ""
+    style = "justify-content:flex-start;padding-top:0.9cqw" if top else ""
     return _html_box(x, y, w, h, f'<span style="font-size:{_cqw(20)}">{escape(prompt)}</span>', "ss-answer", style)
 
 
@@ -934,7 +934,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
         slides.append((band + inner, part))
 
     art, cover_caption = cover_for(row.get("content_json"), order, parts["title"])
-    ink, quiet, head = (WHITE, SOFT, LIGHT) if art else (INK, GREY, TEAL)       # a dark hero with a picture (Phase 178)
+    ink, quiet, head = (WHITE, SOFT, SOFT) if art else (INK, GREY, TEAL)       # a dark hero with a picture (Phase 178)
     cover_width = 7.1 if art else width
     title_size = _size_for(parts["title"], ((60, 34), (90, 29), (999, 24))) if art else 40
     cover = _html_box(0.6, 1.0, cover_width, 1.4, _html_text(
@@ -1064,7 +1064,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
         ".ss-box p:last-child{margin-bottom:0;}.ss-box p{margin:0 0 .35em;line-height:1.2;white-space:pre-wrap;}"
         ".ss-reading p{white-space:pre-wrap!important;overflow-wrap:anywhere;}"
         f".ss-answer{{border:0.2cqw solid #{TEAL};border-radius:1cqw;background:#fff;padding:0 1.1cqw;"
-        "justify-content:center;color:#9C948C;font-family:Arial,Helvetica,sans-serif;}"
+        "justify-content:center;color:#6B625B;font-family:Arial,Helvetica,sans-serif;}"
         ".ss-pic{align-items:center;justify-content:center;}"
         ".ss-pic > *{max-width:100%;max-height:100%;margin:0!important;}"
         ".ss-pic .visual-table{font-size:2.2cqw!important;max-width:100%;line-height:1.2;overflow-wrap:anywhere;}"
@@ -1086,7 +1086,9 @@ def slides_key(assignment_id: str, row: dict) -> str:
     from src.lms_agents.tools.office_pictures import uses_specimens
     content = row.get("content_json") or {}
     cover = ".illustrated" if encoded_art(content) else ".house-cover"
-    if uses_specimens(row) or any(content.get(k) for k in ("slide_artwork", TUTORIAL_FIELD, TUTORIAL_PICTURES)):
+    if uses_specimens(row):
+        cover += ".photo2"
+    elif any(content.get(k) for k in ("slide_artwork", TUTORIAL_FIELD, TUTORIAL_PICTURES)):
         cover += ".art1"
     return f"assignments/{assignment_id}/v{version}/student-slides.s{_layout(row)}{cover}.pptx"
 

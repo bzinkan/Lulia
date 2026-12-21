@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Student slide readability** (2026-12-20). Increased contrast for name and answer prompts, lightened the directions heading on dark covers and enlarged labels on paired microscope photos. Longer captions wrap below the labels. Existing student decks remain readable by the Classroom importer.
+
 - **Standards review** (2026-12-20). Washington K–8 math includes a workbook and PDF comparison. Idaho teachers can check seven social studies courses by PDF page. Arizona ELA flags 21 grade exceptions. No edition was activated.
 - **Phone previews** (2026-12-20). Open a lesson in Read mode, switch to its original page and zoom in on details. Water cycle markers and directions remain legible in reading view.
 - **Specialist review** (2026-12-20). Blank imported entries no longer prevent a reviewer from restoring a partial note.

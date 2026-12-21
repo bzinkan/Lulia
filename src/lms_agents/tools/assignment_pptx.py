@@ -64,7 +64,7 @@ def slides_export_variant(row: dict, variant: str) -> str:
     if uses_picture_descriptions(row):
         edition += "-pictures1"
     if uses_specimens(row):
-        edition += "-photo1"
+        edition += "-photo2"
     elif isinstance(content, dict) and (content.get("teaching_artwork") or content.get("slide_artwork")):
         edition += "-art1"
     math_work = variant != "teacher" and isinstance(content, dict) and practice.uses_math_work(content, deck_work_order(row))
@@ -341,9 +341,7 @@ def _answer_box(slide, x, y, w, h, prompt: str = "Type your answer here.", *, si
         run.text = prompt
         if top and prompt == "Type your answer here.":
             frame.margin_top = Inches(0.12)
-            run.font.color.rgb = RGBColor.from_string(subject_themes.hue(GREY))
-        else:
-            run.font.color.rgb = RGBColor.from_string(subject_themes.hue("9C948C"))
+        run.font.color.rgb = RGBColor.from_string(subject_themes.hue(GREY))
     return box
 
 
@@ -682,6 +680,8 @@ def ensure_pptx(
     export_variant = slides_export_variant(row, variant)
     if "-drawing3" in export_variant:
         key = key.removesuffix(".pptx") + ".drawing3.pptx"
+    if "-photo2" in export_variant:
+        key = key.removesuffix(".pptx") + ".photo2.pptx"
     if "-pictures1" in export_variant:
         key = key.removesuffix(".pptx") + ".pictures1.pptx"
     if practice.MATH_DRIVE_SUFFIX in export_variant:

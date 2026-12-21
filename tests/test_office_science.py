@@ -248,3 +248,44 @@ def test_freeform_slide_images_never_use_filenames_or_the_painter_prompt(monkeyp
             assert any(s.has_text_frame and BCC_CREDIT in s.text for s in teach.shapes)
         else:
             assert "Illustration for this lesson" in descriptions(data)
+
+
+def test_paired_specimens_use_larger_labels_and_preserve_print_and_earlier_assignments():
+    from base64 import b64decode
+    from PIL import Image
+    from tests.test_specimen_photos import _photo_figure, CHEEK_CREDIT, BCC_CREDIT
+
+    figures = [_photo_figure("A", "cheek_cells", "Sample A"), _photo_figure("B", "onion_skin", "Sample B")]
+    screen, labels = week_figures.compose_figures(figures)
+    paper, _ = week_figures.compose_figures(figures, ink=True)
+    assert labels == [("A", "Sample A", CHEEK_CREDIT), ("B", "Sample B", BCC_CREDIT)]
+    caption = "Look closely at the outer edge"
+    _, longer = week_figures.compose_figures([{**figures[0], "caption": caption}, figures[1]])
+    assert longer == [("A", caption, CHEEK_CREDIT), labels[1]]
+    with Image.open(io.BytesIO(b64decode(screen))) as pair, Image.open(io.BytesIO(b64decode(paper))) as copy:
+        assert pair.height > copy.height == 578
+        # The rendered label must have at least 14 dark rows when displayed
+        # at half the width of a 1,280-pixel classroom screen.
+        preview = pair.resize((560, round(560 * pair.height / pair.width))).convert("L")
+        start = round(486 * preview.height / pair.height)
+        for left, right in [(0, 240), (320, 560)]:
+            assert sum(preview.crop((left, y, right, y + 1)).getextrema()[0] < 110
+                       for y in range(start, start + 25)) >= 14
+    row = lesson()
+    row["content_json"].update(figures=figures, questions=[{
+        "question_number": 1, "question_text": "Compare Figures A and B.", "answer": "Private answer"}])
+    pptx = student_slides.build_student_slides_bytes(row)[0]
+    deck = Presentation(io.BytesIO(pptx))
+    desc = [n.get("descr", "") for n in deck.slides[1]._element.xpath(
+        ".//p:pic/p:nvPicPr/p:cNvPr")]
+    assert len(desc) == 1 and CHEEK_CREDIT in desc[0] and BCC_CREDIT in desc[0]
+    assert "Private answer" not in desc[0]
+    name = next(s for s in deck.slides[0].shapes if s.has_text_frame and s.text == "Type your name.")
+    assert str(name.text_frame.paragraphs[0].runs[0].font.color.rgb) == "6B625B"
+    assert "justify-content:center;color:#6B625B" in student_slides.student_slides_html(row)[0]
+    assert ".photo2" in student_slides.slides_key("a", row)
+    assert "-photo2" in assignment_pptx.slides_export_variant(row, "student")
+    variant = student_slides.drive_variant(row)
+    assert variant.startswith("chromebook-p") and len(variant) == 16
+    for value in (variant, variant.replace("chromebook", "classroom"), "classroom-r4032"):
+        assert re.fullmatch(student_slides.DRIVE_VARIANTS, value)

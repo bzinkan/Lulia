@@ -834,6 +834,34 @@ def sheet_art(content: Any) -> bytes:
     return base64.b64decode(art) if art else b""
 
 
+def _caption_lines(draw, text, font, width, rows):
+    """Wrap paired specimen captions below their labels. Always fit the final visible line."""
+    lines = []
+    rest = text.strip()
+    while rest:
+        edge = 0
+        for end in range(1, len(rest) + 1):
+            if draw.textlength(rest[:end], font=font) > width:
+                break
+            edge = end
+        if edge == len(rest):
+            lines.append(rest)
+            break
+        if not edge:
+            raise ValueError("The caption column is too narrow")
+        if len(lines) + 1 == rows:
+            while edge and draw.textlength(rest[:edge] + "…", font=font) > width:
+                edge -= 1
+            lines.append(rest[:edge].rstrip() + "…")
+            break
+        space = rest.rfind(" ", 0, edge + 1)
+        if space > 0:
+            edge = space
+        lines.append(rest[:edge])
+        rest = rest[edge:].lstrip()
+    return lines
+
+
 def compose_figures(shown: list[dict], *, ink: bool = False) -> tuple[str, list[tuple[str, str, str]]]:
     """JPEG and the letters, captions and credits actually drawn, in left-to-right order."""
     from src.lms_agents.tools import science_drawings as sd
@@ -869,13 +897,24 @@ def compose_figures(shown: list[dict], *, ink: bool = False) -> tuple[str, list[
                     pictures.append((f, im.copy(), credit))
         if not pictures:
             return "", []
-        bold, plain, small = _font(26, bold=True), _font(22), _font(17)
+        # Two photographs share the same screen width as one. Enlarge the
+        # identifiers before downsampling, keeping credits legible and uncropped.
+        pair = not ink and len(pictures) == 2 and all(credit for _, _, credit in pictures)
+        bold, plain, small = ((_font(54, bold=True), _font(34), _font(26)) if pair
+                              else (_font(26, bold=True), _font(22), _font(17)))
         measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
         # A photo's credit goes with it into a slide, a Form or a Word copy, never cut short (Phase 177).
-        slots = [max(im.width, int(measure.textlength(credit, font=small)) + 4 if credit else 0)
+        slots = [max(im.width, 540 if pair else 0, int(measure.textlength(credit, font=small)) + 4 if credit else 0)
                  for _, im, credit in pictures]
         top = max(im.height for _, im, _ in pictures)
         gap, label_h, pad = 40, 56 + (30 if any(c for *_, c in pictures) else 0), 16
+        captions = {}
+        if pair:
+            for (f, _, _), slot in zip(pictures, slots):
+                label = f"Figure {f['letter']}  "
+                if measure.textlength(label, font=bold) + measure.textlength(f["caption"], font=plain) > slot:
+                    captions[f["letter"]] = _caption_lines(measure, f["caption"], plain, slot, 3)
+            label_h = 122 + 44 * max(map(len, captions.values()), default=0)
         width = sum(slots) + gap * (len(pictures) - 1) + 2 * pad
         height = top + label_h + 2 * pad
         sheet = Image.new("RGB", (width, height), "white")
@@ -889,11 +928,17 @@ def compose_figures(shown: list[dict], *, ink: bool = False) -> tuple[str, list[
             draw.text((x, y), label, fill=(40, 40, 40) if ink else (150, 60, 40), font=bold)
             lw = draw.textlength(label + "  ", font=bold)
             caption = f["caption"]
-            while caption and lw + draw.textlength(caption, font=plain) > slot + gap - 8:
-                caption = caption[:-2].rstrip() + "…" if len(caption) > 2 else ""
-            draw.text((x + lw, y + 3), caption, fill=(40, 40, 40), font=plain)
+            if lines := captions.get(f["letter"]):
+                for i, line in enumerate(lines):
+                    draw.text((x, y + 68 + 44 * i), line, fill=(40, 40, 40), font=plain)
+                caption = " ".join(lines)
+            else:
+                while caption and lw + draw.textlength(caption, font=plain) > slot + gap - 8:
+                    caption = caption[:-2].rstrip() + "…" if len(caption) > 2 else ""
+                draw.text((x + lw, y + (18 if pair else 3)), caption, fill=(40, 40, 40), font=plain)
             if credit:
-                draw.text((x, y + 36), credit, fill=(95, 95, 95), font=small)
+                offset = label_h - 52 if pair else 36
+                draw.text((x, y + offset), credit, fill=(65, 65, 65) if pair else (95, 95, 95), font=small)
             printed.append((f["letter"], caption, credit))
             x += slot + gap
         buf = io.BytesIO()
