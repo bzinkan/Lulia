@@ -151,7 +151,12 @@ def resolve_standard_rows(
                 candidates = [{**r, "description": outline[r["standard_id"]]["description"]} for r in candidates
                               if r["standard_id"] in outline]
             # Agreement among local copies cannot resolve disagreeing agency publications.
-            if not candidates or any(source_disagreement(r) for r in candidates):
+            # A typed state code on hold must not resolve through a prefixed
+            # search alias. A literal import, national or custom choice retains
+            # its own provenance and still passes through the ordinary checks.
+            if not candidates or any(source_disagreement(r) or
+                                     (r["code"] != spelled and source_disagreement({**r, "code": spelled}))
+                                     for r in candidates):
                 if disputed is not None:
                     disputed.add(key)
                 continue

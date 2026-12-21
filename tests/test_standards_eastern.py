@@ -100,3 +100,50 @@ def test_math_preserves_three_separate_measurement_identifiers():
 def test_math_rejects_shifted_or_repeated_rows(domain, labels):
     with pytest.raises(ValueError):
         reader._math_rows([(26, [_math(39, domain, True), *[_math(44, s) for s in labels]])])
+
+
+def test_new_york_math_uses_only_printed_3_to_8_placements():
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS
+
+    codes = PUBLICATIONS["ny-math-2017"].codes
+    assert {g: len(v) for g, v in codes.items()} == {
+        "K": 24, "1": 23, "2": 26, "3": 27, "4": 28, "5": 26, "6": 35, "7": 20, "8": 27,
+    }
+    assert {c for c in codes["7"] if ".SP." in c} == {f"NY-7.SP.{n}" for n in (1, 3, 4, 8)}
+    for grade, stem, labels in [("3", "NY-3.NBT.4", "AB"), ("6", "NY-6.SP.1", "ABC")]:
+        assert {c for c in codes[grade] if c.startswith(stem)} == {stem + part for part in labels}
+
+
+def test_math_continuations_split_labels_and_column_boundaries():
+    rows = reader._math_rows([
+        (47, [_math(40, "NY-3.OA", True), _math(44, "5."), _math(62, "Apply a property.")]),
+        (61, [_math(40, "NY-4.NF", True), _math(44, "4. Begin."), _math(67, "a. First.")]),
+        (62, [_math(67, "b. Second.")]),
+        (65, [_math(40, "NY-4.MD", True), _math(44, "4. Display"), _math(401, "eighths.")]),
+        (72, [_math(40, "NY-5.NF", True), _math(44, "5. Scale."), _math(395, "e.g.,")]),
+        (73, [_math(44, "6. Solve."), _math(395, "Coherence:")]),
+    ])
+    assert {c: reader._join(text) for c, text in rows.items()} == {
+        "NY-3.OA.5": "Apply a property.", "NY-4.NF.4": "Begin. a. First. b. Second.",
+        "NY-4.MD.4": "Display eighths.", "NY-5.NF.5": "Scale.", "NY-5.NF.6": "Solve.",
+    }
+    with pytest.raises(ValueError, match="missing first part"):
+        reader._math_rows([(62, [_math(67, "b. Unattached.")])])
+
+
+@pytest.mark.parametrize("code,raw,rendered", [
+    ("NY-3.MD.2", "Use cm3.", "Use cm³."),
+    ("NY-4.NF.1", "Relate 𝑎 𝑏𝑏 to 𝑎𝑎 × 𝑛 𝑏𝑏 × 𝑛𝑛.", "Relate a/b to (a × n)/(b × n)."),
+    ("NY-5.MD.2", "Plot \ufffd 1 2 , 1 4 , 1 8\ufffd.", "Plot (1/2, 1/4, 1/8)."),
+    ("NY-6.EE.7", "Solve 𝑥 𝑝𝑝 = q.", "Solve x/p = q."),
+    ("NY-7.NS.3", "Limit to 𝒂 𝒃𝒃𝒄 𝒅.", "Limit to (a/b)/(c/d)."),
+    ("NY-8.EE.2", "Solve x2 = p and x3 = p.", "Solve x² = p and x³ = p."),
+])
+def test_math_expressions_are_specific_to_each_printed_number(code, raw, rendered):
+    assert reader._math_text(code, [raw]) == rendered
+    with pytest.raises(ValueError, match="recheck rendered"):
+        reader._math_text(code, [raw, raw])
+    with pytest.raises(ValueError, match="recheck rendered"):
+        reader._math_text(code, ["Changed wording."])
+    with pytest.raises(ValueError, match="damaged"):
+        reader._math_text("NY-7.SP.1", ["Unexpected 𝑥 𝑝𝑝."])

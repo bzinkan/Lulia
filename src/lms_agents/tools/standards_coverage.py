@@ -151,13 +151,46 @@ def conflicting_codes(standards, raw_rows):
     return sorted(conflicts)
 
 
+def _edition_print_forms(name, code, text):
+    """Only restore attested typography before comparing the entire printed objective."""
+    if name == "ky-science-2022":
+        if code == "HS-LS2-8":
+            yield text.replace("species' chances", "species’ chances")
+        if code == "7-PS1-6" and text.endswith("energy.*"):
+            yield text[:-1]
+    elif name == "ia-science-2025" and code == "1-PS4-2":
+        yield text.replace("evidencebased account", "evidence-based account")
+    elif name == "oh-science-2018":
+        yield re.sub(r"(?<=[a-zA-Z])'(?=[a-z])", "’", text)
+    elif name == "oh-math-2017" and code == "K.CC.4" and text.endswith("one larger"):
+        yield text.replace("object.b. ", "object. b. ").replace("counted.c. ", "counted. c. ") + "."
+    elif name == "wv-math-2024" and code == "M.K.16":
+        yield text.replace('"more of" or "less of"', '“more of” or “less of”')
+    elif name == "nj-science-2026" and code in {"MS-ESS3-5", "5-ESS3-1"}:
+        # The NJ climate marker is a publication annotation. Never add climate language.
+        if code == "5-ESS3-1":
+            text = text.replace("Earth's resources, environment, and", "Earth’s resources, environment and")
+        yield text + " 🌱"
+    elif name == "wa-ngss-2013" and code == "5-ESS2-2" and text.endswith("Earth. [ESE]"):
+        yield text.removesuffix(" [ESE]")
+    elif name == "tx-ela-2017-a" and code in {"1.4", "3.4", "4.4", "5.4"}:
+        yield text.replace("fluency rate, accuracy, and prosody when", "fluency (rate, accuracy, and prosody) when")
+    elif name in {"tx-math-2012-a", "tx-math-2012-b"} and text.startswith("The student applies "):
+        if text.endswith(("properties", "rational numbers", "place value")):
+            yield text + "."
+    elif name == "or-math-2021" and code == "4.OA.A.3":
+        yield text.replace("whole-number answers", "whole- number answers")
+    elif name == "or-math-2021" and code == "6.NS.B.4":
+        yield text.replace("numbers 1–100 with", "numbers 1– 100 with")
+
+
 def _legacy_print_forms(name, text):
     """Reconstruct only documented display conventions. Always compare the entire result."""
     if name == "ok-ela-2021" and re.match(r"^[A-Z][a-z]+ ", text):
         yield "Students will " + text[0].lower() + text[1:]
     if name in {"tx-science-2021-a", "tx-science-2021-b", "tx-social-2022-a", "tx-social-2022-b"}:
         intro = " The student is expected to:"
-        if text.startswith("The student ") and text.endswith(intro):
+        if text.startswith(("The student ", "The student, for at least ")) and text.endswith(intro):
             yield text.removesuffix(intro)
     if name == "tn-social-2017" and re.search(r" [a-z]{3,}$", text):
         yield text + "."
@@ -182,7 +215,7 @@ def publication_choice(state, grade, subject, candidates):
         return None
     scopes = {(r.get("framework_id"), r.get("grade_level")) for r in candidates}
     if len(scopes) == 1:
-        framework, label = scopes.pop()
+        framework, label = next(iter(scopes))
     elif (name == "wy-social-2018" and grade in {"6", "7", "8"}
           and {g for _, g in scopes} == {"5-8", "6-8"} and len(scopes) == 2
           and len({f for f, _ in scopes}) == 1 and len({r.get("code") for r in candidates}) == 1):
@@ -242,10 +275,20 @@ def publication_choice(state, grade, subject, candidates):
                 return None
         else:
             return None
-    if printed in SOURCE_HOLDS.get(name, ()):
+    if printed in SOURCE_HOLDS.get(name, ()) or any(page_hold(r) for r in candidates):
         return None
     matches = [r for r in candidates if canonical_code(r["code"]) == printed
                and wording_digest(r.get("description")) == index.get(printed)]
+    if (not matches and printed in index and len(scopes) == 1
+            and (name == "or-math-2021" or len({r["code"] for r in candidates}) == 1)
+            and {g for g, group in source.codes.items() if printed in group}
+            == {str(i) if i else "K" for i in range(span[0], span[1] + 1)}
+            and not any(r.get("course_id") for r in candidates)):
+        # Oregon also imports a Common Core spelling. Only the original state
+        # identifier can match, even if the alias has the expected statement.
+        matches = [r for r in candidates if r["code"] == printed
+                   and any(wording_digest(form) == index[printed]
+                           for form in _edition_print_forms(name, printed, " ".join((r.get("description") or "").split())))]
     if (not matches and printed in index and len({r["code"] for r in candidates}) == 1
             and not any(r.get("course_id") for r in candidates)):
         # Only recover a unique public row. Never use typography to break an

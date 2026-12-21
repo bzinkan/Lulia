@@ -206,7 +206,12 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
             # Common Core codes a standard after its cluster (…4.NF.A.1 under …4.NF.A). The cluster is a
             # heading and is dropped above, so what sits under it is a standard, never a part of one.
             common_core_spelling = bool(_COMMON_CORE_CLUSTER.match(parent_code))
-            if not common_core_spelling and str(parent["standard_id"]) not in clusters:
+            standalone = False
+            if (subject == "Science" and row.get("state_code") == "TN" and not children.get(str(row["standard_id"]))
+                    and preferred_ids and str(row["standard_id"]) in preferred_ids):
+                from src.lms_agents.tools.standards_scope import published_science_leaf
+                standalone = published_science_leaf(parent, row, children[str(parent["standard_id"])])
+            if not standalone and not common_core_spelling and str(parent["standard_id"]) not in clusters:
                 continue  # a lettered part, taught with its standard
 
         topic = ""

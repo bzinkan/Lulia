@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ExternalLink, Search } from 'lucide-react';
-import { comparisonGroups, coverageLine, publicationDetails, publicationLine, reviewPages, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
+import { comparisonGroups, coverageLine, publicationDetails, publicationLine, referencePage, reviewPages, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
 
 function SourceLink({ href, children }) {
   return (
@@ -119,7 +119,18 @@ function CompareCodes({ review }) {
               <p className="font-bold text-emerald-950">{label} ({codes.length})</p>
               {note && <p>{note}</p>}
               <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                {codes.map(code => <li key={code} className="max-w-full break-words rounded-md bg-[#edf2ec] px-2 py-0.5 font-mono text-xs text-emerald-950">{code}</li>)}
+                {codes.map(code => {
+                  const target = referencePage(review, code);
+                  return (
+                    <li key={code} className="max-w-full break-words rounded-md bg-[#edf2ec] px-2 py-0.5 font-mono text-xs text-emerald-950">
+                      {target ? (
+                        <SourceLink href={target.href}>
+                          <span>{code} <span className="font-sans">· PDF p. {target.page}</span></span>
+                        </SourceLink>
+                      ) : code}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ))}

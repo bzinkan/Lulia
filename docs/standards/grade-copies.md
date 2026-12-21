@@ -12,4 +12,4 @@ The public import can contain a historical definition and multiple copies of the
 
 The prose check only compares copies of one public item. It recognizes interior word apostrophes and spaces before a final period. A small set of grade-, subject- and code-specific pairs accounts for printed line breaks and spacing. No blanket change applies to arithmetic signs, powers, decimal points or word boundaries. The original wording and review fingerprints remain unchanged.
 
-There are 20,317 unresolved code placements. Some placements represent different definitions or courses. Repeated literal code strings alone cannot establish the intended meaning. A restored choice remains subject to the ordinary review gate.
+See the [national scoreboard](../STANDARDS_LAUNCH.md) for the remaining conflict holds. Some placements represent different definitions or courses. Repeated literal code strings alone cannot establish the intended meaning. A restored choice remains subject to the ordinary review gate.

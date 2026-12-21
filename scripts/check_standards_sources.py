@@ -27,6 +27,8 @@ def checked_statements(name, path):
     extra = {}
     if name == "nm-science-2018":
         extra["topics"] = path.with_name("nm-science-2018-ngss.pdf").read_bytes()
+    if name == "nj-social-2020":
+        extra["grade_band"] = path.with_name("nj-social-2020-by-band.pdf").read_bytes()
     if name == "sc-social-2019":
         extra["corrections"] = path.with_name("sc-social-2019-corrections.pdf").read_bytes()
     rows = statements(publication.state, publication.subject, publication.url, body, **extra)
@@ -43,6 +45,14 @@ def checked_statements(name, path):
         from src.lms_agents.tools.standards_sources import SOURCE_REVIEW
 
         check_ela_companion(rows, path.with_suffix(".pdf").read_bytes(), SOURCE_REVIEW[name])
+    if name == "nv-ela-v1-3":
+        from scripts.standards_nv_ela import check_nevada_ela
+        from src.lms_agents.tools.standards_sources import SOURCE_REVIEW
+
+        companion = path.with_name("nv-ela-v1-3-individual.pdf").read_bytes()
+        if hashlib.sha256(companion).hexdigest() != publication.companion_sha256:
+            raise ValueError("Nevada ELA individual PDF changed. Check both publications.")
+        check_nevada_ela(rows, companion, SOURCE_REVIEW[name])
     observed = {grade: {canonical_code(code): wording_digest(text) for code, text in group.items()}
                 for grade, group in rows.items()}
     if observed != publication.wording:

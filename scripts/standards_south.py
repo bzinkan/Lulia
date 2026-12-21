@@ -204,8 +204,53 @@ _ELA_PAGES = (21, 22, 23, 24, 25, 26, 29, 30, 31, 32, 34, 35, 36, 38, 39, 41,
 _ELA_CODE = re.compile(r"^((9-10|11-12|9|10|11|12)\.(?:L|RL|RI|W|SL)\.[A-Z]+\.\d+)\s+(.*)")
 
 
+# Keep the two complete lower-grade sequences separate from the banded
+# high school tables and the kindergarten row with a contradictory prefix.
+_LOWER_ELA_PAGES = (9, 11, 13, 15, 17, *range(21, 27), *range(29, 37), 38, 39, 41, 42,
+                    45, 46, 48, 49, 50, 51, 54, 56, 57, 59, 60, *range(62, 70))
+_LOWER_ELA_CODE = re.compile(r"^([28]\. ?(?:(?:FL|L|RL|RI|W|SL)\.[A-Z]+|TTP)\.\d+[a-c]?)\.? (.+)")
+
+
+def _lower_ela_page(page, lines):
+    words = {}
+    current = None
+    for x, y, line in lines:
+        # Page 60 finishes 8.W.TTP.3 below the usual 731pt cutoff.
+        # The chart on 45–51 also has a right-hand cross-reference column.
+        if x < 125 or y > (742 if page == 60 else 731) or (45 <= page <= 51 and x > 450):
+            continue
+        if match := _LOWER_ELA_CODE.fullmatch(line):
+            current = match[1].replace(" ", "")
+            if current in words:
+                raise ValueError(f"Repeated Tennessee ELA code {current}")
+            words[current] = [match[2]]
+        elif re.match(r"^(?:K|\d+(?:-\d+)?)\.", line):
+            current = None
+        elif current is not None:
+            words[current].append(line)
+    for code, elements in words.items():
+        text = re.sub(r"- (specific|paragraph)\b", r"-\1", _join(elements))
+        if not text[0].isupper() or not text.endswith((".", ")")) or text.count("(") != text.count(")"):
+            raise ValueError(f"Check Tennessee ELA text for {code}")
+        yield (code[0],), code, text
+
+
+def _lower_ela(body):
+    seen = {"2": set(), "8": set()}
+    ranges = ((None, (p, p)) for p in _LOWER_ELA_PAGES)
+    for _, page, lines, _ in _pages(body, ranges):
+        for grades, code, text in _lower_ela_page(page, lines):
+            grade = grades[0]
+            if code in seen[grade]:
+                raise ValueError(f"Duplicate Tennessee ELA standard {code}")
+            seen[grade].add(code)
+            yield grades, code, text
+    if [len(seen[g]) for g in "28"] != [41, 41] or "8.TTP.1" not in seen["8"]:
+        raise ValueError("Check Tennessee lower-grade ELA inventory")
+
+
 def _ela(body):
-    # Only the high school rows. Reading standard 10 has four distinct grade rows.
+    # Existing high school rows. Reading standard 10 has four distinct grade rows.
     counts = dict.fromkeys(("9", "10", "11", "12"), 0)
     for _, page, lines, _ in _pages(body, ((None, (number, number)) for number in _ELA_PAGES)):
         words = {}
@@ -233,6 +278,7 @@ def _ela(body):
             yield grades, code, statement
     if tuple(counts.values()) != (41, 41, 41, 41):
         raise ValueError(f"Check Tennessee ELA grade totals: {counts}")
+    yield from _lower_ela(body)
 
 
 SOUTH_READERS = {

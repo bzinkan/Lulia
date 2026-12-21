@@ -79,6 +79,22 @@ def test_high_school_course_guidance_keeps_middle_school_lists(state, subject, u
     assert cells["8"]["source"] == "indexed" and cells["8"]["document"]
 
 
+@pytest.mark.parametrize(("state", "subject", "grade", "total", "term"), [
+    ("MO", "Social Studies", "6", 3, "Geography"),
+    ("SC", "ELA", "9", 4, "English 4"),
+    ("LA", "Science", "9", 4, "chemistry"),
+    ("MA", "Math", "9", 4, "Algebra I"),
+])
+def test_course_sections_leave_existing_earlier_grade_list_in_place(state, subject, grade, total, term):
+    sources = {s["grade"]: s for s in launch.source_rows(launch.exceptions())
+               if s["state"] == state and s["subject"] == subject}
+    for n in range(int(grade), int(grade) + total):
+        note = sources[str(n)]
+        assert note["source"] == "no_grade_list" and term in note["reason"]
+        assert note["agency_url"].startswith("https://")
+    assert sources[str(int(grade) - 1)]["source"] == "indexed"
+
+
 def test_exception_conflicts_and_duplicate_entries_are_rejected(tmp_path):
     path = tmp_path / "AK.json"
     note = {"state": "AK", "subject": "Math", "grades": ["11"], "reason": "Grouped by course.",

@@ -32,10 +32,60 @@ def _public(row):
             and row.get("code") and row.get("domain") and (row.get("description") or "").strip())
 
 
+def _nj_copies(grade, candidates):
+    """The two layouts distinguish the 13.b statement from 13.c in both trees."""
+    name = "nj-social-2020"
+    code = "6.1.12.EconNE.13.b"
+    other = "6.1.12.ECONNE.13.C"
+    source = PUBLICATIONS[name]
+    held = SOURCE_HOLDS.get(name, ())
+    if (grade not in {"9", "10", "11", "12"} or len(candidates) != 4
+            or (source.state, source.subject, source.edition) != ("NJ", "Social Studies", "2020")
+            or source.sha256 != "239775853c7188bb2fda8e47d93a7c2b6c08a4caee83e6e56e37bedb786a44ef"
+            or source.companion_sha256 != "a68519b94bd6aa8eea5ba11088e114bf43a24e134f5f51e2c223c74e853ec606"
+            or code.upper() in held or other in held
+            or not {"6.1.12.ECONEM.5.A", "6.2.12.ECONGE.1.A"}.issubset(held)):
+        return []
+    index = (source.wording or {}).get(grade, {})
+    if not index.get(code.upper()) or not index.get(other) or index[code.upper()] == index[other]:
+        return []
+    scope = ("NJ", "Social Studies", str(candidates[0].get("framework_id")))
+    if (len({str(r.get("standard_id")) for r in candidates}) != 4
+            or any(not _public(r) or _scope(r) != scope or r["code"] != code
+                   or r.get("grade_level") != "9-12" for r in candidates)):
+        return []
+    groups = [[r for r in candidates if wording_digest(r["description"]) == index[k]]
+              for k in (code.upper(), other)]
+    if any(len(group) != 2 or group[0]["description"] != group[1]["description"] for group in groups):
+        return []
+    return groups[0]
+
+
+def _nj_ancestry(paths, other, by_id, parents):
+    """Two matching Era 13 trees, each with exactly one leaf of each reading."""
+    if any(str(row["standard_id"]) in parents for row in other):
+        return False
+    alternate = [_path(r, by_id) for r in other]
+    domain = "U.S. History: America in the World"
+    era = "Era 13 - Postwar United States: Civil Rights and Social Change (1945 to early 1970s)"
+    if any(len(path) != 3 or path[0]["domain"] != domain or _signature(path[1:]) != [
+        ("[1]", domain, era), ("6.1", domain, domain),
+    ] for path in paths + alternate):
+        return False
+    def branch(path):
+        return str(path[1]["standard_id"]), str(path[2]["standard_id"])
+
+    branches = {branch(p) for p in paths}
+    return (len({parent for parent, _ in branches}) == len({root for _, root in branches}) == 2
+            and branches == {branch(p) for p in alternate})
+
+
 def printed_copies(state, grade, subject, candidates):
     """Possible exact copies, never a choice without the complete grade tree."""
     grade = grade_label(grade)
     name = REFERENCE.get((state, grade, subject))
+    if name == "nj-social-2020":
+        return _nj_copies(grade, candidates)
     if name in GRADE_EDITIONS:
         return grade_copies(name, state, grade, subject, candidates)
     if name not in _PINNED or grade not in {"9", "10", "11", "12"}:
@@ -143,7 +193,10 @@ def _confirmed(state, copies, group, by_id, parents):
         return None
     if _signature(paths[0]) != _signature(paths[1]):
         return None
-    if state == "MN":
+    if state == "NJ":
+        if not _nj_ancestry(paths, other, by_id, parents):
+            return None
+    elif state == "MN":
         # Both unprinted variants must be the two copies' own identical
         # parent headings, never additional objectives under the same code.
         if (len(paths[0]) != 3 or not re.fullmatch(r"9\.5\.(?:23|25)\.[1-9]", copies[0]["code"])
@@ -164,7 +217,7 @@ def _confirmed(state, copies, group, by_id, parents):
 
 def repeated_leaf_choices(state, grade, subject, rows, variants):
     name = REFERENCE.get((state, grade_label(grade), subject))
-    if name not in _PINNED and name not in GRADE_EDITIONS:
+    if name != "nj-social-2020" and name not in _PINNED and name not in GRADE_EDITIONS:
         return {}
     by_id = {str(r["standard_id"]): r for r in rows if r.get("standard_id")}
     if len(by_id) != len(rows):

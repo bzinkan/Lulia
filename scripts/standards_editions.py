@@ -52,6 +52,8 @@ from scripts.standards_wa_ela import washington_ela
 from scripts.standards_wyoming_math import wyoming_math
 from scripts.standards_mt_ela import montana_ela
 from scripts.standards_maine_social import maine_social
+from scripts.standards_nv_math import nevada_math
+from scripts.standards_nv_ela import nevada_ela
 from scripts.standards_illinois import ILLINOIS_READERS
 from scripts.standards_minnesota import MINNESOTA_READERS
 from scripts.standards_gulf import GULF_READERS
@@ -826,6 +828,8 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    ("NV", "ELA"): nevada_ela,
+    ("NV", "Math"): nevada_math,
     ("ME", "Social Studies"): maine_social,
     ("MT", "ELA"): montana_ela,
     ("WY", "Math"): wyoming_math,
@@ -907,10 +911,15 @@ _SUBJECT_READERS = {
 }
 
 
-def statements(state, subject, url, body, *, topics=None, corrections=None):
+def statements(state, subject, url, body, *, topics=None, corrections=None, grade_band=None):
     """Return the explicitly covered grades, preserving band membership and source wording."""
     if (state, subject) == ("NM", "Science"):
         rows = new_mexico(body, topics)
+    elif (state, subject) == ("NJ", "Social Studies"):
+        from itertools import chain
+        from scripts.standards_nj_high_social import high_school
+
+        rows = chain(_SUBJECT_READERS[state, subject](body), high_school(body, grade_band))
     elif (state, subject) == ("SC", "Social Studies"):
         rows = south_carolina_social(body, corrections)
     elif url.startswith("https://www.thecorestandards.org/"):

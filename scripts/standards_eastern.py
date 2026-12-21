@@ -148,23 +148,35 @@ def _social(body):
         yield (code[0],), code, text
 
 
-_MATH_PAGES = {n: g for g, (start, end) in zip("K12", ((18, 24), (26, 34), (36, 44)), strict=True)
+_MATH_PAGES = {n: g for g, (start, end) in zip("K12345678", (
+    (18, 24), (26, 34), (36, 44), (46, 54), (56, 66), (68, 76), (78, 88), (90, 96), (98, 104),
+), strict=True)
                for n in range(start, end + 1)}
 _MATH_NUMBER = re.compile(r"(\d+)([a-z]?)\. ")
 
 
 def _math_rows(pages):
     rows = {}
-    prefix = None
+    prefix = current = next_part = None
     for page, lines in pages:
-        if page != 21:  # K.OA.3 resumes on page 21 above the next domain header.
+        # Only these pages continue the previous domain. NY-4.NF.4 itself
+        # continues with part b on page 62.
+        if page not in (21, 62, 73, 81, 93, 103):
             prefix = None
-        current, next_part = None, None
+        if page != 62:
+            current, next_part = None, None
+        elif current != "NY-4.NF.4":
+            raise ValueError("NY math: missing first part of NY-4.NF.4")
         for x, y, font, text in lines:
             # The left column holds the standard, including embedded notes.
             # The right column holds coherence crosswalks and examples.
-            if x >= 400 or y >= 560:
+            # Pages 65 and 74 put the last eighth at x=401. The right
+            # column starts further left than usual on pages 72 and 73.
+            limit = 395 if page in (72, 73) else 402 if page in (65, 74) else 400
+            if x >= limit or y >= 560:
                 continue
+            if page == 47 and x == 44 and text in ("5.", "6."):
+                text += " "  # Number and prose are separate text objects.
             if x < 42 and font == "Calibri-Bold":
                 current = None
                 if text.startswith("NY-"):
@@ -174,8 +186,9 @@ def _math_rows(pages):
                     raise ValueError(f"NY math: wrong grade on page {page}")
                 number, letter = match.groups()
                 code = f"{prefix}.{number}"
-                # p. 32 explicitly labels 3a, 3b and 3c separately in the coherence column.
-                if code == "NY-1.MD.3":
+                # NYSED uses lettered codes in the coherence column on
+                # pp. 32, 49 and 86. Preserve the printed subpart labels.
+                if code in ("NY-1.MD.3", "NY-3.NBT.4", "NY-6.SP.1"):
                     code += letter
                     letter = ""
                 if code in rows and (code != current or not letter or letter != next_part):
@@ -190,23 +203,65 @@ def _math_rows(pages):
     return rows
 
 
+# These are the literal extraction fragments of the stacked fractions in the
+# left column. The 2019 file repeats some denominator glyphs in its text layer.
+# Require each complete fragment exactly as checked on the rendered page.
+_MATH_STACKS = {
+    "NY-3.NF.1": (("1 𝑏𝑏", "1/b", 2), ("𝑎 𝑏𝑏", "a/b", 1)),
+    "NY-3.NF.2": (("1 𝑏𝑏", "1/b", 4), ("𝑎 𝑏𝑏", "a/b", 3)),
+    "NY-3.MD.2": (("cm3", "cm³", 1),),
+    "NY-4.NF.1": (("𝑎𝑎 × 𝑛 𝑏𝑏 × 𝑛𝑛", "(a × n)/(b × n)", 1), ("𝑎 𝑏𝑏", "a/b", 1)),
+    "NY-4.NF.3": (("𝑎 𝑏𝑏", "a/b", 1), ("1 𝑏𝑏", "1/b", 1)),
+    "NY-4.NF.4": (("𝑎 𝑏𝑏", "a/b", 2), ("1 𝑏𝑏", "1/b", 2)),
+    "NY-4.MD.4": (("\ufffd 1 2 , 1 4 , 1 8\ufffd", "(1/2, 1/4, 1/8)", 1),),
+    "NY-4.MD.5": (("1 360", "1/360", 1),),
+    "NY-5.NBT.1": (("1 10", "1/10", 1),),
+    "NY-5.NF.3": (("( 𝑎 𝑏𝑏 = a ÷ b). Coherence:", "(a/b = a ÷ b).", 1),),
+    "NY-5.NF.4": (("𝑎 𝑏𝑏", "a/b", 1),),
+    "NY-5.NF.5": (("𝑎 𝑏𝑏", "a/b", 3), ("𝑛 𝑛𝑛", "n/n", 1)),
+    "NY-5.MD.2": (("\ufffd 1 2 , 1 4 , 1 8\ufffd", "(1/2, 1/4, 1/8)", 1),),
+    "NY-6.EE.7": (("𝑥 𝑝𝑝", "x/p", 1),),
+    "NY-7.NS.2": (("–( 𝑝 𝑞𝑞) = −𝑝𝑝 𝑞𝑞 = 𝑝 −𝑞𝑞", "–(p/q) = (−p)/q = p/(−q)", 1),),
+    "NY-7.NS.3": (("𝒂 𝒃𝒃𝒄 𝒅", "(a/b)/(c/d)", 1),),
+    "NY-8.EE.2": (("x2 = p", "x² = p", 1), ("x3 = p", "x³ = p", 1)),
+}
+
+
+def _math_text(code, parts):
+    text = _join(parts)
+    for raw, rendered, count in _MATH_STACKS.get(code, ()):
+        if text.count(raw) != count:
+            raise ValueError(f"NY math: recheck rendered expression in {code}")
+        text = text.replace(raw, rendered)
+    if (not text.endswith((".", "”")) or "Coherence:" in text or "\ufffd" in text
+            or re.search(r"[\U0001d400-\U0001d7ff]", text)):
+        raise ValueError(f"NY math: damaged {code}")
+    return text
+
+
 def _math(body):
     pages = _pages(body, "1bc23fd7e8793c22ba2d398be43411f570b043e4a4da930662c22b81cd5def95", _MATH_PAGES)
     rows = _math_rows(pages)
     domains = {"K": {"CC": 7, "OA": 6, "NBT": 1, "MD": 4, "G": 6},
                "1": {"OA": 8, "NBT": 6, "MD": 4, "G": 3},
-               "2": {"OA": 4, "NBT": 9, "MD": 10, "G": 3}}
+               "2": {"OA": 4, "NBT": 9, "MD": 10, "G": 3},
+               "3": {"OA": 9, "NBT": 4, "NF": 3, "MD": 8, "G": 2},
+               "4": {"OA": 5, "NBT": 6, "NF": 7, "MD": 7, "G": 3},
+               "5": {"OA": 3, "NBT": 7, "NF": 7, "MD": 5, "G": 4},
+               "6": {"RP": 3, "NS": 8, "EE": 9, "G": 5, "SP": 8},
+               "7": {"RP": 3, "NS": 3, "EE": 4, "G": 6},
+               "8": {"NS": 2, "EE": 8, "F": 5, "G": 9, "SP": 3}}
     expected = {f"NY-{grade}.{domain}.{n}" for grade, counts in domains.items()
                 for domain, count in counts.items() for n in range(1, count + 1)}
-    expected.remove("NY-1.MD.3")
-    expected.update(f"NY-1.MD.3{part}" for part in "abc")
+    for stem, labels in (("NY-1.MD.3", "abc"), ("NY-3.NBT.4", "ab"), ("NY-6.SP.1", "abc")):
+        expected.remove(stem)
+        expected.update(stem + part for part in labels)
+    # The published grade 7 statistics table on page 96 skips 2 and 5–7.
+    expected.update(f"NY-7.SP.{n}" for n in (1, 3, 4, 8))
     if rows.keys() != expected:
-        raise ValueError("NY math: incomplete K–2 inventory")
+        raise ValueError("NY math: incomplete K–8 inventory")
     for code, parts in rows.items():
-        text = _join(parts)
-        if not text.endswith((".", "”")) or "Coherence:" in text:
-            raise ValueError(f"NY math: damaged {code}")
-        yield (code[3],), code, text
+        yield (code[3],), code, _math_text(code, parts)
 
 
 EASTERN_READERS = {("NY", "ELA"): _ela, ("NY", "Social Studies"): _social, ("NY", "Math"): _math}

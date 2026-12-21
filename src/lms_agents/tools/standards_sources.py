@@ -227,6 +227,8 @@ REFERENCE = _references(PUBLICATIONS)
 # Keep their printed identifiers in comparisons, but do not use them to decide
 # between descriptions or to certify a list. See docs/STANDARDS_REVIEW.md.
 SOURCE_DISAGREEMENTS = {
+    # Both NJ documents assign two different expectations to each of these codes.
+    "nj-social-2020": frozenset({"6.1.12.ECONEM.5.A", "6.2.12.ECONGE.1.A"}),
     "hi-social-2018": frozenset({"SS.K-2.5.3", "SS.6-8.5.1", "SS.6-8.5.4", "SS.9-12.1.1",
                                  "SS.9-12.4.2", "SS.9-12.5.4"}),
     "mt-social-2021": frozenset({"SS.E.4.1"}),
@@ -240,6 +242,31 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    # Page 54 prints 8.TTP.1 without W. Page 51 prints a final period on 8.SL.PKI.6.
+    "tn-ela-2019": frozenset({"8.TTP.1", "8.SL.PKI.6"}),
+    # Differences from the April 2025 individual-code PDF. See docs/standards/nevada-ela.md.
+    "nv-ela-v1-3": frozenset({
+        "L.2.1", "L.3.1", "L.3.3", "L.3.4", "L.4.1", "L.4.3", "L.5.1",
+        "L.5.2", "L.6.1", "L.6.2", "L.6.3", "L.7.1", "L.7.3", "L.8.1",
+        "L.9-10.1", "L.K.2", "RF.K.1", "RF.K.2", "RI.1.3", "RI.1.7", "RI.1.9",
+        "RI.11-12.7", "RI.11-12.9", "RI.2.7", "RI.2.9", "RI.3.4", "RI.3.7", "RI.3.9",
+        "RI.4.4", "RI.4.7", "RI.4.9", "RI.5.10", "RI.5.4", "RI.5.7", "RI.5.9",
+        "RI.6.7", "RI.6.9", "RI.7.7", "RI.7.8", "RI.7.9", "RI.8.7", "RI.8.8",
+        "RI.8.9", "RI.9-10.10", "RI.9-10.7", "RI.9-10.8", "RI.9-10.9", "RI.K.7", "RI.K.9",
+        "RL.1.7", "RL.1.9", "RL.11-12.7", "RL.11-12.9", "RL.2.5", "RL.2.7", "RL.2.9",
+        "RL.3.7", "RL.3.9", "RL.4.7", "RL.4.9", "RL.5.7", "RL.5.9", "RL.6.7",
+        "RL.6.9", "RL.7.7", "RL.7.9", "RL.8.7", "RL.8.9", "RL.9-10.7", "RL.9-10.9",
+        "RL.K.7", "RL.K.9", "SL.1.6", "SL.11-12.6", "SL.2.6", "SL.3.1", "SL.3.6",
+        "SL.4.1", "SL.4.6", "SL.5.6", "SL.6.1", "SL.6.6", "SL.7.1", "SL.7.6",
+        "SL.8.1", "SL.8.6", "SL.9-10.4", "SL.9-10.6", "W.11-12.1", "W.11-12.2", "W.11-12.3",
+        "W.11-12.5", "W.11-12.9", "W.2.2", "W.2.3", "W.3.5", "W.4.5", "W.4.8",
+        "W.5.2", "W.5.3", "W.5.5", "W.5.8", "W.6.2", "W.6.3", "W.6.5",
+        "W.7.2", "W.7.3", "W.7.4", "W.7.5", "W.7.9", "W.8.1", "W.8.2",
+        "W.8.3", "W.8.4", "W.8.5", "W.8.9", "W.9-10.1", "W.9-10.3", "W.9-10.4",
+        "W.9-10.5", "W.9-10.9",
+    }),
+    # Empty fourth geometry line before the note on grade 1 page 11.
+    "nv-math-1": frozenset({"1.G.A.3"}),
     "mt-ela-1-2011": frozenset({
         "RF.1.1", "RF.1.2", "W.1.7",
     }),
@@ -405,6 +432,10 @@ def comparison(state, grade, subject, codes, *, rows=None):
     result = {"id": name, "source_url": source.url, "edition": source.edition,
               "expected": len(expected), "matched": len(expected & actual),
               "missing": sorted(expected - actual), "unexpected": sorted(actual - expected)}
+    if not actual:
+        from src.lms_agents.tools.standards_reference_pages import reference_pages
+        if pages := reference_pages(source.sha256, expected):
+            result["reference_pages"] = pages
     if disputed := expected.intersection(SOURCE_DISAGREEMENTS.get(name, ())):
         result["source_disagreements"] = sorted(disputed)
     if held := expected.intersection(SOURCE_REVIEW.get(name, ())):

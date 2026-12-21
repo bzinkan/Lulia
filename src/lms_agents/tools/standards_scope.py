@@ -201,6 +201,39 @@ def repeated_labels(state, grade, subject, rows, cleaned):
     return omitted - {code_key(c) for c in expected}
 
 
+def published_science_leaf(parent, child, siblings):
+    """The Tennessee science outline nests a printed objective beneath its strand.
+
+    Only a preferred leaf that accounts for the full published group on its
+    own may pass the part filter. Keep all existing grade and ancestry checks.
+    """
+    from src.lms_agents.tools.standards_sources import (
+        PUBLICATIONS, REFERENCE, source_disagreement, wording_digest,
+    )
+
+    grade = child.get("grade_level")
+    code = child.get("code") or ""
+    prefix = parent.get("code") or ""
+    if (not re.fullmatch(r"[K1-8]\.(?:LS|PS|ESS|ETS)\d", prefix)
+            or not code.startswith(prefix + ".") or len(siblings) != 1
+            or not child.get("framework_id") or not child.get("standard_id")
+            or not parent.get("standard_id") or parent["standard_id"] == child["standard_id"]
+            or str(child.get("parent_id")) != str(parent["standard_id"])
+            or not parent.get("description") or child.get("domain") != parent["description"]
+            or any(row.get("tier") != "state" or row.get("state_code") != "TN"
+                   or row.get("subject") != "Science" or row.get("grade_level") != grade
+                   or row.get("framework_id") != child["framework_id"] or row.get("course_id")
+                   or row.get("uploaded_by") is not None or source_disagreement(row)
+                   for row in (parent, child))):
+        return False
+    name = REFERENCE.get(("TN", grade, "Science"))
+    if name != "tn-science-2022":
+        return False
+    published = (PUBLICATIONS[name].wording or {}).get(grade, {})
+    return (prefix not in published and {k for k in published if k.startswith(prefix + ".")} == {code}
+            and published[code] == wording_digest(child.get("description")))
+
+
 def _published_children(state, grade, subject, rows):
     """Recognize a group heading only when its numbered children are printed objectives."""
     from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code

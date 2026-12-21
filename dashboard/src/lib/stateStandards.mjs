@@ -200,6 +200,19 @@ export function publicationLine(review) {
   return lines.join(' ');
 }
 
+// A page number is read-only and tied to the grade and exact PDF on the server.
+export function referencePage(review, code) {
+  if (!['unavailable', 'national_fallback'].includes(review?.status)) return null;
+  const source = review.publication;
+  const href = sourceLink(source?.source_url);
+  const page = source?.reference_pages?.[code];
+  if (!source?.id || !href || !/\.pdf$/i.test(new URL(href).pathname)
+      || source.matched !== 0 || !Number.isSafeInteger(page) || page < 1
+      || !Array.isArray(source.missing) || source.expected !== source.missing.length
+      || !source.missing.includes(code)) return null;
+  return { href: href.split('#')[0] + '#page=' + page, page };
+}
+
 // A code can have more than one issue. Keep each reason visible and preserve printed punctuation.
 export function comparisonGroups(review, query = '') {
   if (['national_fallback', 'unavailable'].includes(review?.status)) {
@@ -221,8 +234,8 @@ export function comparisonGroups(review, query = '') {
       ['Different wording', source.different_wording],
       ['Published codes missing from this list', source.missing],
       ['Local codes absent from this publication', source.unexpected],
-      ['One entry matches the publication', review.source_matches,
-        'Only one of the competing entries matched the published wording. The edition still needs review.'],
+      ['Choices based on the publication', review.source_matches,
+        'The publication helped select an entry. Check any wording differences before teaching. The edition still needs review.'],
     );
   }
   const term = query.trim().toLowerCase();

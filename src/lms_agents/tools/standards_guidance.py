@@ -58,6 +58,8 @@ def agency_note(state, grade, subject, status):
     if url := _GUIDES.get((state, subject)):
         message = "Check the state publication for this class. You can also upload your own standards."
         if (state, grade, subject) == ("OR", "K", "Social Studies"):
+            url = ("https://www.oregon.gov/ode/educator-resources/standards/Documents/"
+                   "Oregon%20Social%20Science%202025%20Standards%20-%20Kindergarten.pdf#page=12")
             message = "Oregon prints K.G.GR.2 twice with different wording. Check both statements with your district."
         return {"url": url, "note": message}
     return None
