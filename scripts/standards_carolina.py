@@ -1,4 +1,4 @@
-"""Read NC DPI's 2017 English Language Arts text export for K–8 comparison."""
+"""Read NC DPI's 2017 English Language Arts text export for K–12 comparison."""
 
 from hashlib import sha256
 import re
@@ -82,10 +82,16 @@ def _parse(text):
                     raise ValueError(f"NC ELA: unexpected code in {heading}, grade {grade}, section {number}")
                 code = found[1]
                 statement = _statement(lines, code, found[5], bullets=strand == "L" and number <= 2)
-                if grade in _GRADES[:9] and code not in _PLACEHOLDERS:
-                    rows.append(((grade,), code, statement))
-    if lines or len(rows) != 343:
-        raise ValueError("NC ELA: unexpected material or incomplete K–8 inventory")
+                # Both high school bands retain the printed code and full text.
+                # The final reading anchors have two separate year-end expectations.
+                placement = tuple(grade.split("-"))
+                if len(placement) == 2 and strand in ("RL", "RI") and number == 10:
+                    if tuple(re.findall(r"By the end of grade (\d+),", statement)) != placement:
+                        raise ValueError(f"{code}: incomplete or misplaced grade-band expectations")
+                if code not in _PLACEHOLDERS:
+                    rows.append((placement, code, statement))
+    if lines or len(rows) != 415:
+        raise ValueError("NC ELA: unexpected material or incomplete K–12 inventory")
     return rows
 
 

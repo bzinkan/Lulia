@@ -6,6 +6,7 @@ from collections import defaultdict
 import hashlib
 from io import BytesIO
 import json
+import re
 from pathlib import Path
 
 from scripts.audit_standards import inventory
@@ -88,12 +89,19 @@ def catalog_rows(name, rows):
             grades[code].append(grade)
     for code, labels in sorted(grades.items()):
         first, last = labels[0], labels[-1]
-        if len(labels) != GRADES.index(last) - GRADES.index(first) + 1:
-            raise ValueError(f"{name} {code}: noncontiguous grades")
-        yield {"standard_id": f"{name}/{code}", "framework_id": name, "framework_name": publication.edition,
+        row = {"standard_id": f"{name}/{code}", "framework_id": name, "framework_name": publication.edition,
                "code": code, "description": descriptions[code], "state_code": publication.state,
-               "tier": "state", "subject": publication.subject, "embedded": False,
-               "grade_level": first if first == last else f"{first}-{last}"}
+               "tier": "state", "subject": publication.subject, "embedded": False}
+        if len(labels) == GRADES.index(last) - GRADES.index(first) + 1:
+            yield {**row, "grade_level": first if first == last else f"{first}-{last}"}
+        elif (name == "pa-social-2026" and labels == ["9", "12"] and re.fullmatch(r"6\.[1-4]\.9-12\.[A-Z]", code)
+              and all(publication.wording[g].get(code) == wording_digest(descriptions[code]) for g in labels)):
+            # The economics band belongs in both complete benchmark lists.
+            # Keep its printed band, without fabricating lists for grades 10–11.
+            for grade in labels:
+                yield {**row, "standard_id": f"{name}/{grade}/{code}", "grade_level": grade}
+        else:
+            raise ValueError(f"{name} {code}: noncontiguous grades")
 
 
 def preview(name, rows):

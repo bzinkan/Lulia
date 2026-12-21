@@ -211,6 +211,9 @@ REFERENCE = _references(PUBLICATIONS)
 # Keep their printed identifiers in comparisons, but do not use them to decide
 # between descriptions or to certify a list. See docs/STANDARDS_REVIEW.md.
 SOURCE_DISAGREEMENTS = {
+    "hi-social-2018": frozenset({"SS.K-2.5.3", "SS.6-8.5.1", "SS.6-8.5.4", "SS.9-12.1.1",
+                                 "SS.9-12.4.2", "SS.9-12.5.4"}),
+    "mt-social-2021": frozenset({"SS.E.4.1"}),
     "pa-science-2022": frozenset({
         "3.3.5.D", "3.4.K-2.D", "3.4.6-8.G", "3.4.9-12.G", "3.5.3-5.B", "3.5.K-2.W",
     }),
@@ -221,6 +224,10 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    "hi-social-2018": frozenset({"SS 1.3.17.1"}),
+    # Duplicated line at a page break, and two atypical printed course separators.
+    "pa-social-2026": frozenset({"7.4.12.B"}),
+    "nm-social-2022": frozenset({"9-12 CIV.23", "9-12 US.131"}),
     "ny-high-social-2017": frozenset({"12.E2"}),
     "nc-social-2026": frozenset({"K.C&G.1.2", "K.C&G.1.3", "1 B.1.1", "1 B.1.2", "1 B.1.3", "1 B.1.4",
                                  "5.G1.1", "5 G 1.4", "6.C&G. 1.2", "6.C&G. 1.3", "6.C&G. 1.4", "8.G1.5"}),

@@ -35,13 +35,19 @@ def test_pinned_scope_and_exclusions():
         "ma-social-2018": 297,
         "nc-math-2017": 210,
         "nc-science-2023": 161,
-        "pa-social-2026": 180,
+        "pa-social-2026": 353,
         "ct-ela-2010": 455,
         "nc-social-2026": 168,
         "mn-science-2019": 201,
         "ct-math-2010": 229,
         "ny-high-social-2017": 183,
         "fl-math-high-2020": 337,
+        "mt-social-2021": 144,
+        "nh-social-2006": 328,
+        "nm-social-2022": 790,
+        "mt-science-2016": 124,
+        "hi-ela-2025": 423,
+        "hi-social-2018": 291,
         "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208,
         "ia-science-2025": 228, "ia-social-2026": 277, "mi-science-2015": 215,
         "dc-social-2023": 460, "mn-ela-2020": 490, "oh-science-2018": 74, "oh-social-2018": 166,
@@ -50,7 +56,7 @@ def test_pinned_scope_and_exclusions():
         "tn-social-2017": 1024, "tn-math-2021": 231, "tn-ela-2019": 86, "tn-science-2022": 176,
         "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151,
         "id-science-2022": 197, "id-social-2025": 137,
-        "nc-ela-2017": 343, "ok-ela-2021": 732,
+        "nc-ela-2017": 415, "ok-ela-2021": 732,
         "al-science-2023": 122, "la-science-2017": 126, "la-ela-2016": 455, "la-social-2022": 186,
         "ks-ela-vertical-2025": 452, "ks-math-2025": 227, "nd-math-2023": 359,
         "ma-ela-2017": 460, "ma-math-2017": 230, "ri-ela-2021": 418, "ri-math-2021": 230, "ms-ela-2025": 496,
@@ -210,6 +216,25 @@ def test_matching_codes_and_even_new_receipts_cannot_excuse_wrong_statements(ref
     assert result["publication"]["matching_wording"] == 0
     assert result["publication"]["matched"] == 1
     assert "Fictional" not in json.dumps(result)
+
+
+def test_only_pinned_pa_economics_can_repeat_in_separated_benchmark_lists(monkeypatch):
+    from dataclasses import replace
+    from src.lms_agents.tools.standards_sources import wording_digest
+
+    name, code, text = "pa-social-2026", "6.1.9-12.A", "Economic choices."
+    data = {g: {code: text} for g in ("9", "12")}
+    with pytest.raises(ValueError, match="noncontiguous"):
+        list(catalog_rows(name, data))
+    index = {g: {code: wording_digest(text)} for g in data}
+    monkeypatch.setitem(PUBLICATIONS, name, replace(PUBLICATIONS[name], wording=index))
+    rows = list(catalog_rows(name, data))
+    assert [r["grade_level"] for r in rows] == ["9", "12"]
+    assert {r["code"] for r in rows} == {code} and len({r["standard_id"] for r in rows}) == 2
+    with pytest.raises(ValueError, match="different statements"):
+        list(catalog_rows(name, dict(data, **{"12": {code: "Different"}})))
+    with pytest.raises(ValueError, match="noncontiguous"):
+        list(catalog_rows(name, {"9": data["9"], "11": data["12"]}))
 
 
 def test_explicit_bands_only():
@@ -450,16 +475,19 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1557
+    assert len(REFERENCE) == 1637
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 64541
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 69446
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "9", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:
         assert (state, grade, subject) not in REFERENCE
     for state in ("NC", "OK"):
         assert comparison(state, "8", "ELA", [])["wording_available"]
-    assert comparison("NC", "9", "ELA", []) is None
+    nc = PUBLICATIONS["nc-ela-2017"].codes
+    assert all(len(nc[str(g)]) == 36 for g in range(9, 13))
+    assert nc["9"] == nc["10"] and nc["11"] == nc["12"] and nc["10"].isdisjoint(nc["11"])
+    assert [comparison("PA", g, "Social Studies", []) for g in ("10", "11")] == [None, None]
     assert [comparison("OK", str(g), "ELA", [])["expected"] for g in range(9, 13)] == [53, 53, 52, 52]
     assert {"RI.K.8", "L.K.3"}.isdisjoint(PUBLICATIONS["nc-ela-2017"].codes["K"])
     assert "L.1.3" not in PUBLICATIONS["nc-ela-2017"].codes["1"]

@@ -108,6 +108,24 @@ def conflicting_codes(standards, raw_rows):
     return sorted(conflicts)
 
 
+def _legacy_print_forms(name, text):
+    """Reconstruct only documented display conventions. Always compare the entire result."""
+    if name == "ok-ela-2021" and re.match(r"^[A-Z][a-z]+ ", text):
+        yield "Students will " + text[0].lower() + text[1:]
+    if name in {"tx-science-2021-a", "tx-science-2021-b", "tx-social-2022-a", "tx-social-2022-b"}:
+        intro = " The student is expected to:"
+        if text.startswith("The student ") and text.endswith(intro):
+            yield text.removesuffix(intro)
+    if name == "tn-social-2017" and re.search(r" [a-z]{3,}$", text):
+        yield text + "."
+    if name in {"tn-social-2017", "wa-ngss-2013", "ky-science-2022", "ga-science",
+                "ks-ela-vertical-2025", "ma-ela-2017", "wv-ela-2020", "mo-ela-2016", "ok-ela-2021"}:
+        # Within words only. Do not modify primes, quotes, hyphens or arithmetic.
+        corrected = re.sub(r"(?<=[a-zA-Z])'(?=[a-z])", "’", text)
+        if corrected != text:
+            yield corrected
+
+
 def publication_choice(state, grade, subject, candidates):
     """Resolve only the printed code and wording within one public framework and grade.
 
@@ -185,6 +203,15 @@ def publication_choice(state, grade, subject, candidates):
         return None
     matches = [r for r in candidates if canonical_code(r["code"]) == printed
                and wording_digest(r.get("description")) == index.get(printed)]
+    if (not matches and printed in index and len({r["code"] for r in candidates}) == 1
+            and not any(r.get("course_id") for r in candidates)):
+        # Only recover a unique public row. Never use typography to break an
+        # exact tie or resolve two spellings, different editions or grade bands.
+        # The result retains its original wording. source_matches prevents
+        # these imported lists from acquiring either kind of approval.
+        matches = [r for r in candidates if r["grade_level"] == label
+                   and any(wording_digest(form) == index[printed]
+                           for form in _legacy_print_forms(name, " ".join((r.get("description") or "").split())))]
     if len(matches) != 1 or (name == "wy-social-2018" and matches[0]["grade_level"] != label):
         return None
     return matches[0]

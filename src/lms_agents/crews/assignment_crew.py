@@ -1155,6 +1155,9 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
                     {"tid": teacher_id, "state": teacher_state, "sid": ref["standard_id"], "fid": ref["framework_id"]},
                 )
                 row = cur.fetchone()
+                if row and row.get("subject") == "Science" and ref.get("subject") == "Social Studies":
+                    from src.lms_agents.tools.standards_recovery import social_copy
+                    row = social_copy(row)
                 if row and row.get("grade_level") == "1-K" and ref.get("grade_level") != "1-K":
                     from src.lms_agents.tools.standards_recovery import public_grade
                     row = public_grade(row)
@@ -1236,15 +1239,16 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
             # Grade-level pull inside the teacher's framework scope (band-aware:
             # HS standards are labelled '9-12' etc., not '11').
             _gns, _gnd = grade_overlap_named("s.grade_level", grade)
-            from src.lms_agents.tools.standards_recovery import early_rows
-            recovered = early_rows(cur, teacher_state, grade, standards_subject(subject))
+            _gns = f"(lower(s.subject) = lower(%(subj)s) AND {_gns})"
+            from src.lms_agents.tools.standards_recovery import additional_rows
+            recovered = additional_rows(cur, teacher_state, grade, standards_subject(subject))
             if recovered:
                 _gns = f"({_gns} OR s.standard_id = ANY(%(recovered)s::uuid[]))"
                 _gnd = {**_gnd, "recovered": list(recovered)}
             cur.execute(
                 f"SELECT {_COLS} FROM standards s "
                 f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE lower(s.subject) = lower(%(subj)s) AND {_gns} "
+                f"WHERE {_gns} "
                 f"AND f.is_active = true AND {_SCOPE} "
                 f"ORDER BY {_ORDER} LIMIT 20",
                 {"subj": standards_subject(subject), **_gnd, "tid": teacher_id, "state": teacher_state},

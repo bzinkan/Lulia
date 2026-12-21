@@ -433,10 +433,11 @@ def approved_outline(cur, row, ref):
 def projected_hits(cur, state, grade, subject, stems):
     """Search child text under the real parent, even when SQL saw only a list marker."""
     state = (state or "").upper()
-    from src.lms_agents.tools.standards_recovery import has_early_import
+    from src.lms_agents.tools.standards_recovery import has_early_import, has_social_import
 
     if not (state and grade and subject and stems and
-            (has_early_import(state, grade, subject) or outline_patterns(state, grade, subject) or (subject == "Science" and state in _STRANDS))):
+            (has_early_import(state, grade, subject) or has_social_import(state, grade, subject)
+             or outline_patterns(state, grade, subject) or (subject == "Science" and state in _STRANDS))):
         return []
     from src.lms_agents.tools.standards_match import _hay
 

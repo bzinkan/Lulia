@@ -285,7 +285,7 @@ def group_units(standards: list[dict]) -> list[dict]:
 
 
 def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tuple, *, high_school: bool = False) -> list[dict]:
-    from src.lms_agents.tools.standards_recovery import has_early_import, public_grade
+    from src.lms_agents.tools.standards_recovery import has_early_import, has_social_import, public_grade, social_copy
 
     grade_col = "translate(trim(s.grade_level), '–—', '--')"
     grade_sql, grade_params = grade_overlap_sql(grade_col, grade_label(grade_level) or grade_level)
@@ -300,6 +300,9 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
         subject_sql, subject_param = "s.subject = %s", canonical
     else:
         subject_sql, subject_param = "s.subject ILIKE %s", f"%{subject}%"
+    from_science = not high_school and len(params) == 1 and has_social_import(params[0], grade_level, canonical)
+    if from_science:
+        subject_sql = f"({subject_sql} OR s.subject = 'Science')"
     cur.execute(
         f"""SELECT s.standard_id, s.parent_id, s.code, s.description, s.grade_level, s.subject,
                    s.domain, s.framework_id, f.state_code, f.name AS framework_name, f.tier
@@ -312,6 +315,9 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
     )
     rows = [dict(r) if isinstance(r, dict) else dict(zip((field[0] for field in cur.description), r))
             for r in cur.fetchall()]
+    if from_science:
+        projected = (row if row["subject"] == canonical else social_copy(row) for row in rows)
+        return [row for row in projected if row is not None]
     if not recover:
         return rows
     return [item for item in map(public_grade, rows) if grade_fits(item["grade_level"], grade_label(grade_level))]
