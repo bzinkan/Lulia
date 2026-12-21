@@ -48,10 +48,23 @@ def test_pinned_scope_and_exclusions():
         "mt-science-2016": 124,
         "hi-ela-2025": 423,
         "hi-social-2018": 291,
+        "ks-social-2026": 20,
+        "dc-ccss-ela-2010": 542,
+        "de-ccss-ela-2010": 542,
+        "nh-ccss-ela-2010": 542,
+        "vt-ccss-ela-2010": 542,
+        "dc-ccss-math-2010": 385,
+        "de-ccss-math-2010": 385,
+        "nh-ccss-math-2010": 385,
+        "vt-ccss-math-2010": 385,
+        "nm-ccss-math-2010": 385,
+        "ar-social-2022": 360,
+        "or-ela-2019": 557,
+        "or-hs-math-2021": 55,
         "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208,
         "ia-science-2025": 228, "ia-social-2026": 277, "mi-science-2015": 215,
         "dc-social-2023": 460, "mn-ela-2020": 490, "oh-science-2018": 74, "oh-social-2018": 166,
-        "nd-ela": 334, "nd-social": 52, "nj-social-2020": 263, "or-social-2024": 311,
+        "nd-ela": 334, "nd-social": 89, "nj-social-2020": 263, "or-social-2024": 311,
         "ct-social-2024": 342, "ma-science-2016": 152, "ri-social-2023": 160,
         "tn-social-2017": 1024, "tn-math-2021": 231, "tn-ela-2019": 86, "tn-science-2022": 176,
         "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151,
@@ -106,7 +119,8 @@ def test_pinned_scope_and_exclusions():
     assert "K-2-ETS1-1" in PUBLICATIONS["ca-science"].codes["2"] - PUBLICATIONS["ca-science"].codes["3"]
     assert comparison("GA", "9", "Science", [])["expected"] == 107
     assert "5.GM.B.3" in PUBLICATIONS["or-math-2021"].codes["5"]
-    assert comparison("OR", "9", "Math", []) is None
+    assert comparison("OR", "9", "Math", [])["id"] == "or-hs-math-2021"
+    assert "9" not in PUBLICATIONS["or-math-2021"].codes
     nj = PUBLICATIONS["nj-science-2026"]
     # Four revisions called out in the June 3, 2026 adoption memo.
     for code, grades in (("K-ESS3-3", ["K"]), ("K-2-ETS1-1", GRADES[:3]),
@@ -475,9 +489,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1637
+    assert len(REFERENCE) == 1794
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 69446
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 78361
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "9", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

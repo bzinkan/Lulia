@@ -17,6 +17,7 @@ from scripts.standards_atlantic import READERS as ATLANTIC_READERS
 from scripts.standards_washington import math_2026 as washington_math
 from scripts.standards_carolina import nc_ela_2017
 from scripts.standards_dakota import DAKOTA_READERS
+from scripts.standards_nd_secondary import north_dakota_social
 from scripts.standards_new_england import READERS as NEW_ENGLAND_READERS
 from scripts.standards_ohio import OHIO_READERS
 from scripts.standards_oklahoma import ok_ela_2021
@@ -44,6 +45,9 @@ from scripts.standards_new_mexico_social import new_mexico_social
 from scripts.standards_mt_science import montana_science
 from scripts.standards_hawaii_ela import hawaii_ela
 from scripts.standards_hawaii_social import hawaii_social
+from scripts.standards_ks_social import kansas_social
+from scripts.standards_ar_social import arkansas_social
+from scripts.standards_oregon_courses import high_school_math, oregon_ela
 from scripts.standards_illinois import ILLINOIS_READERS
 from scripts.standards_minnesota import MINNESOTA_READERS
 from scripts.standards_gulf import GULF_READERS
@@ -818,6 +822,9 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    ("OR", "ELA"): oregon_ela,
+    ("AR", "Social Studies"): arkansas_social,
+    ("KS", "Social Studies"): kansas_social,
     ("HI", "Social Studies"): hawaii_social,
     ("HI", "ELA"): hawaii_ela,
     ("MT", "Science"): montana_science,
@@ -850,6 +857,7 @@ _SUBJECT_READERS = {
     **WESTERN_READERS,
     **ATLANTIC_READERS,
     **DAKOTA_READERS,
+    ("ND", "Social Studies"): north_dakota_social,
     **NEW_ENGLAND_READERS,
     **OHIO_READERS,
     **SOUTH_READERS,
@@ -897,6 +905,14 @@ def statements(state, subject, url, body, *, topics=None, corrections=None):
         rows = new_mexico(body, topics)
     elif (state, subject) == ("SC", "Social Studies"):
         rows = south_carolina_social(body, corrections)
+    elif url.startswith("https://www.thecorestandards.org/"):
+        from scripts.standards_ccss import COMMON_CORE_READERS
+        from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
+
+        name = f"{state.lower()}-ccss-{subject.lower()}-2010"
+        if REFERENCE.get((state, "K", subject)) != name or PUBLICATIONS[name].url != url:
+            raise ValueError(f"{state}: missing state adoption reference")
+        rows = COMMON_CORE_READERS[subject](body)
     elif subject == "Science" and url == "https://www.nextgenscience.org/sites/default/files/AllTopic.pdf":
         from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
 
@@ -904,6 +920,8 @@ def statements(state, subject, url, body, *, topics=None, corrections=None):
         if not name or PUBLICATIONS[name].url != url:
             raise ValueError(f"{state}: missing state adoption reference")
         rows = ngss(body)
+    elif (state, subject) == ("OR", "Math") and url.endswith("/2021%20High%20School%20Mathematics.pdf"):
+        rows = high_school_math(body)
     elif (state, subject) == ("FL", "Math") and url.endswith("#page=124"):
         rows = florida_high_math(body)
     elif reader := _SUBJECT_READERS.get((state, subject)):

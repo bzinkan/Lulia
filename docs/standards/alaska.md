@@ -16,3 +16,11 @@ The [Alaska Department of Education and Early Development](https://education.ala
 The [state mathematics document, PDF page 19](https://education.alaska.gov/akstandards/math/adopted_math_edited7.25.22.pdf#page=19) explains that six categories span high school. Districts decide how courses cover each standard. A student may study a given category in several courses. An annual sequence would therefore impose a local curriculum choice. The [record](../../src/lms_agents/config/standards_exceptions/AK.json) documents that distinction only. It confers no approval and does not change the picker.
 
 The scope explanation was checked against the public web index. Original file fingerprints and wording still require valid downloads. Retain labeled imported content where available and report any actual gaps separately.
+
+## Partial recovery of the imported copy
+
+The agency’s [2024 social studies publication](https://education.alaska.gov/akstandards/Adopted-AK-SS-Standards-2024.pdf#page=22) was readable online. The download still returned a rejection page and the K–5 workbook returned HTTP 403. All 13 social studies positions remain open for collection.
+
+Only 97 public records with the malformed grade label qualify. These are 32 kindergarten, 32 grade 1 and 33 grade 2 entries. To reproduce the evidence on pages 22–40, require a unique grade-specific code in the public import and printed K–2 table. Require the preceding grade heading to agree with the code. Compare the entire imported field to that heading followed by the printed statement, joining line breaks with spaces. Store the page and the complete field fingerprint using wording_digest. Do not correct missing spaces or infer incomplete endings. The conflicting codes SS.1.2.16.1 and SS.2.1.6.1 remain excluded.
+
+The reader checks these fingerprints on lookup, retains the original IDs and shows the unchecked label. The partial rule retires once a K–2 social studies publication is registered.

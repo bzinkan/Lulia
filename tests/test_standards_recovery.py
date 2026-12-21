@@ -73,12 +73,36 @@ def test_only_terminal_full_stop_on_identical_public_prose_can_agree():
 
 
 _EARLY_SOCIAL = {
+    "AK": ("SS.K.1.12.1", "By the end of K: With support, explain the difference between needs and wants.",
+           "needs", "K"),
     "DE": ("C.1.K-3.b", "Students will understand that positions of authority carry responsibilities and "
            "should be respected.", "authority", "K-3"),
     "NH": ("SS:CV:2:1.1", "Compare the rules to the classroom and school to the rules of the United States "
            "system of government. (Themes: A: Conflict and Cooperation, B: Civic Ideals, Practices, and "
            "Engagement, H: Individualism, Equality and Authority)", "government", "K-2"),
 }
+
+
+def test_alaska_import_is_partial_unchecked_and_yields_to_a_collected_edition(monkeypatch):
+    from collections import Counter
+    from src.lms_agents.tools.alaska_import import _EVIDENCE
+    from src.lms_agents.tools.standards_sources import REFERENCE
+
+    assert Counter(code.split(".")[1] for code in _EVIDENCE) == {"K": 32, "1": 32, "2": 33}
+    assert not {"SS.1.2.16.1", "SS.2.1.6.1", "SS.2.1.8.1"}.intersection(_EVIDENCE)
+    assert all(22 <= page <= 40 for page, _ in _EVIDENCE.values())
+    code, text, _, _ = _EARLY_SOCIAL["AK"]
+    row = fixture(state_code="AK", subject="Social Studies", code=code, description=text)
+    assert public_grade(row) == dict(row, grade_level="K")
+    cells = [item for item in audit.inventory([row], {})["cells"] if item["count"]]
+    assert [(item["key"], item["status"]) for item in cells] == [("AK/K/Social Studies", "unverified")]
+    for change in ({"description": text.replace("K:", "1:")}, {"description": text[:-1]},
+                   {"code": "SS.2.1.6.1"}, {"grade_level": "1-Pre-K"}, {"subject": "Science"},
+                   {"uploaded_by": "teacher"}, {"tier": "custom"}, {"state_code": "DE"}):
+        candidate = dict(row, **change)
+        assert public_grade(candidate) is candidate
+    monkeypatch.setitem(REFERENCE, ("AK", "1", "Social Studies"), "replacement")
+    assert public_grade(row) is row
 
 
 @pytest.mark.parametrize("state", ["DE", "NH"])
@@ -100,7 +124,7 @@ def test_banded_public_alias_requires_full_agreement(state, monkeypatch):
     assert public_grade(row) is row
 
 
-@pytest.mark.parametrize("state,grades", [("WI", "1"), ("DE", "K123"), ("NH", "K12")])
+@pytest.mark.parametrize("state,grades", [("WI", "1"), ("DE", "K123"), ("NH", "K12"), ("AK", "K")])
 def test_public_picker_and_lookup_recheck_grade_before_pagination(state, grades):
     from psycopg2.extras import RealDictCursor
     from src.lms_agents.routers.standards import query_standards

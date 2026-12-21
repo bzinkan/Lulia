@@ -162,8 +162,10 @@ def resolve_standard_rows(
             if len(identities) == 1 or same_public_prose(candidates):
                 resolved[spelled] = min(candidates, key=lambda r: str(r.get("standard_id")))
                 continue
+            from src.lms_agents.tools.standards_leaf_copies import printed_copies
             choice = publication_choice(scope, grade, discipline, candidates)
-            if choice:
+            copies = [] if choice else printed_copies(scope, grade, discipline, candidates)
+            if choice or copies:
                 # Check the same parent/strand exclusions as the class picker.
                 if eligible is None:
                     from src.lms_agents.tools.curriculum_units import _fetch_rows
@@ -171,7 +173,9 @@ def resolve_standard_rows(
                                        "f.tier = 'state' AND f.state_code = %s", (scope,))
                     kept, _, matches = state_selection(scope, grade, discipline, full)
                     eligible = {r["standard_id"] for r in kept if code_key(r["code"]) in matches}
-                if choice["standard_id"] in eligible:
+                if copies:
+                    choice = next((r for r in copies if str(r["standard_id"]) in eligible), None)
+                if choice and choice["standard_id"] in eligible:
                     if publication_winners is not None:
                         publication_winners[key] = choice
                     if (canonical_code(choice["code"]) == canonical_code(spelled)

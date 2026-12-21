@@ -26,7 +26,14 @@ def _early_grades(edition):
     return (*_EARLY, "3") if edition == "de-social-2018" else _EARLY
 
 
+def _alaska_import(state, subject):
+    return (state == "AK" and subject == "Social Studies"
+            and not any((state, g, subject) in REFERENCE for g in _EARLY))
+
+
 def has_early_import(state, grade, subject):
+    if _alaska_import(state, subject):
+        return grade_label(grade) in _EARLY
     edition = _EDITIONS.get((state, subject))
     return edition is not None and grade_label(grade) in _early_grades(edition)
 
@@ -115,6 +122,12 @@ def public_grade(row):
             or not row.get("standard_id") or not row.get("framework_id")):
         return row
     state, subject = row.get("state_code"), row.get("subject")
+    if _alaska_import(state, subject):
+        from src.lms_agents.tools.alaska_import import imported_grade
+        grade = imported_grade(row)
+        if grade and not source_disagreement(row):
+            return {**row, "grade_level": grade}
+        return row
     edition = _EDITIONS.get((state, subject))
     source = PUBLICATIONS.get(edition)
     if not source or not source.wording or source_disagreement(row):
