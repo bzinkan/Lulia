@@ -92,3 +92,16 @@ def test_reader_checks_edition_duplicates_and_missing_objectives(monkeypatch):
     _mock_pdf(monkeypatch, [_header("K")])
     with pytest.raises(ValueError, match="objective totals"):
         list(ok.ok_ela_2021(b""))
+
+
+def test_two_digit_high_school_grade_does_not_fall_back_to_grade_one(monkeypatch):
+    lines = [_header("11"), (41, 115, "11.7.R Students will analyze images."),
+             (400, 120, "11.7.W Students will produce media.")]
+    _mock_pdf(monkeypatch, lines)
+    monkeypatch.setattr(ok, "_SECTIONS", (("11", 119, 119, (0, 0, 0, 0, 0, 0, 2, 0)),))
+    assert list(ok.ok_ela_2021(b"")) == [
+        (("11",), "11.7.R", "Students will analyze images."),
+        (("11",), "11.7.W", "Students will produce media."),
+    ]
+    with pytest.raises(ValueError, match="grade or column"):
+        list(ok._objectives("1", 119, [_header("1"), *lines[1:]]))

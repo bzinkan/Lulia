@@ -120,6 +120,8 @@ def _slug(text: str) -> str:
 
 def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool = False, preferred_ids: set[str] | None = None) -> list[dict]:
     """One row per real standard, each with its strand and, where the state names one, its topic."""
+    from src.lms_agents.tools.new_jersey_math_scope import is_projected_data_literacy
+
     rows = [dict(r) for r in rows]
     by_id = {str(r["standard_id"]): r for r in rows}
     children: dict[str, list[dict]] = defaultdict(list)
@@ -187,7 +189,7 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
         if is_support(row) or any(is_support(a) for a in chain):
             continue
         strand = _one_line(row.get("domain")) or _one_line(chain[-1].get("description") if chain else "")
-        if _off_subject(strand, code, subject):
+        if _off_subject(strand, code, subject) and not (subject == "Math" and is_projected_data_literacy(row)):
             continue
 
         kept_children = [c for c in children.get(str(row["standard_id"]), []) if not is_support(c)]

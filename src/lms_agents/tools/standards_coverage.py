@@ -66,9 +66,20 @@ def publication_choice(state, grade, subject, candidates):
     if not source or not source.wording or len(candidates) < 2:
         return None
     scopes = {(r.get("framework_id"), r.get("grade_level")) for r in candidates}
-    if len(scopes) != 1:
+    if len(scopes) == 1:
+        framework, label = scopes.pop()
+    elif (name == "ok-ela-2021" and {g for _, g in scopes} == {grade, "6-12"}
+          and len({f for f, _ in scopes}) == 1 and len({r.get("code") for r in candidates}) == 1):
+        # The legacy band overlaps a single-grade copy. Compare only the
+        # literal identifier in its unique printed grade. Do not relabel
+        # the winning row or allow an alias or a second edition to break a tie.
+        from src.lms_agents.tools.standards_scope import oklahoma_ela_grade
+        if any(r.get("course_id") or (r["grade_level"] == "6-12" and oklahoma_ela_grade(r) != grade)
+               for r in candidates):
+            return None
+        framework, label = candidates[0]["framework_id"], grade
+    else:
         return None
-    framework, label = scopes.pop()
     span = grade_span(label)
     if not framework or not span or not span[0] <= grade_to_int(grade) <= span[1]:
         return None

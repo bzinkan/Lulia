@@ -72,6 +72,7 @@ def test_offline_desk_uses_the_exact_local_student_svgs_and_invalidates_changed_
     with pytest.raises(ValueError, match="outdated"):
         desk.validate(doc)
 
+
 def test_notes_ignore_blank_or_foreign_rows_but_preserve_partial_work():
     api = pytest.importorskip("playwright.sync_api")
     with api.sync_playwright() as runtime:
@@ -102,5 +103,47 @@ def test_notes_ignore_blank_or_foreign_rows_but_preserve_partial_work():
             api.expect(page.locator("#notice")).to_contain_text("Loaded 0 of 1")
             api.expect(reason).to_have_value("Draft text")
             assert page.locator("#progress").inner_text().startswith("0 of ")
+        finally:
+            browser.close()
+
+
+def test_inspect_svg_with_keyboard_preserves_grayscale_and_resets_on_navigation():
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as runtime:
+        try:
+            browser = runtime.chromium.launch()
+        except api.Error as exc:
+            pytest.skip(f"Chromium not available: {exc}")
+        try:
+            page = browser.new_page(offline=True, viewport={"width": 320, "height": 680})
+            page.set_content(desk.render())
+            page.locator("#drawing").select_option("number_line")
+            page.locator("#mono").check()
+            toggle = page.get_by_role("button", name="Enlarge diagram")
+            api.expect(toggle).to_be_enabled()
+            image = page.locator("#image img")
+            source = image.get_attribute("src")
+            toggle.press("Enter")
+            page.keyboard.press("Tab")
+            box = page.get_by_role("region", name="Enlarged diagram")
+            api.expect(box).to_be_focused()
+            assert image.evaluate("e=>e.clientWidth===2*e.naturalWidth")
+            assert box.evaluate("e=>e.scrollWidth>e.clientWidth && getComputedStyle(e).filter==='grayscale(1)'")
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            box.press("ArrowRight")
+            assert box.evaluate("""async el => {
+                for (let i = 0; i < 60 && !el.scrollLeft; i++) await new Promise(requestAnimationFrame);
+                return el.scrollLeft > 0;
+            }""")
+            page.emulate_media(media="print")
+            assert image.evaluate("e=>e.clientWidth<=e.parentElement.clientWidth")
+            page.emulate_media(media="screen")
+            assert image.get_attribute("src") == source
+            page.locator("#next").click()
+            api.expect(toggle).to_have_attribute("aria-pressed", "false")
+            assert page.locator("#image").evaluate("e=>!e.scrollLeft && !e.hasAttribute('tabindex')")
+            page.locator("#drawing").select_option("data_table")
+            api.expect(page.get_by_role("table")).to_be_visible()
+            api.expect(toggle).to_have_count(0)
         finally:
             browser.close()

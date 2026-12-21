@@ -6,6 +6,7 @@ from io import BytesIO
 import re
 
 from scripts.standards_appalachia import _join, _pages
+from scripts.standards_iowa_math import iowa_math
 
 
 _BANDS = {"6-8": ("6", "7", "8"), "9-12": ("9", "10", "11", "12"),
@@ -244,7 +245,7 @@ def _id_entries(body):
 
 MIDWEST_READERS = {
     ("ID", "ELA"): lambda body: _checked(_id_entries(body), _ID_COUNTS),
-    ("IA", "Math"): lambda body: _checked(_ia_math_entries(body), _IA_MATH_COUNTS),
+    ("IA", "Math"): iowa_math,
     ("IA", "ELA"): lambda body: _checked(_ia_entries(body), _IA_COUNTS),
     ("MO", "ELA"): lambda body: _missouri(body, "ELA", _mo_ela),
     ("MO", "Math"): lambda body: _missouri(body, "Mathematics", _mo_math),

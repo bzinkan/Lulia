@@ -1,4 +1,4 @@
-"""Read the 2021 OSDE English language arts publication, printed pages 16–95.
+"""Read the 2021 OSDE English language arts publication, printed pages 16–127.
 
 The offline source checker pins the agency PDF before calling this reader.
 Use the adopted PDF on the OSDE ELA page, excluding the proposed revision.
@@ -22,8 +22,12 @@ _SECTIONS = (
     ("6", 72, 79, (5, 8, 11, 6, 13, 7, 2, 2)),
     ("7", 80, 87, (5, 8, 11, 6, 13, 7, 2, 2)),
     ("8", 88, 95, (5, 8, 11, 6, 13, 7, 2, 2)),
+    ("9", 96, 103, (5, 7, 11, 6, 13, 7, 2, 2)),
+    ("10", 104, 111, (5, 7, 11, 6, 13, 7, 2, 2)),
+    ("11", 112, 119, (5, 7, 11, 6, 12, 7, 2, 2)),
+    ("12", 120, 127, (5, 7, 11, 6, 12, 7, 2, 2)),
 )
-_CODE = re.compile(r"([K1-8]\.[1-8]\.[A-Z]+(?:\.\d+)?)(\*?)\s*(.*)")
+_CODE = re.compile(r"((?:[K1-9]|1[0-2])\.[1-8]\.[A-Z]+(?:\.\d+)?)(\*?)\s*(.*)")
 _SUBHEADS = {
     "Listening", "Speaking", "Reading", "Writing", "Phonological Awareness",
     "Print Concepts", "Phonics and Word Study", "Spelling/Encoding", "Fluency",
@@ -59,7 +63,7 @@ def _objectives(grade, number, lines):
                 code = None
         if match:
             code, marker, words = match.groups()
-            if code[0] != grade or not 70 < top < 554 or min(abs(x - 41), abs(x - 400)) > 1:
+            if code.partition(".")[0] != grade or not 70 < top < 554 or min(abs(x - 41), abs(x - 400)) > 1:
                 raise ValueError(f"Check Oklahoma ELA grade or column for {code} on page {number}")
             parts = [words] if words else []
         elif code:
@@ -78,7 +82,7 @@ def _statement(code, marker, parts):
 
 
 def ok_ela_2021(body):
-    """Yield only coded K–8 objectives. Exclude course, pre-K and uncoded review guidance."""
+    """Yield only coded K–12 objectives. Exclude pre-K and uncoded review guidance."""
     import pymupdf
 
     with pymupdf.open(stream=body, filetype="pdf") as doc:
@@ -93,7 +97,7 @@ def ok_ela_2021(body):
                     if code in seen:
                         raise ValueError(f"Repeated Oklahoma ELA code {code}")
                     seen.add(code)
-                    counts[int(code[2])] += 1
+                    counts[int(code.split(".")[1])] += 1
                     yield (grade,), code, text
             if tuple(counts[n] for n in range(1, 9)) != expected:
                 raise ValueError(f"Check Oklahoma ELA objective totals in grade {grade}")

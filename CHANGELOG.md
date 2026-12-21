@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Standards review** (2026-12-20). Compared 44 more grade lists with official publications. Corrected mixed science courses, Oklahoma grade placement and linked math headings. Iowa's grade 7 inequality example stays available for review and excluded from automatic planning.
+- **Specialist diagrams** (2026-12-20). Reviewers can enlarge and pan a figure on a small screen, keep grayscale on and print at the original size.
+
 - **Student slide readability** (2026-12-20). Increased contrast for name and answer prompts, lightened the directions heading on dark covers and enlarged labels on paired microscope photos. Longer captions wrap below the labels. Existing student decks remain readable by the Classroom importer.
 
 - **Standards review** (2026-12-20). Washington K–8 math includes a workbook and PDF comparison. Idaho teachers can check seven social studies courses by PDF page. Arizona ELA flags 21 grade exceptions. No edition was activated.

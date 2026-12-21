@@ -93,6 +93,8 @@ def _empty_ela_cell(key, grade, variants):
 
 
 _GROUPS = {
+    # Grades 7–8 also have compacted courses with overlapping indicators.
+    ("SC", "Math"): re.compile(r"[K1-6]\.[A-Z]+\.\d+"),
     ("NE", "Science"): re.compile(r"SC\.[K1-8]\.\d{1,2}"),
     ("UT", "Science"): re.compile(r"[K1-8]\.\d"),
     ("UT", "Social Studies"): re.compile(r"[K1-6]\.\d"),
@@ -174,6 +176,15 @@ def _published_children(state, grade, subject, rows):
     for parent in rows:
         code = (parent.get("code") or "").strip()
         members = children.get(str(parent.get("standard_id")))
+        # For South Carolina require the complete linked set in the
+        # printed grade. Partial or duplicated imports stay unchanged.
+        if (members and (state, subject) == ("SC", "Math") and pattern.fullmatch(code)
+                and (grade != parent.get("grade_level") or parent.get("course_id")
+                     or any(c.get("course_id") for c in members)
+                     or sorted(c.get("code") or "" for c in members)
+                     != sorted(k for k in codes if k.startswith(code + ".")))):
+            output.append(parent)
+            continue
         if (members and pattern.fullmatch(code) and canonical_code(code) not in codes
                 and parent.get("tier") == "state" and parent.get("state_code") == state
                 and parent.get("subject") == subject and parent.get("framework_id")
@@ -188,16 +199,82 @@ def _published_children(state, grade, subject, rows):
     return output
 
 
-def excluded_reason(row):
+# These imports combine Science with other courses. Require the observed
+# grade, identifier and strand together. Data analysis and problem solving
+# alone are valid science topics.
+_AR_COMPUTING = {
+    "computational thinking and problem solving": {"1", "2"},
+    "students will analyze problem-solving strategies.": {"1"},
+    "data and information": {"3", "4"},
+    "algorithms and programs": {"5", "6"},
+    "computers and communications": {"7", "8", "9"},
+    "community, global, and ethical impacts": {"10"},
+}
+_OK_COMPUTING = {
+    "AP": (r"A|C|M|V|PD", {"algorithms & programming", "algorithms and programming", "algorithms & programming (ap)"}),
+    "DA": (r"A|CVT|IM|S", {"data analysis", "data analysis (da)"}),
+    "NI": (r"C|CY|NCO", {"network & the internet", "networks & the internet", "networks & the internet (ni)"}),
+}
+
+
+def _other_course(state, grade, code, domain):
+    if state == "MI" and grade == "9-12" and domain == "career ready skills":
+        return bool(re.fullmatch(r"A|[1-9]|1[0-2]", code))
+    if state == "AR" and grade == "9-12":
+        match = re.fullmatch(r"CSL[1-4]\.(\d+)\.\d+", code)
+        return bool(match and match[1] in _AR_COMPUTING.get(domain, ()))
+    if state == "OK":
+        # Grade 7 has a parallel import with literal T suffixes. Dropping
+        # just the headings would promote its children as science objectives.
+        if grade == "7":
+            if domain == "data analysis" and code in {"7.DAT", "7.DA.CVTT", "7.DA.S.1T"}:
+                return True
+            if domain == "algorithms & programming" and re.fullmatch(r"7\.AP\.PD\.[1-5]T", code):
+                return True
+        match = re.fullmatch(
+            r"([K1-8]|L[12])\.(AP|DA|NI)(?:\.([A-Z]{1,3})(?:\.0?[1-7])?)?", code)
+        if not match or grade != {"L1": "9-10", "L2": "11-12"}.get(match[1], match[1]):
+            return False
+        if domain == "program development":
+            return match.groups() == ("L1", "AP", "PD")
+        parts, strands = _OK_COMPUTING[match[2]]
+        return domain in strands and (not match[3] or bool(re.fullmatch(parts, match[3])))
+    return False
+
+
+def oklahoma_ela_grade(row):
+    """Identify the printed grade on a literal objective in the public 6–12 import."""
+    if (row.get("state_code") != "OK" or row.get("subject") != "ELA"
+            or row.get("tier") != "state" or row.get("uploaded_by") is not None
+            or row.get("course_id") or row.get("grade_level") != "6-12"):
+        return None
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
+
+    code = row.get("code") or ""
+    grade = code.partition(".")[0]
+    name = REFERENCE.get(("OK", grade, "ELA"))
+    if name != "ok-ela-2021" or grade not in {"6", "7", "8", "9", "10", "11", "12"}:
+        return None
+    source = PUBLICATIONS[name]
+    if source.wording and [g for g, codes in source.wording.items() if code in codes] == [grade]:
+        return grade
+    return None
+
+
+def excluded_reason(row, grade=None):
     if row.get("tier") != "state" or row.get("uploaded_by") is not None or not row.get("state_code"):
         return None
     code = (row.get("code") or "").strip()
     if code in _UNCODED:
         return "uncoded_markers"
     state = row["state_code"]
+    if grade and state == "OK" and (printed := oklahoma_ela_grade(row)) and printed != grade_label(grade):
+        return "other_grade_rows"
     if row.get("subject") != "Science":
         return None
     domain = " ".join((row.get("domain") or "").casefold().split())
+    if _other_course(state, row.get("grade_level"), code, domain):
+        return "other_subject_rows"
     if (state == "VT" and code.startswith("H&SS") and domain in {
             "civics, government and society", "physical and cultural geography", "history", "inquiry", "economics"}):
         return "other_subject_rows"
@@ -356,7 +433,7 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
         # when one of the entries itself cannot be used as a standard.
         if patterns and row.get("parent_id"):
             children[str(row["parent_id"])].append(row)
-        reason = excluded_reason(row) if row.get("state_code") == state and row.get("subject") == subject else None
+        reason = excluded_reason(row, grade) if row.get("state_code") == state and row.get("subject") == subject else None
         if reason:
             if counts is not None:
                 counts[reason] = counts.get(reason, 0) + 1
@@ -369,6 +446,9 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
     if subject == "ELA":
         from src.lms_agents.tools.standards_literacy_scope import core_ela_rows
         kept = core_ela_rows(state, grade, kept, counts)
+    if (state, subject) == ("NJ", "Math"):
+        from src.lms_agents.tools.new_jersey_math_scope import project_clusters
+        return project_clusters(grade_label(grade), kept, counts)
     if not patterns or not children:
         return _published_children(state, grade, subject, kept)
 

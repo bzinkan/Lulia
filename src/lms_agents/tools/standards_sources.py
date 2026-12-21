@@ -221,6 +221,8 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    # Page 82 asks for "at least" in the salesperson example but prints >.
+    "ia-math-2024": frozenset({"7.EE.B.4"}),
     # The workbook and PDF do not have both a matching code and verbatim
     # wording on one page for these rows. Keep discrepancies for manual review.
     "wa-math-2026": frozenset({

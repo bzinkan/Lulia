@@ -42,7 +42,17 @@ th,td{border:1px solid #abb9b3;text-align:left;padding:9px}
 th{background:#e1eee6}
 #image img{display:block;max-width:100%;height:auto;margin:0 auto}
 #image.mono{filter:grayscale(1)}
-#figureTools{margin-top:14px;color:var(--hint)}
+#figureTools{margin:14px 0;color:var(--hint)}
+#figureTools label{display:flex;align-items:center;min-height:44px}
+#enlarge{color:#18493d;font-weight:700}
+#enlarge[aria-pressed=true]{background:#18493d;color:white;text-decoration:underline;text-underline-offset:4px}
+#zoomHint:not(:empty){display:block;margin-top:6px}
+@media screen{
+  #image:has(img){background:white;outline:1px solid var(--edge);border-radius:10px;padding-block:10px}
+  #image.inspect:focus-visible{outline:3px solid #b4522e}
+  #image.inspect{overflow:auto;max-height:60vh;overscroll-behavior:contain}
+  #image.inspect img{width:var(--large);max-width:none}
+}
 #figureTools input{vertical-align:middle;width:19px;height:19px;margin:0 6px 0 0;accent-color:#18493d}
 #description{font-size:14px;margin-top:8px}
 #description:empty{display:none}
@@ -56,7 +66,7 @@ aside label{display:block;margin:15px 0}
 #notice{font-weight:600;color:var(--red);margin-bottom:0}
 footer{padding:20px 0 48px}
 @media(max-width:770px){.layout{grid-template-columns:1fr}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}header output{margin-left:0}th,td{padding:5px}table{font-size:14px}}
-@media print{.filters,header,.tools,nav,footer,#notice{display:none}.layout{display:block}body{background:white}article,aside{border:0}}
+@media print{.filters,header,.tools,nav,footer,#notice,#figureTools{display:none}.layout{display:block}body{background:white}article,aside{border:0}}
 </style>
 </head>
 <body>
@@ -76,9 +86,16 @@ footer{padding:20px 0 48px}
 <article id="item" aria-labelledby="title">
 <div class="bar"><span id="tag"></span><small id="index"></small></div>
 <h2 id="title"></h2>
-<p id="task"></p><div id="image"></div>
-<div id="figureTools" hidden><label><input type="checkbox" id="mono">Check in grayscale</label>
-<p id="description"></p></div>
+<p id="task"></p>
+<div id="figureTools" hidden>
+<div class="bar">
+<label><input type="checkbox" id="mono">Check in grayscale</label>
+<button id="enlarge" aria-controls="image" aria-pressed="false" hidden>Enlarge diagram</button>
+</div>
+<small id="zoomHint" role="status"></small>
+</div>
+<div id="image"></div>
+<p id="description"></p>
 <details id="reveal"><summary>Check the solution and teaching notes</summary>
 <h3>Success criteria</h3><p id="criteria"></p>
 <div id="weak"><h3>Example of a misconception</h3><p id="response"></p><h3>Correction</h3><p id="assessment"></p></div>
@@ -148,11 +165,15 @@ function show(i) {
   text('formats',d.formats.map(f => f.replaceAll('_',' ')).join(' · '));
   text('identity',d.id+' · '+d.content_sha256);
   el('image').replaceChildren();
+  el('enlarge').hidden=!d.drawing_svg;
+  inspect(false);
   el('figureTools').hidden=kind(d)!=='visual';
   text('description',d.drawing_description ? 'Image description · '+d.drawing_description : '');
   if(d.drawing_svg){
     const figure=document.createElement('img');
     figure.alt=d.drawing_description;
+    el('enlarge').disabled=true;
+    figure.onload=()=>{if(figure.isConnected)el('enlarge').disabled=false};
     figure.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.drawing_svg);
     el('image').append(figure);
   }else if(d.visual?.headers){
@@ -201,6 +222,24 @@ el('band').onchange=()=>{
 el('status').onchange=filter;
 el('drawing').onchange=()=>{ if(el('drawing').value)el('kind').value='visual'; filter(); };
 el('kind').onchange=()=>{ if(el('kind').value!=='visual')el('drawing').value=''; filter(); };
+function inspect(large){
+  const box=el('image'),figure=box.querySelector('img');
+  el('enlarge').setAttribute('aria-pressed',String(large));
+  box.classList.toggle('inspect',large);
+  if(large){
+    // Use the intrinsic SVG dimensions even when the unzoomed view shrinks to fit.
+    figure.style.setProperty('--large',figure.naturalWidth*2+'px');
+    box.tabIndex=0;
+    box.setAttribute('role','region');
+    box.setAttribute('aria-label','Enlarged diagram');
+  }else{
+    for(const attr of ['tabindex','role','aria-label'])box.removeAttribute(attr);
+  }
+  box.scrollTo(0,0);
+  const clipped=box.scrollWidth>box.clientWidth || box.scrollHeight>box.clientHeight;
+  text('zoomHint',large && clipped ? 'Swipe to explore, or press Tab and use the arrow keys.' : '');
+}
+el('enlarge').onclick=()=>inspect(!el('image').classList.contains('inspect'));
 el('mono').onchange=()=>el('image').classList.toggle('mono',el('mono').checked);
 function move(dir){
   const index=active.indexOf(current);

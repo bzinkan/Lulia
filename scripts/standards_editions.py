@@ -12,6 +12,7 @@ import re
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from scripts.standards_alabama import alabama_ela, alabama_social
 from scripts.standards_atlantic import READERS as ATLANTIC_READERS
 from scripts.standards_washington import math_2026 as washington_math
 from scripts.standards_carolina import nc_ela_2017
@@ -34,6 +35,7 @@ from scripts.standards_plains import PLAINS_READERS
 from scripts.standards_west import WEST_READERS
 from scripts.standards_ngss import new_mexico, ngss
 from scripts.standards_midwest import MIDWEST_READERS
+from scripts.standards_new_jersey_math import NEW_JERSEY_MATH_READERS
 from scripts.standards_virginia import VIRGINIA_READERS
 from scripts.standards_mountain import MOUNTAIN_READERS
 from scripts.standards_peach import georgia_high_school
@@ -789,6 +791,7 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    **NEW_JERSEY_MATH_READERS,
     **MIDWEST_READERS,
     **VIRGINIA_READERS,
     **MOUNTAIN_READERS,
@@ -810,6 +813,8 @@ _SUBJECT_READERS = {
     **NORTHEAST_READERS,
     **PLAINS_READERS,
     **WEST_READERS,
+    ("AL", "ELA"): alabama_ela,
+    ("AL", "Social Studies"): alabama_social,
     ("WA", "Math"): washington_math,
     ("DC", "Social Studies"): _dc_social,
     ("MN", "ELA"): _minnesota_ela,

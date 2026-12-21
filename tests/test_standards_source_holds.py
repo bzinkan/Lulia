@@ -48,13 +48,16 @@ def test_single_local_entry_requires_review_even_without_a_local_conflict(monkey
     assert _lookup(db, code, grade=grade) == ({}, {code})
 
 
-@pytest.mark.parametrize("code", sorted(SOURCE_REVIEW["ks-math-2025"]))
-def test_kansas_review_codes_remain_visible_but_cannot_drive_automatic_work(monkeypatch, code):
+@pytest.mark.parametrize("edition,code", [
+    (edition, code) for edition in ("ks-math-2025", "ia-math-2024")
+    for code in sorted(SOURCE_REVIEW[edition])
+])
+def test_math_review_codes_remain_visible_but_cannot_drive_automatic_work(monkeypatch, edition, code):
+    pub = PUBLICATIONS[edition]
     grade = code[0]
-    scope = "KS", grade, "Math"
-    pub = PUBLICATIONS["ks-math-2025"]
+    scope = pub.state, grade, "Math"
     assert code in pub.codes[grade]
-    held = _row(code, grade_level=grade, state_code="KS", subject="Math", framework_name="State math")
+    held = _row(code, grade_level=grade, state_code=pub.state, subject="Math", framework_name="State math")
     db = _cursor(held)
     db.cursor.return_value = db
     monkeypatch.setattr(units, "get_connection", lambda: db)
@@ -65,9 +68,9 @@ def test_kansas_review_codes_remain_visible_but_cannot_drive_automatic_work(monk
     assert details["code_checks"] == {code: "review"}
     assert code in details["publication"]["source_review"]
     assert "source_disagreements" not in details["publication"]
-    assert _lookup(db, code, grade=grade, state_code="KS", subject="Math") == ({}, {code})
+    assert _lookup(db, code, grade=grade, state_code=pub.state, subject="Math") == ({}, {code})
     own = dict(held, tier="custom", state_code=None)
-    assert _lookup(_cursor(own), code, grade=grade, state_code="KS", subject="Math") == ({code: own}, set())
+    assert _lookup(_cursor(own), code, grade=grade, state_code=pub.state, subject="Math") == ({code: own}, set())
 
 
 def test_hold_precedes_identical_copies_and_never_substitutes_national_or_another_grade():

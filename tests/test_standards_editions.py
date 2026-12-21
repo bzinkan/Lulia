@@ -30,7 +30,7 @@ def test_pinned_scope_and_exclusions():
         "tn-social-2017": 1024, "tn-math-2021": 231, "tn-ela-2019": 86, "tn-science-2022": 176,
         "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151,
         "id-science-2022": 197, "id-social-2025": 137,
-        "nc-ela-2017": 343, "ok-ela-2021": 522,
+        "nc-ela-2017": 343, "ok-ela-2021": 732,
         "al-science-2023": 122, "la-science-2017": 126, "la-ela-2016": 455, "la-social-2022": 186,
         "ks-ela-vertical-2025": 452, "ks-math-2025": 227, "nd-math-2023": 359,
         "ma-ela-2017": 460, "ma-math-2017": 230, "ri-ela-2021": 418, "ri-math-2021": 230, "ms-ela-2025": 496,
@@ -53,7 +53,11 @@ def test_pinned_scope_and_exclusions():
         "sc-math-2025": 275,
         "ny-ela-2017": 296, "ny-math-2017": 73, "ny-social-2017": 313,
         "mo-math-2016": 372, "mo-science-2016": 214, "mo-ela-2016": 857, "mo-social-2016": 256,
-        "ia-ela-2024": 461, "ia-math-2024": 79, "id-ela-2022": 298,
+        "al-ela-2021": 464, "al-social-2024": 197,
+        "nj-math-2023-k": 23, "nj-math-2023-1": 23, "nj-math-2023-2": 28,
+        "nj-math-2023-3": 27, "nj-math-2023-4": 32, "nj-math-2023-5": 30,
+        "nj-math-2023-6": 29, "nj-math-2023-7": 24, "nj-math-2023-8": 29,
+        "ia-ela-2024": 461, "ia-math-2024": 239, "id-ela-2022": 298,
         "wv-ela-2020": 564, "wv-math-2024": 724, "wv-science-2022": 384, "wv-social-2025": 482,
         "nv-social-2018": 438, "nv-science-2014": 208, "mt-math-2026": 76, "wa-social-2019": 544, "wa-math-2026": 264,
         "nm-science-2018": 214, "mn-social-2021": 398, "nh-ngss-2016": 208, "pa-science-2022": 289,
@@ -425,16 +429,17 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1255
+    assert len(REFERENCE) == 1299
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 51788
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 53064
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "9", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:
         assert (state, grade, subject) not in REFERENCE
     for state in ("NC", "OK"):
         assert comparison(state, "8", "ELA", [])["wording_available"]
-        assert comparison(state, "9", "ELA", []) is None
+    assert comparison("NC", "9", "ELA", []) is None
+    assert [comparison("OK", str(g), "ELA", [])["expected"] for g in range(9, 13)] == [53, 53, 52, 52]
     assert {"RI.K.8", "L.K.3"}.isdisjoint(PUBLICATIONS["nc-ela-2017"].codes["K"])
     assert "L.1.3" not in PUBLICATIONS["nc-ela-2017"].codes["1"]
     assert comparison("CO", "9", "Math", []) is None
