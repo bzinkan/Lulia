@@ -1125,6 +1125,9 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                     {"tid": teacher_id, "state": teacher_state, "sid": ref["standard_id"], "fid": ref["framework_id"]},
                 )
                 row = cur.fetchone()
+                if row and row.get("grade_level") == "1-K" and ref.get("grade_level") != "1-K":
+                    from src.lms_agents.tools.standards_recovery import public_grade
+                    row = public_grade(row)
                 # The calendar may use an abbreviated spelling. Pin the exact catalog
                 # spelling as well as the IDs, then keep the approved code on the sheet.
                 if (row and ref.get("description")
@@ -1203,6 +1206,11 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
             # Grade-level pull inside the teacher's framework scope (band-aware:
             # HS standards are labelled '9-12' etc., not '11').
             _gns, _gnd = grade_overlap_named("s.grade_level", grade)
+            from src.lms_agents.tools.standards_recovery import early_rows
+            recovered = early_rows(cur, teacher_state, grade, standards_subject(subject))
+            if recovered:
+                _gns = f"({_gns} OR s.standard_id = ANY(%(recovered)s::uuid[]))"
+                _gnd = {**_gnd, "recovered": list(recovered)}
             cur.execute(
                 f"SELECT {_COLS} FROM standards s "
                 f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "

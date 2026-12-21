@@ -221,6 +221,10 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    "ny-high-social-2017": frozenset({"12.E2"}),
+    "nc-social-2026": frozenset({"K.C&G.1.2", "K.C&G.1.3", "1 B.1.1", "1 B.1.2", "1 B.1.3", "1 B.1.4",
+                                 "5.G1.1", "5 G 1.4", "6.C&G. 1.2", "6.C&G. 1.3", "6.C&G. 1.4", "8.G1.5"}),
+    "ct-ela-2010": {"3.L.4"},
     "nc-math-2017": frozenset({"NC.2.MD.4", "NC.4.NBT. 7", "NC.5MD.1", "NC.8.EE.2"}),
     "nc-science-2023": frozenset({"PS.3 1.3", "ESS.8.4.1"}),
     "ny-science-2016": frozenset({"HS. ESS2-2", "HS. ESS2-3", "HS. ESS2-4", "HS.ESS3-6"}),

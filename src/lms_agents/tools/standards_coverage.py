@@ -60,6 +60,33 @@ def digest(state, grade, subject, standards, source_url="", edition=""):
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def same_public_prose(rows):
+    """Ignore a final full stop on copies of the same prose within one public strand.
+
+    Keep literal spelling, scope, internal punctuation, quotations, numeric
+    endings and all review fingerprints exact. Never rewrite the chosen row.
+    """
+    if len(rows) < 2:
+        return False
+    first = rows[0]
+    scope = ("state_code", "subject", "grade_level", "code", "framework_id", "domain")
+    if not all(str(first.get(k) or "").strip() for k in scope):
+        return False
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    texts = set()
+    for row in rows:
+        if (row.get("tier") != "state" or row.get("uploaded_by") is not None
+                or row.get("course_id") or not row.get("standard_id")
+                or any(row.get(k) != first[k] for k in scope) or source_disagreement(row)):
+            return False
+        texts.add(" ".join((row.get("description") or "").split()))
+    if len(texts) != 2:
+        return False
+    short, long = sorted(texts, key=len)
+    return long == short + "." and len(short.split()) >= 5 and bool(re.search(r" [a-z]{4,}$", short))
+
+
 def conflicting_codes(standards, raw_rows):
     """Inspect identities before the cleaner chooses its representative row."""
     from src.lms_agents.tools.standards_match import code_key
@@ -69,9 +96,16 @@ def conflicting_codes(standards, raw_rows):
     for row in raw_rows:
         key = code_key(row["code"])
         if key in kept:
-            variants.setdefault(key, set()).add(
-                (str(row.get("framework_id")), " ".join((row.get("description") or "").split())))
-    return sorted(key for key, meanings in variants.items() if len(meanings) > 1)
+            variants.setdefault(key, []).append(row)
+    conflicts = []
+    for key, rows in variants.items():
+        if len(rows) < 2:
+            continue
+        meanings = {(str(row.get("framework_id")), " ".join((row.get("description") or "").split()))
+                    for row in rows}
+        if len(meanings) > 1 and not same_public_prose(rows):
+            conflicts.append(key)
+    return sorted(conflicts)
 
 
 def publication_choice(state, grade, subject, candidates):
@@ -88,6 +122,16 @@ def publication_choice(state, grade, subject, candidates):
     scopes = {(r.get("framework_id"), r.get("grade_level")) for r in candidates}
     if len(scopes) == 1:
         framework, label = scopes.pop()
+    elif (name == "wy-social-2018" and grade in {"6", "7", "8"}
+          and {g for _, g in scopes} == {"5-8", "6-8"} and len(scopes) == 2
+          and len({f for f, _ in scopes}) == 1 and len({r.get("code") for r in candidates}) == 1):
+        # An older Wyoming band starts one year earlier. Only the printed
+        # 6–8 band may win, and only on an exact, unique text match below.
+        code = canonical_code(candidates[0].get("code"))
+        if (any(r.get("course_id") for r in candidates)
+                or {g for g, codes in source.codes.items() if code in codes} != {"6", "7", "8"}):
+            return None
+        framework, label = candidates[0]["framework_id"], "6-8"
     elif (state, grade, subject) == ("WV", "9", "Math"):
         # Typed requests recheck this proposal against state_selection.
         from src.lms_agents.tools.west_virginia_math import proposed_choice
@@ -141,7 +185,9 @@ def publication_choice(state, grade, subject, candidates):
         return None
     matches = [r for r in candidates if canonical_code(r["code"]) == printed
                and wording_digest(r.get("description")) == index.get(printed)]
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) != 1 or (name == "wy-social-2018" and matches[0]["grade_level"] != label):
+        return None
+    return matches[0]
 
 
 def state_selection(state, grade, subject, rows, *, counts=None):

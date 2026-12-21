@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 
 from src.lms_agents.tools.curriculum_units import clean_standards
+from src.lms_agents.tools.standards_recovery import public_grade
 from src.lms_agents.tools.grade_levels import grade_span
 from src.lms_agents.tools.standards_batches import matches_readback
 from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, read_reviews, reviews, state_selection
@@ -103,6 +104,7 @@ def inventory(rows, receipts=None, *, include_codes=False):
                 batch = batches[state]
                 if isinstance(batch, dict) and batch.get("framework_id") == row.get("framework_id"):
                     batch_rows[state].append(row)
+            row = public_grade(row)
             label = row.get("grade_level")
             grades = _catalog_grades(label) if subject in SUBJECTS else ()
             if not grades:
