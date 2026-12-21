@@ -27,6 +27,8 @@ def checked_statements(name, path):
     extra = {}
     if name == "nm-science-2018":
         extra["topics"] = path.with_name("nm-science-2018-ngss.pdf").read_bytes()
+    if name == "sc-social-2019":
+        extra["corrections"] = path.with_name("sc-social-2019-corrections.pdf").read_bytes()
     rows = statements(publication.state, publication.subject, publication.url, body, **extra)
     if name == "wa-math-2026":
         from scripts.standards_washington import check_companion

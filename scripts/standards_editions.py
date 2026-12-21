@@ -37,6 +37,9 @@ from scripts.standards_ngss import new_mexico, ngss
 from scripts.standards_midwest import MIDWEST_READERS
 from scripts.standards_new_jersey_math import NEW_JERSEY_MATH_READERS
 from scripts.standards_wisconsin_science import wisconsin_science
+from scripts.standards_wisconsin_math import wisconsin_math
+from scripts.standards_minnesota_math import MINNESOTA_MATH_READERS
+from scripts.standards_sc_social import south_carolina_social
 from scripts.standards_virginia import VIRGINIA_READERS
 from scripts.standards_mountain import MOUNTAIN_READERS
 from scripts.standards_peach import georgia_high_school
@@ -792,6 +795,8 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    **MINNESOTA_MATH_READERS,
+    ("WI", "Math"): wisconsin_math,
     ("WI", "Science"): wisconsin_science,
     **NEW_JERSEY_MATH_READERS,
     **MIDWEST_READERS,
@@ -840,10 +845,12 @@ _SUBJECT_READERS = {
 }
 
 
-def statements(state, subject, url, body, *, topics=None):
+def statements(state, subject, url, body, *, topics=None, corrections=None):
     """Return the explicitly covered grades, preserving band membership and source wording."""
     if (state, subject) == ("NM", "Science"):
         rows = new_mexico(body, topics)
+    elif (state, subject) == ("SC", "Social Studies"):
+        rows = south_carolina_social(body, corrections)
     elif subject == "Science" and url == "https://www.nextgenscience.org/sites/default/files/AllTopic.pdf":
         from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
 

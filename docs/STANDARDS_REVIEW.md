@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **1,312 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 166 structured state references contain **35,361 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 159 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **1,342 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 169 structured state references contain **36,112 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 163 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -487,6 +487,38 @@ Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 scien
 
 ### Current public development comparison
 
+The comparison with 287c7381 uses the same local development snapshot of public rows. **1,171 lists have conflicts** (down 12) and **1,310 need publication references** (down 30). These counts overlap in 505 lists.
+
+| Local status | With reference | Without reference | Total |
+| --- | ---: | ---: | ---: |
+| Conflicting entries | 666 | 505 | 1,171 |
+| State list awaiting review | 638 | 707 | 1,345 |
+| National fallback | 13 | 53 | 66 |
+| Unavailable | 25 | 45 | 70 |
+| Total | 1,342 | 1,310 | 2,652 |
+
+Of 20,676 disputed grade and code lookups, 8,992 have a publication and 11,684 still need one. Grades 9–12 account for 14,045. Across all referenced grades, 27,083 published identifiers have an exact undisputed statement, 8,987 differ in wording, 4,924 are disputed and 13,614 are missing from the local selection. Only 64 lists have the same code set and 14 also have the same wording. No edition is certified.
+
+#### Reproduce the new comparisons
+
+Keep the following files in the same input directory. Each publication has a pinned digest. The South Carolina correction notice is required in addition to the main document.
+
+| Input | Scope | What to check |
+| --- | --- | --- |
+| [`mn-math-2007.pdf`](https://www.lrl.mn.gov/docs/2010/mandated/100181.pdf) | 306 benchmarks, 448 grade placements | K–8 and the printed 9–11 band. The [Minnesota transition schedule](https://education.mn.gov/MDE/dse/stds/Math/) changes editions in 2027–28. Compare 8.2.4.7 on PDF page 32 against the [reformatted table](https://education.mn.gov/api/assets/published/7722de1a-075b-489f-9841-685c4d0dc367/slug/minnesota-k-12-academic-standards-in-mathematics-2007/native#page=46) where the digits appear joined. Keep the review flag. |
+| [`wi-math-2021.pdf`](https://dpi.wi.gov/media/44405/download?inline) | 229 K–8 standards | In the 239-page [DPI edition](https://dpi.wi.gov/math/standards), check the repeated subpart in M.3.NF.A.3 on page 71 and the exponent in M.8.NS.A.2 on page 130. High school years of study do not establish grade placements. |
+| [`sc-social-2019.pdf`](https://www.ed.sc.gov/instruction/standards/social-studies/standards/2019-south-carolina-social-studies-college-and-career-ready-standards/) and [`sc-social-2019-corrections.pdf`](https://www.ed.sc.gov/instruction/standards/social-studies/standards/corrective-edits-to-the-2019-south-carolina-social-studies-college-and-career-ready-standards/) | 216 K–8 indicators | Apply 15 indicator replacements from the November 2023 notice. Exclude changes to contextual guidance and government coursework. The local list has 180 exact and 36 different statements. |
+
+The local comparison removed 188 disputed lookups and added none. Nine New Mexico science lists and three Wisconsin math lists moved to pending edition review.
+
+- **New Mexico science** separated 88 repeated outline numbers. The filter requires the complete public outline, publication evidence and matching state additions. It keeps the saved codes and leaves incomplete outlines for review.
+- **Wisconsin science** separated 70 alternate assessment lookups only when all three levels match one of the 19 patterns checked against the [DPI document](https://dpi.wi.gov/media/48639/download?inline). The other 113 disputes remain open. The source rows and existing teacher selections are unchanged.
+- **Wisconsin math** separated 30 organizing headings using parent links, printed child identifiers and the existing grade and framework checks. These changes surface assessable standards in new planning lists. A raw code anywhere in a file does not guarantee a matching grade selection.
+
+In Curriculum and Create, open **Compare standard codes** to search local disputes, source differences and missing codes together. A code can have several reasons for review. A warning asks teachers to check the framework when the two lists share no published code. This comparison does not change saved selections or certify a publication.
+
+#### Previous comparison at 287c7381
+
 The same public development snapshot used at 12badaad now has **1,183 conflicting grade lists** (previously 1,185) and **1,340 lists without a publication** (previously 1,353). The overlap is **525** lists. These are local comparisons. No production catalog was queried.
 
 | Development result | With publication | Without publication | Total |
@@ -668,7 +700,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,312 candidate lists covering 35,361 records from 166 publication references. All 53,715 grade placements matched the expected code and wording in the picker. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,342 candidate lists covering 36,112 records from 169 publication references. All 54,608 grade placements matched the expected code and wording in the picker. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

@@ -221,6 +221,12 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    # Minnesota's library and assessment materials print 8.2.4.7. The
+    # reformatted department table appears to run the final digits together.
+    "mn-math-2007": frozenset({"8.2.4.7"}),
+    # Wisconsin math pp. 71 and 130. Ambiguous fraction subpart
+    # numbering and an exponent with a missing base.
+    "wi-math-2021": frozenset({"M.3.NF.A.3", "M.8.NS.A.2"}),
     # Wisconsin pp. 59–60 and 75–76 repeat a code under a different
     # priority or disagree with the printed row heading.
     "wi-science-2017": frozenset({

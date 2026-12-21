@@ -138,6 +138,10 @@ def repeated_labels(state, grade, subject, rows, cleaned):
 
     pattern = _LABELS.get((state, subject))
     grade = grade_label(grade)
+    if (state, subject) == ("NM", "Science") and grade not in {"K", "2", "3", "4"}:
+        from src.lms_agents.tools.new_mexico_science_scope import repeated_numbers
+
+        return repeated_numbers(grade, rows, cleaned)
     source = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
     if not pattern or not source or not source.wording:
         return set()
@@ -568,6 +572,9 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
     if (state, subject) == ("IA", "Science"):
         from src.lms_agents.tools.iowa_science_scope import core_rows as iowa_core_rows
         kept = iowa_core_rows(grade, kept, counts)
+    if (state, subject) == ("WI", "Science"):
+        from src.lms_agents.tools.wisconsin_science_scope import core_rows as wisconsin_core_rows
+        kept = wisconsin_core_rows(grade, kept, counts)
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import project_clusters
         return project_clusters(grade_label(grade), kept, counts)

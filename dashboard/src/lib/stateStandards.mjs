@@ -158,10 +158,14 @@ export function publicationLine(review) {
   const source = review?.publication;
   if (!source || !['unverified', 'ambiguous'].includes(review.status) ||
       !Array.isArray(source.unexpected) || !Array.isArray(source.missing) ||
-      !Number.isInteger(source.matched) || !Number.isInteger(source.expected)) return '';
+      !Number.isSafeInteger(source.matched) || !Number.isSafeInteger(source.expected) ||
+      source.matched < 0 || source.matched > source.expected) return '';
   const extra = source.unexpected.length;
   const match = `${source.matched} of ${source.expected} published codes appear in this list.`;
   const lines = [match];
+  if (source.expected > 0 && source.matched === 0) {
+    lines.push('Check the framework and edition for your class before choosing a standard.');
+  }
   if (extra) lines.push(`${extra} other ${extra === 1 ? 'code needs' : 'codes need'} review.`);
   const disputed = source.source_disagreements;
   if (Array.isArray(disputed) && disputed.length) {
@@ -169,9 +173,13 @@ export function publicationLine(review) {
   }
   const held = source.source_review;
   if (Array.isArray(held) && held.length) {
-    lines.push(source.id === 'wa-math-2026'
-      ? 'Compare the workbook and PDF for ' + held.join(', ') + ' before teaching.'
-      : 'Check the printed examples or numbering for ' + held.join(', ') + ' with your curriculum lead.');
+    if (source.id === 'mn-math-2007' && held.length === 1 && held[0] === '8.2.4.7') {
+      lines.push('Check benchmark 8.2.4.7 against your district copy. Some copies run the last two numbers together.');
+    } else {
+      lines.push(source.id === 'wa-math-2026'
+        ? 'Compare the workbook and PDF for ' + held.join(', ') + ' before teaching.'
+        : 'Check the printed examples or numbering for ' + held.join(', ') + ' with your curriculum lead.');
+    }
   }
   const differences = source.different_wording?.length;
   if (differences) {
@@ -180,4 +188,28 @@ export function publicationLine(review) {
     lines.push('The statements match the source text. Edition review is pending.');
   }
   return lines.join(' ');
+}
+
+// A code can have more than one issue. Keep each reason visible and preserve printed punctuation.
+export function comparisonGroups(review, query = '') {
+  if (!['ambiguous', 'unverified'].includes(review?.status)) return [];
+  const groups = [['Conflicting entries', review.conflicting_codes]];
+  if (publicationLine(review)) {
+    const source = review.publication;
+    groups.push(
+      ['State publications disagree', source.source_disagreements],
+      ['Check the printed example or code', source.source_review],
+      ['Different wording', source.different_wording],
+      ['Published codes missing from this list', source.missing],
+      ['Local codes absent from this publication', source.unexpected],
+      ['One entry matches the publication', review.source_matches,
+        'Only one of the competing entries matched the published wording. The edition still needs review.'],
+    );
+  }
+  const term = query.trim().toLowerCase();
+  return groups.flatMap(([label, values, note]) => {
+    if (!Array.isArray(values)) return [];
+    const codes = values.filter(value => typeof value === 'string' && value.trim() && value.toLowerCase().includes(term));
+    return codes.length ? [{ label, codes, note }] : [];
+  });
 }
