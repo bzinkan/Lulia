@@ -147,3 +147,96 @@ def test_inspect_svg_with_keyboard_preserves_grayscale_and_resets_on_navigation(
             api.expect(toggle).to_have_count(0)
         finally:
             browser.close()
+
+
+@pytest.fixture
+def offline_review(tmp_path):
+    api = pytest.importorskip("playwright.sync_api")
+    path = tmp_path / "specialist.html"
+    path.write_text(desk.render(pilot=True), encoding="utf-8")
+    with api.sync_playwright() as runtime:
+        try:
+            browser = runtime.chromium.launch()
+        except api.Error as exc:
+            pytest.skip(f"Chromium not available: {exc}")
+        try:
+            context = browser.new_context(offline=True, viewport={"width": 320, "height": 700})
+            page = context.new_page()
+            page.goto(path.as_uri())
+            yield page, path
+        finally:
+            browser.close()
+
+
+def test_pending_shortcut_skips_completed_rows_and_respects_filters(offline_review):
+    page, _ = offline_review
+    page.locator("#family").select_option("math")
+    page.locator("#kind").select_option("failure")
+    current = lambda: page.evaluate("current.id")
+    first, second, third = page.evaluate("active.map(d=>d.id)")
+    assert current() == first and page.locator("#pendingCount").inner_text().startswith("3 pending")
+    page.locator("#reason").fill("Partial fictional observation")
+    page.locator("#reason").press("Control+Enter")
+    assert current() == second and page.evaluate("document.activeElement.id") == "title"
+    page.locator("#rating").select_option("Revise")
+    page.locator("#reason").fill("Test correction")
+    page.locator("#prev").click()
+    assert current() == first and page.locator("#reason").input_value() == "Partial fictional observation"
+    page.get_by_role("button", name="Next pending").click()
+    assert current() == third
+    page.locator("#rating").select_option("Block")
+    page.locator("#reason").fill("Test explanation")
+    page.locator("#reason").press("Meta+Enter")
+    assert current() == first and page.locator("#pending").is_disabled()
+    assert "Only this example" in page.locator("#pendingCount").inner_text()
+    page.locator("#rating").select_option("Recommend")
+    assert "No pending" in page.locator("#pendingCount").inner_text()
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.locator("#status").select_option("todo")
+    assert page.locator("#empty").is_visible() and page.locator("#pending").is_disabled()
+    page.keyboard.press("Control+Enter")
+    assert page.locator("#empty").is_visible()
+
+
+def test_recover_only_valid_tab_and_file_drafts(offline_review):
+    page, path = offline_review
+    page.locator("#family").select_option("science")
+    page.locator("#kind").select_option("failure")
+    page.locator("#next").click()
+    current = page.evaluate("current.id")
+    page.locator("#reason").fill("Fictional note awaiting a decision.")
+    assert "recovered on reload" in page.locator("#draftState").inner_text()
+    assert page.evaluate("localStorage.length") == 0
+    other = page.context.new_page()
+    other.goto(path.as_uri())
+    assert other.evaluate("notes.size") == 0
+    other.close()
+    page.evaluate("""() => {
+      const data=JSON.parse(sessionStorage.getItem(tabKey));
+      data.notes.unshift({...data.notes[0],sha256:'stale',rating:'Recommend'});
+      sessionStorage.setItem(tabKey,JSON.stringify(data));
+    }""")
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.reload()
+    assert "Recovered 1 of 2" in page.locator("#notice").inner_text()
+    assert page.evaluate("dirty && current.id") == current
+    assert page.locator("#family").input_value() == "science" and page.locator("#kind").input_value() == "failure"
+    assert page.locator("#rating").input_value() == ""
+    assert page.locator("#reason").input_value() == "Fictional note awaiting a decision."
+    page.locator("#rating").select_option("Revise")
+    with page.expect_download() as result:
+        page.locator("#save").click()
+    assert desk.validate(json.loads(result.value.path().read_text(encoding="utf-8")))["checked"] == 1
+    assert page.evaluate("!dirty && !sessionStorage.getItem(tabKey)")
+
+
+def test_recovery_storage_failure_keeps_work_and_warns(offline_review):
+    page, _ = offline_review
+    page.evaluate("() => { Storage.prototype.setItem = () => { throw Error('blocked') } }")
+    page.locator("#reason").fill("A temporary note")
+    assert "Download now" in page.locator("#draftState").inner_text()
+    page.locator("#next").click()
+    page.locator("#prev").click()
+    assert page.locator("#reason").input_value() == "A temporary note"
+    page.locator("#reason").fill("")
+    assert page.evaluate("!dirty && !notes.size")

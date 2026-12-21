@@ -63,10 +63,15 @@ aside>p,footer{font-size:14px}
 aside label{display:block;margin:15px 0}
 .tools{margin-top:16px}
 .file input{position:absolute;width:1px;height:1px;opacity:0}
+#pending{background:#e4efe6;border-color:#91a89d}
+#pendingHelp,#pendingCount,#draftState{display:block;margin:6px 0;font-size:14px}
+#pendingCount,#draftState{font-weight:600}
+#draftState[data-warning]{color:var(--red)}
+#title{scroll-margin-top:42px}
 #notice{font-weight:600;color:var(--red);margin-bottom:0}
 footer{padding:20px 0 48px}
 @media(max-width:770px){.layout{grid-template-columns:1fr}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}header output{margin-left:0}th,td{padding:5px}table{font-size:14px}}
-@media print{.filters,header,.tools,nav,footer,#notice,#figureTools{display:none}.layout{display:block}body{background:white}article,aside{border:0}}
+@media print{.filters,header,.tools,nav,footer,#notice,#figureTools,#resume,#draftState{display:none}.layout{display:block}body{background:white}article,aside{border:0}}
 </style>
 </head>
 <body>
@@ -85,7 +90,7 @@ footer{padding:20px 0 48px}
 <section>
 <article id="item" aria-labelledby="title">
 <div class="bar"><span id="tag"></span><small id="index"></small></div>
-<h2 id="title"></h2>
+<h2 id="title" tabindex="-1"></h2>
 <p id="task"></p>
 <div id="figureTools" hidden>
 <div class="bar">
@@ -113,7 +118,13 @@ footer{padding:20px 0 48px}
 <label>Recommendation<select id="rating"><option value="">Choose a decision</option><option>Recommend</option><option>Revise</option><option>Block</option></select></label>
 <label>Reason and specific correction<textarea id="reason" maxlength="1800" placeholder="Describe the evidence for your decision."></textarea></label>
 </div>
-<p>Notes stay in this tab. Download before closing. Leave out student details and private class materials.</p>
+<div id="resume">
+<button id="pending" aria-keyshortcuts="Control+Enter Meta+Enter" aria-describedby="pendingHelp pendingCount">Next pending</button>
+<small id="pendingHelp">Ctrl + Enter or ⌘ + Enter skips to the next unfinished example. Partial notes stay here.</small>
+<output id="pendingCount"></output>
+</div>
+<p>Download before closing this tab. Leave out student details and private class materials.</p>
+<output id="draftState"></output>
 <div class="tools"><button id="save">Download notes</button><label class="file">Load notes<input type="file" id="load" accept="application/json,.json"></label></div>
 <p id="notice" role="status"></p>
 </aside>
@@ -146,7 +157,14 @@ const types = new Set(drafts.map(d=>d.visual?.type).filter(Boolean));
 text('inventory',(drafts.length-visuals)+' teaching drafts and '+visuals+' visual references across '+subjects.size+' subjects and '+bands.size+' grade bands.');
 let active = [], current, dirty=false;
 function count(){
-  text('progress',Array.from(notes.values()).filter(complete).length+' of '+drafts.length+' decisions recorded');
+  const finished=Array.from(notes.values()).filter(complete).length;
+  const pending=active.filter(d=>!complete(notes.get(d.id)));
+  const other=pending.some(d=>d!==current);
+  el('pending').disabled=!other;
+  text('pendingCount',!active.length ? 'No matching examples.' :
+    !pending.length ? 'No pending examples in this view.' :
+    !other ? 'Only this example remains in this view.' : pending.length+' pending in this view.');
+  text('progress',finished+' of '+drafts.length+' decisions recorded · '+(notes.size-finished)+' partial');
 }
 function show(i) {
   current=active[i];
@@ -196,13 +214,14 @@ function show(i) {
   el('next').disabled=active.length<2;
   el('prev').disabled=active.length<2;
 }
-function filter(){
+function filter(preferred){
   active=drafts.filter(d => (!el('family').value || d.family===el('family').value)
     && (!el('band').value || d.band===el('band').value)
     && (!el('kind').value || kind(d)===el('kind').value)
     && (!el('drawing').value || d.visual?.type===el('drawing').value)
     && (!el('status').value || Boolean(complete(notes.get(d.id)))===(el('status').value==='done')));
-  show(0);
+  show(Math.max(0,active.indexOf(preferred)));
+  remember();
 }
 for(const [id,choices] of Object.entries(labels)){
   el(id).append(new Option('All '+({family:'subjects',band:'grades',kind:'collections',drawing:'types'})[id],''));
@@ -244,19 +263,89 @@ el('mono').onchange=()=>el('image').classList.toggle('mono',el('mono').checked);
 function move(dir){
   const index=active.indexOf(current);
   const next=active[(index+dir+active.length)%active.length];
-  filter();
-  if(active.includes(next))show(active.indexOf(next));
+  filter(next);
 }
 el('next').onclick=()=>move(1);
 el('prev').onclick=()=>move(-1);
+function nextPending(){
+  if(!current || el('pending').disabled)return;
+  const index=active.indexOf(current);
+  const next=active.slice(index+1).concat(active.slice(0,index)).find(d=>!complete(notes.get(d.id)));
+  if(!next)return;
+  filter(next);
+  el('title').focus();
+}
+el('pending').onclick=nextPending;
+addEventListener('keydown',e=>{
+  if(e.key!=='Enter'||(!e.ctrlKey&&!e.metaKey)||e.altKey||e.shiftKey||e.isComposing)return;
+  e.preventDefault();
+  if(!e.repeat)nextPending();
+});
 // Keep partial notes, but never let a blank placeholder claim the draft on resume.
 const hasNote = row => Boolean(row.rating || row.reason.trim());
+const filterIds=['family','band','kind','drawing','status'];
+const tabKey='lulia-review-tab-v1:'+location.pathname;
+function merge(data){
+  if(data.schema!=='lulia-draft-notes-v1'||!Array.isArray(data.notes))throw Error();
+  let added=0;
+  for(const n of data.notes){
+    if(!n || !lookup.has(n.id) || notes.has(n.id) || lookup.get(n.id)!==n.sha256 ||
+       !['','Recommend','Revise','Block'].includes(n.rating) || typeof n.reason!=='string'||n.reason.length>1800||!hasNote(n))continue;
+    notes.set(n.id,{id:n.id,sha256:n.sha256,rating:n.rating,reason:n.reason});
+    added++;
+  }
+  return added;
+}
+function remember(){
+  // This offline page must also work when file URLs cannot use session storage.
+  // Never copy reviewer text to a shared persistent store or send it anywhere.
+  let warning=false;
+  try{
+    if(location.protocol!=='file:'||window.opener)throw Error();
+    if(!dirty)sessionStorage.removeItem(tabKey);
+    else sessionStorage.setItem(tabKey,JSON.stringify({
+      schema:'lulia-draft-notes-v1',notes:Array.from(notes.values()),current:current?.id,
+      filters:Object.fromEntries(filterIds.map(id=>[id,el(id).value]))
+    }));
+  }catch{
+    warning=dirty;
+    if(location.protocol==='file:'&&!window.opener){
+      try{sessionStorage.removeItem(tabKey)}catch{}
+    }
+  }
+  el('draftState').toggleAttribute('data-warning',warning);
+  text('draftState',warning ? 'Reload recovery unavailable. Download now to keep your work.' :
+    dirty ? 'Unsaved notes can be recovered on reload in this tab.' : '');
+}
+function start(){
+  let preferred;
+  if(location.protocol==='file:'&&!window.opener){
+    try{
+      const raw=sessionStorage.getItem(tabKey);
+      if(raw){
+        const snapshot=JSON.parse(raw);
+        const added=merge(snapshot);
+        dirty=added>0;
+        if(dirty){
+          for(const id of filterIds){
+            const value=snapshot.filters?.[id];
+            if(Array.from(el(id).options).some(o=>o.value===value))el(id).value=value;
+          }
+          preferred=drafts.find(d=>d.id===snapshot.current);
+        }
+        text('notice','Recovered '+added+' of '+snapshot.notes.length+' notes in this tab. Check your work before downloading.');
+      }
+    }catch{ text('notice','Could not recover notes. You can still load a downloaded copy.'); }
+  }
+  filter(preferred);
+}
 function record(){
   if(!current)return;
   const row={id:current.id,sha256:current.content_sha256,rating:el('rating').value,reason:el('reason').value};
   if(hasNote(row))notes.set(row.id,row);
   else notes.delete(row.id);
-  dirty=true;
+  dirty=notes.size>0;
+  remember();
   text('notice','');
   count();
 }
@@ -270,6 +359,7 @@ el('save').onclick=()=>{
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),5000);
   dirty=false;
+  remember();
   text('notice','Check your downloaded copy before closing this tab.');
 };
 el('load').onchange=async e=>{
@@ -277,20 +367,13 @@ el('load').onchange=async e=>{
     const file=e.target.files[0];
     if(!file || file.size>4000000)throw Error();
     const data=JSON.parse(await file.text());
-    if(data.schema!=='lulia-draft-notes-v1'||!Array.isArray(data.notes))throw Error();
-    let added=0;
-    for(const n of data.notes){
-      if(!n || !lookup.has(n.id) || notes.has(n.id) || lookup.get(n.id)!==n.sha256 ||
-         !['','Recommend','Revise','Block'].includes(n.rating) || typeof n.reason!=='string'||n.reason.length>1800||!hasNote(n))continue;
-      notes.set(n.id,{id:n.id,sha256:n.sha256,rating:n.rating,reason:n.reason});
-      added++;
-    }
-    filter();
+    const added=merge(data);
+    filter(current);
     text('notice','Loaded '+added+' of '+data.notes.length+' notes. Blank, existing or mismatched entries were skipped.');
   }catch{ text('notice','Choose a valid Lulia review notes file.'); }
   finally{e.target.value='';}
 };
 addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
-filter();
+start();
 </script>
 </body></html>
