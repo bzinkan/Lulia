@@ -5,6 +5,7 @@ Two-step alignment: dense retrieval via pgvector embeddings, then Claude Haiku
 judgment for precision. Stores alignment_scores JSONB on knowledge_chunks for
 fast retrieval by lesson planning agents.
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -31,9 +32,15 @@ def ensure_standards_schema():
 # Step 1: Embed all 62K+ standards
 # ---------------------------------------------------------------------------
 
+PUBLIC_PENDING = """FROM standards s JOIN standards_frameworks f ON s.framework_id=f.framework_id
+                    WHERE s.embedding IS NULL AND f.tier IN ('state', 'national') AND f.uploaded_by IS NULL
+                      AND ((%s::uuid IS NULL AND f.is_active)
+                           OR (%s::uuid=f.framework_id AND NOT f.is_active AND f.tier='state'))"""
+
+
 def embed_all_standards(batch_size=50):
     """
-    Embed all standards that don't have an embedding yet.
+    Embed active public standards that do not have an embedding yet.
 
     Constructs embed text as: "{code}: {description} (Grade {grade_level}, {subject}, {domain})"
     Idempotent — skips already-embedded standards.
@@ -48,7 +55,7 @@ def embed_all_standards(batch_size=50):
 
     try:
         # Count total unembedded
-        cur.execute("SELECT COUNT(*) FROM standards WHERE embedding IS NULL")
+        cur.execute("SELECT COUNT(*) " + PUBLIC_PENDING, (None, None))
         remaining = cur.fetchone()[0]
         log.info(f"Standards to embed: {remaining}")
 
@@ -57,11 +64,9 @@ def embed_all_standards(batch_size=50):
 
         while True:
             cur.execute(
-                """SELECT standard_id, code, description, grade_level, subject, domain
-                   FROM standards
-                   WHERE embedding IS NULL
-                   LIMIT %s""",
-                (batch_size,),
+                "SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject, s.domain "
+                + PUBLIC_PENDING + " ORDER BY s.standard_id LIMIT %s",
+                (None, None, batch_size),
             )
             rows = cur.fetchall()
             if not rows:
@@ -76,6 +81,8 @@ def embed_all_standards(batch_size=50):
 
             # Embed batch
             embeddings = embed_batch(texts)
+            if not any(item is not None for item in embeddings):
+                raise RuntimeError("No embeddings returned. Check provider access before retrying.")
 
             # Update each row
             for i, row in enumerate(rows):
@@ -109,17 +116,16 @@ def embed_all_standards(batch_size=50):
 # ---------------------------------------------------------------------------
 
 def _call_haiku(prompt: str) -> dict | None:
-    """Call Claude Haiku and parse JSON response. Returns None on failure."""
-    api_key = llm_api_key()
+    """Request a standards alignment and parse the JSON response. Returns None on failure."""
+    api_key = llm_api_key("openai")
     if not api_key:
-        log.warning("ANTHROPIC_API_KEY not set — skipping alignment")
+        log.warning("OPENAI_API_KEY not set — skipping alignment")
         return None
 
     try:
-        import anthropic
-        client = get_client(api_key=api_key)
+        client = get_client(provider="openai", api_key=api_key)
         resp = client.messages.create(
-            model="claude-haiku-5-5",
+            model=model_for("fast"),
             max_tokens=1024,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -129,7 +135,7 @@ def _call_haiku(prompt: str) -> dict | None:
         text = re.sub(r"\n?```\s*$", "", text)
         return json.loads(text)
     except Exception as e:
-        log.warning(f"Haiku alignment call failed: {e}")
+        log.warning(f"OpenAI alignment call failed: {type(e).__name__}")
         return None
 
 
@@ -161,7 +167,7 @@ def align_chunk(chunk_id, chunk_content, chunk_embedding, subject_hint=None, gra
                    s.embedding <=> %s::vector AS distance
             FROM standards s
             JOIN standards_frameworks f ON s.framework_id = f.framework_id
-            WHERE f.is_active = true
+            WHERE f.is_active = true AND f.tier IN ('state', 'national')
               AND s.embedding IS NOT NULL
         """
         params = [embedding_str]
@@ -239,17 +245,11 @@ Rules:
             if not code:
                 continue
 
-            cur.execute(
-                """SELECT s.standard_id, f.tier
-                   FROM standards s
-                   JOIN standards_frameworks f ON s.framework_id = f.framework_id
-                   WHERE s.code = %s AND f.is_active = true
-                   LIMIT 1""",
-                (code,),
-            )
-            row = cur.fetchone()
-            if row:
-                standard_id, framework_tier = row
+            # Use only the actual public candidates shown to the model. With
+            # different editions of a code, no unique ID has been established.
+            matches = [(r[0], r[6]) for r in candidates if r[1] == code]
+            if len(matches) == 1:
+                standard_id, framework_tier = matches[0]
                 alignment_scores.append({
                     "standard_id": str(standard_id),
                     "code": code,

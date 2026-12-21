@@ -3,19 +3,26 @@
 import { useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Loader2, Search } from 'lucide-react';
 import { coverLine, searchStandards, unitProgress } from '@/lib/standardsShelf.mjs';
+import { StandardCheck } from '@/components/StandardsCoverage';
+import ConflictComparison from './ConflictComparison';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)' };
 
-function Standard({ standard, onOpen, onMark, marking }) {
+function Standard({ standard, review, comparison, onOpen, onMark, marking }) {
   const cover = coverLine(standard);
   return (
     <li className="py-3 flex flex-wrap items-start gap-3" style={{ borderTop: '1px solid var(--border)' }}>
-      <div className="flex-1 min-w-[220px]">
+      <div className="flex-1 min-w-[min(100%,220px)]">
+        {comparison && review?.code_checks?.[standard.code] === 'conflict' ? (
+          <ConflictComparison code={standard.code} comparison={comparison} review={review} />
+        ) : (
         <button type="button" onClick={() => onOpen(standard.code)} className="text-left rounded-lg -mx-1 px-1">
           <span className="inline-block rounded-md px-1.5 py-0.5 text-[12px] font-bold mr-2 underline underline-offset-2"
             style={{ background: standard.taught ? '#CFE5DA' : '#E6F0EC', color: 'var(--text-dark)' }}>{standard.code}</span>
           <span className="text-[13.5px]" style={{ color: 'var(--text-dark)' }}>{standard.description}</span>
+          <StandardCheck review={review} code={standard.code} />
         </button>
+        )}
         {cover && <p className="text-[12.5px] mt-0.5" style={{ color: 'var(--text-mid)' }}>{cover}</p>}
       </div>
       <button type="button" aria-pressed={standard.taught} disabled={Boolean(marking)} onClick={() => onMark(standard.code, !standard.taught)}
@@ -30,12 +37,15 @@ function Standard({ standard, onOpen, onMark, marking }) {
 }
 
 /** `units` is [{unit_id, name, strand, standards}]. `onOpen(code)` opens a standard; `onMark(code, taught)` is the teacher's tap. */
-export default function StandardsList({ units, onOpen, onMark, marking }) {
+export default function StandardsList({ units, review, comparison, onOpen, onMark, marking }) {
   const [query, setQuery] = useState('');
   const [onlyOpen, setOnlyOpen] = useState(false);
+  const [onlyChecks, setOnlyChecks] = useState(false);
   const [toggled, setToggled] = useState({});
-  const filtered = query.trim().length > 0 || onlyOpen;
-  const shown = searchStandards(units, query, { onlyOpen });
+  const checkCount = Object.keys(review?.code_checks || {}).length;
+  const needsCheck = onlyChecks && checkCount > 0;
+  const filtered = query.trim().length > 0 || onlyOpen || needsCheck;
+  const shown = searchStandards(units, query, { onlyOpen, checkReview: needsCheck ? review : null });
   const first = units.find((unit) => unit.standards.some((s) => !s.taught)) || units[0];
   const isOpen = (unit) => filtered || (toggled[unit.unit_id] ?? (units.length <= 3 || unit.unit_id === first?.unit_id));
   const total = shown.reduce((n, unit) => n + unit.standards.length, 0);
@@ -52,8 +62,11 @@ export default function StandardsList({ units, onOpen, onMark, marking }) {
         <label className="inline-flex items-center gap-2 text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
           <input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} style={{ accentColor: 'var(--coral)' }} /> Not taught yet
         </label>
+        {checkCount > 0 && <label className="inline-flex items-center gap-2 text-[13px] font-bold" style={{ color: 'var(--text-mid)' }}>
+          <input type="checkbox" checked={onlyChecks} onChange={(e) => setOnlyChecks(e.target.checked)} style={{ accentColor: 'var(--coral)' }} /> Needs review ({checkCount})
+        </label>}
       </div>
-      {filtered && <p role="status" className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{total ? `${total} ${total === 1 ? 'standard' : 'standards'}` : onlyOpen && !query.trim() ? 'Every standard here is marked as taught.' : 'No standard has those words.'}</p>}
+      {filtered && <p role="status" className="text-[13px]" style={{ color: 'var(--text-mid)' }}>{total ? `${total} ${total === 1 ? 'standard' : 'standards'}` : needsCheck ? 'No standards match these filters.' : onlyOpen && !query.trim() ? 'Every standard here is marked as taught.' : 'No standard has those words.'}</p>}
       {shown.map((unit) => {
         const { total: all, taught } = unitProgress(units.find((u) => u.unit_id === unit.unit_id) || unit);
         const open = isOpen(unit);
@@ -71,7 +84,7 @@ export default function StandardsList({ units, onOpen, onMark, marking }) {
               </button>
             </h3>
             <div id={panel} hidden={!open} className="px-4 pb-1">
-              {open && <ul>{unit.standards.map((s) => <Standard key={s.code} standard={s} onOpen={onOpen} onMark={onMark} marking={marking} />)}</ul>}
+              {open && <ul>{unit.standards.map((s) => <Standard key={s.code} standard={s} review={review} comparison={comparison} onOpen={onOpen} onMark={onMark} marking={marking} />)}</ul>}
             </div>
           </section>
         );

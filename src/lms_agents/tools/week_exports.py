@@ -213,7 +213,16 @@ def load_week(plan_id: str, teacher_id: str, conn=None) -> dict:
             view = week_view(dict(plan), dict(cls) if cls else None, materials)
             codes = [s["code"] for s in view["standards"]]
             if codes:
-                descriptions = lookup_standard_descriptions(cur, codes)
+                # A saved focus preserves the teacher's chosen wording, even after
+                # another edition is loaded or the course selection changes.
+                focus = pdata.get("focus") or {}
+                descriptions = {s["code"]: s["description"] for s in focus.get("course_standards", focus.get("standards", []))
+                                if isinstance(s, dict) and s.get("code") and s.get("description")}
+                missing = [code for code in codes if code not in descriptions]
+                if missing:
+                    descriptions.update(lookup_standard_descriptions(
+                        cur, missing, teacher_id=teacher_id, class_id=view["class_id"],
+                    ))
                 for item in view["standards"]:
                     item["description"] = _text(descriptions.get(item["code"]))
             return view

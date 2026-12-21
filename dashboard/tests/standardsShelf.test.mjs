@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { coverLine, searchStandards, stateFor, totalsLine, unitProgress, uploadText } from '../src/lib/standardsShelf.mjs';
+import { standardCheck } from '../src/lib/stateStandards.mjs';
 
 const standard = (code, extra = {}) => ({ code, description: `About ${code}`, taught: false, sheets: 0, hmh: [], plan: [], ...extra });
 const units = [
@@ -29,6 +30,22 @@ test('search reads codes, wording, units and HMH titles, and can leave out the t
   assert.deepEqual(codes('cells', { onlyOpen: true }), []);
   assert.equal(searchStandards(units, ''), units);
   assert.deepEqual(unitProgress(units[0]), { total: 2, taught: 1 });
+});
+
+test('a teacher can find edition differences alongside topic and taught filters', () => {
+  const checkReview = { status: 'ambiguous', code_checks: { '6.PS.1': 'conflict', '6.PS.2': 'wording', OTHER: 'other' } };
+  assert.match(standardCheck(checkReview, '6.PS.1'), /Conflicting/);
+  assert.match(standardCheck(checkReview, '6.PS.2'), /Wording differs/);
+  assert.match(standardCheck(checkReview, 'OTHER'), /Code absent/);
+  assert.equal(standardCheck(checkReview, '6.LS.1'), '');
+  for (const status of ['custom', 'national_fallback', 'verified', 'mixed']) {
+    assert.equal(standardCheck({ ...checkReview, status }, '6.PS.1'), '');
+  }
+  assert.equal(searchStandards(units, '', { checkReview }).length, 1);
+  assert.deepEqual(searchStandards(units, 'matter', { checkReview, onlyOpen: true })[0].standards,
+    [units[0].standards[1]]);
+  assert.deepEqual(searchStandards(units, 'cells', { checkReview }), []);
+  assert.equal(searchStandards(units, ''), units);
 });
 
 test('an upload says what was added and what could not be read', () => {

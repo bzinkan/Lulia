@@ -6,11 +6,7 @@ from src.lms_agents.tools.worksheet_library import normalize_standard_code
 
 def grade_filter(grade):
     """Include kindergarten-led bands such as K-2 when browsing grade 1 or 2."""
-    condition, params = grade_overlap_sql("s.grade_level", grade)
-    if grade not in ("1", "2", "3", "4", "5", "6", "7", "8"):
-        return condition, params
-    return (f"({condition} OR substring(upper(s.grade_level) from '^K-([0-9]+)$')::int >= %s)",
-            [*params, int(grade)])
+    return grade_overlap_sql("translate(trim(s.grade_level), '–—', '--')", grade)
 
 
 def selected_row(cur, teacher_id, ctx, standard_id, browse_grade):
@@ -43,6 +39,7 @@ def reference(row):
     return {
         "standard_id": str(row["standard_id"]), "framework_id": str(row["framework_id"]),
         "framework_name": row["framework_name"], "code": row["code"],
+        **({"catalog_code": row["catalog_code"]} if row.get("catalog_code") else {}),
         "short": normalize_standard_code(row["code"]) or row["code"],
         "description": row["description"], "grade_level": row["grade_level"],
         "subject": row["subject"], "state_code": row.get("state_code"), "tier": row["tier"],

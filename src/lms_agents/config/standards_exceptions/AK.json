@@ -1,0 +1,14 @@
+[
+  {
+    "state": "AK",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://education.alaska.gov/akstandards/math/adopted_math_edited7.25.22.pdf#page=19",
+    "reason": "Alaska publishes six high school math categories across grades 9-12. Districts decide which courses address each standard, so the state does not assign these standards to individual high school grades."
+  }
+]

@@ -27,7 +27,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.math_notation import plain_fields, unreadable_fields
 from src.lms_agents.tools.grade_levels import grade_label, grade_to_int, grade_overlap_sql, grade_overlap_named
-from src.lms_agents.tools.standards_match import match_topic, standards_subject
+from src.lms_agents.tools.standards_match import code_key, match_topic, resolve_standard_rows, standards_subject
 from src.lms_agents.tools.pedagogy_director import (
     format_brief_for_prompt,
     generate_brief,
@@ -1104,60 +1104,10 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
     # The teacher's three-tier scope + an ordering that prefers custom, then
     # their state, then national.
     _SCOPE = ("((f.tier = 'custom' AND f.uploaded_by = %(tid)s::uuid) "
-              "OR (f.tier = 'state' AND f.state_code = %(state)s) "
-              "OR f.tier = 'national')")
+              "OR (f.uploaded_by IS NULL AND ((f.tier = 'state' AND f.state_code = %(state)s) "
+              "OR f.tier = 'national')))")
     _ORDER = ("(CASE WHEN f.tier='custom' THEN 0 WHEN f.tier='state' THEN 1 "
               "ELSE 2 END), f.priority ASC")
-
-    def _resolve_code(code: str) -> list[dict]:
-        if paced:
-            grade_sql, grade_params = grade_overlap_named("s.grade_level", grade)
-            cur.execute(
-                f"SELECT {_COLS} FROM standards s "
-                f"JOIN standards_frameworks f ON f.framework_id = s.framework_id "
-                f"WHERE s.code = %(code)s AND f.is_active AND {_SCOPE} "
-                f"AND s.subject ILIKE %(subject)s AND {grade_sql} "
-                f"ORDER BY {_ORDER}, f.framework_id, s.standard_id LIMIT 1",
-                {"code": code, "tid": teacher_id, "state": teacher_state,
-                 "subject": standards_subject(subject), **grade_params},
-            )
-            hit = cur.fetchone()
-            return [dict(hit)] if hit else []
-        if teacher_id:
-            # 1) Exact code inside the teacher's framework set — most accurate.
-            cur.execute(
-                f"SELECT {_COLS} FROM standards s "
-                f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE s.code = %(code)s AND f.is_active = true AND {_SCOPE} "
-                f"ORDER BY {_ORDER} LIMIT 1",
-                {"code": code, "tid": teacher_id, "state": teacher_state},
-            )
-            hit = cur.fetchone()
-            if hit:
-                return [dict(hit)]
-            # 2) Substring inside the teacher's framework set (parent-code pick).
-            cur.execute(
-                f"SELECT {_COLS} FROM standards s "
-                f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE s.code ILIKE %(like)s AND f.is_active = true AND {_SCOPE} "
-                f"ORDER BY {_ORDER}, length(s.code) LIMIT 3",
-                {"like": f"%{code}%", "tid": teacher_id, "state": teacher_state},
-            )
-            rows = cur.fetchall()
-            if rows:
-                return [dict(r) for r in rows]
-        if work_order.get("output_template_id") == "quiz_test":
-            return []  # Never borrow an assessment standard from another framework.
-        # 3) Legacy cross-framework fallback — never return empty if the code
-        #    matches somewhere (e.g. the teacher has no state set).
-        cur.execute(
-            "SELECT s.code, s.description, s.grade_level, s.subject, s.domain, "
-            "f.name AS framework_name, f.tier, f.state_code "
-            "FROM standards s JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-            "WHERE s.code ILIKE %s AND f.is_active = true ORDER BY f.priority ASC LIMIT 3",
-            (f"%{code}%",),
-        )
-        return [dict(r) for r in cur.fetchall()]
 
     standards = []
     standards_source = "selected"
@@ -1175,9 +1125,18 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                     {"tid": teacher_id, "state": teacher_state, "sid": ref["standard_id"], "fid": ref["framework_id"]},
                 )
                 row = cur.fetchone()
-                if not row or row["code"] != ref["code"]:
+                # The calendar may use an abbreviated spelling. Pin the exact catalog
+                # spelling as well as the IDs, then keep the approved code on the sheet.
+                if (row and ref.get("description")
+                        and " ".join(row["description"].split()) != " ".join(ref["description"].split())):
+                    from src.lms_agents.tools.standards_scope import approved_outline
+                    row = approved_outline(cur, row, ref)
+                if (not row or row["code"] != ref.get("catalog_code", ref["code"])
+                        or code_key(row["code"]) != code_key(ref["code"])
+                        or (ref.get("subject") and row["subject"] != ref["subject"])
+                        or (ref.get("grade_level") and row["grade_level"] != ref["grade_level"])):
                     raise ValueError("The selected catalog standard is no longer available.")
-                standards.append(dict(row))
+                standards.append({**row, "code": ref["code"]})
         except Exception:
             cur.close()
             conn.close()
@@ -1185,8 +1144,24 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
         if matched_upstream:
             standards_source = "topic_match:create"
     elif standards_ids:
-        for code in standards_ids:
-            standards.extend(_resolve_code(code))
+        # A printed code alone is not permission to borrow another state's or
+        # teacher's wording. Adjacent-grade suggestions came from Create.
+        try:
+            resolved = resolve_standard_rows(
+                cur, standards_ids, teacher_id=teacher_id, state_code=teacher_state,
+                grade=grade, subject=subject, allow_other_grade=matched_upstream,
+            )
+            standards.extend(resolved.values())
+            unavailable = [code for code in standards_ids if code not in resolved]
+            if unavailable and not matched_upstream:
+                raise ValueError("A selected standard is unavailable or ambiguous. Choose it again from this class’s catalog.")
+            if unavailable:
+                work_order["standards_ids"] = list(resolved)
+                work_order["standards_note"] = "Some suggested standards could not be verified for this class and were left off."
+        except Exception:
+            cur.close()
+            conn.close()
+            raise
         if matched_upstream:
             standards_source = "topic_match:create"
     elif matched_upstream or paced:
@@ -1207,7 +1182,8 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                     limit=_TOPIC_MATCH_LIMIT, use_haiku=True,
                 )
                 if matched["matches"]:
-                    standards = [dict(m) for m in matched["matches"]]
+                    standards = [dict(m) for m in matched["matches"]
+                                 if m.get("tier") != "state" or (teacher_state and m.get("state_code") == teacher_state)]
                     standards_source = f"topic_match:{matched['method']}"
                     log.info(
                         f"[Curriculum Agent] Topic '{topic[:60]}' matched "
@@ -1223,30 +1199,24 @@ def run_curriculum_agent(client: anthropic.Anthropic, work_order: dict) -> dict:
                 log.warning(f"[Curriculum Agent] Topic match failed, using grade fallback: {e}")
         if standards_source == "grade_fallback" and work_order.get("output_template_id") == "quiz_test":
             standards_source = "topic_match:none"
-        if not standards and standards_source == "grade_fallback" and teacher_id and teacher_state:
+        if not standards and standards_source == "grade_fallback" and teacher_id:
             # Grade-level pull inside the teacher's framework scope (band-aware:
             # HS standards are labelled '9-12' etc., not '11').
             _gns, _gnd = grade_overlap_named("s.grade_level", grade)
             cur.execute(
                 f"SELECT {_COLS} FROM standards s "
                 f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE s.subject ILIKE %(subj)s AND {_gns} "
+                f"WHERE lower(s.subject) = lower(%(subj)s) AND {_gns} "
                 f"AND f.is_active = true AND {_SCOPE} "
                 f"ORDER BY {_ORDER} LIMIT 20",
-                {"subj": f"%{subject}%", **_gnd, "tid": teacher_id, "state": teacher_state},
+                {"subj": standards_subject(subject), **_gnd, "tid": teacher_id, "state": teacher_state},
             )
-            standards = [dict(r) for r in cur.fetchall()]
-        if not standards and standards_source == "grade_fallback":
-            _gsql, _gparams = grade_overlap_sql("s.grade_level", grade)
-            cur.execute(
-                f"SELECT s.code, s.description, s.grade_level, s.subject, s.domain, "
-                f"f.name AS framework_name, f.tier, f.state_code "
-                f"FROM standards s JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE f.is_active = true AND s.subject ILIKE %s AND {_gsql} "
-                f"ORDER BY f.priority ASC LIMIT 20",
-                (f"%{subject}%", *_gparams),
-            )
-            standards = [dict(r) for r in cur.fetchall()]
+            # A failed topic match must not bypass the subject, conflict
+            # and outline checks used when a teacher types the same code.
+            codes = [r["code"] for r in cur.fetchall()]
+            standards = list(resolve_standard_rows(
+                cur, codes, teacher_id=teacher_id, state_code=teacher_state, grade=grade, subject=subject,
+            ).values())
 
     cur.close()
     conn.close()

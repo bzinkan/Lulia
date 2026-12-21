@@ -9,6 +9,10 @@ for example to add a state later.
     # on the dev machine, inside the api container
     python scripts/prod_seed.py export --out /tmp/seed --states OH
 
+    # standards-only bundle, current active imports and national fallback
+    python scripts/prod_seed.py export --out /tmp/all-states --states all
+    # append --candidate <UUID> for each explicitly chosen inactive staged edition
+
     # in production, as a one-off task (infra/scripts/run_seed.py starts it)
     python scripts/prod_seed.py load --bucket lulia-backups --prefix seed/2026-11-22
 """
@@ -30,13 +34,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from scripts import standards_seed
+from scripts.standards_seed import SeedError
+
 log = logging.getLogger("prod_seed")
 
 BUNDLE_VERSION = 1
 SYSTEM_TEACHER = "00000000-0000-0000-0000-000000000000"   # owns the shared textbooks; has no password
 SHARED_LANES = ("openstax", "oer_textbook", "loc")
 
-_FRAMEWORKS = "(tier = 'national' OR (tier = 'state' AND state_code = ANY(%(states)s)))"
+_FRAMEWORKS = ("(uploaded_by IS NULL AND is_active AND "
+               "(tier = 'national' OR (tier = 'state' AND state_code = ANY(%(states)s))))")
 _SOURCES = "(teacher_id = %(system)s::uuid AND class_id IS NULL AND upload_lane = ANY(%(lanes)s))"
 
 # Parents before children. Nothing outside this list can be exported or loaded.
@@ -59,11 +67,9 @@ VECTOR_INDEXES = {
 _IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 
-class SeedError(RuntimeError):
-    """The bundle or the target database is not what it should be."""
-
-
 def parse_states(raw: str) -> list[str]:
+    if raw.strip().lower() == "all":
+        return standards_seed.jurisdictions()
     states = sorted({part.strip().upper() for part in raw.split(",") if part.strip()})
     if not states or any(not re.fullmatch(r"[A-Z]{2}", s) for s in states):
         raise SeedError("--states takes two-letter codes, such as OH or OH,KY")
@@ -72,7 +78,13 @@ def parse_states(raw: str) -> list[str]:
 
 def validate_manifest(manifest: dict) -> None:
     """Refuse anything that is not exactly the shared tables, in order, with plain column names."""
-    if manifest.get("version") != BUNDLE_VERSION:
+    if manifest.get("version") == standards_seed.VERSION:
+        standards_seed.validate_catalog(manifest)
+        for entry in manifest["tables"]:
+            if not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("sha256"))):
+                raise SeedError(f"Bad checksum for {entry['table']}")
+        return
+    if "profile" in manifest or manifest.get("version") != BUNDLE_VERSION:
         raise SeedError(f"Unknown bundle version: {manifest.get('version')}")
     entries = manifest.get("tables") or []
     names = [entry.get("table") for entry in entries]
@@ -103,7 +115,9 @@ def _quoted(columns: list[str]) -> str:
 # ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
-def export_bundle(conn, out_dir: Path, states: list[str]) -> dict:
+def export_bundle(conn, out_dir: Path, states: list[str], *, standards_only=False, candidates=()) -> dict:
+    if standards_only or candidates or states == standards_seed.jurisdictions():
+        return standards_seed.export_catalog(conn, out_dir, states, candidates, sha256_of)
     out_dir.mkdir(parents=True, exist_ok=True)
     params = {"states": states, "lanes": list(SHARED_LANES), "system": SYSTEM_TEACHER}
     cur = conn.cursor()
@@ -248,6 +262,8 @@ def load_bundle(conn, bundle: Path) -> dict:
     for entry in manifest["tables"]:              # check every file before changing anything
         if sha256_of(bundle / entry["file"]) != entry["sha256"]:
             raise SeedError(f"{entry['file']} does not match its checksum.")
+    if manifest.get("profile") == standards_seed.PROFILE:
+        return standards_seed.load_catalog(conn, bundle, manifest)
     ensure_schema(conn)
     ensure_system_teacher(conn)
     added = {}
@@ -269,7 +285,10 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     export_cmd = commands.add_parser("export")
     export_cmd.add_argument("--out", required=True)
-    export_cmd.add_argument("--states", required=True)
+    export_cmd.add_argument("--states", required=True, help="OH, OH,KY, or all for the 51-jurisdiction catalog")
+    export_cmd.add_argument("--standards-only", action="store_true", help="exclude all unrelated shared data")
+    export_cmd.add_argument("--candidate", action="append", default=[],
+                            help="include a staged inactive framework by UUID without activating it")
     load_cmd = commands.add_parser("load")
     load_cmd.add_argument("--bucket")
     load_cmd.add_argument("--prefix")
@@ -284,17 +303,26 @@ def main() -> int:
         conn.cursor().execute("SET statement_timeout = 0")
         conn.commit()
         if args.command == "export":
-            manifest = export_bundle(conn, Path(args.out), parse_states(args.states))
+            manifest = export_bundle(conn, Path(args.out), parse_states(args.states),
+                                     standards_only=args.standards_only, candidates=args.candidate)
+            if manifest.get("profile") == standards_seed.PROFILE:
+                log.info("Standards bundle: %s bytes, %s frameworks, %s rows",
+                         (Path(args.out) / "manifest.json").stat().st_size
+                         + sum(entry["bytes"] for entry in manifest["tables"]),
+                         manifest["tables"][0]["rows"], manifest["tables"][1]["rows"])
             log.info("bundle written for %s", ", ".join(manifest["states"]))
             return 0
         if args.dir:
-            load_bundle(conn, Path(args.dir))
+            added = load_bundle(conn, Path(args.dir))
         else:
             if not args.bucket or not args.prefix:
                 parser.error("load needs --bucket and --prefix, or --dir")
             with tempfile.TemporaryDirectory() as work:
-                load_bundle(conn, fetch_bundle(args.bucket, args.prefix, Path(work)))
-        seed_activities()
+                added = load_bundle(conn, fetch_bundle(args.bucket, args.prefix, Path(work)))
+        if "prebuilt_activities" in added:
+            seed_activities()
+        else:
+            log.info("Public standards load: %s", added)
         log.info("seed finished")
         return 0
     except Exception as exc:  # noqa: BLE001 - the task must report failure

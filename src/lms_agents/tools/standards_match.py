@@ -24,6 +24,7 @@ totally and Haiku verdicts are memoized per prompt.
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import math
@@ -63,41 +64,153 @@ def code_key(code: str) -> str:
     return c.upper()
 
 
-def lookup_standard_descriptions(cur: Any, codes: list[str]) -> dict[str, str]:
-    """{code as given: description} for the codes given, matched on the code key
-    so spellings with or without the Common Core prefix agree. When several
-    frameworks carry the same code the shortest description wins. Pass
-    ``cur=None`` to open (and close) a connection here."""
-    wanted = [str(c).strip() for c in codes or [] if c and str(c).strip()]
+def resolve_standard_rows(
+    cur: Any, codes, *, teacher_id, state_code, grade, subject, allow_other_grade=False, disputed=None,
+    publication_winners=None,
+) -> dict[str, dict]:
+    """Resolve printed codes only inside the applicable frameworks.
+
+    IDs already selected by a teacher take precedence at the call site. Legacy rows
+    often have only a code. Never guess between conflicting editions at one tier.
+    Topic search may request the exact publication winner by search key even
+    when the SQL representative used another spelling. Typed codes stay literal.
+    """
+    from src.lms_agents.tools.curriculum_units import grade_fits
+    from src.lms_agents.tools.grade_levels import grade_label, grade_span
+
+    wanted = {str(c).strip(): code_key(c) for c in codes or [] if c and str(c).strip()}
     if not wanted:
         return {}
-    by_key: dict[str, list[str]] = {}
-    for c in wanted:
-        by_key.setdefault(code_key(c), []).append(c)
-    sql = (
-        f"SELECT {CODE_KEY_SQL} AS code_key, s.description FROM standards s "
-        f"WHERE {CODE_KEY_SQL} = ANY(%s) AND s.description IS NOT NULL AND s.description <> '' "
-        "ORDER BY 1, length(s.description)"
+    discipline = standards_subject(subject)
+    scope = (state_code or "").strip().upper() or None
+    cur.execute(
+        f"""SELECT s.standard_id::text, s.framework_id::text, s.code, s.description, s.grade_level,
+                   s.subject, s.domain, f.name AS framework_name, f.tier, f.state_code
+              FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
+             WHERE {CODE_KEY_SQL} = ANY(%s) AND f.is_active
+               AND ((f.uploaded_by IS NULL AND (f.tier = 'national' OR (f.tier = 'state' AND f.state_code = %s)))
+                    OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
+               AND btrim(s.description) <> ''
+               AND (%s::text IS NULL OR lower(s.subject) = lower(%s)
+                    OR (f.tier = 'custom' AND coalesce(s.subject, '') = ''))""",
+        (sorted(set(wanted.values())), scope, teacher_id, discipline, discipline),
     )
-    own = cur is None
-    conn = None
-    if own:
+    buckets = {}
+    for row in cur.fetchall():
+        if isinstance(row, dict):
+            row = dict(row)
+        else:
+            row = dict(zip((field[0] for field in cur.description), row))
+        label = row.get("grade_level")
+        if row["tier"] == "custom":
+            label = grade_label(label)
+        elif grade and grade_span(label) is None and label != grade:
+            # A malformed range is not evidence for a borrowed grade either.
+            continue
+        fit = (not grade or (not label and row["tier"] == "custom")
+               or (label and grade_fits(label, grade_label(grade))))
+        if not fit and not allow_other_grade:
+            continue
+        rank = (not fit, {"custom": 0, "state": 1, "national": 2}[row["tier"]])
+        buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
+
+    from src.lms_agents.tools.standards_coverage import publication_choice, state_selection
+    from src.lms_agents.tools.new_jersey_math_scope import cluster_lookup
+    from src.lms_agents.tools.standards_scope import needs_grade_context
+    from src.lms_agents.tools.standards_scope import excluded_reason, is_outline_label, outline_patterns, projected_objectives
+    from src.lms_agents.tools.standards_sources import canonical_code, source_disagreement
+
+    resolved = {}
+    eligible = None
+    patterns = outline_patterns(scope, grade, discipline)
+    outline = None
+    for spelled, key in wanted.items():
+        if ranks := buckets.get(key):
+            # Rank before excluding misfiled rows. A blocked state code
+            # must not fall through to a same-named national standard.
+            best = min(ranks)
+            candidates = [r for r in ranks[best] if not excluded_reason(r, grade)]
+            if ((best != (False, 1) or not grade or not discipline or not scope)
+                    and any(needs_grade_context(r) for r in candidates)):
+                candidates = []
+            if (candidates and best == (False, 1) and grade
+                    and (is_outline_label(scope, discipline, key)
+                         or (scope == "VA" and discipline == "Math" and grade_label(grade) in {"9", "10", "11", "12"}
+                             and key in {"A)", "B)", "C)", "D)"})
+                         or (scope == "NJ" and discipline == "Math" and cluster_lookup(grade_label(grade), key))
+                         or any(p.fullmatch(r["code"].strip()) for r in candidates for p in patterns or ()))):
+                if outline is None:
+                    outline = projected_objectives(cur, scope, grade, discipline)
+                candidates = [{**r, "description": outline[r["standard_id"]]["description"]} for r in candidates
+                              if r["standard_id"] in outline]
+            # Agreement among local copies cannot resolve disagreeing agency publications.
+            if not candidates or any(source_disagreement(r) for r in candidates):
+                if disputed is not None:
+                    disputed.add(key)
+                continue
+            # Identical text in overlapping bands of a single framework agrees
+            # for this grade. Retain the band when borrowing or outside a grade.
+            identities = {(r.get("framework_id"), r.get("grade_level") if not grade or min(ranks)[0] else None, r.get("subject"),
+                           " ".join(r["description"].split())) for r in candidates}
+            if len(identities) == 1:
+                resolved[spelled] = min(candidates, key=lambda r: str(r.get("standard_id")))
+                continue
+            choice = publication_choice(scope, grade, discipline, candidates)
+            if choice:
+                # Check the same parent/strand exclusions as the class picker.
+                if eligible is None:
+                    from src.lms_agents.tools.curriculum_units import _fetch_rows
+                    full = _fetch_rows(cur, grade_label(grade), discipline,
+                                       "f.tier = 'state' AND f.state_code = %s", (scope,))
+                    kept, _, matches = state_selection(scope, grade, discipline, full)
+                    eligible = {r["standard_id"] for r in kept if code_key(r["code"]) in matches}
+                if choice["standard_id"] in eligible:
+                    if publication_winners is not None:
+                        publication_winners[key] = choice
+                    if (canonical_code(choice["code"]) == canonical_code(spelled)
+                            or len({r["code"] for r in candidates}) == 1):
+                        resolved[spelled] = choice
+                        continue
+            if disputed is not None:
+                disputed.add(key)
+    return resolved
+
+
+def lookup_standard_descriptions(cur: Any, codes: list[str], *, teacher_id=None, class_id=None,
+                                 grade=None, subject=None) -> dict[str, str]:
+    """Look up legacy codes for an authenticated teacher. Without an owner only national rows qualify."""
+    if not codes or (class_id and not teacher_id):
+        return {}
+    if cur is None:
+        from contextlib import closing
+        from psycopg2.extras import RealDictCursor
         from src.lms_agents.tools.db import get_connection
-        conn = get_connection()
-        cur = conn.cursor()
-    try:
-        cur.execute(sql, (list(by_key),))
-        rows = cur.fetchall()
-    finally:
-        if own:
-            cur.close()
-            conn.close()
-    out: dict[str, str] = {}
-    for row in rows:
-        key, desc = (row["code_key"], row["description"]) if isinstance(row, dict) else (row[0], row[1])
-        for spelled in by_key.get(key, []):
-            out.setdefault(spelled, str(desc).strip())
-    return out
+        with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            return lookup_standard_descriptions(cursor, codes, teacher_id=teacher_id, class_id=class_id,
+                                                grade=grade, subject=subject)
+    state = None
+    if teacher_id:
+        cur.execute(
+            """SELECT t.state_code, c.grade_level, c.subject, c.course_id
+                 FROM teachers t LEFT JOIN classes c ON c.teacher_id = t.teacher_id AND c.class_id = %s::uuid
+                WHERE t.teacher_id = %s::uuid AND (%s::uuid IS NULL OR c.class_id IS NOT NULL)""",
+            (class_id, teacher_id, class_id),
+        )
+        context = cur.fetchone()
+        if not context:
+            return {}
+        state = context["state_code"]
+        grade = context["grade_level"] or grade
+        subject = context["subject"] or subject
+        if context["course_id"]:
+            from src.lms_agents.tools.course_standards import course_catalog
+            catalog = course_catalog(cur, teacher_id, class_id)
+            if catalog is not None:
+                selected = {code_key(s["code"]): s["description"] for s in catalog["standards"]}
+                return {c: selected[code_key(c)] for c in codes if code_key(c) in selected}
+    rows = resolve_standard_rows(cur, codes, teacher_id=teacher_id, state_code=state, grade=grade, subject=subject)
+    return {code: row["description"].strip() for code, row in rows.items()}
+
 
 # One key per standard however a framework spells the code: the Common Core
 # prefix is dropped (CCSS.Math.Content.3.NF.A.2 -> 3.NF.A.2) and NGSS
@@ -158,7 +271,8 @@ def description_key(description: Optional[str]) -> str:
 # "Mathematics", "English Language Arts", "Social Studies"...; "Mathematics"
 # ILIKE-matched nothing, so every class with that subject got no codes.
 # State and national standards, and only the signed-in teacher's own uploads. Takes one teacher_id.
-OWN_STANDARDS_SQL = "(f.tier <> 'custom' OR f.uploaded_by = %s::uuid)"
+OWN_STANDARDS_SQL = ("((f.tier IN ('state', 'national') AND f.uploaded_by IS NULL) "
+                     "OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))")
 
 STANDARDS_SUBJECTS = {"math": "Math", "ela": "ELA", "science": "Science", "social": "Social Studies"}
 
@@ -202,12 +316,12 @@ def rank_topic_candidates(
     stems = match_stems(topic)
     patterns = [like_param(s) for s in stems]
 
-    conditions = ["f.is_active = true"]
+    conditions = ["f.is_active = true", "(f.tier = 'custom' OR f.uploaded_by IS NULL)"]
     where_params: list = []
     subject = standards_subject(subject)
     if subject:
-        conditions.append("s.subject ILIKE %s")
-        where_params.append(f"%{subject}%")
+        conditions.append("lower(s.subject) = lower(%s)")
+        where_params.append(subject)
     if grade:
         gsql, gparams = grade_overlap_sql("s.grade_level", grade)
         conditions.append(gsql)
@@ -307,13 +421,61 @@ def rank_topic_candidates(
             LIMIT %s
         """
         cur.execute(sql, params)
-        return [dict(r) for r in cur.fetchall()]
+        from src.lms_agents.tools.standards_scope import excluded_reason, needs_grade_context
+        from src.lms_agents.tools.standards_sources import source_disagreement
+        # Searches without a full class scope do not pass through resolve_standard_rows.
+        return [dict(r) for r in cur.fetchall() if not excluded_reason(r, grade) and not source_disagreement(r)
+                and ((state_code and grade and subject) or not needs_grade_context(r))]
 
     rows = fetch(require_hit=True, pool_size=max(MATCH_HAIKU_POOL, limit * 10)) if patterns else []
+    from src.lms_agents.tools.standards_scope import projected_hits
+    if extra_hits := projected_hits(cur, state_code, grade, subject, stems):
+        # A label can win SQL's tie before domain/parent context is known.
+        # Restore the matching objective, keeping the teacher's own rows first.
+        pooled = {code_key(r["code"]): r for r in rows}
+        for item in extra_hits:
+            key = code_key(item["code"])
+            if pooled.get(key, {}).get("tier") != "custom":
+                pooled[key] = item
+        priority = {"custom": 0, "state": 1, "national": 2}
+        rows = sorted(pooled.values(), key=lambda r: (not code_looks_real(r["code"]),
+                      priority[r["tier"]], -r["hits"]))[:max(MATCH_HAIKU_POOL, limit * 10)]
     if not rows:
         # No word of the topic appears in the pool: stage 2 picks from the
         # best-ranked codes of the pool instead.
         rows = fetch(require_hit=False, pool_size=MATCH_HAIKU_POOL)
+
+    if rows and state_code and grade and subject:
+        # A keyword hit can find only one side of a conflict. Check the whole
+        # class scope before sending candidates to the writer or returning hits.
+        winners = {}
+        resolved = resolve_standard_rows(cur, [r["code"] for r in rows], teacher_id=teacher_id,
+                                         state_code=state_code, grade=grade, subject=subject,
+                                         publication_winners=winners)
+        accepted = []
+        for row in rows:
+            if winner := winners.get(code_key(row["code"])):
+                # An alias may have won the SQL tie. Score only the actual
+                # published row, never transfer a hit from the rejected text.
+                hay = _hay(winner)
+                hits = sum(stem in hay for stem in stems)
+                if hits or not row["hits"]:
+                    accepted.append({k: winner.get(k) if k != "hits" else hits for k in row})
+            elif ((match := resolved.get(row["code"])) and match["tier"] == row["tier"]
+                  and str(row["standard_id"]) == str(match["standard_id"])):
+                accepted.append({**row, "description": match["description"]})
+            elif (match and match["tier"] == row["tier"]
+                  and " ".join((row.get("description") or "").split()) == " ".join(match["description"].split())):
+                accepted.append(row)
+        rows = accepted
+        if subject == "Math":
+            from src.lms_agents.tools.curriculum_units import _STATE_MATH_CLUSTER, _fetch_rows, clean_standards
+
+            possible = {r["code"] for r in rows if r["tier"] == "state" and _STATE_MATH_CLUSTER.fullmatch(r["code"])}
+            if possible:
+                raw = _fetch_rows(cur, grade, subject, "f.tier = 'state' AND f.state_code = %s", (state_code.upper(),))
+                headings = possible - {r["code"] for r in clean_standards(raw, subject)}
+                rows = [r for r in rows if r["tier"] != "state" or r["code"] not in headings]
 
     # A framework that adopted a standard verbatim under its own code scheme
     # would otherwise show the same sentence twice; keep the first spelling.
@@ -452,8 +614,9 @@ def state_is_loaded(cur: Any, state_code: Optional[str]) -> Optional[bool]:
         return None
     try:
         cur.execute(
-            "SELECT EXISTS (SELECT 1 FROM standards_frameworks "
-            "WHERE tier = 'state' AND state_code = %s AND is_active = true) AS loaded",
+            "SELECT EXISTS (SELECT 1 FROM standards_frameworks f "
+            "WHERE tier = 'state' AND state_code = %s AND is_active = true AND f.uploaded_by IS NULL "
+            "AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)) AS loaded",
             (sc,),
         )
         row = cur.fetchone()
@@ -497,7 +660,7 @@ def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
     pick none. [] when no key, on any error, or when nothing fits."""
     from src.lms_agents.tools.claude_client import llm_api_key
 
-    api_key = llm_api_key()
+    api_key = llm_api_key("openai")
     if not api_key:
         return []
     candidates = ordered[:MATCH_HAIKU_POOL]
@@ -514,9 +677,9 @@ def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
     if codes is None:
         try:
             from src.lms_agents.tools.claude_client import get_client, response_text
-            client = get_client(api_key=api_key)
+            client = get_client(provider="openai", api_key=api_key)
             msg = client.messages.create(
-                model="claude-haiku-5-5",
+                model=model_for("fast"),
                 max_tokens=200,
                 messages=[{"role": "user", "content": prompt}],
             )
@@ -529,7 +692,7 @@ def _haiku_pick(topic: str, ordered: list[dict], limit: int) -> list[dict]:
                 return []
             codes = tuple(str(c) for c in parsed if isinstance(c, (str, int)))
         except Exception as e:  # noqa: BLE001 - stage 2 is a bonus; the fallbacks still run
-            log.warning(f"[Standards] Haiku match failed: {e}")
+            log.warning(f"[Standards] OpenAI match failed: {type(e).__name__}")
             return []
         if len(_HAIKU_MEMO) >= _HAIKU_MEMO_MAX:
             _HAIKU_MEMO.clear()
@@ -595,6 +758,15 @@ def match_topic(
                 cur, topic, subject=subject, teacher_id=teacher_id, limit=limit, **scope,
             )
             fit = fitting_rows(rows, fb_stems)
+            if cur is not None and fit and state_code and grade and subject:
+                # Do not reintroduce a disputed local code by borrowing the
+                # same code from a nearby grade or a national NGSS result.
+                blocked, winners = set(), {}
+                resolve_standard_rows(cur, [r["code"] for r in fit], teacher_id=teacher_id,
+                                      state_code=state_code, grade=grade, subject=subject, disputed=blocked,
+                                      publication_winners=winners)
+                blocked.update(winners)
+                fit = [r for r in fit if code_key(r["code"]) not in blocked]
             if fit:
                 matches = fit[:limit]
                 note["used"] = used

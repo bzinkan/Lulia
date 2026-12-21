@@ -94,14 +94,24 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     saved = cur.fetchone()
     ids = set(saved["ids"]) if saved else set()
 
-    def options(where, params):
-        rows = _fetch_rows(cur, "9", subject, where, params, high_school=True)
-        return clean_standards(rows, subject, include_parts=True, preferred_ids=ids)
-
-    state_rows = options("f.tier = 'state' AND f.state_code = %s", (state,)) if state else []
+    rows = _fetch_rows(cur, "9", subject, "f.tier = 'state' AND f.state_code = %s", (state,),
+                       high_school=True) if state else []
+    evidence = None
+    indiana_course = state == "IN" and subject in ("Science", "Social Studies")
+    idaho_course = state == "ID" and subject == "Social Studies"
+    if include_available and idaho_course and rows:
+        from src.lms_agents.tools.idaho_course_evidence import review as review_idaho
+        evidence = review_idaho(course["name"], rows, ids, subject=subject, grade=course["grade_level"])
+    if include_available and indiana_course and rows:
+        from src.lms_agents.tools.indiana_course_evidence import review
+        evidence = review(course["name"], rows, ids, subject=subject)
+    preferred = ids | set(evidence["pages"]) if evidence else ids
+    state_rows = clean_standards(rows, subject, include_parts=True, preferred_ids=preferred)
     national_rows = []
     if state and (not state_rows or ids.difference(s["standard_id"] for s in state_rows)):
-        national_rows = options("f.tier = 'national'", ())
+        national_rows = clean_standards(
+            _fetch_rows(cur, "9", subject, "f.tier = 'national'", (), high_school=True),
+            subject, include_parts=True, preferred_ids=ids)
     available = state_rows or national_rows
     available_tier = available[0]["tier"] if available else None
     recommendation = {}
@@ -153,7 +163,29 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     }
     if include_available:
         result["available_standards"] = available
-        result["suggested_standard_ids"] = _suggested_ids(course["name"], subject, state, state_rows, available)
+        if evidence and state_rows:
+            pages = evidence["pages"]
+            visible = {r["standard_id"]: pages[r["standard_id"]] for r in state_rows if r["standard_id"] in pages}
+            updates = {}
+            if evidence["updates"]:
+                # Evaluate alternatives separately. Keep the saved version in
+                # the picker and never include replacements in the bulk action.
+                replacement_ids = {item["standard_id"] for item in evidence["updates"].values()}
+                choices = clean_standards(rows, subject, include_parts=True, preferred_ids=replacement_ids)
+                alternatives = {s["standard_id"]: s for s in choices}
+                for old in selected:
+                    change = evidence["updates"].get(old["standard_id"])
+                    new = alternatives.get(change["standard_id"]) if change else None
+                    if new and old["code"] == new["code"] and old["framework_id"] == new["framework_id"]:
+                        updates[old["standard_id"]] = {**change, "description": new["description"]}
+            result["course_evidence"] = {**evidence, "pages": visible, "updates": updates}
+            result["suggested_standard_ids"] = list(visible)
+        elif state_rows and (indiana_course or idaho_course):
+            # A strand named Economics can belong to Indiana Studies. An
+            # unrecognized course name requires a manual choice.
+            result["suggested_standard_ids"] = []
+        else:
+            result["suggested_standard_ids"] = _suggested_ids(course["name"], subject, state, state_rows, available)
     return result
 
 
@@ -164,7 +196,11 @@ def _suggested_ids(name, subject, state, state_rows, available):
     if preset and subject in HUMANITIES and \
             preset_review(name, subject, preset)["recommendation_review_status"] != "reviewed":
         return []
-    return [s["standard_id"] for s in preset] if preset else _starter_ids(name, subject, available)
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    # Keep the complete manual picker, but never suggest a disputed public entry.
+    eligible = [s for s in preset or available if not source_disagreement(s)]
+    return [s["standard_id"] for s in eligible] if preset else _starter_ids(name, subject, eligible)
 
 
 def load_course_catalog(class_id, state_code=None):

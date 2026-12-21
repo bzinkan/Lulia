@@ -1,0 +1,309 @@
+"""Edition-specific review of the exact standards a teacher can see.
+
+A raw import is not a review. Per-list receipts and agency batch spot checks
+bind their edition and database IDs. Source or content changes invalidate them.
+"""
+from __future__ import annotations
+
+from datetime import date
+from functools import lru_cache
+import hashlib
+import json
+import logging
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from src.lms_agents.tools.grade_levels import grade_label, grade_span, grade_to_int
+from src.lms_agents.tools.standards_batches import approved_batch, matches_active_batch
+from src.lms_agents.tools.standards_sources import (
+    PUBLICATIONS, REFERENCE, SOURCE_HOLDS, canonical_code, comparison, page_hold, wording_digest,
+)
+
+
+def read_reviews(path):
+    """A second decision for the same sampled code must never overwrite a failure."""
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate key in the standards review file.")
+        return result
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    if not isinstance(data, dict) or any(not isinstance(value, dict) for value in data.values()):
+        raise ValueError("Expected an object of standards review records.")
+    return data
+
+
+@lru_cache(maxsize=1)
+def reviews():
+    path = Path(__file__).resolve().parents[1] / "config" / "standards_reviews.json"
+    try:
+        return read_reviews(path)
+    except (OSError, ValueError):
+        logging.getLogger(__name__).error("Invalid or missing review file. State lists are unchecked.")
+        return {}
+
+
+def digest(state, grade, subject, standards, source_url="", edition=""):
+    fields = ("framework_id", "framework_name", "standard_id", "code", "description", "grade_level",
+              "strand", "topic", "tier", "state_code", "subject")
+    content = [{field: row.get(field) for field in fields} for row in standards]
+    content.sort(key=lambda row: (str(row["code"]), str(row["standard_id"])))
+    payload = [state, grade, subject, source_url, edition, content]
+    if name := REFERENCE.get((state, grade, subject)):
+        # An agency can replace a file in place without changing the URL or year.
+        payload.append(PUBLICATIONS[name].sha256)
+        if companion := PUBLICATIONS[name].companion_sha256:
+            payload.append(companion)
+    data = json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def conflicting_codes(standards, raw_rows):
+    """Inspect identities before the cleaner chooses its representative row."""
+    from src.lms_agents.tools.standards_match import code_key
+
+    kept = {code_key(row["code"]) for row in standards}
+    variants = {}
+    for row in raw_rows:
+        key = code_key(row["code"])
+        if key in kept:
+            variants.setdefault(key, set()).add(
+                (str(row.get("framework_id")), " ".join((row.get("description") or "").split())))
+    return sorted(key for key, meanings in variants.items() if len(meanings) > 1)
+
+
+def publication_choice(state, grade, subject, candidates):
+    """Resolve only the printed code and wording within one public framework and grade.
+
+    Search can group a national spelling with a state code. Never infer that
+    two objectives are equivalent or that a sentence identifies an edition.
+    """
+    grade = grade_label(grade)
+    name = REFERENCE.get((state, grade, subject))
+    source = PUBLICATIONS.get(name)
+    if not source or not source.wording or len(candidates) < 2:
+        return None
+    scopes = {(r.get("framework_id"), r.get("grade_level")) for r in candidates}
+    if len(scopes) == 1:
+        framework, label = scopes.pop()
+    elif (state, grade, subject) == ("WV", "9", "Math"):
+        # Typed requests recheck this proposal against state_selection.
+        from src.lms_agents.tools.west_virginia_math import proposed_choice
+        return proposed_choice(name, source, candidates)
+    elif (name == "ok-ela-2021" and {g for _, g in scopes} == {grade, "6-12"}
+          and len({f for f, _ in scopes}) == 1 and len({r.get("code") for r in candidates}) == 1):
+        # The legacy band overlaps a single-grade copy. Compare only the
+        # literal identifier in its unique printed grade. Do not relabel
+        # the winning row or allow an alias or a second edition to break a tie.
+        from src.lms_agents.tools.standards_scope import oklahoma_ela_grade
+        if any(r.get("course_id") or (r["grade_level"] == "6-12" and oklahoma_ela_grade(r) != grade)
+               for r in candidates):
+            return None
+        framework, label = candidates[0]["framework_id"], grade
+    else:
+        return None
+    span = grade_span(label)
+    if not framework or not span or not span[0] <= grade_to_int(grade) <= span[1]:
+        return None
+    if any(r.get("tier") != "state" or r.get("state_code") != state or r.get("subject") != subject
+           or r.get("uploaded_by") is not None or not r.get("standard_id") for r in candidates):
+        return None
+    codes = {str(r.get("code") or "").strip() for r in candidates}
+    index = source.wording.get(grade, {})
+    if len(codes) == 1:
+        printed = canonical_code(codes.pop())
+    else:
+        from src.lms_agents.tools.standards_match import code_key, NGSS_KEY_RE
+        keys = {code_key(c) for c in codes}
+        if len(keys) != 1:
+            return None
+        key = keys.pop()
+        published = [c for c in index if code_key(c) == key]
+        if len(published) != 1:
+            return None
+        printed = published[0]
+        spellings = {canonical_code(c) for c in codes}
+        if subject == "ELA":
+            if spellings != {printed, "CCSS.ELA-LITERACY." + printed}:
+                return None
+        elif subject == "Math":
+            if (not re.fullmatch(r"(?:K|[1-8])\.[A-Z]+\.[A-Z]\.\d+", printed)
+                    or spellings != {printed, "CCSS.MATH.CONTENT." + printed}):
+                return None
+        elif subject == "Science":
+            if not re.fullmatch(NGSS_KEY_RE, key) or not all(c.replace(".", "-") == key for c in spellings):
+                return None
+        else:
+            return None
+    if printed in SOURCE_HOLDS.get(name, ()):
+        return None
+    matches = [r for r in candidates if canonical_code(r["code"]) == printed
+               and wording_digest(r.get("description")) == index.get(printed)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def state_selection(state, grade, subject, rows, *, counts=None):
+    """Apply the same source comparison in the audit, Curriculum and new planning lists."""
+    from src.lms_agents.tools.curriculum_units import clean_standards
+    from src.lms_agents.tools.standards_match import code_key
+
+    from src.lms_agents.tools.standards_scope import prepare_state_rows, repeated_labels
+
+    rows = prepare_state_rows(state, grade, subject, rows, counts)
+    cleaned = clean_standards(rows, subject)
+    labels = repeated_labels(state, grade, subject, rows, cleaned)
+    if labels:
+        removed = sorted({code_key(r["code"]) for r in cleaned} & labels)
+        if counts is not None and removed:
+            counts["legacy_labels"] = len(removed)
+            counts["legacy_label_keys"] = removed
+        cleaned = [r for r in cleaned if code_key(r["code"]) not in labels]
+    conflicts = conflicting_codes(cleaned, rows)
+    if not conflicts or (state, grade_label(grade), subject) not in REFERENCE:
+        return cleaned, conflicts, []
+    variants = {key: [] for key in conflicts}
+    for row in rows:
+        key = code_key(row["code"])
+        if key in variants:
+            variants[key].append(row)
+    if (state, grade_label(grade), subject) == ("WV", "9", "Math"):
+        from src.lms_agents.tools.west_virginia_math import matching_courses
+        allowed = matching_courses(rows, variants)
+        variants = {k: group for k, group in variants.items()
+                    if k in allowed or len({r.get("grade_level") for r in group}) == 1}
+    preferred = {str(choice["standard_id"]): key for key, group in variants.items()
+                 if (choice := publication_choice(state, grade, subject, group))}
+    if not preferred:
+        return cleaned, conflicts, []
+    # Never reintroduce a heading, practice, support or excluded lettered part.
+    selected = clean_standards(rows, subject, preferred_ids=set(preferred))
+    resolved = {preferred[r["standard_id"]] for r in selected if r["standard_id"] in preferred}
+    selected = [r for r in selected if code_key(r["code"]) not in labels
+                and (code_key(r["code"]) not in resolved or r["standard_id"] in preferred)]
+    return selected, sorted(set(conflicts) - resolved), sorted(resolved)
+
+
+def classroom_coverage(state, grade, subject, standards, *, course=None, conflicts=None,
+                       source_matches=None, cursor=None):
+    """Explain differences next to the displayed codes without saving flags in lesson content."""
+    from src.lms_agents.tools.standards_match import code_key
+
+    review = coverage_for(state, grade, subject, standards, course=course, conflicts=conflicts,
+                          source_matches=source_matches)
+    if review["status"] == "spot_checked":
+        # One list alone cannot establish that the other sampled grades
+        # still belong to the reviewed batch. Keep showing the codes on drift.
+        if cursor is None or not matches_active_batch(cursor, state, reviews()["state_batches"][state]):
+            review = coverage_for(state, grade, subject, standards, receipts={})
+    if source_matches:
+        matched = set(source_matches)
+        review["source_matches"] = [r["code"] for r in standards if code_key(r["code"]) in matched]
+    if course or review["status"] not in {"ambiguous", "unverified"}:
+        return review
+    publication = review.get("publication", {})
+    contested = set(publication.get("source_disagreements", ()))
+    held = set(publication.get("source_review", ()))
+    changed = set(publication.get("different_wording", ()))
+    extra = set(publication.get("unexpected", ()))
+    blocked = set(review.get("conflicting_codes", ()))
+    checks = {}
+    pages = {}
+    for row in standards:
+        code = row["code"]
+        if row.get("tier") != "state" or row.get("state_code") != state:
+            continue
+        if note := page_hold(row):
+            pages[code] = note
+        if code_key(code) in blocked:
+            checks[code] = "conflict"
+        elif note:
+            checks[code] = "review"
+        elif canonical_code(code) in contested:
+            checks[code] = "sources"
+        elif canonical_code(code) in held:
+            checks[code] = "review"
+        elif canonical_code(code) in changed:
+            checks[code] = "wording"
+        elif canonical_code(code) in extra:
+            checks[code] = "other"
+    if pages:
+        review["review_pages"] = pages
+    return {**review, "code_checks": checks} if checks else review
+
+
+def coverage_for(state, grade, subject, standards, *, receipts=None, course=None, conflicts=None, source_matches=None):
+    """Used both by Curriculum and the read-only operator report. No student or teacher data."""
+    grade = grade_label(grade)
+    key = f"{state}/{grade}/{subject}" + (f"/{course}" if course else "")
+    base = {"key": key, "count": len(standards)}
+    publication = None
+    if not course and all(r.get("tier") == "state" and r.get("state_code") == state for r in standards):
+        publication = comparison(state, grade, subject, (r["code"] for r in standards), rows=standards)
+        if publication:
+            base["publication"] = publication
+    if not standards:
+        return {**base, "status": "unavailable"}
+    if source_matches:
+        base["source_matches"] = source_matches
+    if conflicts:
+        return {**base, "status": "ambiguous", "conflicting_codes": conflicts}
+    tiers = {row.get("tier") for row in standards}
+    if tiers == {"national"}:
+        if not course and (reference := comparison(state, grade, subject, ())):
+            base["publication"] = reference
+        return {**base, "status": "national_fallback"}
+    if tiers == {"custom"}:
+        return {**base, "status": "custom"}
+    if tiers != {"state"} or any(r.get("state_code") != state for r in standards):
+        return {**base, "status": "mixed"}
+    receipts = reviews() if receipts is None else receipts
+    record = receipts.get(key) or {}
+    batches = receipts.get("state_batches", {})
+    batch = batches.get(state) if isinstance(batches, dict) else None
+    candidate = (publication and isinstance(batch, dict)
+                 and all(r.get("framework_id") == batch.get("framework_id")
+                         and r.get("framework_name") == batch.get("title")
+                         and r.get("subject") == subject and r.get("uploaded_by") is None
+                         and not r.get("course_id") for r in standards))
+    url = publication["source_url"] if candidate else str(record.get("source_url") or "").strip()
+    edition = publication["edition"] if candidate else str(record.get("edition") or "").strip()
+    value = digest(state, grade, subject, standards, url, edition)
+    base.update(status="unverified", digest=value)
+    if source_matches or (not course and any(page_hold(r) for r in standards)):
+        # A comparison may guide new work but it never authorizes a mixed import.
+        return base
+    # An exact list of codes is necessary but never sufficient. Reviews for
+    # an unrelated source or edition cannot attest to this agency publication.
+    if publication and (
+            publication["missing"] or publication["unexpected"] or publication.get("different_wording")
+            or publication.get("source_disagreements") or publication.get("source_review")
+            or (publication.get("wording_available") and publication.get("matching_wording") != len(standards))
+            or publication["expected"] != len(standards)
+            or publication["source_url"] != url or publication["edition"] != edition):
+        return base
+    if not url.startswith("https://") or not edition:
+        return base
+    try:
+        source = urlsplit(url)
+    except ValueError:
+        return base
+    if (not source.hostname or source.username or source.password
+            or not all(r.get("framework_id") and r.get("standard_id") and r.get("description") for r in standards)):
+        return base
+    if record:
+        try:
+            reviewed_at = date.fromisoformat(record.get("reviewed_at", ""))
+        except (TypeError, ValueError):
+            reviewed_at = None
+        if (reviewed_at and reviewed_at <= date.today() and str(record.get("reviewer") or "").strip()
+                and str(record.get("source_url") or "").strip() == url
+                and str(record.get("edition") or "").strip() == edition and record.get("digest") == value):
+            return {**base, "status": "verified", "source_url": url, "edition": edition,
+                    "reviewed_at": reviewed_at.isoformat()}
+    if (candidate and publication.get("matching_wording") == len(standards)
+            and not any(canonical_code(r["code"]) in SOURCE_HOLDS.get(publication["id"], ()) for r in standards)
+            and approved_batch(state, batch) and batch["lists"].get(key) == value):
+        base.update(status="spot_checked", source_url=url, edition=edition, reviewed_at=batch["reviewed_at"])
+    return base

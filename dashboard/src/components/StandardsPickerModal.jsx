@@ -1,9 +1,11 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Search, Loader2, ChevronDown, ChevronRight } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useCloseGuard } from '@/components/CloseGuard';
+import StandardsCoverage, { StandardCheck } from '@/components/StandardsCoverage';
 import { changedFrom } from '@/lib/closeGuard.mjs';
 
 /**
@@ -21,25 +23,35 @@ import { changedFrom } from '@/lib/closeGuard.mjs';
 export default function StandardsPickerModal({
   subject, gradeLevel, stateCode, initialSelected = [], onConfirm, onClose,
 }) {
+  const [coverage, setCoverage] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [standards, setStandards] = useState([]);
   const [selected, setSelected] = useState(new Set(initialSelected));
   const [search, setSearch] = useState('');
   const [expandedDomains, setExpandedDomains] = useState(new Set());
 
   useEffect(() => {
+    const controller = new AbortController();
+    setCoverage(null);
+    setFailed(false);
     setLoading(true);
     const params = new URLSearchParams();
     if (subject) params.set('subject', subject);
     if (gradeLevel) params.set('grade', gradeLevel);
     if (stateCode) params.set('state_code', stateCode);
+    params.set('tier', stateCode ? 'state' : 'national');
+    if (stateCode && gradeLevel && subject) params.set('curriculum_view', 'true');
     params.set('limit', '500');
 
-    apiFetch(`/api/v1/standards?${params.toString()}`)
+    apiFetch(`/api/v1/standards?${params.toString()}`, { signal: controller.signal })
       .then(data => {
+        if (controller.signal.aborted) return;
+        setCoverage(data.coverage || (!stateCode && data.total ? { status: 'national_fallback' } : null));
         // Filter out domain-level entries that don't have real descriptions
         // (imported as [0] codes with just the domain name as description)
-        const filtered = (data.standards || []).filter(s => {
+        const filtered = data.coverage ? data.standards : (data.standards || []).filter(s => {
           const desc = s.description || '';
           const domain = s.domain || '';
           // Keep standards where description is more than just the domain name
@@ -53,9 +65,14 @@ export default function StandardsPickerModal({
         const domains = [...new Set(filtered.map(s => s.domain).filter(Boolean))];
         setExpandedDomains(new Set(domains.slice(0, 3)));
       })
-      .catch(() => setStandards([]))
-      .finally(() => setLoading(false));
-  }, [subject, gradeLevel, stateCode]);
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setFailed(true);
+        setStandards([]);
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [subject, gradeLevel, stateCode, retry]);
 
   // Group standards by domain
   const grouped = useMemo(() => {
@@ -122,15 +139,18 @@ export default function StandardsPickerModal({
   const unsaved = changedFrom([...initialSelected].sort(), [...selected].sort());
   const { requestClose, guard } = useCloseGuard(unsaved, onClose, { what: 'your choice of standards' });
 
-  return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={requestClose}>
+  // Mount above the dashboard header, including on short landscape screens.
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-[100]" onClick={requestClose}>
       <div
-        className="rounded-card w-full max-w-2xl mx-4 max-h-[85vh] overflow-hidden flex flex-col"
+        role="dialog" aria-modal="true" aria-label="Select Standards"
+        className="fieldnotes rounded-card w-full max-w-2xl mx-4 max-h-[85dvh] overflow-hidden flex flex-col"
         style={{ background: 'var(--warm-card)', boxShadow: '0 8px 32px rgba(60,40,20,0.2)' }}
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="p-5" style={{ borderBottom: '1px solid var(--border)' }}>
+        <div className="shrink-0 px-5 pt-5">
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="font-serif text-[20px]" style={{ color: 'var(--text-dark)' }}>
@@ -144,8 +164,12 @@ export default function StandardsPickerModal({
               <X className="w-5 h-5" />
             </button>
           </div>
-          {/* Search bar */}
-          <div className="relative">
+        </div>
+
+        {/* Scroll expanded publication details with the list so the actions stay reachable. */}
+        <div className="min-h-0 overflow-y-auto overscroll-contain scroll-pt-16 px-5 pb-5">
+          <StandardsCoverage review={coverage} />
+          <div className="sticky top-0 z-10 py-3" style={{ background: 'var(--warm-card)' }}>
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: 'var(--text-light)' }} />
             <input
               type="text"
@@ -156,17 +180,21 @@ export default function StandardsPickerModal({
               style={{ border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' }}
             />
           </div>
-        </div>
 
-        {/* Standards list */}
-        <div className="flex-1 overflow-y-auto p-5">
+          {/* Standards list */}
           {loading && (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--coral)' }} />
             </div>
           )}
 
-          {!loading && Object.keys(filteredGroups).length === 0 && (
+          {!loading && failed && (
+            <p role="alert" className="text-center py-8 text-[14px]">
+              Couldn’t load standards.{' '}
+              <button type="button" className="font-bold underline" onClick={() => setRetry(value => value + 1)}>Try again</button>
+            </p>
+          )}
+          {!loading && !failed && Object.keys(filteredGroups).length === 0 && (
             <div className="text-center py-8">
               <p className="text-[14px]" style={{ color: 'var(--text-mid)' }}>
                 {search ? 'No standards match your search.' : 'No standards found for this class.'}
@@ -183,7 +211,7 @@ export default function StandardsPickerModal({
                 {/* Domain header */}
                 <button
                   onClick={() => toggleDomain(domain)}
-                  className="w-full flex items-center justify-between p-3 rounded-xl text-left transition-colors"
+                  className="w-full flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl text-left transition-colors"
                   style={{
                     background: selectedInDomain > 0 ? 'rgba(107,160,138,0.08)' : 'var(--cream)',
                     border: 'none', cursor: 'pointer',
@@ -206,7 +234,7 @@ export default function StandardsPickerModal({
                       </span>
                     )}
                     <span className="text-[11px]" style={{ color: 'var(--text-light)' }}>
-                      {stds.length} standards
+                      {stds.length} standard{stds.length !== 1 ? 's' : ''}
                     </span>
                   </div>
                 </button>
@@ -260,6 +288,7 @@ export default function StandardsPickerModal({
                             <p className="text-[12px]" style={{ color: 'var(--text-dark)' }}>
                               {std.description}
                             </p>
+                            <StandardCheck review={coverage} code={std.code} />
                           </div>
                         </label>
                       );
@@ -272,7 +301,7 @@ export default function StandardsPickerModal({
         </div>
 
         {/* Footer */}
-        <div className="p-5 flex items-center justify-between" style={{ borderTop: '1px solid var(--border)' }}>
+        <div className="shrink-0 p-3 sm:p-5 flex items-center justify-between gap-2" style={{ borderTop: '1px solid var(--border)' }}>
           <span className="text-[13px] font-semibold" style={{ color: 'var(--text-mid)' }}>
             {selected.size} standard{selected.size !== 1 ? 's' : ''} selected
           </span>
@@ -291,6 +320,7 @@ export default function StandardsPickerModal({
         </div>
         {guard}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
