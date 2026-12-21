@@ -6,6 +6,8 @@ Development branch · December 20, 2026 · [Draft PR 229](https://github.com/bzi
 
 ## Latest checks on the draft branch
 
+- Google Slides round trip, fictional grade 5 science. The two seven-slide imports preserved the passage, illustration and four editable 4.4-inch response boxes. The PDF export confirmed that body text increased from 17 to 24 pt and the section label contrast rose from 3.30 to 15.06 against white. Neither export lost text. The returned PowerPoint files passed local response extraction with and without the original template. These were locally entered fictional answers. No student submission or grade transfer occurred.
+
 - Added 44 grade lists from Alabama, Iowa, New Jersey and Oklahoma. The [nationwide comparison](STANDARDS_REVIEW.md#current-public-development-comparison) records 249 disputed lookups cleared and 117 newly visible. A strict inequality in an Iowa grade 7 example remains under review. No framework was activated.
 - Specialists can enlarge all 55 candidate diagrams using a keyboard or touch. Browser checks covered 275 width and diagram combinations, grayscale and print fit. These checks supply no human ratings.
 

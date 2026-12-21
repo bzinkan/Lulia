@@ -112,6 +112,13 @@ def _screen_pictures(parts: dict, row: dict) -> dict:
     return {n: pic for n, pic in enumerate(drawn) if pic is not None}
 
 
+def _band_text(label: str, colour: str) -> tuple:
+    # Subject accents are suitable for shapes but can be faint on white.
+    # Keep the light labels on dark picture panels and long rubric headings.
+    size = 18 if len(label) <= 36 else 16
+    return label, size, True, DARK if colour == CORAL else colour
+
+
 def _band(slide, prs, label: str, colour: str = CORAL):
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
@@ -122,7 +129,7 @@ def _band(slide, prs, label: str, colour: str = CORAL):
     bar.fill.fore_color.rgb = RGBColor.from_string(subject_themes.hue(TEAL))
     bar.line.fill.background()
     if label:
-        _textbox(slide, 0.6, 0.3, SLIDE_W - 1.2, 0.5, [(label, 16, True, colour)])
+        _textbox(slide, 0.6, 0.3, SLIDE_W - 1.2, 0.5, [_band_text(label, colour)])
 
 
 def _panel(slide, x, y, w, h, colour: str, shape: str = "rect"):
@@ -222,14 +229,25 @@ def _lesson(parts: dict, row: dict, math: bool) -> tuple[list[dict], list[str], 
 
 
 def _reading_text(page: dict) -> list[tuple]:
-    lines = [(page["heading"], 23, True, INK)]
-    if page["credit"]:
-        lines.append((page["credit"], 14, False, GREY))
-    for number, text in page["paragraphs"]:
-        if number in page["breaks_before"]:
-            lines.append(("", 8, False, INK))
-        lines.append((f"{number}. {text}", 17, False, INK))
-    return lines
+    """Spend spare space on larger text without changing pagination, edits or response positions."""
+    # Source and poetry layouts reserve space for hard line breaks, gaps
+    # and credits. Preserve their original pagination and type sizes.
+    sizes = [(23, 17)]
+    if (page["paragraphs"] and not page["credit"] and not page["breaks_before"]
+            and all(len(text.splitlines()) == 1 for _, text in page["paragraphs"])):
+        sizes = [(28, 24), (26, 22), (24, 20), *sizes]
+    for heading, body in sizes:
+        lines = [(page["heading"], heading, True, INK)]
+        if page["credit"]:
+            lines.append((page["credit"], 14, False, GREY))
+        for number, text in page["paragraphs"]:
+            if number in page["breaks_before"]:
+                lines.append(("", 8, False, INK))
+            lines.append((f"{number}. {text}", body, False, INK))
+        # Reserve frame margins and a little extra space for font substitution on import.
+        if body == 17 or sum(slide_layout._height(text, SLIDE_W - 1.2, size, bold)
+                             for text, size, bold, _ in lines) <= SLIDE_H - 1.6:
+            return lines
 
 
 def _lesson_text(lines: list[str]) -> list[tuple]:
@@ -620,13 +638,24 @@ def _html_art(art: str, label: str, caption: str = "") -> str:
 # Every name drive_variant gives, and its "classroom" twin for a Classroom draft (a POSIX pattern, so the database
 # can use it). Grade from Classroom knows Lulia's student slides by it: a name it misses is graded as the teacher's
 # own slides. Change it with drive_variant; tests/test_classroom_work.py checks every layout.
-DRIVE_VARIANTS = r"^(chromebook|classroom)((-s)?[0-9]+(-a)?|-a|-r[0-9a-f]+a?|-p[0-9a-f]{4})?$"
+DRIVE_VARIANTS = r"^(chromebook|classroom)((-s)?[0-9]+(-a)?|-a|-r[0-9a-f]+a?|-[pb][0-9a-f]{4})?$"
+
+
+def _reading_edition(row: dict) -> bool:
+    content = row.get("content_json") or {}
+    support = (row.get("work_order") or {}).get("student_support")
+    return bool(content.get("sources") or content.get("passage") or
+                (support in (None, "", "reading") and (content.get(LESSON_FIELD) or {}).get("reading")))
 
 
 def drive_variant(row: dict) -> str:
     """The name a Drive copy is kept under (``google_exports.variant``, 16 characters at most; ``DRIVE_VARIANTS``)."""
     layout = _layout(row)
     from src.lms_agents.tools.office_pictures import uses_specimens
+    if _reading_edition(row):
+        # A separate cache entry for readable passages. Previously assigned
+        # files still use their old identifiers for Classroom submission review.
+        return f"chromebook-b{2 * layout + bool(encoded_art(row.get('content_json'))):04x}"
     if uses_specimens(row):
         # Preserve prior assigned -r decks for readback. Newly projected specimen
         # pairs use a distinct cache edition within the 16-character Drive limit.
@@ -930,7 +959,7 @@ def _student_slides_html(row: dict, texts: dict | None = None) -> tuple[str, int
     def slide(inner: str, label: str = "", under: str = "", label_colour: str = CORAL, part: str = "") -> None:
         band = under + '<div class="ss-band"></div>'
         if label:
-            band += _html_box(0.6, 0.3, SLIDE_W - 1.2, 0.5, _html_text([(label, 16, True, label_colour)]))
+            band += _html_box(0.6, 0.3, SLIDE_W - 1.2, 0.5, _html_text([_band_text(label, label_colour)]))
         slides.append((band + inner, part))
 
     art, cover_caption = cover_for(row.get("content_json"), order, parts["title"])
@@ -1090,6 +1119,8 @@ def slides_key(assignment_id: str, row: dict) -> str:
         cover += ".photo2"
     elif any(content.get(k) for k in ("slide_artwork", TUTORIAL_FIELD, TUTORIAL_PICTURES)):
         cover += ".art1"
+    if _reading_edition(row):
+        cover += ".read2"
     return f"assignments/{assignment_id}/v{version}/student-slides.s{_layout(row)}{cover}.pptx"
 
 
