@@ -72,15 +72,49 @@ def test_only_terminal_full_stop_on_identical_public_prose_can_agree():
         assert conflicting_codes([row], [dict(row, description=text), dict(copy, description=text + ".")])
 
 
-def test_public_picker_and_lookup_recheck_grade_before_pagination():
+_EARLY_SOCIAL = {
+    "DE": ("C.1.K-3.b", "Students will understand that positions of authority carry responsibilities and "
+           "should be respected.", "authority", "K-3"),
+    "NH": ("SS:CV:2:1.1", "Compare the rules to the classroom and school to the rules of the United States "
+           "system of government. (Themes: A: Conflict and Cooperation, B: Civic Ideals, Practices, and "
+           "Engagement, H: Individualism, Equality and Authority)", "government", "K-2"),
+}
+
+
+@pytest.mark.parametrize("state", ["DE", "NH"])
+def test_banded_public_alias_requires_full_agreement(state, monkeypatch):
+    from src.lms_agents.tools.standards_sources import SOURCE_HOLDS
+
+    code, text, _, span = _EARLY_SOCIAL[state]
+    row = fixture(state_code=state, subject="Social Studies", code=code, description=text)
+    assert public_grade(row) == dict(row, grade_level=span)
+    for changes in ({"code": "K-3b:"}, {"description": text + " (extra)"}, {"grade_level": "1-Pre-K"},
+                    {"uploaded_by": "private"}, {"course_id": "other"}, {"tier": "custom"},
+                    {"description": text.replace("authority", "law").replace("Equality", "Equity")}):
+        changed = dict(row, **changes)
+        assert public_grade(changed) is changed
+    if state == "DE":
+        monkeypatch.setitem(SOURCE_HOLDS, "de-social-2018", {"CIVICS.1.K-3B"})
+    else:
+        monkeypatch.setitem(SOURCE_HOLDS, "nh-social-2006", {code})
+    assert public_grade(row) is row
+
+
+@pytest.mark.parametrize("state,grades", [("WI", "1"), ("DE", "K123"), ("NH", "K12")])
+def test_public_picker_and_lookup_recheck_grade_before_pagination(state, grades):
     from psycopg2.extras import RealDictCursor
     from src.lms_agents.routers.standards import query_standards
     from src.lms_agents.tools.create_catalog import browse_rows
     from src.lms_agents.tools.db import get_connection
     from src.lms_agents.tools.standards_scope import projected_hits
 
-    good = fixture()
-    wrong = fixture(description="Wrong wording.", framework_id=good["framework_id"])
+    if state == "WI":
+        good, topic = fixture(), "movement"
+    else:
+        code, text, topic, _ = _EARLY_SOCIAL[state]
+        good = fixture(state_code=state, subject="Social Studies", code=code, description=text)
+    subject = good["subject"]
+    wrong = dict(good, standard_id=str(uuid4()), description="Wrong wording.")
     with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute("CREATE TEMP TABLE standards_frameworks (LIKE public.standards_frameworks INCLUDING DEFAULTS) ON COMMIT DROP")
         cur.execute("CREATE TEMP TABLE standards (LIKE public.standards INCLUDING DEFAULTS) ON COMMIT DROP")
@@ -90,19 +124,19 @@ def test_public_picker_and_lookup_recheck_grade_before_pagination():
             cur.execute("""INSERT INTO standards (standard_id, framework_id, code, description, grade_level, subject)
                 VALUES (%(standard_id)s, %(framework_id)s, %(code)s, %(description)s, %(grade_level)s, %(subject)s)""", row)
         teacher = str(uuid4())
-        for grade in ("K", "1", "2", "3"):
-            expected = [good["standard_id"]] if grade == "1" else []
+        for grade in ("K", "1", "2", "3", "4"):
+            expected = [good["standard_id"]] if grade in grades else []
             for curriculum in (False, True):
                 result = asyncio.run(query_standards(
-                    state_code="WI", grade=grade, subject="Science", tier="state", curriculum_view=curriculum,
+                    state_code=state, grade=grade, subject=subject, tier="state", curriculum_view=curriculum,
                     framework_id=None, code=None, search=None, limit=1, offset=0, teacher_id=teacher, conn=conn))
                 assert result["total"] == len(expected)
                 assert [str(r["standard_id"]) for r in result["standards"]] == expected
-            assert [r["standard_id"] for r in browse_rows(cur, "WI", grade, "Science")[-1]] == expected
-            hits = projected_hits(cur, "WI", grade, "Science", ["movement"])
+            assert [r["standard_id"] for r in browse_rows(cur, state, grade, subject)[-1]] == expected
+            hits = projected_hits(cur, state, grade, subject, [topic])
             assert [r["standard_id"] for r in hits] == expected
-            typed = resolve_standard_rows(cur, [good["code"]], teacher_id=teacher, state_code="WI",
-                                          grade=grade, subject="Science")
+            typed = resolve_standard_rows(cur, [good["code"]], teacher_id=teacher, state_code=state,
+                                          grade=grade, subject=subject)
             assert [r["standard_id"] for r in typed.values()] == expected
         cur.execute("SELECT DISTINCT grade_level FROM standards")
         assert cur.fetchall() == [{"grade_level": "1-K"}]
