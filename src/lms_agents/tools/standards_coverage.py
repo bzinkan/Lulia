@@ -68,6 +68,10 @@ def publication_choice(state, grade, subject, candidates):
     scopes = {(r.get("framework_id"), r.get("grade_level")) for r in candidates}
     if len(scopes) == 1:
         framework, label = scopes.pop()
+    elif (state, grade, subject) == ("WV", "9", "Math"):
+        # Typed requests recheck this proposal against state_selection.
+        from src.lms_agents.tools.west_virginia_math import proposed_choice
+        return proposed_choice(name, source, candidates)
     elif (name == "ok-ela-2021" and {g for _, g in scopes} == {grade, "6-12"}
           and len({f for f, _ in scopes}) == 1 and len({r.get("code") for r in candidates}) == 1):
         # The legacy band overlaps a single-grade copy. Compare only the
@@ -144,6 +148,11 @@ def state_selection(state, grade, subject, rows, *, counts=None):
         key = code_key(row["code"])
         if key in variants:
             variants[key].append(row)
+    if (state, grade_label(grade), subject) == ("WV", "9", "Math"):
+        from src.lms_agents.tools.west_virginia_math import matching_courses
+        allowed = matching_courses(rows, variants)
+        variants = {k: group for k, group in variants.items()
+                    if k in allowed or len({r.get("grade_level") for r in group}) == 1}
     preferred = {str(choice["standard_id"]): key for key, group in variants.items()
                  if (choice := publication_choice(state, grade, subject, group))}
     if not preferred:

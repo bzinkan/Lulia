@@ -213,6 +213,7 @@ def review_html(result, mode):
                         unexpected=len(evidence.get("unexpected", ())), changed=len(evidence.get("different_wording", ())))
             for field in ("uncoded_markers", "other_subject_rows", "other_grade_rows", "other_course_rows",
                           "attached_parts", "outlined_objectives",
+                          "alternate_ladders", "alternate_ladder_keys",
                           "legacy_labels", "legacy_label_keys"):
                 if row.get(field):
                     cell[field] = row[field]

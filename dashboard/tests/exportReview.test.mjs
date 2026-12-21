@@ -65,6 +65,8 @@ test('Moodle reports a private question bank and only counts confirmed by the se
   assert.match(result.detail, /3 questions, 7 points.*private question bank.*ungraded directions first.*key/);
   assert.match(result.detail, /set the quiz timer separately/i);
   assert.match(instructorFiles.moodle.message, /timer.*separately/i);
+  assert.match(result.detail, /grade visibility after corrections/i);
+  assert.match(instructorFiles.moodle.message, /correcting a grade.*visibility.*whole quiz/i);
   review.moodle = { questions: 1, points: 1, directions: false };
   assert.match(destinationReview('moodle', { review }).detail, /1 question, 1 point\./);
   assert.doesNotMatch(destinationReview('moodle', { review }).detail, /directions/);

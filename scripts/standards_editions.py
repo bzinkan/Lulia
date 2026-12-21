@@ -36,6 +36,7 @@ from scripts.standards_west import WEST_READERS
 from scripts.standards_ngss import new_mexico, ngss
 from scripts.standards_midwest import MIDWEST_READERS
 from scripts.standards_new_jersey_math import NEW_JERSEY_MATH_READERS
+from scripts.standards_wisconsin_science import wisconsin_science
 from scripts.standards_virginia import VIRGINIA_READERS
 from scripts.standards_mountain import MOUNTAIN_READERS
 from scripts.standards_peach import georgia_high_school
@@ -791,6 +792,7 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    ("WI", "Science"): wisconsin_science,
     **NEW_JERSEY_MATH_READERS,
     **MIDWEST_READERS,
     **VIRGINIA_READERS,

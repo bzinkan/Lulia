@@ -4,7 +4,7 @@ The audit covers 50 states and DC, kindergarten through grade 12, and Math, ELA,
 
 ## Compare official publications
 
-The index covers **1,299 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 165 structured state references contain **35,122 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 158 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
+The index covers **1,312 of 2,652** jurisdiction, grade and subject combinations across 47 states and DC. The 166 structured state references contain **35,361 identifiers** counted once per reference. Nine jurisdictions share the same science document. New Mexico also requires it alongside its state rule. The structured checks cover 159 distinct files. The first four references below account for 1,305 of those identifiers. Ohio high school ELA uses two grade bands. A code shared by grades 9 and 10 counts once in the publication and appears in each grade comparison. The 2026 Ohio K–8 ELA transition list adds a separate identifier-only check. No classroom catalog has been approved by adding these references.
 
 | Save the publication under this name | Publisher PDF | Scope | PDF pages | Distinct codes |
 | --- | --- | --- | --- | ---: |
@@ -487,6 +487,30 @@ Of 25 unambiguous lists matching every identifier, only New Jersey Grade 2 scien
 
 ### Current public development comparison
 
+The same public development snapshot used at 12badaad now has **1,183 conflicting grade lists** (previously 1,185) and **1,340 lists without a publication** (previously 1,353). The overlap is **525** lists. These are local comparisons. No production catalog was queried.
+
+| Development result | With publication | Without publication | Total |
+| --- | ---: | ---: | ---: |
+| Conflicting entries | 658 | 525 | 1,183 |
+| State entries awaiting review | 616 | 717 | 1,333 |
+| National fallback | 13 | 53 | 66 |
+| Unavailable | 25 | 45 | 70 |
+| Total | 1,312 | 1,340 | 2,652 |
+
+- Grade and code disputes fell from 21,034 to **20,864** with 170 resolved and none added. Of these, 9,010 remaining lookups have a reference and 11,854 need one. Grades 9–12 account for 14,109 occurrences. The 53,715 published placements comprise 26,799 wording matches, 13,272 missing codes, 8,829 wording differences and 4,815 disputed or held codes.
+- Fourteen of 64 lists with matching codes also match wording. Those 155 placements still need human confirmation. Alaska, Arizona and Virginia have no pinned core publication. Across all jurisdictions, 144 state and subject groups have a gap.
+- In the generated review, select **Conflicting codes** to see counts by grade even where the agency source is missing. **Most conflicts** sorts by the sum across grades. Shared grade bands count once per applicable grade. A zero does not imply a verified edition.
+
+#### Virginia, Wisconsin, Iowa and West Virginia
+
+- **Virginia science.** Exclude civics, history skills, government, world history and the [computer science elective](https://www.doe.virginia.gov/home/showpublisheddocument/54077/638495845768870000#page=93) only where the public legacy grade, code and strand agree. This removes 188 off-subject entries from grade views and clears two collisions on the civics number 1. Keep 406 lookups open. The [science index](https://www.doe.virginia.gov/teaching-learning-assessment/k-12-standards-instruction/science/standards-of-learning) distinguishes corrections to 2018 from the 2025 secondary expansion. Confirm the actual course and edition.
+- **Virginia mathematics.** In each high school grade, 43 children in twelve outlines share four letter markers. Keep their IDs, wording and links. Do not suggest a repeated marker by itself. The combined Algebra II and Trigonometry cases require the complete matching sequence in the other tree. Each view keeps the same 895 other records. Sixteen grade and letter pairs leave the conflict list. The [2023 state PDF](https://www.doe.virginia.gov/home/showpublisheddocument/48908/638741650017470000) could not be retrieved for a full comparison. Keep 581 lookups open.
+- **Wisconsin science.** Save the [DPI-linked PDF](https://dpi.wi.gov/media/47321/download?inline) as `wi-science-2017.pdf`. The 63 grade tables on PDF pages 25–107 yield 239 identifiers across 651 placements. The reader keeps explicit grades and band labels, including the shared grade 3 and 4 entry. A separate [accessible copy](https://dpi.wi.gov/media/28493/download?inline) matched all 285 retained cells after whitespace normalization. Printed pages 59–60 and 75–76 repeat codes under different headings. Hold SCI.LS4.A.3, SCI.LS1.D.2, SCI.LS4.D.3, SCI.LS4.D.m, SCI.LS4.D.h and SCI.PS4.C.m. Do not infer a replacement. Confirm the [district's chosen framework](https://dpi.wi.gov/science/standards). Separate 1,754 coded [health science](https://dpi.wi.gov/media/41468/download?inline) and [family and consumer sciences](https://dpi.wi.gov/media/41887/download?inline) rows in the legacy file. Never reverse the malformed 1-K band. All 183 local disputes remain visible.
+- **Iowa science.** When the core list has all its codes, separate 63 complete [alternate assessment](https://educate.iowa.gov/pk-12/standards/assessment/summative) progressions. The [three DLM levels](https://dynamiclearningmaps.org/sites/default/files/documents/Science/Science_EEs_Combined.pdf) share one code. Never pick a level automatically. Grades 5 and 6 clear the local conflict check. Incomplete or contradictory paths remain under review. All previously usable planning entries stay in their original order.
+- **West Virginia mathematics.** For grade 9 only, 89 pairs have one exact statement in the [2024 filing](https://apps.sos.wv.gov/adlaw/csr/readfile.aspx?DocId=56641&Format=WORD&KeyWord=) and the same named course in both trees. These cover Algebra I (21), Geometry (38) and Algebra II (30). Leave 31 disputes open, including four parents with attached parts. No course or grade is inferred for a teacher.
+
+#### Previous comparison at 12badaad
+
 Compared with the same public development snapshot at 32807d81, the number of conflicting lists fell from 1,222 to **1,185**. Another 44 lists have publication evidence, leaving **1,353** without it. The two remaining groups overlap in **537** lists. No production catalog was queried.
 
 | Development result | With publication | Without publication | Total |
@@ -644,7 +668,7 @@ python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 
 One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
 
-The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,299 candidate lists covering 35,122 records from 165 publication references. All 53,064 grade placements matched the expected code and wording in the picker. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
+The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,312 candidate lists covering 35,361 records from 166 publication references. All 53,715 grade placements matched the expected code and wording in the picker. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
 ### Build from the Common Standards Project
 

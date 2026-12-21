@@ -420,6 +420,8 @@ def load_state_units(state_code: str, grade_level: str, subject: str, *, for_rev
         notices.append("Bullets without a standard code are excluded.")
     if counts.get("legacy_labels"):
         notices.append("Repeated list labels absent from the published grade standards are excluded.")
+    if counts.get("alternate_ladders"):
+        notices.append("Alternate assessment levels that share a code are separate from this core science list.")
     if counts.get("attached_parts"):
         notices.append("Numbered or lettered details appear under their parent codes.")
     return {

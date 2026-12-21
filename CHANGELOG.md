@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Science and math standards** (2026-12-20). Compare Wisconsin science by grade and flag six printed ambiguities. Separate misfiled courses in Virginia and Wisconsin, repeated math labels in Virginia and alternate assessment levels in Iowa. Resolve 89 West Virginia grade 9 math conflicts by exact published wording and matching course. Reviewers can see conflict counts by grade.
+- **Moodle instructor export** (2026-12-20). Remind teachers to recheck grade visibility after a correction. In the local practice course, changing one grade hid the whole quiz column.
+
 - **Class standards** (2026-12-20). Keep Arkansas reading, writing, literature and journalism courses separate from core English. Check Oregon science entries against subject headings and preserve Maine strand headings when filtering repeated lowercase labels.
 
 - **Projection readability** (2026-12-20). Short passages in student decks use larger type when they fit. Section labels on white use the dark subject color. Credited sources retain their layout and the Classroom reader still recognizes previously assigned decks.

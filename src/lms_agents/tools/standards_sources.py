@@ -221,6 +221,11 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    # Wisconsin pp. 59–60 and 75–76 repeat a code under a different
+    # priority or disagree with the printed row heading.
+    "wi-science-2017": frozenset({
+        "SCI.LS4.A.3", "SCI.LS1.D.2", "SCI.PS4.C.M", "SCI.LS4.D.3", "SCI.LS4.D.M", "SCI.LS4.D.H",
+    }),
     # Page 82 asks for "at least" in the salesperson example but prints >.
     "ia-math-2024": frozenset({"7.EE.B.4"}),
     # The workbook and PDF do not have both a matching code and verbatim

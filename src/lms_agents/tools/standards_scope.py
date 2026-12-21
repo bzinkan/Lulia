@@ -121,6 +121,8 @@ def needs_grade_context(row):
     if row.get("tier") != "state" or row.get("uploaded_by") is not None or row.get("course_id"):
         return False
     state, subject = row.get("state_code"), row.get("subject")
+    if (state, subject) == ("VA", "Math") and row.get("grade_level") == "9-12":
+        return (row.get("code") or "").strip().casefold() in {"a)", "b)", "c)", "d)"}
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import requires_context
         return requires_context(row)
@@ -254,6 +256,48 @@ _OK_COMPUTING = {
 }
 
 
+# Virginia's historical Science import also contains the numbered civics
+# outline, history skills by grade, and a computer science elective.
+_VA_HISTORY = dict(zip(("K", *map(str, range(1, 13))),
+                       ("K", "1", "2", "3", "VS", "USI", "USII", "CE", "WG", "WHI", "WHII", "VUS", "GOVT")))
+_VA_CIVICS = {
+    name: str(number) for number, name in enumerate((
+        "citizenship", "government of the people, by the people, for the people", "the constitution",
+        "legislative branch", "executive branch", "judicial branch", "checks & balances", "political parties",
+        "voting & elections", "public policy & media", "federalism", "state government", "local government",
+        "econ 101: structure, operations of us econonmy", "econ 102: business, bank & trade",
+        "econ 103: role of govt in us economy", "personal finance",
+    ), 1)
+}
+_VA_GOVERNMENT = {
+    "foundations of american constitutional government": r"[1-5]",
+    "elections": r"[6-9]",
+    "state and local government": r"1[0-3]",
+    "the role of the government in the economy": "14",
+}
+
+
+def _virginia_other_subject(grade, code, domain):
+    if domain == "skills" and grade in _VA_HISTORY:
+        suffix = "i" if grade in {"K", "1", "2", "3", "4", "5", "6", "7"} else "j"
+        return bool(re.fullmatch(rf"S\.{_VA_HISTORY[grade]}(?:\.[a-{suffix}])?", code))
+    if grade == "7-8" and domain in _VA_CIVICS:
+        # Public Policy's parent was imported as 1, its children as 10a and 10b.
+        if domain == "public policy & media":
+            return code in {"1", "10a", "10b"}
+        return bool(re.fullmatch(_VA_CIVICS[domain] + r"[a-f]?", code))
+    if grade == "6-8":
+        if domain == "6, 9, and 18-week module":
+            return bool(re.fullmatch(r"MSCSE\.(?:[1-9]|1\d|2[01])", code))
+        if domain == "36-week module":
+            return bool(re.fullmatch(r"MSCSE\.2(?:2(?:\.[a-c])?|[3-6])", code))
+    if grade == "12" and domain in _VA_GOVERNMENT:
+        return bool(re.fullmatch(rf"GOVT\.{_VA_GOVERNMENT[domain]}(?:\.[a-h])?", code))
+    if grade == "9-12" and domain == "world history & geography to 1500":
+        return code in {"WHI", "WHI.C", "WHI.CC", "WHI.CE", "WHI.G", "WHI.HO", "WHI.PCC", "WHI.RI"}
+    return False
+
+
 def _other_course(state, grade, code, domain):
     if state == "MI" and grade == "9-12" and domain == "career ready skills":
         return bool(re.fullmatch(r"A|[1-9]|1[0-2]", code))
@@ -310,6 +354,12 @@ def excluded_reason(row, grade=None):
     if row.get("subject") != "Science":
         return None
     domain = " ".join((row.get("domain") or "").casefold().split())
+    if state == "VA" and not row.get("course_id") and _virginia_other_subject(row.get("grade_level"), code, domain):
+        return "other_subject_rows"
+    if state == "WI" and not row.get("course_id"):
+        from src.lms_agents.tools.wisconsin_science_scope import other_subject
+        if other_subject(row.get("grade_level"), code, domain):
+            return "other_subject_rows"
     if _other_course(state, row.get("grade_level"), code, domain):
         return "other_subject_rows"
     if (state == "VT" and code.startswith("H&SS") and domain in {
@@ -512,6 +562,12 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
         if state == "AR":
             from src.lms_agents.tools.arkansas_ela_scope import core_rows
             kept = core_rows(grade, kept, counts)
+    if (state, subject) == ("VA", "Math") and not patterns:
+        from src.lms_agents.tools.virginia_math_scope import secondary_rows
+        kept = secondary_rows(grade, kept, counts)
+    if (state, subject) == ("IA", "Science"):
+        from src.lms_agents.tools.iowa_science_scope import core_rows as iowa_core_rows
+        kept = iowa_core_rows(grade, kept, counts)
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import project_clusters
         return project_clusters(grade_label(grade), kept, counts)

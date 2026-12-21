@@ -135,6 +135,8 @@ def resolve_standard_rows(
                 candidates = []
             if (candidates and best == (False, 1) and grade
                     and (is_outline_label(scope, discipline, key)
+                         or (scope == "VA" and discipline == "Math" and grade_label(grade) in {"9", "10", "11", "12"}
+                             and key in {"A)", "B)", "C)", "D)"})
                          or (scope == "NJ" and discipline == "Math" and cluster_lookup(grade_label(grade), key))
                          or any(p.fullmatch(r["code"].strip()) for r in candidates for p in patterns or ()))):
                 if outline is None:

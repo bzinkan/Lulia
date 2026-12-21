@@ -77,6 +77,7 @@ td button:hover { border-color:var(--green) }
 #detail { min-width:0; overflow-wrap:anywhere; border-radius:12px; background:#f5f4eb; padding:18px; position:sticky; top:12px }
 #detail p { margin:9px 0; font-size:15px }
 #detail p.label { font-size:12px; margin:0 0 7px }
+#detail > a { display:block; width:fit-content; margin-block:6px }
 #detail .badge { display:inline-block; color:#6d3117; background:#f7e3cc; border-radius:5px; padding:3px 8px; margin-top:9px; font-weight:650; font-size:14px }
 #detail .badge.confirmed { background:#c5e5d5; color:#114936 }
 #detail dl { margin-top:14px }
@@ -206,7 +207,9 @@ function field(parent, label, n, warning=false) {
 
 const summary = Object.entries(states).map(([code,name]) => {
   const group = cells.filter(c => c.state === code);
-  return {code, name, group, indexed:group.filter(c => c.source).length, flagged:group.some(issue)};
+  const disputed = group.filter(c => c.conflicts > 0);
+  return {code, name, group, indexed:group.filter(c => c.source).length, flagged:group.some(issue),
+    disputes:disputed.reduce((sum,c) => sum + c.conflicts, 0)};
 });
 const total = cells.filter(c => c.source).length;
 byId('mode').textContent = mode[catalog];
@@ -217,9 +220,12 @@ field(byId('totals'), 'Jurisdictions with sources', summary.filter(s => s.indexe
 if (catalog !== 'none') {
   field(byId('totals'), 'Verified in snapshot', cells.filter(c => inspected(c) && c.status === 'verified').length);
   add(byId('filter'), 'option', 'Catalog needs review').value = 'attention';
+  add(byId('filter'), 'option', 'Conflicting codes').value = 'conflicts';
+  add(byId('sort'), 'option', 'Most conflicts').value = 'conflicts';
+  field(byId('totals'), 'Lists with conflicting codes', cells.filter(c => c.conflicts > 0).length);
 }
 for (const title of ['Grade', ...subjects]) add(byId('subjects'), 'th', title).scope = 'col';
-byId('legend').textContent = 'Choose a grade and subject to inspect it. Numbers count published standards. A dash means no indexed source.' +
+const coverageLegend = 'Choose a grade and subject to inspect it. Numbers count published standards. A dash means no indexed source.' +
   (catalog === 'none' ? '' : '  ✓ Verified   ·   ! Review needed   ·   No symbol means unchecked.');
 
 const detail = byId('detail');
@@ -300,8 +306,15 @@ function inspect(button, cell) {
     if (cell.conflicts) field(counts, 'Conflicting codes', cell.conflicts, true);
     if (cell.resolved) field(counts, 'Conflicts resolved by wording', cell.resolved);
     if (cell.other_subject_rows) field(counts, 'Rows from other subjects excluded', cell.other_subject_rows, true);
-    if (cell.uncoded_markers) field(counts, 'Bullets without codes excluded', cell.uncoded_markers, true);
+    if (cell.uncoded_markers) field(counts, 'List markers without codes excluded', cell.uncoded_markers, true);
     if (cell.legacy_labels) field(counts, 'Repeated list labels excluded', cell.legacy_label_keys.join(', '), true);
+    if (cell.alternate_ladder_keys?.length) {
+      const levels = add(detail, 'details');
+      add(levels, 'summary', 'Alternate assessment codes (' + cell.alternate_ladder_keys.length + ')');
+      add(levels, 'p', 'Initial, precursor and target levels share these identifiers. Review them separately from core science.');
+      const codes = add(levels, 'ul');
+      for (const code of cell.alternate_ladder_keys) add(codes, 'li', code);
+    }
     if (cell.attached_parts) {
       field(counts, 'Details kept with parent codes', cell.attached_parts);
       field(counts, 'Objectives with these details', cell.outlined_objectives);
@@ -326,7 +339,12 @@ function draw() {
   if (!active) return;
   byId('stateName').textContent = active.name;
   byId('stateSummary').textContent = active.indexed + ' of ' + active.group.length + ' grade and subject pairs have a source.';
-  const first = active.group.find(c => c.source && issue(c)) || active.group.find(c => c.source) || active.group[0];
+  const conflicts = byId('filter').value === 'conflicts';
+  byId('legend').textContent = conflicts
+    ? 'Numbers count conflicting codes in each grade list. Choose a cell for details. A dash means the list was not checked.'
+    : coverageLegend;
+  const first = conflicts ? active.group.reduce((best, c) => (c.conflicts || 0) > (best.conflicts || 0) ? c : best)
+    : active.group.find(c => c.source && issue(c)) || active.group.find(c => c.source) || active.group[0];
   for (const grade of grades) {
     const tr = add(matrix, 'tr');
     add(tr, 'th', grade).scope = 'row';
@@ -334,10 +352,11 @@ function draw() {
       const c = active.group.find(row => row.grade === grade && row.subject === subject);
       const marker = !inspected(c) ? '' : issue(c) ? '! ' : '✓ ';
       const style = issue(c) ? 'attention' : inspected(c) ? 'confirmed' : c.source ? '' : 'gap';
-      const btn = add(add(tr, 'td'), 'button', marker + (c.source ? c.expected : '–'), style);
+      const value = conflicts ? (inspected(c) ? c.conflicts : '–') : marker + (c.source ? c.expected : '–');
+      const btn = add(add(tr, 'td'), 'button', value, conflicts ? (c.conflicts ? 'attention' : 'gap') : style);
       const amount = c.source ? c.expected + ' published' : 'no indexed source';
       btn.setAttribute('aria-label', 'Grade ' + grade + ', ' + subject + ', ' + amount +
-        (inspected(c) ? ', ' + status[c.status] : ''));
+        (inspected(c) ? ', ' + status[c.status] + ', conflicting codes ' + c.conflicts : ', unchecked'));
       btn.setAttribute('aria-pressed', 'false');
       btn.tabIndex = -1;
       btn.onclick = () => {
@@ -367,18 +386,21 @@ function refresh() {
   const visible = summary.filter(s => {
     const match = exactCode ? s.code.toLowerCase() === term : s.name.toLowerCase().includes(term);
     return match && ({all:true, some:s.indexed > 0, none:s.indexed === 0,
-      gaps:s.indexed < s.group.length, attention:s.flagged})[filter];
+      gaps:s.indexed < s.group.length, attention:s.flagged, conflicts:s.disputes > 0})[filter];
   });
   visible.sort((a,b) => {
+    if (sort === 'conflicts') return b.disputes - a.disputes || a.name.localeCompare(b.name, 'en-US');
     const byCount = sort === 'name' ? 0 : sort === 'most' ? b.indexed-a.indexed : a.indexed-b.indexed;
     return byCount || a.name.localeCompare(b.name, 'en-US');
   });
   if (!visible.includes(active)) active = visible[0];
-  byId('matches').textContent = visible.length + ' of ' + summary.length + ' · Pairs with sources';
+  const showDisputes = filter === 'conflicts' || sort === 'conflicts';
+  byId('matches').textContent = visible.length + ' of ' + summary.length +
+    (showDisputes ? ' · Conflicts across grades' : ' · Pairs with sources');
   nav.replaceChildren();
   for (const state of visible) {
     const btn = add(nav, 'button', state.name);
-    add(btn, 'span', state.indexed + ' / ' + state.group.length);
+    add(btn, 'span', showDisputes ? fmt(state.disputes) : state.indexed + ' / ' + state.group.length);
     btn.onkeydown = event => {
       const next = {ArrowDown:btn.nextElementSibling, ArrowUp:btn.previousElementSibling,
         Home:nav.firstElementChild, End:nav.lastElementChild}[event.key];
