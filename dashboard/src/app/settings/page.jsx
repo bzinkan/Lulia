@@ -9,6 +9,8 @@ import LuliaBookmark from '@/components/bookmarks/LuliaBookmark';
 import StateSetting from '@/components/settings/StateSetting';
 import ArchivedClasses from '@/components/settings/ArchivedClasses';
 import { useAuth } from '@/components/AuthContext';
+import { ClassPrintSize, ClassWorksheetColumns, ClassSlideIntro, ClassSlideSpace } from '@/components/ClassAnswerSpace';
+import { useClassContext } from '@/components/ClassContext';
 import { apiFetch } from '@/lib/api';
 import { integrationError } from '@/lib/integrationHandoff.mjs';
 
@@ -21,6 +23,7 @@ import { integrationError } from '@/lib/integrationHandoff.mjs';
  */
 export default function SettingsPage() {
   const { teacher } = useAuth();
+  const { activeClass } = useClassContext();
   const [legacyConnected, setLegacyConnected] = useState(false);
   const [legacyNotice, setLegacyNotice] = useState('');
 
@@ -75,6 +78,19 @@ export default function SettingsPage() {
           </div>
         </dl>
       </section>
+      {activeClass && (
+        <section className="mb-6 rounded-card border border-gray-200 bg-white p-6" aria-labelledby="worksheet-heading">
+          <h2 id="worksheet-heading" className="font-serif text-xl text-gray-900">Worksheets and slides for {activeClass.name}</h2>
+          <ClassWorksheetColumns key={`columns-${activeClass.class_id}`} classId={activeClass.class_id}
+            saved={activeClass.template_prefs?.worksheet_columns || 'normal'} />
+          <ClassPrintSize key={activeClass.class_id} classId={activeClass.class_id}
+            saved={activeClass.template_prefs?.worksheet_print_size || 'normal'} />
+          <ClassSlideIntro key={`intro-${activeClass.class_id}`} classId={activeClass.class_id}
+            saved={activeClass.template_prefs?.student_slide_intro || 'normal'} />
+          <ClassSlideSpace key={`slide-space-${activeClass.class_id}`} classId={activeClass.class_id}
+            saved={activeClass.template_prefs?.student_slide_space || 'normal'} />
+        </section>
+      )}
       <ArchivedClasses />
       <LuliaBookmark />
       <PasswordSettings />

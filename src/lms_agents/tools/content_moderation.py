@@ -10,18 +10,18 @@ transcript.
 FAIL-CLOSED: on any error, parse failure, or ambiguity the content is routed to
 human REVIEW (held private), never auto-approved.
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
 import os
 
-import anthropic
 
 log = logging.getLogger(__name__)
 
 # Trust-critical, low-volume checkpoint (runs once per share, not per generation),
 # so it defaults to a strong model for accurate judgment + reasons. Override via env.
-MODERATION_MODEL = os.environ.get("MODERATION_MODEL", "claude-sonnet-4-6")
+MODERATION_MODEL = os.environ.get("MODERATION_MODEL", model_for("routine"))
 
 _SYSTEM = """You are a content-safety reviewer for a K-12 teacher resource library. Teachers publish worksheets, slide decks, and videos for OTHER teachers to use with students. Your ONE job is to decide whether a piece of content is SAFE to publish to the public community library.
 

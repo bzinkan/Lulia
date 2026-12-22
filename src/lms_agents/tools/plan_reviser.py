@@ -7,6 +7,7 @@ keeps each day's minutes. Student names never reach the model or the stored days
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import copy
 import json
 import logging
@@ -19,7 +20,7 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.llm_usage import usage_context
-from src.lms_agents.tools import chat_pictures, sheet_counts, week_materials, week_story
+from src.lms_agents.tools import chat_pictures, rectangle_plate, sheet_counts, week_materials, week_story
 from src.lms_agents.tools.roster_privacy import load_roster
 from src.lms_agents.tools.week_focus import clean_note, hold_days_to_focus, missing_standards, scrub_students
 
@@ -59,6 +60,79 @@ def _extract_json(text: str) -> Optional[dict]:
 
     result = extract(text or "")
     return result if isinstance(result, dict) else None
+
+
+def _outline_roster(teacher_id):
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        return load_roster(cur, teacher_id)
+    finally:
+        cur.close()
+        conn.close()
+
+
+def set_lesson_outline(plan_id: str, teacher_id: str, day: str, req) -> dict:
+    """Edit one proposed lesson locally, before any approved build or generation."""
+    from src.lms_agents.tools import day_shape, lesson_collection
+
+    data = _load_plan(plan_id, teacher_id)["plan_data"]
+    revision = int(data.get("revision") or 0)
+    if revision != req.revision:
+        raise PlanProblem("This preview changed. Reload it before editing.")
+    if (not (data.get("day_shape") or {}).get("by_lesson") or data.get("reader_lesson_date")
+            or day in (data.get("humanities_days") or {})):
+        raise PlanProblem("Use the original planning options to edit this lesson.")
+    days = data.get("daily_plans") or []
+    updated = copy.deepcopy(days)
+    lesson = next((d for d in updated if _day_key(d.get("day")) == day), None)
+    if not lesson:
+        raise PlanProblem("That day is no longer in the preview.")
+    roster = _outline_roster(teacher_id)
+
+    def clean(value, size=180):
+        text = " ".join(value.split())
+        if (lesson_collection._field(text, size) != text or roster.hide(text) != text
+                or re.search(r"</?[A-Za-z][^>]*>|\b\d{3}[- .]\d{3}[- .]\d{4}\b", text)):
+            raise PlanProblem("Use short, plain text without student names, contact details, links or markup.")
+        return text
+
+    objectives = [clean(s) for s in req.objectives]
+    if not all(objectives):
+        raise PlanProblem("Give the lesson a learning objective.")
+    if (lesson.get("pacing_lesson") or {}).get("i_can") and objectives != day_shape.learning_objectives(lesson):
+        raise PlanProblem("The learning objective is set by the textbook lesson.")
+    if objectives != lesson.get("learning_objectives"):
+        # Keep the formal plan and paced work-order topic in line with the board.
+        lesson["objective"] = " ".join(objectives)
+    lesson["learning_objectives"] = objectives
+    lesson["lesson_connections"] = {
+        **(lesson_collection.table_fields(lesson.get("lesson_connections")) if lesson.get("package_request") else {}),
+        "terms": [clean(s) for s in req.terms if s.strip()],
+        **{key: clean(getattr(req, key)) for key in ("example", "visual", "fact", "source", "evidence")},
+    }
+    lesson_collection.apply_additions(lesson, req.additions)
+    if req.core is not None:
+        current = {week_materials.kind_of(o) for o in lesson["work_orders"]} & set(lesson_collection.CORE)
+        chosen = set(req.core)
+        if chosen != current:
+            if "quiz_test" in current - chosen and data["day_shape"].get("assessment_plan"):
+                raise PlanProblem("Change the scheduled assessment in Pack setup.")
+            # Explicit choices keep adding a quiz from removing the rest of the lesson.
+            changes = [{"day": day, "kind": k, "do": "add" if k in chosen else "drop"} for k in lesson_collection.CORE]
+            settled = _settle_revision(week_materials.apply(updated, changes), data["day_shape"])
+            index = updated.index(lesson)
+            updated[index] = settled[index]
+            if {week_materials.kind_of(o) for o in updated[index]["work_orders"]} & set(lesson_collection.CORE) != chosen:
+                raise PlanProblem("Review the materials for this day. Some choices cannot be combined.")
+    if not any(d.get("work_orders") for d in updated):
+        raise PlanProblem("Keep at least one material to build with this pack.")
+    if updated == days:
+        return _result(plan_id, data, False, "The outline is unchanged.", [])
+    updates = {"daily_plans": updated, "revision": revision + 1,
+               "undo": [*(data.get("undo") or []), days][-MAX_UNDO:]}
+    _save(plan_id, teacher_id, revision, updates)
+    return _result(plan_id, {**data, **updates}, True, "Updated the lesson outline.", [day])
 
 
 def _day_key(day: Any) -> str:
@@ -139,7 +213,7 @@ def _checked_work_orders(raw: Any, original: list[dict], count_asked: bool = Fal
             config.pop("count_from", None)
         was = config.get("question_count", base.get("question_count"))
         if isinstance(item.get("config"), dict):
-            config.update({k: v for k, v in item["config"].items() if k not in ("question_count", "count_from")})
+            config.update({k: v for k, v in item["config"].items() if k not in ("question_count", "count_from", "collection_item")})
         asked_config = item.get("config") if isinstance(item.get("config"), dict) else {}
         count = sheet_counts.whole(item.get("question_count")) or sheet_counts.whole(asked_config.get("question_count"))
         if count_asked and count and count <= sheet_counts.max_requested(base.get("output_template_id")) and count != was:
@@ -193,6 +267,15 @@ def apply_changes(days: list[dict], changes: Any, focus: dict, allowed_days: set
         # A lesson that became another lesson once kept the old one's "I can" lines on the board.
         if objectives := _checked_objectives(raw.get("learning_objectives")):
             new_day["learning_objectives"] = objectives
+        # A new topic must not inherit a previous lesson's facts, visuals or scoring criteria.
+        if original.get("lesson_connections") and new_day["topic"].casefold() != str(
+                original.get("topic") or original.get("title") or "").casefold():
+            new_day["lesson_connections"] = {}
+            if objectives:
+                new_day["objective"] = " ".join(objectives)
+            elif new_day["topic"]:
+                new_day["objective"] = new_day["topic"]
+                new_day["learning_objectives"] = []
         new_day["work_orders"] = _checked_work_orders(raw.get("work_orders"), original.get("work_orders") or [], count_asked)
         held = week_story.revised(hold_days_to_focus([new_day], focus)[0], raw, original)
         if _comparable(held) == _comparable(original):
@@ -251,7 +334,7 @@ def _result(plan_id: str, data: dict, applied: bool, reply: str, changed: list[s
         "reply": reply,
         "changed_days": changed,
         "own_days": own_days or [],
-        "daily_plans": data.get("daily_plans") or [],
+        "daily_plans": rectangle_plate.preview_days(data.get("daily_plans") or [], data.get("subject")),
         "revision": int(data.get("revision") or 0),
         "can_undo": bool(data.get("undo")),
         "chat": data.get("chat") or [],
@@ -380,9 +463,7 @@ def _ask(system: str, user: str, teacher_id: str, client=None) -> Optional[dict]
     """The model's reply as JSON, or None when the call or the reply failed."""
     try:
         model = client or get_client(api_key=llm_api_key())
-        model_id = os.environ.get("ANTHROPIC_PLANNING_MODEL") or os.environ.get(
-            "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-        )
+        model_id = model_for("planning")
         with usage_context(agent="week_plan_revise", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=MAX_MODEL_TOKENS, system=system,

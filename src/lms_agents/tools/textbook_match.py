@@ -19,6 +19,7 @@ and the teacher accepts or changes it.
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import logging
 import os
 import re
@@ -383,7 +384,7 @@ Return a JSON object: {{"lessons": [{{"index": 0, "textbook": ["6.1"]}}]}} with 
 Respond with ONLY the JSON object."""
     try:
         model = client or get_client(api_key=llm_api_key())
-        model_id = os.environ.get("ANTHROPIC_TEXTBOOK_MATCH_MODEL") or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")
+        model_id = os.getenv("OPENAI_TEXTBOOK_MATCH_MODEL") or model_for("routine")
         with usage_context(agent="textbook_match", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=4096,

@@ -38,6 +38,10 @@ class WeekNotFound(LookupError):
     """No plan with that id belongs to this teacher."""
 
 
+class DiagramUnavailable(ValueError):
+    """A teacher-selected drawing cannot be included in the lesson plans."""
+
+
 # ---------------------------------------------------------------------------
 # What both files hold
 # ---------------------------------------------------------------------------
@@ -120,8 +124,15 @@ def week_view(plan: dict, class_row: dict | None, materials: list[dict] | None =
                           "standards": _codes(p.get("standards_addressed"))})
         made = [m for m in current if _day_key(m.get("day")) == key]
         if made:
-            mats = [f"{TEMPLATE_NAMES.get(str(m.get('template') or ''), _text(m.get('template')).replace('_', ' ').capitalize() or 'Material')}: "
-                    f"{_text(m.get('title')) or 'untitled'}" for m in made]
+            mats = []
+            for item in made:
+                kind = _text(item.get("template"))
+                label = TEMPLATE_NAMES.get(kind, kind.replace("_", " ").capitalize() or "Material")
+                title = _text(item.get("title")) or "untitled"
+                labeled = (title.casefold().startswith(label.casefold() + ":")
+                           or title.casefold().endswith(" — " + label.casefold())
+                           or title.casefold() == label.casefold())
+                mats.append(title if labeled else f"{label}: {title}")
         else:
             mats = [TEMPLATE_NAMES.get(str(wo.get("output_template_id") or ""), "Material") + " (not made yet)"
                     for wo in d.get("work_orders") or [] if isinstance(wo, dict)]
@@ -155,6 +166,13 @@ def week_view(plan: dict, class_row: dict | None, materials: list[dict] | None =
             if code not in week_codes:
                 week_codes.append(code)
     label = f"Week of {long_date(week_start)}" if week_start else "This week"
+    # Pin the Doc's presentation in its Drive fingerprint, excluding image
+    # bytes, prompts, teacher notes and the rest of the unpublished plan.
+    block = pdata.get("figures")
+    diagrams = []
+    if isinstance(block, dict) and block.get("source") == "library":
+        diagrams = [{key: item.get(key) for key in ("diagram", "letter", "days", "key", "display")}
+                    if isinstance(item, dict) else {} for item in block.get("items") or []]
     return {
         "plan_id": str(plan.get("plan_id") or ""),
         "class_id": str(plan.get("class_id") or (class_row or {}).get("class_id") or "") or None,
@@ -164,6 +182,7 @@ def week_view(plan: dict, class_row: dict | None, materials: list[dict] | None =
         "title": f"{class_name} · {label}",
         "rationale": _text(pdata.get("rationale")),
         "days": days,
+        **({"shared_diagrams": diagrams} if diagrams else {}),
         "standards": [{"code": c, "description": _text(descriptions.get(c))} for c in week_codes],
     }
 
@@ -304,9 +323,48 @@ def week_xlsx(view: dict) -> bytes:
 # ---------------------------------------------------------------------------
 # The lesson plans
 # ---------------------------------------------------------------------------
+def _append_diagrams(doc, view):
+    """The teacher's board copies, in their chosen display. Student papers still print in ink."""
+    import base64
+
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Inches
+
+    from src.lms_agents.tools import week_diagrams, week_figures
+
+    items = view["shared_diagrams"]
+    unavailable = "A shared drawing is unavailable. Review the diagrams in Week Plan before exporting."
+    if len(items) > week_figures.MAX_PER_DAY:
+        raise DiagramUnavailable(unavailable)
+    start = doc.add_heading("Shared science diagrams", level=2)
+    start.paragraph_format.page_break_before = True
+    if len(items) > 1:
+        doc.add_paragraph(week_figures.NOT_SAME_SCALE)
+    for letter, item in zip(week_figures.LETTERS, items):
+        days = item.get("days")
+        if (item.get("letter") != letter or not isinstance(item.get("diagram"), str)
+                or not isinstance(days, list) or not days
+                or days != [day["key"] for day in view["days"] if day["key"] in days and day["key"] in DAY_NAMES]
+                or not (uri := week_diagrams.uri(item))):
+            raise DiagramUnavailable(unavailable)
+        art = week_diagrams._art(item["diagram"])
+        title = f"Figure {letter} · {art['title'].capitalize()}"
+        doc.add_heading(f"{title}   /   {', '.join(DAY_NAMES[d] for d in days)}", level=3)
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        # Bound both dimensions while preserving the native aspect ratio. The
+        # complete pair of diagrams fits on a single Letter page.
+        max_height = 2.7 if len(items) > 1 else 6.0
+        width = Inches(min(5.8, max_height * art["width"] / art["height"]))
+        raw = base64.b64decode(uri.split(",", 1)[1], validate=True)
+        image = p.add_run().add_picture(io.BytesIO(raw), width=width)
+        image._inline.docPr.set("descr", f"{title}. Unlabeled drawing showing {', '.join(art['parts'])}.")
+
+
 def week_docx(view: dict) -> bytes:
     """The week's lesson plans as a Word file (Google Docs converts the same file)."""
     from docx import Document
+    from docx.oxml import OxmlElement
     from docx.shared import Inches, Pt
 
     from src.lms_agents.tools.assignment_docx import _rgb, _run, _shade
@@ -336,8 +394,19 @@ def week_docx(view: dict) -> bytes:
         _run(doc.add_paragraph(), view["rationale"], italic=True)
 
     def table(head: list[str], rows: list[list[str]], widths: list[float]):
+        if "Standards" in head:
+            column = head.index("Standards")
+            if not any(values[column] for values in rows):
+                # Give that space back to the lesson description. Never drop a specified code.
+                head.pop(column)
+                widths[column-1] += widths.pop(column)
+                for values in rows:
+                    values.pop(column)
         grid = doc.add_table(rows=1, cols=len(head))
         grid.style = "Table Grid"
+        grid.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+        for i, width in enumerate(widths):
+            grid.columns[i].width = Inches(width)
         for i, label in enumerate(head):
             cell = grid.rows[0].cells[i]
             cell.text = ""
@@ -349,6 +418,7 @@ def week_docx(view: dict) -> bytes:
                 cells[i].text = ""
                 _run(cells[i].paragraphs[0], value, size=10)
         for row in grid.rows:
+            row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
             for i, width in enumerate(widths):
                 row.cells[i].width = Inches(width)
         return grid
@@ -364,7 +434,9 @@ def week_docx(view: dict) -> bytes:
 
     for day in view["days"]:
         heading = f"{day['day']}" + (f", {long_date(_date(day['date']))}" if day["date"] else "")
-        doc.add_heading(heading, level=2)
+        start = doc.add_heading(heading, level=2)
+        if len(view["days"]) > 1:
+            start.paragraph_format.page_break_before = True
         _run(doc.add_paragraph(), day["title"], size=13, bold=True)
         about = day["topic"] or day["pacing"]
         if about and about != day["title"]:
@@ -399,6 +471,8 @@ def week_docx(view: dict) -> bytes:
             _run(p, item["code"], bold=True)
             if item["description"]:
                 _run(p, f": {item['description']}")
+    if view.get("shared_diagrams"):
+        _append_diagrams(doc, view)
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()

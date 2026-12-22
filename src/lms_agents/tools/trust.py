@@ -115,6 +115,11 @@ def trust_summary(qa_report, *, has_content: bool, source: str | None, template_
         label = "Questions checked with the sheet · teaching slides not checked"
     elif source == DIAGRAM_SOURCE:
         label = "Answers are the drawing's own labels"
+    elif key and (key.get("incomplete") or key.get("note") == "key check unavailable"
+                  or key.get("checked") == 0 or (key.get("ok") is False and not problems)):
+        # Older unavailable checks claimed ok=True and the full question count.
+        checked, score_int = False, None
+        label = "Answer key check incomplete. Check again before use."
     elif key:
         label = "Answer key checked" + (f" · {problems} to look at" if problems else "")
     elif own_words:

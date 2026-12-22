@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { destinationReview } from '@/lib/exportReview.mjs';
 import { Check, Copy, ExternalLink, Loader2, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import GoogleIcon from '@/components/GoogleIcon';
@@ -22,7 +23,7 @@ import { errorText } from './ExportMenu';
  * Google Form, Phase 200): it never opens Google's permission page, it says to press the button.
  */
 export default function GoogleButtons({
-  assignmentId, templateId, deckId = null, onMakeSlides = null, highlight = null, run = null, onRan = null,
+  assignmentId, templateId, review = null, deckId = null, onMakeSlides = null, highlight = null, run = null, onRan = null,
   label = 'Google', className = '', disabled = false,
 }) {
   const [drive, setDrive] = useState(null);
@@ -30,6 +31,8 @@ export default function GoogleButtons({
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState(false);
   const ran = useRef(null);
+  const reviewId = useId();
+  const guidance = (kind) => destinationReview(kind, { review, guide: templateId === 'teacher_guide' });
 
   useEffect(() => {
     let live = true;
@@ -52,6 +55,10 @@ export default function GoogleButtons({
   }, [run?.nonce, assignmentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save(kind, target, quiet = false) {
+    if (guidance(kind).blocked) {
+      setResult({ error: true, message: guidance(kind).detail });
+      return;
+    }
     setBusy(kind); setResult(null); setCopied(false);
     try {
       const r = await apiFetch('/api/v1/google-exports', {
@@ -108,6 +115,7 @@ export default function GoogleButtons({
   // Offer the separate teaching deck action where a deck can be opened or made.
   const choices = googleChoicesFor(templateId).filter((c) => !c.needsDeck || deckId || onMakeSlides);
   if (!drive?.enabled || !assignmentId || !choices.length) return null;
+  const formReview = review?.form && choices.some((choice) => choice.kind === 'form') ? guidance('form') : null;
 
   return (
     <div role="group" className={`flex flex-wrap items-center gap-1.5 ${className}`} aria-label="Save to Google">
@@ -118,7 +126,9 @@ export default function GoogleButtons({
         const working = busy === choice.kind || (busy === 'making' && choice.needsDeck)
           || (busy === 'slides' && choice.needsDeck);
         return (
-          <button key={choice.kind} type="button" disabled={disabled || !!busy} onClick={() => press(choice.kind)}
+          <button key={choice.kind} type="button" disabled={disabled || !!busy || guidance(choice.kind).blocked}
+            title={guidance(choice.kind).detail} aria-describedby={choice.kind === 'form' && formReview ? reviewId : undefined}
+            onClick={() => press(choice.kind)}
             className={`${marked ? 'action-primary ' : ''}inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-bold disabled:opacity-50`}
             style={marked ? { border: 'none' } : { background: 'white', border: '1px solid var(--border)', color: 'var(--text-dark)' }}>
             {working ? <Loader2 className="w-4 h-4 animate-spin" /> : <GoogleIcon product={choice.kind} size={16} onColor={marked} />}
@@ -126,6 +136,11 @@ export default function GoogleButtons({
           </button>
         );
       })}
+      {formReview && (
+        <p id={reviewId} className="basis-full text-[12px] leading-snug" style={{ color: 'var(--text-mid)' }}>
+          <strong>{formReview.blocked ? 'Google Form unavailable.' : 'Google Form quiz.'}</strong> {formReview.detail}
+        </p>
+      )}
       {result && !result.error && result.url && (
         // What was made, on a line of its own with a button to open it: a teacher who asked for a Google Form
         // looks for the Form, not for a note beside the buttons.

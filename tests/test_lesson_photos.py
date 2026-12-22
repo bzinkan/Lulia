@@ -261,6 +261,19 @@ def test_a_tutorial_slide_whose_picture_could_not_be_made_never_talks_about_it(m
     assert "Lesson tutorial" not in html and b"Lesson tutorial" not in raw and "What covers your hand?" not in html
 
 
+def test_missing_art_keeps_the_lesson_without_pointing_at_missing_objects():
+    from src.lms_agents.tools.student_slide_lesson import FIELD
+    from src.lms_agents.tools.student_slides import tutorial_plan
+
+    slide = {"kind": "idea", "title": "Unit prices", "pictures": ["Two wrapped packets."],
+             "lines": ["Notice the separate wrappers. Each pack gets a row.",
+                       "Notice the 3 in 3.25. It stands for three dollars."]}
+    plan = tutorial_plan({FIELD: {"slides": [slide]}})
+    assert plan[0]["lines"] == ["Each pack gets a row.", slide["lines"][1]]
+    assert "lesson:slide:0:line:0" in str(plan[0]["keys"])
+    assert slide["lines"][0].startswith("Notice")
+
+
 def test_new_tutorial_pictures_are_painted_and_kept_ones_stay_when_the_slides_are_remade(monkeypatch):
     from src.lms_agents.tools import student_slide_lesson as lesson
     from src.lms_agents.tools.slide_artwork import TUTORIAL_PICTURES

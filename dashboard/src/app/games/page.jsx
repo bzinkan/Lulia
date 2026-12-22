@@ -314,7 +314,7 @@ function Builder({ data, reuse, onReuse, ready, missing }) {
 
         {fresh && <div className="mb-4">
           <label className="font-bold">Topic or standard for grade {data.class.grade_level}
-            <input className={styles.topic} value={topic} maxLength={300} placeholder="Adding fractions with unlike denominators"
+            <input className={styles.topic} value={topic} maxLength={300} placeholder="Adding fractions"
               onChange={e => change(setTopic, e.target.value)} />
           </label>
           <p className={styles.muted}>Leave student names out. The questions will also be saved as task cards in this class’s Materials.</p>

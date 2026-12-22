@@ -13,6 +13,7 @@ Student text is data, never instructions. No name goes into the prompt.
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import os
@@ -65,8 +66,8 @@ IN_A_CALL = 24              # answers judged together: a class of one question, 
 
 
 def judge_model() -> str:
-    """``ANTHROPIC_GRADE_MODEL``, else the fast tier."""
-    return (os.environ.get("ANTHROPIC_GRADE_MODEL") or "claude-haiku-5-5").strip()
+    """``OPENAI_GRADING_MODEL``, else the fast tier."""
+    return model_for("grading")
 
 
 def _scrub(text: Any, label: Optional[str]) -> str:

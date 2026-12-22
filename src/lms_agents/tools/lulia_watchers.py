@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.routers.teacher_calendar import PLAN_STATUSES, lessons_by_date
+from src.lms_agents.tools.assignment_reuse import PRINT_CHILD_SQL, PRINT_COPY_SQL
 from src.lms_agents.tools.school_calendar import get_school_days
 
 log = logging.getLogger(__name__)
@@ -203,15 +204,16 @@ def _sheets_for_day(cur, teacher_id: str, class_ids: list[str], day: date) -> di
     if not class_ids:
         return out
     cur.execute(
-        """WITH RECURSIVE fam AS (
+        f"""WITH RECURSIVE fam AS (
                SELECT a.assignment_id, a.class_id, 0 AS depth FROM assignments a
                WHERE a.teacher_id = %s::uuid AND a.class_id = ANY(%s::uuid[]) AND a.assigned_date = %s
-                 AND a.status IN ('generating', 'complete', 'ready')
+                 AND a.status IN ('generating', 'complete', 'ready') AND ({PRINT_COPY_SQL}) IS NULL
              UNION ALL
                SELECT c.assignment_id, fam.class_id, fam.depth + 1 FROM assignments c
                JOIN fam ON c.source_assignment_id = fam.assignment_id
                WHERE c.teacher_id = %s::uuid AND c.assigned_date IS NULL
                  AND c.status IN ('generating', 'complete', 'ready') AND fam.depth < 25
+                 AND ({PRINT_CHILD_SQL}) IS NULL
            )
            SELECT fam.class_id::text AS class_id, a.assignment_id::text AS assignment_id, a.title, a.status,
                   a.output_template_id, COALESCE(a.version, 1) AS version,

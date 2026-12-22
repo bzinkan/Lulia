@@ -36,6 +36,26 @@ def test_format_only_profile_keeps_questions_and_sets_layout_without_a_model(mon
     model_client.assert_not_called()
 
 
+def test_step_boxes_preserve_order_and_stay_out_of_keys(browser):
+    sheet = _sheet(2)
+    sheet["questions"][1]["question_text"] = "Compare.\n1. ☐ Find each sum.\n2. ☐ Explain."
+    sheet["_checklist_format"] = True
+    page = browser.new_page()
+    try:
+        page.route("**/*", lambda route: route.abort())
+        page.emulate_media(media="print")
+        page.set_content(render_template("worksheet", sheet))
+        boxes = page.locator(".question-text .step-box")
+        assert boxes.count() == 3
+        assert boxes.first.bounding_box()["width"] >= 10
+        assert boxes.nth(2).bounding_box()["y"] > boxes.nth(1).bounding_box()["y"]
+        assert "☐" in sheet["questions"][1]["question_text"]
+        page.set_content(render_template("worksheet", sheet, answer_key=True))
+        assert not page.locator(".step-box").count()
+    finally:
+        page.close()
+
+
 @pytest.fixture(scope="module")
 def browser():
     sync_api = pytest.importorskip("playwright.sync_api")
@@ -168,17 +188,21 @@ def test_mixed_accommodation_keeps_source_reading_context(monkeypatch, model_que
     from types import SimpleNamespace
 
     content = {**_sheet(1), "passage": {"title": "A field trip", "text": "Eight students planted trees."}}
-    response = {"title": content["title"], "questions": model_questions}
+    responses = iter([{"title": content["title"], "questions": model_questions},
+                      {"supports_ok": True, "verified_numbers": [1]}])
     messages = SimpleNamespace(create=lambda **_: SimpleNamespace(
-        content=[SimpleNamespace(type="text", text=json.dumps(response))],
+        content=[SimpleNamespace(type="text", text=json.dumps(next(responses)))],
     ))
     monkeypatch.setattr(accommodation_engine, "get_client", lambda **_: SimpleNamespace(messages=messages))
     monkeypatch.setattr(accommodation_engine, "llm_api_key", lambda: "stub")
 
-    adapted = accommodation_engine.apply_modifications(content, {
-        "modifications": {"simplify_language": True, "larger_font": True},
-    })
+    profile = {"modifications": {"simplify_language": True, "larger_font": True}}
+    if model_questions is None:
+        with pytest.raises(ValueError, match="could not be read"):
+            accommodation_engine.apply_modifications(content, profile)
+        return
+    adapted = accommodation_engine.apply_modifications(content, profile)
 
     assert adapted["passage"] == content["passage"]
-    assert adapted["questions"] == (content["questions"] if model_questions is None else model_questions)
+    assert adapted["questions"] == model_questions
     assert adapted["_font_size_min"] == 14

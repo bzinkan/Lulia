@@ -24,6 +24,8 @@ paintings, so it is asked once. A material keeps {photo, w, h}, and every place 
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.image_usage import get_image_client, image_call, image_enabled, image_review
+
 import base64
 import hashlib
 import io
@@ -226,7 +228,7 @@ def shrink(raw: bytes) -> tuple[bytes, int, int]:
 def _paint(image_client, text: str) -> bytes:
     from src.lms_agents.tools import slide_artwork
 
-    result = image_client.images.generate(model=slide_artwork.MODEL, n=1, size=SIZE, quality="high", prompt=text)
+    result = image_call(image_client.images.generate, "image_generate", model=slide_artwork.MODEL, n=1, size=SIZE, quality="high", prompt=text)
     return base64.b64decode(result.data[0].b64_json)
 
 
@@ -251,27 +253,29 @@ def make(show: str, subject: Any, grade: Any, *, client, image_client, may_paint
         if not may_paint():
             log.info("[LessonPhoto] the day's limit is reached")
             return None
-        try:
-            image, w, h = shrink(_paint(image_client, text))
-        except Exception as exc:  # noqa: BLE001 - one refusal of a request it then paints is common
-            log.warning("[LessonPhoto] Sunburst could not paint (%s %s %s); %s", type(exc).__name__,
-                        getattr(exc, "status_code", ""), getattr(exc, "code", ""), "asking again" if attempt == 0 else "giving up")
-            continue
-        try:
-            verdict = look(client, image, show, subject, grade)
-        except Exception as exc:  # noqa: BLE001 - a picture nobody could check is not used
-            log.warning("[LessonPhoto] the picture could not be checked (%s)", type(exc).__name__)
-            return None
-        if verdict["ok"]:
-            made = {"key": key, "w": w, "h": h}
+        with image_review(attempt) as review:
             try:
-                _keep(key, image, {"w": w, "h": h, "made": "sunburst", "subject": kind_of(subject)})
-            except Exception as exc:  # noqa: BLE001
-                log.warning("[LessonPhoto] the picture could not be kept (%s)", type(exc).__name__)
+                image, w, h = shrink(_paint(image_client, text))
+            except Exception as exc:  # noqa: BLE001 - one refusal of a request it then paints is common
+                log.warning("[LessonPhoto] Sunburst could not paint (%s %s %s); %s", type(exc).__name__,
+                            getattr(exc, "status_code", ""), getattr(exc, "code", ""), "asking again" if attempt == 0 else "giving up")
+                continue
+            try:
+                verdict = look(client, image, show, subject, grade)
+            except Exception as exc:  # noqa: BLE001 - a picture nobody could check is not used
+                log.warning("[LessonPhoto] the picture could not be checked (%s)", type(exc).__name__)
                 return None
-            return made
-        log.info("[LessonPhoto] painting %d did not pass its check (%s); %s", attempt + 1, verdict["problem"],
-                 "painting again" if attempt == 0 else "giving up")
+            if verdict["ok"]:
+                made = {"key": key, "w": w, "h": h}
+                try:
+                    _keep(key, image, {"w": w, "h": h, "made": "sunburst", "subject": kind_of(subject)})
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("[LessonPhoto] the picture could not be kept (%s)", type(exc).__name__)
+                    return None
+                review.accepted = True
+                return made
+            log.info("[LessonPhoto] painting %d did not pass its check (%s); %s", attempt + 1, verdict["problem"],
+                     "painting again" if attempt == 0 else "giving up")
     return None
 
 
@@ -354,7 +358,7 @@ def _limiter(teacher_id: Optional[str]):
 
 
 def paint(shows: Iterable[Any], *, teacher_id: Optional[str], subject: Any, grade: Any = None, style: str = "photo",
-          client=None, image_client=None) -> dict[str, dict]:
+          client=None, image_client=None, library_only: bool = False) -> dict[str, dict]:
     """{description: {key, w, h}} for each description that could be painted and passed its check, painted at the
     same time, or {description: {photo, w, h}} where a real photo of the library fits it (``library_photo``). A
     description that could not be made is left out."""
@@ -364,10 +368,11 @@ def paint(shows: Iterable[Any], *, teacher_id: Optional[str], subject: Any, grad
     if not wanted:
         return {}
     photos_possible = style == "photo" and kind_of(subject) == "science" and any(specimen_photos.match(d) for d in wanted)
-    if image_client is None:
-        if os.environ.get("OPENAI_API_KEY"):
-            from openai import OpenAI
-            image_client = OpenAI(timeout=120, max_retries=0)
+    if library_only and not photos_possible:
+        return {}
+    if image_client is None and not library_only:
+        if image_enabled():
+            image_client = get_image_client(timeout=120)
         elif not photos_possible:
             return {}
     if client is None:
@@ -375,17 +380,18 @@ def paint(shows: Iterable[Any], *, teacher_id: Optional[str], subject: Any, grad
         if not llm_api_key():
             return {}
         client = get_client(api_key=llm_api_key())
-    from src.lms_agents.tools.llm_usage import usage_context
+    from src.lms_agents.tools.llm_usage import current_context, usage_context
+    context = {**current_context(), "agent": AGENT, "teacher_id": teacher_id}
 
     hidden = _hidden(teacher_id, wanted)
     may_paint = _limiter(teacher_id)
 
     def one(show: str) -> Optional[dict]:
         try:
-            with usage_context(agent=AGENT):
+            with usage_context(**context):
                 if photo := library_photo(show, subject, grade, client=client, style=style):
                     return photo
-                if image_client is None:
+                if image_client is None or library_only:
                     return None
                 return make(show, subject, grade, client=client, image_client=image_client, may_paint=may_paint,
                             style=style)

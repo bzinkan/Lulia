@@ -18,7 +18,6 @@ from psycopg2.extras import Json, RealDictCursor
 from src.lms_agents.tools.answer_matcher import judge_answers, judge_class, judge_model
 from src.lms_agents.tools.answer_rules import grading_key, key_is_usable, score_answer, tidy
 from src.lms_agents.tools.quiz_key import scoring_rules, teacher_scored
-from src.lms_agents.tools.claude_client import llm_provider, split_provider
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_review import approve as approve_paper
 from src.lms_agents.tools.llm_usage import usage_context
@@ -102,12 +101,9 @@ def delete_submission(cur, submission_id: str) -> None:
 
 
 def _resolved_model(model: str) -> str:
-    """The model a setting really runs on (a Claude id maps to OpenAI under that provider)."""
-    provider, bare = split_provider(model)
-    if (provider or llm_provider()) == "openai":
-        from src.lms_agents.tools.openai_backend import map_model
-        return map_model(bare)
-    return bare or model
+    """Resolve a stored alias to the same model the shared client will use."""
+    from src.lms_agents.tools.openai_backend import map_model
+    return map_model(model)
 
 
 def _class_of(student_id: str | None, assignment: dict) -> str | None:

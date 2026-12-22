@@ -7,6 +7,7 @@ import { BookOpen, Loader2, X } from 'lucide-react';
 import { useClassContext } from '@/components/ClassContext';
 import WorksheetFilters from '@/components/worksheets/WorksheetFilters';
 import WorksheetCard from '@/components/worksheets/WorksheetCard';
+import { shelfSubject } from '@/lib/worksheetShelf.mjs';
 import WorksheetPreviewModal from '@/components/worksheets/WorksheetPreviewModal';
 import PrintDialog from '@/components/PrintDialog';
 import LibraryHeader from '@/components/library/LibraryHeader';
@@ -55,6 +56,7 @@ function WorksheetLibraryPageInner() {
   const [message, setMessage] = useState(null);
   const [printing, setPrinting] = useState(null); // { worksheet, download } while the Print dialog is open
   const seededFromClass = useRef(false);
+  const currentList = useRef(0);
 
   useEffect(() => {
     fetchWorksheetLibraryEnabled().then(setEnabled);
@@ -62,22 +64,25 @@ function WorksheetLibraryPageInner() {
 
   useEffect(() => {
     if (!enabled) return;
-    getFacets().then(setFacets).catch(e => setError(friendlyError(e)));
+    getFacets().then(setFacets).catch(e => {
+      setFacets({});
+      setError(friendlyError(e));
+    });
   }, [enabled]);
 
   // Open on the active class's shelf (grade + subject) once; the teacher can widen it.
   // A standard code in the URL is already precise, so it is not narrowed further.
   useEffect(() => {
-    if (seededFromClass.current || !activeClass) return;
+    if (seededFromClass.current || !activeClass || !facets) return;
     seededFromClass.current = true;
     setClassId(activeClass.class_id);
     if (urlCode || urlQuery) return;
     setFilters(f => ({
       ...f,
       grade_level: f.grade_level || normalizeGrade(activeClass.grade_level),
-      subject: f.subject || activeClass.subject || '',
+      subject: f.subject || shelfSubject(activeClass.subject, facets?.subjects, f.grade_level || normalizeGrade(activeClass.grade_level)),
     }));
-  }, [activeClass, urlCode, urlQuery]);
+  }, [activeClass, urlCode, urlQuery, facets]);
 
   // Debounced teacher-language search.
   useEffect(() => {
@@ -89,33 +94,39 @@ function WorksheetLibraryPageInner() {
   }, [searchDraft]);
 
   const load = useCallback(async (offset = 0) => {
+    const sequence = ++currentList.current;
     const first = offset === 0;
     if (first) setLoading(true); else setLoadingMore(true);
     setError(null);
     try {
       const res = await listWorksheets({ ...filters, limit: PAGE_SIZE, offset });
+      if (sequence !== currentList.current) return;
       setItems(prev => (first ? res.worksheets || [] : [...prev, ...(res.worksheets || [])]));
       setTotal(res.total || 0);
     } catch (e) {
-      setError(friendlyError(e, 'Could not load the worksheet library.'));
+      if (sequence === currentList.current) setError(friendlyError(e, 'Could not load the worksheet library.'));
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (sequence === currentList.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, [filters]);
 
   useEffect(() => {
-    if (enabled) load(0);
-  }, [enabled, load]);
+    if (enabled && facets) load(0);
+  }, [enabled, facets, load]);
 
   async function openPreview(worksheet, variant = 'student') {
     setMessage(null);
-    setPreview({ worksheet, variant, url: null, loading: true, error: null });
+    // Keep a slower teacher preview from replacing a student copy or a reopened dialog.
+    const request = { worksheet, variant, url: null, loading: true, error: null };
+    setPreview(request);
     try {
       const res = await previewWorksheet(worksheet.activity_id, variant);
-      setPreview(p => (p && p.worksheet.activity_id === worksheet.activity_id ? { ...p, url: res.url, loading: false } : p));
+      setPreview(p => p === request ? { ...p, url: res.url, loading: false } : p);
     } catch (e) {
-      setPreview(p => (p ? { ...p, loading: false, error: friendlyError(e, 'Could not load the preview.') } : p));
+      setPreview(p => p === request ? { ...p, loading: false, error: friendlyError(e, 'Could not load the preview.') } : p);
     }
   }
 
@@ -232,7 +243,7 @@ function WorksheetLibraryPageInner() {
               <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
                 {filters.q ? `No worksheets match “${filters.q}”. ` : ''}
                 {filters.standard_code ? `Nothing is aligned to ${filters.standard_code} yet. ` : ''}
-                Today the library covers {availableGrades.length ? availableGrades.join(', ') : 'elementary grades'}. Middle and high school shelves are being built.
+                {availableGrades.length ? `Available grades include ${availableGrades.join(', ')}.` : 'Try another subject or clear your filters.'}
               </p>
               <button
                 type="button"

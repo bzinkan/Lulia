@@ -361,3 +361,75 @@ def test_printed_packet_of_sixteen_is_a_cover_and_five_nights():
     doc = _pdf(_packet(16))
     assert doc.page_count == 6
     assert "Parent/Guardian Signature" in " ".join(str(b[4]) for b in _text_blocks(doc[-1]))
+
+
+def _unit_cost_packet():
+    sections = ["Monday: Find each cost", "Tuesday: Check both rates", "Wednesday: Compare units",
+                "Thursday: Test a shortcut", "Friday Review: Defend a decision"]
+    questions = []
+    for i in range(8):
+        table = {"type": "data_table", "headers": ["Sheets", "Price ($)", "Price per sheet ($)"],
+                 "rows": [[10, "4.00", "____"], [15, "4.50", "____"]]}
+        q = _q(i + 1, "Which bundle costs less per sheet? Show how both calculations support your choice. "
+               "Would looking only at bundle prices give the same result?", table, code="")
+        q.update(section=sections[i // 2 if i < 6 else i - 3],
+                 answer="The larger bundle costs less per sheet. 4.00 ÷ 10 = 0.40 and 4.50 ÷ 15 = 0.30. "
+                        "The lower bundle price does not give the lower price per sheet.")
+        questions.append(q)
+    return _content(questions, worked_example={
+        "problem": "Compare the two bundles.\nSheets | Price | Cost per sheet\n5 | 1.00 | 0.20\n8 | 2.00 | 0.25",
+        "steps": ["1. Divide each price by its sheet count.", "2. Compare costs for one sheet."],
+        "answer": "The first bundle costs less per sheet."},
+        graphic_organizer={"title": "Build the comparison", "steps": [
+            r"First pack: \(\text{_____ dollars for the whole bundle} \div \text{_____ sheets} = \text{_____ dollars per sheet}\).",
+            r"Check: \(\text{_____ dollars per sheet} \lt \text{_____ dollars per sheet}\)."]})
+
+
+def test_packet_focus_and_worked_examples_only_show_supported_information():
+    content = _unit_cost_packet()
+    html = tr.render_template("homework_packet", content, meta={"grade": "7", "subject": "Math"})
+    assert "The standards, in plain words" not in html and '<div class="day-focus"></div>' not in html
+    assert html.count("Find each cost") == 2 and html.count("Defend a decision") == 2
+    assert '<table class="example-data">' in html and '<th scope="col">Cost per sheet</th>' in html
+    assert "<li>1. Divide" not in html and "<li>Divide each" in html
+    assert "_____ dollars per sheet &lt; _____ dollars per sheet" in html
+    assert tr._fill_in_text(r"Evaluate \(\frac{5}{8}\).") == r"Evaluate \(\frac{5}{8}\)."
+    assert tr._step_text(["1.25 dollars", "2.75 dollars"]) == ["1.25 dollars", "2.75 dollars"]
+    assert tr._day_topic({"label": "Monday", "questions": [{"section": "Tuesday: Other day"}]}) == ""
+    for key in (False, True):
+        assert "No questions yet." in tr.render_template("homework_packet", {"questions": []}, answer_key=key)
+
+
+def test_study_guide_retains_the_table_guided_notes_and_distinct_solutions():
+    content = _unit_cost_packet()
+    model = dict(problem="Compare 5 sheets for $1.00 and 8 sheets for $2.00.",
+                 steps=["1. $1.00 ÷ 5 = $0.20.", "2. $2.00 ÷ 8 = $0.25."],
+                 answer="The first bundle is cheaper: $0.20 per sheet instead of $0.25.",
+                 visual={"type": "data_table", "headers": ["Count", "Price per sheet"],
+                         "rows": [[5, "0.20"], [8, "0.25"]]})
+    recap = dict(problem="Choose between 5 sheets for $1.00 or 8 for $2.00.",
+                 steps=["$1.00 ÷ 5 = $0.20.", "$2.00 ÷ 8 = $0.25."],
+                 answer="The first bundle is cheaper because $0.20 per sheet is below $0.25.")
+    content["scaffolds"].update(worked_example=model, worked_examples=[recap])
+    html = tr.render_template("study_guide", content)
+    assert html.count("Worked Example") == 1 and "Build the comparison" in html
+    assert "Price per sheet" in html.split("Build the comparison")[0]
+    for alternate in (dict(recap, problem=recap["problem"].replace("sheets", "cards")),
+                      dict(recap, answer=recap["answer"].replace("cheaper", "more costly")),
+                      dict(recap, steps=["Convert prices to cents first."]),
+                      dict(recap, standard_code="6.RP.A.2")):
+        assert not tr._table_recap(model, alternate)
+
+
+def test_printed_unit_cost_cover_wraps_organizer_and_key_keeps_totals_with_last_response():
+    content = _unit_cost_packet()
+    meta = {"grade": "7", "subject": "Math"}
+    student = _pdf(tr.render_template("homework_packet", content, meta=meta))
+    assert student.page_count == 6
+    cover = student[0]
+    assert "dollars per sheet" in " ".join(cover.get_text().split())
+    assert max(word[2] for word in cover.get_text("words")) < cover.rect.width - 22
+    key = _pdf(tr.render_template("homework_packet", content, meta=meta, answer_key=True))
+    last = " ".join(key[-1].get_text().split())
+    assert "Friday Review: 1 point" in last and "Total: 8 points" in last
+    assert "The larger bundle costs less per sheet" in last and "Made with Lulia Lesson Lab" in last

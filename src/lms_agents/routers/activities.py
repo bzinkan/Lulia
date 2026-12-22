@@ -406,6 +406,7 @@ async def refine(
         return JSONResponse({"error": "Activity not found"}, status_code=404)
     assert_owner_or_403(teacher_id, row["teacher_id"])
     result = refine_activity(
+        teacher_id=teacher_id,
         activity_id=str(activity_id),
         instruction_id=req.instruction_id,
         custom_instructions=req.custom_instructions,

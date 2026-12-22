@@ -45,12 +45,12 @@ export default function WorksheetPreviewModal({
         aria-modal="true"
         aria-label={worksheet.title}
         onClick={e => e.stopPropagation()}
-        className="w-full max-w-5xl h-[92vh] rounded-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-5xl h-[92dvh] rounded-2xl overflow-auto flex flex-col"
         style={{ background: 'var(--warm-bg)', border: '1px solid var(--border)', boxShadow: '0 20px 60px var(--shadow-md)' }}
       >
-        <header className="px-5 py-3 flex items-start gap-3" style={{ background: 'var(--warm-card)', borderBottom: '1px solid var(--border)' }}>
+        <header className="px-4 py-3 flex flex-wrap items-start gap-3" style={{ background: 'var(--warm-card)', borderBottom: '1px solid var(--border)' }}>
           <div className="w-1.5 self-stretch rounded-full" style={{ background: accent }} />
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0 basis-52">
             <p className="text-[11px] font-extrabold uppercase tracking-wider" style={{ color: accent }}>
               {worksheet.type_label} · {worksheet.grade_level === 'K' ? 'Kindergarten' : `Grade ${worksheet.grade_level}`} · {worksheet.subject}
             </p>
@@ -60,12 +60,12 @@ export default function WorksheetPreviewModal({
             </p>
             <p className="text-[12px] font-bold" style={{ color: 'var(--text-light)' }}>{whatsInsideLine(worksheet)} · answer key included</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 ml-auto">
             <div className="flex rounded-full overflow-hidden text-[12px] font-bold" style={{ border: '1px solid var(--border)' }}>
-              <button type="button" onClick={() => onVariantChange('student')} className="px-3 py-1" style={{ background: variant === 'student' ? 'var(--sage)' : 'var(--cream)', color: variant === 'student' ? '#fff' : 'var(--text-mid)' }}>
+              <button type="button" aria-pressed={variant === 'student'} onClick={() => onVariantChange('student')} className="px-3 py-2" style={{ background: variant === 'student' ? 'var(--action-terracotta)' : 'var(--cream)', color: variant === 'student' ? '#fff' : 'var(--text-mid)' }}>
                 Student view
               </button>
-              <button type="button" onClick={() => onVariantChange('teacher')} className="px-3 py-1 flex items-center gap-1" style={{ background: variant === 'teacher' ? 'var(--warm-brown)' : 'var(--cream)', color: variant === 'teacher' ? '#fff' : 'var(--text-mid)' }}>
+              <button type="button" aria-pressed={variant === 'teacher'} onClick={() => onVariantChange('teacher')} className="px-3 py-2 flex items-center gap-1" style={{ background: variant === 'teacher' ? 'var(--warm-brown)' : 'var(--cream)', color: variant === 'teacher' ? '#fff' : 'var(--text-mid)' }}>
                 <KeyRound className="w-3 h-3" /> With key
               </button>
             </div>
@@ -75,7 +75,7 @@ export default function WorksheetPreviewModal({
           </div>
         </header>
 
-        <div className="flex-1 relative" style={{ background: '#fff' }}>
+        <div className="flex-1 min-h-64 relative" style={{ background: '#fff' }}>
           {loading && (
             <div className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] font-bold" style={{ color: 'var(--text-mid)', background: 'var(--warm-bg)' }}>
               <Loader2 className="w-5 h-5 animate-spin" /> Loading preview…
@@ -108,7 +108,7 @@ export default function WorksheetPreviewModal({
             </a>
           )}
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap min-w-0 items-center gap-2">
             {message && <span className="text-[12.5px] font-bold" style={{ color: 'var(--green-text)' }}>{message}</span>}
             <select
               value={classId || ''}

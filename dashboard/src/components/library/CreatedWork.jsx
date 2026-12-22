@@ -1,12 +1,13 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useId, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ChevronRight, X, ZoomIn } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
 import styles from './Library.module.css';
 import { apiFetch } from '@/lib/api';
+import { previewCandidate, watchSamples } from '@/lib/materialPreviews.mjs';
 import { CATEGORIES, PAGE_SIZE, moreLabel, unitFolders, workSections } from '@/lib/createdWork.mjs';
 
 const MATERIAL_ART = {
@@ -81,6 +82,74 @@ function Folders({ folders, category }) {
   </>;
 }
 
+function SampleTable({ table }) {
+  return <table>
+    <thead><tr>{table[0].map((value, i) => <th scope="col" key={i}>{value}</th>)}</tr></thead>
+    <tbody>{table.slice(1).map((cells, r) => <tr key={r}>
+      {cells.map((value, c) => <td key={c}>{value}</td>)}
+    </tr>)}</tbody>
+  </table>;
+}
+
+function MaterialSample({ item, sample, href }) {
+  const dialog = useRef(null);
+  const heading = useId();
+  const [viewing, setViewing] = useState(false);
+  useEffect(() => {
+    if (viewing && !dialog.current.open) dialog.current.showModal();
+  }, [viewing]);
+  const picture = sample.image
+    ? <Image src={sample.image} unoptimized width={480} height={240} alt={sample.alt} />
+    : sample.table ? <SampleTable table={sample.table} /> : null;
+  return <>
+    <button type="button" className={styles.sampleButton} aria-label={'Preview ' + item.title}
+      aria-haspopup="dialog" onClick={() => setViewing(true)}>
+      <span className={styles.samplePaper} data-teaching={sample.bullets ? true : undefined} aria-hidden="true">
+        {sample.bullets
+          ? <span className={styles.miniSlide}>
+              <strong>{sample.prompt}</strong>
+              {sample.bullets.map((line, i) => <span key={i}>{line}</span>)}
+            </span>
+          : sample.table
+          ? <span className={styles.miniTable} style={{ gridTemplateColumns: 'repeat(' + sample.table[0].length + ', minmax(0,1fr))' }}>
+              {sample.table.flat().map((cell, i) => <span key={i} data-heading={i < sample.table[0].length || undefined}>{cell}</span>)}
+            </span>
+          : picture || <span className={styles.sampleText}>{sample.prompt}</span>}
+      </span>
+      <span className={styles.peek}><ZoomIn size={13} aria-hidden />Preview</span>
+    </button>
+    <dialog ref={dialog} className={styles.sampleDialog} aria-labelledby={heading}
+      onClose={() => setViewing(false)}>
+      {viewing && <>
+        <div className={styles.sampleHead}>
+          <div>
+            <p>{item.label}{item.version > 1 ? ' · Version ' + item.version : ''}</p>
+            <h3 id={heading}>{item.title}</h3>
+          </div>
+          <form method="dialog"><button type="submit" aria-label="Close preview"><X size={22} aria-hidden /></button></form>
+        </div>
+        <div className={styles.sampleBody}>
+          {sample.bullets ? <>
+            <h4>First teaching slide</h4>
+            <div className={styles.teachingSlide}>
+              <h5>{sample.prompt}</h5>
+              <ul>{sample.bullets.map((line, i) => <li key={i}>{line}</li>)}</ul>
+            </div>
+          </> : <>
+            <h4>First student question</h4>
+            <p>{sample.prompt}</p>
+          </>}
+          {picture}
+        </div>
+        <div className={styles.sampleFoot}>
+          <span>Open the material for the full layout and directions.</span>
+          <Link prefetch={false} href={href} onClick={() => dialog.current.close()}>Open material <ChevronRight size={16} aria-hidden /></Link>
+        </div>
+      </>}
+    </dialog>
+  </>;
+}
+
 function WorkList({ classId, className }) {
   const params = useSearchParams();
   const [units, setUnits] = useState([]);
@@ -92,6 +161,13 @@ function WorkList({ classId, className }) {
   const [shown, setShown] = useState({});
   const [busy, setBusy] = useState(null);
   const [message, setMessage] = useState(null);
+  const groups = useRef(null);
+  const previewView = params.toString();
+  const [samples, setSamples] = useState({});
+  // WorkList is keyed by scope. Abort old reads on every view change, including search and pagination.
+  useEffect(() => watchSamples(groups.current, classId, apiFetch, batch => {
+    setSamples(previous => ({ ...previous, ...batch }));
+  }), [classId, items, units, search, category, shown, previewView]);
   useEffect(() => {
     const controller = new AbortController();
     const query = classId ? `?${new URLSearchParams({ class_id: classId })}` : '';
@@ -197,7 +273,7 @@ function WorkList({ classId, className }) {
         {category || search.trim() ? <>No matching work. <button type="button" className="underline" onClick={clearFilters}>Clear filters</button></>
           : 'No work in this unit yet.'}
       </p>}
-      {browsing ? <Folders folders={folders} category={category} /> : <div className={styles.groups}>
+      {browsing ? <Folders folders={folders} category={category} /> : <div ref={groups} className={styles.groups}>
         {sections.map(({ id, heading, entries, hidden }) => (
           <section key={id} data-kind={id} className={styles.group}>
             <div className={styles.groupHead}>
@@ -208,10 +284,16 @@ function WorkList({ classId, className }) {
                 const href = workHref(item, classId, folder);
                 const date = item.week_start_date ? `${item.week_start_date}T12:00:00` : item.created_at;
                 const making = item.type === 'plan' && ['approved', 'generating'].includes(item.status);
-                return <li key={`${item.type}:${item.id}`} className={styles.row}>
-                  <span className={styles.materialArt} data-category={item.category}>
-                    <Image src={`/icons/${MATERIAL_ART[item.label] || MATERIAL_ART[item.category] || 'document.png'}`} width={42} height={42} alt="" />
-                  </span>
+                const candidate = previewCandidate(item);
+                const sample = candidate && samples[item.id];
+                const loadSample = candidate && sample === undefined;
+                return <li key={`${item.type}:${item.id}`} className={styles.row}
+                  data-sample-id={loadSample ? item.id : undefined}
+                  data-sample-version={loadSample ? item.version : undefined}>
+                  {sample ? <MaterialSample item={item} sample={sample} href={href} />
+                    : <span className={styles.materialArt} data-category={item.category}>
+                      <Image src={`/icons/${MATERIAL_ART[item.label] || MATERIAL_ART[item.category] || 'document.png'}`} width={42} height={42} alt="" />
+                    </span>}
                   <div className="min-w-0 flex-1">
                     <p className="break-words text-sm font-semibold text-[var(--text-dark)]">{item.title}</p>
                     <p className="mt-0.5 text-xs text-[var(--text-mid)]">

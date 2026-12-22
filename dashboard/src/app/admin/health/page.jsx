@@ -26,7 +26,6 @@ export default function AdminHealth() {
     { label: 'Database', ...health.database },
     { label: 'Storage (MinIO/S3)', ...health.storage },
     { label: 'OpenAI API', ...health.openai },
-    { label: 'Anthropic API', ...health.anthropic },
     { label: 'Gemini API', ...health.gemini },
     { label: 'AWS Bedrock', ...health.bedrock },
     { label: 'Google sign-in', ...health.google_signin },

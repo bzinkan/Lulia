@@ -30,12 +30,15 @@ chooser is offered the photos the week's words name or touch, a photo figure is 
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.image_usage import get_image_client, image_call, image_enabled, image_review
+from src.lms_agents.tools.llm_usage import usage_context
+
+from src.lms_agents.tools.model_roles import model_for
 import base64
 import io
 import json
 import logging
 import math
-import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
@@ -82,6 +85,21 @@ def day_key(value: Any) -> str:
 
 def takes(template_id: Any) -> bool:
     return str(template_id or "") in TAKES
+
+
+def previous_review(mode, day, previous):
+    """A unit warm-up reviews the preceding lesson when both days belong to this package."""
+    topic = (day.get("warm_up_review") or {}).get("topic")
+    if (mode in ("lesson", "unit") and previous and topic
+            and all((d.get("package_request") or {}).get("mode") == mode for d in (previous, day))
+            and topic == (previous.get("topic") or previous.get("title"))):
+        return previous
+    return None
+
+
+def prints_diagram(template, variant=None):
+    return ((takes(template) or template in ("student_slides", "challenge", "fluency"))
+            and (not variant or takes(variant) or variant in ("student_slides", "challenge", "fluency")))
 
 
 def _kind(order: dict) -> str:
@@ -268,11 +286,11 @@ def settle(raw: Any, days: Any, *, hide=None, photos: Iterable[str] = ()) -> lis
 
 def choose(days: dict[str, dict], grade: Any, subject: Any, *, client=None, hide=None) -> list[dict]:
     """The week's figures, chosen in one call and settled by code. [] when nothing usable came back."""
-    from src.lms_agents.crews.assignment_crew import SONNET, _call_claude, _get_client
+    from src.lms_agents.crews.assignment_crew import _call_claude, _get_client
 
     client = client or _get_client()
     photos = photos_for(days)
-    text = _call_claude(client, SONNET, _SYSTEM, prompt(days, grade, subject, photos), max_tokens=2500)
+    text = _call_claude(client, model_for("visual_planning"), _SYSTEM, prompt(days, grade, subject, photos), max_tokens=2500)
     figures = settle(_json(text), days, hide=hide, photos=photos)
     return figures if len(figures) >= 1 else []
 
@@ -296,10 +314,11 @@ def _ask_pair(client, model: str, first: bytes, second: bytes, text: str) -> Opt
     from src.lms_agents.tools.claude_client import response_text
     from src.lms_agents.tools.ocr_processor import _image_block
 
-    response = client.messages.create(model=model, max_tokens=700, messages=[{"role": "user", "content": [
-        {"type": "text", "text": "Picture 1:"}, _image_block(first, model, "high"),
-        {"type": "text", "text": "Picture 2:"}, _image_block(second, model, "high"),
-        {"type": "text", "text": text}]}])
+    with usage_context(operation="verification"):
+        response = client.messages.create(model=model, max_tokens=700, messages=[{"role": "user", "content": [
+            {"type": "text", "text": "Picture 1:"}, _image_block(first, model, "high"),
+            {"type": "text", "text": "Picture 2:"}, _image_block(second, model, "high"),
+            {"type": "text", "text": text}]}])
     return _json(response_text(response))
 
 
@@ -343,7 +362,7 @@ def _edit(image_client, raw: bytes, change: str) -> bytes:
 
     source = io.BytesIO(raw)
     source.name = "figure.png"
-    result = image_client.images.edit(model=slide_artwork.MODEL, image=source, n=1, size="1024x1024", quality="high",
+    result = image_call(image_client.images.edit, "image_edit", model=slide_artwork.MODEL, image=source, n=1, size="1024x1024", quality="high",
                                       prompt=_EDIT.format(change=change.rstrip(".")))
     return base64.b64decode(result.data[0].b64_json)
 
@@ -368,15 +387,17 @@ def _draw_pair(base: dict, afters: list[dict], band: str, *, client, image_clien
     for attempt in range(2):
         if not may_paint():
             return {}
-        try:
-            raw = sd._paint(image_client, text)
-        except Exception as exc:  # noqa: BLE001 - a refusal is common; one more try
-            log.warning("[WeekFigures] Sunburst could not paint %s (%s)", base["letter"], type(exc).__name__)
-            continue
-        trimmed, _, _ = sd.trim(raw)
-        if sd.look(client, trimmed, req)["ok"]:
-            break
-        log.info("[WeekFigures] figure %s did not pass its check (painting %d)", base["letter"], attempt + 1)
+        with image_review(attempt) as review:
+            try:
+                raw = sd._paint(image_client, text)
+            except Exception as exc:  # noqa: BLE001 - a refusal is common; one more try
+                log.warning("[WeekFigures] Sunburst could not paint %s (%s)", base["letter"], type(exc).__name__)
+                continue
+            trimmed, _, _ = sd.trim(raw)
+            if sd.look(client, trimmed, req)["ok"]:
+                review.accepted = True
+                break
+            log.info("[WeekFigures] figure %s did not pass its check (painting %d)", base["letter"], attempt + 1)
     else:
         return {}
     edited: dict[str, bytes] = {}
@@ -384,18 +405,20 @@ def _draw_pair(base: dict, afters: list[dict], band: str, *, client, image_clien
         for attempt in range(2):
             if not may_paint():
                 break
-            try:
-                second = _edit(image_client, raw, after["change"])
-            except Exception as exc:  # noqa: BLE001
-                log.warning("[WeekFigures] Sunburst could not change %s into %s (%s)", base["letter"], after["letter"],
-                            type(exc).__name__)
-                continue
-            first_t, second_t = (t[0] for t in _trim_together([raw, second]))
-            got = _ask_pair(client, judge, first_t, second_t, _PAIR.format(change=after["change"], show=after["show"])) or {}
-            if got.get("same") is True and got.get("shows_it") is True and got.get("has_writing") is False:
-                edited[after["letter"]] = second
-                break
-            log.info("[WeekFigures] figure %s did not pass its check (%s)", after["letter"], _clean(got.get("problem"), 120))
+            with image_review(attempt) as review:
+                try:
+                    second = _edit(image_client, raw, after["change"])
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("[WeekFigures] Sunburst could not change %s into %s (%s)", base["letter"], after["letter"],
+                                type(exc).__name__)
+                    continue
+                first_t, second_t = (t[0] for t in _trim_together([raw, second]))
+                got = _ask_pair(client, judge, first_t, second_t, _PAIR.format(change=after["change"], show=after["show"])) or {}
+                if got.get("same") is True and got.get("shows_it") is True and got.get("has_writing") is False:
+                    review.accepted = True
+                    edited[after["letter"]] = second
+                    break
+                log.info("[WeekFigures] figure %s did not pass its check (%s)", after["letter"], _clean(got.get("problem"), 120))
     letters = [base["letter"], *edited]
     pictures = _trim_together([raw, *edited.values()])
     keys = {base["letter"]: base_key, **{a["letter"]: k for a, k in zip(afters, after_keys)}}
@@ -439,15 +462,14 @@ def _paint_figures(figures: list[dict], grade: Any, teacher_id: Optional[str], *
     """{letter: {key, w, h}} for the drawn figures Sunburst could paint and the judge passed."""
     from src.lms_agents.tools import science_drawings as sd
 
-    if not os.environ.get("OPENAI_API_KEY") and image_client is None:
+    if not image_enabled() and image_client is None:
         report["why"] = "off"
         return {}
     try:
         from src.lms_agents.tools.claude_client import get_client, llm_api_key
         client = client or get_client(api_key=llm_api_key())
         if image_client is None:
-            from openai import OpenAI
-            image_client = OpenAI(timeout=120, max_retries=0)
+            image_client = get_image_client(timeout=120)
     except Exception as exc:  # noqa: BLE001
         log.warning("[WeekFigures] nothing could be drawn (%s)", type(exc).__name__)
         report["why"] = "failed"
@@ -455,8 +477,8 @@ def _paint_figures(figures: list[dict], grade: Any, teacher_id: Optional[str], *
     band = sd.band_of(grade)
     may_paint = sd._limiter(teacher_id)
     bases = [f for f in figures if f["job"] != "after"]
-    from src.lms_agents.tools.llm_usage import current_context, usage_context
-    context = {**current_context(), "agent": AGENT}
+    from src.lms_agents.tools.llm_usage import current_context
+    context = {**current_context(), "agent": AGENT, "teacher_id": teacher_id}
 
     def one(base: dict) -> dict[str, dict]:
         afters = [f for f in figures if f.get("of") == base["letter"]]
@@ -542,7 +564,6 @@ def ensure_for_plan(plan_id: str, *, client=None, image_client=None) -> dict:
     so a job step run again (Inngest retries) neither asks again nor paints again. Returns a short summary. Never
     raises: the week is made either way, with fewer figures or none."""
     from src.lms_agents.tools.google_integration_sync import transaction
-    from src.lms_agents.tools.llm_usage import usage_context
 
     try:
         with transaction() as cur:
@@ -571,14 +592,21 @@ def ensure_for_plan(plan_id: str, *, client=None, image_client=None) -> dict:
 def items_of(plan_data: Any) -> list[dict]:
     block = plan_data.get(FIELD) if isinstance(plan_data, dict) else None
     items = block.get("items") if isinstance(block, dict) else None
-    return [f for f in items or [] if _usable(f)]
+    usable = [f for f in items or [] if _usable(f)]
+    if isinstance(block, dict) and block.get("source") == "library" and len(usable) != len(items or []):
+        raise ValueError("A shared diagram is unavailable. Review the lesson before building.")
+    return usable
 
 
 def _usable(f: Any) -> bool:
     from src.lms_agents.tools import science_drawings as sd
     from src.lms_agents.tools import specimen_photos
-    return (isinstance(f, dict) and str(f.get("letter") or "") in LETTERS and bool(f.get("caption"))
-            and (specimen_photos.is_id(f.get("photo")) if f.get("photo") else bool(sd._KEY.match(str(f.get("key") or "")))))
+    if not isinstance(f, dict) or f.get("letter") not in tuple(LETTERS) or not f.get("caption"):
+        return False
+    if f.get("diagram"):
+        from src.lms_agents.tools.week_diagrams import uri
+        return not f.get("photo") and bool(uri(f))
+    return specimen_photos.is_id(f.get("photo")) if f.get("photo") else bool(sd._KEY.match(str(f.get("key") or "")))
 
 
 def is_photo(f: Any) -> bool:
@@ -588,7 +616,7 @@ def is_photo(f: Any) -> bool:
 def for_day(plan_data: Any, day: Any) -> list[dict]:
     """The figures a day's materials print, in letter order, as a work order carries them."""
     day = day_key(day)
-    return [{k: f[k] for k in ("letter", "caption", "show", "job", "key", "photo", "w", "h", "of") if k in f}
+    return [{k: f[k] for k in ("letter", "caption", "show", "job", "key", "photo", "w", "h", "of", "diagram", "display") if k in f}
             for f in items_of(plan_data) if day in (f.get("days") or [])]
 
 
@@ -604,7 +632,7 @@ def attach(content: Any, work_order: Optional[dict]) -> Any:
     """The content with its work order's figures on it (code's copy, never the writer's). Unchanged without any."""
     figures = [f for f in (work_order or {}).get(FIELD) or [] if _usable(f)]
     if isinstance(content, dict) and figures:
-        content[FIELD] = [{k: f[k] for k in ("letter", "caption", "show", "key", "photo", "w", "h", "of") if k in f}
+        content[FIELD] = [{k: f[k] for k in ("letter", "caption", "show", "key", "photo", "w", "h", "of", "diagram", "display") if k in f}
                           for f in figures]
     return content
 
@@ -755,6 +783,9 @@ def plates_html(figures: list[dict], *, size: str = "sheet", note: bool = True, 
             credit = specimen_photos.credit(f["photo"])
             if not credit:
                 continue
+        elif f.get("diagram"):
+            from src.lms_agents.tools.week_diagrams import uri
+            colour_uri, ink = uri(f), uri(f, ink=True)
         else:
             colour_uri = sd.picture_uri(f["key"])
             ink = sd.picture_uri(f["key"], ink=True) or colour_uri
@@ -793,22 +824,51 @@ def content_plates(content: Any, *, size: str = "sheet", colour: bool = False) -
 def question_art(content: Any, text: Any) -> str:
     """The figures a question names, side by side with their letters (and a photo's credit), as one base64 JPEG for a
     slide or a Google Form. "" when it names none."""
-    return _side_by_side(named(content, text)[:MAX_PER_DAY])
+    return compose_figures(named(content, text)[:MAX_PER_DAY])[0]
 
 
 def sheet_art(content: Any) -> bytes:
     """Every figure the material prints, in grey with its letter and caption (and a photo's credit), as one JPEG for
     a Word copy. b"" when it has none."""
-    art = _side_by_side(of_content(content)[:MAX_PER_DAY], ink=True)
+    art, _ = compose_figures(of_content(content)[:MAX_PER_DAY], ink=True)
     return base64.b64decode(art) if art else b""
 
 
-def _side_by_side(shown: list[dict], *, ink: bool = False) -> str:
+def _caption_lines(draw, text, font, width, rows):
+    """Wrap paired specimen captions below their labels. Always fit the final visible line."""
+    lines = []
+    rest = text.strip()
+    while rest:
+        edge = 0
+        for end in range(1, len(rest) + 1):
+            if draw.textlength(rest[:end], font=font) > width:
+                break
+            edge = end
+        if edge == len(rest):
+            lines.append(rest)
+            break
+        if not edge:
+            raise ValueError("The caption column is too narrow")
+        if len(lines) + 1 == rows:
+            while edge and draw.textlength(rest[:edge] + "…", font=font) > width:
+                edge -= 1
+            lines.append(rest[:edge].rstrip() + "…")
+            break
+        space = rest.rfind(" ", 0, edge + 1)
+        if space > 0:
+            edge = space
+        lines.append(rest[:edge])
+        rest = rest[edge:].lstrip()
+    return lines
+
+
+def compose_figures(shown: list[dict], *, ink: bool = False) -> tuple[str, list[tuple[str, str, str]]]:
+    """JPEG and the letters, captions and credits actually drawn, in left-to-right order."""
     from src.lms_agents.tools import science_drawings as sd
     from src.lms_agents.tools import specimen_photos
 
     if not shown:
-        return ""
+        return "", []
     try:
         from PIL import Image, ImageDraw
 
@@ -817,28 +877,50 @@ def _side_by_side(shown: list[dict], *, ink: bool = False) -> str:
             credit = specimen_photos.credit(f["photo"]) if is_photo(f) else ""
             if is_photo(f):
                 raw = specimen_photos.raw(f["photo"], ink=ink) if credit else b""
+            elif f.get("diagram"):
+                from src.lms_agents.tools.week_diagrams import uri
+                data = uri(f, ink=ink)
+                raw = base64.b64decode(data.split(",", 1)[1]) if data else b""
             else:
                 raw = sd._read(f["key"])
                 raw = sd._ink(raw) if raw and ink else raw
             if raw:
                 with Image.open(io.BytesIO(raw)) as im:
-                    im = im.convert("RGB")
+                    if f.get("diagram"):
+                        # The line drawing uses a transparent background. Flatten onto paper for JPEG exports.
+                        layer = im.convert("RGBA")
+                        im = Image.new("RGB", layer.size, "white")
+                        im.paste(layer, mask=layer.getchannel("A"))
+                    else:
+                        im = im.convert("RGB")
                     im.thumbnail((640, 460))
                     pictures.append((f, im.copy(), credit))
         if not pictures:
-            return ""
-        bold, plain, small = _font(26, bold=True), _font(22), _font(17)
+            return "", []
+        # Two photographs share the same screen width as one. Enlarge the
+        # identifiers before downsampling, keeping credits legible and uncropped.
+        pair = not ink and len(pictures) == 2 and all(credit for _, _, credit in pictures)
+        bold, plain, small = ((_font(54, bold=True), _font(34), _font(26)) if pair
+                              else (_font(26, bold=True), _font(22), _font(17)))
         measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
         # A photo's credit goes with it into a slide, a Form or a Word copy, never cut short (Phase 177).
-        slots = [max(im.width, int(measure.textlength(credit, font=small)) + 4 if credit else 0)
+        slots = [max(im.width, 540 if pair else 0, int(measure.textlength(credit, font=small)) + 4 if credit else 0)
                  for _, im, credit in pictures]
         top = max(im.height for _, im, _ in pictures)
         gap, label_h, pad = 40, 56 + (30 if any(c for *_, c in pictures) else 0), 16
+        captions = {}
+        if pair:
+            for (f, _, _), slot in zip(pictures, slots):
+                label = f"Figure {f['letter']}  "
+                if measure.textlength(label, font=bold) + measure.textlength(f["caption"], font=plain) > slot:
+                    captions[f["letter"]] = _caption_lines(measure, f["caption"], plain, slot, 3)
+            label_h = 122 + 44 * max(map(len, captions.values()), default=0)
         width = sum(slots) + gap * (len(pictures) - 1) + 2 * pad
         height = top + label_h + 2 * pad
         sheet = Image.new("RGB", (width, height), "white")
         draw = ImageDraw.Draw(sheet)
         x = pad
+        printed = []
         for (f, im, credit), slot in zip(pictures, slots):
             sheet.paste(im, (x + (slot - im.width) // 2, pad))
             y = pad + top + 10
@@ -846,18 +928,25 @@ def _side_by_side(shown: list[dict], *, ink: bool = False) -> str:
             draw.text((x, y), label, fill=(40, 40, 40) if ink else (150, 60, 40), font=bold)
             lw = draw.textlength(label + "  ", font=bold)
             caption = f["caption"]
-            while caption and lw + draw.textlength(caption, font=plain) > slot + gap - 8:
-                caption = caption[:-2].rstrip() + "…" if len(caption) > 2 else ""
-            draw.text((x + lw, y + 3), caption, fill=(40, 40, 40), font=plain)
+            if lines := captions.get(f["letter"]):
+                for i, line in enumerate(lines):
+                    draw.text((x, y + 68 + 44 * i), line, fill=(40, 40, 40), font=plain)
+                caption = " ".join(lines)
+            else:
+                while caption and lw + draw.textlength(caption, font=plain) > slot + gap - 8:
+                    caption = caption[:-2].rstrip() + "…" if len(caption) > 2 else ""
+                draw.text((x + lw, y + (18 if pair else 3)), caption, fill=(40, 40, 40), font=plain)
             if credit:
-                draw.text((x, y + 36), credit, fill=(95, 95, 95), font=small)
+                offset = label_h - 52 if pair else 36
+                draw.text((x, y + offset), credit, fill=(65, 65, 65) if pair else (95, 95, 95), font=small)
+            printed.append((f["letter"], caption, credit))
             x += slot + gap
         buf = io.BytesIO()
         sheet.save(buf, format="JPEG", quality=86, optimize=True)
-        return base64.b64encode(buf.getvalue()).decode("ascii")
+        return base64.b64encode(buf.getvalue()).decode("ascii"), printed
     except Exception as exc:  # noqa: BLE001 - a question without its picture still reads
         log.warning("[WeekFigures] figures could not be put together (%s)", type(exc).__name__)
-        return ""
+        return "", []
 
 
 def _font(size: int, *, bold: bool = False):

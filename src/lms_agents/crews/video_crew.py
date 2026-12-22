@@ -3,6 +3,7 @@ Video Crew — generates educational videos from assignment content.
 
 Pipeline: Script Agent → TTS → Slide Renderer → Video Assembler → Storage
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -10,7 +11,6 @@ import os
 import re
 from uuid import uuid4
 
-import anthropic
 from psycopg2.extras import Json
 
 from src.lms_agents.tools import storage
@@ -25,9 +25,7 @@ from src.lms_agents.tools.video_slide_renderer import render_slide
 from src.lms_agents.tools.video_assembler import assemble_video, generate_thumbnail
 
 log = logging.getLogger(__name__)
-SONNET = os.environ.get("ANTHROPIC_VIDEO_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-)
+SONNET = model_for("video")
 
 
 def run_video_script_agent(

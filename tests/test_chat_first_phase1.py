@@ -135,9 +135,7 @@ class ScriptedClaude:
         self.calls.append({"kind": kind, "model": model, "system": system, "user": user})
         queue = self.edits if kind == "edit" else self.checks
         if not queue:
-            if kind == "check":
-                return json.dumps({"results": []})
-            raise AssertionError("no scripted edit response left")
+            raise AssertionError(f"no scripted {kind} response left")
         return queue.pop(0)
 
     def edit_calls(self):
@@ -274,6 +272,66 @@ def test_refine_changes_only_the_named_questions(stored, monkeypatch):
     assert "<svg" in out["student_html"] and "Answer Key" in out["answer_key_html"] and "3/4" in out["answer_key_html"]
 
 
+def test_support_reduction_keeps_retained_ids_through_review_and_key(stored, monkeypatch):
+    from types import SimpleNamespace
+    from src.lms_agents.tools import accommodation_engine
+
+    source = _row(_content(4))
+    original = source["content_json"]
+    for n, q in enumerate(original["questions"], 1):
+        q.update(points=n, skill=f"skill {n}")
+        source["answer_key"]["answer_key"][n - 1]["points"] = n
+    source["answer_key"]["total_points"] = 10
+    adapted = copy.deepcopy(original)
+    adapted["questions"] = adapted["questions"][1::2]
+    adapted["questions"][0].update(question_text="Which is nearer to one, 5/6 or 7/8?", points=1,
+                                   standard_code="4.NF.A.1", skill="wrong")
+    fake = ScriptedClaude([adapted], [_all_ok(adapted["questions"][:1])])
+    monkeypatch.setattr(refiner, "_call_claude", fake)
+    monkeypatch.setattr(accommodation_engine, "get_profile", lambda *_: {
+        "modifications": {"reduce_questions_pct": 50, "simplify_language": True}})
+    reviewed = []
+
+    def check(**kwargs):
+        reviewed.extend(json.loads(kwargs["messages"][0]["content"])["adapted"]["questions"])
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(
+            {"supports_ok": True, "verified_numbers": [2, 4]}))])
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=check))
+    out = refiner.refine_assignment(source, TEACHER_ID, "Apply supports", profile_id="support", client=client)
+    assert out["applied"] and out["changed_questions"] == [2] and out["removed_questions"] == [1, 3]
+    _, _, saved, rubric, _ = _inserted(stored)
+    assert reviewed == saved["questions"]
+    assert [(q["question_number"], q["skill"], q["standard_code"], q["points"]) for q in reviewed] == [
+        (2, "skill 2", "4.NF.A.2", 2), (4, "skill 4", "4.NF.A.1", 4)]
+    assert [(q["question_number"], q["points"]) for q in rubric["answer_key"]] == [(2, 2), (4, 4)]
+    assert rubric["total_points"] == 6
+    assert saved["questions"][1]["visual"] == original["questions"][3]["visual"]
+
+
+def test_support_uses_source_number_for_matching_stems_and_reduced_choices():
+    old = _content(3)
+    old["questions"][0]["options"] = ["3/4", "2/3", "1/2"]
+    old["questions"][2] = dict(old["questions"][0], question_number=3, skill="different skill")
+    old["questions"][1]["options"] = ["5/6", "7/8", "1/2"]
+    new = {"questions": [old["questions"][0], dict(old["questions"][1], options=["5/6", "7/8"])]}
+    intent = refiner.parse_intent("Apply supports", "worksheet", 3, profile_id="support")
+    saved, diff, errors = refiner.normalize_and_check(old, new, intent)
+    assert not errors and diff.changed == [2] and diff.removed == [3]
+    assert saved["questions"] == new["questions"]
+    key = refiner.rebuild_rubric(_rubric(old), old, saved, diff, preserve_numbers=True)
+    assert key["answer_key"][0]["points"] == 2 and key["answer_key"][0]["scoring_notes"] == "show work"
+
+
+@pytest.mark.parametrize("numbers", [(1, 2), (2, 2), (None, 4)])
+def test_support_reduction_rejects_renumbered_or_ambiguous_questions(numbers):
+    old = _content(4)
+    new = {"questions": [dict(q, question_number=n) for q, n in zip(old["questions"][1::2], numbers)]}
+    intent = refiner.parse_intent("Apply supports", "worksheet", 4, profile_id="support")
+    _, _, errors = refiner.normalize_and_check(old, new, intent)
+    assert errors and "number" in str(errors)
+
+
 def test_refine_rejects_changes_to_questions_the_teacher_did_not_name(stored, monkeypatch):
     content = _content(6)
     sloppy = copy.deepcopy(content)
@@ -336,6 +394,55 @@ def test_template_switch_to_packet_extends(stored, monkeypatch):
 # ---------------------------------------------------------------------------
 # 4. A wrong changed answer is caught; the sheet stays as it was
 # ---------------------------------------------------------------------------
+def test_missing_verdict_retries_then_leaves_version_and_key_untouched(stored, monkeypatch):
+    content = _content(6)
+    edited = copy.deepcopy(content)
+    edited["questions"][1].update({"question_text": "Which is greater, 1/2 or 3/4?", "answer": "3/4"})
+    fake = ScriptedClaude([edited, edited], ["", {"results": []}])
+    monkeypatch.setattr(refiner, "_call_claude", fake)
+    out = refiner.refine_assignment(_row(content), TEACHER_ID, "make question 2 easier", client=object())
+    assert not out["applied"] and out["version"] == 1 and out["assignment_id"] == ASSIGNMENT_ID
+    assert len(fake.check_calls()) == 2 and "key check" in out["note"]
+    assert not [sql for sql, _ in stored if "INSERT" in sql]
+
+
+@pytest.mark.parametrize("reply", [
+    "no answer", {}, {"results": {}}, {"results": [None]},
+    '{"results":[{"question_number":1,"correct":true}]',
+    '{"results":[{"question_number":1,"correct":false,"correct":true}]}',
+    '{"results":[],"results":[{"question_number":1,"correct":true}]}',
+    {"results": [{"correct": True}]},
+    {"results": [{"question_number": 1}]},
+    {"results": [{"question_number": 1, "correct": "true"}]},
+    {"results": [{"question_number": 1, "correct": 1}]},
+    {"results": [{"question_number": 1, "correct": True}] * 2},
+    {"results": [{"question_number": 1, "correct": True}, {"question_number": 1, "correct": False}]},
+    {"results": [{"question_number": 1, "correct": True}, {"question_number": 9, "correct": True}]},
+    *[{"results": [{"question_number": number, "correct": True}]} for number in (True, 1.0, "1", 0, -1, 2, [])],
+])
+def test_plain_verdict_requires_one_boolean_for_each_integer_question_id(monkeypatch, reply):
+    monkeypatch.setattr(refiner, "_call_claude", ScriptedClaude([], [reply]))
+    result = refiner.check_changed_answers(object(), _content(1)["questions"], "4", "Math")
+    assert not result["ok"] and result["problems"] and result["checked"] == 0 and result["incomplete"]
+
+
+def test_plain_verdict_reports_only_received_checks_and_sends_scoring_details(monkeypatch):
+    questions = [_content(4)["questions"][i] for i in (1, 3)]
+    questions[0].update(options=["A", "B", "C"], criteria=[{"points": 2, "description": "Explain"}], points=2)
+    fake = ScriptedClaude([], [_all_ok(questions[1:]), _all_ok(questions[::-1])])
+    monkeypatch.setattr(refiner, "_call_claude", fake)
+    missing = refiner.check_changed_answers(object(), questions, "4", "Math")
+    assert not missing["ok"] and missing["checked"] == 1 and missing["incomplete"]
+    assert [p["question_number"] for p in missing["problems"]] == [2]
+    payload, _ = json.JSONDecoder().raw_decode(fake.check_calls()[0]["user"].split("QUESTIONS:\n", 1)[1])
+    for key in ("options", "criteria", "points"):
+        assert payload[0][key] == questions[0][key]
+    complete = refiner.check_changed_answers(object(), questions, "4", "Math")
+    assert complete == {"ok": True, "checked": 2, "problems": []}
+    assert refiner.check_changed_answers(object(), [], "4", "Math") == {"ok": True, "checked": 0, "problems": []}
+    assert len(fake.check_calls()) == 2
+
+
 def test_wrong_changed_answer_is_caught_and_nothing_is_stored(stored, monkeypatch):
     content = _content(6)
     edited = copy.deepcopy(content)
@@ -471,7 +578,7 @@ def test_modification_instructions_use_structured_visuals_for_refine():
     assert not any("[DRAWING]" in line for line in structured) and any("`visual`" in line for line in structured)
     assert any("grade 2" in line for line in structured)      # 4 - 2
     assert modification_instructions({"modifications": {}}) == []
-    assert any("grade -1" in line for line in modification_instructions(DEFAULT_PROFILES["ell_beginner"], "1"))
+    assert any("one action" in line for line in modification_instructions(DEFAULT_PROFILES["ell_beginner"], "1"))
 
 
 def test_render_python_view_folds_the_key_without_mutating_content():

@@ -105,7 +105,7 @@ def reading_pages(sources: list[dict], *, max_chars: int = 600, max_units: int =
 # characters of a heading that still takes one line. The deck's sizes are its grade band's (.passage-text in
 # slide_html_builder: 46, 38, 32 and 28 px on a 1920 px slide), measured in Chromium with each band's look,
 # whose fonts are wider than the fallbacks, and kept about 15% under what fit so a wider text and the
-# paragraph numbers still fit. Student slides set every grade's reading at 17 pt (student_slides._reading_text).
+# paragraph numbers still fit. Student slides paginate at 17 pt and enlarge shorter readings after pagination.
 SLIDE_TEXT = {"k2": (58, 8, 36), "g35": (72, 12, 44), "g68": (86, 14, 52), "g912": (98, 15, 60),
               "student": (88, 13, 64)}
 

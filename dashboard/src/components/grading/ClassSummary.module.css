@@ -25,6 +25,40 @@
 .waiting { background: #fef3c7; border: 1px solid #f2d58a; }
 .waiting p { flex: 1 1 260px; }
 .good { background: #e3f0e9; border: 1px solid #bfdccd; }
+.plan {
+  display: grid; justify-items: start; gap: 10px; margin-top: 14px;
+  padding: clamp(12px, 2vw, 18px); border-radius: 14px;
+  background: #eff5eb; border: 1px solid #c9dcca; color: #193f33;
+}
+.plan > *, .steps li > * { min-width: 0; max-width: 100%; }
+.plan label, .comparison dt { font-weight: 800; }
+.plan select {
+  display: block; margin-top: 4px; padding: 8px 10px; max-width: 100%;
+  background: #fff; border: 1px solid #8aa994; border-radius: 10px;
+}
+.origin { color: #255248; text-decoration: underline; text-underline-offset: 3px; font-weight: 700; }
+.steps { padding: 0; list-style: none; }
+.steps li { display: flex; gap: 10px; padding-block: 5px; }
+.steps b { flex: 0 0 48px; }
+.comparison { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; }
+.comparison > div {
+  flex: 1 1 180px; border-radius: 10px; background: white; padding: 10px 12px;
+}
+.comparison > div { min-width: 0; flex-basis: 230px; }
+.comparison dt { color: var(--text-mid); font-size: 13px; }
+.comparison dd { margin: 2px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.comparison .ratio { font-size: 13px; line-height: 1.4; }
+.comparison b { display: block; font-size: 27px; color: #184e40; }
+.track, .track span { display: block; height: 12px; border-radius: 6px; print-color-adjust: exact; }
+.track { margin: 10px 0; background: #e5eae4; }
+.track span { background: #23624d; }
+.comparison > div:first-child .track span { background: #766040; }
+@media (forced-colors: active) {
+  .track { outline: 1px solid CanvasText; }
+  .track span { border-block: 6px solid Highlight; }
+}
+.plan .action, .plan .retry { min-height: 42px; cursor: pointer; }
+.plan button:disabled { cursor: wait; }
 .block, .legend { margin-top: 18px; }
 .sectionHead { justify-content: space-between; }
 .pattern {
@@ -87,6 +121,7 @@
 .questionLinks a, .skill .action { color: var(--action-terracotta); border: 1px solid var(--border); border-radius: 10px; font-weight: 700; }
 .questionLinks a { padding: 5px 9px; min-width: 30px; text-align: center; }
 .skill a:hover { background: var(--warm-card); text-decoration: underline; }
+.paperChecks { display: grid; gap: 6px; justify-items: start; }
 .choice { grid-column: 1 / -1; margin-top: 4px; font-size: 13px; color: var(--text-mid); }
 .question:target, .compact:target { scroll-margin-top: 100px; background: #fff1db; border-radius: 10px; }
 @media (min-width: 760px) {
@@ -97,6 +132,6 @@
 }
 @media (max-width: 700px) {
   .question, .compact { grid-template-columns: 25px minmax(0,1fr); }
-  .question > .disclosure, .compact > .disclosure { grid-column: 2; }
+  .paperChecks { grid-column: 2; }
   .number { width: 25px; height: 25px; }
 }

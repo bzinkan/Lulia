@@ -53,6 +53,21 @@ def _text_of(data: bytes) -> str:
 # ---------------------------------------------------------------------------
 # Word
 # ---------------------------------------------------------------------------
+def test_word_drawing_response_keeps_space_above_the_footer():
+    from docx import Document
+    row = _row(questions=[dict(question_number=1, question_type="short_answer",
+                               question_text="Sketch a garden of 21 square meters.")],
+               content={"scaffolds": {}}, key_corrections={})
+    assert sheet_parts(row, "student")["groups"][0]["questions"][0]["write_lines"] >= 4
+    doc = Document(io.BytesIO(assignment_docx.build_docx_bytes(row, "student", pictures=False)))
+    section = doc.sections[0]
+    assert section.bottom_margin.inches - section.footer_distance.inches >= 0.49
+    start = next(i for i, p in enumerate(doc.paragraphs) if "Sketch a garden" in p.text)
+    assert [p.paragraph_format.keep_with_next for p in doc.paragraphs[start:start + 5]] == [
+        True, True, True, True, None]
+    assert ".w3" in assignment_docx.docx_key("garden", row, "student")
+
+
 def test_the_word_file_holds_the_sheet_and_the_key_only_on_the_key():
     student = sheet_parts(_row(), "student")
     questions = student["groups"][0]["questions"]
@@ -300,7 +315,13 @@ class FakeGoogle:
         if "upload/drive" in url:
             return {"id": f"file{len(self.calls)}", "webViewLink": f"https://docs.google.com/document/d/file{len(self.calls)}/edit"}
         if url.endswith("/forms"):
+            from tests.form_recorder import Draft
+            self.draft = Draft("form1", kwargs["json"]["info"])
             return {"formId": "form1", "responderUri": "https://docs.google.com/forms/d/e/form1/viewform"}
+        if method == "GET":
+            return self.draft.get()
+        if url.endswith(":batchUpdate"):
+            self.draft.apply(kwargs["json"]["requests"])
         return {}
 
 
@@ -330,7 +351,7 @@ def test_a_teacher_without_drive_is_asked_to_connect(owner, drive_on):
     assert r.status_code == 409 and r.json()["detail"]["code"] == "disconnected"
 
 
-def test_saving_a_doc_and_a_form_lands_in_drive_once_and_the_form_link_reaches_classroom(owner, drive_on, monkeypatch):
+def test_saving_a_doc_and_a_form_lands_in_drive_once_and_keeps_the_draft_out_of_classroom(owner, drive_on, monkeypatch):
     from fastapi.testclient import TestClient
     from src.lms_agents.main import app
     from src.lms_agents.tools import google_integration_sync as sync
@@ -354,7 +375,9 @@ def test_saving_a_doc_and_a_form_lands_in_drive_once_and_the_form_link_reaches_c
     assert batch[0]["updateSettings"]["settings"]["quizSettings"]["isQuiz"] is True
     with sync.transaction() as cur:
         material = sync._load_material(cur, a["teacher_id"], aid)
-    assert sync._student_link(material) == "https://docs.google.com/forms/d/e/form1/viewform"
+    assert form.json()["draft"] and not form.json()["verification_pending"]
+    assert sync._student_link(material) is None
+    assert not any(u.endswith(":setPublishSettings") for _, u, _ in drive_on.calls)
 
     stranger = client.post("/api/v1/google-exports", headers=_auth(b), json={"kind": "doc", "assignment_id": aid})
     assert stranger.status_code == 404

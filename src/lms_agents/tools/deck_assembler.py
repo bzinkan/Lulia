@@ -48,8 +48,14 @@ def images_to_pdf_bytes(png_paths: list[str]) -> bytes:
     return buf.getvalue()
 
 
+def set_picture_description(shape, description: str) -> None:
+    """Write the Office picture's alternative text, separately from the speaker notes."""
+    if description:
+        shape._element.xpath("./p:nvPicPr/p:cNvPr")[0].set("descr", description)
+
+
 def images_to_pptx(png_paths: list[str], out_path: str, title: str = "",
-                   notes: list[str] | None = None) -> str:
+                   notes: list[str] | None = None, *, descriptions: list[str] | None = None) -> str:
     """Pack PNG slides into a 16:9 PPTX, each slide a single full-bleed image.
     `notes[i]`, when given, becomes slide i's speaker notes (the teacher deck)."""
     from pptx import Presentation
@@ -63,7 +69,9 @@ def images_to_pptx(png_paths: list[str], out_path: str, title: str = "",
     blank = prs.slide_layouts[6]  # fully blank layout
     for i, p in enumerate(png_paths):
         slide = prs.slides.add_slide(blank)
-        slide.shapes.add_picture(p, 0, 0, width=prs.slide_width, height=prs.slide_height)
+        shape = slide.shapes.add_picture(p, 0, 0, width=prs.slide_width, height=prs.slide_height)
+        if descriptions and i < len(descriptions):
+            set_picture_description(shape, descriptions[i])
         if notes and i < len(notes) and notes[i]:
             slide.notes_slide.notes_text_frame.text = str(notes[i])
     if title:
