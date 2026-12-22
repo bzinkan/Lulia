@@ -47,6 +47,18 @@ def test_learning_objectives_are_i_can_statements_for_the_board():
     assert day_shape.learning_objectives({"title": "No objective"}) == []
 
 
+def test_spanish_can_do_statements_survive_planning_and_revisions():
+    day = {"pacing_lesson": {"i_can": "Puedo leer un horario."},
+           "learning_objectives": ["puedo leer un horario", "Yo puedo decir a qué hora empieza."]}
+    goals = ["Puedo leer un horario.", "Yo puedo decir a qué hora empieza."]
+    assert day_shape.learning_objectives(day) == goals
+    assert day_shape.learning_objectives({"learning_objectives": goals}) == goals
+    assert day_shape.learning_objectives({"objective": "I can puedo invitar a mi pareja."}) == [
+        "Puedo invitar a mi pareja."]
+    assert day_shape.learning_objectives({"objective": "Identify the verb puedo."}) == [
+        "I can identify the verb puedo."]
+
+
 def _paced(day, lesson_id, kind="lesson", orders=None):
     return {"day": day, "standards": ["6.NS.8"], "pacing_lesson": {"lesson_id": lesson_id, "kind": kind},
             "procedures": [], "work_orders": orders or []}
@@ -149,3 +161,13 @@ def test_the_calendar_lesson_carries_its_learning_objectives():
         "daily_plans": [{"day": "mon", "title": "Coordinate planes", "learning_objectives": ["I can graph points."]}]}}
     lesson = lessons_by_date([plan], date(2026, 11, 30), date(2026, 11, 30))["2026-11-30"]
     assert lesson["learning_objectives"] == ["I can graph points."]
+
+
+def test_station_rotation_fits_short_periods_and_includes_transitions():
+    for minutes in (20, 35, 40, 49, 50, 60, 75, 90, 120, 180):
+        prompt = day_shape.prompt_section(minutes, ["stations"], single_day=True)
+        assert "half the week" not in prompt
+        assert "transitions" in prompt
+        assert "15 to 25 minutes" not in prompt
+        assert "named stations" in prompt
+        assert "stations" not in day_shape.prompt_section(minutes, ["group"])

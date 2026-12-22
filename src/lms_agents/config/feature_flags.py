@@ -81,6 +81,11 @@ def credit_packs_enabled() -> bool:
     return (os.environ.get("LULIA_CREDIT_PACKS_ENABLED") or "0").strip().lower() in ("1", "true", "yes", "on")
 
 
+def teaching_examples_enabled() -> bool:
+    """Shared examples have their own opt-in, separate from a teacher's Library."""
+    return os.getenv("LULIA_TEACHING_EXAMPLES_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def material_source() -> str:
     """Where the planner gets a lesson's materials: 'library' (default) or 'generate'."""
     v = (os.environ.get("LULIA_MATERIAL_SOURCE") or "library").strip().lower()

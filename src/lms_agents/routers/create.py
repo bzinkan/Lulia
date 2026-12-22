@@ -26,6 +26,7 @@ from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools import reader_sources
 from src.lms_agents.tools.assessment_plan import AssessmentPlanRequest
 from src.lms_agents.tools.student_support import StudentSupport
+from src.lms_agents.tools.class_supports import PracticePreferences
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/create", tags=["Create"])
@@ -88,6 +89,7 @@ class TurnRequest(BaseModel):
     question_count: Optional[int] = None
     assessment_plan: AssessmentPlanRequest | None = None
     student_support: Optional[StudentSupport] = None
+    practice_preferences: PracticePreferences | None = None
     illustrate_worksheet: bool = False
     slide_image_style: Optional[Literal["standard", "photorealistic"]] = None
     artifact_id: Optional[str] = None       # the sheet on screen; an edit applies to it (default: the thread's latest)
@@ -239,6 +241,86 @@ async def get_thread(thread_id: UUID, teacher_id: str = Depends(require_teacher)
         return JSONResponse({"error": str(exc)}, status_code=404)
 
 
+class PrintSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    size: Optional[Literal["normal", "large", "full"]] = None
+    labels: Optional[bool] = None
+    space: Optional[Literal["normal", "lines", "box"]] = None
+    art: Optional[Literal["normal", "larger", "compact"]] = None
+
+
+class LayoutRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    class_id: Optional[UUID]
+    number: int = Field(strict=True, ge=1)
+    settings: PrintSettings
+    review: Optional[str] = Field(default=None, pattern="^[a-f0-9]{64}$")
+
+
+def _layout_source(conn, teacher_id, thread_id, assignment_id, *, saving=False):
+    """An artifact must belong to this teacher, this workspace, this class and this thread."""
+    missing = HTTPException(404, "Open this worksheet in its original class and Create conversation.")
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        if saving:
+            # Serialize double-clicks and recheck corrections before saving a reviewed copy.
+            cur.execute("SELECT thread_id FROM create_threads WHERE thread_id=%s AND teacher_id=%s FOR UPDATE",
+                        (str(thread_id), str(teacher_id)))
+            if not cur.fetchone():
+                raise missing
+        try:
+            thread = orch.load_thread(cur, str(teacher_id), str(thread_id))
+            if str(assignment_id) not in thread["artifact_ids"]:
+                raise missing
+            if saving:
+                cur.execute("SELECT assignment_id FROM assignments WHERE assignment_id=%s AND teacher_id=%s FOR SHARE",
+                            (str(assignment_id), str(teacher_id)))
+            row = orch._load_assignment_row(cur, str(teacher_id), str(assignment_id))
+            if (row.get("file_paths") or {}).get("original_file"):
+                raise missing
+        except orch.CreateError:
+            raise missing from None
+        room = str(row["class_id"]) if row.get("class_id") else None
+        if room != thread.get("class_id") or (room and not orch.load_class(cur, str(teacher_id), room)):
+            raise missing
+        return thread, row
+
+
+@router.get("/threads/{thread_id}/worksheet-layout/{assignment_id}")
+@limiter.limit("60/minute")
+def worksheet_layout_settings(request: Request, thread_id: UUID, assignment_id: UUID,
+                              teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    from src.lms_agents.tools import worksheet_layout
+    _, source = _layout_source(conn, teacher_id, thread_id, assignment_id)
+    try:
+        return {"items": worksheet_layout.items(source)}
+    except worksheet_layout.LayoutError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.post("/threads/{thread_id}/worksheet-layout/{assignment_id}")
+@limiter.limit("30/minute")
+def worksheet_layout_review(request: Request, thread_id: UUID, assignment_id: UUID, req: LayoutRequest,
+                            teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """Preview a student page. Saving requires the exact settings and the returned review digest."""
+    from src.lms_agents.tools import worksheet_layout
+    thread, source = _layout_source(conn, teacher_id, thread_id, assignment_id, saving=bool(req.review))
+    if (str(req.class_id) if req.class_id else None) != thread.get("class_id"):
+        raise HTTPException(404, "Open the original class to adjust this worksheet.")
+    try:
+        content, views = worksheet_layout.prepare(source, req.number, req.settings.model_dump(exclude_none=True))
+        review = worksheet_layout.review_id(thread, source, content, views)
+        if req.review is None:
+            return {"student_html": views["student_html"], "review": review}
+        if req.review != review:
+            raise HTTPException(409, "The worksheet or conversation changed. Preview your changes again.")
+        return worksheet_layout.save(conn, thread, source, req.number, content, views)
+    except worksheet_layout.LayoutError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError:
+        conn.rollback()
+        raise HTTPException(409, "This worksheet needs review. Your original is unchanged.") from None
+
+
 @router.delete("/threads/{thread_id}")
 async def remove_thread(thread_id: UUID, teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
     deleted = orch.delete_thread(conn, teacher_id, str(thread_id))
@@ -297,6 +379,7 @@ async def post_turn(
             plan_id=str(req.plan_id) if req.plan_id else None, file=req.file,
             google=req.google, illustrate_worksheet=req.illustrate_worksheet, no_standards=req.no_standards,
             slide_image_style=req.slide_image_style, student_support=req.student_support,
+            **({"practice_preferences": req.practice_preferences} if req.practice_preferences else {}),
             pictures=[str(p) for p in req.pictures or []],
             humanities_map_id=req.humanities_map_id, humanities_activity=req.humanities_activity, source_ids=req.source_ids, source_set_id=req.source_set_id,
         )

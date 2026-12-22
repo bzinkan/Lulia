@@ -98,6 +98,71 @@
 .materialArt img, .uploadArt img { width: 42px; height: 42px; object-fit: contain; }
 .materialArt[data-category="slides"] { --art-wash: #d1e2e2; }
 .materialArt[data-category="plans"] { --art-wash: #f1dca8; }
+.sampleButton {
+  display: grid; justify-items: stretch; gap: .25rem; width: 5.2rem;
+  color: var(--cabinet-peacock); border-radius: 8px; cursor: zoom-in;
+}
+.samplePaper {
+  display: grid; place-items: center; min-width: 0; height: 3.65rem; padding: .32rem;
+  border: 1px solid var(--control-border); border-top: 3px solid var(--cabinet-peacock);
+  border-radius: 5px; background: #fff; color: #203936; overflow: hidden; text-align: left;
+}
+.sampleButton:hover .samplePaper { border-color: var(--cabinet-peacock); box-shadow: 0 2px 5px #24363020; }
+.sampleButton:focus-visible, .sampleDialog :is(button,a):focus-visible { outline: 3px solid var(--cabinet-peacock); outline-offset: 3px; }
+.peek {
+  display: inline-flex; align-items: center; justify-content: center; gap: .16rem;
+  font-size: .72rem; line-height: 1.4; font-weight: 700;
+}
+.sampleButton:hover .peek { text-decoration: underline; }
+.sampleText {
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical;
+  width: 100%; font: 600 8px/1.26 var(--font-sans), sans-serif; overflow-wrap: anywhere; overflow: hidden;
+}
+.samplePaper img, .sampleBody img { width: 100%; object-fit: contain; }
+.samplePaper img { height: 2.7rem; }
+.samplePaper[data-teaching] { background: #f4f8f4; }
+.miniSlide { width: 100%; min-width: 0; display: grid; gap: 2px; }
+.miniSlide > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+.miniSlide strong { color: #164b45; font-size: 7px; }
+.miniSlide span { font-size: 5px; }
+.miniSlide span::before { content: '•'; color: #995025; padding-right: 2px; }
+.miniTable { display: grid; width: 100%; gap: 1px; padding: 1px; background: #829993; font: 5px/1.05 sans-serif; }
+.miniTable span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding-inline: 1px; background: white; }
+.miniTable [data-heading], .sampleBody th { background: #e5f1e9; }
+.sampleDialog {
+  width: min(38rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto;
+  margin: auto; padding: 0; border-radius: 16px; border: 1px solid var(--control-border);
+  color: var(--text-dark); background: var(--cream); box-shadow: 0 18px 80px #24363045;
+}
+.sampleDialog::backdrop { background: #132a2ab0; }
+.sampleHead, .sampleFoot { display: flex; justify-content: space-between; gap: .75rem; padding: 1rem 1.25rem; }
+.sampleHead { align-items: flex-start; }
+.sampleHead h3 { font: 400 1.55rem/1.18 var(--font-display), Georgia, serif; overflow-wrap: anywhere; }
+.sampleHead p, .sampleBody h4 { font-size: .82rem; font-weight: 700; color: var(--cabinet-peacock); margin-bottom: .25rem; }
+.sampleHead button { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; }
+.sampleHead button:hover { background: var(--selection-bg); }
+.sampleBody {
+  padding: 1.25rem; background: #fff; color: #20332d; font-size: 1.05rem; overflow-wrap: anywhere;
+  border-block: 1px solid var(--border);
+}
+.sampleBody h4 { color: #235e57; }
+.sampleBody p { white-space: pre-wrap; }
+.teachingSlide {
+  margin-top: .7rem; padding: 1rem; border-radius: 10px;
+  background: #f4f8f4; border-top: 4px solid #235e57;
+}
+.teachingSlide h5 { font-size: clamp(1.15rem, 3vw, 1.45rem); line-height: 1.25; font-weight: 700; color: #164b45; }
+.teachingSlide ul { display: grid; gap: .5rem; margin-top: .75rem; padding-left: 1.15rem; list-style: disc; }
+.teachingSlide li::marker { color: #995025; }
+.sampleBody img { max-height: 15rem; height: auto; margin-top: 1rem; }
+.sampleBody table { margin-top: 1rem; font-size: .94rem; width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
+.sampleBody :is(th,td) { padding: .4rem; border: 1px solid #829993; }
+.sampleFoot { align-items: center; flex-wrap: wrap; color: var(--text-mid); font-size: .82rem; }
+.sampleFoot a {
+  display: inline-flex; align-items: center; justify-content: center; gap: .25rem; padding: .65rem .9rem;
+  border-radius: 9px; background: var(--cabinet-peacock); color: var(--warm-card); font-weight: 700;
+}
+
 .actions { display: grid; justify-items: end; gap: .25rem; font-size: .8rem; }
 .actions :is(a,button) { color: var(--action-terracotta); }
 .actions > :last-child { font-weight: 400; }

@@ -1,0 +1,7 @@
+# Minnesota science
+
+The [Minnesota Department of Education](https://education.mn.gov/MDE/dse/stds/sci) identifies the 2019 science standards as adopted in 2021 and fully implemented in 2024–25. The [Legislative Reference Library copy](https://www.lrl.mn.gov/docs/2025/mandated/251893.pdf) carries the October 2022 edits. Store the original agency PDF as `mn-science-2019.pdf`.
+
+Page 6 explains grade and course identifiers. Its worked example also appears in grade 5, so the [reader](../../scripts/standards_minnesota_science.py) starts on PDF page 7 and ends on page 104. The grade and benchmark columns identify each statement. Footnote markers describe engineering or computer science connections. Parenthetical references at the end point to practices, crosscutting concepts and core ideas. These annotations stay in the source. The reader retains the benchmark itself, including parentheses within the sentence, and rejoins the line break inside “human-made” on page 73.
+
+There are 130 benchmarks across kindergarten through grade 8 and 71 for the shared 9–12 band. The high school inventory includes 21 Earth and Space Science, 20 Life Science, 16 Chemistry and 14 Physics benchmarks. The first digit 9 denotes the whole high school band. The teacher needs the course to choose the applicable subset. The resulting 201 distinct codes produce 414 grade placements. No review or activation follows from this comparison.

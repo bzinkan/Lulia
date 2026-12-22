@@ -121,8 +121,11 @@ def picture_html(picture: Optional[dict], art: dict, denominators: set[int] = fr
     if large and picture["type"] in ("data_table", "function_table"):     # drawn at a sheet's size, so made readable from the back
         rows = len(picture.get("rows") or [])
         zoom = 2.4 if rows <= 4 else 1.8 if rows <= 6 else 1.35
+        # Wordy observation tables otherwise wrap into the heading and board prompt.
+        if rows >= 3 and any(len(str(row)) > 56 for row in picture["rows"]):
+            zoom = min(zoom, 1.85 if rows <= 4 else 1.6)
         zoom = min(zoom, 1.5) if beside else zoom          # it shares the slide with another picture
-        return f'<div style="zoom:{zoom}">{render_visual(picture)}</div>'
+        return f'<div class="board-table" style="zoom:{zoom}">{render_visual(picture)}</div>'
     return render_visual(picture if large else for_answer_key(picture))      # the teacher's copy names what the board only shows
 
 
@@ -159,8 +162,77 @@ def _middle(html: str) -> str:
     return f'<div class="mid{" drawn" if "<svg" in html else many}">{html}</div>'
 
 
+def _board_description(picture: dict | None) -> str:
+    """Equivalent public marks for a step. Speaker cues and expected answers stay private."""
+    from src.lms_agents.tools.visual_images import drawing_description
+    if not picture:
+        return ""
+    if picture["type"] == "tiles":
+        return (f"Grid of {picture['rows']} by {picture['columns']}. "
+                f"{picture['filled']} filled, {picture['removed']} crossed out, {picture['added']} added.")
+    if picture["type"] == "strips":
+        return " ".join(f"Strip with {b['parts']} equal parts per whole and {b['filled']} shaded. {b['label']}".strip()
+                        for b in picture["bars"])
+    return drawing_description(picture)
+
+
+def measured_guide(content: dict, work_order: dict | None) -> dict:
+    """A measured cell has edges and corners. A dot array has neither.
+
+    Only use a public, approved rectangle record, with a unique match and
+    grid instructions. Leave saved steps, counters and custom pictures alone.
+    """
+    from copy import deepcopy
+    from src.lms_agents.tools import rectangle_plate
+
+    order = work_order or {}
+    shared = order.get("lesson_collection")
+    if (order.get("package_mode") != "unit" or not isinstance(shared, dict) or shared.get("teacher_only")
+            or not (dimensions := rectangle_plate.dimensions(shared))):
+        return content
+    unit, rows = dimensions
+    original = content.get("guide") or {}
+    directions = " ".join(s.get("say") or "" for s in original.get("steps") or [])
+    if not re.search(r"\b(?:grid (?:square|point)|cell edge|each cell|square (?:unit|meter|foot|yard))", directions, re.I):
+        return content
+    guide = deepcopy(original)
+
+    def draw(picture, text, *, allow_missing=False):
+        if re.search(r"\b(?:counters?|coins?|beads?|buttons?)\b", text, re.I):
+            return picture
+        named = [row for row in rows if re.search(rf"(?<!\w){re.escape(row[0])}(?!\w)", text, re.I)]
+        if picture is None and allow_missing and re.search(r"\b(?:grid square|square on the grid)\b", text, re.I):
+            matches = named
+        elif (isinstance(picture, dict) and picture.get("type") == "array"
+              and set(picture) == {"type", "cols", "rows"}
+              and type(picture["cols"]) is int and type(picture["rows"]) is int):
+            matches = [row for row in (named or rows) if row[1:] == (picture["cols"], picture["rows"])]
+        else:
+            return picture
+        if len(matches) != 1:
+            return picture
+        name, columns, height = matches[0]
+        grid = dict(type="rectangle_grid", name=name, columns=columns, rows=height, unit=unit)
+        if re.search(r"\b(?:points?|intervals?|brackets?|marks?|gaps?)\b", text, re.I):
+            grid.update(edge_dots=True)
+        return grid
+
+    for step in guide.get("steps") or []:
+        text = " ".join(step.get(k) or "" for k in ("name", "say", "write", "ask"))
+        if picture := draw(step.get("picture"), text, allow_missing=True):
+            step["picture"] = picture
+    mistake = guide.get("mistake") or {}
+    if mistake.get("pictures"):
+        text = " ".join(mistake.get(k) or "" for k in ("wrong", "say", "ask"))
+        mistake["pictures"] = [draw(p, text) for p in mistake["pictures"]]
+    for item in (guide.get("practice") or {}).get("items") or []:
+        if item.get("picture"):
+            item["picture"] = draw(item["picture"], item.get("problem") or "")
+    return {**content, "guide": guide} if guide != original else content
+
+
 def board_slides(content: dict) -> list[dict]:
-    """The pictures for the board, in order: [{html, notes, step}]. ``step`` is the guide's step they go with."""
+    """The board pictures, their public text and their separate private speaker notes, in order."""
     guide, art = content.get("guide") or {}, content.get("artwork") or {}
     denominators = denominators_of(guide)
     slides: list[dict] = []
@@ -172,7 +244,8 @@ def board_slides(content: dict) -> list[dict]:
                     f'<div class="cap"><h1 style="font-size:{size}px">{_t(hook)}</h1>{caption}</div></div>')
         else:
             html = f'<div class="slide plain"><h1 style="font-size:{size + 18}px">{_t(hook)}</h1></div>'
-        slides.append({"html": html, "notes": "Let the class think about the question before you begin.", "step": 0})
+        slides.append({"html": html, "description": plain_math(hook),
+                       "notes": "Let the class think about the question before you begin.", "step": 0})
     # The day's question in the week's story, which the class's sheets carry as their title (Phase 176).
     story = week_story.of_content(content)
     if story and not week_story.same_question(guide.get("hook"), story["question"]):      # an opening that asks it already shows it
@@ -181,13 +254,13 @@ def board_slides(content: dict) -> list[dict]:
         slides.append({"html": f'<div class="slide plain"><div>{kick}<h1 style="font-size:66px">{_t(story["question"])}</h1></div></div>',
                        "notes": "Today's question. It is the title of the class's sheets; come back to it at the end, "
                                 "when students answer it in their own words.",
-                       "step": "question"})
+                       "description": plain_math(f"{line or ''} {story['question']}".strip()), "step": "question"})
     # The week's figures the day's sheets print, in colour, by their letters (Phase 175).
     if plates := week_figures.content_plates(content, size="screen", colour=True):
         shown = ", ".join(f"Figure {f['letter']}: {f['caption']}" for f in week_figures.of_content(content))
         slides.append({"html": f'<div class="slide"><h1 style="font-size:52px">Today’s figures</h1><div class="mid figs">{plates}</div></div>',
                        "notes": f"The class has these on their sheets. {shown}. Point to a figure by its letter as you teach.",
-                       "step": "figures"})
+                       "description": f"Today’s figures. {shown}", "step": "figures"})
     for i, step in enumerate(guide.get("steps") or [], start=1):
         middle = picture_html(step.get("picture"), art, denominators, large=True, step=i)
         if not middle and not step.get("write"):
@@ -195,7 +268,9 @@ def board_slides(content: dict) -> list[dict]:
         # Notes are plain text (the board view, PowerPoint and Google Slides): math in its plain spelling.
         notes = "\n".join(f"{label}: {plain_math(step[key])}" for label, key in (("Say", "say"), ("Write", "write"), ("Ask", "ask"), ("Listen for", "listen"))
                           if step.get(key))
-        slides.append({"html": _slide(step["name"], middle, step.get("write") or ""), "notes": notes, "step": i})
+        description = [step["name"], _board_description(step.get("picture")) if middle else "", step.get("write")]
+        slides.append({"html": _slide(step["name"], middle, step.get("write") or ""), "notes": notes, "step": i,
+                       "description": plain_math("\n".join(filter(None, description)))})
     mistake = guide.get("mistake")
     if mistake:
         shown = mistake.get("pictures") or []
@@ -206,7 +281,9 @@ def board_slides(content: dict) -> list[dict]:
         size = _size(line, ((24, 64), (40, 52), (64, 40), (9999, 32)))
         html = (f'<div class="slide"><h1 style="font-size:60px">Is this right?</h1><p class="line first" style="font-size:{size}px">{_t(line)}</p>'
                 f'{_middle(middle)}</div>')
-        slides.append({"html": html, "notes": notes, "step": -1})
+        description = ["Is this right?", line, *map(_board_description, shown)]
+        slides.append({"html": html, "notes": notes, "step": -1,
+                       "description": plain_math("\n".join(filter(None, description)))})
     return slides
 
 
@@ -214,6 +291,9 @@ _BOARD_CSS = f"""
 html,body{{width:{W}px}} body{{font-size:20px}}
 .slide{{width:{W}px;height:{H}px;position:relative;overflow:hidden;background:#fff;padding:46px 80px;display:flex;flex-direction:column;justify-content:center;gap:30px}}
 .slide.plain{{background:#F1F8F9;align-items:center;text-align:center}}
+.slide:has(.board-table){{gap:22px;padding:36px 60px}}
+.slide .board-table .question-visual{{margin:0;padding:0}}
+.slide .board-table .visual-table :is(th,td){{padding:5px 9px;line-height:1.25}}
 .qkick{{font-weight:700;font-size:24px;letter-spacing:.12em;text-transform:uppercase;color:#2F7F8C;margin:0 0 16px}}
 .slide h1{{font-weight:800;line-height:1.1;letter-spacing:-.02em}} .full{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}}
 .cap{{position:absolute;right:56px;bottom:56px;max-width:640px;background:rgba(255,255,255,.95);border-radius:18px;padding:30px 34px}}
@@ -244,6 +324,16 @@ def board_document(content: dict) -> str:
     return _board_page("".join(s["html"] for s in board_slides(content)), content.get("artwork") or {})
 
 
+def board_print_document(content: dict) -> tuple[str, int]:
+    """One projection page per numbered picture in the printed guide, without its spoken cues."""
+    slides = board_slides(content)
+    if not slides:
+        return "", 0
+    layout = (f"@page{{size:{W}px {H}px;margin:0}}"
+              ".slide{break-inside:avoid}.slide+.slide{break-before:page}")
+    return _board_page("".join(s["html"] for s in slides), content.get("artwork") or {}, layout), len(slides)
+
+
 def board_pptx(content: dict, title: str) -> tuple[bytes, int]:
     """The board pictures as a PowerPoint, with what to say and ask as speaker notes. SYNC."""
     from src.lms_agents.tools.deck_assembler import images_to_pptx
@@ -257,7 +347,8 @@ def board_pptx(content: dict, title: str) -> tuple[bytes, int]:
     with tempfile.TemporaryDirectory(prefix="guide_") as folder:
         pngs = slides_html_to_pngs([_board_page(s["html"], content.get("artwork") or {}, scale) for s in slides], folder, prefix="s")
         path = os.path.join(folder, "board.pptx")
-        images_to_pptx(pngs, path, title=title, notes=[s["notes"] for s in slides])
+        images_to_pptx(pngs, path, title=title, notes=[s["notes"] for s in slides],
+                       descriptions=[s["description"] for s in slides])
         with open(path, "rb") as f:
             return f.read(), len(pngs)
 
@@ -338,6 +429,7 @@ def _inches(guide: dict) -> float:
 
 def render_guide(content: dict, work_order: dict | None = None) -> str:
     """The guide as a page to print: the lesson, its steps, and everything after them."""
+    content = measured_guide(content, work_order)
     guide, art, work_order = content.get("guide") or {}, content.get("artwork") or {}, work_order or {}
     lesson = guide.get("lesson") or {}
     ink_saver = work_order.get("design_theme") == sheet_looks.INK_SAVER

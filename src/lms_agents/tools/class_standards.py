@@ -54,10 +54,8 @@ def _class_info(cur, class_id: str) -> dict:
 def details_for_class(class_id, info, codes):
     """Resolve course selections by framework, with the regular class lookup for other codes."""
     course = load_course_catalog(class_id) if info.get("course_id") else None
-    selected = {row["code"]: row for row in (course or {}).get("standards", []) if row["code"] in codes}
-    other = standard_details(set(codes) - selected.keys(), info.get("state_code"), info.get("grade_level"),
-                             info.get("subject"), info.get("teacher_id"))
-    return {**other, **selected}
+    return standard_details(codes, info.get("state_code"), info.get("grade_level"),
+                            info.get("subject"), info.get("teacher_id"), course=course)
 
 
 def _scheduled_codes(cur, class_id: str) -> list[str]:
@@ -166,12 +164,27 @@ def _known(cur, class_id: str, info: dict, code: str) -> bool:
         )
         if cur.fetchone():
             return True
+    from src.lms_agents.tools.standards_switch import CURRENT_SQL
+    subject = standards_subject(info.get("subject")) or ""
     cur.execute(
         f"""SELECT 1 FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
-             WHERE f.is_active = true AND {OWN_STANDARDS_SQL} AND s.subject ILIKE %s AND s.code = %s LIMIT 1""",
-        (str(info["teacher_id"]), standards_subject(info.get("subject")) or "", code),
+             WHERE {CURRENT_SQL} AND {OWN_STANDARDS_SQL}
+               AND (s.catalog_grades IS NULL OR s.catalog_grades > 0 OR f.superseded_by IS NOT NULL)
+               AND s.subject ILIKE %s AND s.code = %s LIMIT 1""",
+        (str(info["teacher_id"]), subject, code),
     )
-    return cur.fetchone() is not None
+    if cur.fetchone() is not None:
+        return True
+
+    # Some public social studies rows are filed under Science. Only admit the
+    # exact codes the state picker retained for this class after conflict checks.
+    from src.lms_agents.tools.standards_recovery import has_social_import
+    from src.lms_agents.tools.standards_scope import projected_objectives
+
+    state, grade = info.get("state_code"), info.get("grade_level")
+    if not has_social_import(state, grade, subject):
+        return False
+    return any(row["code"] == code for row in projected_objectives(cur, state, grade, subject).values())
 
 
 def standard_detail(class_id: str, code: str) -> Optional[dict]:

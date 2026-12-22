@@ -148,6 +148,37 @@ def repeated_prompts(content, source):
             and q.get("question_text") and _text(q.get("question_text")) in previous]
 
 
+_TIME_LIMIT = re.compile(
+    r"(?:^|(?<=[.!?\n]))\s*"
+    r"(?:(?:time(?: allowed| limit)?\s*:\s*|you have\s+)?"
+    r"(\d{1,3})\s+(?:min(?:ute)?s?)"
+    r"(?:\s+to\s+(?:complete|finish|take)\s+(?:the|this)\s+(?:quiz|assessment|test|exam))?"
+    r"|(\d{1,3})[-‐‑]minute\s+(?:quiz|assessment|test|exam))"
+    r"(?=\s*(?:[.!?\n]|$))", re.I)
+
+
+_SPANISH_TIME_LIMIT = re.compile(
+    r"(?:^|(?<=[.!?\n]))\s*"
+    r"(?:(?:tiempo(?: l[ií]mite| permitido)?|duraci[oó]n (?:del (?:examen|cuestionario)|de la (?:prueba|evaluaci[oó]n)))\s*:\s*"
+    r"|(?:tienes|dispones de|(?:prueba|evaluaci[oó]n|examen|cuestionario) de)\s+)?"
+    r"(\d{1,3})\s+min(?:utos?)?"
+    r"(?:\s+para\s+(?:completar|terminar|hacer)\s+(?:(?:el|este) (?:examen|cuestionario)|"
+    r"(?:la|esta) (?:prueba|evaluaci[oó]n)))?(?=\s*(?:[.!?\n]|$))", re.I)
+
+
+def duration_issue(content, plan):
+    """Only explicit whole-assessment directions count. Never infer a limit from an item or section."""
+    expected = (plan or {}).get("minutes")
+    line = content.get("instructions")
+    if type(expected) is int and expected > 0 and isinstance(line, str):
+        for match in (m for pattern in (_TIME_LIMIT, _SPANISH_TIME_LIMIT) for m in pattern.finditer(line)):
+            printed = int(next(value for value in match.groups() if value))
+            if printed != expected:
+                return (f"The instructions give {printed} minutes. The assessment plan allows {expected}. "
+                        "Correct the time in the instructions and keep the questions and key.")
+    return ""
+
+
 def assess(content: dict, plan: dict, rubric: dict | None = None) -> dict:
     """Check the whole assessment against its snapshot. This does not modify questions or teacher edits."""
     issues, advice = [], []
@@ -157,6 +188,8 @@ def assess(content: dict, plan: dict, rubric: dict | None = None) -> dict:
     report = {"issues": issues, "advisories": advice, "coverage": list(skills.values()), "teacher_scored": []}
     if not plan:
         return report
+    if conflict := duration_issue(content, plan):
+        issues.append(conflict)
     from src.lms_agents.tools.template_renderer import is_reading
     selected_reading = is_reading([s["code"] for s in skills.values() if s["code"]])
     passage = content.get("passage")

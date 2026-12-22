@@ -3,7 +3,7 @@ DB context-fetchers stubbed out (synthetic class + standards), so we can judge t
 quality of what's already built — no DB, no class setup. Real LLM (generate_brief +
 the Sonnet planning call).
 
-    ANTHROPIC_API_KEY must be in env.
+    OPENAI_API_KEY must be in env.
     python -m scripts.sample_week_plan --preset hs_english [--upload]
 
 --upload pushes the rendered PDF into the Lulia Library Shared Drive (needs

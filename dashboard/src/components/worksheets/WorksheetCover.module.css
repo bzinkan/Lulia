@@ -1,0 +1,33 @@
+.cover {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  background: var(--wash-rose);
+  padding: 14px 24px 14px 16px;
+  color: var(--text-dark);
+  min-height: 96px;
+  text-align: left;
+  overflow: hidden;
+}
+.cover:is([data-subject="Math"], [data-subject="Mathematics"]) { background: var(--wash-gold); }
+.cover[data-subject="Science"] { background: var(--wash-sage); }
+.cover:is([data-subject="Social Studies"], [data-subject="History"]) { background: var(--wash-teal); }
+.cover span { display: block; overflow-wrap: anywhere; }
+.cover b { font-size: 13px; font-weight: 650; }
+.cover span span { font: 400 30px/1.1 var(--font-display); letter-spacing: -.02em; }
+.object { width: 61px; height: 61px; object-fit: contain; flex: none; }
+.cover:hover span span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.cover:focus-visible { outline-offset: -4px; }
+.filters { display: flex; flex-direction: column; gap: 20px; }
+.filterToggle { display: none; }
+@container field-library (max-width: 740px) {
+  .filterToggle {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    color: var(--text-dark); min-height: 40px; font-size: 14px; text-align: left;
+  }
+  .filterToggle svg { flex: none; }
+  .filterToggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .filters[data-open="false"] { display: none; }
+}

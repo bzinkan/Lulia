@@ -143,6 +143,7 @@ async def generate_accommodated(
     req.teacher_id = teacher_id
 
     from src.lms_agents.tools import assessment_flow, quiz_key
+    from src.lms_agents.tools.llm_usage import usage_context
     original = quiz_key.corrected_copy(original)
     original_content = original["questions"] or []
     template_id = original["output_template_id"]
@@ -161,7 +162,7 @@ async def generate_accommodated(
     if not isinstance(questions, list) or not questions or not all(isinstance(item, dict) for item in questions):
         return JSONResponse({"error": "This assignment has no editable questions."}, status_code=409)
     content["questions"] = questions
-    model_content = {**model_content, "questions": model_content["questions"] or questions}
+    model_content = {**model_content, "questions": questions}
     work_order = original.get("work_order") or {}
 
     results = []
@@ -171,10 +172,13 @@ async def generate_accommodated(
             results.append({"profile_id": profile_id, "error": "Profile not found"})
             continue
 
-        # Apply modifications via Claude
+        # Validate changes before creating an assignment.
         try:
-            modified_content = apply_modifications(content, profile, work_order.get("subject") or subject,
-                                                  work_order.get("grade_level") or grade, model_content=model_content)
+            with usage_context(agent="accommodation", teacher_id=teacher_id, assignment_id=req.assignment_id):
+                modified_content = apply_modifications(
+                    content, profile, work_order.get("subject") or subject,
+                    work_order.get("grade_level") or grade, model_content=model_content,
+                )
         except ValueError as exc:
             results.append({"profile_id": profile_id, "error": str(exc)})
             continue
@@ -186,7 +190,7 @@ async def generate_accommodated(
         saved_key = original.get("answer_key") if same_questions else {"accommodation": profile_id}
         corrections = (original.get("key_corrections") or {}) if same_questions else {}
         rubric = {"answer_key": grading_key({**original, "questions": content.get("questions")}, source=True)} if same_questions else {}
-        if modified_content.get("sources") or (template_id == "quiz_test" and not same_questions):
+        if modified_content.get("sources") or not same_questions:
             if modified_content.get("sources"):
                 from src.lms_agents.tools.humanities_work import adapted_key
             else:
@@ -235,7 +239,7 @@ async def generate_accommodated(
                 Json(modified_content),
                 Json(adapted_order),
                 Json(corrections),
-                Json(adapted_qa if template_id == "quiz_test" else {}),
+                Json(adapted_qa),
             ),
         )
         conn.commit()

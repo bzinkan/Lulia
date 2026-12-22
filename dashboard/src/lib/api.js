@@ -1,4 +1,5 @@
 import { rememberBrowserReturn } from './browserReturn.mjs';
+import { activeSampleRegistration, sampleRegistration } from './sampleEvents.mjs';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -19,7 +20,7 @@ let activeRequests = new AbortController();
 export const hasSession = () => !!binding;
 export const sessionEpoch = () => epoch;
 
-export function clearAccountStorage({ preserveReturn = false } = {}) {
+export function clearAccountStorage({ preserveReturn = false, registering = false } = {}) {
   if (typeof window === 'undefined') return;
   try {
     // Clear credentials written by pre-migration clients. Never read them.
@@ -32,6 +33,7 @@ export function clearAccountStorage({ preserveReturn = false } = {}) {
     }
     for (const key of Object.keys(window.sessionStorage)) {
       if (preserveReturn && key === 'lulia.browser.signin') continue;
+      if (registering && key === sampleRegistration && activeSampleRegistration(window.sessionStorage[key])) continue;
       if (key.startsWith('lulia.')) window.sessionStorage.removeItem(key);
     }
   } catch { /* private mode */ }
@@ -111,7 +113,9 @@ export async function apiFetch(path, options = {}) {
       epoch++;
       activeRequests.abort();
       activeRequests = new AbortController();
-      if (path !== '/api/v1/auth/password/change') clearAccountStorage({ preserveReturn: true });
+      if (path !== '/api/v1/auth/password/change') clearAccountStorage({
+        preserveReturn: true, registering: path === '/api/v1/auth/register' || path === '/api/v1/auth/google/exchange',
+      });
       announceChange();
     } else if (binding && binding !== next) {
       requireSignIn(path, false);

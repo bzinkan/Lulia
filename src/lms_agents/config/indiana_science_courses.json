@@ -1,0 +1,428 @@
+{
+  "state": "IN",
+  "subject": "Science",
+  "edition": "2023",
+  "info_url": "https://www.in.gov/doe/students/indiana-academic-standards/science-and-computer-science/",
+  "courses": {
+    "Biology": {
+      "file": "biology.pdf",
+      "url": "https://media.doe.in.gov/standards/indiana-academic-standards-biology.pdf",
+      "sha256": "53076dac23193ae71480636b05dbc04ab90a7adc715df2267d1be6e5cc256504",
+      "statements": {
+        "HS-LS1-1": {
+          "page": 6,
+          "essential": true,
+          "digest": "52e5c1801334d4c28600f42e1bb3203a3d70e6411d612d5a3e1e7c4fd9e338d9"
+        },
+        "HS-LS1-2": {
+          "page": 7,
+          "essential": false,
+          "digest": "3f5cccf86c4aeed9b4407697fc1b4359f40b638f3f4622aa4764827d8ca9533e"
+        },
+        "HS-LS1-3": {
+          "page": 8,
+          "essential": false,
+          "digest": "6b350d276b509664b8800c83e560c15f2b5909d4f279eeec876d1e6597d58a35"
+        },
+        "HS-LS1-4": {
+          "page": 9,
+          "essential": true,
+          "digest": "4cba581289ba1d50c5b8cee995285212e986d09557ea5356f43b2aba47fc0de6"
+        },
+        "HS-LS1-5": {
+          "page": 10,
+          "essential": false,
+          "digest": "193f39fac6c874abe207c42f3027a0ed89e4495143a98ab57f90bddcb8cb8277"
+        },
+        "HS-LS1-6": {
+          "page": 11,
+          "essential": true,
+          "digest": "f7358251cee4a6c768ad1bb0da2dd8bb890253ca9c9c1611cd00682bb90145e2"
+        },
+        "HS-LS1-7": {
+          "page": 12,
+          "essential": false,
+          "digest": "08d41a22a583c1a356337867e5b16fa7b701908727328d4a2f792e0cde903bdd"
+        },
+        "HS-LS2-1": {
+          "page": 13,
+          "essential": false,
+          "digest": "127922efe075a1517a4647dd9101fa993f11d3c8e36a9f57d9760063cee5f119"
+        },
+        "HS-LS2-2": {
+          "page": 14,
+          "essential": false,
+          "digest": "2a4adc2df567c61f99e99a8563e254d1eb7a91916e7b0e6727febfa8ba8d8840"
+        },
+        "HS-LS2-3": {
+          "page": 15,
+          "essential": true,
+          "digest": "94d05a3098643980e9a16652a0ea18777e34bf18d089fa6a1879dc0974ffe139"
+        },
+        "HS-LS2-4": {
+          "page": 16,
+          "essential": false,
+          "digest": "9c6caa4517d5f4487b28fcab71d618f0af46e4009c9eccda9e9be05382a007dd"
+        },
+        "HS-LS2-5": {
+          "page": 17,
+          "essential": false,
+          "digest": "f023a81859c84d3e74a37e8ba8449c49da9e2347d8376244a7d8b751056d8fe8"
+        },
+        "HS-LS2-6": {
+          "page": 18,
+          "essential": false,
+          "digest": "26616c5ffd253b236c704ff5ac70a6f9380ff8d880cf974e5999198871d6b37f"
+        },
+        "HS-LS2-7": {
+          "page": 19,
+          "essential": true,
+          "digest": "b3896c331588652a4e063bafda200f1edf89f9687687eeff02cf7aa628dbcdd5"
+        },
+        "HS-LS2-8": {
+          "page": 20,
+          "essential": false,
+          "digest": "8b779569bd844c9925b2b48d3b708f1383160e7eaf4206354c74922041886d00"
+        },
+        "HS-LS3-1": {
+          "page": 21,
+          "essential": true,
+          "digest": "ecc514e58da9a33a451b9632f85946402342254f5f8c4503268694bf47a52814"
+        },
+        "HS-LS3-2": {
+          "page": 22,
+          "essential": true,
+          "digest": "614b32a9137dd2377c5e4eeaefb7451c5fb31bb69aa7a1e7024ce8a15371eb0a"
+        },
+        "HS-LS3-3": {
+          "page": 23,
+          "essential": false,
+          "digest": "0ef823c419a655fa2222895d2d512e3a51adaae9c7013a319502b6f60e21250e"
+        },
+        "HS-LS4-1": {
+          "page": 24,
+          "essential": false,
+          "digest": "2226d0637ded69f4cec2d979b158bdfd9f34c2e0b9d17671f8dac94b01f2979e"
+        },
+        "HS-LS4-2": {
+          "page": 25,
+          "essential": true,
+          "digest": "e89108bc3bd6d768e3ca751be24a177ce9497d7eb0e8f7545ab36e01976a7cd0"
+        },
+        "HS-LS4-3": {
+          "page": 26,
+          "essential": false,
+          "digest": "16d5d79399bae97589b318ec73685afab8779ddf1099d19400b10380a7af6be8"
+        },
+        "HS-LS4-4": {
+          "page": 27,
+          "essential": false,
+          "digest": "2eebbb45b46cfa1c780e0c46b9bb77be657f737ad0cb4a25d08af97a15ef358b"
+        },
+        "HS-LS4-5": {
+          "page": 28,
+          "essential": false,
+          "digest": "2de7023dcfe2704c8a0f1d631f822754afc36504849c9d7c1c59561c5e8bc9e9"
+        },
+        "HS-LS4-6": {
+          "page": 29,
+          "essential": false,
+          "digest": "8964edc4835d71f75e275c090044d01105e68aeba056b2624b7a74d17cc0e13b"
+        }
+      }
+    },
+    "Chemistry": {
+      "file": "chemistry.pdf",
+      "url": "https://media.doe.in.gov/standards/indiana-academic-standards-chemistry.pdf",
+      "sha256": "0b906b47ff6905e9fa7ef1b0070b547fbd892c028f6a65ceb2441fe1a035b727",
+      "statements": {
+        "HS-PS1-1": {
+          "page": 6,
+          "essential": true,
+          "digest": "9278d8e457977edbb291755cdb4b9b53f6d17760334d17bf84e8003f97dab9fc"
+        },
+        "HS-PS1-2": {
+          "page": 7,
+          "essential": true,
+          "digest": "9ba64e8a5fc3711c244fb59e04ef3831211982d60def19b10c1a9a9d445a81fd"
+        },
+        "HS-PS1-3": {
+          "page": 8,
+          "essential": false,
+          "digest": "1ffacd32a69610d4c5330026ffd8fbc349f6a2c9e1a06fa1dd2d79342bec10a8"
+        },
+        "HS-PS1-4": {
+          "page": 9,
+          "essential": true,
+          "digest": "a58cfb3f0d8da2aaf6e4794e48c22af6575db2e0a44e37ff0130d919729b044a"
+        },
+        "HS-PS1-5": {
+          "page": 10,
+          "essential": false,
+          "digest": "b1031cb31b7992e91bcb206b417d367fc6ba01211bac3cd21ff54d5ca417b0c8"
+        },
+        "HS-PS1-6": {
+          "page": 11,
+          "essential": false,
+          "digest": "6cd01c77f911972442b6436ddcb6f32bf0309d0e48f854740049eb9d60de3d95"
+        },
+        "HS-PS1-7": {
+          "page": 12,
+          "essential": true,
+          "digest": "54321f7bad7c98313907fa7c3148a9f08fbfb2c98caa22f5de5ff56d8ee5a5ba"
+        },
+        "HS-PS1-8": {
+          "page": 13,
+          "essential": false,
+          "digest": "7f5fcb9bebbd2ec269ea4db741ed28a97bae84b716c7c7824452c251324f43f4"
+        },
+        "HS-PS3-1": {
+          "page": 14,
+          "essential": false,
+          "digest": "aefc97e435932dc45fce783e74d58f3870f6246990a1e6ed06159598c6c6d984"
+        },
+        "HS-PS3-2": {
+          "page": 15,
+          "essential": false,
+          "digest": "60c317b4de8264efb2ec2b074c58c54705f931e81673f2428e49d614c73f1f64"
+        },
+        "HS-PS3-4": {
+          "page": 16,
+          "essential": false,
+          "digest": "0871fcef58416ddc8eb6a7364c3d872d19578cc79ebd1474b60c5a99d1d37682"
+        }
+      }
+    },
+    "Earth and Space Science": {
+      "file": "earth.pdf",
+      "url": "https://media.doe.in.gov/standards/indiana-academic-standards-earth-and-space-science.pdf",
+      "sha256": "b89181ebff05f9e31264c29ea1b1e0e04be408d61328d4f06c57b5c969649660",
+      "statements": {
+        "HS-ESS1-1": {
+          "page": 6,
+          "essential": true,
+          "digest": "2e1e38ecf84bf093074e0f4e4811994e7f31112cc52c2d6e7ea9fd1635326b5a"
+        },
+        "HS-ESS1-2": {
+          "page": 7,
+          "essential": false,
+          "digest": "dab5129452ff6d72038bfa34562e41476c2fa7cf276215c6ebec05059cf4e95e"
+        },
+        "HS-ESS1-3": {
+          "page": 9,
+          "essential": false,
+          "digest": "9bd62752c8551697ab92d91b71ad1694472a599b34f4d6f7c9d7356e550d3171"
+        },
+        "HS-ESS1-4": {
+          "page": 10,
+          "essential": false,
+          "digest": "c1fb2adabf3c534e29326685dbc9d4cefa492a938ae9a2474b2e3728fecf4342"
+        },
+        "HS-ESS1-5": {
+          "page": 11,
+          "essential": true,
+          "digest": "0a2bef3660a026b9ff62caf4e10e7905e1039b0d2adb7d927acc1782f794f3db"
+        },
+        "HS-ESS1-6": {
+          "page": 12,
+          "essential": true,
+          "digest": "fd0da5dfb6a6de9148bac6ffce42da0447c2b273d773c16469f41713b70218d5"
+        },
+        "HS-ESS2-1": {
+          "page": 13,
+          "essential": false,
+          "digest": "cf4aae28f796b767ab00f4f1e1a865f04f0f5374a283bc78b7393491db6abe01"
+        },
+        "HS-ESS2-2": {
+          "page": 14,
+          "essential": true,
+          "digest": "e468e985c7a7290ed284df893635193e9c7aabe886127783b412fc8f374b49f2"
+        },
+        "HS-ESS2-3": {
+          "page": 15,
+          "essential": false,
+          "digest": "98d0529f08cedc5c9b1c130ccbe4b0ef91f6297be07efe491cc169ca638a682c"
+        },
+        "HS-ESS2-4": {
+          "page": 16,
+          "essential": false,
+          "digest": "fbaee1d8fdc6bd8429a2e7264df9bb8f01dd733b9266ddc94c1c540c48b84f9a"
+        },
+        "HS-ESS2-5": {
+          "page": 17,
+          "essential": true,
+          "digest": "b0a7ec11ef851a9768feb44e8cc038c94e63006e3ef1fd9b9a8e1bf35e066550"
+        },
+        "HS-ESS2-6": {
+          "page": 18,
+          "essential": false,
+          "digest": "f55472dbb5a7cf7e896dfb34d017327571e0f6d698e144d0802a94351ad63955"
+        },
+        "HS-ESS2-7": {
+          "page": 19,
+          "essential": false,
+          "digest": "8bbb8b01295465d8587e3a7b7c32774f37eddbd3b5befd08c399e8cbd97f5f63"
+        },
+        "HS-ESS3-1": {
+          "page": 20,
+          "essential": true,
+          "digest": "d9d1c81f23a247838aa2eccdeae2111e69389784783771b307b1e4ffd31aa476"
+        },
+        "HS-ESS3-2": {
+          "page": 21,
+          "essential": false,
+          "digest": "ca5aa71aba29a77952d8be5e493d70b92bac3b898a041955ec410a668a7054fb"
+        },
+        "HS-ESS3-3": {
+          "page": 22,
+          "essential": false,
+          "digest": "73ecf0314470d771319146d0eb8317822c4e99eb8df930a4632e671e9c20e756"
+        },
+        "HS-ESS3-4": {
+          "page": 23,
+          "essential": false,
+          "digest": "3938ee1abd6092ed585134d9ea856fd00036e3ca3298b65edcbbf130b87b7f61"
+        },
+        "HS-ESS3-5": {
+          "page": 24,
+          "essential": true,
+          "digest": "ea8da8d9ac2251d31704cfdaf336fe538cbda15569eaaabfbcaed84e82d77fe4"
+        },
+        "HS-ESS3-6": {
+          "page": 25,
+          "essential": false,
+          "digest": "727be4e43de522930cec502f04f3d7578cf60cc914fb9ef8a05fb0ae222c7a6d"
+        }
+      }
+    },
+    "Integrated Chemistry and Physics": {
+      "file": "icp.pdf",
+      "url": "https://media.doe.in.gov/standards/indiana-academic-standards-integrated-chemistry-and-physics.pdf",
+      "sha256": "caf87df0e21d4a9da9e922a5a79e32639113d92f3346e2a0315ea8e9fb7d2469",
+      "statements": {
+        "HS-ICP1-1": {
+          "page": 6,
+          "essential": true,
+          "digest": "9278d8e457977edbb291755cdb4b9b53f6d17760334d17bf84e8003f97dab9fc"
+        },
+        "HS-ICP1-2": {
+          "page": 7,
+          "essential": true,
+          "digest": "9ba64e8a5fc3711c244fb59e04ef3831211982d60def19b10c1a9a9d445a81fd"
+        },
+        "HS-ICP1-3": {
+          "page": 8,
+          "essential": false,
+          "digest": "1ffacd32a69610d4c5330026ffd8fbc349f6a2c9e1a06fa1dd2d79342bec10a8"
+        },
+        "HS-ICP1-4": {
+          "page": 9,
+          "essential": false,
+          "digest": "a58cfb3f0d8da2aaf6e4794e48c22af6575db2e0a44e37ff0130d919729b044a"
+        },
+        "HS-ICP1-5": {
+          "page": 10,
+          "essential": false,
+          "digest": "7f5fcb9bebbd2ec269ea4db741ed28a97bae84b716c7c7824452c251324f43f4"
+        },
+        "HS-ICP2-1": {
+          "page": 11,
+          "essential": true,
+          "digest": "12176ff6368e6c4cc9f92c5a098a5ae8f4359ddaf8f31cf11014969f16f18339"
+        },
+        "HS-ICP3-1": {
+          "page": 12,
+          "essential": false,
+          "digest": "d73649feb8ae3cf551bd7fd9d16c8f013e26a3d5fe2c8d392e3f4134f0f21949"
+        },
+        "HS-ICP3-2": {
+          "page": 13,
+          "essential": true,
+          "digest": "11f5645ff49ad486eee513f492736d3d3de13daf6b640b48b7be1349b64cdd1f"
+        },
+        "HS-ICP3-3": {
+          "page": 14,
+          "essential": false,
+          "digest": "0ad8dea096ee540384461b8abd1ea17756fa01c6445b1a6210fbccbf0e30f0b4"
+        },
+        "HS-ICP3-4": {
+          "page": 15,
+          "essential": false,
+          "digest": "56d8f6ccdea5383ee4d72331c59acda44c819338f7785b62b37bc6c59ca147a5"
+        },
+        "HS-ICP3-5": {
+          "page": 16,
+          "essential": false,
+          "digest": "d528a97e2a7be4d7c7f6ecc8648d5eff89db7e77d6abc19958367dc65a56f19e"
+        },
+        "HS-ICP4-1": {
+          "page": 17,
+          "essential": false,
+          "digest": "930fc1b3eaf90dd19d6f953cc07e3591ccc3e381a2f13410152ad88e24bfc241"
+        }
+      }
+    },
+    "Physics I": {
+      "file": "physics1.pdf",
+      "url": "https://media.doe.in.gov/standards/indiana-academic-standards-physics-i.pdf",
+      "sha256": "9843480834f7df340ecfac20d7572dfd336079dce344c455bab7a311986487b1",
+      "statements": {
+        "HS-PS2-1": {
+          "page": 6,
+          "essential": true,
+          "digest": "12176ff6368e6c4cc9f92c5a098a5ae8f4359ddaf8f31cf11014969f16f18339"
+        },
+        "HS-PS2-2": {
+          "page": 7,
+          "essential": true,
+          "digest": "e1c4150675745afdb82c70ffbffe3edd2c56ba901d23a8795b83cfc11df4560f"
+        },
+        "HS-PS2-3": {
+          "page": 8,
+          "essential": false,
+          "digest": "60a530648cf30aaa38c8503acb6d31f958029976e00fec619a52dd4a116315a4"
+        },
+        "HS-PS2-4": {
+          "page": 9,
+          "essential": true,
+          "digest": "a4f08b3c728df6f5ea77ac03bcf6daa05a40eb8d8884714fe7995f0e309f638a"
+        },
+        "HS-PS3-1": {
+          "page": 10,
+          "essential": false,
+          "digest": "aefc97e435932dc45fce783e74d58f3870f6246990a1e6ed06159598c6c6d984"
+        },
+        "HS-PS3-2": {
+          "page": 11,
+          "essential": true,
+          "digest": "60c317b4de8264efb2ec2b074c58c54705f931e81673f2428e49d614c73f1f64"
+        },
+        "HS-PS3-3": {
+          "page": 12,
+          "essential": false,
+          "digest": "0ad8dea096ee540384461b8abd1ea17756fa01c6445b1a6210fbccbf0e30f0b4"
+        },
+        "HS-PS3-5": {
+          "page": 13,
+          "essential": false,
+          "digest": "56d8f6ccdea5383ee4d72331c59acda44c819338f7785b62b37bc6c59ca147a5"
+        },
+        "HS-PS4-1": {
+          "page": 13,
+          "essential": false,
+          "digest": "706e4eed713454ce439fdeaf0a1b0fcea5370892294a2da555e00f082faec8a1"
+        },
+        "HS-PS4-3": {
+          "page": 14,
+          "essential": false,
+          "digest": "9ac3758343f58585f7d55f8fea507e4ad9c9e5d9d7af56ec0aabff11ae5a94d5"
+        },
+        "HS-PS4-4": {
+          "page": 15,
+          "essential": false,
+          "digest": "0668e78451374f89e24ea3316c25a1e8f8474ca2a4f11a33faeec10840b0fe31"
+        }
+      }
+    }
+  }
+}

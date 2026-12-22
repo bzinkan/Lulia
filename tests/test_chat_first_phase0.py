@@ -241,9 +241,10 @@ def test_client_wrapper_records_every_call(monkeypatch):
     seen = []
     monkeypatch.setattr(llm_usage, "record", lambda resp, model, ms=None, **kw: seen.append((model, ms)))
     usage = types.SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=0, cache_creation_input_tokens=0)
-    proxy = claude_client._Messages(_FakeMessages(usage=usage))
+    from src.lms_agents.tools.openai_backend import _OpenAIMessages
+    proxy = _OpenAIMessages(types.SimpleNamespace(responses=_FakeMessages(usage=usage)))
     proxy.create(model="claude-haiku-5-5", max_tokens=64, messages=[])
-    assert seen and seen[-1][0] == "claude-haiku-5-5" and isinstance(seen[-1][1], int)
+    assert seen and seen[-1][0] == "gpt-6-luna" and isinstance(seen[-1][1], int)
 
 
 # ---------------------------------------------------------------------------

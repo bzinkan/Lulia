@@ -409,7 +409,7 @@ Return only {{"pictures": [...]}} with one entry for each attachment, in order."
 
 def model_id() -> str:
     from src.lms_agents.tools.ocr_processor import reader_model
-    return (os.environ.get("ANTHROPIC_PICTURE_MODEL") or reader_model()).strip()
+    return (os.environ.get("OPENAI_PICTURE_MODEL") or reader_model()).strip()
 
 
 def daily_reads() -> int:

@@ -578,7 +578,7 @@ def _standards(conn, teacher_id: str, class_id: str, assignment_ids: list[str], 
         rows = _rows(cur)
         grid = standards_grid(rows, roster)
         try:
-            words = lookup_standard_descriptions(cur, grid["codes"]) if grid["codes"] else {}
+            words = lookup_standard_descriptions(cur, grid["codes"], teacher_id=teacher_id, class_id=class_id) if grid["codes"] else {}
         except Exception:  # noqa: BLE001 - wording is a help, never a failure
             words = {}
     finally:

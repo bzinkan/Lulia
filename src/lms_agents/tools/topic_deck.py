@@ -97,7 +97,7 @@ Return ONLY a JSON object with this shape:
                      "visual": {"type": "...", "...": "..."}, "notes": "what to say while working it"},
   "questions": [{"question_text": "one question the class answers", "answer": "the key, short", "visual": {"type": "..."},
                  "note": "one sentence: the common mistake or what to listen for"}],
-  "closing": {"title": "at most 6 words", "prompt": "one exit question students answer, at most 20 words"}
+  "closing": {"title": "at most 6 words", "prompt": "one explicit exit question aligned to the lesson objective, at most 20 words", "notes": "brief expected response for the teacher"}
 }
 
 RULES
@@ -153,6 +153,7 @@ RULES
 def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings: dict[str, str], plans: list[dict],
                  revision_notes: Optional[list[str]] = None, limits: str = "") -> tuple[list[dict], str]:
     from src.lms_agents.crews.assignment_crew import _CONTENT_STATIC_RULES
+    from src.lms_agents.tools import unit_author
     from src.lms_agents.tools.assignment_refiner import _constraints_block
 
     grade, subject = str(work_order.get("grade_level") or ""), str(work_order.get("subject") or "")
@@ -160,6 +161,15 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
         {"type": "text", "text": _CONTENT_STATIC_RULES, "cache_control": {"type": "ephemeral"}},
         {"type": "text", "text": (_PLAIN_RULES if work_order.get("no_standards") else _RULES) + "\n" + _constraints_block(constraints, grade, subject)},
     ]
+    if not plans and unit_author.table_deck(work_order):
+        # Exact table data is the visual source. Keep the entire deck schema and
+        # grade limits, without requesting a synthetic image on the other slides.
+        system[0]["text"] = unit_author.TABLE_SCHEMA
+        system[1]["text"] = system[1]["text"].replace(TEACHING_IMAGE_RULE, "")
+        if revision_notes:
+            from src.lms_agents.tools import deck_measures
+            if deck_measures.visual_retry(revision_notes) and deck_measures.enabled(work_order):
+                system[1]["text"] += "\n" + deck_measures.REPAIR
     codes = [str(c) for c in work_order.get("standards_ids") or []]
     sections = [
         f"SLIDES\n- TOPIC: {work_order.get('topic')}\n- Grade: {grade or '?'}",
@@ -172,6 +182,9 @@ def build_prompt(work_order: dict, counts: dict, *, constraints: dict, meanings:
         + f"\n- {counts['questions']} practice questions"
         + ("\n- a closing exit question" if counts["closing"] else "\n- no closing (leave it out)"),
     ]
+    if work_order.get("lesson_collection"):
+        from src.lms_agents.tools.lesson_collection import guidance
+        sections.append(guidance(work_order))
     if limits.strip():      # the class's level and where its grade ends (Phase 132)
         sections.append(limits.strip())
     if work_order.get("picture_notes"):     # a picture the teacher pasted, in words (Phase 144)
@@ -281,6 +294,8 @@ def build_content(raw: Any, work_order: dict, counts: dict) -> tuple[dict, list[
     if work_order.get("no_standards") and not counts["goal"]:
         deck["meta"].update(plain=True, subject="")
     content["deck"] = deck
+    from src.lms_agents.tools import deck_measures
+    errors += deck_measures.bind(work_order, content)
     content["title"] = deck["title"] if deck["title"].lower().endswith("slides") else f"{deck['title']} — Slides"
     if work_order.get("reader_source"):
         from src.lms_agents.tools import reader_text
@@ -313,7 +328,10 @@ def write(work_order: dict, *, client=None) -> dict:
     codes = [str(c) for c in order.get("standards_ids") or []]
     meanings = {s["code"]: s["description"] for s in order.get("catalog_standards", [])}
     if codes and not meanings:
-        meanings = lookup_standard_descriptions(None, codes)
+        meanings = lookup_standard_descriptions(
+            None, codes, teacher_id=order.get("teacher_id"), class_id=order.get("class_id"),
+            grade=order.get("grade_level"), subject=order.get("subject"),
+        )
     plans = [] if plain or order.get("reader_source") else crew.search_teacher_plans(order.get("topic") or "", str(order["teacher_id"]), order.get("class_id"))
     limits = sheet_level.teach_block(work_order) + grade_line.writer_block(grade_line.of_work_order(work_order))
     limits += "\n" + create_catalog.teaching_direction(work_order)
@@ -366,6 +384,8 @@ def store(work_order: dict, content: dict, report: dict, assignment_id: str,
     content = deepcopy(content)
     theme = base_theme(work_order.get("design_theme") or "retro_earth")
     slides = deck_slides(content, work_order, theme, teacher=False)
+    if work_order.get("package_mode") and len(slides) != work_order.get("slide_count"):
+        raise SlidesProblem("The teaching deck is missing requested slides. Review this material.")
     content["deck"]["slide_count"] = len(slides)
     rubric = rubric_for(content["questions"])
     constraints = pack_constraints(str(work_order.get("grade_level") or ""), str(work_order.get("subject") or ""))

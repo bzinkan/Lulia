@@ -334,7 +334,7 @@ def looked(own: dict) -> bool:
 # ---------------------------------------------------------------------------
 def _model() -> str:
     from src.lms_agents.tools.ocr_processor import reader_model
-    return (os.environ.get("ANTHROPIC_OWN_SHEET_MODEL") or reader_model()).strip()
+    return (os.environ.get("OPENAI_OWN_SHEET_MODEL") or reader_model()).strip()
 
 
 def _prompt(sheet_pages: int, key_pages: int) -> str:

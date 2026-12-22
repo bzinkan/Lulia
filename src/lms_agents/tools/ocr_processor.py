@@ -3,8 +3,9 @@ OCR Processor — reads what a student wrote on scanned pages.
 
 The reader copies each answer as written and never judges it; scoring happens in
 ``answer_rules`` and ``answer_matcher``. Model and image detail are settings:
-``ANTHROPIC_OCR_MODEL`` (else the Sonnet setting) and ``OCR_IMAGE_DETAIL``.
+``OPENAI_OCR_MODEL`` (else the routine tier) and ``OCR_IMAGE_DETAIL``.
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, llm_provider, response_text, split_provider
 import base64
 import json
@@ -28,8 +29,7 @@ def media_type_of(data: bytes) -> str:
 
 
 def reader_model() -> str:
-    return (os.environ.get("ANTHROPIC_OCR_MODEL")
-            or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")).strip()
+    return model_for("ocr")
 
 
 def _image_block(data: bytes, model: str, detail: str | None) -> dict:

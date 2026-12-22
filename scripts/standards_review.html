@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Standards review · Lulia Lesson Lab</title>
+<style>
+:root {
+  color-scheme:light;
+  --paper:#faf7ef; --green:#133f36; --ink:#193e36; --muted:#4d625b;
+  --line:#d5dcd2; --clay:#934120; --mist:#e3eee4; --card:#fffefa;
+  --serif:"DM Serif Display",Georgia,serif;
+}
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.5 "DM Sans","Segoe UI",sans-serif }
+input,select,button { font:inherit; color:inherit; border-radius:7px; background:white; border:1px solid #8ba195; padding:.5rem .6rem; min-width:0 }
+input,select { width:100%; margin-top:4px }
+button,select { cursor:pointer }
+button:hover { text-decoration:underline }
+:focus-visible { outline:3px solid #b14313; outline-offset:2px }
+header :focus-visible { outline-color:#ffe5a8 }
+a { color:#155549; text-underline-offset:3px }
+h1,h2,h3,p,dl,dd { margin:0 }
+h1,h2,h3 { font:400 31px/1.15 var(--serif); letter-spacing:-.026em }
+h1 { font-size:clamp(38px,4.2vw,61px) }
+h3 { font-size:26px }
+header { background:var(--green); color:#fff8ea }
+.wrap { width:min(94%,1340px); margin:auto }
+.row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem 1rem }
+header .row { padding:14px 0; color:#ffdb99; font-size:14px; font-weight:600 }
+.brand b { font:700 32px var(--serif); color:white; letter-spacing:-.03em; margin-right:10px }
+header span { color:white }
+#mode { font-size:14px; border-radius:7px; border:1px solid #819e90; padding:6px 12px }
+.intro { margin:32px 0 24px }
+.intro p { margin-top:10px; color:var(--muted); max-width:72ch }
+.label { color:var(--clay); font-size:12px; letter-spacing:.1em; text-transform:uppercase; font-weight:700; margin-bottom:7px }
+#totals { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:1rem; padding:18px 0; border-block:1px solid var(--line) }
+#totals div { min-width:0; padding-left:14px; border-left:4px solid #8bac92 }
+#totals div:nth-child(3) { border-color:#da9d5c }
+#totals dt,.small { font-size:14px; color:var(--muted) }
+#totals dd { font:34px/1.22 var(--serif); margin-top:2px }
+.workspace { display:grid; grid-template-columns:270px minmax(0,1fr); gap:24px; margin-top:26px }
+nav { min-width:0 }
+nav h2 { font:600 20px "DM Sans","Segoe UI",sans-serif }
+label { font-weight:600; display:block; font-size:14px; margin-top:12px }
+input,select { font-weight:400; font-size:16px }
+.controls { display:grid; gap:8px }
+#matches { padding:12px 2px 7px; color:var(--muted); font-size:14px }
+#states { border-block:1px solid var(--line); max-height:466px; overflow-y:auto; padding:4px; scroll-padding:4px }
+#states button { display:flex; text-align:left; align-items:center; justify-content:space-between; gap:8px; width:100%; border:0; background:none; padding:10px 6px }
+#states button span { flex:none; font-variant-numeric:tabular-nums; font-size:13px; color:var(--muted) }
+#states button[aria-current] { background:#f6e0cd; color:#66351f; font-weight:650 }
+#states button[aria-current] span { color:inherit }
+#states button:hover { background:#e1eadf }
+#reset,#back { color:var(--green); background:none; border:none; text-decoration:underline; text-underline-offset:3px; font-size:14px; padding:6px }
+#state { padding:20px; min-width:0; border:1px solid var(--line); border-radius:16px; background:var(--card) }
+#state[hidden],#empty[hidden] { display:none }
+#empty { align-self:start; padding:2rem 1rem; border:1px dashed #8ba195; border-radius:16px }
+#state h2,#detail { scroll-margin-top:14px }
+#state h2 { overflow-wrap:anywhere }
+#stateSummary { margin-top:4px }
+#legend { margin:13px 0; color:var(--muted); font-size:14px; line-height:1.6 }
+.review { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(236px,1fr); align-items:start; gap:16px }
+table { width:100%; table-layout:fixed; border-spacing:4px; font-size:14px; font-variant-numeric:tabular-nums }
+th { font-weight:650; vertical-align:bottom; line-height:1.2; padding-bottom:5px; overflow-wrap:anywhere }
+tbody th { padding:0; vertical-align:middle }
+thead th:first-child { width:46px }
+td { padding:0 }
+td button { display:block; font-size:14px; font-weight:600; width:100%; min-height:36px; padding:4px 0; background:var(--mist); border:1px solid transparent }
+td button.gap { background:#f2f1ea; color:#59645d }
+td button.attention { background:#f9e3cc; color:#773313 }
+td button.confirmed { background:#c5e5d5; color:#114936 }
+td button[aria-pressed=true] { color:white; background:var(--green); box-shadow:inset 0 0 0 2px #153f35,inset 0 0 0 3px white }
+td button:hover { border-color:var(--green) }
+#detail { min-width:0; overflow-wrap:anywhere; border-radius:12px; background:#f5f4eb; padding:18px; position:sticky; top:12px }
+#detail p { margin:9px 0; font-size:15px }
+#detail p.label { font-size:12px; margin:0 0 7px }
+#detail > a { display:block; width:fit-content; margin-block:6px }
+#detail .badge { display:inline-block; color:#6d3117; background:#f7e3cc; border-radius:5px; padding:3px 8px; margin-top:9px; font-weight:650; font-size:14px }
+#detail .badge.confirmed { background:#c5e5d5; color:#114936 }
+#detail dl { margin-top:14px }
+#detail dl div { display:flex; align-items:baseline; justify-content:space-between; gap:.7rem; border-top:1px solid #d7d9cb; padding:7px 0; font-size:14px }
+#detail dd { font-weight:700; font-variant-numeric:tabular-nums }
+#detail dd.warn { color:#923914 }
+#detail:has(details[open]) { position:static }
+#detail details { margin:14px 0; border-block:1px solid var(--line); padding:4px 0 8px }
+#detail summary { padding:8px 0; font-weight:650; cursor:pointer }
+#detail details p { color:var(--muted); font-size:14px }
+#detail h4 { margin:14px 0 6px; font-size:15px }
+#detail ul { display:flex; flex-wrap:wrap; gap:5px; padding:0; list-style:none; margin:0 0 12px }
+#detail li { min-width:0; background:white; color:var(--green); padding:3px 7px; border-radius:5px; font:600 14px/1.5 Consolas,monospace }
+#detail .disputed li { color:#842815; background:#f9dfd3 }
+footer { margin:26px 0; border-top:1px solid var(--line); padding:18px 0; font-size:14px; color:var(--muted) }
+@media(max-width:1080px) {
+  .workspace { grid-template-columns:1fr }
+  .controls { grid-template-columns:1fr 1fr 1fr }
+  #states { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); max-height:150px; column-gap:10px }
+}
+@media(max-width:750px) {
+  .workspace,.review { grid-template-columns:minmax(0,1fr); gap:15px }
+  .controls { grid-template-columns:1fr 1fr }
+  .controls label:first-child { grid-column:1/-1 }
+  #states { grid-template-columns:1fr 1fr }
+  #totals { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #detail { position:static }
+  #state { padding:14px 10px }
+  .intro { margin:22px 0 }
+  .intro p { font-size:15px }
+  td button { min-height:41px }
+  table { font-size:13px; border-spacing:3px }
+  thead th:first-child { width:39px }
+}
+@media(max-width:496px) {
+  #states { grid-template-columns:minmax(0,1fr); max-height:160px }
+  #totals dt { font-size:13px }
+  #totals dd { font-size:29px }
+  #mode { padding:0; border:0 }
+  header .row { gap:2px }
+  .brand { width:100% }
+  .controls { display:block }
+  table { font-size:12px }
+  thead th:first-child { width:39px }
+  th { letter-spacing:-.03em }
+}
+</style>
+</head>
+<body>
+<header><div class="wrap row">
+  <div class="brand"><b>Lulia</b>Lesson Lab</div>
+  <span id="mode"></span>
+</div></header>
+<main class="wrap">
+  <div class="intro">
+    <div class="label">50 states &amp; Washington, DC</div>
+    <h1>Standards review</h1>
+    <p>A publication identifies the standards for a grade or band. Its presence here does not establish which standards a teacher sees. This offline report cannot change a live catalog.</p>
+  </div>
+  <dl id="totals" aria-label="National totals"></dl>
+  <div class="workspace">
+    <nav aria-labelledby="browse">
+      <div class="row"><h2 id="browse">Jurisdictions</h2><button type="button" id="reset">Reset filters</button></div>
+      <div class="controls">
+        <label>Search by name or code<input type="search" id="search" placeholder="Ohio or OH" autocomplete="off"></label>
+        <label>Show<select id="filter">
+          <option value="all">All jurisdictions</option>
+          <option value="some">Indexed sources</option>
+          <option value="gaps">Missing any source</option>
+          <option value="none">No indexed source</option>
+        </select></label>
+        <label>Sort by<select id="sort">
+          <option value="name">Name</option><option value="most">Most indexed</option><option value="least">Fewest indexed</option>
+        </select></label>
+      </div>
+      <p id="matches" role="status"></p>
+      <div id="states" aria-label="Indexed grade and subject combinations"></div>
+    </nav>
+    <section id="state" aria-labelledby="stateName">
+      <div class="row"><h2 id="stateName" tabindex="-1"></h2><a id="back" href="#search">Find a state</a></div>
+      <p class="small" id="stateSummary"></p>
+      <p id="legend"></p>
+      <div class="review">
+        <table id="matrix" aria-describedby="legend" aria-label="Published standards by grade and subject">
+          <thead><tr id="subjects"></tr></thead><tbody id="levels"></tbody>
+        </table>
+        <div id="detail" tabindex="-1" role="region" aria-label="Selected grade and subject" aria-live="polite"></div>
+      </div>
+    </section>
+    <p id="empty" hidden>No matching jurisdictions. Try a different name or reset the filters.</p>
+  </div>
+</main>
+<footer><div class="wrap">For maintainer review only. Check local course placement, editions and permissions before activating a framework. A grade band may repeat the same standard across several rows.</div></footer>
+<noscript>This offline report requires JavaScript to show the grade tables.</noscript>
+<script type="application/json" id="report">__REPORT__</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const {states, grades, subjects, sources, cells, catalog} = JSON.parse(byId('report').textContent);
+const mode = {
+  none: 'Publication index only · Catalog not checked',
+  database: 'Database snapshot · Read only',
+  candidate: 'Candidate catalog · Offline comparison',
+  fixture: 'Local catalog file · Offline comparison',
+};
+const status = {
+  verified:'Verified', spot_checked:'Spot-checked', unverified:'Not yet checked', ambiguous:'Ambiguous match',
+  national_fallback:'National fallback', unavailable:'Unavailable',
+  mixed:'Mixed sources', not_checked:'Catalog not checked',
+};
+const inspected = c => catalog !== 'none' && c.status !== 'not_checked';
+const issue = c => inspected(c) && (!['verified','spot_checked'].includes(c.status) ||
+  (c.source && (c.missing || c.unexpected || c.changed || c.wording !== c.expected)));
+const fmt = n => n.toLocaleString('en-US');
+function add(parent, tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  parent.append(element);
+  return element;
+}
+function field(parent, label, n, warning=false) {
+  const group = add(parent, 'div');
+  add(group, 'dt', label);
+  add(group, 'dd', fmt(n), warning && n ? 'warn' : '');
+}
+
+const summary = Object.entries(states).map(([code,name]) => {
+  const group = cells.filter(c => c.state === code);
+  const disputed = group.filter(c => c.conflicts > 0);
+  return {code, name, group, indexed:group.filter(c => c.source).length, flagged:group.some(issue),
+    disputes:disputed.reduce((sum,c) => sum + c.conflicts, 0)};
+});
+const total = cells.filter(c => c.source).length;
+byId('mode').textContent = mode[catalog];
+field(byId('totals'), 'Grade and subject pairs', cells.length);
+field(byId('totals'), 'With a source', total);
+field(byId('totals'), 'Without a source', cells.length - total);
+field(byId('totals'), 'Jurisdictions with sources', summary.filter(s => s.indexed).length);
+if (catalog !== 'none') {
+  field(byId('totals'), 'Spot-checked in snapshot', cells.filter(c => inspected(c) && c.status === 'spot_checked').length);
+  field(byId('totals'), 'Verified in snapshot', cells.filter(c => inspected(c) && c.status === 'verified').length);
+  add(byId('filter'), 'option', 'Catalog needs review').value = 'attention';
+  add(byId('filter'), 'option', 'Conflicting codes').value = 'conflicts';
+  add(byId('sort'), 'option', 'Most conflicts').value = 'conflicts';
+  field(byId('totals'), 'Lists with conflicting codes', cells.filter(c => c.conflicts > 0).length);
+}
+for (const title of ['Grade', ...subjects]) add(byId('subjects'), 'th', title).scope = 'col';
+const coverageLegend = 'Choose a grade and subject to inspect it. Numbers count published standards. A dash means no indexed source.' +
+  (catalog === 'none' ? '' : '  ✓ Verified or spot-checked   ·   ! Review needed   ·   No symbol means unchecked.');
+
+const detail = byId('detail');
+const matrix = byId('levels');
+const nav = byId('states');
+let active, selected;
+function publishedCodes(cell) {
+  const panel = add(detail, 'details');
+  panel.setAttribute('aria-live', 'off');
+  add(panel, 'summary', 'Inspect published codes');
+  add(panel, 'p', 'Only identifiers from this edition appear here. A matching statement with competing entries still needs review.');
+  const label = add(panel, 'label', 'Search these codes');
+  const search = add(label, 'input');
+  search.type = 'search';
+  search.autocomplete = 'off';
+  const summary = add(panel, 'p');
+  summary.setAttribute('role', 'status');
+  const results = add(panel, 'div');
+  function filterCodes() {
+    results.replaceChildren();
+    const query = search.value.trim().toUpperCase();
+    let count = 0;
+    for (const [key, title] of [['disputed', 'Disputed'], ['wording', 'Different wording'],
+                                 ['missing', 'Missing from state list'], ['exact', 'Code and wording match']]) {
+      const codes = cell.codes[key].filter(code => code.toUpperCase().includes(query));
+      if (!codes.length) continue;
+      count += codes.length;
+      add(results, 'h4', title + ' · ' + fmt(codes.length));
+      const list = add(results, 'ul', undefined, key);
+      for (const code of codes) add(list, 'li', code);
+    }
+    summary.textContent = count ? fmt(count) + ' of ' + fmt(cell.expected) + ' published codes' :
+      'No published codes match. Try a shorter search.';
+  }
+  panel.ontoggle = () => { if (panel.open) filterCodes(); };
+  search.oninput = filterCodes;
+}
+function inspect(button, cell) {
+  if (selected) {
+    selected.setAttribute('aria-pressed', 'false');
+    selected.tabIndex = -1;
+  }
+  selected = button;
+  button.setAttribute('aria-pressed', 'true');
+  button.tabIndex = 0;
+  detail.replaceChildren();
+  add(detail, 'p', active.name + ' · ' + (cell.grade === 'K' ? 'Kindergarten' : 'Grade ' + cell.grade), 'label');
+  add(detail, 'h3', cell.subject);
+  const source = cell.source ? sources[cell.source] : null;
+  if (source) {
+    add(detail, 'p', 'Edition ' + source.edition);
+    function publicationLink(address, label) {
+      let url;
+      try { url = new URL(address); } catch { return; }
+      if (url.protocol !== 'https:' || url.username || url.password) return;
+      const link = add(detail, 'a', label);
+      link.href = url.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    publicationLink(source.url, 'Open official publication ↗');
+    if (cell.source_review?.length) {
+      add(detail, 'p', 'Check the printed examples or numbering for ' + cell.source_review.join(', ') + ' before use.');
+    }
+    if (cell.agency_disputes?.length) {
+      add(detail, 'p', 'State publications disagree on ' + cell.agency_disputes.join(', ') + '. Confirm the wording before use.');
+    }
+    if (cell.transition) add(detail, 'p', cell.transition);
+    if (cell.guidance) publicationLink(cell.guidance, 'Review source notes ↗');
+  } else {
+    add(detail, 'p', 'No indexed publication for this combination. The state may still have an applicable framework.');
+  }
+  if (inspected(cell)) add(detail, 'span', status[cell.status], issue(cell) ? 'badge' : 'badge confirmed');
+  const counts = add(detail, 'dl');
+  if (source) field(counts, 'Published standards', cell.expected);
+  if (inspected(cell)) {
+    field(counts, 'Catalog standards', cell.count);
+    if (cell.conflicts) field(counts, 'Conflicting codes', cell.conflicts, true);
+    if (cell.resolved) field(counts, 'Conflicts resolved by wording', cell.resolved);
+    if (cell.other_subject_rows) field(counts, 'Rows from other subjects excluded', cell.other_subject_rows, true);
+    if (cell.uncoded_markers) field(counts, 'List markers without codes excluded', cell.uncoded_markers, true);
+    if (cell.wisconsin_math_placeholders) field(counts, 'Entries marked “Not applicable” excluded', cell.wisconsin_math_placeholders, true);
+    if (cell.wisconsin_math_parent_links) field(counts, 'Math parent links corrected for this view', cell.wisconsin_math_parent_links, true);
+    if (cell.legacy_labels) field(counts, 'Repeated list labels excluded', cell.legacy_label_keys.join(', '), true);
+    if (cell.alternate_ladder_keys?.length) {
+      const levels = add(detail, 'details');
+      add(levels, 'summary', 'Alternate assessment codes (' + cell.alternate_ladder_keys.length + ')');
+      add(levels, 'p', 'Initial, precursor and target levels share these identifiers. Review them separately from core science.');
+      const codes = add(levels, 'ul');
+      for (const code of cell.alternate_ladder_keys) add(codes, 'li', code);
+    }
+    if (cell.attached_parts) {
+      field(counts, 'Details kept with parent codes', cell.attached_parts);
+      field(counts, 'Objectives with these details', cell.outlined_objectives);
+    }
+    if (source) {
+      field(counts, 'Matching codes', cell.matched);
+      field(counts, 'Matching wording', cell.wording);
+      field(counts, 'Missing codes', cell.missing, true);
+      field(counts, 'Unexpected codes', cell.unexpected, true);
+      field(counts, 'Wording differences', cell.changed, true);
+      if (cell.codes) publishedCodes(cell);
+    }
+  } else add(detail, 'p', 'No catalog comparison was run for this grade and subject.');
+  const back = add(detail, 'button', 'Back to selected grade');
+  back.onclick = () => button.focus();
+}
+function draw() {
+  byId('state').hidden = !active;
+  byId('empty').hidden = Boolean(active);
+  matrix.replaceChildren();
+  detail.replaceChildren();
+  if (!active) return;
+  byId('stateName').textContent = active.name;
+  byId('stateSummary').textContent = active.indexed + ' of ' + active.group.length + ' grade and subject pairs have a source.';
+  const conflicts = byId('filter').value === 'conflicts';
+  byId('legend').textContent = conflicts
+    ? 'Numbers count conflicting codes in each grade list. Choose a cell for details. A dash means the list was not checked.'
+    : coverageLegend;
+  const first = conflicts ? active.group.reduce((best, c) => (c.conflicts || 0) > (best.conflicts || 0) ? c : best)
+    : active.group.find(c => c.source && issue(c)) || active.group.find(c => c.source) || active.group[0];
+  for (const grade of grades) {
+    const tr = add(matrix, 'tr');
+    add(tr, 'th', grade).scope = 'row';
+    for (const subject of subjects) {
+      const c = active.group.find(row => row.grade === grade && row.subject === subject);
+      const marker = !inspected(c) ? '' : issue(c) ? '! ' : '✓ ';
+      const style = issue(c) ? 'attention' : inspected(c) ? 'confirmed' : c.source ? '' : 'gap';
+      const value = conflicts ? (inspected(c) ? c.conflicts : '–') : marker + (c.source ? c.expected : '–');
+      const btn = add(add(tr, 'td'), 'button', value, conflicts ? (c.conflicts ? 'attention' : 'gap') : style);
+      const amount = c.source ? c.expected + ' published' : 'no indexed source';
+      btn.setAttribute('aria-label', 'Grade ' + grade + ', ' + subject + ', ' + amount +
+        (inspected(c) ? ', ' + status[c.status] + ', conflicting codes ' + c.conflicts : ', unchecked'));
+      btn.setAttribute('aria-pressed', 'false');
+      btn.tabIndex = -1;
+      btn.onclick = () => {
+        inspect(btn, c);
+        if (matchMedia('(max-width:750px)').matches) detail.focus();
+      };
+      btn.onkeydown = event => {
+        const delta = {ArrowUp:-subjects.length, ArrowDown:subjects.length, ArrowLeft:-1, ArrowRight:1}[event.key];
+        if (!delta) return;
+        event.preventDefault();
+        const buttons = Array.from(matrix.querySelectorAll('button'));
+        const target = buttons[buttons.indexOf(btn) + delta];
+        if (target) {
+          target.focus();
+          if (matchMedia('(min-width:751px)').matches) target.click();
+        }
+      };
+      if (c === first) inspect(btn, c);
+    }
+  }
+}
+function refresh() {
+  const term = byId('search').value.trim().toLowerCase();
+  const filter = byId('filter').value;
+  const sort = byId('sort').value;
+  const exactCode = Object.hasOwn(states, term.toUpperCase());
+  const visible = summary.filter(s => {
+    const match = exactCode ? s.code.toLowerCase() === term : s.name.toLowerCase().includes(term);
+    return match && ({all:true, some:s.indexed > 0, none:s.indexed === 0,
+      gaps:s.indexed < s.group.length, attention:s.flagged, conflicts:s.disputes > 0})[filter];
+  });
+  visible.sort((a,b) => {
+    if (sort === 'conflicts') return b.disputes - a.disputes || a.name.localeCompare(b.name, 'en-US');
+    const byCount = sort === 'name' ? 0 : sort === 'most' ? b.indexed-a.indexed : a.indexed-b.indexed;
+    return byCount || a.name.localeCompare(b.name, 'en-US');
+  });
+  if (!visible.includes(active)) active = visible[0];
+  const showDisputes = filter === 'conflicts' || sort === 'conflicts';
+  byId('matches').textContent = visible.length + ' of ' + summary.length +
+    (showDisputes ? ' · Conflicts across grades' : ' · Pairs with sources');
+  nav.replaceChildren();
+  for (const state of visible) {
+    const btn = add(nav, 'button', state.name);
+    add(btn, 'span', showDisputes ? fmt(state.disputes) : state.indexed + ' / ' + state.group.length);
+    btn.onkeydown = event => {
+      const next = {ArrowDown:btn.nextElementSibling, ArrowUp:btn.previousElementSibling,
+        Home:nav.firstElementChild, End:nav.lastElementChild}[event.key];
+      if (next) {
+        event.preventDefault();
+        next.focus();
+      }
+    };
+    if (state === active) btn.setAttribute('aria-current', 'true');
+    btn.onclick = () => {
+      active = state;
+      nav.querySelector('[aria-current]')?.removeAttribute('aria-current');
+      btn.setAttribute('aria-current', 'true');
+      draw();
+      byId('stateName').focus({preventScroll:matchMedia('(min-width:1081px)').matches});
+    };
+  }
+  nav.scrollTop = 0;
+  draw();
+}
+byId('search').oninput = refresh;
+byId('filter').onchange = byId('sort').onchange = refresh;
+byId('reset').onclick = () => {
+  byId('search').value = '';
+  byId('filter').value = 'all';
+  byId('sort').value = 'name';
+  active = null;
+  refresh();
+  byId('search').focus();
+};
+byId('sort').value = 'most';
+refresh();
+</script>
+</body>
+</html>

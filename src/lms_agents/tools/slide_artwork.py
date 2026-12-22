@@ -1,18 +1,23 @@
 """Sunburst artwork for slide covers and optional worksheet teaching illustrations."""
 from __future__ import annotations
 
+from src.lms_agents.tools.image_usage import get_image_client, image_call, image_enabled
+from src.lms_agents.tools.llm_usage import usage_context
+
 import base64
 import io
 import logging
-import os
 import re
 from functools import lru_cache
 from typing import Optional
 
-MODEL = "gpt-image-2.6-sunburst"
+from src.lms_agents.tools.model_roles import IMAGE as MODEL
 FIELD = "slide_artwork"
 WORKSHEET_FIELD = "worksheet_artwork"
 QUESTION_FIELD = "question_artwork"
+# The scene description is an internal request to the painter, not reviewed
+# student text. Keep the same neutral context label on the sheet and in Office.
+QUESTION_ART_LABEL = "Illustration for this question"
 TUTORIAL_FIELD = "tutorial_artwork"
 TEACHING_FIELD = "teaching_artwork"
 TUTORIAL_PICTURES = "tutorial_pictures"     # {description: {key, w, h}}: the slides tutorial's pictures (Phase 174)
@@ -83,6 +88,50 @@ def _library_cover(name: str) -> str:
     return base64.b64encode(output.getvalue()).decode("ascii")
 
 
+@lru_cache(maxsize=48)
+def _measurement_cover(columns: int, rows: int) -> str:
+    """A graph notebook with a single, unlabelled model. Only geometry is cached."""
+    from PIL import Image, ImageDraw
+
+    # Render above projection size, then smooth the diagonal pencil and rings.
+    sheet = Image.new("RGB", (1600, 1600), "#fcf1db")
+    d = ImageDraw.Draw(sheet)
+    ink, gold, ivory = "#173f37", "#f7be4e", "#fffcf3"
+    d.rounded_rectangle((94, 183, 1506, 1496), 87, fill="#e8d5b5")
+    d.rounded_rectangle((94, 149, 1506, 1460), 85, fill="#266655", outline=ink, width=8)
+    d.rounded_rectangle((132, 162, 1468, 1400), 60, fill="#ecdeb9", outline=ink, width=6)
+    d.rounded_rectangle((132, 126, 1468, 1364), 60, fill=ivory, outline=ink, width=6)
+    for x in range(240, 1380, 160):
+        d.ellipse((x-31, 175, x+31, 237), fill=ink)
+        d.rounded_rectangle((x-17, 56, x+17, 213), 17, fill=gold, outline=ink, width=6)
+    for x in range(202, 1410, 48):
+        for y in range(276, 1310, 48):
+            d.circle((x, y), 3, fill="#bad1bd")
+    step = min(1110 // columns, 782 // rows, 352)
+    left, top = 800 - columns*step//2, 685 - rows*step//2
+    right, bottom = left + columns*step, top + rows*step
+    d.rectangle((left, top, right, bottom), fill="#d5ebd9")
+    for col in range(1, columns):
+        x = left + col*step
+        d.line((x, top, x, bottom), fill="#448477", width=6)
+    for row in range(1, rows):
+        y = top + row*step
+        d.line((left, y, right, y), fill="#448477", width=6)
+    d.rectangle((left, top, right, bottom), outline=ink, width=13)
+    d.circle((left, top), 22, fill="#ed704d", outline=ink, width=5)
+    # Keep the pencil wholly outside the counted squares.
+    d.rounded_rectangle((471, 1166, 1342, 1270), 24, fill="#ee8a76", outline=ink, width=6)
+    d.rectangle((474, 1166, 1178, 1270), fill=gold, outline=ink, width=6)
+    d.rectangle((478, 1218, 1170, 1262), fill="#eb9437")
+    d.line((483, 1183, 1168, 1183), fill="#ffe496", width=10)
+    d.rectangle((1170, 1166, 1232, 1270), fill="#b2d6c7", outline=ink, width=6)
+    d.polygon([(473, 1166), (473, 1270), (304, 1218)], fill="#f6d2a8", outline=ink, width=6)
+    d.polygon([(304, 1218), (361, 1201), (361, 1235)], fill=ink)
+    output = io.BytesIO()
+    sheet.resize((800, 800), Image.Resampling.LANCZOS).save(output, "JPEG", quality=92, optimize=True)
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
 def cover_for(content: dict | None, work_order: dict | None, title: str) -> tuple[str, str]:
     """Return the saved cover or a matching house illustration, with its caption if applicable."""
     from src.lms_agents.tools import sheet_art
@@ -90,6 +139,14 @@ def cover_for(content: dict | None, work_order: dict | None, title: str) -> tupl
     if art := encoded_art(content):
         return art, artwork_caption(work_order, title)
     order = work_order or {}
+    if (order.get("package_mode") == "unit" and order.get("output_template_id") == "slide_deck"
+            and art_subject(order) == order.get("subject") and not order.get("slide_image_style")):
+        from src.lms_agents.tools import rectangle_plate
+        from src.lms_agents.tools.assessment_plan import subject_family
+        if (subject_family(order.get("subject"), order.get("course_name")) == "math"
+                and (dimensions := rectangle_plate.dimensions(order.get("lesson_collection")))):
+            _, columns, rows = dimensions[1][0]
+            return _measurement_cover(columns, rows), ""
     name = sheet_art.pick(title, order.get("topic"), art_subject(order))
     return (_library_cover(name) if name else ""), ""
 
@@ -240,10 +297,10 @@ def carry_worksheet_artwork(original: dict, revised: dict) -> None:
 
 def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, image_style: str | None = None,
                    instructional: bool = False, subject: str | None = None) -> str:
-    if not (topic and os.environ.get("OPENAI_API_KEY")):
+    if not (topic and image_enabled()):
         return ""
     try:
-        from openai import OpenAI
+
         from PIL import Image
         from src.lms_agents.tools.google_integration_sync import transaction
         from src.lms_agents.tools.roster_privacy import load_roster
@@ -269,14 +326,15 @@ def make_cover_art(teacher_id: str, topic: str, *, printable: bool = False, imag
             medium = "photorealistic photograph" if image_style == "photorealistic" else "clear educational illustration"
             job = f"Create one {medium} that students can observe while learning. Focus on the requested subject."
             style += " For a historical setting recreate the stated place and period. Avoid modern objects unless requested."
-        result = OpenAI(timeout=75, max_retries=0).images.generate(
-            model=MODEL, n=1, size="1024x1024", quality="high", prompt=(
-                job + " Depict recognizable objects with clear shapes. " + style +
-                " Use a square, composed scene "
-                "with a quiet background. No letters, text, numerals, equations, labels, student likenesses, "
-                "answers or watermarks. The subject of the image is: " + topic
-            ),
-        )
+        with usage_context(teacher_id=teacher_id, agent="slide_artwork"):
+            result = image_call(get_image_client(timeout=75).images.generate, "image_generate",
+                model=MODEL, n=1, size="1024x1024", quality="high", prompt=(
+                    job + " Depict recognizable objects with clear shapes. " + style +
+                    " Use a square, composed scene "
+                    "with a quiet background. No letters, text, numerals, equations, labels, student likenesses, "
+                    "answers or watermarks. The subject of the image is: " + topic
+                ),
+            )
         with Image.open(io.BytesIO(base64.b64decode(result.data[0].b64_json))) as image:
             image = image.convert("RGB")
             image.thumbnail((840, 840))

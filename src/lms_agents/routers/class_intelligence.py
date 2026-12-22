@@ -41,7 +41,7 @@ from src.lms_agents.tools.custom_units import (
     update_unit,
 )
 from src.lms_agents.tools.rate_limit import limiter
-from src.lms_agents.tools.standards_shelf import own_shelf, state_shelf
+from src.lms_agents.tools.standards_shelf import own_shelf, state_conflict, state_shelf
 
 log = logging.getLogger(__name__)
 
@@ -288,9 +288,17 @@ def curriculum_standard_endpoint(class_id: str, code: str = Query(..., min_lengt
 
 
 @router.get("/curriculum/state-standards")
-def curriculum_state_standards_endpoint(class_id: str, state_code: Optional[str] = Query(None, pattern="^[A-Za-z]{2}$")):
+def curriculum_state_standards_endpoint(
+    class_id: str,
+    state_code: Optional[str] = Query(None, pattern="^[A-Za-z]{2}$"),
+    compare_code: Optional[str] = Query(None, min_length=1, max_length=120),
+    teacher_id: str = Depends(_require_class_owner),
+):
     """A state's own standards for this class, with what covers each. No model call."""
     try:
+        if compare_code is not None:
+            detail = state_conflict(class_id, teacher_id, state_code, compare_code.strip())
+            return detail or JSONResponse({"error": "No current conflict for that code in this list."}, status_code=404)
         return state_shelf(class_id, state_code)
     except Exception as e:
         log.error(f"[ClassIntel API] State standards failed: {e}")

@@ -4,6 +4,7 @@ Game Session Manager — creates and manages live game sessions.
 Handles: PIN generation, session lifecycle, player management,
 question progression, and score calculation.
 """
+from contextlib import closing
 import logging
 import random
 import string
@@ -65,6 +66,17 @@ def create_game_session(
     question_source = question_source or {"type": "assignment"}
     source_type = question_source.get("type", "assignment")
 
+    if source_type in {"standards", "curriculum", "custom"}:
+        context = _class_grade_subject(class_id, teacher_id)
+        if not context:
+            return {"success": False, "error": "Choose an available class with a grade and subject."}
+        class_grade, class_subject = context
+    if source_type in {"standards", "curriculum"}:
+        codes = question_source.get("standards") or []
+        standard_details = _fetch_standard_descriptions(codes, teacher_id=teacher_id, class_id=class_id)
+        if codes and not standard_details:
+            return {"success": False, "error": "Check the selected standards for this class before continuing."}
+
     # Resolve questions per source type
     title = "Live Game"
     assignment_id_for_row: str | None = None
@@ -74,7 +86,7 @@ def create_game_session(
         assignment_id = question_source.get("assignment_id")
         if not assignment_id:
             return {"error": "assignment_id required for type='assignment'"}
-        raw_questions, title = _load_assignment(assignment_id)
+        raw_questions, title = _load_assignment(assignment_id, teacher_id, class_id)
         if not raw_questions:
             return {"error": "Assignment not found or has no questions"}
         assignment_id_for_row = assignment_id
@@ -84,13 +96,13 @@ def create_game_session(
         count = question_source.get("question_count", 15)
         if not standards:
             return {"error": "standards list required for type='standards'"}
-        raw_questions, matched_assignment_ids = _load_from_standards(teacher_id, standards, count)
+        raw_questions, matched_assignment_ids = _load_from_standards(teacher_id, class_id, standards, count)
         if raw_questions:
             title = f"Game: {', '.join(standards[:3])}{'...' if len(standards) > 3 else ''}"
             if len(set(matched_assignment_ids)) == 1:
                 assignment_id_for_row = matched_assignment_ids[0]
         else:
-            # Fall through to Haiku generation keyed to the selected standards.
+            # Generate from the selected standards when no saved questions match.
             from src.lms_agents.tools.credit_manager import charge_credits, refund_credits
             from src.lms_agents.config.pricing import CREDIT_COSTS
             cost = CREDIT_COSTS.get("live_game_custom_questions", 2)
@@ -105,17 +117,6 @@ def create_game_session(
                     "reason": "insufficient_credits",
                     **charge,
                 }
-            # Use the class's actual grade + subject (not hardcoded defaults)
-            class_grade, class_subject = _class_grade_subject(class_id)
-            # Look up real descriptions so Haiku knows what standard codes mean
-            standard_details = _fetch_standard_descriptions(standards)
-            # Warn early if no descriptions were found — Haiku will guess wildly otherwise
-            missing_descriptions = [d for d in standard_details if not d.get("description") or d["description"] == "(description not found)"]
-            if missing_descriptions:
-                log.warning(
-                    f"[Games] Standards missing descriptions — Haiku may drift off-subject. "
-                    f"Missing: {[d['code'] for d in missing_descriptions]}"
-                )
             topic_from_standards = (
                 f"SUBJECT: {class_subject} (MUST stay on-subject — do NOT produce questions from other subjects)\n"
                 f"GRADE LEVEL: Grade {class_grade}\n"
@@ -125,7 +126,6 @@ def create_game_session(
                 f"\n\nEvery question MUST be about {class_subject} content at the Grade {class_grade} level, "
                 f"directly aligned to at least one of the listed standards above."
             )
-            log.info(f"[Games] Standards-fallback prompt for class_id={class_id}:\n{topic_from_standards[:500]}")
             from src.lms_agents.tools.question_generator import generate_questions
             gen_result = generate_questions(
                 topic=topic_from_standards,
@@ -157,19 +157,14 @@ def create_game_session(
         if not calendar_id and not unit_topic:
             return {"error": "calendar_id or topic required for type='curriculum'"}
 
-        # Look up the class context
-        class_grade, class_subject = _class_grade_subject(class_id)
-        # Enriched standards descriptions
-        standard_details = _fetch_standard_descriptions(unit_standards) if unit_standards else []
-
         # Prefer existing teacher assignments tagged to this unit's standards — free
         if unit_standards:
-            raw_questions, matched_assignment_ids = _load_from_standards(teacher_id, unit_standards, count)
+            raw_questions, matched_assignment_ids = _load_from_standards(teacher_id, class_id, unit_standards, count)
             if raw_questions:
                 title = f"{unit_name or 'Unit'}: {unit_topic}".strip(': ')
                 if len(set(matched_assignment_ids)) == 1:
                     assignment_id_for_row = matched_assignment_ids[0]
-                # Done — skip Haiku path
+                # Reuse the existing questions.
                 # Fall through to formatting
             else:
                 raw_questions = None
@@ -177,7 +172,7 @@ def create_game_session(
             raw_questions = None
 
         if not raw_questions:
-            # Charge credits and Haiku-generate from unit topic + standards
+            # Charge credits and generate from the unit topic and standards.
             from src.lms_agents.tools.credit_manager import charge_credits, refund_credits
             from src.lms_agents.config.pricing import CREDIT_COSTS
             cost = CREDIT_COSTS.get("live_game_custom_questions", 2)
@@ -206,7 +201,6 @@ def create_game_session(
                 f"Every question MUST be about {class_subject} content at the Grade {class_grade} level, "
                 f"directly tied to the unit topic above."
             )
-            log.info(f"[Games] Curriculum prompt for class_id={class_id}, unit={unit_name}:\n{topic_from_unit[:500]}")
             from src.lms_agents.tools.question_generator import generate_questions
             gen_result = generate_questions(
                 topic=topic_from_unit,
@@ -234,7 +228,7 @@ def create_game_session(
         count = question_source.get("question_count", 15)
         if not prompt:
             return {"error": "prompt required for type='custom'"}
-        # Charge credits BEFORE calling Haiku (atomic)
+        # Charge credits before generation.
         from src.lms_agents.tools.credit_manager import charge_credits
         from src.lms_agents.config.pricing import CREDIT_COSTS
         cost = CREDIT_COSTS.get("live_game_custom_questions", 2)
@@ -249,8 +243,7 @@ def create_game_session(
                 "reason": "insufficient_credits",
                 **charge,
             }
-        # Generate via Haiku — use the class's actual grade/subject
-        class_grade, class_subject = _class_grade_subject(class_id)
+        # Generate for the class's actual grade and subject.
         from src.lms_agents.tools.question_generator import generate_questions
         gen_result = generate_questions(
             topic=prompt, grade=class_grade, subject=class_subject, count=count,
@@ -343,64 +336,54 @@ def create_game_session(
     }
 
 
-def _load_assignment(assignment_id: str) -> tuple[list, str]:
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT title, questions FROM assignments WHERE assignment_id = %s", (assignment_id,))
-    row = cur.fetchone()
-    cur.close(); conn.close()
+def _load_assignment(assignment_id: str, teacher_id: str, class_id: str | None) -> tuple[list, str]:
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute("""SELECT title, questions FROM assignments
+                       WHERE assignment_id = %s::uuid AND teacher_id = %s::uuid
+                         AND (%s::uuid IS NULL OR class_id = %s::uuid)""",
+                    (assignment_id, teacher_id, class_id, class_id))
+        row = cur.fetchone()
     if not row:
         return [], ""
     questions = row["questions"] if isinstance(row["questions"], list) else []
     return questions, row["title"] or "Live Game"
 
 
-def _class_grade_subject(class_id: str | None) -> tuple[str, str]:
-    """Fetch the class's grade_level and subject for Haiku context. Defaults: 5 / General."""
+def _class_grade_subject(class_id: str | None, teacher_id: str) -> tuple[str, str] | None:
+    """A supplied class must belong to this teacher. Never default a failed lookup."""
+    if not teacher_id:
+        return None
     if not class_id:
         return "5", "General"
-    try:
-        conn = get_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT grade_level, subject FROM classes WHERE class_id = %s::uuid", (class_id,))
+    with closing(get_connection()) as conn, conn.cursor() as cur:
+        cur.execute("SELECT grade_level, subject FROM classes WHERE class_id = %s::uuid AND teacher_id = %s::uuid",
+                    (class_id, teacher_id))
         row = cur.fetchone()
-        cur.close(); conn.close()
-        if row:
-            return str(row[0] or "5"), str(row[1] or "General")
-    except Exception as e:
-        log.warning(f"[Games] class lookup failed for {class_id}: {e}")
-    return "5", "General"
+    if row and all(str(value or "").strip() for value in row):
+        return str(row[0]), str(row[1])
+    return None
 
 
-def _fetch_standard_descriptions(codes: list[str]) -> list[dict]:
-    """Look up descriptions for standard codes so Haiku knows what they mean."""
-    if not codes:
+def _fetch_standard_descriptions(codes: list[str], *, teacher_id: str, class_id: str | None) -> list[dict]:
+    """Resolve the entire selection before billing or generating any questions."""
+    from src.lms_agents.tools.standards_match import lookup_standard_descriptions
+
+    if not codes or not teacher_id or not class_id:
         return []
-    try:
-        conn = get_connection()
-        cur = conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute(
-            "SELECT code, description FROM standards WHERE code = ANY(%s) LIMIT 50",
-            (codes,),
-        )
-        rows = [dict(r) for r in cur.fetchall()]
-        cur.close(); conn.close()
-        # Preserve the original order and fill missing codes with a placeholder
-        by_code = {r["code"]: r["description"] for r in rows}
-        return [{"code": c, "description": by_code.get(c, "(description not found)")} for c in codes]
-    except Exception as e:
-        log.warning(f"[Games] standards lookup failed: {e}")
-        return [{"code": c, "description": ""} for c in codes]
+    found = lookup_standard_descriptions(None, codes, teacher_id=teacher_id, class_id=class_id)
+    if any(not found.get(code) for code in codes):
+        return []
+    return [{"code": code, "description": found[code]} for code in codes]
 
 
-def _load_from_standards(teacher_id: str, standards: list[str], count: int) -> tuple[list, list[str]]:
-    """Merge questions from all teacher assignments that overlap with any standard in `standards`."""
+def _load_from_standards(teacher_id: str, class_id: str, standards: list[str], count: int) -> tuple[list, list[str]]:
+    """Use questions tagged to the same codes in this teacher's selected class."""
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         """SELECT assignment_id, questions
            FROM assignments
-           WHERE teacher_id = %s::uuid
+           WHERE teacher_id = %s::uuid AND class_id = %s::uuid
              AND (
                standards_ids::jsonb ?| %s
                OR EXISTS (
@@ -408,7 +391,7 @@ def _load_from_standards(teacher_id: str, standards: list[str], count: int) -> t
                  WHERE s = ANY(%s)
                )
              )""",
-        (teacher_id, standards, standards),
+        (teacher_id, class_id, standards, standards),
     )
     all_questions: list[dict] = []
     matched_assignments: list[str] = []
@@ -424,7 +407,7 @@ def _load_from_standards(teacher_id: str, standards: list[str], count: int) -> t
 
 
 def _is_valid_question(q: dict) -> bool:
-    """Filter out malformed Haiku output — incomplete stems, missing answer, or thin distractors."""
+    """Filter out malformed model output — incomplete stems, missing answer, or thin distractors."""
     stem = (q.get("question_text") or "").strip()
     answer = (q.get("answer") or "").strip()
     if len(stem) < 15 or not answer:

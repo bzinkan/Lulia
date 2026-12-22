@@ -8,6 +8,7 @@ with another unit. Full Year generation never replaces these units.
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import logging
 import os
 import re
@@ -27,6 +28,7 @@ from src.lms_agents.tools.course_standards import course_catalog
 from src.lms_agents.tools.curriculum_units import grade_fits, load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_to_int
+from src.lms_agents.tools.standards_match import code_key
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.roster_privacy import load_roster
 
@@ -145,6 +147,8 @@ def unit_catalog(class_id: str, *, suggestions: bool = False) -> dict:
 def _unit_standard(standard: dict, grade: str, fallback_grade: str) -> dict:
     label = standard.get("grade_level") or fallback_grade
     return {"code": standard["code"], "tier": standard.get("tier"), "description": standard["description"],
+            "standard_id": standard.get("standard_id"), "framework_id": standard.get("framework_id"),
+            "subject": standard.get("subject"),
             "grade": label, "domain": standard.get("topic") or standard.get("strand") or "",
             "other_grade": not grade_fits(label, grade)}
 
@@ -155,17 +159,19 @@ def grade_catalog(state: str, grade: str, subject: str) -> dict:
     seen: set[str] = set()
     standards: list[dict] = []
     own: dict = {"note": None, "units": [], "is_fallback": False}
+    blocked = set()
     for index, nearby in enumerate(_nearby_grades(grade)):
         loaded = load_state_units(state, nearby, subject)
         if index == 0:
             own = loaded
+            blocked.update(loaded.get("conflicting_codes") or ())
         elif bool(loaded.get("is_fallback")) != bool(own.get("is_fallback")):
             # A state's list and Common Core are never mixed. A grade beside the class's joins only when it
             # comes from the same place, or Common Core codes would be offered as the state's own.
             continue
         for unit in loaded["units"]:
             for standard in unit["standards"]:
-                if standard["code"] in seen:
+                if standard["code"] in seen or code_key(standard["code"]) in blocked:
                     continue
                 seen.add(standard["code"])
                 standards.append(_unit_standard(standard, grade, nearby))
@@ -197,7 +203,7 @@ def _suggest(entries: list[dict], catalog: dict, teacher_id: str, client=None) -
     """One cheap call. Returns the codes per unit, or None when the model could not answer."""
     from src.lms_agents.tools.curriculum_generator import _extract_json
 
-    if client is None and not llm_api_key():
+    if client is None and not llm_api_key("openai"):
         return None
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -229,8 +235,8 @@ RULES:
 Return a JSON object: {{"units": [{{"index": 0, "codes": ["CODE"]}}]}}
 Respond with ONLY the JSON object."""
     try:
-        model = client or get_client(api_key=llm_api_key())
-        model_id = os.environ.get("ANTHROPIC_UNITS_MODEL") or "claude-haiku-5-5"
+        model = client or get_client(provider="openai", api_key=llm_api_key("openai"))
+        model_id = os.environ.get("OPENAI_UNITS_MODEL") or model_for("fast")
         with usage_context(agent="custom_units", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=2048,

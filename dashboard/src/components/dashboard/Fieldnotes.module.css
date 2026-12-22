@@ -188,14 +188,18 @@
 .weekHeading { justify-content: space-between; gap: 12px; }
 .weekHeading h2 { margin: 0; }
 .weekHeading a { font-size: 14px; font-weight: 600; gap: 4px; }
-.days, .firstSteps, .quickLinks { display: grid; gap: 10px; }
+.days, .quickLinks { display: grid; gap: 10px; }
 .days { grid-template-columns: repeat(5,minmax(0,1fr)); margin-top: 15px; }
-.days a, .firstStep, .quickLinks a { display: block; border-radius: 11px; border: 1px solid var(--border); background: var(--warm-card); padding: 13px; height: 100%; }
-.days a:hover, .firstStep:hover, .quickLinks a:hover { background: var(--cream); border-color: #b29b83; }
+.days a, .quickLinks a { display: block; border-radius: 11px; border: 1px solid var(--border); background: var(--warm-card); padding: 13px; height: 100%; }
+.days a:hover, .quickLinks a:hover { background: var(--cream); border-color: #b29b83; }
 .days .selected { background: var(--selection-bg); border-color: var(--selection-border); }
 .days time, .days small { display: block; font-size: 12px; font-weight: 570; color: var(--text-mid); }
 .days strong { display: block; font-size: 14px; font-weight: 640; padding: 5px 0; overflow-wrap: anywhere; }
-.firstSteps { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.starter .meta { overflow-wrap: anywhere; }
+.setup { display: inline-flex; align-items: center; gap: 9px; margin-top: 16px; font-size: 14px; font-weight: 650; padding-block: 8px; }
+.setup:hover { text-decoration: underline; text-underline-offset: 4px; }
+.page:has(.starter) .quickLinks :is(a[href="/create"], a[href="/next-week"]) { display: none; }
+.page:has(.starter) .quickLinks { max-width: 610px; }
 .quickLinks { grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); }
 .quickLinks a { display: flex; align-items: center; font-size: 14px; font-weight: 620; gap: 12px; }
 .quickLinks img { width: 32px; height: 32px; object-fit: contain; }
@@ -218,11 +222,11 @@
   .days { grid-template-columns: 1fr; }
   .days a { display: grid; grid-template-columns: 77px 1fr; align-items: center; gap: 4px 8px; }
   .days small { grid-column: 2; }
-  .firstSteps { grid-template-columns: 1fr; }
 }
 @container (max-width: 600px) {
   .hero { display: flex; flex-direction: column; align-items: stretch; gap: 20px; }
   .art { width: min(100%, 360px); margin-inline: auto; }
+  .starter .art { width: min(65%, 220px); }
   .intro h1, .emptyTitle { font-size: clamp(41px,11.9cqi,58px); margin: 12px 0; }
   .meta { font-size: 12px; }
   .meta span + span { padding-left: 8px; margin-left: 8px; }

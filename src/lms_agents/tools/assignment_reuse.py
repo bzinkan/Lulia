@@ -5,9 +5,20 @@ from psycopg2.extras import RealDictCursor
 from src.lms_agents.tools.assignment_events import record
 
 
+# A support or print-only copy shares its source's template, but is not a revision
+# of what the whole class should receive. These are fixed query fragments for the
+# main row (a) and for children in the calendar's and reminders' version chains.
+PRINT_COPY_SQL = """CASE
+    WHEN a.work_order->>'week_version_profile' IS NOT NULL THEN 'Support copy'
+    WHEN a.output_template_id = 'homework_packet'
+         AND (a.renderer = 'compact' OR a.work_order->>'compact_review' IS NOT NULL)
+    THEN 'One-page copy' END"""
+PRINT_CHILD_SQL = PRINT_COPY_SQL.replace("a.", "c.")
+
+
 def material_rows(cur, teacher_id, class_id):
-    """All source versions, plus this class's explicit use and its independent date."""
-    cur.execute("""
+    """Whole-class versions plus the exact material explicitly reused in this class."""
+    cur.execute(f"""
         SELECT a.assignment_id::text, a.source_assignment_id::text, a.title, a.output_template_id, a.status,
                a.class_id::text, a.assigned_date, a.version, a.created_at, a.work_order->>'delivery' AS delivery,
                a.work_order->>'sheet_job' AS job, (a.work_order ? 'class_game_id') AS game,
@@ -15,7 +26,8 @@ def material_rows(cur, teacher_id, class_id):
                r.class_id IS NOT NULL AS reused_here, r.assigned_date AS reuse_date
         FROM assignments a
         LEFT JOIN assignment_reuses r ON r.assignment_id = a.assignment_id AND r.class_id = %s::uuid
-        WHERE a.teacher_id = %s::uuid""", (class_id, teacher_id))
+        WHERE a.teacher_id = %s::uuid
+          AND (r.class_id IS NOT NULL OR ({PRINT_COPY_SQL}) IS NULL)""", (class_id, teacher_id))
     return [dict(r) for r in cur.fetchall()]
 
 

@@ -14,6 +14,8 @@ import logging
 import os
 from typing import Any
 
+from src.lms_agents.tools.visual_images import BROKEN_IMAGE, has_placeholder
+
 log = logging.getLogger(__name__)
 
 VARIANTS = ("student", "teacher")
@@ -85,8 +87,14 @@ def html_for(row: dict, variant: str, *, redraw_grids: bool = True) -> str:
     return html
 
 
+def _check_drawings(html: str) -> None:
+    if has_placeholder(html):
+        raise PdfUnavailable("A drawing is missing. Check the drawing before printing this copy.")
+
+
 def html_to_pdf_bytes(html: str, *, timeout_ms: int = 60_000) -> bytes:
     """Render one HTML document to a Letter PDF. SYNC: call via asyncio.to_thread."""
+    _check_drawings(html)
     from playwright.sync_api import sync_playwright
 
     # The Python templates set `@page { margin: 0; size: letter }` and pad `.page`
@@ -104,6 +112,8 @@ def html_to_pdf_bytes(html: str, *, timeout_ms: int = 60_000) -> bytes:
             except Exception:  # noqa: BLE001 - fonts may never settle; print anyway
                 pass
             page.emulate_media(media="print")
+            if page.locator(".question-visual img").evaluate_all(BROKEN_IMAGE):
+                raise PdfUnavailable("A drawing could not load. Check the drawing and try again.")
             pdf = page.pdf(
                 format="Letter",
                 print_background=True,
@@ -131,6 +141,7 @@ def ensure_pdf(
     html = html_for(row, variant, redraw_grids=redraw_grids)
     if not html.strip():
         raise PdfUnavailable("This assignment has no rendered copy yet.")
+    _check_drawings(html)
     version = row.get("version") or 1
     key = pdf_key(assignment_id, version, variant)
     if normalize_variant(variant) == "teacher" and row.get("key_corrections"):

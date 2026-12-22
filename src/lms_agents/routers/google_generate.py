@@ -36,16 +36,16 @@ async def generate_slides(
     req: GenerateSlidesRequest,
     teacher_id: str = Depends(require_teacher),
 ):
-    """Generate a Google Slides presentation using Gemini + Slides API."""
+    """Generate a Google Slides presentation using the educational author + Slides API."""
     req.teacher_id = teacher_id
     from src.lms_agents.tools.gemini_slides import generate_slide_content, create_google_slides
 
     try:
-        # 1. Generate slide content via Gemini
+        # 1. Generate slide content via the educational author
         # generate_slide_content expects: content (dict with title, questions), standards, theme, slide_count
         content_dict = {
             "title": f"{req.topic} — Grade {req.grade} {req.subject}",
-            "questions": [],  # No pre-existing questions — Gemini generates from topic
+            "questions": [],  # No pre-existing questions — the educational author generates from topic
         }
         slide_content = generate_slide_content(
             content=content_dict,
@@ -55,7 +55,7 @@ async def generate_slides(
         )
 
         if not slide_content:
-            return {"error": "Failed to generate slide content. Check Gemini API key."}
+            return {"error": "Failed to generate slide content. Review the task and try again."}
 
         # 2. Create Google Slides presentation
         # create_google_slides expects: teacher_id, slides_content (list), title
@@ -90,12 +90,12 @@ async def generate_form(
     req: GenerateFormsRequest,
     teacher_id: str = Depends(require_teacher),
 ):
-    """Generate a Google Forms quiz using Gemini + Forms API."""
+    """Generate a Google Forms quiz using the educational author + Forms API."""
     req.teacher_id = teacher_id
     from src.lms_agents.tools.google_forms import generate_form_questions, create_quiz_form
 
     try:
-        # 1. Generate questions via Gemini
+        # 1. Generate questions via the educational author
         questions = generate_form_questions(
             topic=req.topic,
             standards=[],

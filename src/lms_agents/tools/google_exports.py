@@ -26,7 +26,7 @@ from anyio import CancelScope
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.math_notation import has_math, plain_math
-from src.lms_agents.tools.quiz_key import scoring_rules, teacher_scored
+from src.lms_agents.tools.quiz_key import misordered_choice_letters, scoring_rules, teacher_scored
 from src.lms_agents.tools.google_integration_sync import DRIVE, SyncError, api_for, transaction
 
 log = logging.getLogger(__name__)
@@ -266,7 +266,7 @@ def _named_choice(options: list[str], answer: str, normalize=_norm) -> str | Non
 def _points(value) -> int:
     try:
         return max(0, int(round(float(value))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 1
 
 
@@ -376,7 +376,70 @@ def _match_parts(q: dict) -> tuple[list[str], list[str]] | None:
     return rows, options
 
 
-def form_plan(row: dict) -> dict:
+def _check_unit_quiz_sources(order, content):
+    """Readback can only detect changes after export. Check the public givens before planning."""
+    from src.lms_agents.tools import lesson_tables
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+
+    shared = order.get("lesson_collection")
+    if order.get("package_mode") != "unit" or not isinstance(shared, dict) or not shared.get("record"):
+        return
+    order = {**order, "output_template_id": "quiz_test"}
+    # Inspect only what a student will see. Drawings in private solutions and
+    # teacher corrections do not require an additional diagram on the Form.
+    tasks = []
+    for q in content.get("questions") or []:
+        if isinstance(q, dict):
+            # "On the paper grid" has the same dependency as "on the grid".
+            text = re.sub(r"\bpaper\s+(?=grids?\b)", "", str(q.get("question_text") or ""), flags=re.I)
+            tasks.append({"question_text": text, "visual": q.get("visual")})
+    public = {"questions": tasks}
+    reference = content.get("reference_visual")
+    if isinstance(reference, dict) and not reference.get("teacher_only"):
+        public["reference_visual"] = reference
+    if reason := lesson_tables.authoring_issue(order, public):
+        raise DocxUnavailable(reason)
+
+    # A shared record alone does not require an overview on every quiz. When
+    # explicitly requested, the full original must survive, including its units.
+    if re.search(r"\b(?:give|show|include|provide|print|repeat|keep|display|use)\s+(?:the\s+)?"
+                 r"(?:original|unchanged|full|complete|shared|same)\s+(?:\w+\s+){0,2}table\b",
+                 str(shared.get("visual") or ""), re.I):
+        probe = {"shared_visual": public.get("reference_visual")}
+        lesson_tables.quiz_reference(order, probe)
+        if "reference_visual" not in probe:
+            raise DocxUnavailable("Restore the approved quiz reference table before exporting.")
+
+
+def quiz_reference_lines(order: dict, content: dict) -> tuple[list[str], set[int]]:
+    """Give Forms and text-only LMS exports the same student-visible rows and units."""
+    from src.lms_agents.tools import printed_support
+    from src.lms_agents.tools.answer_rules import _question_number
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+
+    _check_unit_quiz_sources(order, content)
+    requested = content.get("reference_visual")
+    shared = content.get("shared_visual")
+    if shared and not (isinstance(shared, dict) and shared.get("teacher_only")):
+        raise DocxUnavailable("Check the shared quiz visual before exporting. Use Word or PDF for diagrams.")
+    if requested is None or (isinstance(requested, dict) and requested.get("teacher_only")):
+        return [], set()
+    record, repeat = printed_support.quiz_table(content, False)
+    if not record:
+        raise DocxUnavailable("Check the quiz reference table before exporting.")
+    # Print tolerates invalid repeat markers on older copies. Transfers must
+    # preserve each requested repetition, including on a nonconsecutive key.
+    markers = requested.get("repeat_with_questions", [])
+    tasks = (q for q in content.get("questions") or [] if isinstance(q, dict))
+    numbers = {_question_number(q.get("question_number", i)) for i, q in enumerate(tasks, 1)}
+    if not isinstance(markers, list) or any(type(n) is not int or n <= 0 or n not in numbers for n in markers):
+        raise DocxUnavailable("Review the reference table’s question numbers before exporting.")
+    # Keep every label beside its value, even when a narrow display wraps a row.
+    return ["  ·  ".join(f"{label}: {value}" for label, value in zip(record[0], cells))
+            for cells in record[1:]], repeat
+
+
+def form_plan(row: dict, *, preview=False) -> dict:
     """What the Form holds, in order, with image sources keyed by question position.
 
     ``graded`` and ``manual`` count questions as the sheet numbers them. A matching exercise is one question on
@@ -386,7 +449,8 @@ def form_plan(row: dict) -> dict:
     (``form_answers``): ``{item index: [question number as the key has it, part of a matching exercise or None]}``."""
     from src.lms_agents.tools import match_list
     from src.lms_agents.tools.answer_rules import _question_number, grading_key
-    from src.lms_agents.tools.assignment_docx import _boxes, check_exportable
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable, _boxes, check_exportable
+    from src.lms_agents.tools import printed_support
     from src.lms_agents.tools.slide_artwork import question_art
     from src.lms_agents.tools.sheet_text import notation, question_lines, secondary
     from src.lms_agents.tools.humanities_export import reading_pages, rubric_criteria, rubric_lines, rubric_title
@@ -394,13 +458,31 @@ def form_plan(row: dict) -> dict:
     from src.lms_agents.tools.student_support import intro
 
     content = check_exportable(row)
-    key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content})}
+    key = {str(item["question_number"]): item for item in grading_key({**row, "content_json": content, "questions": content.get("questions")})}
     title = plain_math(str(content.get("title") or row.get("title") or "Quiz")).strip()[:300]
     items: list[dict] = [{
         "title": "Your name",
         "questionItem": {"question": {"required": True, "textQuestion": {"paragraph": False}}},
     }]
     instructions = plain_math(str(content.get("instructions") or "")).strip()
+    reference = ""
+    repeat = set()
+    guide = {}
+    if row.get("output_template_id") == "study_guide":
+        guide = printed_support.study_scaffolds(content.get("scaffolds"), False)
+        examples = [guide.get("worked_example"), *guide["worked_examples"]]
+        # Question pictures travel with their own response. A worked diagram needs
+        # an independent image, which the current text-only introduction cannot hold.
+        if guide.get("record_table") or any(isinstance(e, dict) and e.get("visual") for e in examples):
+            raise DocxUnavailable("This study guide needs a worked diagram or shared table. Use Word or PDF to keep it with the example.")
+    if row.get("output_template_id") == "quiz_test":
+        if duration := printed_support.duration_label(content):
+            instructions = " · ".join(filter(None, (duration, instructions)))
+        requested = content.get("reference_visual")
+        rows, repeat = quiz_reference_lines(row.get("work_order") or {}, content)
+        reference = "\n".join(rows)
+        if len(reference) > TEXT_LIMIT:
+            raise DocxUnavailable("The complete reference table is too long for this Google Form.")
     for start in range(TEXT_LIMIT, len(instructions), TEXT_LIMIT):
         items.append({"title": "Directions (continued)", "textItem": {},
                       "description": instructions[start:start + TEXT_LIMIT]})
@@ -444,9 +526,16 @@ def form_plan(row: dict) -> dict:
     asked = graded = manual = 0
     work_order = row.get("work_order") if isinstance(row.get("work_order"), dict) else {}
     from_file = work_order.get("source") == "teacher_file"       # a quiz read from the teacher's own file (Phase 162)
-    if row.get("output_template_id") == "quiz_test" and not from_file and content.get("scaffolds"):
+    if reference:
+        items.append({"title": "Reference table", "textItem": {}, "description": reference})
+    if (guide or row.get("output_template_id") == "quiz_test" and not from_file) and content.get("scaffolds"):
         # Use only the student-facing text. A frame supports a scored question, never adds one.
-        before, after = _boxes(content["scaffolds"], teacher=False)
+        before, after = _boxes(guide or printed_support.scaffolds(content["scaffolds"], False), teacher=False)
+        if guide:
+            for example in guide["worked_examples"]:
+                if isinstance(example, dict):
+                    boxes, _ = _boxes({"worked_example": example}, teacher=False)
+                    before.extend(boxes)
         for box in before + after:
             text = plain_math("\n".join(box["lines"] + box["items"] + box["steps"]))
             for start in range(0, len(text), TEXT_LIMIT):
@@ -463,6 +552,11 @@ def form_plan(row: dict) -> dict:
         number = q.get("question_number")
         asked += 1
         in_key = _question_number(number) if _question_number(number) is not None else asked
+        if reference and in_key in repeat:
+            visual = q.get("visual")
+            if not (isinstance(visual, dict) and visual.get("type") == "data_table"
+                    and all(visual.get(k) == requested.get(k) for k in ("headers", "rows"))):
+                items.append({"title": f"Reference for question {in_key}", "textItem": {}, "description": reference})
         entry = key.get(str(number)) or {}
         answer = str(entry.get("correct_answer") or "").strip()
         if answer.lower() in NO_ANSWER:
@@ -476,6 +570,10 @@ def form_plan(row: dict) -> dict:
         written = bool(entry.get("analytic_rubric") or entry.get("review_criteria") or performance
                        or (entry.get("question") or q).get("criteria"))
         matching = _match_parts(q) if not written else None
+        if matching and points % len(matching[0]):
+            # Splitting a five-point task into three whole-number parts would change
+            # its value. Keep the original list and score the response as one task.
+            matching = None
         if matching:
             # A matching exercise stays one question, numbered as the teacher's file numbers it (Phase 201): its
             # directions once, then a pick for each part (8a, 8b, 8c) that marks itself from the key's own line.
@@ -495,7 +593,7 @@ def form_plan(row: dict) -> dict:
             items.append(lead)
             said = match_list.part_answers(answer, len(rows)) or [""] * len(rows)
             rights = [_choice_answer(choices, given) for given in said]
-            each = points // len(rows) if points % len(rows) == 0 else 1
+            each = points // len(rows)
             picked = "RADIO" if len(choices) <= BANK_BUTTONS else "DROP_DOWN"
             if key_of_picture := match_list.picture_key(q.get("visual")):     # the picture it is answered from, on its first part
                 pictures.append((len(items), {"type": "file_picture", "key": key_of_picture}))
@@ -507,6 +605,7 @@ def form_plan(row: dict) -> dict:
                 question = {"required": True, "choiceQuestion": {"type": picked, "options": [{"value": c} for c in choices]}}
                 if right:
                     question["grading"] = {"pointValue": each, "correctAnswers": {"answers": [{"value": right}]}}
+                question.setdefault("grading", {"pointValue": each})
                 part["questionItem"] = {"question": question}
                 parts[len(items)] = [directions, all(rights)]
                 asks[len(items)] = [in_key, index]
@@ -546,6 +645,8 @@ def form_plan(row: dict) -> dict:
         stem = plain_math(stem)
         if options:
             options = [_one_line(plain_math(option)) for option in options]
+            if misordered_choice_letters(options):
+                raise DocxUnavailable(f"Check the order of the answer letters for question {in_key} before exporting.")
         duplicate_labels = bool(options) and (
             len(set(options)) < len(options) or (math_options and len({_math_choice(o) for o in options}) < len(options)))
         if duplicate_labels:
@@ -572,8 +673,11 @@ def form_plan(row: dict) -> dict:
                 right = _named_choice(options, answer, _math_choice) if math_options else _choice_answer(options, answer)
         if written:
             if performance:
+                direction = "Show your work to your teacher."
+                if kind.lower() == "short_answer" and str(q.get("response_mode") or "").lower() == "oral":
+                    direction = "Say your answer to your teacher. This form does not record your voice."
                 item["description"] = "\n".join(filter(None, (item.get("description"),
-                    "Show your work to your teacher. You can leave the response box blank.")))
+                    direction + " You can leave the response box blank.")))
             question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
             manual += 1
         elif options and kind == "multi_select":      # "select all that apply": boxes to tick, marked only by a whole key
@@ -616,6 +720,7 @@ def form_plan(row: dict) -> dict:
         else:
             question = {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": points}}
             manual += 1
+        question.setdefault("grading", {"pointValue": points})
         item["questionItem"] = {"question": question}
         visual = q.get("visual") if isinstance(q.get("visual"), dict) else {}
         # On a quiz from the teacher's file the choices were only put in boxes so the page prints them:
@@ -627,8 +732,14 @@ def form_plan(row: dict) -> dict:
             from src.lms_agents.tools.slide_artwork import artwork_caption
             caption = artwork_caption(work_order, content["instructional_image"]["description"])
             pictures.append((len(items), {"artwork": art, **({"caption": caption} if caption else {})}))
-        elif art := _figure_art(content, q):         # the week's figures it names (Phase 175)
-            pictures.append((len(items), {"artwork": art}))
+        else:
+            # Counts only during preview. A failed rendering of an explicitly referenced
+            # weekly figure still counts as a missing image and keeps the Form in draft.
+            from src.lms_agents.tools import week_figures
+            source_text = q.get("question_text") or q.get("text")
+            if week_figures.named(content, source_text):
+                art = "" if preview else _figure_art(content, q)
+                pictures.append((len(items), {"artwork": art}))
         asks[len(items)] = [in_key, None]
         items.append(item)
     for item in items:          # whatever built it, no title leaves with a line break in it
@@ -642,6 +753,17 @@ def _figure_art(content: dict, q: dict) -> str:
     return week_figures.question_art(content, q.get("question_text") or q.get("text"))
 
 
+def _form_image_description(visual: dict) -> str:
+    """Match the student version of the drawing. Never put private diagram labels into alt text."""
+    from src.lms_agents.tools import office_pictures, template_renderer
+
+    if visual.get("type"):
+        shown = template_renderer._visual_for({"visual": visual}, False)
+        if description := office_pictures.describe(shown):
+            return description
+    return visual.get("caption") or "Reference image for this question"
+
+
 def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[str | None]:
     """Each visual at a short-lived address Google can fetch while it builds
     the Form. SYNC: call via asyncio.to_thread."""
@@ -653,7 +775,7 @@ def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[st
     from src.lms_agents.tools.mermaid_renderer import warm
     from src.lms_agents.tools.slide_artwork import encoded_art
     from src.lms_agents.tools.student_slides import SCREEN_CSS
-    from src.lms_agents.tools.visual_images import draw, sheet_css
+    from src.lms_agents.tools.visual_images import draw, has_placeholder, sheet_css
     from src.lms_agents.tools.visual_renderer import render_visual
 
     if not visuals or not storage.presigned_get(bucket_name(), "probe").startswith("https://"):
@@ -665,12 +787,15 @@ def _picture_urls(assignment_id: str, row: dict, visuals: list[dict]) -> list[st
             warm({"questions": [{"visual": v} for v in visuals]}, theme)
         except Exception:  # noqa: BLE001 - a diagram that cannot be drawn falls back to HTML
             pass
-        drawn = draw([render_visual(tr._visual_for({"visual": v}, False)) or ""
-                      if v.get("type") and v["type"] != PICTURE_TYPE else "" for v in visuals],
-                     css=css + SCREEN_CSS, body_class=body)
+        rendered = [render_visual(tr._visual_for({"visual": v}, False)) or ""
+                    if v.get("type") and v["type"] != PICTURE_TYPE else "" for v in visuals]
+        drawn = draw(rendered, css=css + SCREEN_CSS, body_class=body)
     urls: list[str | None] = []
     batch = uuid4().hex[:10]
     for n, (visual, picture) in enumerate(zip(visuals, drawn, strict=True)):
+        if has_placeholder(rendered[n]):
+            urls.append(None)
+            continue
         artwork = encoded_art(visual, "artwork") if not picture else ""
         if visual.get("type") == PICTURE_TYPE:
             uri = picture_uri(visual.get("key"))
@@ -697,7 +822,26 @@ def source_export_fingerprint(row: dict) -> str | None:
     long_item = len(str(material.get("instructions") or "")) > TEXT_LIMIT or any(
         isinstance(q, dict) and len(f"{q.get('question_number')}. {q.get('question_text') or q.get('text') or ''}") > 2000
         for q in material.get("questions") or [])
-    return "source-and-art-v3" if revised_export(row) or long_item else None
+    from src.lms_agents.tools.visual_images import structured_drawings
+    fingerprint = "source-and-art-v3" if revised_export(row) or long_item else None
+    if structured_drawings(row):
+        fingerprint = "source-and-art-v4-drawings"
+    if row.get("output_template_id") == "study_guide" and material.get("scaffolds"):
+        fingerprint = (fingerprint or "guide") + "-student-support-v1"
+    # Teacher corrections can change without a version bump. A saved quiz or teacher
+    # document must never be reused for a different effective key.
+    if row.get("key_corrections") or row.get("output_template_id") == "quiz_test":
+        import hashlib
+        # Invalidate drafts saved before private boxes, directions and shared tables were checked.
+        revision = "grading-v2"
+        if row.get("output_template_id") == "quiz_test" and any(
+                material.get(field) for field in ("scaffolds", "reference_visual", "minutes")):
+            revision = ["student-references-v1", material.get("scaffolds"), material.get("reference_visual"),
+                        material.get("minutes"), material.get("instructions")]
+        source = json.dumps([fingerprint, revision, row.get("key_corrections"), row.get("answer_key")],
+                            sort_keys=True, default=str)
+        return hashlib.sha256(source.encode()).hexdigest()
+    return fingerprint
 
 
 def _creates(items: list[dict], start: int = 0) -> list[dict]:
@@ -715,7 +859,10 @@ def _plain_item(item: dict) -> dict:
     if description:
         plain["description"] = description
     if "questionItem" in item:
-        plain["questionItem"] = {"question": {"required": False, "textQuestion": {"paragraph": True}}}
+        replacement = {"required": False, "textQuestion": {"paragraph": True}}
+        if "pointValue" in (question.get("grading") or {}):
+            replacement["grading"] = {"pointValue": question["grading"]["pointValue"]}
+        plain["questionItem"] = {"question": replacement}
     else:
         plain["textItem"] = {}
     return plain
@@ -734,36 +881,176 @@ async def _discard(api, form_id: str) -> None:
         log.warning("[google_exports] an unfilled Form stayed in Drive (%s)", type(exc).__name__)
 
 
+def valid_export_points(row: dict, key: list[dict]) -> bool:
+    """Do not let the legacy one-point default turn explicit bad scores into credit."""
+    from src.lms_agents.tools.answer_rules import _question_number
+    stored = row.get("answer_key")
+    entries = stored.get("answer_key") if isinstance(stored, dict) else stored
+    rubric = {}
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        number = _question_number(entry.get("question_number", entry.get("n")))
+        if number is not None:
+            if number in rubric:
+                return False
+            rubric[number] = entry
+    for item in key:
+        points = item["points"]
+        original = rubric.get(item["question_number"], {}).get("points", item["question"].get("points"))
+        if item.get("analytic_rubric"):
+            original = item["analytic_rubric"]["total_points"]
+        try:
+            if not float(points).is_integer() or points < 1 or isinstance(original, bool):
+                return False
+            if original is not None and float(original) != points:
+                return False
+        except (TypeError, ValueError, OverflowError):
+            return False
+    return True
+
+
+def checked_form_plan(row: dict, *, preview=False) -> dict:
+    """The same grading and point validation for destination review and actual delivery."""
+    plan = form_plan(row, preview=True) if preview else form_plan(row)
+    items = plan["items"]
+    from src.lms_agents.tools.answer_rules import grading_key
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+    # Assignment detail also carries a legacy questions array. Match the exact
+    # content used by the save endpoint even when a historical copy disagrees.
+    key = grading_key({**row, "questions": (row.get("content_json") or {}).get("questions")})
+    expected = {e["question_number"]: e["points"] for e in key}
+    totals = {}
+    for index, (number, _) in plan["asks"].items():
+        grading = items[index]["questionItem"]["question"].get("grading") or {}
+        totals[number] = totals.get(number, 0) + grading.get("pointValue", 0)
+    if not valid_export_points(row, key) or len(expected) != len(key) or expected != totals:
+        raise DocxUnavailable("Google Forms cannot preserve the points for every question. Check the key and use whole-number scores.")
+    target = ((row.get("work_order") or {}).get("assessment_plan") or {}).get("total_points")
+    if target is not None and target != sum(expected.values()):
+        raise DocxUnavailable("The point total differs from the assessment plan. Check the quiz key before sharing.")
+    plan["points"] = int(sum(expected.values()))
+    return plan
+
+
+def destination_review(row: dict, *, qti_pilot=False, moodle_pilot=False,
+                       schoology_pilot=False, teams_pilot=False) -> dict:
+    """Small teacher-facing summary. Never return the scoring map, original items or image bytes."""
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+    from src.lms_agents.tools.quiz_transfer import release_issue
+    from src.lms_agents.tools.trust import assessment_hold
+    review = {}
+    try:
+        plan = checked_form_plan(row, preview=True)
+        # A technically valid Form can still be on hold for grading or privacy.
+        # Match the Drive route's legacy status fallback and keep private QA text out.
+        source = row if row.get("status") else {**row, "status": "complete"}
+        if reason := release_issue(source, assessment_hold):
+            raise DocxUnavailable(reason)
+        review["form"] = {"manual": plan["manual"], "graded": plan["graded"],
+                          "pictures": len(plan["pictures"]), "points": plan["points"]}
+    except DocxUnavailable as exc:
+        review["form"] = {"blocked": str(exc)}
+    except Exception:  # malformed historical material must still open for the teacher
+        review["form"] = {"blocked": "Check the questions and answer key before creating a Form."}
+    if qti_pilot or moodle_pilot or schoology_pilot or teams_pilot:
+        from src.lms_agents.tools import moodle_xml, schoology, teams_quiz
+        from src.lms_agents.tools.quiz_transfer import QuizUnavailable, checked_quiz
+        formats = (("qti", qti_pilot, None), ("moodle", moodle_pilot, moodle_xml.review),
+                   ("schoology", schoology_pilot, schoology.review), ("teams", teams_pilot, teams_quiz.review))
+        for destination, enabled, inspect in formats:
+            if not enabled:
+                continue
+            try:
+                if reason := release_issue(row, assessment_hold):
+                    review[destination] = {"blocked": reason}
+                elif inspect:
+                    review[destination] = inspect(row)
+                else:
+                    checked_quiz(row)
+                    review[destination] = {"eligible": True}
+            except QuizUnavailable as exc:
+                review[destination] = {"blocked": str(exc)}
+            except Exception:  # Unrecognized historical schema. Never include source text in the summary.
+                review[destination] = {"blocked": "Check the quiz and key before exporting."}
+    return review
+
+
+def _saved_form_matches(saved: dict, form_id: str, plan: dict, items: list[dict]) -> bool:
+    """Check the draft Google actually saved, without logging or returning its contents."""
+    def canonical(item, remote):
+        from copy import deepcopy
+        item = deepcopy(item)
+        item.pop("itemId", None)
+        if item.get("description") == "":
+            item.pop("description")
+        if "questionItem" in item:
+            part = item["questionItem"]
+            question = part["question"]
+            question.pop("questionId", None)
+            question.setdefault("required", False)
+            if "textQuestion" in question:
+                question["textQuestion"].setdefault("paragraph", False)
+            if "choiceQuestion" in question:
+                choice = question["choiceQuestion"]
+                choice.setdefault("shuffle", False)
+                for option in choice["options"]:
+                    option.setdefault("isOther", False)
+            if "grading" in question:
+                grading = question["grading"]
+                if type(grading["pointValue"]) is not int:
+                    raise ValueError
+                if "correctAnswers" in grading:
+                    grading["correctAnswers"]["answers"].sort(key=lambda a: a["value"])
+            if "image" in part:
+                # Google replaces the expiring source URL with its own hosted image.
+                image = part["image"]
+                if not image["contentUri" if remote else "sourceUri"].startswith("https://"):
+                    raise ValueError
+                part["image"] = image.get("altText", "")
+        return item
+
+    try:
+        return (saved["formId"] == form_id and saved["settings"]["quizSettings"]["isQuiz"] is True
+                and saved["info"]["title"] == plan["title"]
+                and saved["info"].get("description", "") == plan["description"]
+                and len(saved["items"]) == len(items)
+                and all(canonical(found, True) == canonical(expected, False)
+                        for found, expected in zip(saved["items"], items)))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
-    """Create the Form in the teacher's Drive. Returns {url, responder_url, graded, manual, plain, pictures_missing}.
+    """Save an unpublished Form. Only the teacher can publish it from Forms.
     ``graded`` and ``manual`` count questions as the sheet numbers them (``form_plan``); ``plain`` counts items.
 
     The quiz goes in as one request. When Google refuses it (a 400), it says why only in words Lulia keeps for
     its own log, and one item it will not take must not cost the teacher the Form: a fresh Form is filled one
     item at a time, and an item Google refuses again goes in plainly (``_plain_item``) and is counted in
     ``plain``. A Form that cannot be filled is moved to the trash, never left empty in the teacher's Drive."""
-    plan = await asyncio.to_thread(form_plan, row)
+    plan = await asyncio.to_thread(checked_form_plan, row)
     items = list(plan["items"])
-    drawing_positions = {position for position, visual in plan["pictures"] if visual.get("type")}
+    drawing_positions = {position for position, _ in plan["pictures"]}
     subject = await asyncio.to_thread(drive_subject, teacher_id)
     api = await api_for(teacher_id, "drive")
-    publication = {"params": {"unpublished": "true"}} if drawing_positions else {}
+    publication = {"params": {"unpublished": "true"}}
     head: list[dict] = [{"updateSettings": {"settings": {"quizSettings": {"isQuiz": True}},
                                             "updateMask": "quizSettings.isQuiz"}}]
     if plan["description"]:
         head.append({"updateFormInfo": {"info": {"description": plan["description"]}, "updateMask": "description"}})
 
-    async def new_form() -> tuple[str, str]:
+    async def new_form() -> str:
         created = await api.json("POST", FORMS, json={"info": {"title": plan["title"], "documentTitle": plan["title"]}},
                                  **publication)
         if not created.get("formId"):
             raise SyncError("form_unconfirmed", "Google did not confirm the Form. Check your Drive before trying again.", 502)
-        return created["formId"], created.get("responderUri") or f"https://docs.google.com/forms/d/{created['formId']}/viewform"
+        return created["formId"]
 
     async def send(to: str, requests: list[dict]) -> None:
         await api.json("POST", f"{FORMS}/{to}:batchUpdate", json={"requests": requests})
 
-    form_id, responder = await new_form()
+    form_id = await new_form()
     plain: list[int] = []
     try:
         await send(form_id, head + _creates(items))
@@ -772,7 +1059,7 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
         if refused.code != INVALID:
             raise
         log.warning("[google_exports] Google refused a Form (%s); adding its items one at a time", _why(refused))
-        form_id, responder = await new_form()
+        form_id = await new_form()
         try:
             await send(form_id, head)
             for index, item in enumerate(items):
@@ -817,10 +1104,11 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
         missing = len(plan["pictures"]) - len(added)
         pictures = []
         captions = {index: visual["caption"] for index, visual in plan["pictures"] if visual.get("caption")}
+        images = dict(plan["pictures"])
         for position, url in added:
             item = items[position]
             question_item = {**item["questionItem"], "image": {
-                "sourceUri": url, "altText": captions.get(position, "Reference image for this question")}}
+                "sourceUri": url, "altText": _form_image_description(images[position])}}
             updated = {**item, "questionItem": question_item}
             mask = "questionItem.image"
             if position in captions:        # under the lines of the question the item already holds, if any
@@ -831,21 +1119,28 @@ async def make_form(teacher_id: str, assignment_id: str, row: dict) -> dict:
             try:
                 await api.json("POST", f"{FORMS}/{form_id}:batchUpdate", json={"requests": pictures})
                 attached.update(position for position, _ in added)
+                for patch in pictures:
+                    change = patch["updateItem"]
+                    items[change["location"]["index"]] = change["item"]
             except SyncError as exc:
                 log.warning(f"[google_exports] drawings not added to form: {exc.code}")
                 missing = len(plan["pictures"])
     drawings_pending = bool(drawing_positions - attached)
-    if not drawings_pending:
+    verification_pending = False
+    if not drawings_pending and not plain:
         try:
-            await api.json("POST", f"{FORMS}/{form_id}:setPublishSettings", json={
-                "publishSettings": {"publishState": {"isPublished": True, "isAcceptingResponses": True}},
-                "updateMask": "publishState"})
+            saved = await api.json("GET", f"{FORMS}/{form_id}",
+                                   params={"fields": "formId,info(title,description),settings(quizSettings),items"})
+            verification_pending = not _saved_form_matches(saved, form_id, plan, items)
         except SyncError:
-            pass
-    else:
-        responder = None
+            verification_pending = True
+    # A teacher can request a Form directly from Create. Saving never grants
+    # permission to open responses, even when Google supplies a responder URI.
     url = OPEN_URLS["form"].format(id=form_id)
     await asyncio.to_thread(_record, teacher_id, "form", form_id, url, subject=subject, assignment_id=assignment_id,
-                            version=row.get("version"), responder_url=responder, fingerprint=source_export_fingerprint(row))
-    return {"url": url, "responder_url": responder, "graded": graded, "manual": manual, "plain": len(plain),
-            "pictures_missing": missing, "drawings_pending": drawings_pending, "existing": False}
+                            version=row.get("version"), responder_url=None, fingerprint=source_export_fingerprint(row))
+    return {"url": url, "responder_url": None, "graded": graded, "manual": manual, "plain": len(plain),
+            "pictures_missing": missing, "drawings_pending": drawings_pending,
+            "draft": True, "verification_pending": verification_pending,
+            "review_questions": sorted({plan["asks"][i][0] for i in plain if i in plan["asks"]}),
+            "existing": False}

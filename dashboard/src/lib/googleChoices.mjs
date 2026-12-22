@@ -32,7 +32,13 @@ export function googleChoicesFor(templateId) {
 /** The line shown once Google has the file: what was made and the link to open it. */
 export function googleResult(kind, r = {}) {
   if (kind === 'form') {
-    const parts = [r.existing ? 'This sheet already has a Google Form.' : 'Google Form made.'];
+    if (r.verification_pending) {
+      return {
+        message: 'Lulia could not verify the saved draft. Review the questions, images, answers and points in Forms before publishing.',
+        url: r.url || null, link: 'Review the draft', student: null,
+      };
+    }
+    const parts = [r.existing ? 'This sheet already has a Google Form.' : r.draft ? 'Google Form draft saved.' : 'Google Form made.'];
     if (!r.existing) {
       const graded = Number(r.graded || 0);
       const manual = Number(r.manual || 0);
@@ -40,12 +46,23 @@ export function googleResult(kind, r = {}) {
       // Google refused these as written, so they went in as plain text with a box to write in.
       const plain = Number(r.plain || 0);
       if (plain) parts.push(`Google would not take ${plain === 1 ? '1 item' : `${plain} items`} as written, so ${plain === 1 ? 'it is' : 'they are'} in the Form as plain text. Check ${plain === 1 ? 'it' : 'them'} there.`);
+      if (plain && 'review_questions' in r) {
+        const numbers = r.review_questions?.join(', ');
+        parts.push(numbers ? `The Form is unpublished. Review question numbers ${numbers} before publishing.`
+          : 'The Form is unpublished. Review the changed items before publishing.');
+      }
+      if (r.publication_pending) parts.push('Google did not confirm publication. Check the Form before sharing.');
       const missing = Number(r.pictures_missing || 0);
       if (r.drawings_pending) parts.push('The Form is unpublished. Add the missing question visuals before sharing.');
       else if (missing) parts.push(`${missing} image${missing === 1 ? '' : 's'} could not go in. Check the Form.`);
+      if (r.draft && !plain && !r.drawings_pending) parts.push('Review the draft in Forms and select Publish when ready.');
     }
+    if (r.existing && !r.responder_url) parts.push('Check the saved Form and its publication settings before sharing.');
     // `student` is the link students answer at; an unpublished Form has none yet.
-    return { message: parts.join(' '), url: r.url || null, link: 'Open the Form', student: r.responder_url || null };
+    const withheld = r.draft || r.publication_pending || r.drawings_pending || Number(r.pictures_missing) > 0
+      || Number(r.plain) > 0 || r.review_questions?.length;
+    return { message: parts.join(' '), url: r.url || null, link: r.draft ? 'Review the draft' : 'Open the Form',
+      student: withheld ? null : r.responder_url || null };
   }
   const place = GOOGLE_PLACES[kind] || 'Google Drive';
   return {

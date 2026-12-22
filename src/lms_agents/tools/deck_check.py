@@ -17,7 +17,7 @@ import re
 from copy import deepcopy
 from typing import Any, Callable, Optional
 
-from src.lms_agents.tools import equation_check, reader_text
+from src.lms_agents.tools import equation_check, lesson_collection, reader_text
 from src.lms_agents.tools.math_notation import unreadable_fields, unreadable_math
 
 log = logging.getLogger(__name__)
@@ -204,6 +204,9 @@ def problems(content: dict, work_order: dict, *, own_questions: bool = True) -> 
         if not any(f["path"] == path and f["what"] == what for f in found):
             found.append({"path": path, "kind": kind, "what": what, "right": "", "fix": fix, "sure": sure})
 
+    from src.lms_agents.tools import deck_measures
+    for path, issue, sure in deck_measures.problems(work_order, content):
+        add(path, "picture_mismatch", issue, "Show an exact named grid here or teach from the table alone.", sure=sure)
     deck = content.get("deck") or {}
     shown = _student_text(content, own_questions=own_questions)
     for path, text in shown:
@@ -360,7 +363,8 @@ def _head(work_order: dict) -> str:
     from src.lms_agents.tools.create_catalog import teaching_direction
     from src.lms_agents.tools.slide_html_builder import shown_subject
     return (f"GRADE {work_order.get('grade_level')} {shown_subject(work_order.get('subject'))}. "
-            f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.\n{teaching_direction(work_order)}").rstrip()
+            f"TOPIC: {work_order.get('topic') or work_order.get('original_prompt') or ''}.\n{teaching_direction(work_order)}"
+            f"{lesson_collection.reference(work_order)}").rstrip()
 
 
 def _reader_citations(content, work_order):

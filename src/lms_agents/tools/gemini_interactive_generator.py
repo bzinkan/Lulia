@@ -1,23 +1,6 @@
-"""
-Gemini Interactive Generator — end-to-end content + diagram pipeline.
+"""OpenAI activity authoring with structured engines and a legacy HTML mode."""
+from src.lms_agents.tools import educational_author
 
-Replaces the 6-agent Sonnet crew (Curriculum → Pedagogy → Content → Rubric →
-QA → Format) for interactive output types. Gemini 2.5 Pro produces the full
-content JSON in one call — including the top-level `diagram_visual` for
-hotspot_labeling activities — then the existing Gemini image pipeline
-generates the diagram + hotspot coordinates.
-
-Why: the Sonnet crew's RAG/Pedagogy brief/standards machinery frequently
-drifted off-topic for interactive activities (pulling random grade-level
-exemplars that overrode the teacher's actual topic). Interactive shapes are
-narrow enough that a single well-prompted Gemini call beats the whole chain
-on both correctness and speed.
-
-Public entry point:
-  generate_interactive_assignment(...) -> {activity_id, access_code,
-                                            access_url, assignment_id,
-                                            content}
-"""
 import json
 import logging
 import os
@@ -28,12 +11,11 @@ from src.lms_agents.tools import storage
 
 log = logging.getLogger(__name__)
 
-CONTENT_MODEL = "gemini-3.1-pro-preview"
 
 
 def sanitize_topic(raw: str | None, max_chars: int = 200) -> str:
     """
-    Defang teacher input before it hits Gemini.
+    Defang teacher input before it hits the author.
 
     All teacher-controlled strings (topic, prompt, refinement instructions)
     flow through this function. We:
@@ -59,15 +41,7 @@ def sanitize_topic(raw: str | None, max_chars: int = 200) -> str:
     return s.strip()
 
 
-def _gemini_client():
-    from google import genai
-    api_key = os.environ.get("GOOGLE_GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GOOGLE_GEMINI_API_KEY not set")
-    return genai.Client(api_key=api_key)
-
-
-# Per-template directives — each tells Gemini how to shape its output for
+# Per-template directives — each tells the author how to shape its output for
 # the specific interactive renderer that will consume it.
 _TEMPLATE_DIRECTIVES = {
     "hotspot_labeling": """This is a HOTSPOT-LABELING activity — students click on labeled parts of a schematic SVG diagram. You are drawing a clean, structurally-accurate schematic (not photorealistic).
@@ -97,6 +71,8 @@ REQUIRED OUTPUT SHAPE:
 }
 
 SVG / SHAPE RULES (critical — pixel-perfect clicks depend on this):
+- Use simple geometry only for backgrounds too, with hex colors. No text, styles or external resources.
+- Each target must be at least 32 by 32 units and fully inside the frame.
 - viewBox is ALWAYS "0 0 800 600".
 - Each part.shape is a SINGLE self-closing SVG element: <ellipse>, <circle>, <rect>, <polygon>, or <path>. No nesting, no transforms, no groups.
 - Coordinates must place each part in its structurally-correct position for the real subject (e.g. in a plant cell: vacuole is the large central region; nucleus is nearby; mitochondria are scattered small ellipses; cell wall runs along the outer edge).
@@ -153,7 +129,7 @@ def _generate_content_json(
     question_count: int,
     standards: list | None = None,
 ) -> dict:
-    """Call Gemini 2.5 Pro to produce the full interactive content JSON."""
+    """Call the OpenAI author to produce the full interactive content JSON."""
     directive = _template_directive(template_id)
     standards_text = ""
     if standards:
@@ -180,19 +156,7 @@ QUESTION COUNT: {question_count}
 - Output ONLY valid JSON. No preamble, no markdown fences, no commentary.
 """
 
-    client = _gemini_client()
-    resp = client.models.generate_content(
-        model=CONTENT_MODEL,
-        contents=[prompt],
-    )
-    text = (resp.text or "").strip()
-    # Strip markdown fences if Gemini wrapped the JSON
-    text = re.sub(r"^```(?:json)?\s*", "", text)
-    text = re.sub(r"```\s*$", "", text)
-    match = re.search(r"\{[\s\S]*\}", text)
-    if not match:
-        raise ValueError(f"Gemini returned no JSON: {text[:300]}")
-    content = json.loads(match.group())
+    content = educational_author.activity(prompt, diagram=template_id == "hotspot_labeling")
 
     # Normalize: some templates may omit `questions` (unlikely) — defensive default.
     content.setdefault("questions", [])
@@ -202,62 +166,8 @@ QUESTION COUNT: {question_count}
 
 
 def _validate_svg_diagram(content: dict) -> dict:
-    """
-    Light validation of Gemini's diagram_svg output. Filters malformed parts
-    without trying to fix them — the renderer handles missing/empty diagrams
-    gracefully. Logs warnings so we can see when Gemini drifts.
-    """
-    dv = content.get("diagram_svg")
-    if not isinstance(dv, dict):
-        return content
-    vb = str(dv.get("viewBox", "")).strip()
-    if not re.match(r"^[\d\s.\-]+$", vb) or len(vb.split()) != 4:
-        log.warning(f"[GeminiInteractive] Invalid viewBox '{vb}' — defaulting to 0 0 800 600")
-        dv["viewBox"] = "0 0 800 600"
-    raw_parts = dv.get("parts") or []
-    cleaned = []
-    seen_ids = set()
-    for p in raw_parts:
-        if not isinstance(p, dict):
-            continue
-        pid = str(p.get("id", "")).strip().lower()
-        label = str(p.get("label", "")).strip()
-        shape = str(p.get("shape", "")).strip()
-        if not pid or not label or not shape:
-            continue
-        if pid in seen_ids:
-            continue
-        # Ensure shape starts with a valid SVG element tag
-        if not re.match(r"^<\s*(ellipse|circle|rect|polygon|path)\b", shape, re.IGNORECASE):
-            log.warning(f"[GeminiInteractive] Skipping part '{pid}' — shape not a simple SVG element")
-            continue
-        seen_ids.add(pid)
-        cleaned.append({
-            "id": pid,
-            "label": label,
-            "description": str(p.get("description", "")).strip(),
-            "color": str(p.get("color", "#6B7280")).strip(),
-            "shape": shape,
-        })
-    dv["parts"] = cleaned
-    content["diagram_svg"] = dv
-
-    # Filter questions to those whose answer_id matches a real part
-    valid_ids = seen_ids
-    kept_questions = []
-    for q in content.get("questions") or []:
-        if not isinstance(q, dict):
-            continue
-        aid = str(q.get("answer_id", "")).strip().lower()
-        if aid and aid in valid_ids:
-            q["answer_id"] = aid
-            kept_questions.append(q)
-    content["questions"] = kept_questions
-    log.info(
-        f"[GeminiInteractive] SVG diagram: {len(cleaned)} parts, "
-        f"{len(kept_questions)} questions (valid answer_ids)"
-    )
-    return content
+    from src.lms_agents.tools.diagram_targets import validate
+    return validate(content) if "diagram_svg" in content else content
 
 
 def _save_assignment_row(
@@ -298,15 +208,15 @@ def _save_assignment_row(
                 Json(standards or []),
                 Json(content.get("questions", [])),
                 Json({}),
-                Json({"approved": True, "score": 100, "source": "gemini_interactive"}),
+                Json({"approved": True, "source": "openai_interactive"}),
                 Json({"note": "interactive activity — no worksheet HTML"}),
             ),
         )
         conn.commit()
-        log.info(f"[GeminiInteractive] Saved assignment {assignment_id}")
+        log.info(f"[InteractiveAuthor] Saved assignment {assignment_id}")
     except Exception as e:
         conn.rollback()
-        log.error(f"[GeminiInteractive] Assignment insert failed: {e}")
+        log.error(f"[InteractiveAuthor] Assignment insert failed: {e}")
         raise
     finally:
         cur.close()
@@ -328,14 +238,14 @@ def generate_interactive_assignment(
     time_limit: int | None = None,
 ) -> dict:
     """
-    End-to-end Gemini interactive activity generation.
+    Create an interactive activity with the selected author and reviewer.
 
-    Replaces the Sonnet crew → interactive_generator pipeline for interactive
+    Replaces the assignment crew → interactive_generator pipeline for interactive
     output types. Returns the same shape as generate_interactive_activity
     plus the raw content JSON.
     """
     log.info(
-        f"[GeminiInteractive] topic='{topic[:60]}' template={template_id} "
+        f"[InteractiveAuthor] template={template_id} "
         f"grade={grade} subject={subject} count={question_count}"
     )
 
@@ -350,8 +260,10 @@ def generate_interactive_assignment(
     )
 
     # 2. Validate inline SVG diagram (if present). No raster image gen —
-    #    Gemini emits structurally-accurate SVG with labeled shapes that the
+    #    the author emits structurally-accurate SVG with labeled shapes that the
     #    renderer uses as pixel-perfect click regions.
+    if template_id == "hotspot_labeling" and "diagram_svg" not in content:
+        raise ValueError("The activity needs a diagram. Try again.")
     content = _validate_svg_diagram(content)
 
     # 3. Save minimal assignment row (FK target for downstream tables)
@@ -364,7 +276,7 @@ def generate_interactive_assignment(
     )
 
     # 4. Build + deploy the interactive HTML — reuse the existing deploy path,
-    #    passing content_override so the Gemini content (with diagram_visual)
+    #    passing content_override so the reviewed activity (including diagram_svg)
     #    is used directly instead of re-reading from the assignments table.
     from src.lms_agents.tools.interactive_generator import generate_interactive_activity
     activity = generate_interactive_activity(
@@ -386,13 +298,12 @@ def generate_interactive_assignment(
 
 
 # ============================================================================
-# Artifact Mode — Gemini emits a complete self-contained HTML file per topic.
+# Artifact Mode — the author emits a complete self-contained HTML file per topic.
 # The model picks the best UI for the subject. No fixed templates.
 # ============================================================================
 
-ARTIFACT_MODEL = "gemini-3.1-pro-preview"
 
-# Canonical subjects where Gemini's trained knowledge beats any single
+# Canonical subjects where the author's trained knowledge beats any single
 # library/Wikimedia image hit. For these topics we skip image lookup
 # entirely so the model has no fallback but to draw a proper clickable
 # SVG from first-principles anatomy.
@@ -413,7 +324,7 @@ _CANONICAL_SVG_TOPICS = [
 
 
 def _is_canonical_svg_topic(topic: str) -> bool:
-    """Return True if the topic is one Gemini can draw more accurately than
+    """Return True if the topic is one the author can draw more accurately than
     any random library image match."""
     t = (topic or "").lower()
     return any(canon in t for canon in _CANONICAL_SVG_TOPICS)
@@ -591,12 +502,11 @@ def _generate_artifact_html(
     images: list[dict] | None = None,
     _retry: bool = True,
 ) -> str:
-    """Call Gemini to produce a full HTML activity. Validates output and
+    """Call the author to produce a full HTML activity. Validates output and
     retries once on structural failures (the most common being unbalanced
-    braces in Gemini's JSX). Raises on repeated failure."""
-    from google.genai import types
+    braces in the author's JSX). Raises on repeated failure."""
 
-    # Defang user-controlled fields before they reach Gemini. Topic comes
+    # Defang user-controlled fields before they reach the author. Topic comes
     # straight from the dashboard / API; subject/grade/template_hint come
     # from a controlled list but are sanitized for safety regardless.
     safe_topic = sanitize_topic(topic, max_chars=200) or "(no topic)"
@@ -613,17 +523,10 @@ TARGET QUESTION / INTERACTION COUNT: approximately {question_count}
 {image_block}
 Build the activity now. Output ONLY the HTML file."""
 
-    client = _gemini_client()
-    resp = client.models.generate_content(
-        model=ARTIFACT_MODEL,
-        contents=[user_prompt],
-        config=types.GenerateContentConfig(
-            system_instruction=_ARTIFACT_SYSTEM_PROMPT,
-            max_output_tokens=32000,
-            temperature=0.7,
-        ),
+    html = educational_author.write(
+        user_prompt, "visual_planning" if safe_hint == "hotspot_labeling" else "interactive",
+        system=_ARTIFACT_SYSTEM_PROMPT, limit=32000,
     )
-    html = (resp.text or "").strip()
     # Strip any stray markdown fences just in case
     html = re.sub(r"^```(?:html)?\s*", "", html)
     html = re.sub(r"```\s*$", "", html)
@@ -632,13 +535,13 @@ Build the activity now. Output ONLY the HTML file."""
         if m:
             html = m.group(1)
         else:
-            raise ValueError(f"Gemini returned no HTML document: {html[:300]}")
+            raise ValueError("The author returned no HTML document")
 
     problems = _validate_artifact_html(html)
     if problems:
-        log.warning(f"[GeminiArtifact] Output validation problems: {problems}")
+        log.warning(f"[ActivityAuthor] Output validation problems: {problems}")
         if _retry:
-            log.info("[GeminiArtifact] Retrying once with a cleaner-output nudge")
+            log.info("[ActivityAuthor] Retrying once with a cleaner-output nudge")
             return _generate_artifact_html(
                 topic=topic + " (ensure the JSX has balanced braces/parens — a prior attempt produced unbalanced syntax)",
                 template_hint=template_hint,
@@ -648,12 +551,13 @@ Build the activity now. Output ONLY the HTML file."""
                 _retry=False,
             )
         # Last attempt also bad — raise so the caller surfaces the error
-        raise ValueError(f"Gemini artifact failed validation: {problems}")
+        raise ValueError(f"the author artifact failed validation: {problems}")
+    educational_author.review(user_prompt, html)
     return html
 
 
 # Templates that bypass artifact mode and use a hand-written React engine.
-# For these, Gemini produces DATA only — the UI/engine is deterministic code
+# For these, the author produces DATA only — the UI/engine is deterministic code
 # we own, so no LLM-written JS can crash at runtime.
 _STRUCTURED_TEMPLATES = {
     "crossword",
@@ -679,13 +583,19 @@ def generate_interactive_artifact(
     time_limit: int | None = None,
 ) -> dict:
     """
-    Artifact-mode interactive generation. Gemini picks the UI and emits a
+    Artifact-mode interactive generation. The author picks the UI and emits a
     complete self-contained HTML file. Returns the same shape as
     generate_interactive_assignment.
 
     For templates in _STRUCTURED_TEMPLATES, delegates to the hand-written
-    engine for that template (zero LLM-written JS risk).
+    engine for that template.
     """
+    if template_id == "hotspot_labeling":
+        return generate_interactive_assignment(
+            topic=topic, template_id=template_id, grade=grade, subject=subject,
+            teacher_id=teacher_id, class_id=class_id, question_count=question_count, standards=standards,
+            max_attempts=max_attempts, show_answers_after=show_answers_after, time_limit=time_limit,
+        )
     if template_id in _STRUCTURED_TEMPLATES:
         common_kwargs = dict(
             topic=topic, grade=grade, subject=subject,
@@ -712,24 +622,24 @@ def generate_interactive_artifact(
             return generate_fill_blank_activity(**common_kwargs)
 
     log.info(
-        f"[GeminiArtifact] topic='{topic[:60]}' hint={template_id} "
+        f"[ActivityAuthor] hint={template_id} "
         f"grade={grade} subject={subject} count={question_count}"
     )
 
-    # 1. Look up images — UNLESS this is a canonical subject where Gemini's
+    # 1. Look up images — UNLESS this is a canonical subject where the author's
     #    trained knowledge beats random library matches. For anatomy / cell
-    #    biology / earth science etc, skipping the lookup forces Gemini to
+    #    biology / earth science etc, skipping the lookup forces the author to
     #    draw a proper clickable SVG from first principles (more accurate
     #    than Wikimedia's title-matched results, which are often mislabeled).
     images: list[dict] = []
     if _is_canonical_svg_topic(topic):
-        log.info(f"[GeminiArtifact] Canonical topic '{topic[:40]}' — skipping image lookup to force SVG")
+        log.info(f"[ActivityAuthor] Canonical topic '{topic[:40]}' — skipping image lookup to force SVG")
     else:
         try:
             from src.lms_agents.tools.image_library import find_best_images
             images = find_best_images(topic, teacher_id=teacher_id, limit=3)
         except Exception as e:
-            log.warning(f"[GeminiArtifact] Image lookup failed (non-fatal): {e}")
+            log.warning(f"[ActivityAuthor] Image lookup failed (non-fatal): {e}")
             images = []
 
     # 2. Generate the complete HTML file
@@ -769,7 +679,7 @@ def generate_interactive_artifact(
                 Json(standards or []),
                 Json([]),
                 Json({}),
-                Json({"approved": True, "source": "gemini_artifact",
+                Json({"approved": True, "source": "openai_artifact",
                       "images_used": [i.get("image_id") for i in images]}),
                 Json({"note": "artifact-mode interactive"}),
             ),
@@ -777,7 +687,7 @@ def generate_interactive_artifact(
         conn.commit()
     except Exception as e:
         conn.rollback()
-        log.error(f"[GeminiArtifact] Assignment insert failed: {e}")
+        log.error(f"[ActivityAuthor] Assignment insert failed: {e}")
         raise
     finally:
         cur.close()
@@ -817,13 +727,13 @@ def generate_interactive_artifact(
         conn.commit()
     except Exception as e:
         conn.rollback()
-        log.error(f"[GeminiArtifact] activity insert failed: {e}")
+        log.error(f"[ActivityAuthor] activity insert failed: {e}")
         raise
     finally:
         cur.close()
         conn.close()
 
-    log.info(f"[GeminiArtifact] Deployed to {access_url}")
+    log.info(f"[ActivityAuthor] Deployed to {access_url}")
 
     return {
         "activity_id": activity_id,

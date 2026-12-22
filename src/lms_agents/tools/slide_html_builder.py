@@ -18,7 +18,7 @@ import re
 from src.lms_agents.tools.template_renderer import THEMES
 from src.lms_agents.tools.mermaid_renderer import MERMAID_TYPES
 from src.lms_agents.tools.visual_renderer import LABEL_TASK_TYPES, choices_are_drawn, for_answer_key, get_visual_css, render_visual
-from src.lms_agents.tools import sheet_looks as looks, slide_practice as practice, subject_themes
+from src.lms_agents.tools import sheet_looks as looks, slide_layout, slide_practice as practice, subject_themes
 
 
 def _fit_svg(svg_html: str) -> str:
@@ -182,11 +182,35 @@ def _slide_css(theme: str, band: str, *, standalone: bool = True, look_band: str
     .result{{display:inline-block;margin-top:30px;font-size:{bullet}px;font-weight:800;color:#fff;background:var(--t-primary);border-radius:18px;padding:14px 34px;}}
     .answerbox{{margin-top:34px;min-height:150px;border:4px dashed var(--t-primary-lighter);border-radius:24px;background:var(--t-bg-tint);
       padding:22px 30px;font-size:{chip + 6}px;font-weight:800;color:var(--t-primary-dark);text-transform:uppercase;letter-spacing:.1em;}}
+    /* Responsive lessons use the slide's own available column width. Keep each grade's type ceiling. */
+    [data-slide-fit]{{overflow-wrap:anywhere;}}
+    [data-slide-fit] .body:not(.stack) > .qcol{{flex:0 0 var(--words,50%);}}
+    [data-slide-fit] .body:not(.stack) > .vcol{{min-width:0;}}
+    /* The visual renderer embeds a 14px worksheet font. Table cells need projection size here. */
+    [data-slide-fit] .visual-table{{font-size:44px!important;line-height:1.2;max-width:100%;}}
+    [data-slide-fit] .visual-table :is(td,th){{padding:.32em .5em;}}
+    /* Unit headings can wrap. Reserve space for row names in a three-column record. */
+    [data-slide-fit] .visual-table th:first-child:nth-last-child(3){{min-width:5em;}}
+    [data-slide-fit] .visual-table:has(tr:nth-child(7),td:nth-child(4)){{font-size:32px!important;}}
+    [data-slide-fit] .visual-table:has(tr:nth-child(10)) :is(td,th){{padding:.12em .4em;}}
+    [data-slide-fit] .teach-title{{font-size:min({teach_title}px,var(--heading));margin-bottom:0;text-wrap:balance;}}
+    [data-slide-fit] .problem{{font-size:min({q_full}px,var(--heading));margin:20px 0 0;text-wrap:balance;}}
+    [data-slide-fit] .bullets{{gap:18px;}}
+    [data-slide-fit] .bullets li,[data-slide-fit] .steps,[data-slide-fit] .result{{font-size:min({bullet}px,var(--copy));}}
+    [data-slide-fit] .prompt.full{{font-size:min({q_full}px,var(--prompt));}}
+    [data-slide-fit] .prompt.split{{font-size:min({q_split}px,var(--prompt));}}
+    [data-slide-fit] .answerbox:not(.teacher){{min-height:var(--writing,150px);}}
+    [data-slide-fit] .answerbox.teacher{{font-size:min({bullet}px,var(--answer));line-height:1.18;white-space:pre-line;}}
+    [data-slide-fit] .key-grid:has(.key-row:last-child:nth-child(-n+5)){{grid-template-columns:1fr;}}
     .math-question{{margin-top:24px;min-height:0;}}
     .math-question .body{{height:100%;margin-top:0;gap:40px;}}
     .math-question .qcol{{justify-content:flex-start;}}
     .math-question .prompt{{white-space:pre-wrap;line-height:1.2;}}
     .math-question .vcol{{max-height:100%;}}
+    /* A single measurement record on a math slide shares the upper frame
+       with its question. Do not inherit the worksheet's 14px print style. */
+    .math-question .visual-table:not([data-counts]):has(tbody tr:only-child):not(:has(td:nth-child(4))){{
+      font-size:40px!important;line-height:1.2;max-width:100%;}}
 
     .answerbox.teacher{{border-style:solid;border-color:var(--t-primary);text-transform:none;letter-spacing:0;font-size:{bullet}px;color:var(--t-primary-darkest);}}
     .answerbox.teacher .lab{{display:block;font-size:{chip}px;letter-spacing:.14em;text-transform:uppercase;color:var(--t-primary);margin-bottom:8px;}}
@@ -218,13 +242,6 @@ def build_slide_htmls(content: dict, brief: dict | None, work_order: dict,
     ld = (brief or {}).get("layout_directives", {}) or {}
 
     mascot = bool(ld.get("mascot_required")) or band == "k2"
-    # Prompt size: large, scaled by band. Two-column shrinks a touch (less width).
-    q_full = {"k2": 76, "g35": 60, "g68": 50, "g912": 42}[band]
-    q_split = {"k2": 60, "g35": 50, "g68": 44, "g912": 38}[band]
-    chip = 28 if band == "k2" else 24
-    pad = 96 if band == "k2" else 80
-    bg = "var(--t-primary-bg)" if band == "k2" else "#FFFFFF"
-
     css = _slide_css(theme, band, look_band=look_band_for(grade))
 
     def page(inner: str, with_mascot: bool = True) -> str:
@@ -381,6 +398,47 @@ def _body(text_col: str, vcol: str) -> str:
     return f'<div class="{cls}"><div class="qcol">{text_col}</div>{vcol}</div>'
 
 
+FIT_MARKER = 'data-slide-fit="2"'
+
+
+def _lesson_body(chip: str, heading: str, lines: list[str], vcol: str, *, worked=False, result="") -> str:
+    # The themed 1920px canvas is two pixels per Office point. Allow for wider display faces.
+    title_class, tag, group = ("problem", "ol", "steps") if worked else ("teach-title", "ul", "bullets")
+    try:
+        marked = [f"{i}.  {line}" if worked else f"•  {line}" for i, line in enumerate(lines, 1)]
+        plan = slide_layout.lesson(heading, marked, bool(vcol), result=result)
+        css = (f"--heading:{plan.title_size * 1.8:.1f}px;--copy:{plan.size * 1.7:.1f}px;"
+               f"--words:{plan.body[2] / slide_layout.WIDTH * 100:.1f}%")
+    except slide_layout.SlideTooFull:
+        # Keep a dense saved deck available for editing. The picture export checks actual Chromium bounds.
+        css = "--heading:44px;--copy:30px;--words:60%"
+    bullets = "".join(f"<li>{_esc(line)}</li>" for line in lines)
+    body = f'<{tag} class="{group}">{bullets}</{tag}>' if lines else ""
+    if result:
+        body += f'<div class="result">{_esc(result)}</div>'
+    body = _body(body, vcol) if vcol else f'<div class="body" style="flex-direction:column;gap:0">{body}</div>'
+    return (f'<div class="wrap" {FIT_MARKER} style="{css}">{chip}'
+            f'<div class="{title_class}">{_esc(heading)}</div>{body}</div>')
+
+
+def _practice_body(chip: str, text: str, vcol: str, answer: str | None, extra_space: bool) -> str:
+    stacked = _is_wide_diagram(vcol) or 'class="library-diagram"' in vcol
+    try:
+        plan = slide_layout.question(text, bool(vcol), answer=f"Answer: {answer}" if answer is not None else "",
+                                     extra_space=extra_space)
+        writing = 150 if stacked else round(plan.response[3] * 110)
+        css = (f"--prompt:{plan.size * 1.65:.1f}px;--answer:{plan.response_size * 1.55:.1f}px;"
+               f"--words:{plan.prompt[2] / slide_layout.WIDTH * 100:.1f}%;--writing:{writing}px")
+    except slide_layout.SlideTooFull:
+        css = "--prompt:32px;--answer:29px;--words:60%;--writing:150px"
+    box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(answer)}</div>'
+           if answer is not None else '<div class="answerbox">Your answer</div>')
+    prompt = f'<div class="prompt {"split" if vcol else "full"}">{_esc(text)}</div>'
+    body = (_body(prompt + box, vcol) if vcol else
+            f'<div class="body" style="flex-direction:column;justify-content:center;gap:0">{prompt}{box}</div>')
+    return f'<div class="wrap" {FIT_MARKER} style="{css}">{chip}{body}</div>'
+
+
 def _chip(label: str, meta: str) -> str:
     return f'<div class="chip"><span class="q">{_esc(label)}</span>' + (f' &nbsp; {_esc(meta)}' if meta else "") + "</div>"
 
@@ -487,7 +545,7 @@ def _deck_slides(content: dict, work_order: dict, *, teacher: bool) -> list[dict
 
     # Title
     from src.lms_agents.tools.slide_artwork import (
-        artwork_caption, cover_for, painted_caption, question_art, teaching_art, teaching_caption, teaching_notes)
+        cover_for, painted_caption, question_art, teaching_art, teaching_caption, teaching_notes)
     art, caption = cover_for(content, work_order, title)
     cover = (f'<img alt="" src="data:image/jpeg;base64,{art}" '
              'style="position:absolute;right:5%;top:14%;width:39%;border-radius:4%;">') if art else ""
@@ -532,29 +590,19 @@ def _deck_slides(content: dict, work_order: dict, *, teacher: bool) -> list[dict
     # Teach
     teach = [t for t in (deck.get("teach") or []) if isinstance(t, dict)]
     for i, t in enumerate(teach, 1):
-        bullets = "".join(f"<li>{_esc(b)}</li>" for b in (t.get("bullets") or []) if b)
         vcol = _visual_col(t.get("visual")) or _art_col(teaching_art(content, t), teaching_caption(content, t, work_order))
-        text_col = (f'<div class="teach-title">{_esc(t.get("title") or "")}</div><ul class="bullets">{bullets}</ul>')
-        label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"      # slides that are not a lesson (Phase 130)
-        body = (f'<div class="wrap">{_chip(label, chip_meta)}'
-                + (_body(text_col, vcol) if vcol
-                   else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
-                + "</div>")
+        label = str(title) if meta.get("plain") else f"Teach {i} of {len(teach)}"
+        body = _lesson_body(_chip(label, chip_meta), str(t.get("title") or ""),
+                            [str(b) for b in t.get("bullets") or [] if b], vcol)
         add("teach", body, title=t.get("title") or f"Teach {i}", notes=teaching_notes(content, t), n=i)
 
     # Worked example
     we = deck.get("worked_example") if isinstance(deck.get("worked_example"), dict) else {}
     if we.get("problem"):
-        steps = "".join(f"<li>{_esc(s)}</li>" for s in (we.get("steps") or []) if s)
-        vcol = _visual_col(we.get("visual"))
-        text_col = (f'<div class="problem">{_esc(we.get("problem"))}</div>'
-                    + (f'<ol class="steps">{steps}</ol>' if steps else "")
-                    + (f'<div class="result">{_esc(we.get("answer"))}</div>' if we.get("answer") else ""))
         we_title = str(we.get("title") or "").strip()
-        body = (f'<div class="wrap">{_chip("Try it together", we_title if we_title.lower() != "try it together" else chip_meta)}'
-                + (_body(text_col, vcol) if vcol
-                   else f'<div class="body" style="flex-direction:column;justify-content:center;">{text_col}</div>')
-                + "</div>")
+        chip = _chip("Try it together", we_title if we_title.lower() != "try it together" else chip_meta)
+        body = _lesson_body(chip, str(we["problem"]), [str(step) for step in we.get("steps") or [] if step],
+                            _visual_col(we.get("visual")), worked=True, result=str(we.get("answer") or ""))
         add("worked", body, title=we.get("title") or "Try it together", notes=we.get("notes") or "")
 
     # Practice: one slide per question
@@ -564,24 +612,17 @@ def _deck_slides(content: dict, work_order: dict, *, teacher: bool) -> list[dict
     practice_notes = deck.get("practice_notes") if isinstance(deck.get("practice_notes"), dict) else {}
     for q in questions:
         n = q.get("question_number")
-        prompt = _esc(q.get("question_text") or "")
+        prompt = str(q.get("question_text") or q.get("text") or "")
         vcol = (_visual_col(q.get("visual"), reveal=teacher, task=True)
                 or _art_col(question_art(content, n),
                             painted_caption(work_order, (content.get("instructional_image") or {}).get("description", "")))
-                or _figure_col(content, q.get("question_text")))
-        if teacher:
-            box = (f'<div class="answerbox teacher"><span class="lab">Answer</span>{_esc(q.get("answer") or "")}</div>')
-        else:
-            box = '<div class="answerbox">Your answer</div>'
+                or _figure_col(content, prompt))
         if math_work:
-            body = _math_practice_body(f"Practice {n}", chip_meta, q.get("question_text") or q.get("text") or "",
-                                       vcol, str(content.get("title") or ""), grade)
-        elif vcol:
-            body = (f'<div class="wrap">{_chip(f"Practice {n}", chip_meta)}'
-                    + _body(f'<div class="prompt split">{prompt}</div>{box}', vcol) + "</div>")
+            body = _math_practice_body(f"Practice {n}", chip_meta, prompt, vcol, str(content.get("title") or ""), grade)
         else:
-            body = (f'<div class="wrap">{_chip(f"Practice {n}", chip_meta)}'
-                    f'<div class="body" style="flex-direction:column;justify-content:center;"><div class="prompt full" style="text-align:left;">{prompt}</div>{box}</div></div>')
+            body = _practice_body(_chip(f"Practice {n}", chip_meta), prompt, vcol,
+                                  str(q.get("answer") or "") if teacher else None,
+                                  bool(content.get("_extra_answer_space")))
         note = practice_notes.get(str(n)) or ""
         if teacher:
             note = (f"Answer: {q.get('answer')}. " if q.get("answer") else "") + note
@@ -605,7 +646,8 @@ def _deck_slides(content: dict, work_order: dict, *, teacher: bool) -> list[dict
         body = (_math_practice_body("Before you go", chip_meta, str(prompt), "", str(content.get("title") or ""), grade)
                 if math_work else f'<div class="wrap">{_chip("Before you go", chip_meta)}'
                 f'<div class="body center"><div class="closing">{_esc(prompt)}</div></div></div>')
-        add("closing", body, title=closing.get("title") or "Before you go", notes=closing.get("notes") or "")
+        add("closing", body, title=closing.get("title") or "Before you go",
+            notes=closing.get("notes") if teacher else "")
 
     # Teacher-only answer key
     if teacher and questions:
@@ -617,7 +659,7 @@ def _deck_slides(content: dict, work_order: dict, *, teacher: bool) -> list[dict
             )
             label = "Answer key" + (f" ({start + 1}-{start + len(chunk)})" if len(questions) > ANSWERS_PER_KEY_SLIDE else "")
             add("answer_key",
-                f'<div class="wrap">{_chip(label, "teacher only")}<div class="key-grid">{rows}</div></div>',
+                f'<div class="wrap" {FIT_MARKER}>{_chip(label, "teacher only")}<div class="key-grid">{rows}</div></div>',
                 title=label, notes="Teacher only: do not show to students.")
     return slides
 
@@ -639,6 +681,8 @@ def current_student_deck_preview(row: dict, stored_html: str, *, teacher: bool =
     # is drawn again from its content).
     needed = (['data-reading-version="2"'] if "-evidence" in edition else []) + (
         [practice.MATH_LAYOUT_MARKER] if practice.MATH_DRIVE_SUFFIX in edition or edition.endswith("-eq1") else [])
+    if "-fit2" in edition and 'class="wrap"' in stored_html:
+        needed.append(FIT_MARKER)
     already_current = all(marker in stored_html for marker in needed)
     if already_current or edition in ("student", "teacher"):
         return stored_html

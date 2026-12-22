@@ -28,6 +28,20 @@ Pull request → automatic tests → merge → press **Deploy** in GitHub → bu
 - **Deploy** (`.github/workflows/deploy.yml`) starts only by hand, only from `main`, only for a commit whose tests passed. GitHub signs in to AWS with a short-lived role, so no AWS keys are stored there.
 - **`infra/scripts/deploy.py`** snapshots the database (keeping the last five pre-deploy snapshots), runs migrations as a one-off task, rolls out the API and then the website, and runs `infra/scripts/smoke.py`. If anything after the migration fails, the services return to the previous version. A database change is not undone automatically; the snapshot named in the failure message is the way back.
 
+### Two releases for the nationwide launch
+
+Both pull requests can be on main before production changes. The manual **Deploy** workflow runs only from main and accepts two choices. It always uses the release controls from that main commit. It checks the latest main push CI for the controls and for the selected application commit before obtaining AWS credentials and again before rollout. The API, dashboard and migration image use the selected source and its full commit ID. Every rollout still requires a separate authorization from Brian.
+
+1. **Nationwide standards** — After approval, dispatch from main with `release_target=standards-230` and **prepare only** off. This selects only [the PR 230 main merge](https://github.com/bzinkan/Lulia/commit/64758d257a5208de3bfe7c964d1cec98205e5405). Both services must be stable on the preceding main images at `c90bbfeb38cac81a5e39e020bff950edefa9d52c`. The option cannot release a branch, a supplied SHA or an older image over Lesson Lab. Confirm the snapshot, migration, rollout, smoke tests and API and dashboard tags.
+2. **Public catalog** — Stop for the separately authorized [nationwide load](STANDARDS_LOAD.md). Verify the production baseline, backup, storage and bundle digest first. Use the rehearsed bundle, preserve Ohio and leave unapproved replacement editions inactive. Compare the post-load scoreboard and Ohio records. Brian runs the [first live checklist](SOLO_LAUNCH_CHECKLIST.md) and records any issues. A successful workflow does not attest to this manual check.
+3. **Lesson Lab** — After Brian clears the first release and authorizes the second, dispatch from main with `release_target=main` and **prepare only** off. Check the exact selected main SHA and its push CI. Mixed images, an unfinished rollout or an attempt to jump directly from the old production images stops the release. Confirm the new versions, purchases off and smoke tests, then run both checklists. Remove the one-time standards choice in a later cleanup once the rollback window closes.
+
+The first application still uses the legacy model setting names. The main release controls route assignment writing to Astra 6.2 and checking to Sol 6.2 through OpenAI, and strip the retired provider key from newly registered API tasks. The second application uses its [OpenAI role settings](OPENAI_USAGE_AND_REVIEW.md). Verify production access, grant funding and account cost controls before generating materials. The owner estimate does not cap spending.
+
+Keep `keep_legacy_api_rollback_access=true` during the transition. The old API task definition may need its existing Parameter Store reference to restart after a failure. This flag preserves the execution role’s startup permission only. New API tasks do not receive the retired key. After checking active and rollback revisions no longer reference the old parameter, use a separately reviewed Terraform change through the wrapper to set the flag to false. Do not delete the old parameter or alter the running task during preparation.
+
+If either check fails, stop before the next release. Investigate the recorded CI result or service versions. Never force the standards target over a different image. Use the normal snapshot and rollback procedures for a failed rollout.
+
 ## Job log privacy
 
 Use [Inngest's LOG_LEVEL setting](https://www.inngest.com/docs/self-hosting) at WARN for the production job runner. INFO can log complete event payloads, including private assignment data. The API uses a separate logging configuration.
@@ -91,6 +105,8 @@ Steps marked **Brian** need his login or his word. Every `aws` command uses `--p
 11. **Brian** says go. Set `cutover_dns = true`, plan and apply. `lulialessonlab.com` now shows Lulia.
 
 ## Loading the shared data
+
+For the existing Ohio site, use the [national public standards migration](STANDARDS_LOAD.md). The version 2 bundle preserves reviewed row IDs and leaves Ohio's selections and taught marks intact. The steps below describe the older bootstrap bundle for a new database. A national production load needs Brian's separate authorization.
 
 `scripts/prod_seed.py` copies only what every teacher shares: standards for the chosen states plus the national set, the open textbooks (OpenStax, LibreTexts, Library of Congress), published prebuilt activities and feature flags. It never copies a teacher, class, student, sheet, grade or upload, and the test accounts stay local. Loading only adds rows, so a state can be added later by running it again. For Ohio plus the national set, the bundle is about 560 MB and the new database about 1.3 GB, against 16 GB for the local one.
 

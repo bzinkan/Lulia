@@ -58,6 +58,9 @@ def get_db():
 @router.post("/upload", dependencies=[Depends(private_files.file_session)])
 async def upload_image(
     file: UploadFile = File(...),
+    index_for_lessons: bool = Form(False, description=(
+        "Send a teaching illustration to OpenAI for private search tags. Only for materials without student data."
+    )),
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
@@ -133,18 +136,14 @@ async def upload_image(
     )
     conn.commit(); cur.close()
 
-    # Fire-and-forget vision caption so this image is searchable at
-    # generation time. Non-fatal: the row is already persisted — if Gemini
-    # is slow or unavailable, description stays NULL and a backfill job
-    # can fill it in later.
-    import threading
-    def _caption():
+    # Uploading a file alone never sends it to a model. Only index an explicitly selected resource.
+    if index_for_lessons is True and sniffed != "image/svg+xml":
+        from starlette.concurrency import run_in_threadpool
+        from src.lms_agents.tools.image_captioner import caption_teacher_image
         try:
-            from src.lms_agents.tools.image_captioner import caption_teacher_image
-            caption_teacher_image(image_id)
-        except Exception as e:
-            log.warning(f"[Images] Caption thread failed for {image_id}: {e}")
-    threading.Thread(target=_caption, daemon=True).start()
+            await run_in_threadpool(caption_teacher_image, image_id, teacher_id)
+        except Exception as exc:
+            log.warning("[Images] Optional caption skipped (%s)", type(exc).__name__)
 
     return private_files.image_links({"image_id": image_id, "storage_url": storage_url,
                                       "thumbnail_url": thumbnail_url}, teacher_id)
@@ -393,10 +392,10 @@ async def generate_image_endpoint(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """Generate an educational image using DALL-E 3."""
+    """Generate an educational image using Sunburst."""
     req.teacher_id = teacher_id
-    openai_key = os.environ.get("OPENAI_API_KEY")
-    if not openai_key:
+    from src.lms_agents.tools.claude_client import llm_api_key
+    if not llm_api_key():
         return JSONResponse({"error": "OPENAI_API_KEY not set"}, status_code=503)
 
     # Build an educational prompt with style guidance
@@ -424,51 +423,51 @@ async def generate_image_endpoint(
         f"The image must be educationally accurate. White background. No watermarks."
     )
 
+    # Keep the old portrait/landscape choices working, and bound request sizes.
+    size = {"1792x1024": "1536x1024", "1024x1792": "1024x1536"}.get(req.size, req.size)
+    if size not in ("1024x1024", "1536x1024", "1024x1536"):
+        return JSONResponse({"error": "Unsupported image size."}, status_code=422)
+    return await _make_library_picture(conn, teacher_id, full_prompt, req.prompt, size=size)
+
+
+async def _make_library_picture(conn, teacher_id, instruction, prompt, *, save=True, **options):
+    from starlette.concurrency import run_in_threadpool
+    from src.lms_agents.tools import library_art
+
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=openai_key)
+        data = await run_in_threadpool(library_art.create, teacher_id, instruction, **options)
+    except library_art.LimitReached:
+        return JSONResponse({"error": "Today's illustration limit has been reached."}, status_code=429)
+    except library_art.ReviewFailed:
+        return JSONResponse({"error": "The picture did not pass review. Try a more specific request."}, status_code=422)
+    except ValueError:
+        return JSONResponse({"error": "Check the description, image dimensions and brush selection."}, status_code=422)
+    except Exception as exc:
+        log.warning("[Images] Creation failed (%s)", type(exc).__name__)
+        return JSONResponse({"error": "Could not generate and check the picture."}, status_code=502)
 
-        response = client.images.generate(
-            model="dall-e-3",
-            prompt=full_prompt,
-            size=req.size,
-            quality="standard",
-            n=1,
-        )
-
-        image_url = response.data[0].url
-
-        # Download the image and store in MinIO
-        img_resp = httpx.get(image_url, follow_redirects=True, timeout=60)
-        img_resp.raise_for_status()
-        image_data = img_resp.content
-
-    except Exception as e:
-        log.error(f"[Images] DALL-E generation failed: {e}")
-        return JSONResponse({"error": f"Image generation failed: {e}"}, status_code=500)
-
-    # Upload to MinIO
+    source = "inpaint" if "mask" in options else "generated"
     image_id = str(uuid4())
-    filename = f"generated_{image_id}.png"
+    filename = f"{source}_{image_id}.png"
     key = f"private/{teacher_id}/images/{image_id}/{filename}"
-
+    bucket = "lulia-uploads"
     try:
-        storage.put_bytes("lulia-uploads", key, image_data, content_type="image/png")
-    except Exception as e:
-        return JSONResponse({"error": f"Storage failed: {e}"}, status_code=500)
-
-    storage_url = "lulia-uploads/" + key
-
-    # Save to teacher's library automatically
-    cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO teacher_images (image_id, teacher_id, filename, storage_url, thumbnail_url, source, generation_prompt)
-           VALUES (%s, %s::uuid, %s, %s, %s, 'generated', %s)""",
-        (image_id, req.teacher_id, filename, storage_url, storage_url, req.prompt),
-    )
-    conn.commit(); cur.close()
-
-    return {"image_id": image_id, "storage_url": private_files.link("lulia-uploads", key), "prompt": req.prompt}
+        storage.put_bytes(bucket, key, data, content_type="image/png")
+        if save:
+            url = f"{bucket}/{key}"
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO teacher_images
+                       (image_id, teacher_id, filename, storage_url, thumbnail_url, source, generation_prompt)
+                       VALUES (%s, %s::uuid, %s, %s, %s, %s, %s)""",
+                    (image_id, teacher_id, filename, url, url, source, prompt),
+                )
+            conn.commit()
+        return {"image_id": image_id if save else None, "storage_url": private_files.link(bucket, key),
+                "prompt": prompt, "review": "passed"}
+    except Exception as exc:
+        log.warning("[Images] Save failed (%s)", type(exc).__name__)
+        return JSONResponse({"error": "Could not save the reviewed picture."}, status_code=500)
 
 
 @router.post("/inpaint", dependencies=[Depends(private_files.file_session)])
@@ -480,77 +479,13 @@ async def inpaint_image(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """
-    Leonardo Canvas inpaint. Teacher brushes over a region on the original image
-    (client-side), the browser exports the mask as a PNG, both are uploaded here,
-    and Leonardo fills the masked area with AI-generated content matching `prompt`.
-
-    Flow:
-      1. Receive image + mask + prompt from the dashboard
-      2. Upload both to Leonardo (init-image presigned upload)
-      3. Call Leonardo inpaint API, poll for completion
-      4. Download result, persist to MinIO/S3, add to teacher_images library
-      5. Return the new image URL so the frontend can preview
-    """
-    from src.lms_agents.tools.leonardo_client import upload_init_image, inpaint as leo_inpaint
-
-    image_bytes = await image.read()
-    mask_bytes = await mask.read()
-    if len(image_bytes) > 10 * 1024 * 1024 or len(mask_bytes) > 10 * 1024 * 1024:
+    """Edit only the teacher-selected region and preserve the source."""
+    source, brush = await image.read(MAX_UPLOAD_BYTES + 1), await mask.read(MAX_UPLOAD_BYTES + 1)
+    if len(source) > MAX_UPLOAD_BYTES or len(brush) > MAX_UPLOAD_BYTES:
         return JSONResponse({"error": "Image or mask exceeds 10MB"}, status_code=400)
-
-    img_ext = (image.filename or "upload.png").rsplit(".", 1)[-1].lower()
-    if img_ext not in ("png", "jpg", "jpeg", "webp"):
-        img_ext = "png"
-
-    # Step 1: upload original + mask to Leonardo
-    init_up = upload_init_image(image_bytes, extension=img_ext)
-    if not init_up["success"]:
-        return JSONResponse({"error": f"Image upload failed: {init_up['error']}"}, status_code=502)
-    mask_up = upload_init_image(mask_bytes, extension="png")
-    if not mask_up["success"]:
-        return JSONResponse({"error": f"Mask upload failed: {mask_up['error']}"}, status_code=502)
-
-    # Step 2: call inpaint
-    result = leo_inpaint(
-        init_image_id=init_up["image_id"],
-        mask_image_id=mask_up["image_id"],
-        prompt=prompt,
+    if not prompt.strip():
+        return JSONResponse({"error": "Describe the change first."}, status_code=422)
+    return await _make_library_picture(
+        conn, teacher_id, "Edit only the selected region. Preserve everything else. " + prompt,
+        prompt, source=source, mask=brush, save=save_to_library,
     )
-    if not result.get("success"):
-        return JSONResponse({"error": result.get("error", "Inpaint failed")}, status_code=502)
-
-    result_url = result["images"][0]
-
-    # Step 3: optionally persist to teacher's library
-    storage_url = result_url
-    image_id = None
-    if save_to_library:
-        try:
-            with httpx.Client(timeout=60.0) as http_client:
-                r = http_client.get(result_url)
-                if r.status_code == 200:
-                    image_id = str(uuid4())
-                    filename = f"inpaint_{image_id}.png"
-                    key = f"private/{teacher_id}/images/{image_id}/{filename}"
-                    bucket = os.environ.get("S3_BUCKET_GENERATED", "lulia-generated")
-                    storage.put_bytes(bucket, key, r.content, content_type="image/png")
-                    storage_url = f"{bucket}/{key}"
-                    cur = conn.cursor()
-                    cur.execute(
-                        """INSERT INTO teacher_images (image_id, teacher_id, filename, storage_url, thumbnail_url, source, generation_prompt)
-                           VALUES (%s, %s::uuid, %s, %s, %s, 'inpaint', %s)""",
-                        (image_id, teacher_id, filename, storage_url, storage_url, prompt),
-                    )
-                    conn.commit()
-                    cur.close()
-        except Exception as e:
-            log.warning(f"[Inpaint] Library save failed (returning Leonardo URL anyway): {e}")
-
-    return {
-        "image_id": image_id,
-        "storage_url": private_files.link(bucket, key) if image_id and storage_url != result_url else result_url,
-        "leonardo_url": None if image_id else result_url,
-        "generation_id": result.get("generation_id"),
-        "prompt": prompt,
-    }

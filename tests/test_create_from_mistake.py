@@ -120,6 +120,7 @@ def test_intervention_rechecks_question_and_uses_only_instructional_text(classro
     assert made["class_id"] == CLASS_ID and made["standards_ids"] == ["4.NF.A.1"]
     assert (made["output_template_id"], made["question_count"], made["student_support"]) == (template, count, support)
     assert "_assigned_date" not in made and "source_assignment_id" not in made
+    assert made["review_origin"] == {"class_id": CLASS_ID, "assignment_id": ARTIFACT_ID, "question_number": 2}
 
 
 def test_intervention_stale_or_changed_priority_starts_no_thread(classroom, monkeypatch):

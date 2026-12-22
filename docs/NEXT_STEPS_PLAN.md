@@ -1,5 +1,9 @@
 # Next steps: making Lulia worth a teacher's subscription
 
+See [the K–12 roadmap status](K12_ROADMAP_STATUS.md) for delivered features, local evidence and outstanding release gates.
+
+The [December K–12 field trial](K12_FIELD_TRIAL.md) records the current implementation, visual audit, model comparison and remaining release gates.
+
 Written 2026-11-11. This is the plan after the print layout, the grade looks, the K-2 pictures and the topic fix reached main (Phases 38 to 44).
 
 Brought up to date on 2026-11-21, after Phases 45 to 51 reached main: the status table below, and the notes in steps 2, 3 and 5. The steps themselves and their order have not changed.

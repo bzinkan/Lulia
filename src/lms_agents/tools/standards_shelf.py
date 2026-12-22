@@ -17,6 +17,7 @@ from src.lms_agents.tools.curriculum_units import _natural_key, load_state_units
 from src.lms_agents.tools.db import get_connection
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 from src.lms_agents.tools.standards_match import code_key, standards_subject
+from src.lms_agents.tools.standards_coverage import classroom_coverage
 
 MAX_OWN = 1500
 
@@ -32,7 +33,9 @@ def _class_row(cur, class_id: str) -> dict:
 
 
 def loaded_states(cur) -> list[str]:
-    cur.execute("SELECT DISTINCT state_code FROM standards_frameworks WHERE tier = 'state' AND is_active AND state_code IS NOT NULL")
+    cur.execute("""SELECT DISTINCT state_code FROM standards_frameworks f
+                    WHERE tier = 'state' AND is_active AND state_code IS NOT NULL AND f.uploaded_by IS NULL
+                      AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)""")
     return sorted(row["state_code"] for row in cur.fetchall())
 
 
@@ -86,6 +89,57 @@ def _totals(groups: list[dict]) -> dict:
             "with_sheets": sum(1 for s in every if s["sheets"])}
 
 
+def state_conflict(class_id: str, teacher_id: str, state_code: Optional[str], code: str) -> Optional[dict]:
+    """Read competing public entries for a visible, still-disputed code. No teacher records are returned."""
+    from contextlib import closing
+
+    from src.lms_agents.tools.curriculum_units import _fetch_rows
+    from src.lms_agents.tools.grade_levels import grade_label
+    from src.lms_agents.tools.standards_coverage import state_selection
+    from src.lms_agents.tools.standards_scope import prepare_state_rows
+    from src.lms_agents.tools.standards_match import STATE_NAMES
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code, wording_digest
+
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        info = _class_row(cur, class_id)
+        if not info or str(info["teacher_id"]) != str(teacher_id):
+            return None
+        state = (state_code or info.get("state_code") or "").strip().upper()
+        grade = grade_label(info.get("grade_level"))
+        subject = standards_subject((info.get("subject") or "").strip())
+        if state not in STATE_NAMES or not grade or not subject:
+            return None
+        if info.get("course_id") and course_catalog(cur, teacher_id, class_id, state) is not None:
+            return None
+        rows = _fetch_rows(cur, grade, subject, "f.tier = 'state' AND f.state_code = %s", (state,))
+    selected, conflicts, _ = state_selection(state, grade, subject, rows)
+    key = code_key(code)
+    if key not in conflicts or not any(s["code"] == code for s in selected):
+        return None
+
+    publication = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
+    index = (publication.wording or {}).get(grade) if publication else None
+    groups = {}
+    for row in prepare_state_rows(state, grade, subject, rows):
+        if code_key(row["code"]) != key:
+            continue
+        label = row["grade_level"]
+        text = " ".join((row["description"] or "").split())
+        identity = (row["framework_id"], label, row["code"], text)
+        if identity in groups:
+            groups[identity]["count"] += 1
+            continue
+        wording = "unindexed"
+        if index is not None:
+            expected = index.get(canonical_code(row["code"]))
+            wording = "absent" if not expected else "matched" if wording_digest(text) == expected else "changed"
+        groups[identity] = dict(code=row["code"], description=text, grade_level=label,
+                                framework_name=row["framework_name"], count=1, wording=wording)
+    ordered = sorted(groups.values(), key=lambda x: (x["wording"] != "matched", x["framework_name"] or "",
+                                                     x["grade_level"] or "", x["code"], x["description"]))
+    return dict(code=code, state_code=state, subject=subject, grade=grade, total=len(ordered), variants=ordered[:20])
+
+
 def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, Any]:
     """A state's real standards for the class's grade and subject, by the state's own topics. The teacher's own state unless
     another is asked for; only a state Lulia has is offered."""
@@ -98,20 +152,24 @@ def state_shelf(class_id: str, state_code: Optional[str] = None) -> dict[str, An
         state = (state_code or home or "").strip().upper() or None
         grade, subject = str(info.get("grade_level") or "").strip(), str(info.get("subject") or "").strip()
         base = {"state_code": state, "home_state": home, "states": states, "class_grade": grade, "subject": subject,
+                "coverage": {"status": "unavailable", "count": 0},
                 "framework_name": None, "note": None, "units": [], "totals": _totals([])}
         if not state or not grade or not subject:
             return base
         loaded = course_catalog(cur, info["teacher_id"], class_id, state) if info.get("course_id") else None
         if loaded is None:
-            loaded = load_state_units(state, grade, subject)
+            loaded = load_state_units(state, grade, subject, for_review=True)
         standards = [s for unit in loaded["units"] for s in unit["standards"]]
         cover = coverage(cur, class_id, str(info["teacher_id"]), [s["code"] for s in standards]) if standards else {}
+        review = classroom_coverage(state, grade, loaded.get("subject") or subject, standards,
+                                    course=loaded.get("course_name"), conflicts=loaded.get("conflicting_codes"),
+                                    source_matches=loaded.get("source_matches"), cursor=cur)
     finally:
         cur.close()
         conn.close()
     units = [{"unit_id": unit["unit_id"], "name": unit["name"], "strand": unit["strand"],
               "standards": [_view(s, cover) for s in unit["standards"]]} for unit in loaded["units"]]
-    return {**base, "available_tier": loaded.get("available_tier"), "is_fallback": loaded["is_fallback"], "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
+    return {**base, "coverage": review, "available_tier": loaded.get("available_tier"), "is_fallback": loaded["is_fallback"], "framework_name": loaded["framework_name"], "note": loaded["note"], "units": units, "totals": _totals(units)}
 
 
 def own_shelf(class_id: str, *, everything: bool = False) -> dict[str, Any]:
@@ -162,7 +220,7 @@ def own_shelf(class_id: str, *, everything: bool = False) -> dict[str, Any]:
         for unit in fw["units"]:
             unit["standards"].sort(key=lambda s: _natural_key(s["code"]))
     listed = list(frameworks.values())
-    return {"class_grade": str(info.get("grade_level") or ""), "subject": str(info.get("subject") or ""), "everything": everything,
+    return {"coverage": {"status": "custom"}, "class_grade": str(info.get("grade_level") or ""), "subject": str(info.get("subject") or ""), "everything": everything,
             "frameworks": [fw for fw in listed if fw["active"]], "removed": [fw for fw in listed if not fw["active"]],
             "totals": _totals([unit for fw in listed if fw["active"] for unit in fw["units"]])}
 

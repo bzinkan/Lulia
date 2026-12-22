@@ -1,0 +1,26 @@
+[
+  {
+    "state": "TN",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.tn.gov/content/dam/tn/stateboardofeducation/documents/standards/math/TN_Revised_Standards_K-4th_year_math_6-9-2022.pdf#page=71",
+    "reason": "Tennessee publishes separate course standards for Algebra I and the traditional sequence, and for Integrated Math I beginning on PDF page 100 and its sequence. The student's high school course and pathway determine the applicable list."
+  },
+  {
+    "state": "TN",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.tn.gov/content/dam/tn/stateboardofeducation/documents/standards/science/New%2010-28-22%20Science%20Standards.pdf#page=3",
+    "reason": "Tennessee's science contents end the grade sequence at grade 8. They then list courses including Biology I, Biology II, Chemistry I and Chemistry II, each with its own standards instead of a shared annual grade list."
+  }
+]

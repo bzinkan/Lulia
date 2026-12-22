@@ -4,6 +4,7 @@ Analytics Crew — aggregates grading data, generates insights, produces reports
 Chain: Data Aggregator → Insight Agent → Report Agent
 Feeds back into Planner for adaptive lesson planning.
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -12,13 +13,12 @@ import re
 from datetime import date, timedelta
 from uuid import uuid4
 
-import anthropic
 from psycopg2.extras import Json, RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
 
 log = logging.getLogger(__name__)
-HAIKU = "claude-haiku-5-5"
+HAIKU = model_for("fast")
 
 
 # ---------------------------------------------------------------------------

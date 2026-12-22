@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { classroomHeading, classroomWaiting } from '@/lib/classroomAlerts.mjs';
+import { starterQuestions } from '@/lib/todayPage.mjs';
 import { usePathname } from 'next/navigation';
 import { Loader2, Send, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
@@ -16,12 +17,8 @@ const OPEN_KEY = 'lulia.panel.open';
 const DOCK_WIDTH = 340;
 const DOCK_FROM = 1280;         // narrower than this, the panel opens over the page
 const OPEN_FROM = 1440;         // wide enough to start open
-const QUESTIONS = [
-  'Who is missing from my last stack?',
-  'Which class needs a sheet for tomorrow?',
-];
 
-function AskBox() {
+function AskBox({ items }) {
   const pathname = usePathname() || '';
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
@@ -66,7 +63,7 @@ function AskBox() {
           <button type="button" onClick={clear} className="min-h-[32px] px-1 text-[12px] font-bold underline" style={{ color: 'var(--text-mid)' }}>Clear</button>
         )}
       </div>
-      {messages.length === 0 && QUESTIONS.map((q) => (
+      {messages.length === 0 && starterQuestions(items).map((q) => (
         <button
           key={q}
           type="button"
@@ -230,7 +227,7 @@ export default function LuliaPanel() {
           <Quiet aria-pressed={!usingSite} onClick={() => setUsingSite(false)}>Class questions</Quiet>
           <Quiet aria-pressed={usingSite} onClick={() => setUsingSite(true)}>Work with a site</Quiet>
         </div>}
-        {browser && usingSite ? <BrowserTaskView key={browser.scope} /> : <AskBox />}
+        {browser && usingSite ? <BrowserTaskView key={browser.scope} /> : <AskBox items={items} />}
         <p className="text-[12.5px] pb-2" style={{ color: 'var(--text-mid)' }}>
           Lulia reads your classes and suggests. Printing, filing and changing a grade always take your tap.
         </p>

@@ -106,6 +106,43 @@ def test_listening_cue_reaches_only_teacher_copies():
     assert mark(row, "Higher")["needs_review"]
 
 
+def test_forms_oral_short_answer_is_spoken_and_teacher_scored():
+    row = row_for("Blend the sounds.", "kit", points=2, question_type="short_answer",
+                  response_mode="oral", teacher_cue="Point to each letter.")
+    plan = form_plan(row)
+    item = plan["items"][-1]
+    assert "Say your answer to your teacher." in item["description"]
+    assert "does not record your voice" in item["description"]
+    assert "leave the response box blank" in item["description"]
+    assert "Show your work" not in item["description"] and "Point to each letter" not in str(item)
+    assert (plan["manual"], plan["graded"]) == (1, 0)
+    assert item["questionItem"]["question"] == {
+        "required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": 2},
+    }
+
+    drawing = row_for("Draw a square.", "Four equal sides", question_type="short_answer", response_mode="draw")
+    assert form_plan(drawing)["items"][-1]["description"] == (
+        "Show your work to your teacher. You can leave the response box blank.")
+    written = row_for("Write a word.", "hat", question_type="short_answer", response_mode="write")
+    assert "description" not in form_plan(written)["items"][-1]
+
+
+def test_short_oral_quiz_has_no_written_response_lines_in_print_or_word():
+    from src.lms_agents.tools.assignment_docx import _question
+    from src.lms_agents.tools.template_renderer import render_quiz_test
+
+    oral = dict(question_number=1, question_type="short_answer", response_mode="oral",
+                question_text="Read the word aloud. kit", answer="Listen for three sounds.", points=1)
+    written = dict(oral, question_number=2, response_mode="write", question_text="Write a word.")
+    student = render_quiz_test({"questions": [oral, written]}, {})
+    assert student.count('class="answer-lines-multi"') == 1
+    assert 'class="answer-line"' not in student and oral["answer"] not in student
+    assert oral["answer"] in render_quiz_test({"questions": [oral]}, {}, True)
+    assert _question(oral, {}, False, True)["write_lines"] == 0
+    assert _question(written, {}, False, True)["write_lines"] == 2
+    assert _question(dict(oral, response_mode="draw"), {}, False, True)["write_lines"] == 7
+
+
 def test_unit_test_heading_and_multiline_prompts_on_both_copies():
     from src.lms_agents.tools.template_renderer import render_template
 

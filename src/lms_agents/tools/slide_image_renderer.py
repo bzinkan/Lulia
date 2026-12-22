@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import os
-import tempfile
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +33,29 @@ def html_to_png(html: str, out_path: str, width: int = SLIDE_W, height: int = SL
     return out_path
 
 
+def check_slide_fit(page, number: int):
+    """Check rendered text and diagrams before baking them into an uneditable picture. No text leaves the page."""
+    from src.lms_agents.tools.slide_layout import SlideTooFull
+
+    fits = page.evaluate("""async () => {
+        await document.fonts.ready;
+        const frame = document.querySelector('.slide').getBoundingClientRect();
+        const root = document.querySelector('[data-slide-fit]');
+        const chip = root.querySelector('.chip').getBoundingClientRect();
+        const items = root.querySelectorAll(
+            '.teach-title,.problem,.steps li,.bullets li,.result,.prompt,.answerbox,.key-row,.vcol svg,.vcol img,.vcol table');
+        return [...items].every(el => {
+            const r = el.getBoundingClientRect();
+            if (!r.width && !r.height) return true; // Hidden print-only variant
+            return r.top >= chip.bottom - 1 && r.bottom <= frame.bottom + 1 &&
+                   r.left >= frame.left - 1 && r.right <= frame.right + 1 &&
+                   (el.tagName === 'svg' || el.scrollHeight <= el.clientHeight + 2);
+        });
+    }""")
+    if not fits:
+        raise SlideTooFull(f"Slide {number} is crowded. Shorten the text or split the slide before sharing.")
+
+
 def slides_html_to_pngs(htmls: list[str], out_dir: str, prefix: str = "slide") -> list[str]:
     """Render a list of slide HTML strings to PNGs in out_dir. One browser, many pages."""
     from playwright.sync_api import sync_playwright
@@ -47,6 +69,8 @@ def slides_html_to_pngs(htmls: list[str], out_dir: str, prefix: str = "slide") -
                 page = browser.new_page(viewport={"width": SLIDE_W, "height": SLIDE_H},
                                         device_scale_factor=1)
                 page.set_content(html, wait_until="networkidle")
+                if 'data-slide-fit="' in html:
+                    check_slide_fit(page, i + 1)
                 out = os.path.join(out_dir, f"{prefix}_{i:03d}.png")
                 page.screenshot(path=out, clip={"x": 0, "y": 0, "width": SLIDE_W, "height": SLIDE_H})
                 page.close()

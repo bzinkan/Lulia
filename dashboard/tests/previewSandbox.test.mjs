@@ -10,7 +10,7 @@ const srcRoot = fileURLToPath(new URL('../src/', import.meta.url));
 // resize a sheet or translate a click into a question number.
 const allowedFlags = {
   'app/prebuilt/page.jsx': ['allow-scripts'],
-  'components/create/ArtifactPane.jsx': ['allow-same-origin'],
+  'components/sheets/SheetFrame.jsx': ['allow-same-origin'],
   'components/sheets/ClickableSheet.jsx': ['allow-same-origin'],
   'components/sheets/EditableSlides.jsx': ['allow-same-origin'],
 };

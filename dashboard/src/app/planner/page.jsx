@@ -3,10 +3,11 @@ import GoogleIcon from '@/components/GoogleIcon';
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import {
-  ChevronLeft, ChevronRight, Clock, CheckCircle, Loader2,
+  ChevronLeft, ChevronRight, Clock, CheckCircle, AlertTriangle, Loader2,
   RotateCcw, Sparkles, Upload, X, Pencil, Trash2, Plus, Download, FileText,
 } from 'lucide-react';
 import { apiFetch, apiUpload } from '@/lib/api';
+import { finishedPlan } from '@/lib/finishedPlan.mjs';
 import { useClassContext } from '@/components/ClassContext';
 import CurriculumPickerModal from '@/components/CurriculumPickerModal';
 import StandardsPickerModal from '@/components/StandardsPickerModal';
@@ -192,13 +193,9 @@ export default function PlannerPage() {
         if (progress) {
           setGenerationProgress(progress);
         }
-        if (data.status === 'complete') {
-          setApproved({
-            plan_id: planId,
-            status: 'complete',
-            assignments: progress?.assignments || [],
-            total_generated: progress?.assignments?.filter(a => a.status === 'complete').length || 0,
-          });
+        const result = finishedPlan(planId, data);
+        if (result) {
+          setApproved(result);
           setApproving(false);
           return;
         }
@@ -818,14 +815,12 @@ export default function PlannerPage() {
       {/* Approved results */}
       {approved && (
         <div className="mt-5">
-          <div className="rounded-card p-4 mb-4"
-            style={{ background: 'var(--green-bg, #DCFCE7)', border: '1px solid var(--green-text, #16A34A)' }}>
-            <div className="flex items-center gap-2" style={{ color: 'var(--green-text, #16A34A)' }}>
-              <CheckCircle className="w-5 h-5" />
-              <span className="font-bold text-[14px]">
-                Plan approved — {approved.total_generated} materials generated
-              </span>
-            </div>
+          <div className="rounded-card p-4 mb-4 flex items-center gap-2" role="status"
+            style={approved.status === 'partial'
+              ? { background: 'var(--cream)', color: 'var(--text-dark)', border: '1px solid var(--coral)' }
+              : { background: 'var(--green-bg, #DCFCE7)', color: 'var(--green-text, #16A34A)', border: '1px solid currentColor' }}>
+            {approved.status === 'partial' ? <AlertTriangle className="w-5 h-5" /> : <CheckCircle className="w-5 h-5" />}
+            <span className="font-bold text-[14px]">{approved.summary}</span>
           </div>
           <div className="space-y-2">
             {(approved.assignments || []).map((a, i) => (

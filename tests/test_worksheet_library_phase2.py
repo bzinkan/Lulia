@@ -170,7 +170,6 @@ def library_first(monkeypatch, shelf):
 @pytest.fixture
 def no_llm(monkeypatch, library_first):
     """Fail loudly if anything tries to build an LLM client or run the assignment crew."""
-    import anthropic
     import openai
     from src.lms_agents.crews import assignment_crew
 
@@ -185,7 +184,6 @@ def no_llm(monkeypatch, library_first):
         calls.append("run_assignment_crew")
         raise AssertionError("run_assignment_crew called during a library-first approval")
 
-    monkeypatch.setattr(anthropic, "Anthropic", _NoLLM)
     monkeypatch.setattr(openai, "OpenAI", _NoLLM)
     monkeypatch.setattr(assignment_crew, "run_assignment_crew", _no_crew)
     return calls
@@ -321,7 +319,6 @@ def test_custom_assessment_keeps_teacher_plan_in_both_approval_paths(teacher_on,
 
 
 def test_flag_off_falls_back_to_generation(teacher_off, library_first, monkeypatch):
-    import anthropic
     import openai
     from src.lms_agents.crews import assignment_crew
     from src.lms_agents.crews.planning_crew import approve_plan, prepare_plan_materials
@@ -336,7 +333,6 @@ def test_flag_off_falls_back_to_generation(teacher_off, library_first, monkeypat
         crew_calls.append(work_order)
         return {"assignment_id": str(uuid.uuid4()), "title": f"Generated {work_order['output_template_id']}"}
 
-    monkeypatch.setattr(anthropic, "Anthropic", _NoLLM)
     monkeypatch.setattr(openai, "OpenAI", _NoLLM)
     monkeypatch.setattr(assignment_crew, "run_assignment_crew", _fake_crew)
 
