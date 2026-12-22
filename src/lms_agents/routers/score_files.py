@@ -3,6 +3,9 @@
 Reading stores nothing: it returns the students (paired with the class list where code can tell) and the columns of
 scores for the teacher to check. Importing carries only Lulia's student IDs and the scores as the file wrote them;
 the server works out the points. No model call, and no student's name is logged.
+
+A file that reads wrong can have its heading row sent to Lulia (``/score-file/headings``): the row is worked out here
+from the file, shown to the teacher first, and filed as a support note with no name and no score in it.
 """
 from __future__ import annotations
 
@@ -34,7 +37,7 @@ def get_db():
 
 
 def _class(cur, class_id: str, teacher_id: str) -> dict:
-    cur.execute("SELECT class_id::text, teacher_id, name FROM classes "
+    cur.execute("SELECT class_id::text, teacher_id, name, subject FROM classes "
                 "WHERE class_id = %s::uuid AND archived_at IS NULL FOR SHARE", (class_id,))
     row = cur.fetchone()
     if not row:
@@ -65,7 +68,7 @@ async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_co
         roster = [dict(r) for r in cur.fetchall()]
         try:
             reading = (sf.read_score_table(content, assignment_title or "", roster) if source == "reader-table"
-                       else sf.read_scores(content, file.filename or "", roster, score_column))
+                       else sf.read_scores(content, file.filename or "", roster, score_column, cls.get("subject")))
         except sf.FileProblem as problem:
             raise HTTPException(status_code=422, detail=str(problem)) from problem
         if support_review:
@@ -73,6 +76,7 @@ async def read_score_file(class_id: UUID, file: UploadFile = File(...), score_co
             return {**reading, "class": {"class_id": cid, "name": cls["name"]}, "fillable": [],
                     "roster": [{"name": s.get("display_name")} for s in roster]}
         earlier = sf.imported_columns(cur, cid, teacher_id)
+        sf.keep_goal(reading, earlier)                  # an i-Ready week starts from the class's last goal
         cur.execute("SELECT column_id::text, title, points_possible, due_date, category FROM gradebook_columns WHERE class_id = %s::uuid "
                     "AND teacher_id = %s::uuid AND assignment_id IS NULL AND source IS NULL ORDER BY created_at DESC LIMIT 40",
                     (cid, teacher_id))
@@ -114,6 +118,7 @@ class ColumnIn(BaseModel):
     out_of: float = Field(..., gt=0, le=100000)
     due_date: Optional[date] = None
     column_key: Optional[str] = Field(None, max_length=80)
+    cap: bool = False               # what it is out of is a goal: passing it is full marks and no more
     review_token: Optional[str] = Field(None, pattern=r"^[a-f0-9]{64}$")
     cells: list[CellIn] = Field(default_factory=list, max_length=sf.MAX_PEOPLE)
 
@@ -163,3 +168,45 @@ def import_scores(class_id: UUID, body: ImportIn, teacher_id: str = Depends(requ
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+Wrong = Literal["column", "left_out", "names", "refused", "other"]
+
+
+@router.post("/classes/{class_id}/score-file/headings")
+async def score_file_headings(class_id: UUID, file: UploadFile = File(...), send: bool = Form(False),
+                              wrong: Optional[Wrong] = Form(None), site: Optional[str] = Form(None, max_length=60),
+                              teacher_id: str = Depends(require_teacher), conn=Depends(get_db)):
+    """A file's heading row as Lulia would be sent it, for a file that read wrong. Without ``send`` nothing is kept:
+    the teacher sees exactly what would go. With it the same row, worked out again from the file, is filed as a
+    support note. Names on the class list, emails, numbers and dates are replaced before either."""
+    cid = str(class_id)
+    content = await file.read(sg.MAX_FILE + 1)
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cls = _class(cur, cid, teacher_id)
+        # Everyone ever on the list: the name of a student who left is still a name.
+        cur.execute("SELECT student_id::text, display_name, active FROM students WHERE class_id = %s::uuid", (cid,))
+        roster = [dict(r) for r in cur.fetchall()]
+        try:
+            report = sf.heading_report(content, file.filename or "", roster, cls.get("subject"))
+        except sf.FileProblem as problem:
+            raise HTTPException(status_code=422, detail=str(problem)) from problem
+        if not send:
+            conn.rollback()
+            return {"sent": False, **report}
+        cur.execute("SELECT COUNT(*) AS n FROM support_tickets WHERE teacher_id = %s::uuid AND category = 'file_layout' "
+                    "AND created_at > NOW() - INTERVAL '1 day'", (teacher_id,))
+        if cur.fetchone()["n"] >= sf.HEADINGS_A_DAY:
+            raise HTTPException(status_code=429, detail="You have sent the headings of ten files today. "
+                                                        "Lulia has them. Try again tomorrow.")
+        subject, message = sf.heading_ticket(report, wrong, sf.safe_site(site, roster))
+        cur.execute("INSERT INTO support_tickets (teacher_id, subject, message, category, priority) "
+                    "VALUES (%s::uuid, %s, %s, 'file_layout', 'low')", (teacher_id, subject, message))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+    return {"sent": True, **report}

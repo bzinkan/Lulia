@@ -1,7 +1,7 @@
 # Feedback on student writing: the plan
 
 Written 2026-12-22 for Brian and for whoever builds it. For grades K to 12.
-**Part 1 (comments) was built the same day** as Phase 206, behind a pilot switch. It has been tried with a stand-in Google and made-up students, not in real Google. Part 2 (scores) is not built. Section 20 says what was built and what differs from this plan.
+**Part 1 (comments) was built the same day** as Phase 208, behind a pilot switch. It has been tried with a stand-in Google and made-up students, not in real Google. Part 2 (scores) is not built. Section 20 says what was built and what differs from this plan.
 Page one is for Brian. "For the builder" starts after it.
 This replaces section 8 ("Part B") of `docs/VIDEO_TO_MATERIALS_PLAN.md`.
 
@@ -314,9 +314,9 @@ Whether it saves time, and whether students revise, decide whether Part 2 is wor
 
 **Not checked:** any of this against a real Doc; Google's emails; comment quality; cost; whether OpenAI will approve Lulia; how many K-2 classes use Google Docs at all; the limits in section 7, which are my choices; whether any OpenAI setting on Brian's account is already on; school or state law.
 
-### 20. As built (Phase 206, 2026-12-22)
+### 20. As built (Phase 208, 2026-12-22)
 
-Decision 106 in `CLAUDE.md` holds the rules. The parts are `tools/classroom_writing.py`, `writing_feedback.py`, `doc_text.py`, `doc_comments.py`, `routers/classroom_work.py`, `components/grading/WritingFeedback.jsx` and `lib/writingFeedback.mjs`.
+Decision 107 in `CLAUDE.md` holds the rules. The parts are `tools/classroom_writing.py`, `writing_feedback.py`, `doc_text.py`, `doc_comments.py`, `routers/classroom_work.py`, `components/grading/WritingFeedback.jsx` and `lib/writingFeedback.mjs`.
 
 **Different from the plan above**
 
