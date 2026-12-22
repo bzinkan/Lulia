@@ -1,8 +1,8 @@
 # Louisiana K–8 math picker changes
 
-These are the 97 literal cluster codes that leave new planning compared with the 1,931-list rehearsal. The [published grade tables](louisiana-math.md) put numbered standards under these headings. The existing 205 usable numbered rows keep their own IDs. The other 28 numbered rows remain visible with a conflict and cannot be selected. An exact code on a different document does not settle the state wording.
+These are the 97 literal cluster codes that leave new planning compared with the 1,931-list rehearsal. The [published grade tables](louisiana-math.md) put numbered standards under these headings. The existing 208 usable numbered rows keep their own IDs. The other 25 numbered rows remain visible with a conflict and cannot be selected. An exact code on a different document does not settle the state wording.
 
-Seven headings have no selectable numbered replacement. Sixteen have some selectable children and some on hold. The remaining 74 have all their numbered children. Preserve saved selections and taught marks. Do not silently transfer a mark on a broad heading to all of its children.
+Six headings have no selectable numbered replacement. Fourteen have some selectable children and some on hold. The remaining 77 have all their numbered children. Preserve saved selections and taught marks. Do not silently transfer a mark on a broad heading to all of its children.
 
 | Grade | Previous heading | Selectable objectives | Held for wording review |
 |---|---|---|---|
@@ -36,7 +36,7 @@ Seven headings have no selectable numbered replacement. Sixteen have some select
 | 2 | 2.NBT.A | 2.NBT.A.1, 2.NBT.A.2, 2.NBT.A.3, 2.NBT.A.4 | — |
 | 2 | 2.NBT.B | 2.NBT.B.5, 2.NBT.B.6, 2.NBT.B.7, 2.NBT.B.8, 2.NBT.B.9 | — |
 | 2 | 2.OA.A | 2.OA.A.1 | — |
-| 2 | 2.OA.B | **None** | 2.OA.B.2 |
+| 2 | 2.OA.B | 2.OA.B.2 | — |
 | 2 | 2.OA.C | 2.OA.C.3, 2.OA.C.4 | — |
 | 3 | 3.G.A | 3.G.A.1, 3.G.A.2 | — |
 | 3 | 3.MD.A | 3.MD.A.1, 3.MD.A.2 | — |
@@ -79,7 +79,7 @@ Seven headings have no selectable numbered replacement. Sixteen have some select
 | 6 | 6.EE.C | 6.EE.C.9 | — |
 | 6 | 6.G.A | 6.G.A.1, 6.G.A.2, 6.G.A.3, 6.G.A.4 | — |
 | 6 | 6.NS.A | 6.NS.A.1 | — |
-| 6 | 6.NS.B | 6.NS.B.2, 6.NS.B.3 | 6.NS.B.4 |
+| 6 | 6.NS.B | 6.NS.B.2, 6.NS.B.3, 6.NS.B.4 | — |
 | 6 | 6.NS.C | 6.NS.C.5, 6.NS.C.6, 6.NS.C.7, 6.NS.C.8 | — |
 | 6 | 6.RP.A | 6.RP.A.1, 6.RP.A.2, 6.RP.A.3 | — |
 | 6 | 6.SP.A | 6.SP.A.1, 6.SP.A.2, 6.SP.A.3 | — |
@@ -96,7 +96,7 @@ Seven headings have no selectable numbered replacement. Sixteen have some select
 | 8 | 8.EE.A | 8.EE.A.1, 8.EE.A.2, 8.EE.A.3, 8.EE.A.4 | — |
 | 8 | 8.EE.B | 8.EE.B.5, 8.EE.B.6 | — |
 | 8 | 8.EE.C | 8.EE.C.7, 8.EE.C.8 | — |
-| 8 | 8.F.A | 8.F.A.1, 8.F.A.2 | 8.F.A.3 |
+| 8 | 8.F.A | 8.F.A.1, 8.F.A.2, 8.F.A.3 | — |
 | 8 | 8.F.B | 8.F.B.4, 8.F.B.5 | — |
 | 8 | 8.G.A | 8.G.A.1, 8.G.A.2, 8.G.A.3, 8.G.A.4, 8.G.A.5 | — |
 | 8 | 8.G.B | 8.G.B.6, 8.G.B.7, 8.G.B.8 | — |

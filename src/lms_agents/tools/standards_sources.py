@@ -242,6 +242,8 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    # Montana p. 48 prints q/b = (n × a)/(n × b), with different numerator letters.
+    "mt-math-2026": frozenset({"MT.5.NF.5"}),
     # The printed identifier on page 52 has an extra terminal period.
     "ok-social-2026": frozenset({"6.C.2.2"}),
     # Two distinct geography tasks share this identifier in both Oregon tables.
@@ -271,6 +273,11 @@ SOURCE_REVIEW = {
     }),
     # Empty fourth geometry line before the note on grade 1 page 11.
     "nv-math-1": frozenset({"1.G.A.3"}),
+    "mt-ela-k-2011": frozenset({
+        "RL.K.2", "RI.K.2", "RI.K.3", "RF.K.1", "RF.K.2", "RF.K.3",
+        "RW.K.1", "RW.K.2", "RW.K.3", "RW.K.5", "RW.K.6", "RW.K.7",
+        "RW.K.8", "L.K.1", "L.K.2",
+    }),
     "mt-ela-1-2011": frozenset({
         "RF.1.1", "RF.1.2", "W.1.7",
     }),
@@ -305,6 +312,13 @@ SOURCE_REVIEW = {
         "RW.8.1", "RW.8.10", "RW.8.2", "RW.8.3",
         "RW.8.4", "RW.8.5", "RW.8.6", "RW.8.7",
         "RW.8.8", "RW.8.9",
+    }),
+    "mt-ela-9-10-2011": frozenset({
+        "RL.9-10.1", "RL.9-10.2", "RL.9-10.3", "RL.9-10.4", "RL.9-10.5", "RL.9-10.6",
+        "RL.9-10.7", "RL.9-10.9", "RL.9-10.10", "RI.9-10.2", "RI.9-10.4", "RI.9-10.8",
+        "W.9-10.1", "W.9-10.2", "W.9-10.3", "W.9-10.7", "W.9-10.8", "W.9-10.9",
+        "W.9-10.10", "SL.9-10.1", "SL.9-10.3", "SL.9-10.6", "L.9-10.2", "L.9-10.3",
+        "L.9-10.4", "L.9-10.5",
     }),
     "mt-ela-11-12-2011": frozenset({
         "L.11-12.4", "L.11-12.5", "RL.11-12.1", "RL.11-12.10",

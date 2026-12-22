@@ -25,6 +25,12 @@ def checked_statements(name, path):
         raise ValueError(f"{name}: no structured reference for wording comparison")
     body = _read_pinned(name, path)
     extra = {}
+    if name == "ut-social-7-12":
+        extra["grade_guides"] = {g: path.with_name(f"ut-parent-{g}.pdf").read_bytes() for g in ("7", "8")}
+    if name in {"mt-ela-k-2011", "mt-ela-9-10-2011"}:
+        extra["publisher"] = path.with_name("mt-ela-2011-combined.pdf").read_bytes()
+        if hashlib.sha256(extra["publisher"]).hexdigest() != publication.companion_sha256:
+            raise ValueError("Montana ELA: verify the companion edition before comparing grade books")
     if name == "nm-ela-2010":
         extra["publisher"] = path.with_name("nm-ela-2010-ccss.pdf").read_bytes()
     if name == "nm-science-2018":

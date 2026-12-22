@@ -88,3 +88,35 @@ test('read-only topics follow the PDF, then numeric order within each page', () 
   assert.deepEqual(guide.groups[0].codes, [missing[1], missing[0], missing[2]]);
   assert.equal(missing[0], 'D2.HIS.10.K-2');
 });
+
+test('copy text credits only the displayed topic, codes and PDF pages', () => {
+  const source = { ...publication, missing: ['HS-LS1-2', 'HS-LS1-1', 'HS-LS2-3', 'HS-PS2-4'], expected: 4,
+    edition: 'private edition', reference_pages: { 'HS-LS1-1': 77, 'HS-LS1-2': 77, 'HS-LS2-3': 80, 'HS-PS2-4': 72 } };
+  const review = { key: 'CT/11/Science', publication: source, status: 'unavailable', class_name: 'private class' };
+  const text = referenceGuide(review, { topic: 'Life science', page: 77, query: 'ls1' }).copyText;
+  assert.match(text, /Reference only/);
+  assert.match(text, /Connecticut.*Next Generation Science Standards/);
+  assert.match(text, /Life science/);
+  assert.match(text, /HS-LS1-1, HS-LS1-2/);
+  assert.equal(text.split(url + '#page=77').length, 2);
+  assert.doesNotMatch(text, /HS-LS2|HS-PS2|private|#intro/);
+  assert.equal(referenceGuide(review, { query: 'private search' }).copyText, '');
+  for (const patch of [{ key: 'VT/11/Social Studies' }, { key: 'CT/8/Science' }, { status: 'national_fallback' }]) {
+    assert.equal(referenceGuide({ ...review, ...patch }).copyText, '');
+  }
+  for (const patch of [{ source_url: url + '?token=private' }, { source_url: 'https://example.org/other.pdf' },
+    { missing: ['HS-LS1-1', 'HS-LS1-2', 'HS-LS2-3', 'private'], reference_pages: { ...source.reference_pages, private: 21 } }]) {
+    assert.equal(referenceGuide({ ...review, publication: { ...source, ...patch } }).copyText, '');
+  }
+});
+
+test('Vermont copy text stays within the published band and excludes unrecognized text', () => {
+  const source = { ...publication, id: 'vt-social-2017',
+    source_url: 'https://www.socialstudies.org/sites/default/files/c3/c3-framework-for-social-studies-rev0617.pdf' };
+  const copy = code => referenceGuide({ status: 'unavailable', key: 'VT/K/Social Studies',
+    publication: { ...source, missing: [code], reference_pages: { [code]: 46 } } }).copyText;
+  assert.match(copy('D2.HIS.1.K-2'), /Vermont.*C3 Framework/);
+  assert.match(copy('D2.HIS.1.K-2'), /History/);
+  assert.equal(copy('D2.HIS.1.3-5'), '');
+  assert.equal(copy('D2.HIS.1.K-2\nprivate'), '');
+});

@@ -3,10 +3,15 @@
 The first entry in each group is the preferred *existing* row. Require the entire
 group, including full text, domain and spelling. Never construct a new code.
 """
-from src.lms_agents.tools.standards_sources import source_disagreement
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, source_disagreement, wording_digest
 
 
 _COPIES = {
+    ("WY", "4", "Math", "4.OA.B"): (
+        ("Operations and Algebraic Thinking", "4.OA.B", "Develop understanding of factors and multiples."),
+        ("Operations And Algebraic Thinking", "4.OA.B", "Develop understanding of factors and multiples."),
+        ("Operations and Algebraic Thinking", "CCSS.Math.Content.4.OA.B", "Gain familiarity with factors and multiples."),
+    ),
     ("DC", "10", "Social Studies", "10.1"): (
         ("World History and Geography II: The Industrial Revolution to the Modern World", "10.1",
          "Students analyze the emergence and effects of the Industrial Revolution in England, France, Germany, "
@@ -49,6 +54,34 @@ _COPIES = {
          "Measure lengths indirectly and by iterating (repeating) length units."),
         ("Measurement and Data", "CCSS.Math.Content.1.MD.A",
          "Measure lengths indirectly and by iterating length units."),
+    ),
+    ("LA", "2", "Math", "2.OA.B.2"): (
+        ("Operations and Algebraic Thinking", "2.OA.B.2",
+         "Fluently add and subtract within 20 using mental strategies. By the end of Grade 2, know from memory "
+         "all sums of two one-digit numbers."),
+        ("Operations and Algebraic Thinking", "CCSS.Math.Content.2.OA.B.2",
+         "Fluently add and subtract within 20 using mental strategies. By end of Grade 2, know from memory "
+         "all sums of two one-digit numbers."),
+    ),
+    ("LA", "6", "Math", "6.NS.B.4"): (
+        ("The Number System", "6.NS.B.4",
+         "Find the greatest common factor of two whole numbers less than or equal to 100 and the least common "
+         "multiple of two whole numbers less than or equal to 12. Use the distributive property to express "
+         "a sum of two whole numbers 1–100 with a common factor as a multiple of a sum of two whole numbers "
+         "with no common factor."),
+        ("The Number System", "CCSS.Math.Content.6.NS.B.4",
+         "Find the greatest common factor of two whole numbers less than or equal to 100 and the least common "
+         "multiple of two whole numbers less than or equal to 12. Use the distributive property to express "
+         "a sum of two whole numbers 1—100 with a common factor as a multiple of a sum of two whole numbers "
+         "with no common factor."),
+    ),
+    ("LA", "8", "Math", "8.F.A.3"): (
+        ("Functions", "8.F.A.3",
+         "Interpret the equation y = mx + b as defining a linear function, whose graph is a straight line; "
+         "categorize functions as linear or nonlinear when given equations, graphs, or tables."),
+        ("Functions", "CCSS.Math.Content.8.F.A.3",
+         "Interpret the equation y = mx + b as defining a linear function, whose graph is a straight line; "
+         "give examples of functions that are not linear."),
     ),
     ("MD", "1", "Math", "1.MD.A"): (
         ("Measurement & Data", "1.MD.A",
@@ -106,6 +139,7 @@ def _public(row, framework, state, grade, subject):
     return (row.get("framework_id") == framework and row.get("tier") == "state"
             and row.get("state_code") == state and row.get("grade_level") == grade
             and row.get("subject") == subject and row.get("uploaded_by") is None
+            and row.get("teacher_id") is None and row.get("is_active", True) is True
             and not row.get("course_id") and row.get("standard_id") and not source_disagreement(row))
 
 
@@ -127,6 +161,82 @@ def _district_children(rows, grade, pair, framework):
     return True
 
 
+def _louisiana_excerpt(grade, pair, rows):
+    """Require both observed import leaves and the exact objective in the pinned edition.
+
+    Only the literal state row is eligible. The alternate grade 8 row, for example,
+    asks for examples instead of classification. Do not give either row publication
+    credit or modify its display text to include material missing from the import.
+    """
+    winner, alias = pair
+    code = winner["code"]
+    name = REFERENCE.get(("LA", grade, "Math"))
+    source = PUBLICATIONS.get(name)
+    if (name != "la-math-2017" or not source or not source.wording
+            or source.sha256 != "83926290fbde08fa100cca72a879eb725aa31cfd9606450e3762c944d7697e04"
+            or (source.state, source.subject, source.edition) != ("LA", "Math", "December 2017 update")
+            or {g for g, codes in source.codes.items() if code in codes} != {grade}):
+        return False
+    leaf_ids = {winner["standard_id"], alias["standard_id"]}
+    for child in pair:
+        parents = [r for r in rows if r.get("standard_id") == child.get("parent_id")]
+        if (len(parents) != 1 or parents[0].get("code") != child["code"].rsplit(".", 1)[0]
+                or not (parents[0].get("description") or "").strip()
+                or parents[0].get("domain") != child.get("domain")
+                or not _public(parents[0], child["framework_id"], "LA", grade, "Math")):
+            return False
+    if any(r.get("parent_id") in leaf_ids for r in rows):
+        return False
+
+    # PDF pp. 15, 31 and 41. Reconstruct only the cross-reference or
+    # worked example for comparison. Never accept a general prefix match.
+    text = " ".join(winner["description"].split())
+    if code == "2.OA.B.2":
+        text = text.replace("mental strategies.", "mental strategies.[2]")
+        text += " [2] See standard 1.OA.6 for a list of mental strategies."
+    elif code == "6.NS.B.4":
+        text += " For example, express 36 + 8 as 4 (9 + 2)."
+    elif code == "8.F.A.3":
+        text += (" For example, the function A = s^(2) giving the area of a square as a function of its side length "
+                 "is not linear because its graph contains the points (1,1), (2,4) and (3,9), which are not "
+                 "on a straight line.")
+    else:
+        return False
+    return wording_digest(text) == source.wording.get(grade, {}).get(code)
+
+
+def _wyoming_copies(ordered, rows, framework):
+    """Require two matching local trees, with one assessment ladder and a separate CCSS alias."""
+    def children(parent):
+        return [r for r in rows if r.get("parent_id") == parent["standard_id"]]
+
+    def scoped(row):
+        return _public(row, framework, "WY", "4", "Math") and bool((row.get("description") or "").strip())
+
+    copies = []
+    for i, heading in enumerate(ordered):
+        strand = [r for r in rows if r.get("standard_id") == heading.get("parent_id")]
+        if (len(strand) != 1 or not scoped(strand[0]) or strand[0].get("code") != "[0]"
+                or strand[0]["description"] != heading["domain"] or strand[0]["domain"] != heading["domain"]):
+            return False
+        nodes = children(heading)
+        expected = [heading["code"] + ".4"]
+        if i == 1:
+            expected.extend("4.OA.B.4." + suffix for suffix in ("Ad", "Ba", "BeB", "P"))
+        if (sorted(n.get("code") or "" for n in nodes) != expected
+                or any(not scoped(n) or n.get("domain") != heading["domain"] for n in nodes)):
+            return False
+        objective = next(n for n in nodes if n["code"] == expected[0])
+        parts = children(objective)
+        if i == 2:
+            return not parts and copies[0] == copies[1]
+        if (sorted(n.get("code") or "" for n in parts) != ["4.OA.B.4." + s for s in "ABCD"]
+                or any(not scoped(n) or n.get("domain") != heading["domain"] or children(n) for n in parts)):
+            return False
+        copies.append({n["code"]: n["description"] for n in [objective, *parts]})
+    return False
+
+
 def _choice(state, band, subject, expected, group, rows):
     framework = group[0].get("framework_id")
     if not framework or len(group) != len(expected) or len({r.get("standard_id") for r in group}) != len(group):
@@ -145,6 +255,10 @@ def _choice(state, band, subject, expected, group, rows):
         if (winner.get("parent_id") != other["standard_id"]
                 or any(r.get("parent_id") == winner["standard_id"] for r in rows)):
             return None
+    if state == "WY" and not _wyoming_copies(ordered, rows, framework):
+        return None
+    if state == "LA" and not _louisiana_excerpt(band, ordered, rows):
+        return None
     if state == "DC" and not _district_children(rows, band, ordered, framework):
         return None
     return str(winner["standard_id"])

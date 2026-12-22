@@ -237,6 +237,44 @@ function referenceTopic(source, code) {
   return '';
 }
 
+// Copy public identifiers from the two pinned reference PDFs only. Never
+// serialize search terms, class details, arbitrary source metadata or URL queries.
+function referenceText(review, groups) {
+  if (review.status !== 'unavailable' || !groups.length) return '';
+  const source = review.publication;
+  const vt = /^VT\/(K|[1-9]|1[0-2])\/Social Studies$/.exec(review.key);
+  const ct = /^CT\/(9|10|11|12)\/Science$/.test(review.key);
+  const grade = vt && (vt[1] === 'K' ? 0 : Number(vt[1]));
+  const band = grade <= 2 ? 'K-2' : grade <= 5 ? '3-5' : grade <= 8 ? '6-8' : '9-12';
+  let credit, pdf;
+  if (vt && source.id === 'vt-social-2017') {
+    credit = 'Vermont social studies · C3 Framework (adopted 2017) · Grades ' + band;
+    pdf = 'https://www.socialstudies.org/sites/default/files/c3/c3-framework-for-social-studies-rev0617.pdf';
+  } else if (ct && source.id === 'ct-ngss-2015') {
+    credit = 'Connecticut science · Next Generation Science Standards (adopted 2015) · Grades 9-12';
+    pdf = 'https://www.nextgenscience.org/sites/default/files/AllTopic.pdf';
+  } else return '';
+
+  const lines = [credit, 'Reference only. These codes are not approved or selected for planning.'];
+  for (const { label, codes } of groups) {
+    const pages = new Map();
+    for (const code of codes) {
+      const valid = vt
+        ? /^(?:D[134]|D2\.(?:CIV|ECO|GEO|HIS))\.\d+\.(K-2|3-5|6-8|9-12)$/.exec(code)?.[1] === band
+        : /^HS-(ESS|ETS|LS|PS)\d+-\d+$/.test(code);
+      const target = referencePage(review, code);
+      if (!valid || !target || referenceTopic(source, code) !== label || target.href !== pdf + '#page=' + target.page) return '';
+      if (!pages.has(target.page)) pages.set(target.page, []);
+      pages.get(target.page).push(code);
+    }
+    lines.push('', label);
+    for (const [number, entries] of pages) {
+      lines.push(entries.join(', ') + ' · PDF page ' + number, pdf + '#page=' + number);
+    }
+  }
+  return lines.join('\n');
+}
+
 // Only expose the guide for a complete read-only page map. Search narrows
 // results, while changing topic still offers every page for that topic.
 export function referenceGuide(review, { topic = '', page = 0, query = '' } = {}) {
@@ -261,7 +299,8 @@ export function referenceGuide(review, { topic = '', page = 0, query = '' } = {}
     matches.sort((a, b) => source.reference_pages[a] - source.reference_pages[b] || codeOrder.compare(a, b));
     return matches.length ? [{ label, codes: matches }] : [];
   });
-  return { total: distinct.size, topics, pages: [...pages].sort((a, b) => a - b), groups };
+  return { total: distinct.size, topics, pages: [...pages].sort((a, b) => a - b), groups,
+    copyText: referenceText(review, groups) };
 }
 
 // A code can have more than one issue. Keep each reason visible and preserve printed punctuation.

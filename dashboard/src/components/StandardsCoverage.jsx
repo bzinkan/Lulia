@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { ExternalLink, Search } from 'lucide-react';
+import { Copy, ExternalLink, Search } from 'lucide-react';
 import { comparisonGroups, coverageLine, publicationDetails, publicationLine, referenceGuide, referencePage, reviewPages, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
 
 function SourceLink({ href, children }) {
@@ -88,6 +88,49 @@ export function StandardCheck({ review, code }) {
   ) : null;
 }
 
+function CopyReferences({ text }) {
+  const [result, setResult] = useState('');
+  const button = useRef(null);
+
+  async function copy() {
+    if (result === 'pending') return;
+    setResult('pending');
+    try {
+      await navigator.clipboard.writeText(text);
+      setResult('copied');
+    } catch {
+      setResult('manual');
+    }
+  }
+
+  function selectText(node) {
+    if (node && document.activeElement === button.current) {
+      node.focus();
+      node.select();
+    }
+  }
+
+  return (
+    <div className="mb-2 text-emerald-950">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <button type="button" ref={button} aria-disabled={result === 'pending'} onClick={copy}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-950/30 bg-white px-3 font-bold hover:bg-emerald-50">
+          <Copy size={16} aria-hidden /> Copy shown references
+        </button>
+        <span aria-live="polite">
+          {result === 'copied' && 'Copied with PDF links.'}
+          {result === 'manual' && 'Clipboard unavailable. Select the text and use Copy.'}
+        </span>
+      </div>
+      {result === 'manual' && (
+        <textarea ref={selectText} readOnly aria-label="Shown references with PDF links" rows={5}
+          className="mt-2 block w-full rounded-lg border border-emerald-950/30 bg-white p-2 text-base"
+          onFocus={event => event.target.select()} value={text} />
+      )}
+    </div>
+  );
+}
+
 function CompareCodes({ review }) {
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState('');
@@ -157,6 +200,7 @@ function CompareCodes({ review }) {
           </button>
         )}
       </div>
+      {guide?.copyText && <CopyReferences key={guide.copyText} text={guide.copyText} />}
       {count > 0 && (
         <div className="max-h-64 divide-y divide-emerald-950/10 overflow-y-auto pb-2 focus-visible:outline-offset-2"
           tabIndex={0} role="region" aria-label={guide ? 'Published codes by topic' : 'Codes by review reason'}
