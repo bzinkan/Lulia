@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ExternalLink, Search } from 'lucide-react';
-import { comparisonGroups, coverageLine, publicationDetails, publicationLine, referencePage, reviewPages, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
+import { comparisonGroups, coverageLine, publicationDetails, publicationLine, referenceGuide, referencePage, reviewPages, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
 
 function SourceLink({ href, children }) {
   return (
@@ -49,6 +49,10 @@ function StatePublication({ review }) {
       <p className="mt-1 break-words rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
         <strong>State guidance only</strong> · {guide.note}{' '}
         <SourceLink href={guide.url}>{guide.label}</SourceLink>
+        {guide.localList && <span className="mt-1 block">
+          Have your school’s elective standards?{' '}
+          <SourceLink href={guide.localList}>View or upload your own list in Curriculum</SourceLink>
+        </span>}
       </p>
     );
   }
@@ -86,9 +90,18 @@ export function StandardCheck({ review, code }) {
 
 function CompareCodes({ review }) {
   const [query, setQuery] = useState('');
-  const all = comparisonGroups(review);
-  if (!all.length) return null;
-  const groups = query ? comparisonGroups(review, query) : all;
+  const [topic, setTopic] = useState('');
+  const [page, setPage] = useState(0);
+  const search = useRef(null);
+  const guide = referenceGuide(review, { topic, page, query });
+  const groups = guide?.groups ?? comparisonGroups(review, query);
+  if (!guide && !groups.length && (!query || !comparisonGroups(review).length)) return null;
+  function reset() {
+    setTopic('');
+    setPage(0);
+    setQuery('');
+    search.current?.focus();
+  }
   const count = new Set(groups.flatMap(group => group.codes)).size;
   return (
     <details className="mt-2 rounded-xl border border-emerald-950/15 bg-white/60 px-3">
@@ -96,10 +109,35 @@ function CompareCodes({ review }) {
         {review.status === 'national_fallback' || review.status === 'unavailable'
           ? 'Browse published state codes' : 'Compare standard codes'}
       </summary>
+      {guide && (
+        <div className="mb-2 rounded-lg bg-[#edf2ec] p-2.5 text-emerald-950">
+          <p><strong>Read only.</strong> Open a code to see its PDF page. These codes can’t be added to a plan here.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <label className="min-w-0 flex-[2_1_12rem] font-bold">
+              Topic
+              <select value={topic} onChange={event => { setTopic(event.target.value); setPage(0); }}
+                className="mt-1 block min-h-11 w-full rounded-md border border-emerald-950/30 bg-white px-2 text-base font-medium">
+                <option value="">All topics</option>
+                {guide.topics.map(item => (
+                  <option key={item.label} value={item.label}>{item.label} ({item.count})</option>
+                ))}
+              </select>
+            </label>
+            <label className="min-w-0 flex-[1_1_8rem] font-bold">
+              PDF page
+              <select value={page} onChange={event => setPage(Number(event.target.value))}
+                className="mt-1 block min-h-11 w-full rounded-md border border-emerald-950/30 bg-white px-2 text-base font-medium">
+                <option value={0}>All pages</option>
+                {guide.pages.map(number => <option key={number} value={number}>Page {number}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
+      )}
       <label className="flex items-center gap-2 rounded-lg border border-emerald-950/30 bg-white px-3 focus-within:ring-2 focus-within:ring-emerald-700">
         <Search aria-hidden="true" className="h-4 w-4 shrink-0" />
         <input
-          type="search" aria-label="Find a standard code" placeholder={review.publication?.reference_pages ? 'Try a topic or part of a code' : 'Enter part of a code'}
+          ref={search} type="search" aria-label="Find a standard code" placeholder={review.publication?.reference_pages ? 'Try a topic or part of a code' : 'Enter part of a code'}
           className="min-w-0 flex-1 bg-transparent py-2 text-base text-emerald-950 placeholder:text-slate-600 focus-visible:!outline-none"
           value={query} maxLength={120}
           onChange={event => setQuery(event.target.value)}
@@ -108,14 +146,21 @@ function CompareCodes({ review }) {
       </label>
       <div className="flex flex-wrap items-center justify-between gap-x-2 py-1 text-emerald-950">
         <p role="status" className="py-1.5">
-          {count ? count + (count === 1 ? ' code' : ' codes') + (groups.length > 1 && !review.publication?.reference_pages ? ' · Codes can appear in several groups.' : '')
+          {guide ? count + ' of ' + guide.total + (guide.total === 1 ? ' code' : ' codes')
+            + (count ? '' : ' · Try a different topic, page or search.')
+            : count ? count + (count === 1 ? ' code' : ' codes') + (groups.length > 1 && !review.publication?.reference_pages ? ' · Codes can appear in several groups.' : '')
             : 'No codes found. Try a shorter search.'}
         </p>
-        {query && <button type="button" className="min-h-9 font-bold text-emerald-900 underline underline-offset-2" onClick={() => setQuery('')}>Clear search</button>}
+        {(query || topic || page > 0) && (
+          <button type="button" className="min-h-11 font-bold text-emerald-900 underline underline-offset-2" onClick={reset}>
+            {topic || page ? 'Clear filters' : 'Clear search'}
+          </button>
+        )}
       </div>
       {count > 0 && (
         <div className="max-h-64 divide-y divide-emerald-950/10 overflow-y-auto pb-2 focus-visible:outline-offset-2"
-          tabIndex={0} role="region" aria-label="Codes by review reason" key={query}>
+          tabIndex={0} role="region" aria-label={guide ? 'Published codes by topic' : 'Codes by review reason'}
+          key={[topic, page, query].join('/')}>
           {groups.map(({ label, codes, note }) => (
             <div key={label} className="py-2">
               <p className="font-bold text-emerald-950">{label} ({codes.length})</p>

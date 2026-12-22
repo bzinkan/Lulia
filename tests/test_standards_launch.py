@@ -165,3 +165,14 @@ def test_secondary_course_notes_end_at_the_grade_table(state, subject, start):
         assert view["agency_note"]["url"] == notes[key]["agency_url"]
         assert view["status"] == "unavailable"
         assert "agency_note" not in classroom_coverage(state, grade, subject, [], course="local")
+
+
+def test_mixed_high_school_courses_only_exclude_grades_without_annual_tables():
+    cells = {(r["state"], r["subject"], r["grade"]): r for r in launch.source_rows(launch.exceptions())}
+    assert all(cells["KS", "Math", str(g)]["source"] == "unresolved" for g in range(9, 12))
+    assert cells["KS", "Math", "12"]["source"] == "no_grade_list"
+    assert "fourth-year" in cells["KS", "Math", "12"]["reason"]
+    assert cells["MT", "Science", "8"]["source"] == "indexed"
+    for grade in range(9, 13):
+        note = cells["MT", "Science", str(grade)]
+        assert note["source"] == "no_grade_list" and "Five" in note["reason"]

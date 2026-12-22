@@ -1,6 +1,6 @@
 # Course placement decisions
 
-These course decisions cover 60 positions in 15 jurisdictions. They include 56 high school positions, grades 6–8 in Missouri and grade 8 mathematics in Oklahoma. An imported classroom copy retains its prior label. A course explanation does not resolve a wording dispute or approve an edition.
+These course decisions cover 65 positions in 17 jurisdictions. They include 61 high school positions, grades 6–8 in Missouri and grade 8 mathematics in Oklahoma. An imported classroom copy retains its prior label. A course explanation does not resolve a wording dispute or approve an edition.
 
 | Jurisdiction | Agency evidence | What the teacher needs to confirm |
 |---|---|---|
@@ -20,6 +20,8 @@ These course decisions cover 60 positions in 15 jurisdictions. They include 56 h
 | Nebraska science | [Grade 9–12 evidence](https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf#page=54) | Nebraska’s 2024 science progression ends with one high school column. Appendix B gives two possible course sequences beginning on PDF page 55. Confirm the assigned course and district sequence. |
 | Oklahoma science | [Grade 9–12 evidence](https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/science-engineering/Final%202026%20OAS-S%201-26.pdf#page=2) | Oklahoma’s 2026 science contents list individual grades through grade 8. High school standards are organized by seven courses, from Physical Science through Aeronautics, with engineering by grade band. Check the course and edition in use. |
 | Oklahoma math | [Grade 8 evidence](https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/mathematics/2022%20OAS%20Math.pdf#page=2) | The Oklahoma mathematics contents and introduction on PDF pages 2–3 end the yearly lists at grade 7. Confirm whether this grade 8 class takes Pre-Algebra or another secondary course. |
+| Montana science | [Grades 9–12](https://opifiles.mt.gov/Portals/182/Page%20Files/K-12%20Content%20Standards%20%26%20Revision/Science/Montana-Science-Content-Standards-2016.pdf#page=3) | Montana’s 2016 science standards group grades 9–12 together on PDF page 3. Pages 14–18 cover physical, life, and earth and space science in that single band. Confirm the course. Five high school statements still need reconciliation with the model guides. |
+| Kansas mathematics | [Grade 12](https://ksde.gov/docs/default-source/csas/kansasmathematicsstandardsgradesk-12-2025-(5).pdf?sfvrsn=2b2cf96b_3#page=63) | Kansas’s 2017 mathematics standards, reviewed in 2024, show grade classifications through 11 on PDF pages 62–63. The + items are extensions or fourth-year course material, and the all marker applies across courses. There is no separate grade 12 list. Confirm the course and pathway. Grades 9–11 remain open. |
 
 ## New Jersey social studies
 

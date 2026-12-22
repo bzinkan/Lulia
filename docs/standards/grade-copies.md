@@ -28,3 +28,12 @@ Six exact pairs of public imports differ in punctuation or typography. Both stor
 For the separate agency comparisons, Washington appends [ESE] to 4-ESS3-1 and [Climate] [ESE] to MS-ESS2-5. The Texas grade 4 import omits the final period on 4.1. Compare the entire printed statement after accounting for those specific decorations. Georgia’s grade 3 SS3E1 includes four items from the CASE document. Match the ordered list against the four published children SS3E1.a through SS3E1.d and the stem against the parent. A changed item, extra example or conflicting source blocks the match. Keep all content on the original rows.
 
 See the [national scoreboard](../STANDARDS_LAUNCH.md) for the remaining conflict holds. Some placements represent different definitions or courses. Repeated literal code strings alone cannot establish the intended meaning. A restored choice remains subject to the ordinary review gate.
+
+## Imported headings and numbered subparts
+
+These checks only reconcile public rows in one framework, scope and band. They confer no review status. A new wording, missing row, private owner, course assignment or source hold leaves the code in dispute. Both typed lookups and the picker must choose the same eligible ID.
+
+* Idaho grade 1 and Maryland K–1 math repeat measurement headings with an explanatory parenthesis, spelling or singular/plural variations. Missouri grade 7 and high school math repeat two geometry headings. Require every expected copy and strand, including the extra prefixed Idaho spelling.
+* Iowa grade 4 social studies, Michigan grade 5 math and South Carolina grade 5 math attach the same code to a heading and to its child. The child must still be a leaf with the original parent. The existing eligibility checks run before the child can be selected.
+* In DC social studies grades 9–12 each .1 collision has two parents with different child sets. Require complete disjoint sequences numbered .1.1 onward and .10.1 onward before retaining the first parent. Keep the latter children and their original identifiers. Never invent a .10 parent, annual course placement or edition approval.
+* [Louisiana math](louisiana-clusters.md) uses full-statement comparisons. Attach lettered parts only when their original links and complete wording match the state file. In four specific comparisons the original state copy uses different quote marks, a subtraction dash, a fraction glyph or a multiplication symbol. A prefixed alias cannot win through that rule. Missing examples, changed scope and differing mathematical notation remain open.
