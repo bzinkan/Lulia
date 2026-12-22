@@ -285,3 +285,66 @@ def test_the_teacher_downloads_student_slides_for_their_own_sheet():
     assert made.json()["pptx_url"]
     assert TestClient(app, headers=_auth(other)).get(
         f"/api/v1/assignments/{sheet_id}/student-slides").status_code == 403
+
+
+def test_projection_preserves_the_reading_and_response_area_in_preview_and_powerpoint():
+    import re
+    from pptx import Presentation
+    from src.lms_agents.tools import student_slides as ss, subject_themes
+
+    paragraph = "Two shallow puddles sat near the swings. How could we test what makes them dry?"
+    content = {**CONTENT, "passage": None, "student_slide_lesson": {
+        "reading": {"title": "After the rain", "paragraphs": [paragraph, "Measure at noon."]},
+    }}
+    order = {"grade_level": "5", "subject": "Science", "student_support": "reading",
+             "student_slide_space": "large"}
+    row = _row(content_json=content, work_order=order)
+    with subject_themes.wearing(subject_themes.THEMES["atlas"]):
+        raw, count = ss.build_student_slides_bytes(row, pictures=False)
+        html, preview_count = ss.student_slides_html(row)
+        assert count == preview_count == 5
+        slides = Presentation(io.BytesIO(raw)).slides
+        runs = {r.text: r for slide in slides for shape in slide.shapes if shape.has_text_frame
+                for p in shape.text_frame.paragraphs for r in p.runs}
+        assert runs["After the rain"].font.size.pt == 28
+        assert runs["1. " + paragraph].font.size.pt == 24
+        for label in ("Read", "Question 1"):
+            assert runs[label].font.size.pt == 18
+            assert str(runs[label].font.color.rgb) == "122742"
+            assert f'color:#122742">{label}</p>' in html
+        assert f'font-size:{ss._cqw(24)};' in html
+        boxes = [s.height.inches for p in slides for s in p.shapes
+                 if s.has_text_frame and s.text == "Type your answer here."]
+        assert boxes == [4.4, 4.4]
+    variant = ss.drive_variant(row)
+    assert variant.startswith("chromebook-b") and len(variant) == 16
+    for name in (variant, "chromebook-s611", "chromebook-p1802"):
+        assert re.fullmatch(ss.DRIVE_VARIANTS, name)
+        assert re.fullmatch(ss.DRIVE_VARIANTS, name.replace("chromebook", "classroom"))
+    assert ".read2" in ss.slides_key("assignment", row)
+    without = _row(content_json=content, work_order=dict(order, student_support="questions_only"))
+    assert ss.drive_variant(without) != variant and ".read2" not in ss.slides_key("assignment", without)
+
+
+def test_dense_reading_keeps_original_pagination_and_small_headings():
+    from src.lms_agents.tools import student_slides as ss
+
+    page = {"heading": "Reading", "credit": "Source", "breaks_before": [5],
+            "paragraphs": [(i, "W" * 58) for i in range(1, 9)]}
+    lines = ss._reading_text(page)
+    assert [size for _, size, _, _ in lines] == [23, 14, 17, 17, 17, 17, 8, 17, 17, 17, 17]
+    assert lines[-1][0] == "8. " + "W" * 58
+    dense = dict(page, credit="", breaks_before=[])
+    assert ss._reading_text(dense)[-1][1] == 17
+    credit_only = dict(page, paragraphs=[], breaks_before=[], credit="Archive\\nCredit")
+    assert [item[1] for item in ss._reading_text(credit_only)] == [23, 14]
+    for theme in ss.subject_themes.THEMES.values():
+        with ss.subject_themes.wearing(theme):
+            _, _, _, colour = ss._band_text("Read", ss.CORAL)
+            rgb = bytes.fromhex(ss.subject_themes.hue(colour))
+            def linear(v):
+                v = v / 255
+                return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+            luminance = sum(linear(c) * w for c, w in zip(rgb, (.2126, .7152, .0722)))
+            assert 1.05 / (luminance + .05) >= 4.5
+            assert ss._band_text("Look closely", ss.ACCENT_SOFT)[3] == ss.ACCENT_SOFT

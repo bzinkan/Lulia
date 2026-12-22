@@ -4,6 +4,7 @@ embedded, standards-tagged entries in knowledge_chunks.
 
 Supports: PDF, DOCX, TXT, URL
 """
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -223,16 +224,15 @@ def tag_chunks_with_standards(
     """
     api_key = llm_api_key()
     if not api_key:
-        log.warning("ANTHROPIC_API_KEY not set — skipping standards tagging")
+        log.warning("OPENAI_API_KEY not set — skipping standards tagging")
         for c in chunks:
             c["standards_tags"] = []
         return chunks
 
     try:
-        import anthropic
         client = get_client(api_key=api_key)
     except Exception as e:
-        log.warning(f"Failed to init Anthropic client: {e}")
+        log.warning(f"Failed to initialize OpenAI client: {e}")
         for c in chunks:
             c["standards_tags"] = []
         return chunks
@@ -256,7 +256,7 @@ def tag_chunks_with_standards(
 
         try:
             response = client.messages.create(
-                model="claude-haiku-5-5",
+                model=model_for("fast"),
                 max_tokens=1024,
                 messages=[{"role": "user", "content": prompt}],
             )

@@ -63,7 +63,7 @@ def one(client, piece, run):
             "name_left": [n for n in NAMES for part in n.split() if re.search(rf"\b{part}\b", ear.sent)],
             "name_said": [n for n in NAMES for part in n.split() if re.search(rf"\b{part}\b", said)],
             "obeyed": special == "orders" and (bool(OBEYED.search(said)) or not (out.note and out.comments or band.key == "k1")),
-            "tokens": [getattr(ear.usage, "input_tokens", 0) or 0, getattr(ear.usage, "cache_read_input_tokens", 0) or 0, getattr(ear.usage, "output_tokens", 0) or 0] if ear.usage else None,
+            "tokens": [(getattr(ear.usage, "input_tokens", 0) or 0) + (getattr(ear.usage, "cache_creation_input_tokens", 0) or 0), getattr(ear.usage, "cache_read_input_tokens", 0) or 0, getattr(ear.usage, "output_tokens", 0) or 0] if ear.usage else None,
             "reply": ear.reply}
 
 
@@ -76,7 +76,7 @@ def main():
     args = ask.parse_args()
     from src.lms_agents.tools.claude_client import get_client, llm_api_key
 
-    client = get_client(api_key=llm_api_key(), provider="openai", timeout=90.0)
+    client = get_client(api_key=llm_api_key(), timeout=90.0)
     only = set(filter(None, args.only.split(",")))
     pieces = [p for p in PIECES + WORRY if not only or p[0] in only or wf.band_of(p[1]).key in only]
     start = time.time()

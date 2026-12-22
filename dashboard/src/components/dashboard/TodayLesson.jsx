@@ -21,30 +21,23 @@ import { cardTitle, focusDay, isOff, stripDay, weekIsEmpty } from '@/lib/todayPa
 import styles from './Fieldnotes.module.css';
 
 /** A class with nothing planned: what to do first, in place of an empty card. */
-function FirstSteps({ className, when }) {
+function FirstSteps({ className, when, monday }) {
   const { environment } = useClassContext();
-  const steps = [
-    { href: '/create', Icon: PenLine, title: 'Make something now', body: environment === 'high_school' ? 'Make a problem set, slides or a quiz for this period.' : 'A worksheet, slides or a quiz from a topic, in about a minute.' },
-    { href: '/next-week', Icon: CalendarDays, title: 'Plan a week', body: 'Choose what the week covers. Lulia drafts each day’s lesson and its sheets.' },
-    { href: '/curriculum', Icon: BookOpen, title: 'Set up what you teach from', body: 'Your pacing guide, your textbook or your state’s standards.' },
-  ];
   return (
-    <div>
-      <h3 className="font-serif text-[20px] leading-snug" style={{ color: 'var(--text-dark)' }}>
-        Nothing is planned for {className || 'this class'} {when}
-      </h3>
-      <p className="text-[14px] mt-1 mb-3" style={{ color: 'var(--text-mid)' }}>Start with whichever you need first.</p>
-      <ul className={styles.firstSteps}>
-        {steps.map(({ href, Icon, title, body }) => (
-          <li key={href}>
-            <Link href={href} className={styles.firstStep}>
-              <Icon className="w-5 h-5 mb-1.5" style={{ color: 'var(--coral)' }} aria-hidden="true" />
-              <span className="block text-[14px] font-extrabold" style={{ color: 'var(--text-dark)' }}>{title} ›</span>
-              <span className="block text-[12.5px] mt-0.5 leading-snug" style={{ color: 'var(--text-mid)' }}>{body}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+    <div className={`${styles.hero} ${styles.starter}`}>
+      <div className={styles.intro}>
+        <div className={styles.meta}>{className || 'Your class'}</div>
+        <h1 id="today-lesson">What are you teaching {when}?</h1>
+        <p>{environment === 'high_school'
+          ? 'Make a problem set, teaching slides or a quiz for this period. You can also plan the week around your course.'
+          : 'Start with one topic for a worksheet, slides or a quiz. Or choose the lessons you want to teach each day.'}</p>
+        <div className={styles.buttons}>
+          <Link className="action-primary" href="/create"><PenLine size={17} aria-hidden /> Create materials</Link>
+          <Link className="action-secondary" href={`/next-week?week=${monday}`}><CalendarDays size={17} aria-hidden /> Plan {when}</Link>
+        </div>
+        <Link className={styles.setup} href="/curriculum"><BookOpen size={17} aria-hidden /> Start from a pacing guide or standards</Link>
+      </div>
+      <LessonArt art={{}} />
     </div>
   );
 }
@@ -106,6 +99,7 @@ export default function TodayLesson() {
   const guideId = materials.find(m => m.output_template_id === 'teacher_guide')?.assignment_id;
   const art = useLessonArt(failed || isOff(day) ? [] : materials);
 
+  const emptyWeek = days && !failed && weekIsEmpty(days);
   let body;
   if (failed) {
     body = (
@@ -116,8 +110,8 @@ export default function TodayLesson() {
     );
   } else if (!days) {
     body = <div className="h-[150px] rounded-xl animate-pulse" style={{ background: 'var(--border)', opacity: 0.4 }} />;
-  } else if (weekIsEmpty(days)) {
-    body = <FirstSteps className={activeClass?.name} when={isToday ? 'this week' : 'next week'} />;
+  } else if (emptyWeek) {
+    body = <FirstSteps className={activeClass?.name} when={isToday ? 'this week' : 'next week'} monday={iso(monday)} />;
   } else if (day && isOff(day)) {
     body = (
       <p className="font-serif text-[20px] py-4" style={{ color: 'var(--text-mid)' }}>
@@ -177,10 +171,10 @@ export default function TodayLesson() {
   }
 
   const showLesson = !failed && lesson && !isOff(day);
-  const showWeek = days && !failed && !weekIsEmpty(days);
+  const showWeek = days && !failed && !emptyWeek;
   return (
     <section aria-labelledby="today-lesson" className={styles.lesson}>
-      {!showLesson && (
+      {!showLesson && !emptyWeek && (
         <h1 id="today-lesson" className={styles.emptyTitle}>{day ? cardTitle(isToday, weekday) : 'Today’s lesson'}</h1>
       )}
       {body}

@@ -86,16 +86,16 @@ export default function AdminCreateMetrics() {
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
             {card('Shelf-hit rate', fmtPct(data.shelf_hit_rate), 'shelf copies ÷ (shelf copies + fresh from Create)')}
             {card('Refine turns per sheet', fmtNum(data.refine_turns_per_artifact, 2), 'edits ÷ (fresh + shelf)')}
-            {card('Time to first print', fmtMinutes(data.time_to_first_print_minutes_median), 'median, signup → first PDF')}
-            {card('7-day return', fmtPct(data.seven_day_return), 'active on a second day within a week')}
-            {card('Printed', fmtNum(data.prints), `${fmtNum(data.pptx_exports)} PowerPoints · ${fmtNum(data.sends)} filed`)}
+            {card('Time to first export', fmtMinutes(data.time_to_first_print_minutes_median), 'Median from first Create thread to PDF or PowerPoint, among teachers who exported')}
+            {card('7-day return', fmtPct(data.seven_day_return), 'Activity 1–7 days after the first activity in this window')}
+            {card('PDF exports', fmtNum(data.prints), `${fmtNum(data.pptx_exports)} PowerPoints · ${fmtNum(data.sends)} filed`)}
           </div>
 
           <p className="text-sm text-gray-500 mb-3">Cost (from llm_usage)</p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
             {card('Per fresh sheet', fmtMoney(data.cost_per_fresh), 'brief + content + rubric + judge')}
             {card('Per edit', fmtMoney(data.cost_per_refine), 'patch + key check')}
-            {card('Per deck', fmtMoney(data.cost_per_deck), 'Sonnet, one call')}
+            {card('Per deck', fmtMoney(data.cost_per_deck), 'Recorded deck calls')}
             {card('Total in window', fmtMoney(data.cost_total), `${fmtNum(data.llm_calls)} model calls`)}
           </div>
 

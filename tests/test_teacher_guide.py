@@ -156,6 +156,13 @@ def test_a_sound_guide_has_nothing_wrong():
         "type": "tiles", "rows": 1, "columns": 8, "filled": 3, "removed": 2, "added": 0}
 
 
+def test_complete_practice_direction_is_preserved_or_rejected_never_cut_midword():
+    text = "Read the four choices aloud. Students choose one and check it independently without discussing answers."
+    assert tg.clean({"practice": {"who": text}})["practice"]["who"] == text
+    with pytest.raises(ValueError, match="guided practice"):
+        tg.clean({"practice": {"who": "Long " * 65}})
+
+
 def _with_step(**changes):
     raw = _raw()
     raw["steps"][1].update(changes)
@@ -209,7 +216,7 @@ def test_the_steps_take_the_minutes_the_plan_gives(minutes):
 def alone(monkeypatch):
     monkeypatch.setattr(tg, "_hidden", lambda work_order: work_order)
     from src.lms_agents.tools import standards_match
-    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes: {"4.NF.3": "Understand a fraction as a sum. " * 9})
+    monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lambda cur, codes, **scope: {"4.NF.3": "Understand a fraction as a sum. " * 9})
 
 
 def test_a_guide_that_is_wrong_goes_back_once_and_keeps_the_rest(alone):

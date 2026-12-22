@@ -55,7 +55,6 @@ def drafted(reply, settings=OPINION, grade="5", texts=PIECE, **more):
 def keys(monkeypatch):
     for name in ("OPENAI_STUDENT_WORK_KEY", "OPENAI_STUDENT_WORK_ZDR", "WRITING_FEEDBACK_HIGH_SCHOOL"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "ordinary")
     return monkeypatch
 
@@ -74,7 +73,7 @@ def test_young_students_writing_waits_for_the_approved_key(keys, grade):
 def test_the_approved_key_is_used_for_every_grade(keys):
     keys.setenv("OPENAI_STUDENT_WORK_KEY", "approved")
     keys.setenv("OPENAI_STUDENT_WORK_ZDR", "true")
-    assert {wf.access(g) for g in ("K", "5", "8", "11")} == {("openai", "approved")}
+    assert {wf.access(g) for g in ("K", "5", "8", "11")} == {"approved"}
     with pytest.raises(wf.NotReady):
         wf.access(None)
 
@@ -82,7 +81,7 @@ def test_the_approved_key_is_used_for_every_grade(keys):
 def test_high_school_waits_for_the_owner_too(keys):
     assert wf.why_not("10") == wf.WAITING
     keys.setenv("WRITING_FEEDBACK_HIGH_SCHOOL", "true")
-    assert wf.access("10") == ("openai", "ordinary") and wf.access("9-12") == ("openai", "ordinary")
+    assert wf.access("10") == wf.access("9-12") == "ordinary"
 
 
 def test_nothing_is_sent_for_a_class_that_waits_whatever_band_was_picked(keys, monkeypatch):

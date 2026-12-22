@@ -1,9 +1,6 @@
-"""
-Gemini Slides — generates Google Slides presentations.
+"""Create Google resources from independently checked OpenAI drafts."""
+from src.lms_agents.tools.educational_author import review
 
-Uses Gemini Flash (via unified client) for content generation,
-then Google Slides API for rendering.
-"""
 import json
 import logging
 import os
@@ -20,8 +17,7 @@ def generate_slide_content(
     slide_count: int = 8,
 ) -> list[dict]:
     """
-    Use Gemini Flash to generate slide deck content.
-    Falls back to Claude Haiku if Gemini is unavailable.
+    Use the educational author to generate slide deck content.
     Returns list of slide dicts: [{title, bullets, speaker_notes}, ...]
     """
     title = content.get("title", "Lesson")
@@ -52,26 +48,15 @@ Respond with ONLY the JSON array."""
 
     try:
         result = generate_json_with_fallback(prompt)
-        if isinstance(result, list) and len(result) > 0:
-            log.info(f"[Slides] Generated {len(result)} slides via Gemini/fallback")
+        if (isinstance(result, list) and len(result) == slide_count and result
+                and all(isinstance(row, dict) for row in result)):
+            review(prompt, result)
+            log.info(f"[Slides] Generated {len(result)} slides after independent review")
             return result
     except Exception as e:
-        log.warning(f"[Slides] Content generation failed: {e}")
+        log.warning(f"[Slides] Content generation failed: {type(e).__name__}")
 
-    return _fallback_slides(content, standards)
-
-
-def _fallback_slides(content: dict, standards: list[str]) -> list[dict]:
-    """Static fallback when all LLMs are unavailable."""
-    title = content.get("title", "Lesson")
-    questions = content.get("questions", [])
-    return [
-        {"title": title, "bullets": [f"Standards: {', '.join(standards[:3])}"], "speaker_notes": "Welcome to today's lesson."},
-        {"title": "Learning Objectives", "bullets": ["Understand key concepts", "Apply to practice problems", "Demonstrate mastery"], "speaker_notes": "By the end of this lesson, students will be able to accomplish these objectives."},
-        {"title": "Key Concepts", "bullets": [q.get("question_text", "")[:60] for q in questions[:4]], "speaker_notes": "Let's explore the main ideas for today."},
-        {"title": "Practice", "bullets": [q.get("question_text", "")[:60] for q in questions[4:8]], "speaker_notes": "Now let's practice what we've learned."},
-        {"title": "Summary", "bullets": ["Review what we learned", "Complete the exit ticket", "Ask questions if needed"], "speaker_notes": "Great work today! Let's wrap up."},
-    ]
+    return []
 
 
 def create_google_slides(teacher_id: str, slides_content: list[dict], title: str) -> dict:
@@ -79,6 +64,12 @@ def create_google_slides(teacher_id: str, slides_content: list[dict], title: str
     Create a Google Slides presentation using the Slides API.
     Returns {presentation_id, url}.
     """
+    if not slides_content or not all(
+            isinstance(slide, dict) and isinstance(slide.get("title"), str) and slide["title"].strip()
+            and isinstance(slide.get("bullets", []), list)
+            and all(isinstance(b, str) and b.strip() for b in slide.get("bullets", []))
+            and isinstance(slide.get("speaker_notes", ""), str) for slide in slides_content):
+        raise ValueError("Review the slide titles, bullets and notes before exporting.")
     # Lazy import: the teacher-OAuth path pulls in the DB; the library image-deck
     # path (create_google_slides_from_images) must stay importable without it.
     from src.lms_agents.tools.google_auth import get_credentials
@@ -94,7 +85,8 @@ def create_google_slides(teacher_id: str, slides_content: list[dict], title: str
     pres_id = presentation["presentationId"]
 
     requests = []
-    for i in range(1, len(slides_content)):
+    initial = len(presentation.get("slides", []))
+    for i in range(initial, len(slides_content)):
         requests.append({
             "createSlide": {
                 "objectId": f"slide_{i}",
@@ -109,22 +101,56 @@ def create_google_slides(teacher_id: str, slides_content: list[dict], title: str
     updated_pres = slides_service.presentations().get(presentationId=pres_id).execute()
     text_requests = []
 
+    if len(updated_pres.get("slides", [])) != len(slides_content):
+        raise ValueError("Google Slides is missing pages. Review the draft before sharing.")
+    expected = []
     for i, slide in enumerate(slides_content):
-        if i >= len(updated_pres.get("slides", [])):
-            break
+        first = len(text_requests)
         for elem in updated_pres["slides"][i].get("pageElements", []):
             ph_type = elem.get("shape", {}).get("placeholder", {}).get("type", "")
             if ph_type in ("TITLE", "CENTERED_TITLE"):
                 text_requests.append({"insertText": {"objectId": elem["objectId"], "text": slide.get("title", "")}})
             elif ph_type in ("BODY", "SUBTITLE"):
-                text_requests.append({"insertText": {"objectId": elem["objectId"], "text": "\n".join(f"• {b}" for b in slide.get("bullets", []))}})
+                if slide.get("bullets"):
+                    text_requests.append({"insertText": {"objectId": elem["objectId"], "text": "\n".join(f"• {b}" for b in slide["bullets"])}})
+        notes = slide.get("speaker_notes", "").strip()
+        if notes:
+            notes_page = updated_pres["slides"][i].get("slideProperties", {}).get("notesPage", {})
+            note_id = notes_page.get("notesProperties", {}).get("speakerNotesObjectId")
+            if not note_id:
+                raise ValueError("Speaker notes are unavailable. Review the draft before sharing.")
+            text_requests.append({"insertText": {"objectId": note_id, "text": notes}})
+        written = {r["insertText"]["text"] for r in text_requests[first:]}
+        required = {slide["title"]}
+        if slide.get("bullets"):
+            required.add("\n".join(f"• {b}" for b in slide["bullets"]))
+        if not required <= written:
+            raise ValueError("The slide layout is missing a text area. Review the draft before sharing.")
+        expected.append({r["insertText"]["objectId"]: r["insertText"]["text"] for r in text_requests[first:]})
 
     if text_requests:
         slides_service.presentations().batchUpdate(presentationId=pres_id, body={"requests": text_requests}).execute()
 
+    # Read the saved deck back, including presenter notes. Do not report a partial write as ready.
+    finished = slides_service.presentations().get(presentationId=pres_id).execute()
+    _verify_saved_slides(finished, expected)
     url = f"https://docs.google.com/presentation/d/{pres_id}/edit"
     log.info(f"[Slides] Created: {url}")
     return {"presentation_id": pres_id, "url": url}
+
+
+def _verify_saved_slides(deck: dict, expected: list[dict]) -> None:
+    pages = deck.get("slides", [])
+    if len(pages) != len(expected):
+        raise ValueError("The saved presentation is incomplete.")
+    for number, (page, texts) in enumerate(zip(pages, expected), 1):
+        notes = page.get("slideProperties", {}).get("notesPage", {})
+        actual = {}
+        for element in page.get("pageElements", []) + notes.get("pageElements", []):
+            runs = element.get("shape", {}).get("text", {}).get("textElements", [])
+            actual[element["objectId"]] = "".join(r.get("textRun", {}).get("content", "") for r in runs).strip()
+        if not texts or any(actual.get(key) != text.strip() for key, text in texts.items()):
+            raise ValueError(f"Slide {number} is missing text or notes. Review the Google draft before sharing.")
 
 
 # 16:9 default Google Slides page, in EMU.

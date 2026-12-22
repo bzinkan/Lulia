@@ -173,7 +173,7 @@ def load(files: list[tuple[str, bytes]]) -> Optional[Source]:
 # ---------------------------------------------------------------------------
 def _model() -> str:
     from src.lms_agents.tools.ocr_processor import reader_model
-    return (os.environ.get("ANTHROPIC_FILE_QUIZ_MODEL") or os.environ.get("ANTHROPIC_OWN_SHEET_MODEL")
+    return (os.environ.get("OPENAI_FILE_QUIZ_MODEL") or os.environ.get("OPENAI_OWN_SHEET_MODEL")
             or reader_model()).strip()
 
 

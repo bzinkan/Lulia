@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 PASSING_SCORE = 80
@@ -12,6 +13,29 @@ REVIEW_SCORE = 60
 # earlier versions counted, so an edited sheet whose question wording did not change
 # "repeated" itself; a stored repeat without it is scored again (needs_rescore).
 FRESHNESS_RULE = 2
+
+
+def _reading_load(assignment, questions, issues):
+    """Flag dense student prompts for review. This heuristic cannot certify reading level."""
+    from src.lms_agents.tools.grade_levels import grade_label, grade_to_int
+    wo = assignment.get("work_order")
+    wo = wo if isinstance(wo, dict) else {}
+    label = grade_label(assignment.get("grade_level") or wo.get("grade_level"))
+    grade = 0 if label == "K-2" else grade_to_int(label)
+    stems = [str(q.get("question_text") or q.get("prompt") or q.get("text") or "")
+             for q in questions if isinstance(q, dict)]
+    lengths = [(n, len(re.findall(r"[^\W\d_]+", text))) for n, text in enumerate(stems, 1) if text.strip()]
+    if grade is None or not 0 <= grade <= 12 or not lengths:
+        issues.append(_issue("grade_unverified", "warning", "Check reading load against the intended grade."))
+        return 75
+    # Only check student directions. Passages and the private script are separate.
+    limit = 12 if grade <= 2 else 32 if grade <= 5 else 50 if grade <= 8 else 75
+    dense = [str(n) for n, count in lengths if count > limit]
+    if dense:
+        issues.append(_issue("reading_load", "warning",
+                             "Check long prompts for this grade. Review items " + ", ".join(dense) + "."))
+        return 65
+    return 85
 
 
 def score_assignment_payload(assignment: dict, dna: dict | None = None, history: list[dict] | None = None) -> dict:
@@ -29,10 +53,7 @@ def score_assignment_payload(assignment: dict, dna: dict | None = None, history:
     if not standards:
         issues.append(_issue("standards_missing", "warning", "No standards are attached to this artifact."))
 
-    grade_fit_score = 85
-    if not assignment.get("class_id"):
-        grade_fit_score = 70
-        issues.append(_issue("class_missing", "warning", "Artifact is not attached to a class, so grade fit is weaker."))
+    grade_fit_score = _reading_load(assignment, questions, issues)
 
     style_match_score = _style_score(template, dna, issues)
     completeness_score = _completeness_score(assignment, questions, issues)

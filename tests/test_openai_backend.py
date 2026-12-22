@@ -1,9 +1,12 @@
-"""OpenAI backend behind the shared LLM client (LLM_PROVIDER=openai).
+"""OpenAI backend behind the shared LLM client.
 
 Offline: a fake OpenAI client records the Responses API request and returns a
 canned response, so these tests check the translation both ways without a key.
 """
 from __future__ import annotations
+
+from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -71,8 +74,8 @@ def _clean_env(monkeypatch):
 
 def test_claude_ids_map_by_tier_and_openai_ids_pass_through(monkeypatch):
     assert ob.map_model("claude-haiku-5-5") == "gpt-6-luna"
-    assert ob.map_model("claude-sonnet-5-5") == "gpt-6.2-sol"
-    assert ob.map_model("claude-sonnet-4-6") == "gpt-6.2-sol"
+    assert ob.map_model("claude-sonnet-5-5") == "gpt-6.1-terra"
+    assert ob.map_model("claude-sonnet-4-6") == "gpt-6.1-terra"
     assert ob.map_model("gpt-6.1-terra") == "gpt-6.1-terra"
     monkeypatch.setenv("OPENAI_MAIN_MODEL", "gpt-6.1-terra")
     assert ob.map_model("claude-sonnet-5-5") == "gpt-6.1-terra"
@@ -105,7 +108,7 @@ def test_cached_system_block_becomes_instructions_and_cache_key():
 
 
 def test_effort_and_budget_per_model(monkeypatch):
-    sol = ob.build_request({"model": "claude-sonnet-5-5", "max_tokens": 4096, "temperature": 0,
+    sol = ob.build_request({"model": "gpt-6.2-sol", "max_tokens": 4096, "temperature": 0,
                             "messages": [{"role": "user", "content": "x"}]})
     assert sol["reasoning"] == {"effort": "low"}
     assert sol["max_output_tokens"] == 4096 + 8192
@@ -154,6 +157,74 @@ def test_truncated_reply_reports_max_tokens():
     msgs = _messages([_text_reply("{\"questions\": [", status="incomplete", reason="max_output_tokens")])
     resp = msgs.create(model="claude-haiku-5-5", max_tokens=100, messages=[{"role": "user", "content": "x"}])
     assert resp.stop_reason == "max_tokens"
+    assert response_text(resp) == ""
+    assert response_text(resp, allow_truncated=True) == '{"questions": ['
+
+
+@pytest.mark.parametrize("status, reason, item_status, outcome", [
+    ("failed", None, "completed", "failed"),
+    ("cancelled", None, "completed", "failed"),
+    ("incomplete", "max_output_tokens", "completed", "failed"),
+    ("incomplete", "content_filter", "completed", "rejected"),
+    ("incomplete", None, "completed", "failed"),
+    ("completed", None, "incomplete", "failed"),
+    ("completed", "refusal", "completed", "rejected"),
+])
+def test_unsuccessful_response_charges_usage_but_never_runs_tools(monkeypatch, status, reason, item_status, outcome):
+    from src.lms_agents.tools import llm_usage, lulia_ask
+
+    rows = []
+    monkeypatch.setenv("LLM_USAGE_RECORD", "1")
+    monkeypatch.setattr(llm_usage, "_insert", rows.append)
+    monkeypatch.setattr(lulia_ask, "_context", lambda _: (lulia_ask.Roster([]), date(2026, 12, 18)))
+    monkeypatch.setattr(lulia_ask, "load_history", lambda _: (None, []))
+    monkeypatch.setattr(lulia_ask, "_take_call", lambda *_: True)
+    monkeypatch.setattr(lulia_ask, "_give_call", lambda *_: pytest.fail("refunded a returned call"))
+    monkeypatch.setattr(lulia_ask.feature_flags, "browser_assistant_enabled", lambda _: False)
+    monkeypatch.setattr(lulia_ask, "run_tool", lambda *_: pytest.fail("unsafe tool dispatch"))
+    monkeypatch.setattr(lulia_ask, "_save_history", lambda *_: pytest.fail("saved partial answer"))
+    reply = _text_reply("A partial answer", status=status, reason=reason)
+    if reason == "refusal":
+        reply["output"][1]["content"].append({"type": "refusal", "refusal": "Declined"})
+    reply["output"].append({"type": "function_call", "status": item_status, "call_id": "call_1",
+                            "name": "waiting_list", "arguments": "{}"})
+    assert not any(b.type == "tool_use" for b in ob.to_message(reply, "gpt-6-luna").content)
+    client = SimpleNamespace(messages=_messages([reply]))
+    assert lulia_ask.ask("fictional", "What is waiting?", client=client)["answer"] == lulia_ask.TROUBLE
+    row, = rows
+    assert row["outcome"] == outcome and row["measured"] and row["cost_usd"] > 0
+    assert row["cache_read_tokens"] == 1024 and row["output_tokens"] == 50 and row["reasoning_tokens"] == 10
+
+
+def test_truncated_valid_json_cannot_pass_as_a_qa_verdict(monkeypatch):
+    from src.lms_agents.crews.assignment_crew import _call_claude
+    from src.lms_agents.tools import llm_usage
+
+    rows = []
+    monkeypatch.setenv("LLM_USAGE_RECORD", "1")
+    monkeypatch.setattr(llm_usage, "_insert", rows.append)
+    reply = _text_reply('{"approved": true}', status="incomplete", reason="max_output_tokens")
+    client = SimpleNamespace(messages=_messages([reply]))
+    with llm_usage.usage_context(agent="qa"):
+        assert _call_claude(client, "gpt-6.2-sol", "Check", "Review") == ""
+    row, = rows
+    assert row["outcome"] == "failed" and row["operation"] == "verification" and row["measured"]
+
+
+def test_malformed_argument_discards_entire_batch_and_missing_usage_is_unknown(monkeypatch):
+    from src.lms_agents.tools import llm_usage
+
+    rows = []
+    monkeypatch.setenv("LLM_USAGE_RECORD", "1")
+    monkeypatch.setattr(llm_usage, "_insert", rows.append)
+    reply = {"status": "completed", "output": [
+        {"type": "function_call", "call_id": "call_1", "name": "waiting_list", "arguments": "{}"},
+        {"type": "function_call", "call_id": "call_2", "name": "find_sheets", "arguments": '{"query":'},
+    ]}
+    result = _messages([reply]).create(model="gpt-6-luna", messages=[])
+    assert result.stop_reason == "failed" and not result.content
+    row, = rows
+    assert row["outcome"] == "failed" and not row["measured"]
 
 
 def test_tools_round_trip_as_tool_use_blocks():
@@ -201,62 +272,21 @@ def test_other_errors_are_raised():
         msgs.create(model="claude-haiku-5-5", max_tokens=10, messages=[{"role": "user", "content": "x"}])
 
 
-def test_get_client_follows_llm_provider(monkeypatch):
+def test_shared_client_rejects_other_keys_and_providers(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-proj-test")
-    assert llm_provider() == "anthropic"
-    assert llm_api_key() == "sk-ant-test"
-    assert not isinstance(get_client(api_key="sk-ant-test"), ob.OpenAIMessagesClient)
-
-    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert llm_provider() == "openai"
-    assert llm_api_key() == "sk-proj-test"
-    client = get_client(api_key="sk-ant-test")  # an old call site passing the Anthropic key
-    assert isinstance(client, ob.OpenAIMessagesClient)
-    assert client.raw.api_key == "sk-proj-test"
-    # A caller can still ask for one provider by name.
-    assert not isinstance(get_client(api_key="sk-ant-test", provider="anthropic"), ob.OpenAIMessagesClient)
-
-
-class _FakeMessages:
-    def __init__(self):
-        self.calls = []
-
-    def create(self, **kwargs):
-        self.calls.append(kwargs)
-        return "delegated"
-
-
-def test_anthropic_prefix_keeps_one_step_on_claude(monkeypatch):
-    from src.lms_agents.tools import claude_client
-
-    fake = _FakeMessages()
-    monkeypatch.setattr(ob, "_ANTHROPIC_MESSAGES", fake)
-    msgs = _messages([])  # no OpenAI reply queued: the call must not reach OpenAI
-    out = msgs.create(model="anthropic:claude-sonnet-5-5", max_tokens=10,
-                      messages=[{"role": "user", "content": "judge this"}])
-    assert out == "delegated"
-    assert fake.calls[0]["model"] == "claude-sonnet-5-5"
-    assert msgs._client.responses.calls == []
-    assert claude_client.split_provider("openai:gpt-6.2-sol") == ("openai", "gpt-6.2-sol")
-    assert claude_client.split_provider("claude-haiku-5-5") == (None, "claude-haiku-5-5")
-
-
-def test_openai_prefix_sends_one_step_to_openai_under_claude(monkeypatch):
-    from src.lms_agents.tools import claude_client
-
-    fake = _FakeMessages()
-    monkeypatch.setattr(claude_client, "_OPENAI_MESSAGES", fake)
-    inner = _FakeMessages()
-    out = claude_client._Messages(inner).create(model="openai:gpt-6.1-terra", max_tokens=10,
-                                                messages=[{"role": "user", "content": "x"}])
-    assert out == "delegated"
-    assert fake.calls[0]["model"] == "gpt-6.1-terra"
-    assert inner.calls == []
-    # An explicit anthropic: prefix is just stripped on the Claude side.
-    claude_client._Messages(inner).create(model="anthropic:claude-haiku-5-5", max_tokens=10,
-                                          messages=[{"role": "user", "content": "x"}])
-    assert inner.calls[0]["model"] == "claude-haiku-5-5"
+    assert not llm_api_key() and not llm_api_key("anthropic")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    assert llm_api_key() == "sk-test"
+    with pytest.raises(ValueError):
+        get_client(provider="anthropic")
+    with pytest.raises(ValueError):
+        get_client(api_key="sk-ant-test")
+    with pytest.raises(ValueError):
+        ob.map_model("anthropic:claude-sonnet-5-5")
+    assert ob.map_model("openai:gpt-6.2-sol") == "gpt-6.2-sol"
 
 
 def test_openai_prices_and_cached_input():
@@ -265,6 +295,6 @@ def test_openai_prices_and_cached_input():
     assert llm_cached_input_per_mtok("gpt-6.2-sol") == 0.10
     assert llm_cached_input_per_mtok("claude-sonnet-5-5") is None
     # 1M fresh input + 1M cached input on Sol: $2.00 + $0.10.
-    assert estimate_cost_usd("gpt-6.2-sol", 1_000_000, 0, cache_read_tokens=1_000_000) == pytest.approx(2.10)
+    assert estimate_cost_usd("gpt-6.2-sol", 1_000_000, 0, cache_read_tokens=1_000_000) == pytest.approx(4.20)
     # Claude keeps its 10% cache-read rule.
     assert estimate_cost_usd("claude-sonnet-5-5", 0, 0, cache_read_tokens=1_000_000) == pytest.approx(0.20)

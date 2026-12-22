@@ -1,11 +1,11 @@
 """Per-call LLM usage recording (Phase 0 of docs/CHAT_FIRST_PLAN.md).
 
-Every Claude call goes through ``claude_client.get_client()``; its ``messages.create``
+OpenAI Messages calls go through ``claude_client.get_client()``; its ``messages.create``
 wrapper hands the response to :func:`record`, which writes one ``llm_usage`` row per
 call: model, tokens (input / output / cache read / cache write), the estimated cost
 from ``config/pricing.LLM_PRICES_PER_MTOK``, latency, and whatever context the caller
 attached with :func:`usage_context` (agent name, assignment_id, thread_id, teacher_id,
-work_order_id). Cost per artifact is then a SQL query, not an estimate.
+work_order_id). Costs are estimates unless reconciled with provider billing.
 
 Recording is best effort: it never raises into the caller, and ``LLM_USAGE_RECORD=0``
 turns it off (tests without a database, offline scripts).
@@ -60,9 +60,9 @@ def estimate_cost_usd(
     output_tokens: int,
     cache_read_tokens: int = 0,
     cache_write_tokens: int = 0,
+    cache_write_12h_tokens: int = 0,
 ) -> float:
-    """List-price estimate. Cache reads bill at the model's listed cached-input
-    price (OpenAI), else at 10% of input; cache writes at 125% (Claude only)."""
+    """Raw input excludes reads and writes. Long-lived writes are a subset of writes."""
     from src.lms_agents.config.pricing import llm_cached_input_per_mtok, llm_price_per_mtok
 
     prices = llm_price_per_mtok(model)
@@ -74,11 +74,16 @@ def estimate_cost_usd(
         in_price, out_price, cached_price = 2.50, 15.00, 0.25
     if cached_price is None:
         cached_price = in_price * 0.10
+    if model.startswith("gpt-6") and input_tokens + cache_read_tokens + cache_write_tokens > 272_000:
+        in_price *= 2
+        out_price *= 1.5
+        cached_price *= 2
     total = (
         input_tokens * in_price
         + output_tokens * out_price
         + cache_read_tokens * cached_price
-        + cache_write_tokens * in_price * 1.25
+        + (cache_write_tokens - cache_write_12h_tokens) * in_price * 1.25
+        + cache_write_12h_tokens * in_price * 2.5
     )
     return total / 1_000_000
 
@@ -92,7 +97,7 @@ def reported_token_counts(usage: Any) -> bool:
 
 
 def usage_from_response(resp: Any) -> dict | None:
-    """Token counts from an anthropic Messages response (None for streams/no usage)."""
+    """Counts from a normalized response. Reasoning is already in output tokens."""
     usage = getattr(resp, "usage", None)
     if usage is None and not current_context().get("browser_task_id"):
         return None
@@ -108,6 +113,10 @@ def usage_from_response(resp: Any) -> dict | None:
         "output_tokens": _int("output_tokens"),
         "cache_read_tokens": _int("cache_read_input_tokens"),
         "cache_write_tokens": _int("cache_creation_input_tokens"),
+        "cache_write_12h_tokens": _int("cache_creation_12h_input_tokens"),
+        "reasoning_tokens": _int("reasoning_tokens"),
+        "image_input_tokens": _int("image_input_tokens"),
+        "image_cache_read_tokens": _int("image_cache_read_tokens"),
     }
 
 
@@ -136,8 +145,25 @@ def record(resp: Any, model: str | None, ms: int | None = None, **extra: Any) ->
     searches = int(ctx.get("web_search_calls", 0))
     # OpenAI hosted web search: $10/1000 actual tool invocations, in addition to tokens.
     tool_cost = searches * 0.01
+    operation = ctx.get("operation", "text")
+    if operation == "text" and (ctx.get("agent") in ("qa", "accommodation_review")
+                                or (ctx.get("agent") or "").endswith("_check")):
+        operation = "verification"
+    if operation in ("image_generate", "image_edit"):
+        from src.lms_agents.tools.image_usage import image_cost_usd
+        estimate = image_cost_usd(model_id, usage)
+    elif llm_price_per_mtok(model_id):
+        estimate = estimate_cost_usd(
+            model_id, usage["input_tokens"], usage["output_tokens"], usage["cache_read_tokens"],
+            usage["cache_write_tokens"], usage["cache_write_12h_tokens"],
+        )
+    else:
+        estimate = None
     row = {
         **usage,
+        "operation": operation,
+        "outcome": ctx.get("outcome", "completed"),
+        "retries": ctx.get("retries", 0) + int(bool(ctx.get("retry_call"))),
         "model": model_id,
         "agent": ctx.get("agent"),
         "assignment_id": _uuid_or_none(ctx.get("assignment_id")),
@@ -149,24 +175,20 @@ def record(resp: Any, model: str | None, ms: int | None = None, **extra: Any) ->
         "provider_response_id": getattr(resp, "id", None) or None,
         "web_search_calls": searches,
         "tool_cost_usd": tool_cost,
-        "measured": bool(llm_price_per_mtok(model_id) and reported_token_counts(getattr(resp, "usage", None))
+        "measured": bool(estimate is not None and reported_token_counts(getattr(resp, "usage", None))
                          and ctx.get("usage_reported", True)),
     }
-    row["cost_usd"] = round(
-        estimate_cost_usd(
-            model_id, row["input_tokens"], row["output_tokens"],
-            row["cache_read_tokens"], row["cache_write_tokens"],
-        ) + tool_cost,
-        10 if row["browser_task_id"] else 6,
-    )
+    # cost_usd is non-null for historical compatibility. Always consult measured.
+    row["cost_usd"] = round((estimate if row["measured"] else 0) + tool_cost, 10)
     try:
         _insert(row)
     except Exception as exc:  # noqa: BLE001 - bookkeeping must never break a generation
-        log.warning(f"[LLM usage] not recorded ({exc})")
+        log.warning("[LLM usage] not recorded (%s)", type(exc).__name__)
+    cost = f"${row['cost_usd']:.6f}" if row["measured"] else "unknown"
     log.info(
         f"[LLM usage] {row['agent'] or '-'} {model_id} in={row['input_tokens']} "
         f"out={row['output_tokens']} cache_read={row['cache_read_tokens']} "
-        f"cache_write={row['cache_write_tokens']} cost=${row['cost_usd']:.4f} ms={ms}"
+        f"cache_write={row['cache_write_tokens']} cost={cost} ms={ms}"
     )
     return row
 
@@ -201,10 +223,9 @@ def record_gemini(response, model: str, agent: str = "browser_video_review"):
                   agent=agent, usage_reported=reported)
 
 
-def record_unreported_attempt(model: str):
+def record_unreported_attempt(model: str, *, retries: int = 0):
     """An interrupted provider call has unknown usage until billing reconciliation."""
-    if current_context().get("browser_task_id"):
-        record(None, model)
+    record(SimpleNamespace(usage=SimpleNamespace()), model, usage_reported=False, outcome="failed", retries=retries)
 
 
 @contextmanager
@@ -226,9 +247,11 @@ def _insert(row: dict) -> None:
             """INSERT INTO llm_usage
                (assignment_id, thread_id, teacher_id, work_order_id, agent, model,
                 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ms,
-                browser_task_id, provider_response_id, measured, web_search_calls, tool_cost_usd)
+                browser_task_id, provider_response_id, measured, web_search_calls, tool_cost_usd,
+                reasoning_tokens, cache_write_12h_tokens, image_input_tokens, image_cache_read_tokens,
+                operation, outcome, retries)
                VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       %s::uuid, %s, %s, %s, %s)
+                       %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (browser_task_id,provider_response_id)
                WHERE browser_task_id IS NOT NULL AND provider_response_id IS NOT NULL DO NOTHING""",
             (
@@ -239,6 +262,8 @@ def _insert(row: dict) -> None:
                 row.get("cost_usd", 0), row.get("ms"),
                 row.get("browser_task_id"), row.get("provider_response_id"), row["measured"],
                 row["web_search_calls"], row["tool_cost_usd"],
+                row["reasoning_tokens"], row["cache_write_12h_tokens"], row["image_input_tokens"],
+                row["image_cache_read_tokens"], row["operation"], row["outcome"], row["retries"],
             ),
         )
         conn.commit()

@@ -1,8 +1,8 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
-import SampleSheet from './SampleSheet';
+import SampleSheet, { SignUp } from './SampleSheet';
 import styles from './page.module.css';
 
 export const metadata = {
@@ -35,14 +35,6 @@ const questions = [
   ['Do my students need accounts?', 'No. You can print materials for your class or share an online activity without asking students to create Lulia accounts.'],
 ];
 
-function SignUp() {
-  return (
-    <Link href="/login?mode=register" className={`action-primary ${styles.button}`}>
-      Get started free <ArrowRight size={19} aria-hidden="true" />
-    </Link>
-  );
-}
-
 export default function LandingPage() {
   return (
     <div className={styles.home} id="top">
@@ -53,8 +45,8 @@ export default function LandingPage() {
             <span>Lulia <small>Lesson Lab</small></span>
           </Link>
           <nav className={styles.nav} aria-label="On this page">
+            <Link href="#sample">Sample lessons</Link>
             <Link href="#how-it-works">How it works</Link>
-            <Link href="#sample">Sample worksheet</Link>
             <Link href="#faq">FAQ</Link>
           </nav>
           <Link className={styles.signIn} href="/login">Sign in</Link>
@@ -70,31 +62,31 @@ export default function LandingPage() {
                 <path d="M65 20Q205 5 320 20" stroke="#efb549" strokeWidth="3" fill="none" strokeLinecap="round" />
               </svg>
             </span></h1>
-            <p>Lulia turns your curriculum into editable lesson plans, worksheets, slides and exit tickets. Scan a stack of papers and review the grades Lulia suggests.</p>
-            <SignUp />
+            <p>Turn a topic or pacing guide into a week of lessons. Edit the worksheets, teach from slides and check what stuck with an exit ticket.</p>
+            <SignUp className={`action-primary ${styles.button}`} />
+            <a className={styles.try} href="#sample">Explore a lesson by grade</a>
           </div>
-          <Image className={styles.art} src="/classroom-desk.svg" width={700} height={560} priority alt="" />
+          <SampleSheet />
         </section>
 
         <section id="how-it-works" aria-labelledby="steps-title" className={styles.process}>
-          <div className={styles.wrap}>
-            <h2 id="steps-title">How it works</h2>
-            <ol className={styles.steps}>
-              {steps.map(({ icon, title, text }) => (
-                <li key={title}>
-                  <Image src={`/icons/${icon}`} alt="" width={54} height={54} />
-                  <div>
-                    <h3>{title}</h3>
-                    <p>{text}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
+          <div className={`${styles.wrap} ${styles.walkthrough}`}>
+            <Image className={styles.art} src="/classroom-desk.svg" width={700} height={560} alt="" />
+            <div>
+              <h2 id="steps-title">How it works</h2>
+              <ol className={styles.steps}>
+                {steps.map(({ icon, title, text }) => (
+                  <li key={title}>
+                    <Image src={`/icons/${icon}`} alt="" width={54} height={54} />
+                    <div>
+                      <h3>{title}</h3>
+                      <p>{text}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
           </div>
-        </section>
-
-        <section className={`${styles.wrap} ${styles.sample}`} id="sample" aria-labelledby="sample-title">
-          <SampleSheet />
         </section>
 
         <section className={`${styles.wrap} ${styles.faq}`} id="faq" aria-labelledby="faq-title">
@@ -111,7 +103,7 @@ export default function LandingPage() {
 
         <section className={styles.closing}>
           <h2>What are you teaching next?</h2>
-          <SignUp />
+          <SignUp className={`action-primary ${styles.button}`} />
         </section>
       </main>
 

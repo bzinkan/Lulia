@@ -8,6 +8,9 @@ classroom numbers, while what it spends on AI stays in the money totals.
 """
 from __future__ import annotations
 
+import math
+import os
+
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.admin_auth import get_super_admin_emails
@@ -108,23 +111,78 @@ def today_snapshot(conn) -> dict:
     }
 
 
+def _allowance(known_spend: float, unmeasured: int) -> dict:
+    """Calendar-month estimate only. No billing portal or shared-account access."""
+    try:
+        limit = float(os.environ.get("OPENAI_ALLOWANCE_USD", "500"))
+        if not math.isfinite(limit) or limit < 0:
+            limit = None
+    except ValueError:
+        limit = None
+    return {
+        "allowance_usd": limit,
+        "estimated_remaining_usd": (None if unmeasured or limit is None else
+                                    round(max(0, limit - known_spend), 2)),
+        "known_usd": round(known_spend, 6),
+        "unmeasured": unmeasured,
+    }
+
+
 def cost_summary(conn) -> dict:
-    """What the AI calls actually cost, from `llm_usage`. AWS is a fixed estimate."""
+    """Owner-only rollup. Reconciled charges take precedence over token estimates."""
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
-        """SELECT COALESCE(SUM(cost_usd), 0) AS total, COUNT(*) AS calls
-             FROM llm_usage WHERE created_at > date_trunc('month', NOW())"""
+        """WITH usage AS (
+              SELECT *, COALESCE(billed_usd, CASE WHEN measured THEN cost_usd END) AS charge
+                FROM llm_usage WHERE created_at >= date_trunc('month', NOW())
+           )
+           SELECT COALESCE(model, 'unknown') AS model, COUNT(*) AS calls,
+                  COALESCE(SUM(charge), 0) AS cost, COUNT(*) - COUNT(charge) AS unmeasured,
+                  SUM(cache_read_tokens) AS reads, SUM(cache_write_tokens) AS writes,
+                  SUM(cache_write_12h_tokens) AS long_writes, SUM(reasoning_tokens) AS reasoning,
+                  SUM(retries) AS retries, COUNT(*) FILTER (WHERE outcome = 'failed') AS failed,
+                  COUNT(*) FILTER (WHERE operation = 'image_generate') AS generations,
+                  COUNT(*) FILTER (WHERE operation = 'image_edit') AS edits,
+                  COUNT(*) FILTER (WHERE outcome = 'rejected') AS rejected,
+                  COALESCE(SUM(charge) FILTER (WHERE operation = 'verification'), 0) AS verification_cost,
+                  COALESCE(SUM(charge) FILTER (WHERE operation = 'image_generate'), 0) AS generation_cost,
+                  COALESCE(SUM(charge) FILTER (WHERE operation = 'image_edit'), 0) AS edit_cost,
+                  COALESCE(SUM(charge) FILTER (WHERE outcome = 'rejected'), 0) AS rejected_cost
+             FROM usage GROUP BY 1 ORDER BY 3 DESC"""
     )
-    month = cur.fetchone()
+    by_model = [{k: (round(float(v), 8) if k.endswith("cost") else v) for k, v in row.items()}
+                for row in cur.fetchall()]
+    ai_total = _money(sum(row["cost"] for row in by_model))
+    openai = [row for row in by_model if row["model"].startswith("gpt-")]
+    allowance = _allowance(sum(row["cost"] for row in openai), sum(row["unmeasured"] for row in openai))
+    # Count a resource once even with repeated exports. Cost includes linked
+    # work that never reached export. Never join usage to individual events.
     cur.execute(
-        """SELECT COALESCE(model, 'unknown') AS model, COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost
-             FROM llm_usage WHERE created_at > date_trunc('month', NOW())
-            GROUP BY 1 ORDER BY 3 DESC LIMIT 8"""
+        """WITH resources AS (
+              SELECT assignment_id, SUM(COALESCE(billed_usd, cost_usd)) AS spend,
+                     BOOL_OR(NOT measured AND billed_usd IS NULL) AS unknown
+                FROM llm_usage
+               WHERE created_at >= date_trunc('month', NOW()) AND assignment_id IS NOT NULL
+                 AND model LIKE 'gpt-%'
+               GROUP BY assignment_id
+           )
+           SELECT COALESCE(SUM(spend), 0) AS spend, BOOL_OR(unknown) AS unknown,
+                  COUNT(*) FILTER (WHERE a.status = 'complete' AND EXISTS (
+                      SELECT 1 FROM assignment_events e
+                       WHERE e.assignment_id = resources.assignment_id
+                         AND e.teacher_id = a.teacher_id
+                         AND e.created_at >= date_trunc('month', NOW())
+                         AND e.kind IN ('pdf','pptx','docx','send','google_form','drive_save','student_slides')
+                  )) AS used
+             FROM resources LEFT JOIN assignments a USING (assignment_id)"""
     )
-    by_model = [{"model": r["model"], "calls": r["calls"], "cost": _money(r["cost"])} for r in cur.fetchall()]
+    resources = cur.fetchone()
+    allowance["used_resources"] = resources["used"]
+    allowance["cost_per_used"] = (round(float(resources["spend"]) / resources["used"], 6)
+                                  if resources["used"] and not resources["unknown"] else None)
     only_teachers, teacher_params = teachers_only()
     cur.execute(
-        f"""SELECT t.teacher_id, t.name, t.email, COALESCE(SUM(u.cost_usd), 0) AS cost, COUNT(*) AS calls
+        f"""SELECT t.teacher_id, t.name, t.email, COALESCE(SUM(COALESCE(u.billed_usd, CASE WHEN u.measured THEN u.cost_usd END)), 0) AS cost, COUNT(*) AS calls
               FROM llm_usage u JOIN teachers t ON t.teacher_id = u.teacher_id
              WHERE u.created_at > date_trunc('month', NOW()) AND {only_teachers}
              GROUP BY t.teacher_id, t.name, t.email ORDER BY cost DESC LIMIT 10""",
@@ -137,10 +195,11 @@ def cost_summary(conn) -> dict:
     )
     sheets = cur.fetchone()["sheets"]
     cur.close()
-    ai_total = _money(month["total"])
     return {
         "ai_cost_month": ai_total,
-        "ai_calls_month": month["calls"],
+        "ai_calls_month": sum(row["calls"] for row in by_model),
+        "unmeasured": sum(row["unmeasured"] for row in by_model),
+        "openai": allowance,
         "sheets_month": sheets,
         "ai_cost_per_sheet": round(ai_total / sheets, 4) if sheets else None,
         "aws_monthly_estimate": FIXED_AWS_MONTHLY_ESTIMATE,

@@ -32,6 +32,10 @@ labels pass the teacher's class lists first (decision 10).
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.image_usage import get_image_client, image_call, image_enabled, image_review
+from src.lms_agents.tools.llm_usage import usage_context
+
+from src.lms_agents.tools.model_roles import model_for
 import base64
 import hashlib
 import io
@@ -363,7 +367,7 @@ def trim(raw: bytes) -> tuple[bytes, int, int]:
 def _paint(image_client, text: str) -> bytes:
     from src.lms_agents.tools import slide_artwork
 
-    result = image_client.images.generate(model=slide_artwork.MODEL, n=1, size="1024x1024", quality="high", prompt=text)
+    result = image_call(image_client.images.generate, "image_generate", model=slide_artwork.MODEL, n=1, size="1024x1024", quality="high", prompt=text)
     return base64.b64decode(result.data[0].b64_json)
 
 
@@ -385,8 +389,9 @@ def _ask(client, model: str, image: bytes, text: str, max_tokens: int = 900) -> 
     from src.lms_agents.tools.claude_client import response_text
     from src.lms_agents.tools.ocr_processor import _image_block
 
-    response = client.messages.create(model=model, max_tokens=max_tokens, messages=[{"role": "user", "content": [
-        _image_block(image, model, "high"), {"type": "text", "text": text}]}])
+    with usage_context(operation="verification"):
+        response = client.messages.create(model=model, max_tokens=max_tokens, messages=[{"role": "user", "content": [
+            _image_block(image, model, "high"), {"type": "text", "text": text}]}])
     return _json(response_text(response))
 
 
@@ -418,8 +423,8 @@ _READ = (
 
 def _models() -> tuple[str, str]:
     """(the model that places dots, the model that reads them back): the writer's tier and the judge (decision 1)."""
-    from src.lms_agents.crews.assignment_crew import QA_MODEL, SONNET
-    return SONNET, QA_MODEL
+    from src.lms_agents.crews.assignment_crew import QA_MODEL
+    return model_for("visual_planning"), QA_MODEL
 
 
 def look(client, image: bytes, req: dict) -> dict:
@@ -553,35 +558,37 @@ def make(req: dict, band: str, *, client, image_client, may_paint) -> tuple[Opti
         for attempt in range(2):
             if not may_paint():
                 return None, "limit"
-            try:
-                image, w, h = trim(_paint(image_client, text))
-            except Exception as exc:  # noqa: BLE001 - one refusal of a request it then paints is common
-                log.warning("[ScienceDrawing] Sunburst could not paint (%s %s %s); %s", type(exc).__name__,
-                            getattr(exc, "status_code", ""), getattr(exc, "code", ""),
-                            "asking again" if attempt == 0 else "giving up")
-                if attempt == 0:
-                    continue
-                return None, "failed"
-            try:
-                if req["labels"]:
-                    proved, ok = label_points(client, image, w, h, req)
-                else:
-                    proved, ok = {}, look(client, image, req)["ok"]
-            except Exception as exc:  # noqa: BLE001 - a picture nobody could check is not printed
-                log.warning("[ScienceDrawing] the picture could not be checked (%s)", type(exc).__name__)
-                return None, "failed"
-            if ok:
-                mode = "picture" if not req["labels"] else "numbers" if len(proved) == len(req["labels"]) else "lines"
-                meta = {"w": w, "h": h, "mode": mode, "points": proved if mode == "numbers" else {},
-                        "labels": req["labels"], "made": "sunburst"}
+            with image_review(attempt) as review:
                 try:
-                    _keep(key, image, meta)
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("[ScienceDrawing] the picture could not be kept (%s)", type(exc).__name__)
+                    image, w, h = trim(_paint(image_client, text))
+                except Exception as exc:  # noqa: BLE001 - one refusal of a request it then paints is common
+                    log.warning("[ScienceDrawing] Sunburst could not paint (%s %s %s); %s", type(exc).__name__,
+                                getattr(exc, "status_code", ""), getattr(exc, "code", ""),
+                                "asking again" if attempt == 0 else "giving up")
+                    if attempt == 0:
+                        continue
                     return None, "failed"
-                break
-            log.info("[ScienceDrawing] painting %d did not pass its check; %s", attempt + 1,
-                     "painting again" if attempt == 0 else "giving up")
+                try:
+                    if req["labels"]:
+                        proved, ok = label_points(client, image, w, h, req)
+                    else:
+                        proved, ok = {}, look(client, image, req)["ok"]
+                except Exception as exc:  # noqa: BLE001 - a picture nobody could check is not printed
+                    log.warning("[ScienceDrawing] the picture could not be checked (%s)", type(exc).__name__)
+                    return None, "failed"
+                if ok:
+                    mode = "picture" if not req["labels"] else "numbers" if len(proved) == len(req["labels"]) else "lines"
+                    meta = {"w": w, "h": h, "mode": mode, "points": proved if mode == "numbers" else {},
+                            "labels": req["labels"], "made": "sunburst"}
+                    try:
+                        _keep(key, image, meta)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("[ScienceDrawing] the picture could not be kept (%s)", type(exc).__name__)
+                        return None, "failed"
+                    review.accepted = True
+                    break
+                log.info("[ScienceDrawing] painting %d did not pass its check; %s", attempt + 1,
+                         "painting again" if attempt == 0 else "giving up")
         else:
             return None, "failed"
     return {"sig": req["sig"], "key": key, "w": int(meta["w"]), "h": int(meta["h"]), "mode": meta["mode"],
@@ -678,15 +685,14 @@ def draw_sheet(content: Any, work_order: Optional[dict] = None, *, client=None, 
     report = {"wanted": len(reqs) + len(shared), "drawn": 0, "missed": {}}
     if not reqs:
         return _shared(content, {}, shared, have, report)
-    if not os.environ.get("OPENAI_API_KEY") and image_client is None:
+    if not image_enabled() and image_client is None:
         report["missed"]["off"] = report["wanted"]
         return content, report
     try:
         from src.lms_agents.tools.claude_client import get_client, llm_api_key
         client = client or get_client(api_key=llm_api_key())
         if image_client is None:
-            from openai import OpenAI
-            image_client = OpenAI(timeout=120, max_retries=0)
+            image_client = get_image_client(timeout=120)
         hidden = _hidden(teacher_id, reqs)
     except Exception as exc:  # noqa: BLE001
         log.warning("[ScienceDrawing] nothing could be drawn (%s)", type(exc).__name__)
@@ -694,8 +700,8 @@ def draw_sheet(content: Any, work_order: Optional[dict] = None, *, client=None, 
         return content, report
     band = band_of(work_order.get("grade_level"))
     may_paint = _limiter(teacher_id)
-    from src.lms_agents.tools.llm_usage import current_context, usage_context
-    context = {**current_context(), "agent": AGENT}
+    from src.lms_agents.tools.llm_usage import current_context
+    context = {**current_context(), "agent": AGENT, "teacher_id": teacher_id}
 
     def one(pair):
         req, private = pair

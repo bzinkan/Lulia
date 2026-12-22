@@ -22,7 +22,7 @@
 id: g68_math
 extends: g68
 subject: math
-llm: claude-sonnet-5-5
+llm: gpt-6.2-astra
 
 # ---------------------------------------------------------------------------
 # Content Progression — what's in scope per grade

@@ -227,14 +227,20 @@ class Google:
     async def json(self, method, url, **kwargs):
         self.calls.append((method, url, kwargs))
         if method == "POST" and url == ge.FORMS:
+            from tests.form_recorder import Draft
             self.made += 1
+            self.draft = Draft(f"form{self.made}", kwargs["json"]["info"])
             return {"formId": f"form{self.made}", "responderUri": f"https://docs.google.com/forms/d/e/form{self.made}/viewform"}
+        if method == "GET":
+            assert url == f"{ge.FORMS}/form{self.made}"
+            return self.draft.get()
         if url.endswith(":batchUpdate"):
             why = self.refuses(kwargs["json"]["requests"])
             if why:
                 error = sync._google_error(self.status)
                 error.detail = why
                 raise error
+            self.draft.apply(kwargs["json"]["requests"])
         return {}
 
     def batches(self, form):
@@ -279,9 +285,11 @@ def test_the_quiz_goes_to_google_in_one_request_and_nothing_is_trashed(saving):
     assert google.made == 1 and not google.trashed() and len(google.batches("form1")) == 1
     assert len(_created(google.batches("form1")[0])) == 10               # the name, the word bank and eight questions
     assert (result["graded"], result["manual"], result["plain"]) == (5, 3, 0)
-    assert result["url"].endswith("/form1/edit") and result["responder_url"].endswith("/form1/viewform")
+    assert result["url"].endswith("/form1/edit") and result["responder_url"] is None
+    assert result["draft"] and not result["verification_pending"]
     assert saving.kept[-1][0][:3] == ("teacher", "form", "form1")
-    assert google.calls[-1][1].endswith(":setPublishSettings")
+    assert google.calls[-1][0:2] == ("GET", f"{ge.FORMS}/form1")
+    assert not any(url.endswith(":setPublishSettings") for _, url, _ in google.calls)
 
 
 def test_one_item_google_will_not_take_goes_in_plainly_and_the_rest_stay(saving, caplog):
@@ -302,7 +310,9 @@ def test_one_item_google_will_not_take_goes_in_plainly_and_the_rest_stay(saving,
     assert places == [0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9]                   # question 2 twice: as written, then plainly
     plain = _created(sent[5])[0]
     assert plain["title"].startswith("2. A natural, nonliving solid") and plain["questionItem"]["question"] == {
-        "required": False, "textQuestion": {"paragraph": True}}
+        "required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": 1}}
+    assert result["responder_url"] is None and result["review_questions"] == [2]
+    assert not any(url.endswith(":setPublishSettings") for _, url, _ in google.calls)
     assert plain["description"] == "Choices: A mineral | A cloud | A leaf | A plastic bead"
     assert (result["graded"], result["manual"], result["plain"]) == (4, 4, 1)
     assert result["url"].endswith("/form2/edit") and saving.kept[-1][0][2] == "form2"
@@ -330,7 +340,7 @@ def test_a_refused_item_is_as_plain_as_a_form_can_hold():
         "required": True, "choiceQuestion": {"type": "RADIO", "options": [{"value": "a"}, {"value": "b"}]},
         "grading": {"pointValue": 1, "correctAnswers": {"answers": [{"value": "a"}]}}}}}
     assert ge._plain_item(choice) == {"title": "2. Which one?", "description": "Look at the list. Choices: a | b",
-                                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}}}}
+                                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": 1}}}}
     assert ge._plain_item({"title": "Word bank", "description": "a\nb", "textItem": {}}) == {
         "title": "Word bank", "description": "a b", "textItem": {}}
     assert ge._plain_item({"title": "", "textItem": {}}) == {"title": "Question", "textItem": {}}
@@ -721,12 +731,12 @@ def test_the_keys_own_line_marks_each_part_and_a_key_the_teacher_fixed_travels()
     assert (fixed["graded"], fixed["manual"]) == (6, 2)
     # A key that names no choice for a part leaves that part to the teacher, and the question is theirs to mark.
     half = ge.form_plan({**row, "key_corrections": {"8": "a. igneous; b. the layered one; c. metamorphic"}})
-    marked = ["grading" in i["questionItem"]["question"] for i in half["items"][15:18]]
+    marked = ["correctAnswers" in i["questionItem"]["question"]["grading"] for i in half["items"][15:18]]
     assert marked == [True, False, True] and (half["graded"], half["manual"]) == (5, 3)
     assert half["parts"][15] == [14, False]
     # One not written a part at a time marks none of them: a part is never marked by a guess.
     loose = ge.form_plan({**row, "key_corrections": {"8": "igneous, sedimentary, metamorphic"}})
-    assert not any("grading" in i["questionItem"]["question"] for i in loose["items"][15:18])
+    assert not any("correctAnswers" in i["questionItem"]["question"]["grading"] for i in loose["items"][15:18])
     assert (loose["graded"], loose["manual"]) == (5, 3)
 
 
@@ -754,7 +764,7 @@ def test_a_part_google_refuses_goes_in_plainly_and_its_question_is_counted_once(
     sent = [item for batch in google.batches("form2")[1:] for item in _created(batch)]
     plain = [i for i in sent if i["title"].startswith("7a.")][-1]
     assert plain == {"title": "7a. Water falls from clouds", "description": "Choices: evaporation | condensation | precipitation",
-                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}}}}
+                     "questionItem": {"question": {"required": False, "textQuestion": {"paragraph": True}, "grading": {"pointValue": 1}}}}
 
 
 def test_choices_a_form_cannot_tell_apart_leave_the_exercise_as_one_question_to_write():
@@ -780,3 +790,77 @@ def test_a_quiz_stored_before_keeps_the_form_it_had():
            "content_json": {"title": "Old", "questions": [q for q, _ in pairs]}, "answer_key": {"answer_key": [k for _, k in pairs]}}
     plan = ge.form_plan(row)
     assert _numbers(plan["items"][1:]) == ["1", "2"] and plan["parts"] == {} and (plan["graded"], plan["manual"]) == (2, 0)
+
+
+@pytest.mark.parametrize("points", [0, -1, 1.5, "broken", True])
+def test_bad_points_do_not_create_a_rounded_form(saving, points):
+    from src.lms_agents.tools.assignment_docx import DocxUnavailable
+    google = saving(Google())
+    row = _row()
+    row["answer_key"]["answer_key"][1]["points"] = points
+    with pytest.raises(DocxUnavailable, match="whole-number"):
+        asyncio.run(ge.make_form("teacher", "assignment", row))
+    assert not google.calls
+
+
+def test_failed_context_artwork_and_uncertain_readback_never_offer_a_response_link(saving, monkeypatch):
+    plan = ge.form_plan(_row())
+    plan["pictures"] = [(2, {"artwork": "test"})]
+    monkeypatch.setattr(ge, "form_plan", lambda row: plan)
+    monkeypatch.setattr(ge, "_picture_urls", lambda *a: [])
+    google = saving(Google())
+    result = asyncio.run(ge.make_form("teacher", "assignment", _row()))
+    assert result["drawings_pending"] and result["responder_url"] is None
+    assert google.calls[0][2]["params"] == {"unpublished": "true"}
+    assert not any(url.endswith(":setPublishSettings") for _, url, _ in google.calls)
+
+    class Uncertain(Google):
+        async def json(self, method, url, **kwargs):
+            if method == "GET":
+                raise sync._google_error(503)
+            return await super().json(method, url, **kwargs)
+
+    plan["pictures"] = []
+    saving(Uncertain())
+    result = asyncio.run(ge.make_form("teacher", "assignment", _row()))
+    assert result["verification_pending"] and result["responder_url"] is None
+
+
+@pytest.mark.parametrize("damaged", ["key", "points", "options", "text", "count", "settings", "image", "id", "malformed"])
+def test_form_readback_does_not_release_a_changed_draft_or_private_content(damaged, saving, monkeypatch):
+    class Changed(Google):
+        async def json(self, method, url, **kwargs):
+            saved = await super().json(method, url, **kwargs)
+            if method != "GET":
+                return saved
+            first = saved["items"][1]
+            question = first["questionItem"]["question"]
+            if damaged == "key":
+                question["grading"]["correctAnswers"]["answers"][0]["value"] = "PRIVATE"
+            elif damaged == "points":
+                question["grading"]["pointValue"] = True
+            elif damaged == "options":
+                question["choiceQuestion"]["options"].reverse()
+            elif damaged == "text":
+                first["title"] = "PRIVATE"
+            elif damaged == "count":
+                saved["items"].pop(0)
+            elif damaged == "settings":
+                saved["settings"] = {}
+            elif damaged == "image":
+                del first["questionItem"]["image"]
+            elif damaged == "id":
+                saved["formId"] = "PRIVATE"
+            else:
+                saved["items"][1] = None
+            return saved
+
+    row = _row(quiz=[("Which?\nA. Red\nB. Blue", "A")], bank=None)
+    row["content_json"]["questions"][0]["visual"] = {"type": "shapes", "shapes": ["square"]}
+    monkeypatch.setattr(ge, "_picture_urls", lambda *args: ["https://example.test/shape.png"])
+    google = saving(Changed())
+    result = asyncio.run(ge.make_form("teacher", "assignment", row))
+    assert result["verification_pending"] and result["draft"]
+    assert result["responder_url"] is None and saving.kept[-1][1]["responder_url"] is None
+    assert "PRIVATE" not in str(result) and "PRIVATE" not in str(saving.kept)
+    assert not any(url.endswith(":setPublishSettings") for _, url, _ in google.calls)

@@ -18,17 +18,6 @@ from uuid import uuid4
 
 log = logging.getLogger(__name__)
 
-CONTENT_MODEL = "gemini-3.1-pro-preview"
-
-
-def _gemini_client():
-    from google import genai
-    api_key = os.environ.get("GOOGLE_GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GOOGLE_GEMINI_API_KEY not set")
-    return genai.Client(api_key=api_key)
-
-
 def _generate_words(
     topic: str,
     grade: str,
@@ -77,18 +66,8 @@ Output ONLY JSON, no markdown fences, no preamble:
   ]
 }}"""
 
-    client = _gemini_client()
-    resp = client.models.generate_content(
-        model=CONTENT_MODEL,
-        contents=[prompt],
-    )
-    text = (resp.text or "").strip()
-    text = re.sub(r"^```(?:json)?\s*", "", text)
-    text = re.sub(r"```\s*$", "", text)
-    match = re.search(r"\{[\s\S]*\}", text)
-    if not match:
-        raise ValueError(f"Gemini returned no JSON: {text[:300]}")
-    data = json.loads(match.group())
+    from src.lms_agents.tools.structured_common import call_gemini_json
+    data = call_gemini_json(prompt)
 
     # Sanitize: uppercase, strip, drop invalid entries
     cleaned = []

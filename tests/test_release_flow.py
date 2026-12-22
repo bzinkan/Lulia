@@ -1,6 +1,7 @@
 """The release script stops before touching anything if it can, and rolls back if it cannot."""
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import re
@@ -28,6 +29,9 @@ deploy = _load("deploy")
 smoke = _load("smoke")
 push_secrets = _load("push_secrets")
 SHA = "a" * 40
+PARAMETERS = "arn:aws:ssm:us-east-1:123456789012:parameter/lulia/prod/"
+OPENAI = {"name": "OPENAI_API_KEY", "valueFrom": PARAMETERS + "OPENAI_API_KEY"}
+LEGACY = {"name": "ANTHROPIC_API_KEY", "valueFrom": PARAMETERS + "ANTHROPIC_API_KEY"}
 
 
 class FakeEcs:
@@ -36,6 +40,8 @@ class FakeEcs:
         self.migrate_exit, self.fail_service = migrate_exit, fail_service
         self.runner, self.old_has_address = runner, old_has_address
         self.updates, self.registered, self.ran = [], [], []
+        self.api_secrets = [OPENAI.copy()]
+        self.previous_api_secrets = [OPENAI.copy(), LEGACY.copy()]
         desired = 0 if first_release else 1
         self.services = {
             name: {"serviceName": name, "taskDefinition": f"arn:td/lulia-prod-{name}:7", "desiredCount": desired,
@@ -55,7 +61,9 @@ class FakeEcs:
             return {"taskDefinition": new}
         container = taskDefinition.rsplit("-", 1)[-1].split(":")[0]
         environment = [{"name": "INNGEST_BASE_URL", "value": self.runner}] if container == "api" and self.runner else []
+        secrets = []
         if container == "api":
+            secrets = self.api_secrets if taskDefinition == "lulia-prod-api" else self.previous_api_secrets
             environment.extend([{"name": "LULIA_BILLING_ENABLED", "value": "0"},
                                 {"name": "LULIA_CREDIT_PACKS_ENABLED", "value": "0"}])
         if container == "api" and self.old_has_address:
@@ -63,7 +71,10 @@ class FakeEcs:
         return {"taskDefinition": {
             "family": taskDefinition, "taskDefinitionArn": "arn:old", "revision": 7, "status": "ACTIVE",
             "requiresAttributes": [], "compatibilities": ["FARGATE"], "registeredAt": "x", "registeredBy": "y",
-            "cpu": "1024", "containerDefinitions": [{"name": container, "image": "old", "environment": environment}],
+            "executionRoleArn": "arn:aws:iam::123456789012:role/lulia-prod-execution",
+            "cpu": "1024", "containerDefinitions": [{
+                "name": container, "image": "old", "environment": environment, "secrets": secrets,
+            }],
         }}
 
     def register_task_definition(self, **definition):
@@ -134,6 +145,89 @@ def test_new_definitions_carry_only_what_ecs_accepts():
     assert images == {"api": f"r/lulia-api:{SHA}", "dashboard": f"r/lulia-dashboard:{SHA}", "migrate": f"r/lulia-api:{SHA}"}
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("first_release", [False, True])
+def test_new_api_drops_retired_credentials_without_touching_the_template(legacy, first_release):
+    ecs = FakeEcs(first_release=first_release)
+    if legacy:
+        ecs.api_secrets.append(LEGACY.copy())
+    unrelated = {"name": "OTHER_KEY", "valueFrom": PARAMETERS + "OTHER_KEY"}
+    ecs.api_secrets.append(unrelated)
+    template = ecs.describe_task_definition("lulia-prod-api")["taskDefinition"]
+    api = template["containerDefinitions"][0]
+    if legacy:
+        api["environment"].append({"name": "ANTHROPIC_API_KEY", "value": "legacy-fixture"})
+    api["environment"].append({"name": "OTHER_SETTING", "value": "keep"})
+    original = copy.deepcopy(template)
+    new = deploy.with_image(template, "api", "new")
+    assert template == original
+    assert new["containerDefinitions"][0]["secrets"] == [OPENAI, unrelated]
+    assert "ANTHROPIC_API_KEY" not in deploy.environment_of(new, "api")
+    assert deploy.environment_of(new, "api")["OTHER_SETTING"] == "keep"
+    release(ecs).run()
+    assert ecs.registered[0]["containerDefinitions"][0]["secrets"] == [OPENAI, unrelated]
+
+
+@pytest.mark.parametrize("defect", [
+    "missing", "duplicate", "duplicate_alias", "plaintext", "retired_alias", "short_alias", "retired_as_openai",
+    "wrong_account", "wrong_region", "wrong_path", "missing_role",
+])
+def test_ambiguous_model_credentials_stop_before_registration_and_snapshot(monkeypatch, defect):
+    ecs = FakeEcs(first_release=True)
+    describe = ecs.describe_task_definition
+
+    def change(taskDefinition):
+        response = describe(taskDefinition)
+        if taskDefinition == "lulia-prod-api":
+            task = response["taskDefinition"]
+            api = task["containerDefinitions"][0]
+            if defect == "missing":
+                api["secrets"] = []
+            elif defect == "duplicate":
+                api["secrets"].append(OPENAI.copy())
+            elif defect == "duplicate_alias":
+                api["secrets"].append(dict(OPENAI, name="ALSO_OPENAI"))
+            elif defect == "plaintext":
+                api["environment"].append({"name": "OPENAI_API_KEY", "value": "never-print-this"})
+            elif defect in ("retired_alias", "short_alias"):
+                ref = LEGACY["valueFrom"] if defect == "retired_alias" else "/lulia/prod/ANTHROPIC_API_KEY"
+                api["secrets"].append({"name": "OTHER_KEY", "valueFrom": ref})
+            elif defect == "missing_role":
+                task.pop("executionRoleArn")
+            else:
+                api["secrets"][0]["valueFrom"] = {
+                    "retired_as_openai": LEGACY["valueFrom"],
+                    "wrong_account": OPENAI["valueFrom"].replace("123456789012", "111111111111"),
+                    "wrong_region": OPENAI["valueFrom"].replace("us-east-1", "us-west-2"),
+                    "wrong_path": OPENAI["valueFrom"].replace("/prod/", "/development/"),
+                }[defect]
+        return response
+
+    monkeypatch.setattr(ecs, "describe_task_definition", change)
+    run = release(ecs)
+    with pytest.raises(deploy.ReleaseFailed, match="API") as error:
+        run.run()
+    assert "never-print-this" not in str(error.value)
+    assert not (ecs.registered or ecs.ran or ecs.updates or run.rds.created)
+
+
+def test_model_key_is_rechecked_on_the_registered_revision_before_snapshot(monkeypatch):
+    ecs = FakeEcs()
+    describe = ecs.describe_task_definition
+
+    def change(taskDefinition):
+        response = describe(taskDefinition)
+        if taskDefinition.endswith("api:8"):
+            response["taskDefinition"]["containerDefinitions"][0]["secrets"].append(LEGACY)
+        return response
+
+    monkeypatch.setattr(ecs, "describe_task_definition", change)
+    run = release(ecs)
+    with pytest.raises(deploy.ReleaseFailed, match="API"):
+        run.run()
+    assert ecs.registered and not (ecs.ran or ecs.updates or run.rds.created)
+
+
 def test_a_failed_migration_changes_no_service():
     ecs = FakeEcs(migrate_exit=1)
     with pytest.raises(deploy.ReleaseFailed, match="Migrations failed"):
@@ -196,9 +290,12 @@ def test_picker_references_only_join_the_api_after_provisioning():
 
 def test_a_failed_rollout_returns_what_was_changed():
     ecs = FakeEcs(fail_service="dashboard")
+    ecs.api_secrets.append(LEGACY.copy())
     with pytest.raises(deploy.ReleaseFailed, match="rolled back"):
         release(ecs).run()
     assert ecs.updates[-2:] == [("dashboard", "arn:td/lulia-prod-dashboard:7", 1), ("api", "arn:td/lulia-prod-api:7", 1)]
+    assert ecs.previous_api_secrets == [OPENAI, LEGACY]
+    assert ecs.registered[0]["containerDefinitions"][0]["secrets"] == [OPENAI]
 
 
 def test_a_failed_smoke_test_rolls_both_back():
@@ -353,7 +450,7 @@ def test_placeholders_are_never_sent_as_secrets(tmp_path):
     env.write_text('OPENAI_API_KEY="sk-real"\nANTHROPIC_API_KEY=your-anthropic-api-key\n# GOOGLE_GEMINI_API_KEY=x\n', encoding="utf-8")
     wanted, missing = push_secrets.plan(push_secrets.read_env_files(env), "Teacher@Example.com")
     assert wanted["OPENAI_API_KEY"] == "sk-real" and wanted["SIGNUP_ALLOWED_EMAILS"] == "teacher@example.com"
-    assert set(missing) == {"ANTHROPIC_API_KEY", "GOOGLE_GEMINI_API_KEY"}
+    assert set(missing) == {"GOOGLE_GEMINI_API_KEY"}
 
 
 def test_release_requires_database_role_separation_before_migration():
@@ -516,3 +613,45 @@ def test_workflows_cannot_deploy_on_their_own():
     assert "workflow_dispatch" in trigger and "push:" not in trigger and "pull_request" not in trigger
     assert "AWS_ACCESS_KEY" not in deploy_flow and "environment: production" in deploy_flow
     assert json is not None
+
+
+@pytest.mark.parametrize("version", [SHA, deploy.STANDARDS])
+def test_retiring_template_uses_only_openai_on_both_releases(monkeypatch, version):
+    ecs = FakeEcs()
+    ecs.api_secrets.append(LEGACY.copy())
+    before = ecs.describe_task_definition
+    old = [
+        {"name": "LLM_PROVIDER", "value": "anthropic"},
+        {"name": "ANTHROPIC_QA_MODEL", "value": "anthropic:claude-sonnet-5-5"},
+        {"name": "ANTHROPIC_SONNET_MODEL", "value": "claude-sonnet-5-5"},
+    ]
+
+    def describe(taskDefinition):
+        task = before(taskDefinition)
+        if taskDefinition == "lulia-prod-api":
+            task["taskDefinition"]["containerDefinitions"][0]["environment"].extend(old)
+        return task
+
+    monkeypatch.setattr(ecs, "describe_task_definition", describe)
+    run = deploy.Release(ecs, FakeRds(), FakeLogs(), version, f"r/lulia-api:{version}",
+                         f"r/lulia-dashboard:{version}", lambda: None, say=lambda _: None, sleep=lambda _: None)
+    run.run()
+    api = ecs.registered[0]
+    values = deploy.environment_of(api, "api")
+    expected = {"LLM_PROVIDER": "openai"}
+    if version == deploy.STANDARDS:
+        expected.update(ANTHROPIC_ASSIGNMENT_MODEL="gpt-6.2-astra", ANTHROPIC_QA_MODEL="gpt-6.2-sol")
+    assert {k: v for k, v in values.items() if k == "LLM_PROVIDER" or k.startswith("ANTHROPIC_")} == expected
+    assert api["containerDefinitions"][0]["secrets"] == [OPENAI]
+    assert old[1]["value"].startswith("anthropic:")
+    assert ecs.previous_api_secrets == [OPENAI, LEGACY]
+    assert all(c["containerDefinitions"][0]["image"].endswith(":" + version) for c in ecs.registered)
+
+
+def test_secret_cannot_override_checked_model_route():
+    ecs = FakeEcs()
+    ecs.api_secrets.append({"name": "ANTHROPIC_QA_MODEL", "valueFrom": PARAMETERS + "SOME_OTHER_KEY"})
+    run = release(ecs)
+    with pytest.raises(deploy.ReleaseFailed, match="routing"):
+        run.run()
+    assert not (ecs.registered or ecs.ran or ecs.updates or run.rds.created)

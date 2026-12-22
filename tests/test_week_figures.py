@@ -355,7 +355,7 @@ def test_a_model_never_sees_a_figure_s_storage_key_and_a_change_keeps_them():
 
 def test_a_refine_that_names_a_missing_figure_is_tried_again_and_the_figures_are_stored(monkeypatch, pictures):
     from src.lms_agents.tools import assignment_refiner as refiner
-    from tests.test_chat_first_phase1 import TEACHER_ID, ScriptedClaude, _FakeConn, _inserted, _row
+    from tests.test_chat_first_phase1 import TEACHER_ID, ScriptedClaude, _FakeConn, _all_ok, _inserted, _row
 
     sink = []
     monkeypatch.setattr(crew, "get_connection", lambda: _FakeConn(sink))
@@ -367,7 +367,7 @@ def test_a_refine_that_names_a_missing_figure_is_tried_again_and_the_figures_are
     wrong["questions"][2]["question_text"] = "In Figure C, which cells are torn?"
     right["questions"][2]["question_text"] = "In Figure B, what shape is each cell?"
     right["questions"][2]["answer"] = "a brick shape"
-    fake = ScriptedClaude([wrong, right])
+    fake = ScriptedClaude([wrong, right], [_all_ok([right["questions"][2]])])
     monkeypatch.setattr(refiner, "_call_claude", fake)
     row = _row(content, standards_ids=["MS-LS1-1"], pack_id="g68_science")
     row["work_order"].update({"topic": "cells", "grade_level": "6", "subject": "Science"})

@@ -18,7 +18,9 @@ KINDS = ("warm_up", "teacher_guide", "worksheet", "challenge", "fluency", "stude
          "quiz_test")
 LABELS = {"warm_up": "warm-up", "teacher_guide": "teacher guide", "worksheet": "worksheet", "student_slides": "student slides",
           **{kind: job["label"] for kind, job in textbook_sheets.JOBS.items()},
-          "exit_ticket": "exit ticket", "quiz_test": "quiz"}
+          "exit_ticket": "exit ticket", "quiz_test": "quiz", "task_cards": "task cards",
+          "study_guide": "study guide", "vocab_cards": "vocabulary cards", "homework_packet": "homework packet",
+          "slide_deck": "teaching slides", "key_terms": "guided notes"}
 DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday"}
 # Formats a worksheet may be written in; they stand where the worksheet stands.
 WORKSHEETS = {"worksheet", "morning_work", "homework_packet"}
@@ -43,6 +45,8 @@ _ADD = re.compile(r"\b(?:add|include|need|want|give|make|also|another|extra|put|
 
 def kind_of(order: Any) -> str:
     template = str((order or {}).get("output_template_id") or "worksheet")
+    if template == "homework_packet" and ((order or {}).get("config") or {}).get("collection_item"):
+        return template
     return "worksheet" if template in WORKSHEETS else template
 
 

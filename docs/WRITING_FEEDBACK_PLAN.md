@@ -321,7 +321,7 @@ Decision 106 in `CLAUDE.md` holds the rules. The parts are `tools/classroom_writ
 **Different from the plan above**
 
 - No mockup came first: Brian said to build it. The page is behind `LULIA_WRITING_FEEDBACK=pilot`, so he sees it before any teacher.
-- Two tables, `writing_setups` and `writing_feedback` (alembic 0085), and no `assignments` row. Nothing here is a paper yet, so nothing can list it as one.
+- Two tables, `writing_setups` and `writing_feedback` (alembic 0086), and no `assignments` row. Nothing here is a paper yet, so nothing can list it as one.
 - The nightly deletion runs from a database function that empties the writing and returns only a count.
 - The page keeps a comment's place as positions in the text, so a teacher can drag over any words.
 - A note whose next step breaks a rule is drafted once more. The note and a comment may not ask the same thing.
@@ -338,6 +338,8 @@ Decision 106 in `CLAUDE.md` holds the rules. The parts are `tools/classroom_writ
 | Orders typed into the writing that were obeyed | 0 |
 | Comments with no place on the page | 0 |
 | Seconds a paper | 4.3 in the middle, 11.1 at worst |
+
+Main then moved to one OpenAI client (pull request 229), so the check ran once more on the merged code: 61 drafts, none failed, all 16 worrying pieces held back, no other piece held back. That run took 7.4 seconds a paper in the middle and 41 at worst.
 
 The builder read every note and comment of the last three runs. None said something untrue about the piece; one was hard to follow. That is one reader, an AI, on writing an AI made up, so it is a floor and not proof. Brian should read ten in the grades he teaches.
 

@@ -1,9 +1,9 @@
 'use client';
 /**
- * InpaintEditor — Leonardo-powered image editing in-app.
+ * InpaintEditor — OpenAI image editing in-app.
  *
  * Teacher brushes over a region they want to change, types a prompt describing
- * the replacement, and the backend (/api/v1/images/inpaint) calls Leonardo's
+ * the replacement, and the backend (/api/v1/images/inpaint) calls OpenAI's
  * canvas inpaint API. Result is displayed with Accept / Retry / Cancel.
  *
  * Usage:
@@ -162,7 +162,7 @@ export default function InpaintEditor({ imageUrl, teacherId, onComplete, onClose
   }
 
   // Convert the mask canvas (coral translucent) into a pure black/white PNG
-  // suitable for Leonardo's inpaint API (white = edit this region, black = keep).
+  // suitable for OpenAI's inpaint API (white = edit this region, black = keep). The server converts to alpha.
   async function exportMaskBlob() {
     const src = maskCanvasRef.current;
     const out = document.createElement('canvas');
@@ -218,8 +218,8 @@ export default function InpaintEditor({ imageUrl, teacherId, onComplete, onClose
       fd.append('save_to_library', 'true');
 
       const data = await apiUpload('/api/v1/images/inpaint', fd);
-      if (data?.storage_url || data?.leonardo_url) {
-        setResultUrl(data.storage_url || data.leonardo_url);
+      if (data?.storage_url) {
+        setResultUrl(data.storage_url);
       } else {
         setSubmitError(data?.error || 'Inpaint failed with no details.');
       }

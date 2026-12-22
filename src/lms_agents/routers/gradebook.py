@@ -610,7 +610,7 @@ def suggest_comment(class_id: UUID, student_id: UUID, body: SuggestIn, teacher_i
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         codes = sorted(set(grid) | {n["focus"]["code"] for n in notes.values() if n.get("focus")})
-        descriptions = lookup_standard_descriptions(cur, codes) if codes else {}
+        descriptions = lookup_standard_descriptions(cur, codes, teacher_id=teacher_id, class_id=cid) if codes else {}
     except Exception:  # noqa: BLE001 - wording is a help, never a failure
         descriptions = {}
     finally:

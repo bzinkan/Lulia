@@ -1,4 +1,5 @@
 """Find a real teaching video and read its instructional content before creating a worksheet."""
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import os
@@ -78,7 +79,7 @@ def _source_ids(output, excluded_ids=(), requested_id=None):
 
 
 def _search(topic, grade, excluded_ids=(), language="English", requested_id=None, *, search_title=None):
-    model = map_model("claude-haiku-5-5")
+    model = map_model(model_for("fast"))
     if search_title is not None:
         # Never disclose a pasted URL or ID to the search provider. Match its own sources locally.
         title = re.sub(r"(?:https?://|www\.|(?:m\.)?youtube\.com/|youtu\.be/)\S+", "", search_title, flags=re.I)

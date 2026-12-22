@@ -1,6 +1,7 @@
 'use client';
 import { workspaceHome } from '@/lib/studio.mjs';
 import { dashboardReturn } from '@/lib/browserReturn.mjs';
+import { registrationStep } from '@/lib/sampleEvents.mjs';
 
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -62,7 +63,10 @@ function LoginInner() {
 
   // Open directly in register mode when arriving from the landing CTA (?mode=register).
   useEffect(() => {
-    if (searchParams.get('mode') === 'register') setMode('register');
+    if (searchParams.get('mode') === 'register') {
+      setMode('register');
+      registrationStep('register_view');
+    }
   }, [searchParams]);
 
   async function handleSubmit(e) {

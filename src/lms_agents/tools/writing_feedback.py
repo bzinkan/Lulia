@@ -251,20 +251,20 @@ def _on(name: str) -> bool:
     return (os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def access(grade: Any) -> tuple[str, str]:
-    """(provider, key) that may read this class's writing. ``OPENAI_STUDENT_WORK_KEY`` counts only with
+def access(grade: Any) -> str:
+    """The OpenAI key that may read this class's writing. ``OPENAI_STUDENT_WORK_KEY`` counts only with
     ``OPENAI_STUDENT_WORK_ZDR`` on, set once OpenAI has approved zero data retention for that key's project."""
-    from src.lms_agents.tools.claude_client import llm_api_key, llm_provider
+    from src.lms_agents.tools.claude_client import llm_api_key
 
     number = grade_number(grade)
     approved = (os.environ.get("OPENAI_STUDENT_WORK_KEY") or "").strip()
     if approved and _on("OPENAI_STUDENT_WORK_ZDR"):
         if number is None:
             raise NotReady(NO_GRADE)
-        return "openai", approved
+        return approved
     if number is not None and number >= 9 and _on("WRITING_FEEDBACK_HIGH_SCHOOL"):
         if key := llm_api_key():
-            return llm_provider(), key
+            return key
         raise NotReady(OFF_NOW)
     raise NotReady(NO_GRADE if number is None else WAITING)
 
@@ -548,16 +548,18 @@ class CannotDraft(RuntimeError):
     """The model gave nothing Lulia can use. The teacher may try again."""
 
 
-def _ask(system: str, content: dict, *, provider: str, key: str, client=None) -> Any:
+def _ask(system: str, content: dict, *, key: str, client=None) -> Any:
     from src.lms_agents.tools.claude_client import get_client
+    from src.lms_agents.tools.model_roles import model_for
 
-    model = client or get_client(api_key=key, provider=provider, timeout=90.0)
+    model = client or get_client(api_key=key, timeout=90.0)
     # A little thought finds more of what the student already did; without it a comment asks for it again.
-    effort = {"extra_body": {"reasoning": {"effort": os.environ.get("WRITING_FEEDBACK_EFFORT") or "low"}}} if provider == "openai" else {}
+    effort = os.environ.get("WRITING_FEEDBACK_EFFORT") or "low"
     return model.messages.create(
-        model=os.environ.get("WRITING_FEEDBACK_MODEL") or "claude-sonnet-5-5", max_tokens=3000,
+        model=os.environ.get("OPENAI_WRITING_FEEDBACK_MODEL") or model_for("routine"), max_tokens=3000,
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-        messages=[{"role": "user", "content": json.dumps(content, ensure_ascii=False)}], **effort,
+        messages=[{"role": "user", "content": json.dumps(content, ensure_ascii=False)}],
+        extra_body={"reasoning": {"effort": effort}},
     )
 
 
@@ -568,7 +570,7 @@ def draft(paragraphs: list[Paragraph], settings: dict, *, grade: Any, band: Opti
     the bench stands in for the model; without one the class's grade decides whether anything may be sent at all."""
     from src.lms_agents.tools.llm_usage import usage_context
 
-    provider, key = ("openai", "") if client else access(grade)
+    key = "" if client else access(grade)
     band = band or band_of(grade)
     if band is None:
         raise NotReady(NO_GRADE)
@@ -583,7 +585,7 @@ def draft(paragraphs: list[Paragraph], settings: dict, *, grade: Any, band: Opti
 
     def once() -> Draft:
         with usage_context(agent=AGENT, teacher_id=teacher_id):
-            response = _ask(system, content, provider=provider, key=key, client=client)
+            response = _ask(system, content, key=key, client=client)
         return _drafted(response, sent, chosen, band, number, told, names)
 
     out = once()

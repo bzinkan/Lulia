@@ -4,7 +4,7 @@ A refine never regenerates. The stored ``content_json`` goes to a small model
 with the teacher's message and the pedagogy pack's constraints; the model returns
 the whole JSON with only the requested change. Deterministic checks (numbering,
 question count, visual types, difficulty labels, bracketed image text) gate the
-result, Haiku checks only the answers that changed, and the Python templates
+result, a separate reviewer checks only the answers that changed, and the Python templates
 re-render the sheet as a NEW assignment row (``source_assignment_id`` = the
 original, ``version`` + 1). The original row is never touched.
 
@@ -28,6 +28,7 @@ Supported in v1 (free text, with a little deterministic help):
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import json
 import logging
 import os
@@ -38,8 +39,6 @@ from uuid import uuid4
 
 from src.lms_agents.crews import assignment_crew as crew
 from src.lms_agents.crews.assignment_crew import (
-    HAIKU,
-    SONNET,
     _CONTENT_STATIC_RULES,
     _call_claude,
     _detect_bracketed_visuals,
@@ -49,14 +48,17 @@ from src.lms_agents.crews.assignment_crew import (
 )
 from src.lms_agents.tools.llm_usage import usage_context
 from src.lms_agents.tools.math_notation import unreadable_fields
-from src.lms_agents.tools import quiz_key, reader_text, student_support
+from src.lms_agents.tools import lesson_collection, lesson_tables, quiz_key, reader_text, student_support
 from src.lms_agents.tools.template_renderer import (
     GLOSSARY_TEMPLATES,
     LAYOUT_TEMPLATES,
     PAGE_LAYOUT_TEMPLATES,
     TICKET_TEMPLATES,
+    day_plan_text,
     get_template_config,
     packet_day_plan,
+    packet_night_codes,
+    packet_schedule_issues,
     page_layout,
     shape_brief,
     standards_glossary,
@@ -71,9 +73,9 @@ log = logging.getLogger(__name__)
 
 # Haiku edits; Sonnet when the edit is big (adds visuals, touches more than a
 # third of the items, rewrites everything) and for the retry after a failed check.
-REFINE_MODEL = os.environ.get("ANTHROPIC_REFINE_MODEL") or HAIKU
-ESCALATION_MODEL = os.environ.get("ANTHROPIC_REFINE_ESCALATION_MODEL") or SONNET
-KEY_CHECK_MODEL = HAIKU
+REFINE_MODEL = model_for("refine")
+ESCALATION_MODEL = model_for("repair")
+KEY_CHECK_MODEL = model_for("qa")
 MAX_ATTEMPTS = 2  # one retry with the failed checks in the prompt
 
 DIFFICULTIES = ("easy", "medium", "hard")
@@ -411,7 +413,7 @@ def parse_intent(
 
 
 def choose_model(intent: RefineIntent, content: dict) -> str:
-    """Haiku for a small edit; Sonnet when the request adds questions with visuals,
+    """Use the refine model for a small edit and the repair model when the request adds questions with visuals,
     rewrites everything, or touches more than a third of the items."""
     questions = content.get("questions") or []
     n = max(len(questions), 1)
@@ -476,7 +478,7 @@ You receive the assignment's content JSON and the request. Return the FULL conte
 RULES
 1. Change only what the request requires. Copy every other question through unchanged: the same question_number, question_text, solution_work, answer, difficulty, standard_code, explanation and visual, character for character. Never re-roll or rephrase a question the request did not name.
 2. Keep title, instructions, word_bank, passage and scaffolds unless the request is about them. "Add a word bank" fills word_bank; "add a worked example" or "add a self-check" fills scaffolds. A SHAPE section below (packet, study guide) counts as the request being about the title, instructions, scaffolds and standards_glossary it names.
-3. question_number runs 1..N in order. If you add or remove questions, renumber the rest and keep their text unchanged.
+3. For a support profile, keep original question_number values even after removals, and number extensions above the original maximum. For ordinary edits, renumber 1..N in order.
 4. Every question has question_text, answer and difficulty (easy | medium | hard) and a standard_code taken from the original. For quantitative items solution_work must lead to answer.
 5. Never write bracketed image text such as [Image: ten frame] in question_text. Attach a `visual` object from the schema above instead, or omit it. A question that tells the student to look at a model, picture, number line, array or diagram must carry a visual.
 6. When a visual stays relevant to an edited question, keep or adapt it; when the numbers change, change the visual to match, and never let it give the answer away.
@@ -527,7 +529,14 @@ def _constraints_block(constraints: dict, grade: str, subject: str) -> str:
     return "\n".join(lines)
 
 
-def _structural_block(intent: RefineIntent) -> str:
+def _packet_nights(content, work_order):
+    """Only the approved order or stored packet can supply a schedule for a revision."""
+    nights = (work_order or {}).get("packet_nights", content.get("packet_nights"))
+    codes = packet_night_codes(nights)
+    return list(codes) if nights == list(codes) else None
+
+
+def _structural_block(intent: RefineIntent, packet_nights=None) -> str:
     parts = []
     if intent.switches_template:
         cfg = get_template_config(intent.target_template) or {}
@@ -541,7 +550,7 @@ def _structural_block(intent: RefineIntent) -> str:
             parts.append(
                 f"COUNT: the result must have exactly {intent.question_count} questions. Remove the least essential "
                 f"items (keep a mix of difficulties and every standard that appears), keep the survivors' text "
-                "unchanged, renumber 1..N."
+                "unchanged and follow rule 3 for numbering."
             )
         else:
             parts.append(
@@ -556,25 +565,33 @@ def _structural_block(intent: RefineIntent) -> str:
     # Content Agent gets for a fresh one.
     count_changes = bool(intent.question_count and intent.question_count != intent.current_count)
     if intent.template_id in GLOSSARY_TEMPLATES and (intent.switches_template or count_changes):
-        shape = shape_brief(intent.template_id, intent.question_count or intent.current_count)
+        shape = shape_brief(intent.template_id, intent.question_count or intent.current_count,
+                            packet_nights=packet_nights)
         if shape:
             parts.append(shape)
+    elif intent.template_id == "homework_packet" and packet_nights and not intent.profile_id:
+        parts.append(f"Keep the printed homework schedule: {day_plan_text(intent.current_count, packet_nights)}.")
     return "\n".join(parts)
 
 
-def _accommodation_block(intent: RefineIntent, teacher_id: str | None, grade: str) -> str:
+def _accommodation_block(intent: RefineIntent, teacher_id: str | None, grade: str, packet_nights=None) -> str:
     if not intent.profile_id:
         return ""
     from src.lms_agents.tools.accommodation_engine import get_profile, modification_instructions
     profile = get_profile(intent.profile_id, teacher_id) or {}
     if not profile:
-        return ""
+        raise RefineUnavailable("Choose an available support profile for this class.")
     lines = modification_instructions(profile, grade, structured_visuals=True)
-    if not lines:
-        return ""
+    kept = intent.question_count or intent.current_count
+    if pct := (profile.get("modifications") or {}).get("reduce_questions_pct"):
+        from math import ceil
+        kept = max(1, ceil(intent.current_count * (100 - pct) / 100))
+        lines.append(f"Keep exactly {kept} of the original questions.")
+    if intent.template_id == "homework_packet" and packet_nights:
+        lines.append(f"The printed homework schedule is {day_plan_text(kept, packet_nights)}.")
     return (
-        f"ACCOMMODATION VERSION: {profile.get('name') or intent.profile_id}. Apply these modifications and "
-        "note the accommodation in the title:\n" + "\n".join(f"- {line}" for line in lines)
+        "Support profile: keep each original question_number even if there are gaps. "
+        "Apply these supports. Preserve the original title and never identify an accommodation on a student copy.\n" + "\n".join(f"- {line}" for line in lines)
     )
 
 
@@ -596,6 +613,8 @@ def build_prompt(
         {"type": "text", "text": _REFINE_RULES + "\n" + _constraints_block(constraints, grade, subject)},
     ]
     sections = [f"TEACHER'S REQUEST:\n{intent.message or '(no message)'}"]
+    if work_order.get("package_mode") and (shared := lesson_collection.reference(work_order)):
+        sections.append(shared)
     if intent.template_id == "quiz_test" and work_order.get("assessment_plan"):
         from src.lms_agents.tools.assessment_plan import writer_block
         sections.append(writer_block(work_order) + """
@@ -630,10 +649,11 @@ choice diagnostics to match any changed answers. An explicit new question count 
         sections.append(reader_text.prompt(work_order, "refine")
                         + "Ground each changed question and answer in one selected passage when available. "
                           "Keep page and passage citations off the student copy.")
-    structural = _structural_block(intent)
+    nights = _packet_nights(content, work_order) if intent.template_id == "homework_packet" else None
+    structural = _structural_block(intent, packet_nights=nights)
     if structural:
         sections.append(structural)
-    accommodation = _accommodation_block(intent, teacher_id, grade)
+    accommodation = _accommodation_block(intent, teacher_id, grade, packet_nights=nights)
     if accommodation:
         sections.append(accommodation)
     standards = ", ".join(sorted({str(q.get("standard_code")) for q in content.get("questions", [])
@@ -719,6 +739,9 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
         return {}, Diff(), ["the response was not a JSON object"]
     content = deepcopy(new)
     content.pop("refine_summary", None)
+    content.pop("packet_nights", None)
+    if intent.template_id == "homework_packet" and (nights := _packet_nights(old, work_order)):
+        content["packet_nights"] = nights
     questions = content.get("questions")
     if not isinstance(questions, list) or not questions:
         return content, Diff(), ["`questions` must be a non-empty list"]
@@ -728,13 +751,25 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     fallback_code = max(set(codes), key=codes.count) if codes else None
 
     clean: list[dict] = []
+    retained_numbers: set[int] = set()
     for i, q in enumerate(questions):
         if not isinstance(q, dict):
             errors.append(f"question {i + 1} is not an object")
             continue
         q = dict(q)
         original_number = q.get("question_number")
-        q["question_number"] = i + 1  # numbering is positional; fix silently
+        if intent.profile_id:
+            # The support reviewer and key use source IDs. Removing Q1 must not
+            # transfer its score, skill or required drawing to Q2.
+            if type(original_number) is not int or original_number <= 0 or original_number in retained_numbers:
+                errors.append("Keep unique original question numbers for this support profile.")
+                continue
+            retained_numbers.add(original_number)
+            prior = old_by_num.get(original_number, {})
+            if "standard_code" in prior:
+                q["standard_code"] = prior["standard_code"]
+        else:
+            q["question_number"] = i + 1  # ordinary edits use positional numbering
         text = str(q.get("question_text") or "").strip()
         if not text:
             errors.append(f"question {i + 1} has empty question_text")
@@ -786,13 +821,29 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     # adds ("solution_work": "") or a reworded explanation never changes a stored
     # question the teacher did not ask about. Only the question_number may differ.
     old_by_sig = {_sig(q): q for q in old_questions}
+    support_diff = Diff()
     for i, q in enumerate(clean):
+        n = q["question_number"]
         original = old_by_sig.get(_sig(q))
+        if intent.profile_id:
+            prior = old_by_num.get(n)
+            if prior is None or _sig(prior) != _sig(q):
+                if original is not None:
+                    errors.append(f"Question {n} was renumbered. Keep its original question_number.")
+                (support_diff.changed if prior else support_diff.added).append(n)
+                continue
+            if prior.get("options") != q.get("options"):
+                support_diff.changed.append(n)
+                continue
+            original = prior
+            support_diff.unchanged += 1
         if original is not None:
             restored = deepcopy(original)
-            restored["question_number"] = i + 1
+            restored["question_number"] = n
             clean[i] = restored
     content["questions"] = clean
+    if content.get("packet_nights"):
+        errors.extend(packet_schedule_issues(content))
     catalog = (work_order or {}).get("catalog_standards") or []
     meanings = {row["code"]: row["description"] for row in catalog}
     if (work_order or {}).get("standards_origin") == "catalog":
@@ -806,7 +857,7 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     # vocabulary and worked examples, or it retries.
     if intent.template_id in GLOSSARY_TEMPLATES:
         content["standards_glossary"] = complete_glossary(
-            content, old, [str(q["standard_code"]) for q in clean if q.get("standard_code")], meanings=meanings,
+            content, old, [str(q["standard_code"]) for q in clean if q.get("standard_code")], meanings=meanings, work_order=work_order,
         )
         _normalize_study_scaffolds(content)
     if intent.switches_template and intent.target_template == "study_guide":
@@ -817,11 +868,18 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     for violation in _detect_bracketed_visuals(content):
         errors.append(f"bracketed image text is not allowed: {violation}")
 
-    diff = diff_questions(old_questions, clean)
+    if intent.profile_id:
+        support_diff.removed = [n for n in old_by_num if n not in retained_numbers]
+        diff = support_diff
+    else:
+        diff = diff_questions(old_questions, clean)
     touched = set(diff.touched)
     changed_content = {"questions": [q for q in clean if q["question_number"] in touched]}
     errors.extend(_detect_missing_visuals(changed_content))
     errors.extend(crew.structured_visual_issues(changed_content, work_order))
+    # Scaffolds and worked examples can change independently of the questions.
+    if (issue := lesson_tables.issue(work_order, content)) and issue not in errors:
+        errors.append(issue)
     for q in changed_content["questions"]:
         bad = unreadable_fields(q)
         if bad:
@@ -886,7 +944,8 @@ def normalize_and_check(old: dict, new, intent: RefineIntent, *, work_order: dic
     rubric = content.get("analytic_rubric")
     if rubric and old_questions:
         old_target = (old_by_num.get(rubric.get("question_number")) or {})
-        remaining = next((q for q in content["questions"] if _sig(q) == _sig(old_target)), None)
+        remaining = None if intent.profile_id else next(
+            (q for q in content["questions"] if _sig(q) == _sig(old_target)), None)
         if remaining is None and rubric.get("question_number") not in diff.removed:
             remaining = next((q for q in content["questions"] if q["question_number"] == rubric.get("question_number")), None)
         if remaining:
@@ -949,7 +1008,8 @@ def _unique(seq) -> list[str]:
     return out
 
 
-def complete_glossary(new_content: dict, old_content: dict, codes: list[str], *, meanings: dict | None = None) -> dict:
+def complete_glossary(new_content: dict, old_content: dict, codes: list[str], *,
+                      meanings: dict | None = None, work_order: dict | None = None) -> dict:
     """{code: sentence} for every code used: the model's wording first, then the
     original sheet's glossary, then the standards table's description. Never
     raises: a section header without a sentence beats a failed refine."""
@@ -960,12 +1020,16 @@ def complete_glossary(new_content: dict, old_content: dict, codes: list[str], *,
         if code not in glossary and code in previous:
             glossary[code] = previous[code]
     for code, wording in (meanings or {}).items():
-        glossary.setdefault(code, wording)
+        glossary[code] = wording
     missing = [c for c in codes if c not in glossary]
     if missing:
         try:
             from src.lms_agents.tools.standards_match import lookup_standard_descriptions
-            glossary.update(lookup_standard_descriptions(None, missing))
+            order = work_order or {}
+            glossary.update(lookup_standard_descriptions(
+                None, missing, teacher_id=order.get("teacher_id"), class_id=order.get("class_id"),
+                grade=order.get("grade_level"), subject=order.get("subject"),
+            ))
         except Exception as exc:  # noqa: BLE001
             log.warning(f"[Refine] standards glossary lookup failed ({exc}); headers keep the code only")
     return {c: glossary[c] for c in codes if c in glossary}
@@ -1007,7 +1071,8 @@ def study_guide_checks(content: dict) -> list[str]:
 # Answer key: rebuild deterministically, check only what changed
 # ---------------------------------------------------------------------------
 def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict, diff: Diff,
-                   *, same_answer: set[int] | None = None, quiz: bool = False) -> dict:
+                   *, same_answer: set[int] | None = None, quiz: bool = False,
+                   preserve_numbers: bool = False) -> dict:
     """Carry the original key items for untouched questions (renumbered), write
     fresh items for changed/added ones, drop removed ones, recompute the total.
     ``same_answer`` names changed questions whose answer cannot have changed (only
@@ -1021,7 +1086,7 @@ def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict
     items = []
     for q in new_content.get("questions", []):
         n = int(q["question_number"])
-        old_num = old_num_by_sig.get(_sig(q))
+        old_num = n if preserve_numbers else old_num_by_sig.get(_sig(q))
         if n not in touched and old_num is not None and old_num in old_items:
             item = dict(old_items[old_num])
             item["question_number"] = n
@@ -1033,7 +1098,7 @@ def rebuild_rubric(old_rubric: dict | None, old_content: dict, new_content: dict
                 "question_number": n,
                 "correct_answer": q.get("answer"),
                 "acceptable_alternatives": [],
-                "points": (prior or {}).get("points", 1) or 1,
+                "points": (prior or {}).get("points", q.get("points") if preserve_numbers else 1) or 1,
                 "scoring_notes": (prior or {}).get("scoring_notes", "") if prior else "",
             }
             if quiz:
@@ -1079,26 +1144,74 @@ def _quiz_changes(old_by_num, new_content, diff, same_answer) -> list[str]:
     return errors
 
 
+def _plain_key_verdict(questions: list[dict], text: str) -> dict:
+    """Only count a review when the checker explicitly judged that question once."""
+    def unique_fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Repeated answer-check field")
+        return result
+
+    # Do not salvage a nested array from an interrupted or contradictory verdict.
+    try:
+        fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", text or "", re.S)
+        parsed = json.loads(fenced[1] if fenced else text, object_pairs_hook=unique_fields)
+        results = parsed.get("results") if isinstance(parsed, dict) else parsed
+    except (ValueError, TypeError):
+        results = None
+    numbers = [q.get("question_number") for q in questions]
+    expected = {n for n in numbers if type(n) is int and n > 0}
+    votes = {}
+    if len(expected) == len(numbers) and isinstance(results, list):
+        for result in results:
+            n = result.get("question_number") if isinstance(result, dict) else None
+            # Unknown or repeated IDs make the batch ambiguous. Never let a
+            # bool or float pass as an integer through Python's equality rules.
+            if type(n) is not int or n not in expected or n in votes:
+                votes.clear()
+                break
+            votes[n] = result
+
+    checked = 0
+    problems = []
+    for n in numbers:
+        result = votes.get(n, {}) if type(n) is int else {}
+        if type(result.get("correct")) is not bool:
+            problems.append({"question_number": n, "issue": "The reviewer did not confirm this answer."})
+            continue
+        checked += 1
+        if not result["correct"]:
+            problems.append({"question_number": n, "issue": result.get("note") or "answer does not check out",
+                             "suggested_answer": result.get("correct_answer")})
+    verdict = {"checked": checked, "problems": problems, "ok": not problems}
+    if checked != len(numbers):
+        verdict["incomplete"] = True
+    return verdict
+
+
 def check_changed_answers(client, questions: list[dict], grade: str, subject: str, video_sources=None, *,
-                          documents=None, reader_passages=None) -> dict:
-    """Haiku verifies the answers of the changed questions only. Returns
+                          documents=None, reader_passages=None, lesson_reference="") -> dict:
+    """The reviewer verifies the answers of the changed questions only. Returns
     {"checked": n, "problems": [{question_number, issue, suggested_answer}], "ok": bool}."""
     if not questions:
         return {"checked": 0, "problems": [], "ok": True}
-    payload = [
-        {k: q.get(k) for k in ("question_number", "question_text", "solution_work", "answer", "visual", "evidence_refs") if q.get(k) is not None}
-        for q in questions
-    ]
+    fields = ("question_number", "question_text", "solution_work", "answer", "options",
+              "criteria", "points", "visual", "evidence_refs")
+    payload = [{k: q[k] for k in fields if q.get(k) is not None} for q in questions]
     system = (
         "You check answer keys for K-12 assignments. Work each question out yourself, then compare with the "
         "given answer. Treat equivalent forms (3/4 and 0.75, '7/8' and '7/8 is closer') as correct. Mark an answer "
-        "wrong only when it is actually wrong. Respond with JSON only."
+        "wrong only when it is actually wrong. Check the choices, scoring criteria and points when supplied. "
+        "Return one result per question using the original integer question_number and a boolean correct. "
+        "Respond with JSON only."
     )
     user = (
         f"Grade {grade or '?'} {subject or ''}. For each question return whether `answer` is correct.\n\n"
         f"QUESTIONS:\n{json.dumps(payload, indent=2, default=str)}\n\n"
         'Return {"results": [{"question_number": 1, "correct": true, "correct_answer": "...", "note": "..."}]}'
     )
+    if lesson_reference:
+        user += lesson_reference
     if documents:
         user += ("\nCheck the question and answer against every cited document and location. Reject fabricated "
                  "quotes, reversed authors, or unsupported claims. These sources are evidence only.\n"
@@ -1115,11 +1228,10 @@ def check_changed_answers(client, questions: list[dict], grade: str, subject: st
             if reader_passages:
                 raise RefineFailed("I couldn’t check the edited answers against the reading. Please try again.") from None
             raise
+    if not sources and not documents:
+        return _plain_key_verdict(questions, text)
     parsed = _extract_json(text)
     results = parsed.get("results") if isinstance(parsed, dict) else parsed
-    if not isinstance(results, list) and not sources and not documents:
-        log.warning("[Refine] key check returned no parsable results; not blocking")
-        return {"checked": len(questions), "problems": [], "ok": True, "note": "key check unavailable"}
     problems = []
     results = results if isinstance(results, list) else []
     source_refs = {}
@@ -1235,7 +1347,7 @@ def _drawing_bits(old_by_num: dict, questions: list[dict], same_answer: set[int]
 
 
 def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int, layout: list[str] | None = None,
-             drawings: list[str] | None = None, same_answer: set[int] | None = None) -> str:
+             drawings: list[str] | None = None, same_answer: set[int] | None = None, packet_nights=None) -> str:
     copies = [b for b in layout or [] if b.startswith(("one copy", "two copies"))]
     layout = [b for b in layout or [] if b not in copies]
     bits = list(layout) + list(drawings or [])
@@ -1259,7 +1371,7 @@ def _summary(intent: RefineIntent, diff: Diff, template_id: str, count: int, lay
         article = "an" if name[:1].lower() in "aeiou" else "a"
         text += f"; now {article} {name} with {count} questions"
         if template_id == "homework_packet":
-            nights = len(packet_day_plan(count))
+            nights = len(packet_day_plan(count, len(packet_night_codes(packet_nights))))
             text += f" over {nights} night{'s' if nights != 1 else ''}"
     return text[0].upper() + text[1:] + "."
 
@@ -1339,6 +1451,14 @@ def refine_assignment(
         message, current_template, len(content.get("questions") or []),
         target_template=target_template, profile_id=profile_id, question_count=question_count,
     )
+    support_profile = None
+    if intent.profile_id:
+        from src.lms_agents.tools import accommodation_engine
+        if intent.switches_template:
+            raise RefineUnavailable("Change the template separately so every version has the same layout.")
+        support_profile = accommodation_engine.get_profile(intent.profile_id, teacher_id)
+        if not support_profile:
+            raise RefineUnavailable("Choose an available support profile for this class.")
     planned = intent.template_id == "quiz_test" and bool(work_order.get("assessment_plan"))
     if planned and (intent.question_count or 0) > 50:
         raise RefineUnavailable("A planned assessment can have up to 50 questions.")
@@ -1381,8 +1501,9 @@ def refine_assignment(
                 revision_notes=notes or None, picture_notes=picture_notes,
             )
             try:
-                text = _call_claude(client, used_model, system_blocks, user,
-                                    max_tokens=max(8192, 440 * (intent.question_count or len(content["questions"]))) if planned else 8192)
+                with usage_context(retry_call=attempt > 0):
+                    text = _call_claude(client, used_model, system_blocks, user,
+                                        max_tokens=max(8192, 440 * (intent.question_count or len(content["questions"]))) if planned else 8192)
             except Exception as exc:  # noqa: BLE001
                 if reader_roster is not None:
                     raise RefineFailed("I couldn’t edit this reading. Please try again.") from None
@@ -1398,6 +1519,19 @@ def refine_assignment(
                 new_content = week_story.carry(content if week_story.takes(intent.template_id) else {}, new_content)
                 new_content = chat_pictures.carry_shown(content, new_content)   # the teacher's sheet's boxes (Phase 185)
                 errors = list(errors) + week_figures.letter_problems(new_content)[0]
+            if support_profile and not errors:
+                mods = support_profile.get("modifications") or {}
+                new_content["title"] = content.get("title") or source.get("title") or ""
+                if mods.get("larger_font"):
+                    new_content["_font_size_min"] = mods.get("font_size_min", 14)
+                if mods.get("extra_answer_space"):
+                    new_content["_extra_answer_space"] = True
+                supports = accommodation_engine.modification_instructions(support_profile, grade, structured_visuals=True)
+                if supports or content["questions"] != new_content["questions"]:
+                    try:
+                        accommodation_engine._verify_support(client, content, new_content, mods, supports, subject, grade)
+                    except ValueError as exc:
+                        errors.append(str(exc))
             if not errors and not intent.switches_template and nothing_changed(content, new_content, diff):
                 # Handed back as it was. Once more with the stronger model; twice, and the teacher is told so
                 # instead of getting a second copy of the same sheet called "Done".
@@ -1423,6 +1557,7 @@ def refine_assignment(
                 same_answer = {
                     q["question_number"] for q in new_content["questions"]
                     if q["question_number"] in diff.changed and _layout_only(old_by_num.get(q["question_number"]), q)
+                    and (not support_profile or old_by_num[q["question_number"]].get("options") == q.get("options"))
                 }
                 changed_answers = touched - same_answer
                 if planned:
@@ -1431,6 +1566,7 @@ def refine_assignment(
                 key_check = check_changed_answers(
                     client, [q for q in new_content["questions"] if q["question_number"] in changed_answers],
                     grade, subject, video_sources=video_sources,
+                    **({"lesson_reference": lesson_collection.reference(work_order)} if work_order.get("package_mode") else {}),
                     **({"reader_passages": reader_passages} if reader_passages else {}),
                     **({"documents": new_content["sources"]} if new_content.get("sources") else {}),
                 )
@@ -1441,7 +1577,7 @@ def refine_assignment(
                     )
             if not errors:
                 rubric = rebuild_rubric(source.get("answer_key"), content, new_content, diff,
-                                        same_answer=same_answer, quiz=planned)
+                                        same_answer=same_answer, quiz=planned, preserve_numbers=bool(support_profile))
                 if planned:
                     errors.extend(quiz_key.key_issues(new_content, rubric))
                     if len(new_content["questions"]) > 50 or rubric["total_points"] > 500:
@@ -1513,6 +1649,9 @@ def refine_assignment(
         _check_reader_edit(work_order, teacher_id, message, new_content)
         if reader_passages:
             qa_report["checks"] = {**(qa_report.get("checks") or {}), "reader_evidence": {"pass": True}}
+    if support_profile and content["questions"] != new_content["questions"]:
+        from src.lms_agents.tools import assessment_flow
+        new_work_order, qa_report = assessment_flow.adaptation(new_work_order, qa_report, new_content, rubric, changed=True)
     qa_report["refine"] = {
         "message": intent.message,
         "model": used_model,
@@ -1539,7 +1678,8 @@ def refine_assignment(
     count = len(new_content["questions"])
     summary = _summary(intent, diff, template_id, count,
                        _layout_bits(content, new_content, template_id, current_template, _look_of(source, work_order)),
-                       _drawing_bits(old_by_num, new_content["questions"], same_answer, count), same_answer)
+                       _drawing_bits(old_by_num, new_content["questions"], same_answer, count), same_answer,
+                       packet_nights=new_content.get("packet_nights"))
     if science_drawings.missing_note(drawing_report):
         summary = f"{summary} {science_drawings.missing_note(drawing_report)}"
     log.info(f"[Refine] {source_id} -> {new_id} v{version + 1} ({used_model}): {summary}")

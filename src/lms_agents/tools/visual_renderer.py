@@ -942,7 +942,7 @@ def _render_number_line(v: dict) -> str:
             f'<line x1="{x:.1f}" y1="{line_y - 6}" x2="{x:.1f}" y2="{line_y + 6}" '
             f'stroke="{TEXT}" stroke-width="2"/>'
         )
-        if show_labels:
+        if show_labels and (v.get("end_labels_only") is not True or i in (0, tick_count)):
             pieces.append(
                 f'<text x="{x:.1f}" y="{line_y + 22}" text-anchor="middle" '
                 f'font-size="{font_size}" fill="{TEXT}">{label_for(n)}</text>'
@@ -1096,8 +1096,9 @@ def _render_coordinate_grid(v: dict) -> str:
     Coordinate grid with optional points and lines.
     Optional: x_min, x_max, y_min, y_max (defaults -10..10),
               points (list of [x, y] or {x, y, label}),
-              lines (list of {from: [x,y], to: [x,y]}),
-              size ("large" or "full": a bigger drawing; see GRID_SIDES).
+              lines (list of {from: [x,y], to: [x,y], style?: "solid" or "dashed"}),
+              size ("large" or "full": a bigger drawing; see GRID_SIDES),
+              tick_size ("large": projection labels spaced for a classroom screen).
     """
     try:
         x_min, x_max, y_min, y_max = function_graphs.bounds(v)
@@ -1166,17 +1167,29 @@ def _render_coordinate_grid(v: dict) -> str:
             f'stroke="{TEXT}" stroke-width="2"/>'
         )
 
+    left_gutter = bottom_gutter = 0
     if v.get("show_axis_labels", any(k in v for k in ("functions", "answer_functions", "answer_points", "answer_lines"))):
         axis_x, axis_y = to_px(min(x_max, max(x_min, 0)), min(y_max, max(y_min, 0)))
-        label_y = min(height - 3, axis_y + 13)
+        projected = v.get("tick_size") == "large"
+        font = 22 if projected else 10
+        bottom_gutter = 12 if projected else 0
+        label_y = min(height + bottom_gutter - 3, axis_y + font + 3)
         label_x = max(3, axis_x - 4)
-        for x in function_graphs.ticks(x_min, x_max, max(1, plot_w // 32)):
+        # A point at a y-intercept can obscure the tick value. Keep the grid
+        # and square sizes identical on both copies, including a blank student
+        # graph with endpoints only on the key. Never inspect hidden coordinates.
+        if projected or v.get("points") or v.get("answer_points"):
+            label_x = axis_x - dot - 3
+            digits = max(len(str(y_min)), len(str(y_max)))
+            left_gutter = max(0, math.ceil(.62 * font * digits + 1 - label_x))
+        x_spacing = max(40, 15 * max(len(str(x_min)), len(str(x_max)))) if projected else 32
+        for x in function_graphs.ticks(x_min, x_max, max(1, plot_w // x_spacing)):
             sx, _ = to_px(x, 0)
-            pieces.append(f'<text x="{sx:.1f}" y="{label_y:.1f}" text-anchor="middle" font-size="10" fill="{TEXT}">{x}</text>')
-        for y in function_graphs.ticks(y_min, y_max, max(1, plot_h // 25)):
+            pieces.append(f'<text x="{sx:.1f}" y="{label_y:.1f}" text-anchor="middle" font-size="{font}" fill="{TEXT}">{x}</text>')
+        for y in function_graphs.ticks(y_min, y_max, max(1, plot_h // (36 if projected else 25))):
             if y != 0:
                 _, sy = to_px(0, y)
-                pieces.append(f'<text x="{label_x:.1f}" y="{sy+3:.1f}" text-anchor="end" font-size="10" fill="{TEXT}">{y}</text>')
+                pieces.append(f'<text x="{label_x:.1f}" y="{sy + (7 if projected else 3):.1f}" text-anchor="end" font-size="{font}" fill="{TEXT}">{y}</text>')
         pieces.append(f'<text x="{width-4}" y="{max(12,axis_y-3):.1f}" text-anchor="end" font-size="12" fill="{TEXT}">x</text>')
         pieces.append(f'<text x="{min(width-12,axis_x+4):.1f}" y="12" font-size="12" fill="{TEXT}">y</text>')
     for spec in functions:
@@ -1189,9 +1202,15 @@ def _render_coordinate_grid(v: dict) -> str:
             t_pt = line.get("to")
             x1, y1 = to_px(*function_graphs.point(f_pt))
             x2, y2 = to_px(*function_graphs.point(t_pt))
+            # Two data series must remain distinct after photocopying. Only
+            # explicit finite segments use this option. Function boundaries
+            # keep the solid/strict inequality semantics of draw_function.
+            dashed = line.get("style") == "dashed"
+            pen = TEXT if dashed else PRIMARY
+            pattern = ' stroke-dasharray="8 5"' if dashed else ""
             pieces.append(
                 f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
-                f'stroke="{PRIMARY}" stroke-width="2.5"/>'
+                f'stroke="{pen}" stroke-width="2.5"{pattern}/>'
             )
         except Exception:
             continue
@@ -1217,9 +1236,11 @@ def _render_coordinate_grid(v: dict) -> str:
     # A bigger grid never pushes past the box it sits in (a packet cell, a task card): it scales down, square.
     # The style opens with max-width so a slide strips it the way it strips Mermaid's (`slide_html_builder._fit_svg`).
     fit = ' style="max-width:100%;height:auto"' if size else ""
+    width += left_gutter
+    height += bottom_gutter
     return (
         f'<svg width="{width}" height="{height}"{fit} '
-        f'viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
+        f'viewBox="{-left_gutter} 0 {width} {height}" xmlns="http://www.w3.org/2000/svg">'
         + "".join(pieces)
         + "</svg>"
     )
@@ -1289,6 +1310,43 @@ def _render_function_table(v: dict) -> str:
 # Science visuals
 # ---------------------------------------------------------------------------
 
+def table_quantities(v):
+    """One small column of whole counts. Read visible cells only, never proposed counts or answers."""
+    if not isinstance(v, dict) or v.get("type") != "data_table" or v.get("hide_labels"):
+        return None
+    headers, rows = v.get("headers"), v.get("rows")
+    if (not isinstance(headers, list) or not 2 <= len(headers) <= 3
+            or not all(isinstance(h, str) and (0 < len(h) <= 18 or h.lower() == "butterfly sightings")
+                       for h in headers)
+            or len(set(headers)) != len(headers) or not isinstance(rows, list) or not 2 <= len(rows) <= 4):
+        return None
+    # Closed plural nouns with a single object per bundled picture. A rate, unit, score or date
+    # must never be read as a quantity. Two different pictured columns would imply a comparison.
+    objects = {"pencils", "pens", "notebooks", "apples", "oranges", "cookies", "bananas",
+               "carrots", "strawberries", "cats", "dogs", "rabbits", "birds", "butterflies"}
+    # Retain the observation unit. A second sighting can be the same individual.
+    sightings = {"butterfly sightings": "butterfly", "bird sightings": "bird"}
+    columns = [i for i, h in enumerate(headers) if h.strip().lower() in objects | sightings.keys()]
+    if len(columns) != 1:
+        return None
+    index = columns[0]
+    counts = []
+    for row in rows:
+        if isinstance(row, dict):
+            row = [row.get(h) for h in headers]
+        if (not isinstance(row, list) or len(row) != len(headers)
+                or any(type(c) not in (str, int, float) or len(str(c)) > 14 for c in row)
+                or not re.fullmatch(r"(?:[1-9]|10)", str(row[index]))):
+            return None
+        counts.append(int(row[index]))
+    word = headers[index].strip().lower()
+    singular = {"strawberries": "strawberry", "butterflies": "butterfly", **sightings}
+    icon = picture_library.picture_svg(singular.get(word, word), 22)
+    if icon and sum(counts) <= 24:
+        return index, counts, icon
+    return None
+
+
 def _render_data_table(v: dict) -> str:
     """
     Generic data table for science worksheets.
@@ -1299,28 +1357,44 @@ def _render_data_table(v: dict) -> str:
     if not headers:
         return _render_placeholder({"type": "data_table", "label": "(no headers)"})
 
-    parts = ['<table class="visual-table" style="border-collapse:collapse;font-size:14px;">',
+    art = table_quantities(v) if v.get("picture_counts") is True else None
+    table = ('<table class="visual-table" data-counts style="border-collapse:separate;border-spacing:0;font-size:15px;">'
+             if art else '<table class="visual-table" style="border-collapse:collapse;font-size:14px;">')
+    parts = [table,
              "<thead><tr>"]
     for h in headers:
         parts.append(f'<th>{html.escape(str(h))}</th>')
     parts.append("</tr></thead><tbody>")
 
-    for r in rows:
+    for n, r in enumerate(rows):
         parts.append("<tr>")
-        if isinstance(r, dict):
-            for h in headers:
-                parts.append(f'<td>{html.escape(str(r.get(h, "")))}</td>')
-        else:
-            for cell in r:
-                parts.append(f'<td>{html.escape(str(cell))}</td>')
-            # pad if short
-            for _ in range(len(headers) - len(r)):
-                parts.append("<td></td>")
+        cells = [r.get(h, "") for h in headers] if isinstance(r, dict) else r
+        for i, cell in enumerate(cells):
+            value = html.escape(str(cell))
+            if art and i == art[0]:
+                # The number stays in the table and the Office picture description. Icons
+                # are redundant for screen readers. Ink saver switches to the outline layer.
+                icons = art[2] * art[1][n]
+                columns = max(art[1]) if max(art[1]) <= 6 else 5
+                value = (f'<div style="display:flex;align-items:center;gap:12px"><strong>{value}</strong>'
+                         f'<span class="table-count" aria-hidden="true" style="display:grid;gap:3px;'
+                         f'grid-template-columns:repeat({columns},22px)">{icons}</span></div>')
+            parts.append(f'<td>{value}</td>')
+        for _ in range(len(headers) - len(cells)):
+            parts.append("<td></td>")
         parts.append("</tr>")
     parts.append("</tbody></table>")
 
     return (
         "".join(parts)
+        + ("<style>.table-count .pic-ink{display:none}.table-count .pic-flat{display:inline}"
+           ".table-count>svg{width:22px;height:22px}"
+           ".visual-table[data-counts]{border:1.5px solid currentColor;border-radius:8px;overflow:hidden}"
+           ".visual-table[data-counts] :is(td,th){border:0;padding:9px 15px}"
+           ".visual-table[data-counts] td{border-top:1px solid #94a3ad;font-variant-numeric:tabular-nums}"
+           ".visual-table[data-counts] td:first-child{font-weight:700}"
+           ".visual-table[data-counts] td+td,.visual-table[data-counts] th+th{border-left:1px solid #94a3ad}"
+           "</style>" if art else "")
         + "<style>.visual-table th,.visual-table td{border:2px solid "
         + TEXT
         + ";padding:6px 12px;text-align:center;}"
@@ -1349,7 +1423,7 @@ def _render_labeled_diagram(v: dict) -> str:
     hide = bool(v.get("hide_labels"))
     plan = _library_plan(subject, labels)
     if plan:
-        return _render_library_diagram(plan, hide)
+        return _render_library_diagram(plan, hide, options=v)
     painted = _painted(v, hide)            # one Sunburst painted for this sheet (Phase 173)
     if painted:
         return painted
@@ -1425,7 +1499,7 @@ def _render_science_drawing(v: dict) -> str:
     hide = bool(v.get("hide_labels", not v.get("reveal")))
     plan = _library_plan(v.get("subject") or "", labels)
     if plan:
-        return _render_library_diagram(plan, hide)
+        return _render_library_diagram(plan, hide, options=v)
     painted = _painted(v, hide)
     if painted:
         return painted
@@ -1498,9 +1572,12 @@ def render_diagram_numbers(plan: dict) -> str:
     return _render_library_diagram(plan, hide=True, numbers_only=True)
 
 
-def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False) -> str:
+def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False, *, options=None) -> str:
     w, h = plan["width"], plan["height"]
     box = plan.get("box") or _DIAGRAM_BOX
+    if (options or {}).get("line_art") is True:
+        # More white space between callouts even on a page that already prints in ink.
+        box = (min(385, box[0] * 1.15), min(345, box[1] * 1.15))
     s = min(box[0] / w, box[1] / h)
     dw, dh = round(w * s, 1), round(h * s, 1)
     calls = plan["callouts"]
@@ -1536,10 +1613,15 @@ def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False) 
     # it (see LOOK HOOKS: `.diagram-colour`, `.diagram-ink`).
     colour = (f'<image class="diagram-colour" display="none" href="{plan["colour_uri"]}" {frame}/>'
               if plan.get("colour_uri") else "")
+    # Both treatments use exactly the same registered anchors and part numbers.
+    ink = ""
+    if (options or {}).get("line_art") is True:
+        colour = ""
+        ink = ' style="display:inline!important"'
     parts = [
         f'<svg class="library-diagram" width="{total_w}" height="{total_h}" viewBox="0 0 {total_w} {total_h}" '
         f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{title}">',
-        f'<image class="diagram-ink" href="{plan["uri"]}" {frame}/>{colour}',
+        f'<image class="diagram-ink"{ink} href="{plan["uri"]}" {frame}/>{colour}',
     ]
     # Leaders first (a white halo under each so it reads over the line art),
     # then dots and circles on top.
@@ -1579,7 +1661,7 @@ def _render_library_diagram(plan: dict, hide: bool, numbers_only: bool = False) 
     parts.append("</svg>")
 
     bank = ""
-    if hide and calls and not numbers_only:
+    if hide and calls and not numbers_only and (options or {}).get("student_word_bank") is not False:
         chips = "".join(
             f'<span style="display:inline-block;padding:2px 10px;margin:2px 4px 2px 0;border:1px solid {BORDER};'
             f'border-radius:8px;background:{BG};font-weight:700;">{html.escape(c["label"])}</span>'
@@ -2356,6 +2438,21 @@ def _picture_items(v: dict) -> list[dict]:
     return items
 
 
+def _render_specimen(v: dict) -> str:
+    """One bundled, verified photograph. Keep the attribution in the drawing on export."""
+    from src.lms_agents.tools import specimen_photos
+    pid = v.get("specimen")
+    entry = specimen_photos.get(pid)
+    credit = specimen_photos.credit(pid)
+    uri = specimen_photos.uri(pid)
+    if not entry or not credit or not uri:
+        return _render_placeholder({"type": "specimen_photo", "label": "(photo missing)"})
+    alt = html.escape(f"{entry['name']}, {entry['view']}")
+    return (f'<figure style="margin:0;max-width:100%;width:260px;break-inside:avoid">'
+            f'<img alt="{alt}" style="display:block;width:100%;height:auto" src="{uri}">'
+            f'<figcaption style="font-size:12px">{html.escape(credit)}</figcaption></figure>')
+
+
 def _render_pictures(v: dict) -> str:
     """
     One picture, or a row of them, from the bundled picture library: "what is
@@ -2984,7 +3081,13 @@ def _render_file_picture(v: dict) -> str:
 
 from src.lms_agents.tools.humanities_maps import render as _render_historical_map
 
+def _render_rectangle_grid(v):
+    from src.lms_agents.tools.rectangle_grid import svg
+    return svg(v)
+
+
 VISUAL_HANDLERS = {
+    "rectangle_grid": _render_rectangle_grid,
     "historical_map": _render_historical_map,
     # K-2 math
     "ten_frame": _render_ten_frame,
@@ -3001,6 +3104,7 @@ VISUAL_HANDLERS = {
     "shape_2d": _render_shapes,                  # alias
     "flat_shapes": _render_shapes,               # alias
     "solid_shapes": _render_shapes,              # alias
+    "specimen_photo": _render_specimen,
     "pictures": _render_pictures,
     "picture": _render_pictures,                 # alias
     "picture_row": _render_pictures,             # alias
@@ -3175,7 +3279,7 @@ def supported_visual_types() -> list[str]:
     """Return the canonical (non-alias) list for use in agent prompts."""
     return [
         "ten_frame", "number_bond", "counting_objects", "base_ten_blocks", "clock", "shapes", "pictures",
-        "fraction_bar", "fraction_circle", "array", "bar_model", "area_model",
+        "fraction_bar", "fraction_circle", "array", "bar_model", "area_model", "rectangle_grid",
         "number_line", "hundredths_grid", "coordinate_grid", "equation_box", "function_table",
         "geometry_figure", "punnett_square", "data_table", "labeled_diagram", "science_drawing",
         "letter_box", "word_box", "handwriting_lines", "picture_choice",

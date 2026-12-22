@@ -1,8 +1,8 @@
 """Feedback on student writing in Google Docs: what the teacher looks for, and each draft with what was sent."""
 from alembic import op
 
-revision = "0085_writing_feedback"
-down_revision = "0084_state_list_switch"
+revision = "0086_writing_feedback"
+down_revision = "0085_join_standards_usage"
 branch_labels = None
 depends_on = None
 

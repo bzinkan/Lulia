@@ -13,6 +13,7 @@ This mirrors run_assignment_crew's flow using its phase helpers
 keep them in sync.
 """
 import logging
+from copy import deepcopy
 from uuid import UUID
 
 import inngest
@@ -28,13 +29,13 @@ from src.lms_agents.tools.llm_usage import usage_context
 log = logging.getLogger(__name__)
 
 
-# Every step body below blocks (crew code, Claude calls, psycopg2), so each is
+# Every step body below blocks (crew code, model calls, psycopg2), so each is
 # @in_thread: the API keeps answering requests, this assignment's 2 s stage
 # polls included, while a 50 s step runs. See inngest/threads.py.
 
 
 def _usage(wo: dict, aid: str):
-    """llm_usage context for one assignment: every Claude call in a step gets its ids."""
+    """llm_usage context for one assignment: each metered call in a step gets its ids."""
     return usage_context(
         assignment_id=aid, teacher_id=wo.get("teacher_id"), work_order_id=wo.get("work_order_id"),
         browser_task_id=(wo.get("browser_material") or {}).get("pilot_task_id"),
@@ -148,9 +149,16 @@ async def _on_assignment_failure(ctx: inngest.Context) -> None:
 )
 @owned_job("material")
 async def assignment_generation(ctx: inngest.Context) -> dict:
+    from src.lms_agents.inngest.functions import unit_recovery, unit_review
+
     wo = ctx.event.data["work_order"]
     aid = ctx.event.data["assignment_id"]
     skip_format = ctx.event.data.get("skip_format", False)
+    version = ctx.event.data.get("unit_recovery")
+    approved = None
+    if type(version) is int and version == 1 and not skip_format and unit_recovery.eligible(wo):
+        # Preparation and writing may normalize the working copy in place.
+        approved, wo = wo, deepcopy(wo)
 
     # Preserve the step name so in-flight runs retain their historical reservation.
     @in_thread
@@ -217,6 +225,69 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
         prior_qa = result.get("qa")
         revision_notes = (result.get("qa") or {}).get("revision_notes")
 
+    # Only a failed draft can enter this step. Never retry the whole job, a provider
+    # exception, a credit failure, a rendering operation or a publication side effect.
+    if approved and (reason := unit_recovery.problem(approved, best)):
+        @in_thread
+        def _recover():
+            from src.lms_agents.crews import assignment_crew as crew
+
+            if not unit_recovery.claim(approved, aid):
+                raise inngest.NonRetriableError("Unit recovery was already claimed or the approval changed.")
+            if check_funds_for(approved, aid):
+                raise inngest.NonRetriableError("Unit recovery is no longer funded or pending.")
+            # Structural failures need a clean response. For a named QA defect keep
+            # the same surgical revision constraints as the main content loop.
+            scoped = reason in ("blocking", "fixed_check")
+            targeted = unit_recovery.warm_up_repair(approved, result) if reason == "blocking" else None
+            linked = unit_recovery.shared_given_repair(approved, result) if reason == "blocking" else None
+            prior, repaired = targeted or (result if linked else best, None)
+            qa = prior.get("qa") or {}
+            notes = linked or qa.get("revision_notes") or "Recheck every item against the approved lesson and its key."
+            with _usage(approved, aid), usage_context(retry_call=True):
+                if repaired is not None:
+                    crew.set_stage(aid, "checking")
+                    review = crew.run_qa_agent(crew._get_client(), prior.get("work_order") or approved,
+                                               curriculum_output, repaired, prior["rubric"], pedagogy_brief)
+                    candidate = {**prior, "content": repaired, "qa": review}
+                else:
+                    if targeted:
+                        notes += ("\nGive required units on the supplied side lengths. If unit choice is assessed, "
+                                  "leave the choice of linear or square units to the student. Keep prior fixes.")
+                    crew.set_stage(aid, "writing")
+                    candidate = crew.run_one_attempt(
+                        deepcopy(approved), curriculum_output, pedagogy_brief, teacher_style,
+                        prior["content"] if scoped else None, notes,
+                        assignment_id=aid, prior_qa=qa if scoped else None,
+                    )
+            checked = candidate.get("qa") or {}
+            if (unit_recovery.problem(approved, candidate) or checked.get("approved") is not True
+                    or not crew.qa_verdict_passes(checked, strict_standards=strict)):
+                raise inngest.NonRetriableError("The unit material still needs review after one recovery.")
+            candidate["qa"] = {**checked, "unit_recovery": {"attempts": 1, "reason": reason}}
+            return candidate
+
+        best = await ctx.step.run("unit-recovery-v1", _recover)
+
+    needs_review = approved and unit_review.wanted(approved, best)
+    # A missing-reference complaint about a deck needs the actual tutorial.
+    # Such a review is read-only once the tutorial examples have been written.
+    after_tutorial = (needs_review and wo.get("delivery") == "student_slides"
+                      and wo.get("student_support") != "questions_only" and best["qa"]["defects"]
+                      and all(d.get("question") is None for d in best["qa"]["defects"]))
+    if needs_review:
+        @in_thread
+        def _review_unit():
+            from src.lms_agents.crews.assignment_crew import set_stage
+            if not unit_recovery.claim(approved, aid, review=True) or check_funds_for(approved, aid):
+                raise inngest.NonRetriableError("The unit review is no longer pending or funded.")
+            set_stage(aid, "checking")
+            with _usage(approved, aid), usage_context(retry_call=True):
+                return unit_review.review(approved, best, curriculum_output, pedagogy_brief, strict)
+
+        if not after_tutorial:
+            best = await ctx.step.run("unit-review-v1", _review_unit)
+
     # Use the best attempt's work_order (it carries any content-agent template /
     # question-count mutations) for the remaining steps.
     eff_wo = best.get("work_order") or wo
@@ -249,6 +320,9 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
                 return student_slide_lesson.write(eff_wo, best["content"])
 
         slide_lesson = await ctx.step.run("teach-student-slides", _teach)
+        if after_tutorial and slide_lesson.get("slides"):
+            best = {**best, "content": {**best["content"], "student_slide_lesson": slide_lesson}}
+            best = await ctx.step.run("unit-review-v1", _review_unit)
     tutorial_pictures = {}
     if slide_lesson.get("slides"):
         @in_thread
@@ -268,8 +342,9 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
     if worksheet_image:
         @in_thread
         def _illustrate():
-            return slide_artwork.make_cover_art(wo["teacher_id"], worksheet_image["description"], printable=True,
-                                                image_style=slide_artwork.image_style_for(wo), subject=slide_artwork.art_subject(wo))
+            with _usage(wo, aid):
+                return slide_artwork.make_cover_art(wo["teacher_id"], worksheet_image["description"], printable=True,
+                                                    image_style=slide_artwork.image_style_for(wo), subject=slide_artwork.art_subject(wo))
 
         if picture := await ctx.step.run("illustrate-material", _illustrate):
             best["content"][slide_artwork.WORKSHEET_FIELD] = picture
@@ -280,16 +355,17 @@ async def assignment_generation(ctx: inngest.Context) -> dict:
     if digital_question or tutorial_scene:
         @in_thread
         def _illustrate_instruction():
-            pictures = {}
-            targets = {
-                slide_artwork.QUESTION_FIELD: digital_question["description"] if digital_question else None,
-                slide_artwork.TUTORIAL_FIELD: tutorial_scene,
-            }
-            for field, scene in targets.items():
-                if scene and (picture := slide_artwork.make_cover_art(
-                        wo["teacher_id"], scene, image_style=slide_artwork.image_style_for(wo), instructional=True)):
-                    pictures[field] = picture
-            return pictures
+            with _usage(wo, aid):
+                pictures = {}
+                targets = {
+                    slide_artwork.QUESTION_FIELD: digital_question["description"] if digital_question else None,
+                    slide_artwork.TUTORIAL_FIELD: tutorial_scene,
+                }
+                for field, scene in targets.items():
+                    if scene and (picture := slide_artwork.make_cover_art(
+                            wo["teacher_id"], scene, image_style=slide_artwork.image_style_for(wo), instructional=True)):
+                        pictures[field] = picture
+                return pictures
 
         digital_images = await ctx.step.run("illustrate-instruction", _illustrate_instruction)
     else:

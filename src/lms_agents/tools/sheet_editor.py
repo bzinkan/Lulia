@@ -491,7 +491,11 @@ def edit_sheet(source: dict, teacher_id: str, edit: dict, *, client=None) -> dic
     """Save the teacher's edit of ``source`` as a new version. Returns ``applied`` True with the new
     ``assignment_id``, or False with a ``note`` when Lulia could not write the questions asked of it
     (nothing is stored then)."""
+    from src.lms_agents.tools import lesson_tables
+
     content, rubric, record = apply_edit(source, edit)
+    if issue := lesson_tables.issue(source.get("work_order"), content):
+        raise EditProblem(issue)
     source_id, version = str(source.get("assignment_id")), int(source.get("version") or 1)
     qa_report = dict(source.get("qa_report") or {}) if isinstance(source.get("qa_report"), dict) else {}
     qa_report["edit"] = record

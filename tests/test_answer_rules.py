@@ -213,7 +213,7 @@ def test_one_odd_value_from_the_reader_loses_one_answer_not_the_page():
 
 def test_image_detail_is_only_sent_to_openai(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "anthropic")
-    assert "detail" not in ocr._image_block(b"x", "claude-sonnet-5-5", "original")
+    assert ocr._image_block(b"x", "claude-sonnet-5-5", "original")["detail"] == "original"
     assert ocr._image_block(b"x", "openai:gpt-6.2-sol", "original")["detail"] == "original"
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     assert ocr._image_block(b"x", "gpt-6.1-terra", "original")["detail"] == "original"
@@ -263,11 +263,11 @@ def test_the_students_name_never_reaches_the_judge(monkeypatch):
 
 def test_grade_model_is_a_setting(monkeypatch):
     seen = _with_judge(monkeypatch, '{"results": []}')
-    monkeypatch.setenv("ANTHROPIC_GRADE_MODEL", "gpt-6.2-sol")
+    monkeypatch.setenv("OPENAI_GRADING_MODEL", "gpt-6.2-sol")
     judge.judge_answers([{"n": 1, "student_answer": "x"}])
     assert seen["model"] == "gpt-6.2-sol"
-    monkeypatch.delenv("ANTHROPIC_GRADE_MODEL")
-    assert judge.judge_model() == "claude-haiku-5-5"
+    monkeypatch.delenv("OPENAI_GRADING_MODEL")
+    assert judge.judge_model() == "gpt-6-luna"
 
 
 # ---------------------------------------------------------------------------
@@ -344,7 +344,6 @@ def test_a_clean_copy_records_the_models_that_graded_it(monkeypatch):
     stored = _grading_world(monkeypatch, {"responses": {"1": "7"}, "confidence": {"1": 0.9}, "flagged": []})
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_MAIN_MODEL", "gpt-6.1-terra")
-    monkeypatch.delenv("ANTHROPIC_OCR_MODEL", raising=False)
-    monkeypatch.setenv("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")
+    monkeypatch.delenv("OPENAI_OCR_MODEL", raising=False)
     out = grading_crew.grade_scan_pages("a1", [b"p"], student_id="s1")
     assert out["status"] == "graded" and stored["sub"][9] == {"reader": "gpt-6.1-terra", "judge": None}

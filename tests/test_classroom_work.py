@@ -423,7 +423,8 @@ def test_every_name_student_slides_are_saved_under_is_known_as_lulias(monkeypatc
     from src.lms_agents.tools import student_slides
 
     offsets = (1000, 100, 2000, student_slides.LESSON_LAYOUT_OFFSET, student_slides.TUTORIAL_LAYOUT_OFFSET,
-               student_slides.ARTWORK_LAYOUT_OFFSET, 4)
+               student_slides.ARTWORK_LAYOUT_OFFSET, student_slides.DRAWING_LAYOUT_OFFSET,
+               student_slides.WRITING_LAYOUT_OFFSET, 4)
     seen = set()
     for base, chosen, art in itertools.product((1, 2), itertools.product((0, 1), repeat=len(offsets)), (False, True)):
         layout = base + sum(o for o, on in zip(offsets, chosen) if on)

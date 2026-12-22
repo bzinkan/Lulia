@@ -20,7 +20,7 @@ from psycopg2 import errors
 from psycopg2.extras import Json
 
 from src.lms_agents.tools import classroom_work as cw, doc_comments, doc_text, launch_limits, writing_feedback as wf
-from src.lms_agents.tools.google_integration_sync import CLASSROOM, SyncError, _q, transaction
+from src.lms_agents.tools.google_integration_sync import SyncError, _q, transaction
 
 log = logging.getLogger(__name__)
 

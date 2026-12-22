@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { skillActions, skillAdvice } from '../src/lib/assessmentResults.mjs';
+import { evidenceMessage, skillActions, skillAdvice } from '../src/lib/assessmentResults.mjs';
 import { interventionTurn, makeTurn } from '../src/lib/makeChoices.mjs';
 
 const classId = '85755382-4db8-423b-bf13-00ee2047dd99';
@@ -31,4 +31,26 @@ test('practice and a fresh check preserve the reviewed question without answers 
     assert.deepEqual(skillActions(classId, sheet, { ...skill, ...change }), []);
   }
   assert.deepEqual(skillActions('invalid', sheet, skill), []);
+});
+
+test('coverage identifies thin evidence, scoring conflicts and missing skill tags without copying private data', () => {
+  const gaps = [
+    { reason: 'too_few', n: 2, marked: 4, required: 5 },
+    { reason: 'different_points', n: 4, count: 1 },
+  ];
+  const message = skillAdvice({ ...skill, evidence_gaps: gaps });
+  assert.match(message, /Question 2.*4 of 5.*1 more paper\./);
+  assert.match(message, /Question 4.*maximum points/);
+  assert.match(evidenceMessage({ reason: 'too_few', n: 3, marked: 0, required: 5 }), /5 more papers/);
+  for (const [reason, expected] of [
+    ['old_key', /earlier answer key/], ['unverified_key', /without a saved answer key/],
+    ['missing_key', /no answer key/], ['one_question', /second question/],
+    ['skill_mismatch', /original skill and standard/], ['duplicate', /same paper/],
+    ['no_marks', /approve papers/], ['no_original', /original question/],
+    ['malformed', /Review the approved/],
+  ]) {
+    const rendered = evidenceMessage({ reason, n: 3, text: 'private response' });
+    assert.match(rendered, expected);
+    assert.doesNotMatch(rendered, /private/);
+  }
 });

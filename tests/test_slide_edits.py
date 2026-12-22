@@ -38,6 +38,109 @@ KEY = {"answer_key": [{"question_number": 1, "correct_answer": "Quadrant II", "p
                       {"question_number": 2, "correct_answer": "8 units", "points": 1}], "total_points": 2}
 
 
+def test_missing_art_uses_projectable_source_data_with_no_missing_picture_directions():
+    import io
+    from pptx import Presentation
+    from src.lms_agents.tools.student_slides import build_student_slides_bytes
+
+    row = _row()
+    order = row["work_order"]
+    order.update(subject="Science", package_mode="unit", lesson_collection={
+        "record": [["Day", "Sightings"], ["Mon", 0], ["Tue", 5]], "caption": "Same spot, ten minutes."})
+    content = row["content_json"]
+    content[student_slide_lesson.FIELD] = {"slides": [dict(
+        kind="idea", title="Compare", pictures=["a hypothetical scene"],
+        lines=["On the left, notice the two markers. Compare the counts.", "Notice the finger."])]}
+    texts = {}
+    html, _ = student_slides_html(row, texts=texts)
+    binary, _ = build_student_slides_bytes(row, pictures=False)
+    prs = Presentation(io.BytesIO(binary))
+    native = " ".join(getattr(shape, "text", "") for slide in prs.slides for shape in slide.shapes)
+    for rendered in [html, native]:
+        assert "Read one row" in rendered and "Sightings" in rendered and "Same spot, ten minutes." in rendered
+        assert "Compare the counts." in rendered and "markers" not in rendered and "finger" not in rendered
+    assert "0" in [getattr(shape, "text", "") for shape in prs.slides[1].shapes]
+    assert "Sightings" not in texts.values()
+    order["student_support"] = "questions_only"
+    assert not tutorial_plan(content, order)
+    order["student_support"] = "reading"
+    assert not tutorial_plan(content, order)
+
+
+@pytest.mark.parametrize("caption", [
+    "Rectangular playground courts. Length and width are in meters. Each cell edge represents 1 m. "
+    "Each cell represents 1 m².",
+    "Read the measurements in meters. Each tile is a square measuring one meter on each side. "
+    "Use the first column to locate the court and the next two to read its side lengths.",
+])
+def test_long_legend_preserves_the_record_and_skips_missing_scene_directions(caption):
+    import io
+    from pptx import Presentation
+    from src.lms_agents.tools.student_slides import build_student_slides_bytes
+
+    assert 112 < len(caption) <= 180
+    row = _row()
+    row["work_order"].update(subject="Math", package_mode="unit", lesson_collection={
+        "record": [["Court", "Length in meters", "Width in meters"], ["Maple", 6, 3], ["Pine", 9, 2]],
+        "caption": caption})
+    row["content_json"][student_slide_lesson.FIELD] = {"slides": [dict(
+        kind="compare", title="Check both courts", pictures=["first picture", "second picture"],
+        lines=["On the left, notice the tiles. Read each length.", "On the right, point to the arrows."])]}
+    html, count = student_slides_html(row)
+    native, slide_count = build_student_slides_bytes(row, pictures=False)
+    slides = Presentation(io.BytesIO(native)).slides
+    assert count == slide_count == len(slides)
+    for document in (html, " ".join(s.text for slide in slides for s in slide.shapes if s.has_text_frame)):
+        assert "Read one row" in document and "Maple" in document and "Pine" in document
+        assert caption in document and "Read each length." in document
+        assert "On the left" not in document and "On the right" not in document
+    record = tutorial_plan(row["content_json"], row["work_order"])[0]
+    assert record["layout"] == "record"
+    _, y, _, height = record["texts"][2][0]
+    assert y >= 4 and y + height <= 7
+
+
+def test_projected_measurements_keep_units_without_dangling_picture_references():
+    import io
+    from pptx import Presentation
+    from src.lms_agents.tools.student_slides import build_student_slides_bytes, drive_variant
+
+    row = _row()
+    order, content = row["work_order"], row["content_json"]
+    order.update(subject="Math", package_mode="unit")
+    content[student_slide_lesson.FIELD] = {"slides": [dict(
+        kind="compare", title="What changes?", pictures=["flat bed", "tall bed"],
+        lines=["Compare the bed on the left to the one on the right. Compare the measurements.",
+               "On the right, look at the cord."])]}
+    no_table = drive_variant(row)
+    table = [["Plot", "Length in meters", "Width in meters"], ["Gate", 5, 3], ["Hill", 8, 2]]
+    order["lesson_collection"] = {"record": deepcopy(table)}
+    saved = deepcopy(row)
+    assert drive_variant(row) != no_table
+    texts = {}
+    html, count = student_slides_html(row, texts=texts)
+    native, slide_count = build_student_slides_bytes(row, pictures=False)
+    slides = Presentation(io.BytesIO(native)).slides
+    assert count == slide_count == len(slides)
+    for rendered in [html, " ".join(shape.text for slide in slides for shape in slide.shapes
+                                    if shape.has_text_frame)]:
+        clean = " ".join(rendered.split())
+        assert "Length in meters" in clean and "Width in meters" in clean
+        assert "Compare the measurements." in clean and "on the left" not in clean and "cord." not in clean
+    assert [s.text for s in slides[1].shapes if s.has_text_frame and s.text][-6:] == [
+        "Gate", "5", "3", "Hill", "8", "2"]
+    assert all("meters" not in text for text in texts.values())
+    assert row == saved
+
+
+@pytest.mark.parametrize("header,name", [("Unbreakable", "Gate"), ("One long unit name here", "Gate"),
+                                         ("Length in meters", "This name cannot fit")])
+def test_projected_measurements_never_truncate_a_long_cell(header, name):
+    order = {"package_mode": "unit", "lesson_collection": {
+        "record": [["Plot", header, "Width"], [name, 5, 3]]}}
+    assert not any(s["layout"] == "record" for s in tutorial_plan(CONTENT, order))
+
+
 def _row(content=None, **extra):
     return {"assignment_id": str(uuid.uuid4()), "teacher_id": str(uuid.uuid4()), "title": "Graphing in four quadrants",
             "output_template_id": "worksheet", "version": 1, "status": "complete",

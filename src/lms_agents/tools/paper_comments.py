@@ -15,6 +15,7 @@ name a token) and the mark go to the model (decision 10).
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import hashlib
 import json
 import logging
@@ -244,7 +245,7 @@ def _ask(items: list[dict], reader: str, teacher_id: str, assignment_id: str, cl
     model = client or get_client(api_key=llm_api_key())
     with usage_context(agent="paper_comment", teacher_id=teacher_id, assignment_id=assignment_id):
         response = model.messages.create(
-            model=os.environ.get("ANTHROPIC_COMMENT_MODEL") or "claude-haiku-5-5",
+            model=os.environ.get("OPENAI_COMMENT_MODEL") or model_for("fast"),
             max_tokens=min(8000, 1500 + 120 * len(items)),     # a model that thinks first spends some before it answers
             system=COMMENT_SYSTEM.format(reader=reader),
             messages=[{"role": "user", "content": json.dumps({"items": items}, ensure_ascii=False)}],

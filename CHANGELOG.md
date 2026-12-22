@@ -2,7 +2,143 @@
 
 ## Unreleased
 
-- **Feedback on student writing in Google Docs** (Phase 206, 2026-12-22; Brian, with a picture of another tool's comments on an essay: "I want to implement this", for grades K to 12). In **Grades → Grade from Classroom**, an assignment that gives each student a copy of a Google Doc now says **Writing**. Choose what Lulia should look for, choose the Docs in Google Drive and press **Draft feedback**. Each paper opens with the writing on the left and a note and a few comments on the right, each on the student's own words. Change, remove or add any, then **Send** puts them in the student's Doc and **Take back** removes them. K-1 gets one line to say to the child. Lulia never changes a student's words, gives no score and drafts nothing for writing that may speak of harm. Grades K to 8 wait until OpenAI agrees to keep nothing. Behind `LULIA_WRITING_FEEDBACK` (pilot). Migration 0085. Measured on made-up writing; not yet tried in real Google. See `docs/WRITING_FEEDBACK_PLAN.md`.
+- **Feedback on student writing in Google Docs** (Phase 206, 2026-12-22; Brian, with a picture of another tool's comments on an essay: "I want to implement this", for grades K to 12). In **Grades → Grade from Classroom**, an assignment that gives each student a copy of a Google Doc now says **Writing**. Choose what Lulia should look for, choose the Docs in Google Drive and press **Draft feedback**. Each paper opens with the writing on the left and a note and a few comments on the right, each on the student's own words. Change, remove or add any, then **Send** puts them in the student's Doc and **Take back** removes them. K-1 gets one line to say to the child. Lulia never changes a student's words, gives no score and drafts nothing for writing that may speak of harm. Grades K to 8 wait until OpenAI agrees to keep nothing. Behind `LULIA_WRITING_FEEDBACK` (pilot). Migration 0086. Measured on made-up writing; not yet tried in real Google. See `docs/WRITING_FEEDBACK_PLAN.md`.
+
+- **Review and accessibility checks** (2026-12-21). Check all three homepage preview modes with the keyboard and confirm that closing the preview returns focus. Record Moodle mobile submissions and grade corrections with two fictional learners.
+
+- **Math planning** (2026-12-21). See numbered Minnesota K–8 benchmarks and the missing Wisconsin sixth-grade fraction standard. Skip verified “Not applicable” entries on new Wisconsin math lists. Saved selections keep their original IDs.
+
+- **Class standards** (2026-12-21). Search a code across missing entries, wording differences and conflicting versions before planning. Compare Minnesota and Wisconsin math and South Carolina social studies with state documents. Separate repeated New Mexico outline numbers and Wisconsin alternate assessment levels from core science choices.
+
+- **Science and math standards** (2026-12-20). Compare Wisconsin science by grade and flag six printed ambiguities. Separate misfiled courses in Virginia and Wisconsin, repeated math labels in Virginia and alternate assessment levels in Iowa. Resolve 89 West Virginia grade 9 math conflicts by exact published wording and matching course. Reviewers can see conflict counts by grade.
+- **Moodle instructor export** (2026-12-20). Remind teachers to recheck grade visibility after a correction. In the local practice course, changing one grade hid the whole quiz column.
+
+- **Class standards** (2026-12-20). Keep Arkansas reading, writing, literature and journalism courses separate from core English. Check Oregon science entries against subject headings and preserve Maine strand headings when filtering repeated lowercase labels.
+
+- **Projection readability** (2026-12-20). Short passages in student decks use larger type when they fit. Section labels on white use the dark subject color. Credited sources retain their layout and the Classroom reader still recognizes previously assigned decks.
+
+- **Standards review** (2026-12-20). Compared 44 more grade lists with official publications. Corrected mixed science courses, Oklahoma grade placement and linked math headings. Iowa's grade 7 inequality example stays available for review and excluded from automatic planning.
+- **Specialist diagrams** (2026-12-20). Reviewers can enlarge and pan a figure on a small screen, keep grayscale on and print at the original size.
+
+- **Student slide readability** (2026-12-20). Increased contrast for name and answer prompts, lightened the directions heading on dark covers and enlarged labels on paired microscope photos. Longer captions wrap below the labels. Existing student decks remain readable by the Classroom importer.
+
+- **Standards review** (2026-12-20). Washington K–8 math includes a workbook and PDF comparison. Idaho teachers can check seven social studies courses by PDF page. Arizona ELA flags 21 grade exceptions. No edition was activated.
+- **Phone previews** (2026-12-20). Open a lesson in Read mode, switch to its original page and zoom in on details. Water cycle markers and directions remain legible in reading view.
+- **Specialist review** (2026-12-20). Blank imported entries no longer prevent a reviewer from restoring a partial note.
+
+- **Canvas pilot** (2026-12-20). QTI directions now use the required assessment material container. Download a fresh copy for testing. The fix preserves time instructions, repeated public reference tables, corrected keys and score weights. No external import or publication was performed.
+
+- **Complete lesson and unit planning** (2026-12-20). Create carries Week Plan’s saved partner, group and station preferences into the preview. A one-time choice leaves the class settings intact. The planner accounts for short periods, transitions and single-day lessons.
+
+- **Standards review** (2026-12-20). Indiana teachers can compare five high school science courses against state PDFs. Kansas math adds six grades with 16 codes held for review. Virginia shows agency guidance. The public development snapshot has 23 fewer wording conflicts and 201 fewer out-of-scope lookups. No edition was activated.
+- **Homepage slide previews** (2026-12-20). Changing slides while zoomed keeps focus and magnification, returns to the top left and announces the new slide number and title.
+
+- **Indiana edition checks** (2026-12-20). Compared five state correlation guides with the 2026 course PDFs. The picker links to both documents and leaves 21 differences for manual review.
+- **Indiana course standards** (2026-12-20). Teachers can filter named high school social studies courses by matches to Indiana’s 2026 publications and check the PDF page before saving. Saved choices carry across periods. Teachers can compare wording and change versions in one save. Bulk selection respects the search filter and skips version changes. No grades or standards are assigned automatically.
+- **Nationwide comparison** (2026-12-20). Added 46 grade lists across Indiana, Georgia and West Virginia. The development catalog has 1,387 fewer disputed lookups. Mixed high school course lists no longer offer automatic full-year planning. No state catalog was activated.
+- **Moodle timing** (2026-12-20). The export preview and download instructions remind teachers to set the timer separately. Printed timing instructions survived a local Moodle import with the timer disabled.
+
+- **Private source tables** (2026-12-20). The planner and pack downloads prevent teacher-only measurements from appearing in class diagrams, response materials and shared tables. The check applies even when private and public rows have identical values.
+
+- **Standards with conflicting sources** (2026-12-20). Six Pennsylvania science identifiers with competing agency wording stay visible for review. Automatic planning and course suggestions skip those entries even if there is only one local description. Teachers retain their explicit course selections.
+
+- **Practice downloads** (2026-12-20). Completed packs with both practice and formal assessments offer a separate practice ZIP. It omits quizzes, tests, teacher keys and individual support copies. The full class ZIP clearly identifies assessment content.
+
+- **Standards by grade and course** (2026-12-20). Added 122 grade lists across eight states, including Tennessee high school courses, and resolved a net 2,295 disputed lookups in the development catalog. Source checks preserve wrapped list items, verify the New Mexico companion document and flag six differences between Pennsylvania publications. No public framework was activated.
+
+- **One-time student slide choices** (2026-12-20). Create honors the API’s introduction and response-space choices for a single student deck. Teachers can revise their instructions when answering which kind of slides they want. The next deck still uses the saved class settings.
+
+- **State standards and source review** (2026-12-20). Teachers can open the state guidance and source document separately, distinguish national fallback from state evidence and read grade bands and edition notices. The public index adds 256 grade lists. The picker separates repeated outline labels from published objectives, filters more misfiled entries and keeps genuine wording conflicts visible. No state edition was activated.
+
+- **Accessible lesson previews and standards review** (2026-12-20). Both Enlarge buttons identify the sample and format. The dialog and selector now have clearer keyboard focus and heading structure. The offline standards report can search printed agency codes and distinguish missing, disputed, changed and matching entries without exposing catalog descriptions.
+
+- **State standards in plans and assignments** (2026-12-20). New state lists keep numbered details under their objective in four legacy imports. Lulia excludes known misfiled subjects from science lists and checks the approved wording again before writing an assignment. Thirty official PDFs add 132 grade and subject comparisons. The index now covers 816 of 2,652 core lists. No state catalog was activated.
+- **Word and PowerPoint accessibility** (2026-12-20). Exports describe 27 specimen photographs by visible traits and preserve credits without naming identification answers. PowerPoint marks decorative cover artwork separately. Unreviewed illustrations use neutral labels.
+
+- **Mobile lesson samples** (2026-12-20). Enlarged samples now give the format selector its own row on phones. Find the supported version under **Adapted copy**. The local preview check exercises all seven formats at nine sizes.
+
+- **Compare state standards** (2026-12-20). In Curriculum, select **Needs review** and then **Compare entries** to check competing wording, grade labels and frameworks. Lulia keeps unresolved codes out of automatic planning. The state selector wraps below the summary on narrow screens.
+- **State publication checks** (2026-12-20). Twelve sources across Alabama, Kansas, Louisiana, Massachusetts, Mississippi, North Dakota and Rhode Island extend the index to 684 grade and subject lists. The picker uses published codes and wording to check alternate spellings and distinguish math headings from numbered objectives. No editions were activated.
+
+- **K–8 English language arts** (2026-12-20). The North Carolina and Oklahoma publication checks cover 865 additional statements in 18 grade lists. The index keeps future editions separate and preserves the wording printed in each source.
+
+- **Stage official editions for review** (2026-12-20). Preview all indexed publications for one state offline or load them as one inactive candidate. A failed comparison rolls back the batch. No existing teacher selections change.
+- **Consistent classroom standards** (2026-12-20). Week Plan, Design Studio and retained game lookups use the teacher's own class context. Design suggestions and generation share the same catalog. The standards picker keeps confirmation controls available when source details are open on a short screen.
+
+- **Compare competing standards with agency publications** (2026-12-20). Curriculum shows when one entry matches the published wording for the grade and code. Automatic planning skips unresolved conflicts. Lesson plans keep subparts tied to the selected standard and teacher.
+- **Twelve more standards references** (2026-12-20). Added 106 grade and subject combinations from Connecticut, Idaho, Massachusetts, Rhode Island, Tennessee and Utah. The index now covers 543 combinations. Adding a reference does not activate a catalog.
+
+- **Grade ranges in standards search** (2026-12-20). Reversed ranges such as `1-K` and `1-Pre-K` no longer appear as grades 1 through 12. Search, curriculum planning, course lists and the audit now recognize the same documented upper endpoints. The original records remain available for review.
+
+- **Review a standard before choosing it** (2026-12-20). Curriculum can filter standards with conflicting entries, different wording or codes absent from the indexed publication. The state pickers flag differences beside each affected standard and keep conflicting entries out of new selections. The selection dialog offers a retry when a request fails.
+- **Student slide answer space** (2026-12-20). Save taller response boxes for a class or choose them for one deck or weekly package. Printed worksheets and guided math fields keep their own spacing.
+
+- **Keep a teacher’s selected framework** (2026-12-20). A newly available state standard with the same short code no longer displaces a teacher’s national or custom selection during planning or revision. Course changes trigger a fresh match.
+- **Eight additional standards publications** (2026-12-20). The reference index adds 80 grade and subject combinations across DC, Minnesota, New Jersey, North Dakota, Ohio and Oregon. None of the catalogs have been activated by this update.
+- **Nationwide standards review** (2026-12-20). Browse every state and DC in an offline report. Open a grade to inspect the edition, its source and optional comparison counts. Availability checks exclude inactive editions and unsupported grade labels.
+
+- **Compare measurements before approval** (2026-12-19). For supported math units, switch between exact scale drawings and the source table on any lesson day. Every rectangle uses the same scale. The preview follows the current revision and stays out of saved work.
+- **Print space for the first question** (2026-12-19). When the first large-print grid question already includes the directions table, an eligible illustrated student quiz can share that copy. The five-question trial now fits on five pages with the drawing and writing space intact.
+- **Google Forms export preview** (2026-12-19). A quiz waiting for grading checks or privacy review shows the reason in place of an automatic scoring estimate. The preview omits private review details.
+- **Classroom and specialist review** (2026-12-19). Each of the 48 subject and grade-band combinations now has a diagram and a table. Reviewers can open a smaller collection for the four pilot classrooms. Draft materials remain excluded from shared generation until approved.
+- **Library and Grades** (2026-12-19). Library shows examples from supported teaching and student decks. Changing the underlying approved marks requires a fresh follow-up preview even when the class totals stay the same.
+- **Iowa and Michigan standards** (2026-12-19). The offline publication index adds science for both states and K–8 social studies for Iowa. Iowa high school social studies codes still need reconciliation. No framework was activated.
+- **Student slide preferences** (2026-12-19). Choose a short tutorial, reading or questions only for new student decks. Save the choice for a class or override it for one pack. Printed practice and teaching slides keep their own settings.
+- **Classroom printing and transfers** (2026-12-19). Eligible illustrated warm-ups keep two short tasks and their diagrams on one student page. The four assessment export pilots retain timing instructions and supported public tables. Invalid table references stop export.
+- **Kentucky science** (2026-12-19). The offline standards index now checks 208 identifiers from Kentucky’s 2022 publication. Activation remains separate from source verification.
+
+- **Five-day retest** (2026-12-19). The Grade 4 playground trial completed 36 materials with zero open automated findings after one unedited plan approval. The earlier 18 flagged materials received automatic corrections and independent checks. [Test scope, usage and teacher guidance](docs/K12_ROADMAP_STATUS.md#retest-of-the-18-flagged-materials).
+
+- **Checked unit corrections** (2026-12-19). Lulia can repair individual review findings in newly approved measurement units before teachers open their materials. The independent check uses the actual printed tables, grid markings, worksheet supports and assigned homework nights. It rechecks changed questions and scoring together. Guided-note keys can now fill blanks on the private copy. [Verification and limits](docs/K12_ROADMAP_STATUS.md#checking-unit-corrections).
+
+- **Visuals and exports** (2026-12-19). Measurement sheets can show a reference table alongside a grid, mark the first edge, illustrate a complete perimeter or leave a diagram unmarked. The ZIP builder reuses one browser across slide images, with a separate offline context per batch. The standards audit now lists publication gaps by state and excludes invalid state rows from national counts.
+
+- **Independent review and destination checks** (2026-12-19). Teachers can compare unlabeled versions offline. The [review tool](docs/TEACHER_VISUAL_AUDIT.md#collecting-independent-reviews) checks page versions and critical flags. Google Forms checks required grids and shared measurement tables before creating a draft. Word retains the approved study reference and respects large-print quiz settings.
+
+- **Five days from one approved request** (2026-12-19). In a Grade 4 trial, all 36 materials completed without a manual edit. Student slides can now repair a question whose answer appears elsewhere in the deck. The teacher can review notes by day and keep track of checks until leaving or refreshing the pack. [Trial details and limitations](docs/K12_ROADMAP_STATUS.md#playground-trial).
+
+- **Measured diagrams and legible print** (2026-12-19). Use the approved dimensions for board grids, paired student diagrams and missing exit-ticket references. Keep the large-print quiz organizer with its introduction and the point total with the last answer.
+
+- **Fewer pages and more readable measurements** (2026-12-19). Illustrated Grade 3–5 measurement worksheets use a smaller header with the same response space. The two Grade 4 print examples went from three pages to two. Teaching decks can open with the approved grid, keep names together in three-column tables and enlarge one-row practice tables.
+
+- **Nebraska source comparison** (2026-12-19). An optional offline check compares six Grade 4 teacher guide headings with the adopted science standard. The workbook discrepancy remains visible and activation still requires review.
+
+- **One shared record for a week of math** (2026-12-19). Keep the original measurements through parallel jobs, restore missing blank rows in a response chart, and check exact teaching grids and quiz tables. The student presentation now fits longer table captions. Keep task-card footers with the last cards. [Playground trial](docs/K12_ROADMAP_STATUS.md#playground-trial).
+
+- **Automatic checks during unit generation** (2026-12-19). Check measured diagrams against the approved table before sending a draft for review. Give an eligible blocked question sheet one additional attempt within its original job and teacher charge. Stop if the approval, funding or class has changed. [Scope and tests](docs/K12_ROADMAP_STATUS.md#automatic-recovery-during-generation).
+
+- **Student copies across destinations** (2026-12-19). Preserve measurement units in student presentations. Keep the study guide’s vocabulary and worked diagram together. Apply quiz timing and teacher-only visibility to PDF, Word and Google Forms. A Forms draft now includes accessible reference rows before the questions that need them. Unsupported worked diagrams in a guide need Word or PDF.
+
+- **Garden unit and print checks** (2026-12-19). Retry individual materials with the original homework nights and quiz time. Draw paired grids at one scale and give students countable edge marks. Keep teacher examples off class copies, print the quiz reference beside the tasks that need it and leave room for written reasoning. [Live review and remaining checks](docs/K12_ROADMAP_STATUS.md#five-day-generation-check).
+
+- **Safer unit review and editable quizzes** (2026-12-19). Check alternate answers separately from the printed page. Reject stale retries after a grade or subject change. Keep selected homework nights through revisions and shorter weeks. Reserve space above Word footers and keep sketch prompts with their drawing space.
+
+- **One request for a teaching week** (2026-12-19). Create recognizes longer course names, instructional weeks, and named quiz days. An illustrated five-day preview plans visuals once. After approval, eligible jobs reuse the verified instructional constraints. Named rectangle grids come from the lesson table. Outlines with explicit homework nights keep those days in printed and Word packets. Week Plan can retry a private material with a blocking review while preserving the original and the other jobs.
+
+- **Early reading and world languages** (2026-12-19). Separate adult instructions from the words a child decodes. Keep explicitly oral short responses free of handwriting lines in printed and Word quizzes. Explain how to respond aloud in Google Forms and leave grading to the teacher. Preserve Spanish “Puedo” objectives, check Spanish quiz durations and give writers and reviewers the same expectations for model conversations.
+
+- **Five-day practice and quiz review** (2026-12-19). Check printed examples and sentence starters for answers before releasing practice or adapted copies. Limit help-only revisions to the affected fields. Keep the last study question with its checklist, leave writing lines on single-question explanation nights, match the quiz to its scheduled block and suppress duplicate grading guidance. Teacher download notes now identify the checks to perform without exposing checker text.
+- **Class print and accessible exports** (2026-12-19). Save or remove a practice worksheet print size for one class and override it for one request. Keep larger individual supports. Add Office descriptions for structured shapes, angles, plots, diagrams, maps, matching and picture choices. Add wording checks for 623 Florida benchmarks to the read-only standards review.
+
+- **Lesson follow-through** (2026-12-19). Print a source table on each cut-apart vocabulary card. Keep guided practice directions intact, suppress obsolete prompts on reduced worksheets and give each package writer the related steps from the approved lesson.
+
+- **Complete units and visual editing** (2026-12-19). Review shared observation tables before generation. Keep the same rows available to writers and independent checkers through Friday. Compare color and line art across an unused science pack, update linked copies together and undo the change. Save writing space for one worksheet or remember it for the class.
+
+- **Package review** (2026-12-18). Check printed homework schedules during generation and again at download. Compare student-facing descriptions alongside worksheet previews, verify the selected question on every linked copy and restrict Library excerpts to approved packages.
+
+- **Linked visual edits and teacher review** (2026-12-18). Review every affected worksheet and shorter copy before one reversible pack edit. Choose shared science diagrams in Week Plan, add writing space, and inspect private first-question samples in Library. Grades explains missing evidence and key changes. The offline collection includes 16 additional diagram drafts.
+
+- **Live package trial** (2026-12-18). Fixed projection checks for claims above diagrams, repairs that could duplicate slides, missing printable checkboxes and currency blanks mistaken for math markup. Read the [scope, results and funding record](docs/K12_FIELD_TRIAL.md#complete-package-repeats).
+
+- **Complete lessons and units** (2026-12-18). Describe a lesson or a two-to-five-day unit in Create. Review the outline, appearance, teaching dates and support copies before approval. Download class files separately from teacher materials and retry an individual failed resource. [Walkthrough and limits](docs/CREATE_PACKAGES.md)
+
+- **Visual editing** (2026-12-18). Compare an eligible worksheet diagram, photo or replacement illustration before saving a revision. Save eligible unused package worksheets back to Week Plan with undo. The offline teaching review tool includes 50 reference tables across 48 subject and grade-band combinations.
+
+- **Teacher-directed export pilots** (2026-12-18). Added restricted Schoology and Teams handoffs with local file checks. Live compatibility testing remains open. [Pilot procedures](docs/ASSESSMENT_EXPORT_PILOT.md)
+
+- **Lesson planning and review.** Teachers can revise the outline before approving a Week Plan, include four more material types and save per-question worksheet layout changes in Create. Added separate educational, visual and checking models, independent activity review, diagram hit testing and source comparisons for selected Ohio and Florida standards. The [14-phase status](docs/K12_ROADMAP_STATUS.md) lists open work and release gates.
+
+- **K–12 classroom preview.** Added four public lesson collections, teacher-controlled worksheet appearances and class preferences, shared Week Plan teaching details and a Grades follow-up preview. Improved adaptation checks, standards scoping, export checks and the disabled-by-default QTI pilot. Active writing and review now use the shared OpenAI client. See [trial results, limitations and rollout gates](docs/K12_FIELD_TRIAL.md).
 
 - **Reader 1.5.0** (2026-12-17). Reader recognizes the OptionC class list, loaded gradebook and grade entry form. Other reports open with suggested names, assignment and score scale. Review the class and assignments together in Lulia. Switch sources on mixed pages, save an HMH lesson directly and look for the same three books as on the dashboard.
 

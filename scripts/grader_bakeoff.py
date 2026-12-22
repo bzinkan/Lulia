@@ -184,7 +184,7 @@ def main() -> None:
     with open(os.path.join(args.kit, "truth.json"), encoding="utf-8") as handle:
         kit = json.load(handle)
     judge_list = [m.strip() for m in args.judges.split(",") if m.strip()]
-    os.environ["ANTHROPIC_GRADE_MODEL"] = judge_list[0]     # the judge behind every reader setup
+    os.environ["OPENAI_GRADING_MODEL"] = judge_list[0]     # the judge behind every reader setup
 
     readers: list[dict] = []
     for dpi in [int(d) for d in args.dpis.split(",")]:

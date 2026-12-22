@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from src.lms_agents.tools import equation_check
+from src.lms_agents.tools import equation_check, lesson_collection
 from src.lms_agents.tools.slide_practice import uses_math_work
 
 FIELD = "student_slide_lesson"
@@ -185,6 +185,8 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
         "questions": prompts,
         "sources": sources,
     }
+    if shared := lesson_collection.reference(work_order):
+        source["approved_lesson"] = shared
     user = json.dumps(_hide_source(str(work_order["teacher_id"]), source), ensure_ascii=False)
     system = (
         "Write a short, accurate, grade-appropriate visual lesson children look at on slides before practice. "
@@ -226,6 +228,9 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
             "Write accurate connected prose with new background, distinct from any supplied task source. "
             "Do not add a tutorial, steps, worked examples or answers."
         )
+    if shared:
+        system += (" Keep terminology, units and facts consistent with the approved lesson. Its worked example "
+                   "is for instruction only. Never reveal assigned answers or refer to an image that is absent.")
     system += crew.math_writing_guidance(work_order.get("grade_level"), work_order.get("subject"))
     if math and support not in ("reading", "tutorial"):
         system += (
@@ -243,6 +248,13 @@ def write(work_order: dict, content: dict, *, client=None) -> dict:
     client = client or crew._get_client()
     for attempt in range(2):
         retry = "\nReturn all the required fields within the length limits. Use different example problems." if attempt else ""
+        if attempt and math and work_order.get("package_mode") == "unit":
+            from src.lms_agents.tools import rectangle_plate
+            if rectangle_plate.dimensions(work_order.get("lesson_collection") or {}):
+                retry += ("\nThe approved dimensions table appears on its own slide. Never repeat the whole table "
+                          "in a tutorial line or worked example. Use one different row for each demonstration, "
+                          "choosing a rectangle other than the one asked about. Give only that row's dimensions. "
+                          "Do not work out, restate or hint at the assigned answers.")
         raw = crew._extract_json(crew._call_claude(client, DECK_MODEL, system, user + retry, max_tokens=3900))
         if support == "tutorial":
             lines = _lines(raw.get("tutorial") if isinstance(raw, dict) else None, limit=4, length=160)
