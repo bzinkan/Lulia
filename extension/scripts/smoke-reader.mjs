@@ -7,6 +7,7 @@ import { verifyReaderLogo } from './smoke-reader-logo.mjs';
 import { readGrid } from '../../dashboard/src/lib/ixlGrid.mjs';
 import { readHmh } from '../../dashboard/src/lib/hmhContents.mjs';
 import { optioncMessage } from '../../dashboard/src/lib/optioncImport.mjs';
+import { cleanReaderSource } from '../../dashboard/src/lib/readerSourceTransfer.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 if (!process.argv[2]) throw new Error('Pass the built reader directory.');
@@ -134,6 +135,16 @@ try {
       html += '<article><h1>Wetlands</h1><p>Wetlands filter water as it travels to lakes. <span hidden>HIDDEN</span></p>'
         + '<aside><p>IGNORE this block.</p></aside><p>Plants hold soil and help slow the flow of rainwater. <span style="opacity:0">SECRET</span></p></article>';
     }
+    if (/^(?:www\.)?earth\.example$/.test(url.hostname)) {
+      const line = 'Rain falls on the hills and runs into the river below them. ';
+      const part = name => `<h2>${name}</h2><p>${line.repeat(55)}</p><p>${line.repeat(55)}</p>`;
+      if (url.pathname === '/storm') html = `<title>Storms - Earth</title><iframe title="Storm clouds" src="https://www.youtube.com/embed/forest00001"></iframe>
+        <main><h1>Storms</h1><p>${line.repeat(20)}</p><p>${line.repeat(20)}</p></main>`;
+      if (url.pathname === '/long') html = `<main><h1>Rivers</h1>${['Rain', 'Streams', 'Rivers', 'Seas'].map(part).join('')}</main>`;
+      if (url.pathname === '/plain') html = `<title>Rain | Earth</title><div class="menu"><p>Teaching ideas</p></div>
+        <div class="page"><div class="story">${`<p>${line.repeat(5)}</p>`.repeat(6)}<p>Ask SECRET@earth.example for more about rain in your town this year.</p></div></div>`;
+      if (url.pathname === '/sign-in') html = `<main><h1>SECRET notes</h1><p>${line.repeat(40)}</p><input type="password"></main>`;
+    }
     if (url.hostname === 'www.pbs.org') html = '<title>Moon phases</title><video controls></video>';
     if (url.hostname === 'svs.gsfc.nasa.gov') {
       html = '<title>Eclipse</title><video controls><track kind="captions" src="/vis/eclipse.en_US.vtt"></video>';
@@ -175,23 +186,76 @@ try {
 
   const outside = await open('https://unrelated.example/');
   await outside.evaluate(() => {
-    window.mutations = 0; window.clipReads = 0;
-    new MutationObserver(records => {window.mutations += records.length}).observe(document, {subtree:true,childList:true,attributes:true});
+    window.mutations = []; window.clipReads = 0;
+    new MutationObserver(records => records.forEach(r => window.mutations.push(...[...r.addedNodes, ...r.removedNodes].map(n => n.nodeName), ...(r.type === 'attributes' ? [r.attributeName] : []))))
+      .observe(document, {subtree:true,childList:true,attributes:true});
     Object.defineProperty(navigator, 'clipboard', {value:{readText:()=>{window.clipReads++;return Promise.resolve('')}}});
   });
-  await click(outside);
-  await worker.evaluate(async () => {
-    const [tab] = await chrome.tabs.query({url:'https://unrelated.example/*'});
-    if (!tab) throw new Error('No temporary activeTab grant for unsupported fixture');
-    for (let i=0; i<50; i++) {
-      if (await chrome.action.getBadgeText({tabId:tab.id}) === '?') return;
-      await new Promise(resolve => setTimeout(resolve,50));
-    }
-    throw new Error('Missing unsupported-page feedback on tab '+tab.id+' ('+await chrome.action.getTitle({tabId:tab.id})+')');
-  });
-  assert.deepEqual(await outside.evaluate(() => [window.mutations,window.clipReads]),[0,0]);
-
   const videoHost = 'lulia-video-picker';
+  // Every click opens a panel. Reader adds only its own element to the page.
+  const nothing = await picker(outside, videoHost);
+  assert.ok(await nothing.query('a[data-action="topic"][href="https://lulialessonlab.com/create"]'));
+  for (const kind of ['article', 'pdf', 'lesson']) assert.ok(await nothing.query('.card[data-action="use-' + kind + '"]'));
+  assert.deepEqual(await outside.evaluate(() => [window.mutations,window.clipReads]),[['LULIA-VIDEO-PICKER'],0]);
+  const ticketOf = async (page, opened) => {
+    const create = await opened;
+    await waitForReview(create, '/create#reader-source=');
+    const data = await create.evaluate(extension => new Promise(resolve => {
+      chrome.runtime.sendMessage(extension, {type:'claim-reader-source', id:location.hash.split('=')[1]}, resolve);
+    }), id);
+    await create.close();
+    assert.deepEqual(cleanReaderSource(data), data, 'Lulia accepts the handoff');
+    return data;
+  };
+  const blank = {kind:'article', action:'comprehension', title:'Use your own reading', attribution:'', blocks:[]};
+  async function pasteOwn(cards, page) {
+    await cards.press('[data-action="use-article"]');
+    const opened = context.waitForEvent('page');
+    await cards.press('button[data-action="comprehension"]');
+    assert.deepEqual(await ticketOf(page, opened), blank);
+  }
+  await pasteOwn(nothing, outside);
+  // A page asking for a password gives the same choices, and none of its words.
+  const signIn = await open('https://earth.example/sign-in');
+  await pasteOwn(await picker(signIn, videoHost), signIn);
+  await signIn.close();
+  // A new tab or one of Chrome's own pages can't show the panel, so Reader opens its own page.
+  for (const address of ['about:blank', 'chrome://version/', lulia + '/create']) {
+    const internal = await open(address);
+    const opening = context.waitForEvent('page');
+    await click(internal);
+    const own = await opening;
+    await own.waitForLoadState();
+    assert.equal(own.url(), 'chrome-extension://' + id + '/manual.html');
+    await pasteOwn(await picker(own, videoHost, '', true), own);
+    await Promise.all([own.close(), internal.close()]);
+  }
+  console.log('Passed the start panel on an empty page, a sign-in page, a blank tab, a Chrome page and Lulia.');
+
+  const storm = await open('https://earth.example/storm');
+  const both = await picker(storm, videoHost);
+  assert.ok(await both.query('.tabs button[data-action="article"][aria-pressed="true"]'));
+  assert.ok(await both.query('button[data-action="key_terms"]'));
+  await both.press('.tabs button[data-action="video"]');
+  assert.ok(await both.query('.tabs button[data-action="video"][aria-pressed="true"]'));
+  assert.equal(await both.query('button[data-action="key_terms"]'), 0);
+  await storm.close();
+  for (const [path, title, count] of [['/long', 'Rivers', 6], ['/plain', 'Rain', 6]]) {
+    const page = await open('https://www.earth.example' + path);
+    const cards = await picker(page, videoHost);
+    await cards.press('button[data-action="worksheet"]');
+    const opened = context.waitForEvent('page');
+    await cards.press('button.send');
+    const sent = await ticketOf(page, opened);
+    assert.equal(sent.title, title);
+    assert.equal(sent.blocks.length, count);
+    assert.ok(sent.blocks.reduce((total, block) => total + block.text.length, 0) <= 20000);
+    assert.ok(sent.blocks.every(block => Object.keys(block).join() === 'id,text'));
+    assert.doesNotMatch(JSON.stringify(sent), /SECRET|@|Teaching ideas/);
+    await page.close();
+  }
+  console.log('Passed an article with a video in it, a long article sent in part, and a page with no marked article.');
+
   const mixed = await open(practice + '/mixed');
   await mixed.evaluate(() => window.getSelection().selectAllChildren(document.querySelector('#practice td')));
   const reportCards = await picker(mixed, videoHost);
@@ -208,9 +272,11 @@ try {
   assert.ok(await videoTools.query('header svg.sky'));
   assert.ok(await videoTools.query('button[data-action="worksheet"] svg'));
   assert.ok(await videoTools.query('button[data-action="slide_deck"] svg'));
-  await videoTools.press('button[aria-label="Change source"]');
-  await videoTools.press('button[data-action="article"]');
+  await videoTools.press('.tabs button[data-action="article"]');
   assert.ok(await videoTools.query('[data-action="comprehension"]'));
+  await videoTools.press('button[aria-label="Change source"]');
+  await videoTools.press('.options button[data-action="lesson"]');
+  assert.ok(await videoTools.query('[data-action="lesson_plan"]'));
   await videoTools.press('button[aria-label="Close"]');
   await reading.waitForSelector(videoHost, { state: 'detached' });
   await reading.close();
@@ -242,6 +308,7 @@ try {
       }), id);
       const result = await claim(create);
       assert.equal(result?.kind, kind);
+      assert.deepEqual(cleanReaderSource(result), result, 'Lulia accepts the handoff');
       assert.equal(result.action, action);
       assert.doesNotMatch(JSON.stringify(result), /HIDDEN|IGNORE|SECRET/);
       if (kind === 'selection') assert.equal(result.blocks[0].text, 'Wetlands');
@@ -290,11 +357,11 @@ try {
   }
   console.log('Passed dismissal, score switching, keyboard clip choice, and single-use Create handoffs for embeds, title lookup, NASA and teacher notes.');
 
-  async function picker(page, host = 'lulia-score-table', action = 'import_scores') {
+  async function picker(page, host = 'lulia-score-table', action = 'import_scores', opened = false) {
     if (host === 'lulia-score-table') {
       const menu = await picker(page, videoHost);
       await menu.press('button[data-action="' + action + '"]');
-    } else await click(page);
+    } else if (!opened) await click(page);
     await page.waitForSelector(host, { state: 'attached' });
     const dom = await context.newCDPSession(page);
     async function query(selector) {

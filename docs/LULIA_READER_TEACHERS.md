@@ -2,7 +2,9 @@
 
 ## Choose a classroom activity
 
-These instructions cover Reader 1.5 when it’s available at your school. Install [Lulia Reader for Chrome](https://chromewebstore.google.com/detail/lulia-reader/mbhfognbencdgpilbniopckpbkcjpfeb), pin it, and sign in to Lulia in the same Chrome profile. Open the page you want to use and click the **three books** in Chrome’s toolbar. Reader shows the actions for that page. Check the source and class before continuing.
+These instructions cover Reader 1.6 when it’s available at your school. Install [Lulia Reader for Chrome](https://chromewebstore.google.com/detail/lulia-reader/mbhfognbencdgpilbniopckpbkcjpfeb), pin it, and sign in to Lulia in the same Chrome profile. Open the page you want to use and click the **three books** in Chrome’s toolbar. Reader shows the actions for that page. Check the source and class before continuing.
+
+**Reader always opens.** On a page it can’t use, such as a sign-in page, a new tab or a Google file, it reads nothing and offers four ways to start: **Type a topic**, **Paste a reading**, **Choose a PDF** or **Textbook lesson**. On an ordinary page where it finds no reading, highlight the text you want and click Reader again.
 
 | What you open | What you can do |
 | --- | --- |
@@ -16,7 +18,7 @@ These instructions cover Reader 1.5 when it’s available at your school. Instal
 
 ## Teach from a video
 
-Open the video on its original website. Start playback if the player has yet to appear. Pick the right clip when several appear. If a page also has a reading, **Change source** lets you switch sources.
+Open the video on its original website. Start playback if the player has yet to appear. Pick the right clip when several appear. If a page also has a reading, choose **Video** or **Article** at the top. A page that is mostly a reading opens as the article.
 
 For a supported public YouTube video or NASA SVS captions, check the selected source in Create. For other players you may be able to search for a public copy by title. Preview the match before selecting it. A player alone does not guarantee usable captions or access to the video. Some sites support only a topic you describe yourself. Lulia identifies those cases.
 
@@ -24,7 +26,7 @@ Leave the focus blank for the full available video. Choose a length and optional
 
 ## Use a reading or lesson
 
-- **Articles and highlights.** Highlight your passage before clicking Reader. Check exactly which paragraphs will travel to Lulia. Remove unnecessary text and student details. Share only materials you are authorized to use. Explanations and simplified drafts can be edited and copied. The thread retains the original draft.
+- **Articles and highlights.** For part of a page, highlight your passage before clicking Reader. Check exactly which paragraphs will travel to Lulia. A long article is listed by its own headings, and as many sections as fit are checked from the top. Uncheck those and check the part you want, up to 20,000 characters. A paragraph with a web address, an email or private-looking words is left out, and Reader says how many. In Lulia the text you checked shows as one line. Choose **Show** to see it again. Remove unnecessary text and student details. Share only materials you are authorized to use. Explanations and simplified drafts can be edited and copied. The thread retains the original draft.
 - **PDFs.** Choose an accessible file in Lulia, up to 20 MiB. Enter up to ten pages, for example 2, 5–7. A blank selection previews the first ten. Review or correct the extracted text. Unreadable or overlong pages are marked and excluded. You may paste a permitted excerpt with its page number. A selection can contain up to 20,000 characters. For a scan, use an accessible version or your own text.
 - **Textbooks.** On an HMH Ed lesson choose **Save this lesson** or make materials. For a whole program choose **Import lessons**. In the Student eBook choose **Import page references**. Check the saved program, lesson, objective and page references for the class. For another book, choose **Textbook lesson** in Change source and enter the lesson details. The lesson title or objective alone does not supply textbook text. You can add a permitted excerpt for manual lesson activities. Existing HMH contents and Student eBook imports remain available.
 - **Lesson plans.** Choose a weekday and lesson duration. Check the proposed lesson in Week Plan before approving. A Reader lesson cannot replace a week already built for that class.

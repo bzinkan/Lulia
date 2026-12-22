@@ -1,10 +1,12 @@
-# Reader 1.5 release checks
+# Reader 1.6 release checks
 
 The seven classroom menus use the ordered registry in `dashboard/src/lib/readerActions.mjs`. The extension runs only on the toolbar click. A visible player is a discovery result. Source review and generation are separate operations. The production Store ID is `mbhfognbencdgpilbniopckpbkcjpfeb`. Keep the separate browser assistant unchanged.
 
 ## Page recognition checks
 
-- Verify the three-book toolbar mark and Reader header match the current dashboard. On a mixed reading and video, switch with **Change source**. On HMH, check the visible lesson, program and eBook actions.
+- Verify the three-book toolbar mark and Reader header match the current dashboard. On a page with a reading and a video, expect **Article** and **Video** at the top. A reading of 1,500 characters or more comes first, except on a video’s own page. A highlight always comes first. On HMH, check the visible lesson, program and eBook actions.
+- Every click opens a panel and no click ends in a question mark. Check a page with nothing to read, a visible sign-in box, a Google file, a new tab, a Chrome page, a local file and Lulia itself. Expect Type a topic, Paste a reading, Choose a PDF and Textbook lesson, with none of the page’s words. Where the panel cannot appear, Reader’s own page opens instead. A sign-in box the page never shows must not close a public article.
+- On a long article check that sections from the top are checked up to 20,000 characters and 200 paragraphs, that going over is refused in the panel, and that only paragraph numbers and text are sent. Check a page with no marked article and a site whose address starts with `www.`. Lulia refuses a source name with `www.` in it, so Reader leaves it off. The smoke test puts every handoff through Lulia’s own receiving code.
 - On OptionC My Classes, expect directions to Gradebook. After **Go**, verify that Reader recognizes a loaded gradebook without asking for columns. Check the selected class, assignment count and review of names and assignments in Lulia. On Assignment Grades only offer filling on an editable form.
 - On a non-vendor results report, verify a single clear assignment needs no column choices. Test two assignments, percentages, unknown totals and a partial roster. A directory, an empty report or a sign-in form must never offer a grade transfer. Try replacing the original report before sending.
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Reader 1.6.0** (2026-12-22). Every click on Lulia Reader opens a panel. On a page it can't use, it offers a topic, a pasted reading, a PDF or a textbook lesson. An article opens as an article even with a video in it, with Article and Video at the top. A long article is chosen by its own headings, up to 20,000 characters, and one private paragraph no longer hides the rest. Pages with no marked article, such as NOAA's, are read too. Articles and highlights from sites whose address starts with www. reach Lulia; before, Lulia said the selection had expired. In Create, text already checked in Reader shows as one line with Show. No new permission, and nothing new is sent.
+
 - **Review and accessibility checks** (2026-12-21). Check all three homepage preview modes with the keyboard and confirm that closing the preview returns focus. Record Moodle mobile submissions and grade corrections with two fictional learners.
 
 - **Math planning** (2026-12-21). See numbered Minnesota K–8 benchmarks and the missing Wisconsin sixth-grade fraction standard. Skip verified “Not applicable” entries on new Wisconsin math lists. Saved selections keep their original IDs.

@@ -2,21 +2,21 @@
 export function classroomPicker(assets, registry) {
   const originalUrl = location.href;
   const page = new URL(originalUrl);
-  const { discover, sensitive, restricted } = videoDiscovery();
+  const { discover, videoPage, sensitive, restricted } = videoDiscovery();
   globalThis.luliaCloseVideoPicker?.();
   globalThis.luliaCloseScoreTable?.();
   const manual = page.protocol === 'chrome-extension:';
   const vendor = /(^|\.)(ixl|optionc|hmhco)\.com$/i.test(page.hostname);
   const clips = vendor || manual ? [] : discover();
+  const videoFirst = !vendor && !manual && (videoPage() || clips.some(clip => clip.data.kind === 'nasa'));
   // Only offer a saved highlight if the current page still permits reading. A
   // new selection is a change of source, even if the old range still exists.
   const scan = saved => detectContext(page, sensitive, restricted, clips, () => {
     const selection = document.getSelection?.();
     if (saved?.unchanged && (!selection?.rangeCount || selection.isCollapsed)) return { selection: saved };
     return readingSource();
-  });
+  }, videoFirst);
   let contexts = scan();
-  if (!contexts.length) return 'no-video';
   let context = contexts[0];
   const previous = document.activeElement;
   const host = document.createElement('lulia-video-picker');
@@ -111,11 +111,30 @@ export function classroomPicker(assets, registry) {
     node('span', label, el);
     return el;
   }
-  const labels = { article: 'Article', video: 'Video', selection: 'Highlighted text', lesson: 'Textbook lesson', pdf: 'Choose a PDF' };
-  const switches = contexts.length === 1 ? [] : contexts.map(target => tool(labels[target.kind] || 'Current source', target.kind, () => {
+  function label(target) {
+    if (target.kind === 'article') return target.blocks.length ? 'Article' : 'Paste a reading';
+    if (target.kind === 'selection') return target.attribution ? 'Highlighted text' : 'Paste a passage';
+    return { video: 'Video', lesson: 'Textbook lesson', pdf: 'Choose a PDF', start: 'All choices' }[target.kind] || 'Current source';
+  }
+  function use(target) {
     context = target;
     reset();
-  }));
+  }
+  // Two or more sources found on this page stay in sight. Everything else is behind Change source.
+  const found = contexts.filter(target => target.blocks.length || target.kind === 'video');
+  const tabbed = found.length > 1 ? found : [];
+  const others = contexts.filter(target => !tabbed.includes(target));
+  const switches = contexts.length === 1 ? [] : others.map(target => tool(label(target), target.kind, () => use(target)));
+  const tabs = node('div', '', header, 'tabs');
+  tabs.hidden = !tabbed.length;
+  tabs.setAttribute('role', 'group');
+  tabs.setAttribute('aria-label', 'On this page');
+  const tabButtons = tabbed.map(target => {
+    const el = button(tabs, label(target), () => { if (context !== target) use(target); });
+    el.textContent = label(target);
+    el.setAttribute('data-action', target.kind);
+    return el;
+  });
   function showTools(open) {
     options.hidden = !open;
     more.setAttribute('aria-expanded', String(open));
@@ -245,15 +264,10 @@ export function classroomPicker(assets, registry) {
       footer.textContent = 'To fill grades in OptionC, open an assignment with “grade it”.';
     }
     const entries = (registry[context.kind] || []).filter(([id]) => !context.only || id === context.only);
-    actions.hidden = entries.length === 0;
+    const starting = context.kind === 'start';
+    actions.hidden = entries.length === 0 && !starting;
     actions.className = 'actions ' + context.kind;
-    cards = entries.map(([id, label, hint, image]) => {
-      if (id === 'import_grades') {
-        label = 'Review in Lulia';
-        hint = 'Check the class and assignments before importing';
-      }
-      if (id === 'fill_grades') hint = 'Paste scores from Lulia and review changes';
-      const el = button(actions, label, () => context.blocks.length ? preview(id, label) : submit(id));
+    function dress(el, id, title, hint, image) {
       el.setAttribute('data-action', id);
       const art = assets.icons?.[image];
       if (art?.startsWith('data:')) {
@@ -261,57 +275,160 @@ export function classroomPicker(assets, registry) {
         img.alt = '';
         img.src = art;
       } else graphic(el, art);
-      node('strong', label, el);
+      node('strong', title, el);
       const desc = node('span', hint, el);
       desc.id = id + '-hint';
       el.setAttribute('aria-describedby', desc.id);
       return el;
+    }
+    if (starting) {
+      // A topic needs nothing from Reader, so this is a plain link to Create.
+      const topic = link(actions, '', 'https://lulialessonlab.com/create', true);
+      topic.className = 'card';
+      topic.addEventListener('click', event => { if (event.isTrusted) setTimeout(close); });
+      dress(topic, 'topic', 'Type a topic', 'Lulia writes it for you', 'lightbulb.png');
+      const pick = (kind, title, hint, image) =>
+        dress(button(actions, title, () => use(contexts.find(target => target.kind === kind)), 'card'), 'use-' + kind, title, hint, image);
+      cards = [pick('article', 'Paste a reading', 'Text you may use', 'book.png'),
+        pick('pdf', 'Choose a PDF', 'From this computer', 'document.png'),
+        pick('lesson', 'Textbook lesson', 'Enter its details', 'planner.png')];
+      preferred = topic;
+    } else cards = entries.map(([id, title, hint, image]) => {
+      if (id === 'import_grades') {
+        title = 'Review in Lulia';
+        hint = 'Check the class and assignments before importing';
+      }
+      if (id === 'fill_grades') hint = 'Paste scores from Lulia and review changes';
+      return dress(button(actions, title, () => context.blocks.length ? preview(id, title) : submit(id), 'card'), id, title, hint, image);
     });
-    switches.forEach((button, i) => { button.hidden = contexts[i] === context; });
-    more.hidden = !switches.some(el => !el.hidden);
+    switches.forEach((button, i) => { button.hidden = others[i] === context; });
+    tabButtons.forEach((button, i) => { button.setAttribute('aria-pressed', String(tabbed[i] === context)); });
+    // The start panel already shows every choice.
+    source.className = starting ? 'why' : '';
+    more.hidden = starting || !switches.some(el => !el.hidden);
     if (select) select.hidden = context.kind !== 'video';
     render();
     if (focus) (preferred || (select && !select.hidden ? select : cards[0]) || cancel).focus({ preventScroll: true });
   }
 
-  function preview(id, label) {
+  // One handoff holds 20,000 characters in up to 200 paragraphs.
+  const size = blocks => blocks.reduce((total, block) => total + block.text.length, 0);
+  const fits = blocks => size(blocks) <= 20000 && blocks.length <= 200;
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+  // Paragraphs under the page's own headings, in order.
+  function sections(blocks) {
+    const groups = [];
+    for (const block of blocks) {
+      const title = block.section || '';
+      if (!groups.length || groups.at(-1).title !== title) groups.push({ title, blocks: [] });
+      groups.at(-1).blocks.push(block);
+    }
+    return groups;
+  }
+
+  // Whole sections from the top. If the first is already too long, its first paragraphs.
+  function opening(groups) {
+    let taken = [];
+    for (const group of groups) {
+      if (fits(taken.concat(group.blocks))) { taken = taken.concat(group.blocks); continue; }
+      for (const block of taken.length ? [] : group.blocks) {
+        if (!fits(taken.concat(block))) break;
+        taken.push(block);
+      }
+      break;
+    }
+    return taken;
+  }
+
+  function preview(id, title) {
     actions.hidden = true;
     primary.hidden = footer.hidden = true;
     review.textContent = '';
     review.hidden = false;
-    node('strong', label + ' · Review text', review);
+    const { blocks, left, cut } = context;
+    const groups = sections(blocks);
+    const whole = fits(blocks);
+    const ticked = whole ? blocks : opening(groups);
+    node('strong', title + ' · Review text', review);
     node('p', 'Send only the checked text and source shown above. Leave out student information and use text you may share.', review);
+    if (!whole) {
+      const full = groups.filter(group => group.blocks.every(block => ticked.includes(block))).length;
+      node('p', 'This reading is long. The first ' + (full && groups.length > 1
+        ? (full === 1 ? 'section is' : full + ' of ' + groups.length + ' sections are') : plural(ticked.length, 'paragraph') + (ticked.length === 1 ? ' is' : ' are'))
+        + ' checked. Choose the part you want.', review);
+    }
+    if (left) node('p', plural(left, 'paragraph') + ' with a web address, an email or private-looking words ' + (left === 1 ? 'was' : 'were') + ' left out.', review);
+    if (cut) node('p', 'The end of this very long page is not listed. Highlight it on the page to use it.', review);
     const list = node('div', '', review, 'passages');
-    const inputs = context.blocks.map(block => {
-      const line = node('label', '', list);
+    const boxes = new Map();
+    const heads = [];
+    function check(parent, text, checked, className = '') {
+      const line = node('label', '', parent, className);
       const checkbox = node('input', '', line);
       checkbox.type = 'checkbox';
-      checkbox.checked = true;
-      node('span', block.id + '. ' + block.text, line);
+      checkbox.checked = checked;
+      node('span', text, line);
       return checkbox;
-    });
+    }
+    for (const group of groups) {
+      let parent = list;
+      if (groups.length > 1) {
+        const head = check(list, (group.title || 'Beginning') + ' · ' + plural(group.blocks.length, 'paragraph'), false, 'section');
+        head.addEventListener('change', () => {
+          for (const block of group.blocks) boxes.get(block).checked = head.checked;
+          count();
+        });
+        heads.push([head, group]);
+        // A long reading is chosen by its headings, with the words one click away.
+        if (!whole) {
+          parent = node('details', '', list);
+          node('summary', 'Show the text', parent);
+        }
+      }
+      for (const block of group.blocks) {
+        const checkbox = check(parent, block.id + '. ' + block.text, ticked.includes(block));
+        checkbox.addEventListener('change', count);
+        boxes.set(block, checkbox);
+      }
+    }
+    const chosen = () => blocks.filter(block => boxes.get(block).checked);
+    const total = node('p', '', review, 'total');
+    total.setAttribute('role', 'status');
+    function count() {
+      for (const [head, group] of heads) {
+        const on = group.blocks.filter(block => boxes.get(block).checked).length;
+        head.checked = on === group.blocks.length;
+        head.indeterminate = on > 0 && !head.checked;
+      }
+      error.textContent = '';
+      total.textContent = whole ? '' : size(chosen()).toLocaleString('en-US') + ' of 20,000 characters checked';
+    }
+    count();
     const send = button(review, 'Review in Lulia', () => {
-      const selected = context.blocks.filter((_, i) => inputs[i].checked);
+      const selected = chosen();
       if (!selected.length) { error.textContent = 'Choose at least one passage.'; return; }
-      return submit(id, selected);
+      if (!fits(selected)) { error.textContent = 'That is more than Lulia can use at once. Uncheck a part of it.'; return; }
+      return submit(id, selected.map(block => ({ id: block.id, text: block.text })));
     }, 'send');
     send.textContent = 'Review in Lulia';
     const back = button(review, 'Back', () => reset(), 'back');
     back.textContent = 'Back';
-    inputs[0].focus();
+    (heads[0]?.[0] || boxes.get(blocks[0])).focus();
   }
 
   function render() {
     const data = clips[index]?.data;
     if (select) select.disabled = pending;
     more.disabled = cancel.disabled = pending;
+    for (const tab of tabButtons) tab.disabled = pending;
     if (primary.firstElementChild?.tagName === 'BUTTON') primary.firstElementChild.disabled = pending;
     for (const card of cards) card.disabled = pending || (context.kind === 'video' && !data);
     if (context.kind !== 'video') {
       name.textContent = name.title = context.title;
       name.className = name.textContent.length > 60 ? 'long' : '';
       source.textContent = pending ? (context.only === 'fill_grades' ? 'Opening grade review…' : context.kind === 'report' && !context.vendor ? 'Checking scores…' : 'Opening Lulia…') : context.hint || context.attribution
-        + (context.blocks.length ? ' · ' + context.blocks.length + (context.blocks.length === 1 ? ' passage' : ' passages') : '');
+        + (context.blocks.length ? ' · ' + plural(context.blocks.length, context.kind === 'article' ? 'paragraph' : 'passage') : '');
       return;
     }
     name.textContent = data ? displayTitle(data, index) : clips.length + ' videos on this page';

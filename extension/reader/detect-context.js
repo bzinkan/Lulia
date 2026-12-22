@@ -1,6 +1,6 @@
 // Classify locally before considering a selection or article. Only inspect a possible
 // score when headings alone cannot distinguish a subject from a roster field.
-export function detectContext(url, sensitive, restricted, clips, reading) {
+export function detectContext(url, sensitive, restricted, clips, reading, videoFirst = false) {
   const on = host => url.hostname === host || url.hostname.endsWith('.' + host);
   const shown = el => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
     && !el.closest('[hidden],[inert],[aria-hidden="true"]');
@@ -10,9 +10,17 @@ export function detectContext(url, sensitive, restricted, clips, reading) {
   const lesson = option('lesson', 'Textbook lesson', '', { hint: 'Enter lesson details in Lulia' });
   const article = option('article', 'Use your own reading', '', { hint: 'Paste a passage in Lulia' });
   const passage = option('selection', 'Use your own passage', '', { hint: 'Paste a passage in Lulia' });
-  const manual = [pdf, article, lesson, passage];
-  if (url.protocol === 'chrome-extension:') return manual;
-  if (url.protocol !== 'https:' || url.username || url.password || document.querySelector?.('input[type="password"]')) return [];
+  // Every click gets a panel. These choices need nothing from the page.
+  const own = [article, pdf, lesson];
+  const start = hint => [option('start', 'What would you like to use?', '', { hint }), ...own];
+  if (url.protocol === 'chrome-extension:') {
+    if (url.hash === '#pdf') return [pdf, article, lesson, passage];
+    return start(url.hash === '#blocked' ? 'Chrome kept Reader off that page.' : 'Lulia reads nothing until you choose.');
+  }
+  // Many public pages carry a sign-in box they never show. Only one the teacher can see makes this a sign-in page.
+  if (url.protocol !== 'https:' || url.username || url.password || all('input[type="password"]').length) {
+    return start('This page stays private. Nothing on it goes to Lulia.');
+  }
   const guide = (title, attribution, help, extras = {}) => [option('guide', title, attribution, { help, ...extras })];
   if (on('ixl.com')) {
     if (!url.port && /^\/analytics\/score-grid(?:\/|$)/.test(url.pathname)) {
@@ -134,17 +142,22 @@ export function detectContext(url, sensitive, restricted, clips, reading) {
   });
   if (report) return [option('report', 'Student scores', 'Check one assignment before sharing')];
   if (school || (tables.length && (sensitive || resultsPage))) {
-    return guide('Open a score report', 'No clear student scores here',
-      'Open an assignment or results page showing student names and scores, then click Reader again. You can also import an exported file.', { file: true });
+    return [...guide('Open a score report', 'No clear student scores here',
+      'Open an assignment or results page showing student names and scores, then click Reader again. You can also import an exported file.', { file: true }), ...own];
   }
-  if (document.contentType === 'application/pdf' || /\.pdf$/i.test(url.pathname) || all('embed[type="application/pdf"]').length) return manual;
+  if (document.contentType === 'application/pdf' || /\.pdf$/i.test(url.pathname) || all('embed[type="application/pdf"]').length) return [pdf, article, lesson, passage];
   const video = clips.length ? [option('video', 'Video')] : [];
-  if (sensitive || restricted || on('youtube.com') || on('youtu.be')) return video;
+  if (video.length && (sensitive || restricted || on('youtube.com') || on('youtu.be'))) return video;
+  if (on('docs.google.com') || on('drive.google.com')) {
+    return start('Reader can’t open Google files yet. Paste the text or save it as a PDF.');
+  }
+  if (sensitive) return start('This page stays private. Nothing on it goes to Lulia.');
+  if (on('youtube.com') || on('youtu.be')) return start('Open one video and click Reader again, or start here.');
+  if (restricted) return start('Reader can’t use this site’s text. Start with your own.');
   const { selection, article: story } = reading();
-  const choices = [selection, ...video, story].filter(Boolean);
+  // A page that is mostly a reading opens as one, even with a clip in it. A video's own page stays a video.
+  const long = !videoFirst && story?.blocks.reduce((size, block) => size + block.text.length, 0) >= 1500;
+  const choices = (long ? [selection, story, ...video] : [selection, ...video, story]).filter(Boolean);
   if (choices.length) return [...choices, lesson, pdf];
-  if (tables.length) return guide('Choose a teaching source', 'No score report detected',
-    'Open a student score report, a video or an article. You can also highlight a passage to use in Lulia.');
-  if (all('main,article').length) return [article, passage, lesson, pdf];
-  return [];
+  return start('No reading found. Highlight the text you want and click Reader again, or start here.');
 }

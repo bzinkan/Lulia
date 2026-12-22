@@ -3,6 +3,7 @@ import { bundlePicker } from '../reader/bundle-picker.mjs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { parseHtml } from './miniDom.mjs';
+import { equip } from './readingDom.mjs';
 
 const picker = new vm.Script(bundlePicker({}));
 const first = 'aB9cD-e_fGH';
@@ -13,7 +14,7 @@ const native = '<video src="https://cdn.example/clip.mp4?token=private"></video>
 
 // Supply only the DOM features used for discovery and local interaction. No media,
 // cross-origin frames, network, extension storage or report data are available.
-function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}], highlight = '') {
+function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}], highlight = '', reading = false) {
   const document = parseHtml('<html><head>' + head + '</head><body>' + body + '</body></html>');
   const location = new URL(href);
   const messages = [];
@@ -53,6 +54,7 @@ function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}]
       return { nextNode() { const value = next; next = null; return value; } };
     };
   }
+  if (reading) equip(document);
   const controls = [];
   function create(tag) {
     const element = {
@@ -83,14 +85,30 @@ function fixture(href, body = '', head = '<title>Clouds</title>', replies = [{}]
   assert.equal(messages.length, 0);
   const get = tag => controls.find(c => c.tag === tag);
   const button = label => controls.find(c => c.tag === 'button' && c['aria-label'] === label);
+  const card = label => controls.find(c => c.className === 'card' && c['aria-label'] === label);
   const click = (label = 'Worksheet', isTrusted = true) => button(label).click({ isTrusted });
   const choose = index => {
     const select = get('select');
     select.value = String(index);
     select.change({ isTrusted: true });
   };
-  return { document, result, messages, location, elements, controls, get, button, click, choose };
+  return { document, result, messages, location, elements, controls, get, button, card, click, choose };
 }
+
+// Every click opens a panel. On a page Reader can't use it holds only choices that need nothing from the page.
+function startsFresh(page, message) {
+  assert.equal(page.result, 'video-ready', message);
+  assert.equal(page.button('Worksheet'), undefined, message);
+  for (const choice of ['Paste a reading', 'Choose a PDF', 'Textbook lesson']) assert.ok(page.card(choice), message);
+  assert.equal(page.get('a').href, 'https://lulialessonlab.com/create');
+  assert.equal(page.get('h2').textContent, 'What would you like to use?');
+  assert.equal(page.messages.length, 0);
+}
+const signInBox = document => {
+  const before = document.querySelectorAll;
+  document.querySelectorAll = selector => selector.includes('password')
+    ? [{ checkVisibility: () => true, closest: () => null }] : before.call(document, selector);
+};
 
 test('direct YouTube URLs ignore other players and send only the selected ID after trusted consent', async () => {
   for (const url of [watch + '&t=45', 'https://youtu.be/' + first + '?si=never-send',
@@ -111,7 +129,7 @@ test('direct YouTube URLs ignore other players and send only the selected ID aft
 test('unrelated links, malformed URLs, hidden, ad and recommendation players leave other Reader tools alone', () => {
   for (const url of [watch + '&v=' + second, watch + '9', 'https://notyoutube.com/watch?v=' + first,
     'https://youtube.com.evil.example/watch?v=' + first, 'https://youtube.com:8080/watch?v=' + first]) {
-    assert.equal(fixture(url).result, 'no-video');
+    startsFresh(fixture(url), url);
   }
   for (const html of ['<a href="' + watch + '">Watch</a>', '<aside>' + embed(first) + '</aside>',
     '<div hidden>' + embed(first) + '</div>', '<div aria-hidden="true">' + native + '</div>',
@@ -119,8 +137,7 @@ test('unrelated links, malformed URLs, hidden, ad and recommendation players lea
     '<iframe src="https://evil.example/ad" data-src="' + watch + '"></iframe>',
     '<script>window.fake = "' + watch + '"</script>']) {
     const page = fixture('https://teacher.example/biology', html);
-    assert.equal(page.result, 'no-video');
-    assert.equal(page.controls.length, 0);
+    startsFresh(page, html);
   }
 });
 
@@ -182,7 +199,7 @@ test('deferred players identify one exact video, including when a matching ifram
     assert.equal(page.messages[0].selection.videoId, first);
     const loaded = fixture('https://earth.example/ocean', player + embed(first));
     assert.equal(loaded.get('select'), undefined);
-    assert.equal(fixture('https://earth.example/ocean', player.replace(first, 'bad')).result, 'no-video');
+    startsFresh(fixture('https://earth.example/ocean', player.replace(first, 'bad')));
   }
 });
 
@@ -195,8 +212,8 @@ test('one declared VideoObject can identify a creator’s clip, without sending 
   assert.deepEqual(page.messages[0].selection, {
     kind: 'youtube', videoId: first, title: 'Ocean life', publisher: 'YouTube', format: 'worksheet',
   });
-  assert.equal(fixture(site, schema([item, item])).result, 'no-video');
-  assert.equal(fixture(site, schema({ ...item, '@type': 'Article' })).result, 'no-video');
+  startsFresh(fixture(site, schema([item, item])));
+  startsFresh(fixture(site, schema({ ...item, '@type': 'Article' })));
   const unnamed = fixture(site, native);
   await unnamed.click();
   assert.deepEqual(unnamed.messages[0].selection, {
@@ -377,9 +394,9 @@ test('selections expire if a nested source or public player metadata changes', a
 
 test('YouTube playlists and channel placeholders never become single-video IDs', () => {
   for (const path of ['videoseries?list=PLabc', 'live_stream?channel=UCabc']) {
-    assert.equal(fixture('https://www.youtube.com/embed/' + path).result, 'no-video');
+    startsFresh(fixture('https://www.youtube.com/embed/' + path));
     const page = fixture('https://example.org/', '<iframe src="https://www.youtube.com/embed/' + path + '"></iframe>');
-    assert.equal(page.result, 'no-video');
+    startsFresh(page);
   }
 });
 
@@ -407,7 +424,7 @@ test('the video quiz card passes only the chosen clip and quiz format', async ()
 
 test('an open video picker stops when the page becomes a sign-in screen or report', async () => {
   const signIn = fixture('https://earth.example/moon', embed(first));
-  signIn.document.querySelector = sel => sel.includes('password') ? {} : null;
+  signInBox(signIn.document);
   await signIn.click();
   assert.equal(signIn.messages.length, 0);
   const report = fixture('https://earth.example/moon', embed(first) + '<table hidden><tr><th>Student</th></tr></table>');
@@ -430,7 +447,7 @@ test('a reviewed highlight survives a focus-cleared selection only on a still-el
       undefined, [{}], 'Water evaporates.');
     await page.click('Explain');
     page.document.getSelection = () => ({rangeCount:0, isCollapsed:true});
-    if (state === 'password') page.document.querySelector = sel => sel.includes('password') ? {} : null;
+    if (state === 'password') signInBox(page.document);
     if (state === 'report') delete page.elements.find(el => el.tagName === 'TABLE').attributes.hidden;
     if (state === 'pdf') page.document.contentType = 'application/pdf';
     await page.click('Review in Lulia');
@@ -499,4 +516,90 @@ test('HMH program import remains available from the teacher home page', async ()
     await page.click('Import lessons');
     assert.deepEqual(page.messages, [{type:'reader-vendor', action:'hmh'}]);
   }
+});
+
+const sentence = 'Water moves between the sea, the sky and the land. ';
+const prose = (length, tag = 'p') => '<' + tag + '>' + sentence.repeat(Math.ceil(length / sentence.length)).slice(0, length - 1) + '.</' + tag + '>';
+const shown = page => page.controls.filter(c => c.tag === 'button' && c['aria-pressed']).map(c => [c.textContent, c['aria-pressed']]);
+const read = (href, body, head) => fixture(href, body, head, [{}], '', true);
+
+test('private and empty pages open the start panel and say why, with nothing taken from the page', async () => {
+  for (const [href, body, reason] of [
+    ['https://earth.example/welcome', '<input type="password"><main>' + prose(1800) + '</main>', /stays private/],
+    ['https://classroom.earth.example/', '<main>' + prose(1800) + '</main>', /stays private/],
+    ['https://docs.google.com/presentation/d/abc/edit', '<main>' + prose(1800) + '</main>', /Google files/],
+    ['https://www.khanacademy.org/math', '<main>' + prose(1800) + '</main>', /this site’s text/],
+    ['https://www.youtube.com/', '', /Open one video/],
+    ['https://earth.example/', '<main><a href="/one">One</a></main>', /Highlight the text/],
+  ]) {
+    const page = read(href, body);
+    startsFresh(page, href);
+    assert.match(page.get('small').textContent, reason);
+    assert.ok(!page.controls.some(c => /Water moves/.test(c.textContent ?? '')), href);
+    // The panel's own choices are not listed a second time.
+    assert.equal(page.button('Change source').hidden, true);
+    await page.card('Paste a reading').click({ isTrusted: true });
+    await page.click('Reading check');
+    assert.deepEqual(page.messages, [{ type: 'reader-source-select', selection: {
+      kind: 'article', action: 'comprehension', title: 'Use your own reading', attribution: '', blocks: [],
+    } }], href);
+  }
+});
+
+test('a sign-in box the teacher cannot see does not close a public page', () => {
+  const page = read('https://earth.example/rain', '<div hidden><input type="password"></div><main>' + prose(1800) + '</main>');
+  assert.equal(page.get('h2').textContent, 'Clouds');
+  assert.ok(page.button('Reading check'));
+});
+
+test('a long reading comes before a video in it, and both stay one click away', async () => {
+  const both = embed(first) + '<main>' + prose(900) + prose(900) + '</main>';
+  const page = read('https://earth.example/rain', both);
+  assert.deepEqual(shown(page), [['Article', 'true'], ['Video', 'false']]);
+  assert.ok(page.button('Reading check'));
+  await page.click('Video');
+  assert.deepEqual(shown(page), [['Article', 'false'], ['Video', 'true']]);
+  await page.click('Quiz');
+  assert.equal(page.messages[0].selection.videoId, first);
+  // Too little to read, or a page that is itself a video, still opens as the video.
+  assert.deepEqual(shown(read('https://earth.example/rain', embed(first) + '<main>' + prose(900) + '</main>')), [['Video', 'true'], ['Article', 'false']]);
+  assert.deepEqual(shown(read('https://earth.example/rain', both, '<title>Clouds</title><meta property="og:type" content="video.other">')),
+    [['Video', 'true'], ['Article', 'false']]);
+  assert.deepEqual(shown(read('https://earth.example/rain', '<main>' + prose(1800) + '</main>')), []);
+});
+
+test('a long article starts with the sections that fit and never sends more than one handoff holds', async () => {
+  const part = name => '<h2>' + name + '</h2>' + prose(3000) + prose(3000);
+  const page = read('https://earth.example/rain', '<main>' + ['Clouds', 'Rain', 'Rivers', 'Seas', 'Ice'].map(part).join('') + '</main>');
+  await page.click('Worksheet');
+  assert.ok(page.controls.some(c => c.textContent === 'This reading is long. The first 3 of 5 sections are checked. Choose the part you want.'));
+  const boxes = page.controls.filter(c => c.type === 'checkbox');
+  assert.equal(boxes.length, 15);
+  assert.deepEqual(boxes.map(box => Number(box.checked)), [1,1,1, 1,1,1, 1,1,1, 0,0,0, 0,0,0]);
+  const status = () => page.controls.findLast(c => c.role === 'status').textContent;
+  assert.equal(status(), '18,000 of 20,000 characters checked');
+  boxes[9].checked = true;
+  boxes[9].change();
+  assert.deepEqual([boxes[10].checked, boxes[11].checked], [true, true]);
+  await page.click('Review in Lulia');
+  assert.equal(page.messages.length, 0);
+  assert.match(page.controls.find(c => c.role === 'alert').textContent, /more than Lulia can use/);
+  boxes[0].checked = false;
+  boxes[0].change();
+  boxes[4].checked = false;
+  boxes[4].change();
+  assert.deepEqual([boxes[3].checked, boxes[3].indeterminate], [false, true]);
+  await page.click('Review in Lulia');
+  const { blocks } = page.messages[0].selection;
+  assert.deepEqual(blocks.map(block => block.id), [4, 5, 6, 7, 8]);
+  for (const block of blocks) assert.deepEqual(Object.keys(block), ['id', 'text']);
+  assert.equal(blocks.reduce((total, block) => total + block.text.length, 0), 15000);
+});
+
+test('one very long section starts with the paragraphs that fit', async () => {
+  const page = read('https://earth.example/rain', '<main>' + prose(9000).repeat(3) + '</main>');
+  await page.click('Worksheet');
+  assert.ok(page.controls.some(c => c.textContent === 'This reading is long. The first 2 paragraphs are checked. Choose the part you want.'));
+  await page.click('Review in Lulia');
+  assert.deepEqual(page.messages[0].selection.blocks.map(block => block.id), [1, 2]);
 });
