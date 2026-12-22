@@ -191,3 +191,26 @@ test('page references distinguish non-objectives, later grades and inconsistent 
     assert.equal(standardCheck({ ...review, status }, '3.W.9'), '');
   }
 });
+
+test('compare only distinct physical pages within the same unchecked state PDF', () => {
+  const url = 'https://example.org/standards.pdf?edition=1#page=37';
+  const review = { status: 'unverified', key: 'SD/6/ELA' };
+  const withPage = (compare_page, link = url, status = review.status) => stateGuidance({
+    ...review, status, agency_note: { note: 'Check the printed number.', url: link, compare_page },
+  });
+  for (const status of ['unverified', 'ambiguous']) {
+    const guide = withPage(31, url, status);
+    assert.equal(guide.label, 'Open PDF page 37');
+    assert.equal(guide.compareUrl, 'https://example.org/standards.pdf?edition=1#page=31');
+    assert.equal(guide.compareLabel, 'Compare page 31');
+  }
+  for (const page of [37, 0, -1, 0.5, '31', 'https://example.com', NaN, null]) {
+    assert.equal(withPage(page).compareUrl, undefined);
+  }
+  for (const link of ['https://example.org/path', url.split('#')[0], url + '&s=0', url.replace('.pdf', '.html')]) {
+    assert.equal(withPage(31, link).compareUrl, undefined);
+  }
+  assert.equal(withPage(31, url, 'national_fallback').compareUrl, undefined);
+  assert.equal(withPage(31, 'javascript:alert(1)'), null);
+  assert.equal(withPage(31, url, 'verified'), null);
+});

@@ -1,11 +1,11 @@
-"""Official next steps for lists that have no selectable state copy."""
+"""Grade-specific links for missing, disputed or unchecked state lists."""
 from functools import lru_cache
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS
-from src.lms_agents.tools.standards_sources import REFERENCE
+from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE
 
 EXCEPTIONS = Path(__file__).resolve().parents[1] / "config" / "standards_exceptions"
 GRADES = ("K", *(str(n) for n in range(1, 13)))
@@ -28,6 +28,50 @@ def exceptions(directory=EXCEPTIONS):
                     raise ValueError(f"Duplicate, indexed or invalid exception {key}")
                 result[key] = row
     return result
+
+
+# The files are pinned for other grades. A printed error or a course boundary
+# still prevents comparison here. Give teachers the physical pages to inspect.
+_OREGON_SECONDARY = (107, 106, "Oregon prints 11-12.RL.9 in both reading tables. Check which text type you need.")
+_KANSAS_COURSES = (63, 62, "Check your math course and sequence. Some standards span several years or apply to every course.")
+_CHECK_PAGES = {
+    "or-ela-2019": {
+        "2": (34, 29, "Oregon prints K.L.2 under grade 2 and prints the phonics code as 2RF.3a. Check both labels."),
+        "5": (58, 57, "Oregon prints 5.RL.9 for both informational text and literature. Check the task before selecting."),
+        "11": _OREGON_SECONDARY,
+        "12": _OREGON_SECONDARY,
+    },
+    "sd-ela": {
+        "6": (37, 31, "South Dakota prints 5.RI.5 between 6.RI.4 and 6.RI.6. Check the grade 5 entry before using it."),
+    },
+    "tn-ela-2019": {
+        "K": (7, None, "Tennessee prints 2.F.L.PC.1 in the kindergarten row. Check the grade and code with your school."),
+        "1": (35, None, "The sentence for 1.RI.CS.6 ends mid-phrase. Check your school’s full wording."),
+        "3": (36, None, "The last line of 3.RI.IKI.7 is clipped. Check the full wording before using it."),
+        "4": (36, 9, "Check the ending of 4.RI.IKI.7. The phonics table also prints 5.FL.PWR.3 in both grades 4 and 5."),
+        "5": (61, 9, "Check the last line of 5.W.TTP.3. The phonics table prints 5.FL.PWR.3 in both grades 4 and 5."),
+        "6": (34, 38, "Check the ending of 6.RL.CS.5 and the wording of 6.RI.IKI.8 against your school’s copy."),
+        "7": (36, None, "The last word of 7.RL.IKI.7 is clipped. Check your school’s full wording."),
+    },
+    "al-social-2024": {
+        "12": (116, 122, "United States Government and Economics both start at 1. Check the course before choosing a code."),
+    },
+    "ks-math-2025": {grade: _KANSAS_COURSES for grade in ("9", "10", "11")},
+}
+
+
+def _check_pages(state, grade, subject):
+    if (state, grade, subject) in REFERENCE:
+        return None
+    for name, grades in _CHECK_PAGES.items():
+        publication = PUBLICATIONS[name]
+        if publication.state == state and publication.subject == subject and grade in grades:
+            page, other, note = grades[grade]
+            guide = {"url": f"{publication.url}#page={page}", "note": note}
+            if other is not None:
+                guide["compare_page"] = other
+            return guide
+    return None
 
 
 # A link alone confers no verification. Show it only where the picker has no state list.
@@ -82,8 +126,8 @@ def agency_note(state, grade, subject, status):
         return None
     if record := _notes().get((state, grade, subject)):
         return {"url": record["agency_url"], "note": record["reason"]}
-    if status not in {"unavailable", "national_fallback"}:
-        return None
+    if status in {"ambiguous", "unverified"}:
+        return _check_pages(state, grade, subject)
     if subject == "ELA" and state in _ELA_PAGES:
         return _ela_guide(state, grade)
     if url := _GUIDES.get((state, subject)):

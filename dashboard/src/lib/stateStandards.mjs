@@ -111,6 +111,18 @@ export function stateGuidance(review) {
   const url = sourceLink(hint?.url);
   if (url && typeof hint.note === 'string' && hint.note.trim() && review.key?.split('/').length === 3) {
     const guide = { url, label: 'Open state guidance', note: hint.note };
+    // A secondary page is always in the same PDF, including any edition query.
+    const source = new URL(url);
+    const page = source.hash.match(/^#page=([1-9]\d*)$/);
+    if (['unverified', 'ambiguous'].includes(review.status) && page && /\.pdf$/i.test(source.pathname)) {
+      guide.label = 'Open PDF page ' + page[1];
+      const other = hint.compare_page;
+      if (Number.isSafeInteger(other) && other > 0 && other !== Number(page[1])) {
+        source.hash = 'page=' + other;
+        guide.compareUrl = source.href;
+        guide.compareLabel = 'Compare page ' + other;
+      }
+    }
     if (review.key === 'CA/9/Social Studies' && review.status === 'unavailable') {
       guide.localList = '/curriculum?tab=own';
       guide.localRequest = 'Could you share the approved local standards for [course name], our grade 9 social studies elective, for [school year]? Please include the codes, descriptions and edition or link.';

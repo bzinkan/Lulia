@@ -48,7 +48,10 @@ function StatePublication({ review, inCurriculum }) {
     return (
       <div className="mt-1 break-words rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
         <strong>State guidance only</strong> · {guide.note}{' '}
-        <SourceLink href={guide.url}>{guide.label}</SourceLink>
+        <span className="inline-flex max-w-full flex-wrap gap-x-4 align-middle">
+          <SourceLink href={guide.url}>{guide.label}</SourceLink>
+          {guide.compareUrl && <SourceLink href={guide.compareUrl}>{guide.compareLabel}</SourceLink>}
+        </span>
         {guide.localList && <div className="mt-2 block border-t border-amber-900/20 pt-2">
           <strong>For your grade 9 elective</strong>
           <span className="block">Match the course title and school year to your school’s syllabus. Ask for the local standards if the syllabus lists only topics.</span>
