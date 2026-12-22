@@ -93,8 +93,8 @@ def test_audit_compares_all_indexed_cells_without_counting_national_rows_as_stat
     monkeypatch.setattr(audit, "catalog", lambda candidate: iter(rows))
     assert audit.main(["--database", "--summary", "--publications"]) == 0
     assert json.loads(capsys.readouterr().out) == {
-        "indexed_grade_subjects": 1960, "unindexed_grade_subjects": 692,
-        "indexed_wording_lists": 1960, "matching_wording_lists": 0,
+        "indexed_grade_subjects": 1961, "unindexed_grade_subjects": 691,
+        "indexed_wording_lists": 1961, "matching_wording_lists": 0,
         "matching_code_lists": 1, "verified_catalogs": 0, "spot_checked_catalogs": 0}
 
 
@@ -121,14 +121,14 @@ def test_source_gaps_cover_only_the_unindexed_matrix_without_reading_a_catalog(m
     monkeypatch.setattr(audit, "reviews", lambda: pytest.fail("No catalog receipts for the source index"))
     assert audit.main(["--source-gaps"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["indexed_grade_subjects"] == 1960
-    assert report["unindexed_grade_subjects"] == 692
-    assert report["by_subject"] == {"ELA": 129, "Math": 240, "Science": 121, "Social Studies": 202}
+    assert report["indexed_grade_subjects"] == 1961
+    assert report["unindexed_grade_subjects"] == 691
+    assert report["by_subject"] == {"ELA": 128, "Math": 240, "Science": 121, "Social Studies": 202}
     assert report["catalog_inspected"] is False and "by_catalog" not in report
     groups = report["gaps"]
     assert all(set(group) == {"state", "subject", "grades"} for group in groups)
     gaps = [(g["state"], grade, g["subject"]) for g in groups for grade in g["grades"]]
-    assert len(gaps) == len(set(gaps)) == 692 and set(gaps).isdisjoint(REFERENCE)
+    assert len(gaps) == len(set(gaps)) == 691 and set(gaps).isdisjoint(REFERENCE)
     assert sum(state == "DC" for state, _, _ in gaps) == 4
     assert [g for g in groups if g["state"] == "OH" and g["subject"] == "Math"] == [
         {"state": "OH", "subject": "Math", "grades": ["9", "10", "11", "12"]}]
@@ -151,7 +151,7 @@ def test_source_gap_fixture_separates_local_rows_fallback_conflicts_and_unavaila
     assert audit.main(["--source-gaps", "--fixture", str(path), "--require-verified"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["catalog_inspected"] is True and report["excluded_state_rows"] == 1
-    assert report["by_catalog"]["state"] == 2 and sum(report["by_catalog"].values()) == 692
+    assert report["by_catalog"]["state"] == 2 and sum(report["by_catalog"].values()) == 691
     grouped = {(g["catalog"], g["status"]): g["grades"] for g in report["gaps"]
                if g["state"] == "VA" and g["subject"] == "ELA"}
     assert grouped == {("state", "unverified"): ["3"], ("state", "ambiguous"): ["4"],

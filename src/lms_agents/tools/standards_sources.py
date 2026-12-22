@@ -227,6 +227,8 @@ REFERENCE = _references(PUBLICATIONS)
 # Keep their printed identifiers in comparisons, but do not use them to decide
 # between descriptions or to certify a list. See docs/STANDARDS_REVIEW.md.
 SOURCE_DISAGREEMENTS = {
+    # KSDE's horizontal p.55 has W.6.10.g, missing in the vertical chart.
+    "ks-ela-vertical-2025": frozenset({"W.6.10"}),
     # Both NJ documents assign two different expectations to each of these codes.
     "nj-social-2020": frozenset({"6.1.12.ECONEM.5.A", "6.2.12.ECONGE.1.A"}),
     "hi-social-2018": frozenset({"SS.K-2.5.3", "SS.6-8.5.1", "SS.6-8.5.4", "SS.9-12.1.1",
@@ -431,10 +433,16 @@ def source_disagreement(row):
         return False
     if page_hold(row):
         return True
+    code = canonical_code(row.get("code"))
+    # A typed subpart must not bypass its parent's hold. The chart
+    # combines the clauses under W.6.10 but older imports split them.
+    if (row.get("state_code") == "KS" and (row.get("subject") or "").casefold() == "ela"
+            and code.startswith("W.6.10.") and "W.6.10" in SOURCE_HOLDS.get("ks-ela-vertical-2025", ())):
+        return True
     for name, codes in SOURCE_HOLDS.items():
         pub = PUBLICATIONS[name]
         if (pub.state == row.get("state_code") and pub.subject.casefold() == (row.get("subject") or "").casefold()
-                and canonical_code(row.get("code")) in codes):
+                and code in codes):
             return True
     return False
 
@@ -456,6 +464,10 @@ def comparison(state, grade, subject, codes, *, rows=None):
             result["reference_pages"] = pages
     if disputed := expected.intersection(SOURCE_DISAGREEMENTS.get(name, ())):
         result["source_disagreements"] = sorted(disputed)
+        if name == "ks-ela-vertical-2025":
+            result["transition"] = ("Kansas’s two charts differ on W.6.10.g. The whole W.6.10 entry "
+                                    "is on hold. Compare PDF pages 39–41 with page 55 of the horizontal chart.")
+            result["guidance_url"] = "https://www.ksde.gov/docs/default-source/csas/ela-standards-horizontal-document.pdf#page=55"
     if held := expected.intersection(SOURCE_REVIEW.get(name, ())):
         result["source_review"] = sorted(held)
         if name == "or-social-2024" and "K.G.GR.2" in held:

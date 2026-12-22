@@ -33,14 +33,43 @@ def exceptions(directory=EXCEPTIONS):
 # A link alone confers no verification. Show it only where the picker has no state list.
 _GUIDES = {
     ("AK", "Social Studies"): "https://education.alaska.gov/standards/social",
-    ("AK", "ELA"): "https://education.alaska.gov/standards/english-language-arts",
-    ("KY", "ELA"): "https://content.govdelivery.com/accounts/KYDE/bulletins/4174283",
     ("MA", "Social Studies"): "https://www.doe.mass.edu/frameworks/hss/2018-12.pdf",
     ("MN", "Math"): "https://education.mn.gov/MDE/dse/stds/Math",
     ("NH", "Social Studies"): "https://www.education.nh.gov/sites/g/files/ehbemt326/files/inline-documents/standards-socialstudies-framework.pdf?2",
     ("OR", "Social Studies"): "https://www.oregon.gov/ode/educator-resources/standards/socialsciences/pages/default.aspx",
-    ("VA", "ELA"): "https://www.doe.virginia.gov/teaching-learning-assessment/k-12-standards-instruction/english-reading-literacy/standards-of-learning",
 }
+
+
+# One-based PDF pages, including front matter. These are navigation aids only.
+# Alaska uses side-by-side columns, Kentucky prints two introductory pages
+# before page 1, and Virginia numbers its cover in the page sequence.
+_ELA_PAGES = {
+    "AK": ("https://education.alaska.gov/akstandards/ela/Adopted_ELA.pdf",
+           (20, 20, 20, 22, 22, 22, 49, 49, 49, 51, 51, 51, 51)),
+    "KY": ("https://www.education.ky.gov/curriculum/standards/kyacadstand/Documents/"
+           "Kentucky_Academic_Standards_for_Reading_and_Writing_2025.pdf",
+           (23, 51, 80, 109, 139, 169, 202, 230, 259, 291, 291, 320, 320)),
+    "VA": ("https://www.doe.virginia.gov/home/showpublisheddocument/53643/639050229877730000",
+           (12, 19, 26, 32, 39, 46, 53, 60, 67, 75, 82, 90, 98)),
+}
+
+
+def _ela_guide(state, grade):
+    url, pages = _ELA_PAGES[state]
+    page = pages[GRADES.index(grade)]
+    group = grade
+    if state in {"AK", "KY"}:
+        group = {"9": "9–10", "10": "9–10", "11": "11–12", "12": "11–12"}.get(grade, grade)
+    label = "kindergarten" if group == "K" else f"grades {group}" if "–" in group else f"grade {group}"
+    if state == "AK":
+        note = (f"Alaska’s 2012 literature table starts on PDF page {page} for this group. "
+                f"Use the {label} column. Other strands are listed on PDF page 3.")
+    elif state == "KY":
+        note = (f"Kentucky’s October 2025 reading and writing guide lists the strands for {label} "
+                f"on PDF page {page}. Confirm the edition your school uses.")
+    else:
+        note = f"Virginia’s 2024 English standards for {label} begin on PDF page {page}."
+    return {"url": f"{url}#page={page}", "note": note}
 
 
 @lru_cache(maxsize=1)
@@ -55,6 +84,8 @@ def agency_note(state, grade, subject, status):
         return {"url": record["agency_url"], "note": record["reason"]}
     if status not in {"unavailable", "national_fallback"}:
         return None
+    if subject == "ELA" and state in _ELA_PAGES:
+        return _ela_guide(state, grade)
     if url := _GUIDES.get((state, subject)):
         message = "Check the state publication for this class. You can also upload your own standards."
         if (state, grade, subject) == ("OR", "K", "Social Studies"):

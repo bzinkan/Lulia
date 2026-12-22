@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Copy, ExternalLink, Search } from 'lucide-react';
+import { Copy, ExternalLink, Pin, Search, X } from 'lucide-react';
 import { comparisonGroups, coverageLine, publicationDetails, publicationLine, referenceGuide, referencePage, reviewPages, standardCheck, stateGuidance } from '@/lib/stateStandards.mjs';
 
 function SourceLink({ href, children }) {
@@ -46,15 +46,18 @@ function StatePublication({ review }) {
     const guide = stateGuidance(review);
     if (!guide) return null;
     return (
-      <p className="mt-1 break-words rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
+      <div className="mt-1 break-words rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
         <strong>State guidance only</strong> · {guide.note}{' '}
         <SourceLink href={guide.url}>{guide.label}</SourceLink>
-        {guide.localList && <span className="mt-2 block border-t border-amber-900/20 pt-2">
+        {guide.localList && <div className="mt-2 block border-t border-amber-900/20 pt-2">
           <strong>For your grade 9 elective</strong>
           <span className="block">Match the course title and school year to your school’s syllabus. Ask for the local standards if the syllabus lists only topics.</span>
+          <p className="mt-2 rounded-lg bg-white/70 p-3">{guide.localRequest}</p>
+          <p className="my-1.5">Fill in the course and year after copying. Lulia won’t send anything.</p>
+          <CopyReferences text={guide.localRequest} label="Copy request for my school" success="Request copied." />
           <SourceLink href={guide.localList}>View or upload the local list in My Standards</SourceLink>
-        </span>}
-      </p>
+        </div>}
+      </div>
     );
   }
   const { agency, source, fileType, edition, referenceOnly, transition, guidance } = details;
@@ -89,7 +92,7 @@ export function StandardCheck({ review, code }) {
   ) : null;
 }
 
-function CopyReferences({ text }) {
+function CopyReferences({ text, label = 'Copy shown references', success = 'Copied with PDF links.' }) {
   const [result, setResult] = useState('');
   const button = useRef(null);
 
@@ -116,15 +119,15 @@ function CopyReferences({ text }) {
       <div className="flex flex-wrap items-center gap-x-3">
         <button type="button" ref={button} aria-disabled={result === 'pending'} onClick={copy}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-950/30 bg-white px-3 font-bold hover:bg-emerald-50">
-          <Copy size={16} aria-hidden /> Copy shown references
+          <Copy size={16} aria-hidden /> {label}
         </button>
         <span aria-live="polite">
-          {result === 'copied' && 'Copied with PDF links.'}
+          {result === 'copied' && success}
           {result === 'manual' && 'Clipboard unavailable. Select the text and use Copy.'}
         </span>
       </div>
       {result === 'manual' && (
-        <textarea ref={selectText} readOnly aria-label="Shown references with PDF links" rows={5}
+        <textarea ref={selectText} readOnly aria-label={label + ' manually'} rows={5}
           className="mt-2 block w-full rounded-lg border border-emerald-950/30 bg-white p-2 text-base"
           onFocus={event => event.target.select()} value={text} />
       )}
@@ -136,10 +139,14 @@ function CompareCodes({ review }) {
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState('');
   const [page, setPage] = useState(0);
+  const [pinned, setPinned] = useState([]);
   const search = useRef(null);
-  const guide = referenceGuide(review, { topic, page, query });
+  const guide = referenceGuide(review, { topic, page, query, pinned });
   const groups = guide?.groups ?? comparisonGroups(review, query);
   if (!guide && !groups.length && (!query || !comparisonGroups(review).length)) return null;
+  function togglePin(code) {
+    setPinned(current => current.includes(code) ? current.filter(item => item !== code) : [...current, code]);
+  }
   function reset() {
     setTopic('');
     setPage(0);
@@ -157,8 +164,8 @@ function CompareCodes({ review }) {
       {guide && (
         <div className="mb-2 rounded-lg bg-[#edf2ec] p-2.5 text-emerald-950">
           {guide.preview ? (
-            <p><strong>Read only · Awaiting review.</strong> Lulia’s topic labels help you search this grade band.
-              Open a topic for the original wording. You can’t add these codes to plans or mark them taught here.</p>
+            <p><strong>Read only · Awaiting review.</strong> Open a topic for the original wording.
+              Pin topics across searches to copy PDF links. Pins are temporary and don’t add codes to plans or mark anything taught.</p>
           ) : <p><strong>Read only.</strong> Open a code to see its PDF page. These codes can’t be added to a plan here.</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             <label className="min-w-0 flex-[2_1_12rem] font-bold">
@@ -185,8 +192,8 @@ function CompareCodes({ review }) {
       <label className="flex items-center gap-2 rounded-lg border border-emerald-950/30 bg-white px-3 focus-within:ring-2 focus-within:ring-emerald-700">
         <Search aria-hidden="true" className="h-4 w-4 shrink-0" />
         <input
-          ref={search} type="search" aria-label="Find a standard code" placeholder={guide?.preview
-            ? `Try ${guide.preview.example} or a code` : review.publication?.reference_pages ? 'Try a topic or part of a code' : 'Enter part of a code'}
+          ref={search} type="search" aria-label={guide?.preview ? 'Find a lesson topic or code' : 'Find a standard code'} placeholder={guide?.preview
+            ? `Try ${guide.preview.example}` : review.publication?.reference_pages ? 'Try a topic or part of a code' : 'Enter part of a code'}
           className="min-w-0 flex-1 bg-transparent py-2 text-base text-emerald-950 placeholder:text-slate-600 focus-visible:!outline-none"
           value={query} maxLength={120}
           onChange={event => setQuery(event.target.value)}
@@ -206,7 +213,29 @@ function CompareCodes({ review }) {
           </button>
         )}
       </div>
-      {guide?.copyText && <CopyReferences key={guide.copyText} text={guide.copyText} />}
+      {guide?.pinText ? (
+        <div className="mb-2 rounded-lg border border-emerald-900/20 bg-[#edf2ec] p-2.5 text-emerald-950">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <strong role="status">{guide.pins.length} pinned for copying</strong>
+            <button type="button" className="min-h-11 font-bold underline underline-offset-2"
+              onClick={() => { setPinned([]); search.current?.focus(); }}>Clear pins</button>
+          </div>
+          <div className="flex flex-wrap items-start gap-x-3">
+            <ul aria-label="Pinned references" className="mb-2 flex max-h-28 min-w-0 flex-1 basis-48 flex-wrap gap-1 overflow-y-auto">
+              {guide.pins.map(code => (
+                <li key={code}>
+                  <button type="button" aria-label={'Unpin ' + code + ' · ' + guide.preview.titles[code]}
+                    title={guide.preview.titles[code]} onClick={() => { togglePin(code); search.current?.focus(); }}
+                    className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-950/20 bg-white px-2 font-mono hover:bg-emerald-50 focus-visible:-outline-offset-2">
+                    {code} <X aria-hidden size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <CopyReferences key={guide.pinText} text={guide.pinText} label="Copy pinned references" />
+          </div>
+        </div>
+      ) : guide?.copyText && <CopyReferences key={guide.copyText} text={guide.copyText} />}
       {count > 0 && (
         <div className="max-h-64 divide-y divide-emerald-950/10 overflow-y-auto pb-2 focus-visible:outline-offset-2"
           tabIndex={0} role="region" aria-label={guide ? 'Published codes by topic' : 'Codes by review reason'}
@@ -220,9 +249,9 @@ function CompareCodes({ review }) {
                   const target = referencePage(review, code);
                   const title = guide?.preview?.titles[code];
                   if (title && target) return (
-                    <li key={code} className="min-w-0">
+                    <li key={code} className="flex min-w-0 rounded-lg border border-emerald-950/15 bg-white text-emerald-950">
                       <a href={target.href} target="_blank" rel="noopener noreferrer"
-                        className="flex h-full items-center justify-between gap-2 rounded-lg border border-emerald-950/15 bg-white px-3 py-2 text-emerald-950 hover:bg-emerald-50 focus-visible:outline-offset-2">
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-l-lg px-2 py-2 hover:bg-emerald-50 focus-visible:-outline-offset-2">
                         <span className="min-w-0 break-words">
                           <strong className="block text-sm">{title}</strong>
                           <span className="font-mono text-xs">{code}</span> · PDF p. {target.page}
@@ -230,6 +259,11 @@ function CompareCodes({ review }) {
                         </span>
                         <ExternalLink className="h-4 w-4 shrink-0" aria-hidden />
                       </a>
+                      <button type="button" aria-label={'Pin ' + code + ' · ' + title + ' for copying'}
+                        aria-pressed={guide.pins.includes(code)} onClick={() => togglePin(code)}
+                        className="flex min-h-11 w-11 shrink-0 flex-col items-center justify-center gap-1 rounded-r-lg border-l border-emerald-950/15 text-xs font-bold hover:bg-emerald-50 aria-pressed:bg-emerald-900 aria-pressed:text-white focus-visible:-outline-offset-2">
+                        <Pin aria-hidden size={16} fill={guide.pins.includes(code) ? 'currentColor' : 'none'} />Pin
+                      </button>
                     </li>
                   );
                   return (

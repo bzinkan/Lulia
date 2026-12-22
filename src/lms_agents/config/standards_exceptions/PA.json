@@ -20,5 +20,36 @@
     ],
     "agency_url": "https://www.pa.gov/agencies/stateboard/resources/regulations--policy/state-academic-standards",
     "reason": "Pennsylvania’s high school civics, geography and history benchmarks are for grades 9 and 12. Economics covers grades 9–12 together. For grades 10 and 11, check the local course and the relevant benchmark."
+  },
+  {
+    "state": "PA",
+    "subject": "Social Studies",
+    "grades": [
+      "K",
+      "1",
+      "2"
+    ],
+    "agency_url": "https://www.pa.gov/agencies/stateboard/resources/regulations--policy/state-academic-standards",
+    "reason": "Pennsylvania’s Board publishes civics, geography and history benchmarks at grades 3, 6, 9 and 12. Economics covers kindergarten through grade 2 together. Check local pacing toward grade 3. The department’s voluntary guides can help plan individual years."
+  },
+  {
+    "state": "PA",
+    "subject": "Social Studies",
+    "grades": [
+      "4",
+      "5"
+    ],
+    "agency_url": "https://www.pa.gov/agencies/stateboard/resources/regulations--policy/state-academic-standards",
+    "reason": "Pennsylvania’s Board publishes civics, geography and history benchmarks at grades 3, 6, 9 and 12. Economics covers grades 3–5 together. Check local pacing toward grade 6. The department’s voluntary guides can help plan individual years."
+  },
+  {
+    "state": "PA",
+    "subject": "Social Studies",
+    "grades": [
+      "7",
+      "8"
+    ],
+    "agency_url": "https://www.pa.gov/agencies/stateboard/resources/regulations--policy/state-academic-standards",
+    "reason": "Pennsylvania’s Board publishes civics, geography and history benchmarks at grades 3, 6, 9 and 12. Economics covers grades 6–8 together. Check local pacing toward grade 9. The department’s voluntary guides can help plan individual years."
   }
 ]

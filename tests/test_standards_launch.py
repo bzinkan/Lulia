@@ -98,7 +98,13 @@ def test_pennsylvania_social_studies_benchmarks_are_not_individual_course_lists(
     assert all(cells[g]["document"] == "pa-social-2026" for g in ("3", "6", "9", "12"))
     for g in ("10", "11"):
         assert cells[g]["source"] == "no_grade_list" and "Economics" in cells[g]["reason"]
-    assert cells["8"]["source"] == "unresolved"
+    for grades, band, target in (("K12", "kindergarten through grade 2", "3"),
+                                 ("45", "grades 3–5", "6"), ("78", "grades 6–8", "9")):
+        for grade in grades:
+            note = cells[grade]
+            assert note["source"] == "no_grade_list" and not note["document"]
+            assert band in note["reason"] and f"toward grade {target}." in note["reason"]
+            assert note["agency_url"].startswith("https://www.pa.gov/")
 
 
 @pytest.mark.parametrize(("state", "subject", "url", "detail"), [

@@ -14,6 +14,7 @@ def test_ela_vertical_clauses_follow_their_own_grade_and_band():
     ])) == [
         (("K",), "W.K.1", "Draw. a. Sketch."),
         (("9", "10"), "W.9-10.1", "Write. a. Revise. b. Edit."),
+        (("6",), "W.6.10", "Held for review."),
     ]
 
 
@@ -102,3 +103,22 @@ def test_missing_pages_fail_grade_totals(monkeypatch, reader):
     monkeypatch.setattr(plains, "_pages", lambda *_: [])
     with pytest.raises(ValueError, match="totals"):
         list(reader(b""))
+
+
+def test_kansas_grade_six_chart_disagreement_is_preserved_and_held():
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, comparison, source_disagreement
+
+    source = PUBLICATIONS["ks-ela-vertical-2025"]
+    assert len(source.codes["6"]) == 45
+    result = comparison("KS", "6", "ELA", source.codes["6"])
+    assert result["source_disagreements"] == ["W.6.10"]
+    assert result["guidance_url"].endswith("#page=55") and "W.6.10.g" in result["transition"]
+    assert "source_disagreements" not in comparison("KS", "7", "ELA", [])
+    row = dict(code="W.6.10", tier="state", state_code="KS", subject="ELA")
+    assert source_disagreement(row)
+    assert source_disagreement(dict(row, code="w.6.10.g"))
+    assert not source_disagreement(dict(row, code="W.6.100"))
+    assert not source_disagreement(dict(row, code="W.6.10.g", tier="custom"))
+    for change in (dict(state_code="OH"), dict(subject="Math"), dict(code="W.6.11"),
+                   dict(uploaded_by="teacher"), dict(tier="national")):
+        assert not source_disagreement(dict(row, **change))
