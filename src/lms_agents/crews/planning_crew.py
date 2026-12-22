@@ -142,26 +142,15 @@ def _get_calendar_week(class_id: str, week_start: date) -> list[dict]:
     return rows
 
 
-def _get_standards_for_codes(codes: list[str], teacher_id: str) -> list[dict]:
-    """Look up full standard descriptions by code: state, national and the teacher's own uploads."""
-    from src.lms_agents.tools.standards_match import OWN_STANDARDS_SQL
-    if not codes:
+def _get_standards_for_codes(codes: list[str], teacher_id: str, class_id: str | None = None) -> list[dict]:
+    """Use the same teacher, course and grade resolution as individual materials."""
+    from src.lms_agents.tools.standards_match import lookup_standard_descriptions
+
+    if not codes or not teacher_id:
         return []
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    placeholders = ",".join(["%s"] * len(codes))
-    cur.execute(
-        f"""SELECT s.code, s.description, s.grade_level, s.subject, f.tier, f.name as framework_name
-            FROM standards s
-            JOIN standards_frameworks f ON s.framework_id = f.framework_id
-            WHERE s.code IN ({placeholders}) AND f.is_active = true AND {OWN_STANDARDS_SQL}
-            ORDER BY f.priority ASC""",
-        [*codes, teacher_id],
-    )
-    rows = [dict(r) for r in cur.fetchall()]
-    cur.close()
-    conn.close()
-    return rows
+    selected = list(dict.fromkeys(c.strip() for c in codes if isinstance(c, str) and c.strip()))
+    descriptions = lookup_standard_descriptions(None, selected, teacher_id=teacher_id, class_id=class_id)
+    return [{"code": code, "description": descriptions[code]} for code in selected if descriptions.get(code)]
 
 
 RIGOR_RULE = """- RIGOR (grade-level DOK): procedures must require ANALYSIS and EVALUATION, not identification or recall.
@@ -437,7 +426,7 @@ def run_planner(
     elif content_source == 'standards' and standards_input:
         # Teacher specified specific standard codes
         requested_codes = [c.strip() for c in standards_input.split(',') if c.strip()]
-        standards = _get_standards_for_codes(requested_codes, teacher_id)
+        standards = _get_standards_for_codes(requested_codes, teacher_id, class_id)
         standards_text = "\n".join(
             f"- {s['code']}: {s['description']}" for s in standards
         ) if standards else f"Standards requested: {', '.join(requested_codes)}"
@@ -445,7 +434,7 @@ def run_planner(
         log.info(f"[Planner] Using teacher-specified standards: {requested_codes}")
     else:
         # Default: use curriculum calendar
-        standards = _get_standards_for_codes(standards_from_calendar, teacher_id)
+        standards = _get_standards_for_codes(standards_from_calendar, teacher_id, class_id)
         standards_text = "\n".join(
             f"- {s['code']}: {s['description']}" for s in standards
         ) if standards else "No specific standards scheduled. Use grade-appropriate standards for the subject."

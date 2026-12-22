@@ -137,7 +137,7 @@ def test_maine_heading_and_lowercase_parts_need_complete_published_coverage(monk
 def test_typed_outline_does_not_fall_through_to_national(monkeypatch, state, grade, code):
     cur = LocalCursor()
     try:
-        cur.conn.execute("INSERT INTO standards_frameworks VALUES ('I','Public','state',?,1,NULL)", (state,))
+        cur.conn.execute("INSERT INTO standards_frameworks VALUES ('I','Public','state',?,1,NULL,NULL)", (state,))
         cur.add("N", "National.", grade, "Science", code)
         cur.add("I", "Imported.", grade, "Science", code)
         monkeypatch.setattr("src.lms_agents.tools.curriculum_units._fetch_rows", lambda *args: [])

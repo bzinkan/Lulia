@@ -45,3 +45,12 @@ These checks only reconcile public rows in one framework, scope and band. They c
 * Minnesota grades 2 and 3 use a single digit for two different kinds of heading. Exclude that bare label only when the linked strand and subsection are complete and all published benchmark identifiers remain available. This removes two conflicts and zero selectable objectives.
 * Tennessee 6.LS4 occurs on three outline headings. Require all three linked branches, including the lone 6.LS4.1 statement that matches the state’s 2022 wording in full. Present that objective instead of the repeated title. Check both the dotted and normalized spellings on typed lookups.
 * North Dakota’s [digital literacy strands](north-dakota-computing.md) were imported as Science. The 11.C.1 conflict was between a computing title and its task. Keep both out of general science.
+
+## Grade 6 legacy parts
+
+Both comparisons apply only to the public grade 6 import in one framework. They keep the original row IDs and wording. The lists stay unchecked. Neither comparison approves an edition, changes the agency index or resolves an unrelated wording dispute.
+
+* California science went from 176 to 177 choices. In the [legacy grade 6 framework, page 30](https://www.cde.ca.gov/be/st/Ss/documents/sciencestnd.pdf#page=30), 7 is the Investigation and Experimentation section. The import numbers its eight children from zero, so the heading and the first task both carry `7.IE.0`. Select the existing “Develop a hypothesis.” child only when the exact heading, domain, links and complete sequence `7.IE.0` through `7.IE.7` agree. This legacy task carries no claim of alignment to the current California science standards.
+* Massachusetts math stayed at 57 choices. The local suffix `MA.4.a` restarts under `6.NS.4` and `6.SP.4` for two distinct tasks. Exclude the bare suffix only when both local branches match, all 29 indexed identifiers are present and the full wording matches the [2017 framework, page 63](https://www.doe.mass.edu/frameworks/math/2017-06.pdf#page=63) for `6.NS.B.4` and `6.SP.B.4`, including the latter’s circle graph subpart. Neither task can be selected by the suffix alone.
+
+Replaying the saved rows across both subjects left the other 24 grade lists unchanged.

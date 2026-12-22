@@ -98,11 +98,14 @@ def _state_course_rows(cur, state, subject, saved_ids):
     elif subject != "Science" or state not in {"IL", "OR", "CA", "MA"}:
         # MA has a documented mixed import even though only the kindergarten
         # guide supports moving those entries into Social Studies.
-        return rows, set()
+        return [r for r in rows if not r.get("previous_edition") or str(r["standard_id"]) in saved_ids], {
+            str(r["standard_id"]) for r in rows if r.get("previous_edition") and str(r["standard_id"]) in saved_ids
+        }
 
     kept, prior_only = [], set()
     for row in rows:
-        if excluded_reason(row) or source_disagreement(row) or code_key(row["code"]) in conflicts:
+        if (row.get("previous_edition") or excluded_reason(row) or source_disagreement(row)
+                or code_key(row["code"]) in conflicts):
             # Keep the old checkbox until its owner removes it. Never include
             # these IDs in suggestions, or admit them again after a removal.
             key = str(row["standard_id"])
@@ -132,6 +135,10 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     ids = set(saved["ids"]) if saved else set()
 
     rows, prior_only = _state_course_rows(cur, state, subject, ids)
+    # If the new edition reuses a code, retain both identities in the
+    # checkbox list. Never use the new wording for an old saved ID.
+    historical = [r for r in rows if r.get("previous_edition")]
+    rows = [r for r in rows if not r.get("previous_edition")]
     evidence = None
     indiana_course = state == "IN" and subject in ("Science", "Social Studies")
     idaho_course = state == "ID" and subject == "Social Studies"
@@ -143,6 +150,9 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
         evidence = review(course["name"], rows, ids, subject=subject)
     preferred = ids | set(evidence["pages"]) if evidence else ids
     state_rows = clean_standards(rows, subject, include_parts=True, preferred_ids=preferred)
+    if historical:
+        old = clean_standards(historical, subject, include_parts=True, preferred_ids=ids)
+        state_rows.extend(r for r in old if r["standard_id"] in ids)
     national_rows = []
     if state and (not state_rows or ids.difference(s["standard_id"] for s in state_rows)):
         national_rows = clean_standards(

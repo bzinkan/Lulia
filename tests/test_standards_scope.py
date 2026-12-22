@@ -27,12 +27,13 @@ class LocalCursor:
                 ('TX-1','Two','state','TX',1,NULL), ('N','Common','national',NULL,1,NULL),
                 ('private','Mine','custom',NULL,1,'teacher'), ('foreign','Other','custom',NULL,1,'other'),
                 ('obsolete','Inactive','custom',NULL,0,'teacher');
+            ALTER TABLE standards_frameworks ADD COLUMN superseded_by;
             CREATE TABLE standards(standard_id INTEGER PRIMARY KEY, framework_id, code, description,
-                                   grade_level, subject, domain);
+                                   grade_level, subject, domain, catalog_grades);
         """)
 
     def add(self, framework, desc, grade="4", subject="Math", code="4.NF.A.1"):
-        self.conn.execute("INSERT INTO standards VALUES (NULL, ?, ?, ?, ?, ?, NULL)",
+        self.conn.execute("INSERT INTO standards VALUES (NULL, ?, ?, ?, ?, ?, NULL, NULL)",
                           (framework, code, desc, grade, subject))
 
     def execute(self, sql, params):
@@ -85,7 +86,7 @@ def test_owners_and_editions_are_scoped_in_the_actual_query(catalog):
     ("1", "Math", "1.G.A.3", "CCSS.Math.Content."),
 ])
 def test_typed_state_hold_cannot_use_a_prefixed_alias(catalog, grade, subject, code, prefix):
-    catalog.conn.execute("INSERT INTO standards_frameworks VALUES ('NV','Nevada','state','NV',1,NULL)")
+    catalog.conn.execute("INSERT INTO standards_frameworks VALUES ('NV','Nevada','state','NV',1,NULL,NULL)")
     args = dict(teacher_id="teacher", state_code="NV", grade=grade, subject=subject)
     catalog.add("N", "National version", grade, subject, prefix + code)
     assert sm.resolve_standard_rows(catalog, [code], **args)[code]["tier"] == "national"

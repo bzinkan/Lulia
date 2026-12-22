@@ -1,0 +1,1369 @@
+{
+  "al-ela-2021": {
+    "codes": {
+      "11/11.13": ["", 136],
+      "11/11.15": ["", 136],
+      "11/11.18": ["", 136],
+      "11/11.26": ["", 138],
+      "11/11.5": ["", 134]
+    },
+    "file": "al-ela-2021.pdf",
+    "sha256": "830ea15210281a6add5a653d178f09272ba9ec634f71a0931914144f733d1f8a"
+  },
+  "al-math-2019": {
+    "codes": {
+      "8/8.1": ["", 87],
+      "8/8.13": ["", 89],
+      "8/8.15": ["", 89],
+      "8/8.25": ["", 90],
+      "8/8.28": ["", 90]
+    },
+    "file": "al-math-2019.pdf",
+    "sha256": "2daf781d6db591d3d007d0479cbc00bd2b6d7811f296dae61bf5ab7d5b1a18f3"
+  },
+  "al-social-2024": {
+    "codes": {
+      "4/4.10": ["", 42],
+      "4/4.11": ["", 42],
+      "4/4.2": ["", 40],
+      "4/4.4": ["", 40],
+      "4/4.8": ["", 41]
+    },
+    "file": "al-social-2024.pdf",
+    "sha256": "6b10872017de1911a38bc5be193098d215c3ad8de24d4aa426ddbef9e81c39a8"
+  },
+  "ar-ela-2023": {
+    "codes": {
+      "11/11.CC.2.SLC": ["", 60],
+      "11/11.CC.5.SLC": ["", 60],
+      "11/11.RC.16.RI": ["", 57],
+      "11/11.RC.2.RF": ["", 57],
+      "11/11.W.9.P": ["", 58]
+    },
+    "file": "ar-ela-2023.pdf",
+    "sha256": "9e5654759862dd3aed62806b0666599714049a05218f892f889cb6f4b31b85a5"
+  },
+  "ar-math-2023": {
+    "codes": {
+      "K/K.CAR.1": ["", 7],
+      "K/K.CAR.3": ["", 7],
+      "K/K.NPV.1": ["", 7],
+      "K/K.NPV.7": ["", 7],
+      "K/K.NPV.8": ["", 7]
+    },
+    "file": "ar-math-2023.pdf",
+    "sha256": "b6dae5fb0fcf0fafafe3eebb940f5b91a9b66550fe4000c0ad00b9475bcdcc3f"
+  },
+  "ar-science-2015": {
+    "codes": {
+      "7/7-ESS3-2": ["ar-science-7.pdf", 25],
+      "7/7-ETS1-2": ["ar-science-7.pdf", 26],
+      "7/7-LS2-1": ["ar-science-7.pdf", 18],
+      "7/7-LS2-3": ["ar-science-7.pdf", 18],
+      "7/7-LS2-5": ["ar-science-7.pdf", 16]
+    },
+    "file": "ar-science-2015.zip",
+    "links": {
+      "ar-science-7.pdf": "https://dese.ade.arkansas.gov/Files/Seventh_Grade_general_science_LS.pdf"
+    },
+    "sha256": "e1911c44d47a11c39107911cc083e9415512686adc011ea18b7752c48a3000b7"
+  },
+  "ca-history": {
+    "codes": {
+      "2/HSS-2.1": ["Record", 42],
+      "2/HSS-2.1.2": ["Record", 44],
+      "2/HSS-2.1.3": ["Record", 45],
+      "2/HSS-2.2.2": ["Record", 48],
+      "2/HSS-2.4.3": ["Record", 57]
+    },
+    "file": "ca-history.csv",
+    "sha256": "b4cd3d2df577c8e3f751c065340582041ab2dfbb66a60ad2b275fbb05918ab08"
+  },
+  "ca-math": {
+    "codes": {
+      "8/8.EE.7.A": ["Record", 385],
+      "8/8.EE.7.B": ["Record", 386],
+      "8/8.EE.8.A": ["Record", 387],
+      "8/8.EE.8.B": ["Record", 388],
+      "8/8.G.6": ["Record", 402]
+    },
+    "file": "ca-math.csv",
+    "sha256": "29a4bafc7f88e9a94220a3d2af1bc7153819703b7db324c1b1f08abeee93db33"
+  },
+  "ca-science": {
+    "codes": {
+      "9/HS-ESS1-6": ["Record", 156],
+      "9/HS-ESS3-2": ["Record", 165],
+      "9/HS-LS2-1": ["Record", 181],
+      "9/HS-LS3-3": ["Record", 191],
+      "9/HS-PS1-4": ["Record", 201]
+    },
+    "file": "ca-science.csv",
+    "sha256": "d470a8256da818e3d43d9ea0b8da8b3cea238537e3bbc17f390343d67b56a20e"
+  },
+  "co-ela": {
+    "codes": {
+      "12/RW.H2.1.1": ["2020cas-rw", 1350],
+      "12/RW.H2.2.1": ["2020cas-rw", 1379],
+      "12/RW.H2.3.3": ["2020cas-rw", 1441],
+      "12/RW.H2.3.4": ["2020cas-rw", 1450],
+      "12/RW.H2.4.1": ["2020cas-rw", 1467]
+    },
+    "file": "co-ela.xlsx",
+    "sha256": "603b3bdea4887defde83897ee3c738e8f9d13947655b8fc7b301bb3a3fe6a39d"
+  },
+  "co-math": {
+    "codes": {
+      "K/MA.K.CC.B": ["2020cas-ma", 142],
+      "K/MA.K.G.A": ["2020cas-ma", 212],
+      "K/MA.K.MD.A": ["2020cas-ma", 190],
+      "K/MA.K.MD.B": ["2020cas-ma", 201],
+      "K/MA.K.OA.A": ["2020cas-ma", 175]
+    },
+    "file": "co-math.xlsx",
+    "sha256": "acd9e45574c39bae776eef6c750824cbaf5a265be113030f4bf2f9adb32b87bb"
+  },
+  "co-science": {
+    "codes": {
+      "8/SC.MS.1.1": ["2020cas-sc", 434],
+      "8/SC.MS.1.2": ["2020cas-sc", 450],
+      "8/SC.MS.1.4": ["2020cas-sc", 469],
+      "8/SC.MS.2.3": ["2020cas-sc", 548],
+      "8/SC.MS.3.11": ["2020cas-sc", 711]
+    },
+    "file": "co-science.xlsx",
+    "sha256": "5fd77a2dc30d21a0c73cdda622e748d4c35ab3713f227a66df2eda7b76920ed6"
+  },
+  "ct-math-2010": {
+    "codes": {
+      "7/CCSS.MATH.CONTENT.7.EE.A.2": ["Connecticut core", 0],
+      "7/CCSS.MATH.CONTENT.7.G.B.4": ["Connecticut core", 0],
+      "7/CCSS.MATH.CONTENT.7.G.B.6": ["Connecticut core", 0],
+      "7/CCSS.MATH.CONTENT.7.RP.A.3": ["Connecticut core", 0],
+      "7/CCSS.MATH.CONTENT.7.SP.B.4": ["Connecticut core", 0]
+    },
+    "file": "ct-math-2010.html",
+    "sha256": "ca95289b6d4d45a9f657b33eac51bb7fecf4ce04e1893ea6545c139fca767ab4"
+  },
+  "ct-ngss-2015": {
+    "codes": {
+      "12/HS-ESS2-4": ["", 98],
+      "12/HS-ETS1-4": ["", 102],
+      "12/HS-LS4-2": ["", 87],
+      "12/HS-LS4-4": ["", 87],
+      "12/HS-PS1-5": ["", 70]
+    },
+    "file": "wa-ngss-2013.pdf",
+    "sha256": "2b1ed9d03fbb1064a144cda38b29533bf9103ea15bb82cd246502a7f944b7916"
+  },
+  "ct-social-2024": {
+    "codes": {
+      "2/2.CIV.6.A": ["", 25],
+      "2/2.CIV.6.B": ["", 25],
+      "2/2.GEO.1.A": ["", 25],
+      "2/2.HIS.4.A": ["", 25],
+      "2/2.HIS.6.A": ["", 26]
+    },
+    "file": "ct-social-2024.pdf",
+    "sha256": "5f8911c21690228efaba538f67aab78e953a1a6ed576eeb716083ca683dc603a"
+  },
+  "dc-ccss-math-2010": {
+    "codes": {
+      "9/A-APR.5": ["", 64],
+      "9/A-REI.10": ["", 66],
+      "9/F-TF.7": ["", 71],
+      "9/G-MG.2": ["", 78],
+      "9/S-MD.3": ["", 83]
+    },
+    "file": "vt-ccss-math-2010.pdf",
+    "sha256": "2d28ded26c7394f55525550e32bb96786da2e9a3276ccca8873e80ebcdebab11"
+  },
+  "dc-ngss-2013": {
+    "codes": {
+      "6/MS-ESS2-5": ["", 59],
+      "6/MS-LS1-7": ["", 47],
+      "6/MS-PS1-2": ["", 37],
+      "6/MS-PS1-4": ["", 35],
+      "6/MS-PS2-2": ["", 38]
+    },
+    "file": "wa-ngss-2013.pdf",
+    "sha256": "2b1ed9d03fbb1064a144cda38b29533bf9103ea15bb82cd246502a7f944b7916"
+  },
+  "dc-social-2023": {
+    "codes": {
+      "1/1.11": ["", 29],
+      "1/1.19": ["", 30],
+      "1/1.22": ["", 30],
+      "1/1.30": ["", 31],
+      "1/1.7": ["", 28]
+    },
+    "file": "dc-social-2023.pdf",
+    "sha256": "71a8488a635a30644036c5adb1604c72eca5c85efecedc49f49e5e6225f48024"
+  },
+  "de-ccss-math-2010": {
+    "codes": {
+      "1/1.MD.2": ["", 16],
+      "1/1.NBT.1": ["", 15],
+      "1/1.NBT.5": ["", 16],
+      "1/1.NBT.6": ["", 16],
+      "1/1.OA.2": ["", 15]
+    },
+    "file": "vt-ccss-math-2010.pdf",
+    "sha256": "2d28ded26c7394f55525550e32bb96786da2e9a3276ccca8873e80ebcdebab11"
+  },
+  "de-ngss-2013": {
+    "codes": {
+      "8/MS-ESS3-5": ["", 59],
+      "8/MS-LS2-3": ["", 47],
+      "8/MS-LS4-4": ["", 52],
+      "8/MS-PS2-5": ["", 38],
+      "8/MS-PS3-4": ["", 40]
+    },
+    "file": "wa-ngss-2013.pdf",
+    "sha256": "2b1ed9d03fbb1064a144cda38b29533bf9103ea15bb82cd246502a7f944b7916"
+  },
+  "de-social-2018": {
+    "codes": {
+      "11/ECONOMICS.1.9-12A": ["DE-K-12-Economics-Standards-2018.docx", 17],
+      "11/GEOGRAPHY.2.9-12A": ["DE-K-12-Geography-Standards-2018.docx", 31],
+      "11/GEOGRAPHY.3.9-12A": ["DE-K-12-Geography-Standards-2018.docx", 54],
+      "11/HISTORY.1.9-12A": ["DE-K-12-History-Standards-2018.docx", 13],
+      "11/HISTORY.4.9-12B": ["DE-K-12-History-Standards-2018.docx", 105, 109]
+    },
+    "file": "de-social-2018.zip",
+    "sha256": "91c658a467e22abbebcedb40b209bf7db0d774c9b9703e61e5d3cb1137f5c820"
+  },
+  "ga-ela": {
+    "codes": {
+      "7/7.L.V.3": ["CFItems", 1171],
+      "7/7.P.AC.2": ["CFItems", 1778],
+      "7/7.P.ST.1": ["CFItems", 1764],
+      "7/7.T.C.2": ["CFItems", 823],
+      "7/7.T.T.4": ["CFItems", 852]
+    },
+    "file": "ga-ela.json",
+    "sha256": "584ec006bd98cb06fa11dcbe100d0ad6125ac71950773aaea0659c7e0692ae6b"
+  },
+  "ga-math": {
+    "codes": {
+      "10/AFA.NR.2": ["CFItems", 482],
+      "10/AMDM.PAR.8": ["CFItems", 625],
+      "10/G.GSR.6": ["CFItems", 553],
+      "10/HM.LMIR.5": ["CFItems", 721],
+      "10/MIG.ARDDM.3": ["CFItems", 844]
+    },
+    "file": "ga-math.json",
+    "sha256": "9f51c102a915dbd519b41cac1581a54336dcc71401c194a289acb41ba8df457d"
+  },
+  "ga-science": {
+    "codes": {
+      "5/S5L1": ["CFItems", 154],
+      "5/S5L2": ["CFItems", 157],
+      "5/S5L3": ["CFItems", 160],
+      "5/S5L4": ["CFItems", 164],
+      "5/S5P1": ["CFItems", 142]
+    },
+    "file": "ga-science.json",
+    "sha256": "966f92461af8d96bb24d10b13258bf04e852a443a5bd5a010154b15317dea80f"
+  },
+  "hi-ccss-math-2010": {
+    "codes": {
+      "5/5.MD.1": ["", 37],
+      "5/5.NBT.4": ["", 35],
+      "5/5.NF.2": ["", 36],
+      "5/5.NF.4": ["", 36],
+      "5/5.OA.2": ["", 35]
+    },
+    "file": "vt-ccss-math-2010.pdf",
+    "sha256": "2d28ded26c7394f55525550e32bb96786da2e9a3276ccca8873e80ebcdebab11"
+  },
+  "hi-ela-2025": {
+    "codes": {
+      "10/9/10.L.4": ["Paragraph", 5517, 5523],
+      "10/9/10.RI.6": ["Paragraph", 2393, 2394],
+      "10/9/10.W.1": ["Paragraph", 4458, 4472],
+      "10/9/10.W.2": ["Paragraph", 4536, 4555],
+      "10/9/10.W.4": ["Paragraph", 4598, 4599]
+    },
+    "file": "hi-ela-2025.docx",
+    "sha256": "7a8e531574ff16c8e51a1f216bf8926e7b436fbcbb8fada46094956941b90d4e"
+  },
+  "hi-ngss-2016": {
+    "codes": {
+      "7/MS-ESS1-4": ["", 57],
+      "7/MS-ESS2-3": ["", 57],
+      "7/MS-ESS2-6": ["", 59],
+      "7/MS-ESS3-5": ["", 59],
+      "7/MS-LS2-5": ["", 49]
+    },
+    "file": "wa-ngss-2013.pdf",
+    "sha256": "2b1ed9d03fbb1064a144cda38b29533bf9103ea15bb82cd246502a7f944b7916"
+  },
+  "ia-ela-2024": {
+    "codes": {
+      "6/RI.6.6": ["", 48],
+      "6/RL.6.1": ["", 44],
+      "6/RL.6.3": ["", 44],
+      "6/SL.6.5": ["", 62],
+      "6/W.6.9": ["", 54]
+    },
+    "file": "ia-ela-2024.pdf",
+    "sha256": "52dc93f37b902ff90728bddc627c416a0df14cccb13ffd3671671fdee2a1c812"
+  },
+  "ia-math-2024": {
+    "codes": {
+      "1/1.MD.A.1": ["", 29],
+      "1/1.MD.A.2": ["", 29],
+      "1/1.MD.IA.B.1": ["", 29],
+      "1/1.OA.B.3": ["", 26],
+      "1/1.OA.C.5": ["", 27]
+    },
+    "file": "ia-math-2024.pdf",
+    "sha256": "27d69893d1b84f7cb6b781a9c49e1c8398e9305249df9ae044009dbad2cbc659"
+  },
+  "ia-science-2025": {
+    "codes": {
+      "9/HS-ETS1-2": ["HS ETS", 3],
+      "9/HS-LS2-4": ["HS LS", 12],
+      "9/HS-LS2-8": ["HS LS", 16],
+      "9/HS-PS3-1": ["HS PS", 16],
+      "9/HS-PS3-3": ["HS PS", 18]
+    },
+    "file": "ia-science-2025.xlsx",
+    "sha256": "594a28ebd269ce02c3ed4136fe7233a172bb1a4b776034fd50d989784a49588b"
+  },
+  "id-ela-2022": {
+    "codes": {
+      "8/8.GC-GU.1": ["", 50],
+      "8/8.RC-TC.1": ["", 47],
+      "8/8.VD-AV.3": ["", 48],
+      "8/8.W-RW.1": ["", 49],
+      "8/8.W-RW.6": ["", 49]
+    },
+    "file": "id-ela-2022.pdf",
+    "sha256": "b06a42ce8c12a651f18d93508082dcb8d543b2281dd9f3a4254fe4bc4b51939c"
+  },
+  "id-science-2022": {
+    "codes": {
+      "12/HS-LS-3.2": ["", 62],
+      "12/HS-PSC-1.5": ["", 67],
+      "12/HS-PSC-3.5": ["", 72],
+      "12/HS-PSP-3.1": ["", 79],
+      "12/HS-PSP-3.5": ["", 80]
+    },
+    "file": "id-science-2022.pdf",
+    "sha256": "64ebf0765b06f301f4e94ef80099b5cd600d630192dd76a637dd8a9e2059fbdc"
+  },
+  "id-social-2025": {
+    "codes": {
+      "3/3.SS.2.1": ["", 17],
+      "3/3.SS.2.2": ["", 17],
+      "3/3.SS.2.3": ["", 17],
+      "3/3.SS.4.2": ["", 18],
+      "3/3.SS.4.8": ["", 19]
+    },
+    "file": "id-social-2025.pdf",
+    "sha256": "c5249cb8d80a215096cd780d3921b3c1e4296a01c2cc8f5fe9fc7f6e6a3c67b9"
+  },
+  "il-ela-2010": {
+    "codes": {
+      "9/CC.9-10.L.1": ["", 54],
+      "9/CC.9-10.R.I.10": ["", 51],
+      "9/CC.9-10.R.I.7": ["", 51],
+      "9/CC.9-10.R.L.4": ["", 50],
+      "9/CC.9-10.W.6": ["", 52]
+    },
+    "file": "il-ela-2010.pdf",
+    "sha256": "ec635716ccd29e772bf6e57b545e3082c283d5a3344d84a5cb910de7446c8144"
+  },
+  "il-science-2014": {
+    "codes": {
+      "8/MS-ESS2-1": ["", 69],
+      "8/MS-LS1-6": ["", 58],
+      "8/MS-LS4-5": ["", 63],
+      "8/MS-PS1-3": ["", 49],
+      "8/MS-PS2-5": ["", 51]
+    },
+    "file": "il-science-2014.pdf",
+    "sha256": "79e26e426859caa31a235331920b58d57d0d49bd1cfe72c3683088c1eb4e5e05"
+  },
+  "il-social-2025": {
+    "codes": {
+      "K/SS.K-2.IS.1": ["", 10],
+      "K/SS.K-2.IS.7": ["", 11],
+      "K/SS.K.EC.1": ["", 15],
+      "K/SS.K.G.2": ["", 17],
+      "K/SS.K.H.2": ["", 19]
+    },
+    "file": "il-social-2025.pdf",
+    "sha256": "da88c76b2f2cacf77e6a5e9bedb2af4299c9fb56b13e88e166135067bb3a7e71"
+  },
+  "in-ela-2023-9-10": {
+    "codes": {
+      "9/9-10.RC.10": ["", 4],
+      "9/9-10.RC.2": ["", 4],
+      "9/9-10.RC.6": ["", 4],
+      "9/9-10.W.4": ["", 6],
+      "9/9-10.W.7": ["", 6]
+    },
+    "file": "in-ela-2023-9-10.pdf",
+    "sha256": "84bc4355448e1a273a7ebe09cb3a33d90e5f98f6c5e0071b95ec0ae989f9234a"
+  },
+  "in-math-2023-5": {
+    "codes": {
+      "5/5.CA.5": ["", 6],
+      "5/5.M.3": ["", 7],
+      "5/5.NS.1": ["", 6],
+      "5/5.NS.3": ["", 6],
+      "5/5.NS.4": ["", 6]
+    },
+    "file": "in-math-2023-5.pdf",
+    "sha256": "5378360c90e466f0044b5df7da5f173dd91decc9177d7dc6496e1020ee2990aa"
+  },
+  "in-social-2026-8": {
+    "codes": {
+      "8/8.G.3": ["", 8],
+      "8/8.H.11": ["", 6],
+      "8/8.H.15": ["", 6],
+      "8/8.H.2": ["", 5],
+      "8/8.H.3": ["", 5]
+    },
+    "file": "in-social-2026-8.pdf",
+    "sha256": "360954241c8a0642f67bfc90bca9d9876a229aeabfcb1fd7af97990c669d9704"
+  },
+  "ks-ela-vertical-2025": {
+    "codes": {
+      "8/RI.8.1": ["", 18],
+      "8/RI.8.10": ["", 23],
+      "8/RL.8.11": ["", 13],
+      "8/RL.8.5": ["", 10],
+      "8/W.8.11": ["", 42]
+    },
+    "file": "ks-ela-vertical-2025.pdf",
+    "sha256": "16f5bb9f408c6941da24e56c8852b8fc49eab004ca32faef2aef40fa7b0de868"
+  },
+  "ks-math-2025": {
+    "codes": {
+      "K/K.G.2": ["", 15],
+      "K/K.G.3": ["", 15],
+      "K/K.MD.3": ["", 15],
+      "K/K.OA.2": ["", 14],
+      "K/K.OA.5": ["", 14]
+    },
+    "file": "ks-math-2025.pdf",
+    "sha256": "c36273f2c4b11a329e8053d98071224ad1780292b546bb4b8e7d6f007a72644c"
+  },
+  "ks-social-2026": {
+    "codes": {
+      "12/2.1": ["", 7],
+      "12/3.1": ["", 8],
+      "12/4.1": ["", 8],
+      "12/4.4": ["", 8],
+      "12/5.2": ["", 9]
+    },
+    "file": "ks-social-2026.pdf",
+    "sha256": "fa565d2781f2b130ae4b601e345ea9d85d7419e383fe6a742ffd7b8927e873b4"
+  },
+  "la-ela-2016": {
+    "codes": {
+      "9/L.9-10.2": ["", 52],
+      "9/RI.9-10.9": ["", 49],
+      "9/RL.9-10.5": ["", 48],
+      "9/W.9-10.3": ["", 50],
+      "9/W.9-10.5": ["", 50]
+    },
+    "file": "la-ela-2016.pdf",
+    "sha256": "04aea46a454ab5c3325f1d1fcc3b63de1b836aeb848ec1f4f458597db0066b53"
+  },
+  "la-science-2017": {
+    "codes": {
+      "5/5-ESS2-2": ["k-12-louisiana-student-standards-for-science/05 Science Standards - Grade 5.pdf", 12],
+      "5/5-LS2-1": ["k-12-louisiana-student-standards-for-science/05 Science Standards - Grade 5.pdf", 8],
+      "5/5-PS1-2": ["k-12-louisiana-student-standards-for-science/05 Science Standards - Grade 5.pdf", 2],
+      "5/5-PS1-4": ["k-12-louisiana-student-standards-for-science/05 Science Standards - Grade 5.pdf", 4],
+      "5/5-PS3-1": ["k-12-louisiana-student-standards-for-science/05 Science Standards - Grade 5.pdf", 6]
+    },
+    "file": "la-science-2017.zip",
+    "sha256": "1bc6509b470ba2d60ba6a19ba46b1cad3949b78dc34d2a4fbd80f4bb2ebb4cdc"
+  },
+  "la-social-2022": {
+    "codes": {
+      "6/6.1": ["", 30],
+      "6/6.10": ["", 32],
+      "6/6.3": ["", 30],
+      "6/6.4": ["", 30],
+      "6/6.6": ["", 31]
+    },
+    "file": "la-social-2022.pdf",
+    "sha256": "791c93d376a07d7f631ed6339f83204906475e0dd90647d11b41a693258f70b9"
+  },
+  "ma-ela-2017": {
+    "codes": {
+      "11/L.11-12.1": ["", 123],
+      "11/RI.11-12.6": ["", 119],
+      "11/RL.11-12.1": ["", 118],
+      "11/W.11-12.2": ["", 120],
+      "11/W.11-12.4": ["", 121]
+    },
+    "file": "ma-ela-2017.pdf",
+    "sha256": "982bc93b255cc00864f1c6f9a25dca45d36b7900401232d6652055926721334b"
+  },
+  "ma-math-2017": {
+    "codes": {
+      "7/7.EE.B.3": ["", 67],
+      "7/7.G.A.1": ["", 68],
+      "7/7.G.A.2": ["", 68],
+      "7/7.RP.A.2": ["", 66],
+      "7/7.SP.C.8": ["", 69]
+    },
+    "file": "ma-math-2017.pdf",
+    "sha256": "fb49a07053ce37e5764a471371882c643e076b1d8eeac71134fabc6917881910"
+  },
+  "ma-science-2016": {
+    "codes": {
+      "5/5-ESS2-2": ["", 51],
+      "5/5-LS2-1": ["", 52],
+      "5/5-PS1-1": ["", 53],
+      "5/5-PS1-4": ["", 53],
+      "5/5-PS3-1": ["", 53]
+    },
+    "file": "ma-science-2016.pdf",
+    "sha256": "2fa8937dad3104080bb6d6cfd5066187c5e5db6b3ac3f4c501ece439cc681d91"
+  },
+  "me-math-2020": {
+    "codes": {
+      "2/2.MD.A.1": ["", 78],
+      "2/2.MD.A.2": ["", 78],
+      "2/2.MD.D.10": ["", 80],
+      "2/2.NBT.A.3": ["", 7],
+      "2/2.OA.B.2": ["", 34]
+    },
+    "file": "me-math-2020.pdf",
+    "sha256": "6db53892496965f44a6736f6469be93c79f5c1a8c4341eab2ab2d4b3aef2d7af"
+  },
+  "me-science-2019": {
+    "codes": {
+      "8/MS-ETS1-4": ["", 62],
+      "8/MS-LS4-2": ["", 41],
+      "8/MS-PS1-3": ["", 7],
+      "8/MS-PS2-3": ["", 13],
+      "8/MS-PS2-5": ["", 13]
+    },
+    "file": "me-science-2019.pdf",
+    "sha256": "29309e8785f9fc8a75e34cb110d5247d535534bc3d538188eef26f3d3bd5fdc0"
+  },
+  "me-social-2019": {
+    "codes": {
+      "11/9-DIPLOMA.CIVICS.GOVERNMENT.1": ["Paragraph", 178, 187],
+      "11/9-DIPLOMA.GEOGRAPHY.2": ["Paragraph", 383, 390],
+      "11/9-DIPLOMA.GLOBAL.CONNECTIONS": ["Paragraph", 294, 300],
+      "11/9-DIPLOMA.HISTORY.1": ["Paragraph", 472, 486],
+      "11/9-DIPLOMA.PERSONAL.FINANCE": ["Paragraph", 279, 286]
+    },
+    "file": "me-social-2019.docx",
+    "sha256": "233dc110ee945e23c2f1e816db3d21f7fa21ca38c3769bd929859d978c0885ed"
+  },
+  "mn-ela-2020": {
+    "codes": {
+      "6/6.1.2.1": ["K-12 ELA Benchmarks", 270],
+      "6/6.2.2.1": ["K-12 ELA Benchmarks", 292],
+      "6/6.2.6.2": ["K-12 ELA Benchmarks", 301],
+      "6/6.2.7.2": ["K-12 ELA Benchmarks", 303],
+      "6/6.3.3.1": ["K-12 ELA Benchmarks", 309]
+    },
+    "file": "mn-ela-2020.xlsx",
+    "sha256": "a7c91f6df960291aec325c88a18715d5d49da08d919d64c39aa0c19cb9b09445"
+  },
+  "mn-math-2007": {
+    "codes": {
+      "9/9.2.1.4": ["", 35],
+      "9/9.2.3.4": ["", 37],
+      "9/9.2.3.6": ["", 37],
+      "9/9.2.4.7": ["", 39],
+      "9/9.3.3.7": ["", 41]
+    },
+    "file": "mn-math-2007.pdf",
+    "sha256": "ce86086cf3087b3d73d940db109c416a0cbda5b64441acbaf12b61eb07d86d25"
+  },
+  "mn-science-2019": {
+    "codes": {
+      "2/2E.2.1.1.1": ["", 19],
+      "2/2E.4.2.1.1": ["", 22],
+      "2/2L.4.1.1.1": ["", 22],
+      "2/2P.2.2.1.1": ["", 20],
+      "2/2P.3.1.1.1": ["", 21]
+    },
+    "file": "mn-science-2019.pdf",
+    "sha256": "8f20bfe161d1948e23f4240c8129a19e8d8141a231b9f423b3bcfdc5041276b8"
+  },
+  "mo-ela-2016": {
+    "codes": {
+      "4/4.L.1.A.F": ["Sheet1", 522],
+      "4/4.L.1.B.A": ["Sheet1", 526],
+      "4/4.L.1.B.E": ["Sheet1", 530],
+      "4/4.R.1.B.F": ["Sheet1", 447],
+      "4/4.SL.4.A.C": ["Sheet1", 543]
+    },
+    "file": "mo-ela-2016.xlsx",
+    "sha256": "2f7fc6670b192b0cb573be73c626363a406ad01a4f2eaad13a26105dc250f8ee"
+  },
+  "mo-math-2016": {
+    "codes": {
+      "7/7.EEI.B.3B": ["Sheet1", 294],
+      "7/7.GM.B.5": ["Sheet1", 304],
+      "7/7.NS.A.2A": ["Sheet1", 284],
+      "7/7.NS.A.2E": ["Sheet1", 288],
+      "7/7.RP.A.2B": ["Sheet1", 274]
+    },
+    "file": "mo-math-2016.xlsx",
+    "sha256": "b919a73b02175c13c89416a327de550446a9e3baada75eabefdb5d93cf2647b4"
+  },
+  "mo-science-2016": {
+    "codes": {
+      "11/9-12.LS1.A.1": ["Sheet1", 168],
+      "11/9-12.LS1.A.2": ["Sheet1", 169],
+      "11/9-12.LS2.A.1": ["Sheet1", 175],
+      "11/9-12.LS3.A.1": ["Sheet1", 181],
+      "11/9-12.PS1.B.1": ["Sheet1", 198]
+    },
+    "file": "mo-science-2016.xlsx",
+    "sha256": "ef0aa88ba25fb900464f41d5224ba9d1692e6827516fd2696cf59e9488273508"
+  },
+  "mt-math-2026": {
+    "codes": {
+      "2/MT.2.MD.1": ["", 39],
+      "2/MT.2.MD.7": ["", 40],
+      "2/MT.2.MD.8": ["", 40],
+      "2/MT.2.NBT.2": ["", 39],
+      "2/MT.2.OA.3": ["", 39]
+    },
+    "file": "mt-math-2026.pdf",
+    "sha256": "1c374744288fd799a0074a416b2b0c13a46ecb99a393e704ba50893f802ab0f8"
+  },
+  "mt-science-2016": {
+    "codes": {
+      "7/MS-LS1-5": ["06-8.Grade-6-8-Life-Science-Model-Curriculum-Guide-11-29-17.pdf", 5],
+      "7/MS-LS4-6": ["06-8.Grade-6-8-Life-Science-Model-Curriculum-Guide-11-29-17.pdf", 6],
+      "7/MS-PS1-1": ["06-8.Grade-6-8-Physical-Science-Model-Curriculum-Guide-11-2-17.pdf", 4],
+      "7/MS-PS1-3": ["06-8.Grade-6-8-Physical-Science-Model-Curriculum-Guide-11-2-17.pdf", 4],
+      "7/MS-PS3-4": ["06-8.Grade-6-8-Physical-Science-Model-Curriculum-Guide-11-2-17.pdf", 6]
+    },
+    "file": "mt-science-2016.zip",
+    "links": {
+      "06-8.Grade-6-8-Life-Science-Model-Curriculum-Guide-11-29-17.pdf": "https://opifiles.mt.gov/Portals/182/Page%20Files/K-12%20Content%20Standards%20%26%20Revision/Science/06-8.Grade-6-8-Life-Science-Model-Curriculum-Guide-11-29-17.pdf",
+      "06-8.Grade-6-8-Physical-Science-Model-Curriculum-Guide-11-2-17.pdf": "https://opifiles.mt.gov/Portals/182/Page%20Files/K-12%20Content%20Standards%20%26%20Revision/Science/06-8.Grade-6-8-Physical-Science-Model-Curriculum-Guide-11-2-17.pdf"
+    },
+    "sha256": "bc372ecb1c5fcdb9ee385a7e3f8c81be691d5662302f40982ec99719973aa469"
+  },
+  "mt-social-2021": {
+    "codes": {
+      "11/SS.CG.9-12.10": ["", 14],
+      "11/SS.CG.9-12.3": ["", 14],
+      "11/SS.CG.9-12.6": ["", 14],
+      "11/SS.G.9-12.3": ["", 15],
+      "11/SS.H.9-12.10": ["", 17]
+    },
+    "file": "mt-social-2021.pdf",
+    "sha256": "9121f3924e410dde19137befcae99752760b80ea152a56552272d8b9509bf5c3"
+  },
+  "nc-ela-2017": {
+    "codes": {
+      "9/L.9-10.2": ["Line", 1810, 1813],
+      "9/RI.9-10.2": ["Line", 508, 513],
+      "9/RI.9-10.4": ["Line", 582, 587],
+      "9/SL.9-10.1": ["Line", 1281, 1287],
+      "9/SL.9-10.2": ["Line", 1326, 1331]
+    },
+    "file": "nc-ela-2017.txt",
+    "sha256": "40969456e94bbde5a892e45a509acb3c4251e4335e06c10177edfd600d6bddd5"
+  },
+  "nc-math-2017": {
+    "codes": {
+      "6/NC.6.EE.6": ["Line", 905, 910],
+      "6/NC.6.NS.1": ["Line", 837, 841],
+      "6/NC.6.NS.3": ["Line", 842, 847],
+      "6/NC.6.SP.3": ["Line", 937, 944],
+      "6/NC.6.SP.5": ["Line", 946, 953]
+    },
+    "file": "nc-math-2017.txt",
+    "sha256": "903500ab05519a46e734360edf239489cdaf39ea9d9cf7171a88fa6144723a0f"
+  },
+  "nc-science-2023": {
+    "codes": {
+      "5/LS.5.1.1": ["Line", 643, 648],
+      "5/LS.5.2.1": ["Line", 651, 656],
+      "5/LS.5.2.3": ["Line", 653, 658],
+      "5/PS.5.1.2": ["Line", 627, 632],
+      "5/PS.5.2.1": ["Line", 635, 640]
+    },
+    "file": "nc-science-2023.txt",
+    "sha256": "466a6bc6ed10be59b3207f08a90587df5d9b4f9af9b3043010e6d995a11847e9"
+  },
+  "nd-ela": {
+    "codes": {
+      "2/2.C.3": ["", 17],
+      "2/2.C.7": ["", 17],
+      "2/2.F.14": ["", 16],
+      "2/2.IR.2": ["", 18],
+      "2/2.W.7": ["", 18]
+    },
+    "file": "nd-ela.pdf",
+    "sha256": "08567105389843e343e463c9aba28e7095e9a4d0abcd8f6d8a11c5b5ad620b8b"
+  },
+  "nd-science": {
+    "codes": {
+      "10/HS-ET1-4": ["", 247],
+      "10/HS-LS3-1": ["", 188],
+      "10/HS-LS4-4": ["", 194],
+      "10/HS-PS2-2": ["", 207],
+      "10/HS-PS3-2": ["", 213]
+    },
+    "file": "nd-science.pdf",
+    "sha256": "69b4f3a262ec59bfcedc9091c53be41a4452f67a41a8310f3cb80c3ad23c2615"
+  },
+  "nd-social": {
+    "codes": {
+      "8/E.6_12.1": ["", 24],
+      "8/E.6_12.4": ["", 25],
+      "8/ND.6_12.2": ["", 38],
+      "8/PSY.6_12.2": ["", 45],
+      "8/SOC.6_12.1": ["", 41]
+    },
+    "file": "nd-social.pdf",
+    "sha256": "14db21408330f9e3b702ebce9cd1d87c7d71c6e9973115c9ed3dc51a65841a34"
+  },
+  "nh-ccss-ela-2010": {
+    "codes": {
+      "9/RH.9-10.1": ["", 61],
+      "9/RI.9-10.2": ["", 40],
+      "9/RST.9-10.6": ["", 62],
+      "9/SL.9-10.2": ["", 50],
+      "9/WHST.9-10.8": ["", 66]
+    },
+    "file": "vt-ccss-ela-2010.pdf",
+    "sha256": "fa333bc3e442725ad4fca685fd787f0da65c6922d1477a7663264e843d6de187"
+  },
+  "nh-ccss-math-2010": {
+    "codes": {
+      "1/1.G.1": ["", 16],
+      "1/1.MD.4": ["", 16],
+      "1/1.NBT.2": ["", 15],
+      "1/1.NBT.5": ["", 16],
+      "1/1.OA.8": ["", 15]
+    },
+    "file": "vt-ccss-math-2010.pdf",
+    "sha256": "2d28ded26c7394f55525550e32bb96786da2e9a3276ccca8873e80ebcdebab11"
+  },
+  "nh-social-2006": {
+    "codes": {
+      "6/SS:CV:6:3.1": ["", 46],
+      "6/SS:GE:6:4.2": ["", 59],
+      "6/SS:GE:6:4.4": ["", 59],
+      "6/SS:WH:6:4.1": ["", 74],
+      "6/SS:WH:6:5.1": ["", 76]
+    },
+    "file": "nh-social-2006.pdf",
+    "sha256": "9ec4653cffc0e28abbc8299f6b26586d9c569c1e5cc481a5cff72377c88d7172"
+  },
+  "nj-ela-2023": {
+    "codes": {
+      "12/RL.TS.11-12.4": ["Paragraph", 1054, 1057],
+      "12/SL.UM.11-12.5": ["Paragraph", 1096, 1099],
+      "12/W.IW.11-12.2": ["Paragraph", 1070, 1073],
+      "12/W.NW.11-12.3": ["Paragraph", 1077, 1080],
+      "12/W.RW.11-12.7": ["Paragraph", 1086, 1089]
+    },
+    "file": "nj-ela-2023.docx",
+    "sha256": "99e0792e9bf12501a73db0dd4c5be4e75572a451f0d43da96aa1fb0e092de74a"
+  },
+  "nj-science-2026": {
+    "codes": {
+      "8/MS-ETS1-1": ["Paragraph", 382, 385],
+      "8/MS-LS1-3": ["Paragraph", 330, 333],
+      "8/MS-PS3-1": ["Paragraph", 312, 315],
+      "8/MS-PS3-2": ["Paragraph", 313, 316],
+      "8/MS-PS3-3": ["Paragraph", 314, 317]
+    },
+    "file": "nj-science-2026.docx",
+    "sha256": "0a6d40e243ef0b179dc0fed0e22ed838ed14c5b55163975b6bf8d98b1c7c2acf"
+  },
+  "nj-social-2020": {
+    "codes": {
+      "3/6.1.5.CIVICSCM.3": ["", 40],
+      "3/6.1.5.CIVICSCM.4": ["", 40],
+      "3/6.1.5.ECONEM.4": ["", 43],
+      "3/6.1.5.ECONNE.4": ["", 43],
+      "3/6.3.5.ECONET.1": ["", 92]
+    },
+    "file": "nj-social-2020.pdf",
+    "sha256": "239775853c7188bb2fda8e47d93a7c2b6c08a4caee83e6e56e37bedb786a44ef"
+  },
+  "nm-ccss-math-2010": {
+    "codes": {
+      "12/F-BF.3": ["", 70],
+      "12/F-TF.2": ["", 71],
+      "12/G-GPE.7": ["", 78],
+      "12/S-CP.1": ["", 82],
+      "12/S-IC.1": ["", 81]
+    },
+    "file": "vt-ccss-math-2010.pdf",
+    "sha256": "2d28ded26c7394f55525550e32bb96786da2e9a3276ccca8873e80ebcdebab11"
+  },
+  "nm-ela-2010": {
+    "codes": {
+      "3/L.3.1": ["", 26],
+      "3/RL.3.3": ["", 12],
+      "3/RL.3.4": ["", 12],
+      "3/SL.3.4": ["", 24],
+      "3/SL.3.5": ["", 24]
+    },
+    "companion": "fa333bc3e442725ad4fca685fd787f0da65c6922d1477a7663264e843d6de187",
+    "file": "nm-ela-2010-ccss.pdf",
+    "link": "https://web.ped.nm.gov/wp-content/uploads/2024/12/ELA_Standards1.pdf",
+    "sha256": "9a89b79822f8875e195b9ad10cf89137f7a6d01f933a3c631770a879f40b7469"
+  },
+  "nm-social-2022": {
+    "codes": {
+      "6/6.10": ["", 38],
+      "6/6.14": ["", 38],
+      "6/6.19": ["", 39],
+      "6/6.21": ["", 39],
+      "6/6.22": ["", 40]
+    },
+    "file": "nm-social-2022.pdf",
+    "sha256": "39311b1b005a3fabefb98a0c84d54f3b688d4c60760c2416012e9d99cb8ae363"
+  },
+  "nv-math-8": {
+    "codes": {
+      "8/8.EE.A.1": ["", 10],
+      "8/8.EE.C.8": ["", 11],
+      "8/8.F.A.2": ["", 11],
+      "8/8.G.A.5": ["", 12],
+      "8/8.G.C.9": ["", 12]
+    },
+    "file": "nv-math-8.pdf",
+    "sha256": "7c3da915a130250dc6199b3087b075760ab972438d688787928edcbf5761b278"
+  },
+  "nv-science-2014": {
+    "codes": {
+      "10/HS-LS2-4": ["", 161],
+      "10/HS-LS2-8": ["", 162],
+      "10/HS-PS1-1": ["", 140],
+      "10/HS-PS2-2": ["", 145],
+      "10/HS-PS4-2": ["", 154]
+    },
+    "file": "nv-science-2014.pdf",
+    "sha256": "e1465079e0682ebe3307acd2b27fec4e3acdb5548a90519700fe2d0d4171798a"
+  },
+  "nv-social-2018": {
+    "codes": {
+      "K/SS.K.10": ["", 9],
+      "K/SS.K.16": ["", 9],
+      "K/SS.K.18": ["", 9],
+      "K/SS.K.4": ["", 8],
+      "K/SS.K.8": ["", 8]
+    },
+    "file": "nv-social-2018.pdf",
+    "sha256": "118c46c0bebb547c5ce3d361b76c2117e279cd2d403f1c124fddf25cf093a474"
+  },
+  "ny-high-social-2017": {
+    "codes": {
+      "9/9.10B": ["", 18],
+      "9/9.3C": ["", 13],
+      "9/9.4": ["", 14],
+      "9/9.4A": ["", 14],
+      "9/9.5": ["", 14]
+    },
+    "file": "ny-high-social-2017.pdf",
+    "sha256": "a59960a93b502f83a69dced34d406e8028b1977a94173f94b9383c084af9aa46"
+  },
+  "ny-math-2017": {
+    "codes": {
+      "7/NY-7.EE.2": ["", 92],
+      "7/NY-7.G.3": ["", 94],
+      "7/NY-7.NS.2": ["", 91],
+      "7/NY-7.RP.3": ["", 90],
+      "7/NY-7.SP.3": ["", 96]
+    },
+    "file": "ny-math-2017.pdf",
+    "sha256": "1bc23fd7e8793c22ba2d398be43411f570b043e4a4da930662c22b81cd5def95"
+  },
+  "ny-science-2016": {
+    "codes": {
+      "1/1-ESS1-2": ["", 11],
+      "1/1-PS4-2": ["", 9],
+      "1/1-PS4-4": ["", 9],
+      "1/K-2-ETS1-1": ["", 15],
+      "1/K-2-ETS1-3": ["", 15]
+    },
+    "file": "ny-science-2016.pdf",
+    "sha256": "673499b3a712830b56117d4cfd69cf53bc23bd7f37a123f1a030924f07527670"
+  },
+  "oh-ela-2017": {
+    "codes": {
+      "11/RI.11-12.6": ["", 27],
+      "11/RI.11-12.7": ["", 27],
+      "11/RI.11-12.8": ["", 27],
+      "11/SL.11-12.4": ["", 51],
+      "11/W.11-12.1": ["", 42]
+    },
+    "file": "oh-ela-2017.pdf",
+    "sha256": "80154d6de8442b4ec95fd68df9acfdaf3cce821732741b613cd9bc9b9471d137"
+  },
+  "oh-math-2017": {
+    "codes": {
+      "K/K.CC.6": ["", 10],
+      "K/K.G.2": ["", 11],
+      "K/K.G.5": ["", 11],
+      "K/K.MD.1": ["", 11],
+      "K/K.OA.5": ["", 10]
+    },
+    "file": "oh-math-2017.pdf",
+    "sha256": "c856882ec60dfd9e332efc449714bb16d01489e7a69943df5eba7864775dc200"
+  },
+  "oh-social-2018": {
+    "codes": {
+      "8/8.1": ["", 27],
+      "8/8.10": ["", 27],
+      "8/8.15": ["", 28],
+      "8/8.25": ["", 29],
+      "8/8.26": ["", 29]
+    },
+    "file": "oh-social-2018.pdf",
+    "sha256": "cc5ad09bb26f8d12bab37e5ed96b47ff28b73b554c8209e688017277b85e3fa5"
+  },
+  "ok-ela-2021": {
+    "codes": {
+      "10/10.2.R.1": ["", 105],
+      "10/10.4.R.3": ["", 108],
+      "10/10.4.W.2": ["", 108],
+      "10/10.6.W.4": ["", 110],
+      "10/10.7.R": ["", 111]
+    },
+    "file": "ok-ela-2021.pdf",
+    "sha256": "9779d429d6e68c6e7e4c2c8cc9eca5df2d5dcef15c0c2b51b4e21309743e110a"
+  },
+  "ok-science": {
+    "codes": {
+      "4/4.ESS1.1": ["", 51],
+      "4/4.ESS2.1": ["", 52],
+      "4/4.ESS3.2": ["", 55],
+      "4/4.PS3.4": ["", 47],
+      "4/4.PS4.2": ["", 49]
+    },
+    "file": "ok-science.pdf",
+    "sha256": "d36f3f1ff8174cb50cb114cd2cc0f402dc2fc71a6b68ad34d849b1a8acc8c2cc"
+  },
+  "ok-social-2026": {
+    "codes": {
+      "7/7.C.8.1": ["", 63],
+      "7/7.C.8.3": ["", 64],
+      "7/7.C.8.4": ["", 64],
+      "7/7.P.1.1": ["", 57],
+      "7/7.P.4.2": ["", 59]
+    },
+    "file": "ok-social-2026.pdf",
+    "sha256": "d2ddb861e33d279656c063651a2472bb060247a3d5a641edf8911ecfa1bb668c"
+  },
+  "or-ela-2019": {
+    "codes": {
+      "3/3.L.1": ["", 42],
+      "3/3.L.1H": ["", 42],
+      "3/3.L.2C": ["", 43],
+      "3/3.RF.4C": ["", 38],
+      "3/3.W.2": ["", 41]
+    },
+    "file": "or-ela-2019.pdf",
+    "sha256": "3f96e6784a3aae9040914201d9d0c356b82e73a92569da8cbcea178a70787341"
+  },
+  "or-math-2021": {
+    "codes": {
+      "8/8.AEE.A.2": ["", 29],
+      "8/8.AEE.C.7": ["", 29],
+      "8/8.AFN.A.2": ["", 30],
+      "8/8.AFN.B.4": ["", 30],
+      "8/8.DR.D.4": ["", 31]
+    },
+    "file": "or-math-2021.pdf",
+    "sha256": "6a9cd56d4e000dfdea7beff87e082727e81c22935e67df6c9cc0f155819f76a3"
+  },
+  "or-science": {
+    "codes": {
+      "11/HS.ESS2.5": ["High School", 16],
+      "11/HS.ESS3.3": ["High School", 21],
+      "11/HS.LS1.6": ["High School", 34],
+      "11/HS.LS2.1": ["High School", 36],
+      "11/HS.PS1.6": ["High School", 58]
+    },
+    "file": "or-science.xlsx",
+    "sha256": "e3ac80d5d5dd50f4697c7d6bb6aabf397205030383ea1e17c033710c940da558"
+  },
+  "pa-ela-2014-k5": {
+    "codes": {
+      "2/CC.1.1.2.E": ["", 7],
+      "2/CC.1.2.2.J": ["", 11],
+      "2/CC.1.4.2.A": ["", 17],
+      "2/CC.1.4.2.L": ["", 24],
+      "2/CC.1.5.2.E": ["", 33]
+    },
+    "file": "pa-ela-2014-k5.pdf",
+    "sha256": "b58baa511a0ba437a833bf8f13ca32cc2c202fbb3887300360282293063ef491"
+  },
+  "pa-math-2014-core": {
+    "codes": {
+      "6/CC.2.1.6.D.1": ["", 11],
+      "6/CC.2.1.6.E.1": ["", 11],
+      "6/CC.2.2.6.B.1": ["", 13],
+      "6/CC.2.2.6.B.2": ["", 13],
+      "6/CC.2.4.6.B.1": ["", 16]
+    },
+    "file": "pa-math-2014-core.pdf",
+    "sha256": "71c8e5ff5f72bfa3013a4a71875bd951a80ed3f461cdb5900db00dea79b5f16a"
+  },
+  "pa-social-2026": {
+    "codes": {
+      "9/5.1.9.B": ["pa-civics-2003.pdf", 6],
+      "9/5.4.9.E": ["pa-civics-2003.pdf", 14],
+      "9/6.2.9-12.H": ["pa-economics-2026.pdf", 6],
+      "9/6.4.9-12.E": ["pa-economics-2026.pdf", 9],
+      "9/7.3.9.D": ["pa-geography-2003.pdf", 10]
+    },
+    "file": "pa-social-2026.zip",
+    "links": {
+      "pa-civics-2003.pdf": "https://www.pa.gov/content/dam/copapwp-pagov/en/stateboard/documents/regulations-and-statements/state-academic-standards/civicsandgovernment.pdf",
+      "pa-economics-2026.pdf": "https://www.pa.gov/content/dam/copapwp-pagov/en/stateboard/documents/regulations-and-statements/state-academic-standards/economics%20standards%20%28appendix%20c-1%29.pdf",
+      "pa-geography-2003.pdf": "https://www.pa.gov/content/dam/copapwp-pagov/en/stateboard/documents/regulations-and-statements/state-academic-standards/geography.pdf"
+    },
+    "sha256": "6616f5afbe925230cfc96ddcc0abf69c7a7bd14d0623db5c326715697ea84320"
+  },
+  "ri-ela-2021": {
+    "codes": {
+      "9/L.9-10.5": ["", 75],
+      "9/RI.9-10.2": ["", 71],
+      "9/RL.9-10.2": ["", 70],
+      "9/RL.9-10.3": ["", 70],
+      "9/W.9-10.9": ["", 73]
+    },
+    "file": "ri-ela-2021.pdf",
+    "sha256": "8953f6bf4c4dea3dc9fb9bc8e0cc58f11cada119a4f5b0956380929200554b3d"
+  },
+  "ri-ngss-2013": {
+    "codes": {
+      "K/K-2-ETS1-2": ["", 16],
+      "K/K-ESS3-2": ["", 7],
+      "K/K-LS1-1": ["", 6],
+      "K/K-PS2-2": ["", 5],
+      "K/K-PS3-2": ["", 7]
+    },
+    "file": "wa-ngss-2013.pdf",
+    "sha256": "2b1ed9d03fbb1064a144cda38b29533bf9103ea15bb82cd246502a7f944b7916"
+  },
+  "ri-social-2023": {
+    "codes": {
+      "7/SS7.1.1": ["", 156],
+      "7/SS7.2.1": ["", 157],
+      "7/SS7.2.2": ["", 158],
+      "7/SS7.4.1": ["", 162],
+      "7/SS7.6.3": ["", 168]
+    },
+    "file": "ri-social-2023.pdf",
+    "sha256": "2627f4bccda0b802beba81b018bddc33acce2972c0e0e16c77942aef21f54731"
+  },
+  "sc-ela-2024": {
+    "codes": {
+      "4/ELA.4.AOR.1.1": ["", 77],
+      "4/ELA.4.AOR.1.2": ["", 77],
+      "4/ELA.4.AOR.9.1": ["", 79],
+      "4/ELA.4.C.2.1": ["", 81],
+      "4/ELA.4.C.3.1": ["", 81]
+    },
+    "file": "sc-ela-2024.pdf",
+    "sha256": "a1aeca224f24924cbaec61e02f16262ecd6b1ed45638dcf8144d2ebf44487d4e"
+  },
+  "sc-science-2021": {
+    "codes": {
+      "K/K-ESS2-2": ["", 20],
+      "K/K-ESS3-1": ["", 21],
+      "K/K-ESS3-3": ["", 23],
+      "K/K-LS1-1": ["", 18],
+      "K/K-PS3-2": ["", 17]
+    },
+    "file": "sc-science-2021.pdf",
+    "sha256": "96727c5e5464226e23bd35a7f5de943b74432565fa4c9881c7cc0dd842b5061d"
+  },
+  "sc-social-2019": {
+    "codes": {
+      "6/6.2.CC": ["", 58],
+      "6/6.2.CO": ["", 57],
+      "6/6.2.E": ["", 58],
+      "6/6.4.CC": ["", 60],
+      "6/6.4.CE": ["", 60]
+    },
+    "file": "sc-social-2019.pdf",
+    "sha256": "aa4939e73c354569f67ad814bfcd7381f0fc83b9dd771a3a1e41c92bf50b22b9"
+  },
+  "tn-math-2021": {
+    "codes": {
+      "K/K.CC.A.1": ["", 3],
+      "K/K.CC.A.3": ["", 3],
+      "K/K.CC.A.4": ["", 3],
+      "K/K.CC.C.8": ["", 3],
+      "K/K.G.A.3": ["", 5]
+    },
+    "file": "tn-math-2021.pdf",
+    "sha256": "53114fcd99543b31e9bc82e7aa0fd17c257d46eed0a12c38d650938b20c231c9"
+  },
+  "tn-science-2022": {
+    "codes": {
+      "8/8.ESS1.1": ["", 61],
+      "8/8.PS1.2": ["", 60],
+      "8/8.PS2.1": ["", 60],
+      "8/8.PS2.3": ["", 60],
+      "8/8.PS4.2": ["", 61]
+    },
+    "file": "tn-science-2022.pdf",
+    "sha256": "f42122047661a8b584afc2b20501ff9314f1d5e01360c0ceb0bbe532be8eea83"
+  },
+  "tn-social-2017": {
+    "codes": {
+      "9/AH.59": ["", 139],
+      "9/GC.07": ["", 193],
+      "9/S.27": ["", 174],
+      "9/TN.01": ["", 179],
+      "9/WG.44": ["", 229]
+    },
+    "file": "tn-social-2017.pdf",
+    "sha256": "675b11ef19d279ebf5b36294245ab20669a7539d4702fff9454632d908af96e7"
+  },
+  "tx-ela-2017-b": {
+    "codes": {
+      "8/8.1.A": ["", 12],
+      "8/8.10": ["", 14],
+      "8/8.2.C": ["", 12],
+      "8/8.8.F": ["", 14],
+      "8/8.9.B": ["", 14]
+    },
+    "file": "tx-ela-2017-b.pdf",
+    "sha256": "004e5568524dac15ee3c9876b417d323f30856befa2ba001af2be896ac7cb31f"
+  },
+  "tx-math-2012-b": {
+    "codes": {
+      "8/8.1.D": ["", 10],
+      "8/8.3": ["", 10],
+      "8/8.5.D": ["", 11],
+      "8/8.7.B": ["", 11],
+      "8/8.9": ["", 12]
+    },
+    "file": "tx-math-2012-b.pdf",
+    "sha256": "c2abaca5c6d425ebf03b12436b098025e84cf250c027a0a97363622016a37ced"
+  },
+  "tx-social-2022-a": {
+    "codes": {
+      "5/5.10": ["", 23],
+      "5/5.11": ["", 23],
+      "5/5.12.B": ["", 24],
+      "5/5.21.A": ["", 25],
+      "5/5.6": ["", 23]
+    },
+    "file": "tx-social-2022-a.pdf",
+    "sha256": "895226cd81311b817a97fd637f959809417fff901bd99871eee5c9464c3a386e"
+  },
+  "ut-ela-2023": {
+    "codes": {
+      "12/11-12.R.11": ["", 58],
+      "12/11-12.R.12": ["", 58],
+      "12/11-12.R.5": ["", 57],
+      "12/11-12.R.6": ["", 57],
+      "12/11-12.W.2": ["", 59]
+    },
+    "file": "ut-ela-2023.pdf",
+    "sha256": "27ae294a979ffe124ec9d920a444a1aef5da1ed49a1f9b66f7b1fa44fe736cc2"
+  },
+  "ut-math-elementary-2016": {
+    "codes": {
+      "1/1.G.2": ["", 23],
+      "1/1.MD.2": ["", 23],
+      "1/1.MD.3": ["", 23],
+      "1/1.NBT.1": ["", 22],
+      "1/1.NBT.3": ["", 22]
+    },
+    "file": "ut-math-elementary-2016.pdf",
+    "sha256": "7f2c21220abeb7209b86d35ae390f5a593d445a80b20d2d0238b0d4fb90f0f72"
+  },
+  "ut-science-2023": {
+    "codes": {
+      "6/6.2.3": ["", 45],
+      "6/6.3.4": ["", 46],
+      "6/6.4.2": ["", 47],
+      "6/6.4.3": ["", 47],
+      "6/6.4.5": ["", 47]
+    },
+    "file": "ut-science-2023.pdf",
+    "sha256": "6e94fbfcdef5205003c1e1574d3985ddc3c4e1ce72d6ce1c9cdc466d7e7a9339"
+  },
+  "vt-ccss-math-2010": {
+    "codes": {
+      "1/1.MD.4": ["", 16],
+      "1/1.NBT.4": ["", 16],
+      "1/1.NBT.6": ["", 16],
+      "1/1.OA.3": ["", 15],
+      "1/1.OA.8": ["", 15]
+    },
+    "file": "vt-ccss-math-2010.pdf",
+    "sha256": "2d28ded26c7394f55525550e32bb96786da2e9a3276ccca8873e80ebcdebab11"
+  },
+  "vt-ngss-2013": {
+    "codes": {
+      "10/HS-LS2-3": ["", 81],
+      "10/HS-LS2-7": ["", 83],
+      "10/HS-LS4-4": ["", 87],
+      "10/HS-PS2-3": ["", 72],
+      "10/HS-PS4-3": ["", 76]
+    },
+    "file": "wa-ngss-2013.pdf",
+    "sha256": "2b1ed9d03fbb1064a144cda38b29533bf9103ea15bb82cd246502a7f944b7916"
+  },
+  "vt-social-2017": {
+    "codes": {
+      "8/D2.ECO.13.6-8": ["", 38],
+      "8/D2.GEO.7.6-8": ["", 43],
+      "8/D2.GEO.9.6-8": ["", 43],
+      "8/D2.HIS.6.6-8": ["", 47],
+      "8/D3.3.6-8": ["", 55]
+    },
+    "file": "vt-social-2017.pdf",
+    "sha256": "8239d89be5326998f3ad2a8592a76ce9fc3ee6a37654c7fa09a4da341c712c38"
+  },
+  "wa-math-2026": {
+    "codes": {
+      "K/M.K.DA.DS.3": ["K-8 and Connections", 6],
+      "K/M.K.DA.DS.4": ["K-8 and Connections", 7],
+      "K/M.K.DA.MD.2": ["K-8 and Connections", 9],
+      "K/M.K.SR.G.3": ["K-8 and Connections", 26],
+      "K/M.K.SR.G.5": ["K-8 and Connections", 28]
+    },
+    "file": "wa-math-2026.xlsx",
+    "sha256": "f64c3f826a34128245b9761ba6d2daad766314944ec9daab2a2727a260cc7f76"
+  },
+  "wa-ngss-2013": {
+    "codes": {
+      "8/MS-ESS1-4": ["", 57],
+      "8/MS-ESS2-1": ["", 58],
+      "8/MS-LS4-5": ["", 50],
+      "8/MS-PS1-4": ["", 35],
+      "8/MS-PS2-3": ["", 38]
+    },
+    "file": "wa-ngss-2013.pdf",
+    "sha256": "2b1ed9d03fbb1064a144cda38b29533bf9103ea15bb82cd246502a7f944b7916"
+  },
+  "wa-social-2019": {
+    "codes": {
+      "11/E2.11-12.7": ["", 97],
+      "11/E4.11-12.1": ["", 99],
+      "11/G1.11-12.4": ["", 100],
+      "11/H3.11-12.6": ["", 107],
+      "11/SSS2.9-12.4": ["", 88]
+    },
+    "file": "wa-social-2019.pdf",
+    "sha256": "79453b137334441ba39f65fc3feeaa6e8b09d8cee9f0d1ea0e734f5a2c8d187b"
+  },
+  "wi-ela-2020": {
+    "codes": {
+      "10/R.9-10.6": ["", 42],
+      "10/R.9-10.9": ["", 43],
+      "10/SL.9-10.4": ["", 73],
+      "10/SL.9-10.5": ["", 73],
+      "10/W.9-10.5": ["", 61]
+    },
+    "file": "wi-ela-2020.pdf",
+    "sha256": "a23b381e0460eaffba2ceef6aac1741c9228833e145a3f4eb17e279905552d99"
+  },
+  "wi-math-2021": {
+    "codes": {
+      "7/M.7.EE.B.3": ["", 122],
+      "7/M.7.NS.A.3": ["", 121],
+      "7/M.7.RP.A.1": ["", 119],
+      "7/M.7.RP.A.3": ["", 119],
+      "7/M.7.SP.A.1": ["", 124]
+    },
+    "file": "wi-math-2021.pdf",
+    "sha256": "d7d3f23332d20798b2f4fcbf699194ce98461ee4e21a9bce21f4afad84bc82be"
+  },
+  "wi-social-2018": {
+    "codes": {
+      "5/SS.GEOG1.A.4-5": ["", 42],
+      "5/SS.HIST2.A.I": ["", 53],
+      "5/SS.HIST3.A.I": ["", 54],
+      "5/SS.PS1.A.I": ["", 56],
+      "5/SS.PS2.A.I": ["", 58]
+    },
+    "file": "wi-social-2018.pdf",
+    "sha256": "81156aa9cffdc10c3dc7f1bcfac2b2b9e0fbe22323db3fac98b008d82dfa091e"
+  },
+  "wv-ela-2020": {
+    "codes": {
+      "7/ELA.7.1": ["Paragraph", 1754, 1757],
+      "7/ELA.7.13": ["Paragraph", 1784, 1787],
+      "7/ELA.7.35": ["Paragraph", 1873, 1876],
+      "7/ELA.7.38": ["Paragraph", 1725, 1728],
+      "7/ELA.7.7": ["Paragraph", 1769, 1772]
+    },
+    "file": "wv-ela-2020.docx",
+    "sha256": "49b298d475dcf5a5d3e87d1cf99740345881fe253b08f22712cdff9909acfde7"
+  },
+  "wv-math-2024": {
+    "codes": {
+      "1/M.1.1": ["Paragraph", 357, 360],
+      "1/M.1.11": ["Paragraph", 398, 401],
+      "1/M.1.23": ["Paragraph", 442, 445],
+      "1/M.1.7": ["Paragraph", 379, 382],
+      "1/M.1.8": ["Paragraph", 381, 384]
+    },
+    "file": "wv-math-2024.docx",
+    "sha256": "964892ee12fa49cb16f8025fe53d3f42b767134e7afcb146cb8be054ca02e649"
+  },
+  "wv-social-2025": {
+    "codes": {
+      "9/SS.C.1": ["Paragraph", 1361, 1364],
+      "9/SS.C.33": ["Paragraph", 1451, 1459],
+      "9/SS.CS.17": ["Paragraph", 1300, 1309],
+      "9/SS.S.18": ["Paragraph", 1676, 1679],
+      "9/SS.USC.8": ["Paragraph", 1156, 1159]
+    },
+    "file": "wv-social-2025.docx",
+    "sha256": "521fe37596353a30d9bd8a59a86374911429acc0dfb08b69372c3f067cec409d"
+  },
+  "wy-ela-2012": {
+    "codes": {
+      "8/L.8.3": ["", 62],
+      "8/RI.8.7": ["", 49],
+      "8/RL.8.10": ["", 47],
+      "8/RL.8.6": ["", 46],
+      "8/W.8.1": ["", 52]
+    },
+    "file": "wy-ela-2012.pdf",
+    "sha256": "115aab0603bac845beed8a5217e11af119facbfa9236968aa53a9a0b86e681ce"
+  },
+  "wy-math-2023": {
+    "codes": {
+      "12/A.APR.1": ["", 29],
+      "12/A.REI.3": ["", 30],
+      "12/G.CO.3": ["", 33],
+      "12/S.CP.1": ["", 35],
+      "12/S.ID.2": ["", 34]
+    },
+    "file": "wy-math-2023.pdf",
+    "sha256": "ae281c2903fdcc6dae8e49e3baad205b797e0b92b5ccc8f7af3aa513ab7cc74b"
+  },
+  "wy-social-2018": {
+    "codes": {
+      "2/SS2.1.2": ["", 9],
+      "2/SS2.2.1": ["", 14],
+      "2/SS2.5.2": ["", 29],
+      "2/SS2.5.3": ["", 30],
+      "2/SS2.6.2": ["", 35]
+    },
+    "file": "wy-social-2018.pdf",
+    "sha256": "cbec899af4faaac78dffa78ed9449fd15c24deb0675aa255ff103e55b78bad51"
+  }
+}

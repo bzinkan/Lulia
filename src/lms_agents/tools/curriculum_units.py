@@ -295,6 +295,8 @@ def group_units(standards: list[dict]) -> list[dict]:
 def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tuple, *, high_school: bool = False) -> list[dict]:
     from src.lms_agents.tools.standards_recovery import has_early_import, has_social_import, public_grade, social_copy
 
+    from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_sql
+
     grade_col = "translate(trim(s.grade_level), '–—', '--')"
     grade_sql, grade_params = grade_overlap_sql(grade_col, grade_label(grade_level) or grade_level)
     if high_school:
@@ -311,13 +313,18 @@ def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tu
     from_science = not high_school and len(params) == 1 and has_social_import(params[0], grade_level, canonical)
     if from_science:
         subject_sql = f"({subject_sql} OR s.subject = 'Science')"
+    visible = visible_sql(grade_level, high_school=high_school)
+    # Studio retains specific prior selections. Do not offer the other retired
+    # entries, or issue a new suggestion for a retired ID.
+    history = " OR f.superseded_by IS NOT NULL" if high_school else ""
     cur.execute(
         f"""SELECT s.standard_id, s.parent_id, s.code, s.description, s.grade_level, s.subject,
-                   s.domain, s.framework_id, f.state_code, f.name AS framework_name, f.tier
+                   s.domain, s.framework_id, f.state_code, f.name AS framework_name, f.tier,
+                   NOT {visible} AS previous_edition
               FROM standards s
               JOIN standards_frameworks f ON f.framework_id = s.framework_id
-             WHERE f.is_active = true AND (f.tier = 'custom' OR f.uploaded_by IS NULL)
-               AND {where} AND {grade_sql} AND {subject_sql}
+             WHERE {CURRENT_SQL} AND (f.tier = 'custom' OR f.uploaded_by IS NULL)
+               AND {where} AND {grade_sql} AND {subject_sql} AND ({visible}{history})
              ORDER BY s.code, s.standard_id""",
         (*params, *grade_params, subject_param),
     )

@@ -111,7 +111,16 @@ def review_template(state, title, framework_id, rows, lists):
             "digest": seed, "samples": _sample(seed, index, lists), "reviewer": "", "reviewed_at": ""}
 
 
+def valid_sample(state, record, *, pending):
+    """Validate the digest and the sample itself, including incomplete or failed checks."""
+    return _validate_batch(state, record, mode="pending" if pending else "record")
+
+
 def approved_batch(state, record):
+    return _validate_batch(state, record, mode="approved")
+
+
+def _validate_batch(state, record, *, mode):
     """Reject edited samples, partial results, drift in any list, and non-boolean decisions."""
     if not isinstance(state, str) or not re.fullmatch("[A-Z]{2}", state):
         return False
@@ -119,9 +128,13 @@ def approved_batch(state, record):
             "title", "framework_id", "rows_digest", "lists", "digest", "samples", "reviewer", "reviewed_at"}:
         return False
     try:
-        if (not isinstance(record["reviewer"], str) or not record["reviewer"].strip()
-                or date.fromisoformat(record["reviewed_at"]) > date.today()
-                or not re.fullmatch(rf"{state} published standards \([0-9a-f]{{16}}\)", record["title"])
+        if mode == "pending":
+            if record["reviewer"] != "" or record["reviewed_at"] != "":
+                return False
+        elif (not isinstance(record["reviewer"], str) or not record["reviewer"].strip()
+              or date.fromisoformat(record["reviewed_at"]) > date.today()):
+            return False
+        if (not re.fullmatch(rf"{state} published standards \([0-9a-f]{{16}}\)", record["title"])
                 or str(UUID(record["framework_id"])) != record["framework_id"]):
             return False
         index, lists = _index(state), record["lists"]
@@ -140,7 +153,12 @@ def approved_batch(state, record):
             if (not isinstance(actual, dict) or actual.keys() != sample.keys()
                     or actual["digest"] != sample["digest"] or not isinstance(actual["codes"], dict)
                     or actual["codes"].keys() != sample["codes"].keys()
-                    or not all(v is True for v in actual["codes"].values())):
+                    or any(v is not None and type(v) is not bool for v in actual["codes"].values())):
+                return False
+            decisions = actual["codes"].values()
+            if mode == "pending" and any(v is not None for v in decisions):
+                return False
+            if mode == "approved" and not all(v is True for v in decisions):
                 return False
         return True
     except (TypeError, ValueError, AttributeError):

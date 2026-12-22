@@ -61,7 +61,7 @@ Use an existing staged candidate UUID in place of staging it twice. The final co
 python scripts/prod_seed.py export --states all --candidate $candidate --out $env:NEW_BUNDLE
 ```
 
-Repeat `--candidate` for additional explicitly chosen inactive IDs. Test that new bundle on a second dedicated staging copy. Use `python -m scripts.audit_standards --database --candidate <UUID>` and compare the record and list digests with the reviewed staging rows. Read back class references, taught marks, the state scoreboard and every removed code. Never stage again in production. A switch from any existing active edition to a different agency edition is a separate migration decision. The first-activation command refuses an already active state.
+Repeat `--candidate` for additional explicitly chosen inactive IDs. Test that new bundle on a second dedicated staging copy. Use `python -m scripts.audit_standards --database --candidate <UUID>` and compare the record and list digests with the reviewed staging rows. Read back class references, taught marks, the state scoreboard and every removed code. Never stage again in production. To replace an existing imported copy, follow the [state list switch](STANDARDS_SWITCH.md). Transfer the bundle first. After a switch, neither seed profile may flatten that state or reload the baseline over it.
 
 ## Release boundary
 

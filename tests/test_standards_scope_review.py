@@ -106,7 +106,7 @@ def test_grade_edition_and_published_disagreements_remain_scoped(monkeypatch):
 def test_typed_disciplinary_lookup_keeps_scope_and_never_falls_through_to_national():
     cur = LocalCursor()
     try:
-        cur.conn.execute("INSERT INTO standards_frameworks VALUES ('I','Public','state','IA',1,NULL)")
+        cur.conn.execute("INSERT INTO standards_frameworks VALUES ('I','Public','state','IA',1,NULL,NULL)")
         code = "RH.6-8.1"
 
         def typed():

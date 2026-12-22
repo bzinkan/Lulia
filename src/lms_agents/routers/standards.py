@@ -15,6 +15,7 @@ import psycopg2
 import psycopg2.extras
 
 from src.lms_agents.tools.create_catalog import grade_filter
+from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_sql
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 
 from src.lms_agents.tools.auth import require_teacher
@@ -118,7 +119,7 @@ async def query_standards(
 
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-    conditions = ["f.is_active = true", OWN_STANDARDS_SQL]
+    conditions = [CURRENT_SQL, OWN_STANDARDS_SQL, visible_sql(grade)]
     params: list = [teacher_id]
 
     subject_sql = "s.subject ILIKE %s"
@@ -288,6 +289,7 @@ async def list_states(conn=Depends(get_db)):
         """SELECT DISTINCT state_code, name, framework_id
            FROM standards_frameworks f
            WHERE tier = 'state' AND is_active = true AND state_code IS NOT NULL AND f.uploaded_by IS NULL
+             AND f.superseded_by IS NULL
              AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)
            ORDER BY state_code ASC""",
     )

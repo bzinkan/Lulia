@@ -35,7 +35,7 @@ def ensure_standards_schema():
 PUBLIC_PENDING = """FROM standards s JOIN standards_frameworks f ON s.framework_id=f.framework_id
                     WHERE s.embedding IS NULL AND f.tier IN ('state', 'national') AND f.uploaded_by IS NULL
                       AND ((%s::uuid IS NULL AND f.is_active)
-                           OR (%s::uuid=f.framework_id AND NOT f.is_active AND f.tier='state'))"""
+                           OR (%s::uuid=f.framework_id AND NOT f.is_active AND f.tier='state' AND f.superseded_by IS NULL))"""
 
 
 def embed_all_standards(batch_size=50):
@@ -161,14 +161,15 @@ def align_chunk(chunk_id, chunk_content, chunk_embedding, subject_hint=None, gra
 
         embedding_str = f"[{','.join(str(x) for x in chunk_embedding)}]"
 
-        query = """
+        from src.lms_agents.tools.standards_switch import CURRENT_SQL
+        query = f"""
             SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
                    s.domain, f.tier, f.priority,
                    s.embedding <=> %s::vector AS distance
             FROM standards s
             JOIN standards_frameworks f ON s.framework_id = f.framework_id
-            WHERE f.is_active = true AND f.tier IN ('state', 'national')
-              AND s.embedding IS NOT NULL
+            WHERE {CURRENT_SQL} AND f.tier IN ('state', 'national')
+              AND s.embedding IS NOT NULL AND (s.catalog_grades IS NULL OR s.catalog_grades > 0)
         """
         params = [embedding_str]
 

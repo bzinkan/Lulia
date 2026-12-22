@@ -57,6 +57,7 @@ _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
     ("DC", "Science"): r"\d{1,2}\.",
     ("LA", "Science"): r"\d{1,2}\.",
     ("MA", "Science"): r"\d{1,2}\.",
+    ("MA", "Math"): r"MA\.4\.a",
     ("GA", "Social Studies"): r"\d{1,2}\.",
     ("MS", "Social Studies"): r"[A-Z]\.",
     ("MN", "Math"): r"[23]",
@@ -115,6 +116,8 @@ def is_outline_label(state, subject, code):
     if (state, subject) == ("AR", "ELA"):
         from src.lms_agents.tools.arkansas_ela_scope import is_course_code
         return is_course_code(code.strip().upper())
+    if (state, subject) == ("CA", "Science") and code.strip().upper() == "7.IE.0":
+        return True
     if (state, subject) == ("TN", "Science") and _TN_BIODIVERSITY.fullmatch(code.strip().upper()):
         return True
     if (state, subject) == ("OR", "Science") and re.fullmatch(r"[K1-8]\.\d+", code.strip()):
@@ -133,9 +136,11 @@ def needs_grade_context(row):
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import requires_context
         return requires_context(row)
+    if (state, subject) == ("CA", "Science"):
+        return (row.get("code") or "").strip().upper() == "7.IE.0"
     if (state, subject) == ("TN", "Science"):
         return bool(_TN_BIODIVERSITY.fullmatch((row.get("code") or "").strip().upper()))
-    if (state, subject) in {("OR", "Science"), ("ME", "Science"), ("AR", "ELA"), ("MN", "Math")}:
+    if (state, subject) in {("OR", "Science"), ("ME", "Science"), ("AR", "ELA"), ("MN", "Math"), ("MA", "Math")}:
         return is_outline_label(state, subject, row.get("code") or "")
     return False
 
@@ -160,6 +165,11 @@ def repeated_labels(state, grade, subject, rows, cleaned):
     if (len({r.get("framework_id") for r in rows}) != 1
             or any(not r.get("framework_id") or r.get("tier") != "state" or r.get("uploaded_by") is not None
                    or r.get("state_code") != state or r.get("subject") != subject for r in rows)):
+        return set()
+    if (state, subject) == ("MA", "Math"):
+        if (grade == "6" and "MA.4.A" not in expected
+                and _massachusetts_suffix(rows, source.wording.get(grade, {}))):
+            return {"MA.4.A"}
         return set()
     if (state, subject) == ("MN", "Math"):
         if (grade in {"2", "3"} and grade not in expected and _minnesota_label(grade, rows)
@@ -450,6 +460,79 @@ def _minnesota_label(grade, rows):
                     and r.get("domain") == section["domain"] for r in children)
             and sorted(r.get("code") or "" for r in rows if r.get("parent_id") == root["standard_id"])
             == (["3", "4"] if grade == "2" else ["5", "6", "7"]))
+
+
+def _public_parts(rows, state, subject):
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    return (len({r.get("framework_id") for r in rows}) == 1
+            and len({r.get("standard_id") for r in rows}) == len(rows)
+            and all(r.get("tier") == "state" and r.get("state_code") == state and r.get("grade_level") == "6"
+                    and r.get("subject") == subject and r.get("framework_id") and r.get("standard_id")
+                    and r.get("uploaded_by") is None and r.get("teacher_id") is None and not r.get("course_id")
+                    and r.get("is_active", True) is True and (r.get("description") or "").strip()
+                    and not source_disagreement(r) for r in rows))
+
+
+def _california_investigation(rows):
+    """The old grade 6 import numbers 7a–h from zero and repeats 7.IE.0 on the heading.
+
+    Grade six, Investigation and Experimentation 7(a), “Develop a hypothesis.”
+    https://www.cde.ca.gov/be/st/Ss/documents/sciencestnd.pdf#page=30
+    This identifies the imported child only. It gives no current edition credit.
+    """
+    from src.lms_agents.tools.standards_match import code_key
+
+    parts = [r for r in rows if code_key(r.get("code")).startswith("7.IE.")]
+    if len(parts) != 9 or not _public_parts(parts, "CA", "Science"):
+        return rows
+    roots = [r for r in parts if not r.get("parent_id")]
+    if len(roots) != 1 or roots[0]["code"] != "7.IE.0":
+        return rows
+    root = roots[0]
+    heading = ("Investigation and Experimentation: Scientific progress is made by asking meaningful questions and "
+               "conducting careful investigations. As a basis for understanding this concept and addressing the "
+               "content in the other three strands, students should develop their own questions and perform "
+               "investigations. Students will:")
+    children = [r for r in parts if r is not root]
+    if (" ".join(root["description"].split()) != heading or root.get("domain") != root["description"][:255]
+            or sorted(r["code"] for r in children) != [f"7.IE.{i}" for i in range(8)]
+            or any(r.get("parent_id") != root["standard_id"] or r.get("domain") != root["domain"]
+                   or (r["code"] == "7.IE.0" and r["description"] != "Develop a hypothesis.") for r in children)):
+        return rows
+    ids = {r["standard_id"] for r in parts}
+    if any(r.get("parent_id") in ids and r not in children for r in rows):
+        return rows
+    return [dict(r, code="") if r is root else r for r in rows]
+
+
+def _massachusetts_suffix(rows, published):
+    """MA.4.a restarts under both 6.NS.4 and 6.SP.4. Keep the fully qualified codes."""
+    from src.lms_agents.tools.standards_match import code_key
+    from src.lms_agents.tools.standards_sources import wording_digest
+
+    expected = {"6.NS.4", "6.SP.4", "6.NS.B.4", "6.SP.B.4", "6.SP.B.4.a"}
+    codes = {k.upper() for k in expected} | {"MA.4.A"}
+    group = [r for r in rows if code_key(r.get("code")) in codes]
+    if len(group) != 7 or not _public_parts(group, "MA", "Math"):
+        return False
+    full = {r["code"]: r for r in group if r["code"] != "MA.4.a"}
+    if full.keys() != expected:
+        return False
+    circle = "Read and interpret circle graphs."
+    tasks = {"6.SP.4": ("Statistics and Probability", circle),
+             "6.NS.4": ("The Number System", "Apply number theory concepts, including prime factorization and "
+                        "relatively prime numbers, to the solution of problems.")}
+    for code, (domain, task) in tasks.items():
+        children = [r for r in rows if r.get("parent_id") == full[code]["standard_id"]]
+        if (len(children) != 1 or children[0].get("code") != "MA.4.a"
+                or children[0].get("description") != task or children[0].get("domain") != domain
+                or full[code].get("domain") != domain):
+            return False
+    sp, ns, child = full["6.SP.B.4"], full["6.NS.B.4"], full["6.SP.B.4.a"]
+    return (child.get("parent_id") == sp["standard_id"] and child["description"] == circle
+            and published.get("6.SP.B.4") == wording_digest(sp["description"] + " a. " + circle)
+            and published.get("6.NS.B.4") == wording_digest(ns["description"]))
 
 
 def _tennessee_biodiversity(rows):
@@ -783,6 +866,8 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
     if (state, subject) == ("VA", "Math") and not patterns:
         from src.lms_agents.tools.virginia_math_scope import secondary_rows
         kept = secondary_rows(grade, kept, counts)
+    if (state, grade_label(grade), subject) == ("CA", "6", "Science"):
+        kept = _california_investigation(kept)
     if (state, grade_label(grade), subject) == ("TN", "6", "Science"):
         kept = _tennessee_biodiversity(kept)
     if (state, subject) == ("IA", "Science"):
