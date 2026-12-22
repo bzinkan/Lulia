@@ -336,6 +336,10 @@ def test_spot_check_locators_pinned_to_each_published_code():
             assert not tail or tail[0] >= start
             assert ".." not in part and not part.startswith("/")
     assert sum(len(g["codes"]) for g in index.values()) == 615
+    # Page 40 mentions MS-PS1-5 in a note. The actual expectation starts on 42.
+    assert index["ks-science"]["codes"]["6/MS-PS1-5"] == ["", 42]
+    assert index["ks-ela-vertical-2025"]["codes"]["12/SL.11-12.1"] == ["", 45]
+    assert index["ks-social-2026"]["codes"]["3/2.4"] == ["", 7]
     # The language strand prints the same lead sentence in two grade tables.
     # Grade 3 starts on PDF page 28 of the companion, after K–2.
     assert index["nm-ela-2010"]["codes"]["3/L.3.1"] == ["", 28]
