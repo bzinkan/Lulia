@@ -23,6 +23,7 @@ def _fixture_review(packet):
 def _isolated_review_registry(monkeypatch):
     # Real decisions stay in source. Synthetic approvals never depend on them.
     monkeypatch.setattr(library, "_HUMAN_REVIEWS", {})
+    monkeypatch.setenv("LULIA_TEACHING_EXAMPLES_ENABLED", "1")
 
 
 def test_all_draft_packets_have_distinct_grounded_assessments():

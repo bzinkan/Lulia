@@ -17,6 +17,7 @@ from datetime import date
 from src.lms_agents.config import (
     reference_arts, reference_communication, reference_diagrams, reference_discovery, reference_movement,
 )
+from src.lms_agents.config.feature_flags import teaching_examples_enabled
 from src.lms_agents.config.reference_visuals import DRAFTS as VISUAL_DRAFTS
 from src.lms_agents.config.teaching_cases import CASES
 from src.lms_agents.tools.assessment_plan import grade_band, subject_family
@@ -282,6 +283,8 @@ def _match(packet, order, topic, course, codes):
 
 
 def _select(order, *, visual_only=False):
+    if not teaching_examples_enabled():
+        return None
     if not _HUMAN_REVIEWS or any(order.get(key) for key in (
             "reader_source", "browser_material", "shape_reference", "no_standards", "humanities_sources",
             "private", "holdout", "source_assignment_content")):

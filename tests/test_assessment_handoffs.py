@@ -133,6 +133,16 @@ def test_pilot_switches_private_exports_and_holds_in_restricted_api(accounts, is
         aid, owner, owner, Json(row["work_order"]), Json(row["content_json"]["questions"]), Json(row["content_json"]),
         Json(row["answer_key"]), Json(row["qa_report"]), Json(row["key_corrections"]))
     try:
+        destinations = ("qti", "schoology", "moodle", "teams")
+        for goal in destinations:
+            monkeypatch.delenv(f"LULIA_{goal.upper()}_PILOT_TEACHERS", raising=False)
+        launch = client.get(base).json()
+        assert "form" in launch["export_review"]
+        for goal in destinations:
+            assert launch[f"{goal}_pilot"] is False
+            assert goal not in launch["export_review"]
+            assert client.get(base + "/" + goal).status_code == 404
+
         monkeypatch.setenv("LULIA_QTI_PILOT_TEACHERS", owner)
         for goal in ("schoology", "teams"):
             monkeypatch.delenv(f"LULIA_{goal.upper()}_PILOT_TEACHERS", raising=False)

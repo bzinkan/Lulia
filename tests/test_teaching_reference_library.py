@@ -20,6 +20,7 @@ VISUAL = "math.g68.refill"
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):
     monkeypatch.setattr(lib, "_HUMAN_REVIEWS", {})
+    monkeypatch.setenv("LULIA_TEACHING_EXAMPLES_ENABLED", "1")
     monkeypatch.setattr(lib, "_REFERENCES", dict(lib._REFERENCES))
 
 
@@ -113,6 +114,33 @@ def test_nonoriginal_entries_are_not_even_in_offline_inventory(origin):
         lib.review_packet(*EXAMPLE.split("."))
     assert EXAMPLE not in lib.coverage()["cells"]["math.g68"]["drafts"]
     assert not lib.reviewed_example({**ORDER, "example_id": EXAMPLE, "reviewed": True})
+
+
+@pytest.mark.parametrize("setting", [None, "0", "off", "invalid"])
+def test_launch_keeps_reviewed_examples_and_visuals_out_of_generation(monkeypatch, setting):
+    from types import SimpleNamespace
+    from src.lms_agents.tools import pedagogy_director
+
+    if setting is None:
+        monkeypatch.delenv("LULIA_TEACHING_EXAMPLES_ENABLED")
+    else:
+        monkeypatch.setenv("LULIA_TEACHING_EXAMPLES_ENABLED", setting)
+    lib._REFERENCES[VISUAL] = replace(lib._REFERENCES[VISUAL], topics=("unit rates",))
+    reviewed = [approve("math.g68"), approve(VISUAL)]
+    order = {**ORDER, "illustrate_worksheet": True, "teaching_examples_enabled": True}
+    assert lib.reviewed_example(order) is None
+    assert lib.reviewed_visual(order) is None
+    assert lib.review_packet(*VISUAL.split("."))["reviewed"]  # Offline inspection still works.
+    sent = {}
+
+    def record(**kwargs):
+        sent.update(kwargs)
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text='{"pedagogy_notes":"test"}')])
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=record))
+    brief = pedagogy_director.generate_brief(order, {}, client=client)
+    assert brief and "_teaching_example_id" not in brief
+    assert all(packet["task"] not in str(sent) for packet in reviewed)
 
 
 def test_matching_visual_uses_the_real_brief_and_never_carries_offline_failure_notes():
