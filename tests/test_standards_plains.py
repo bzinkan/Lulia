@@ -122,3 +122,26 @@ def test_kansas_grade_six_chart_disagreement_is_preserved_and_held():
     for change in (dict(state_code="OH"), dict(subject="Math"), dict(code="W.6.11"),
                    dict(uploaded_by="teacher"), dict(tier="national")):
         assert not source_disagreement(dict(row, **change))
+
+
+@pytest.mark.parametrize("code", ["CCSS.ELA-Literacy.W.6.10.g", "CCSS.ELA.W.6.10", "CCSS.W.6.10.G"])
+def test_kansas_held_alias_cannot_resolve_on_its_own_or_fall_through(code):
+    from unittest.mock import Mock
+
+    from src.lms_agents.tools.standards_match import code_key, resolve_standard_rows
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    state = dict(code=code, tier="state", state_code="KS", subject="ELA", grade_level="6",
+                 standard_id="held", framework_id="ks", description="Disputed text.")
+    national = dict(state, tier="national", state_code=None, standard_id="fallback", framework_id="ccss")
+    private = dict(state, tier="custom", uploaded_by="teacher", standard_id="own", framework_id="mine")
+    assert source_disagreement(state)
+    assert not source_disagreement(national) and not source_disagreement(private)
+    for rows, expected in (([state], None), ([state, national], None), ([national], "fallback"),
+                           ([state, national, private], "own")):
+        cursor, disputed = Mock(), set()
+        cursor.fetchall.return_value = [dict(row) for row in rows]
+        result = resolve_standard_rows(cursor, [code], teacher_id="teacher", state_code="KS",
+                                       grade="6", subject="ELA", disputed=disputed)
+        assert result.get(code, {}).get("standard_id") == expected
+        assert disputed == (set() if expected else {code_key(code)})
