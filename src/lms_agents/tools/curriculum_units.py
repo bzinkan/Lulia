@@ -17,7 +17,7 @@ from typing import Any, Iterable, Optional
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.db import get_connection
-from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_to_int
+from src.lms_agents.tools.grade_levels import grade_label, grade_overlap_sql, grade_span, grade_to_int, secondary_sql
 from src.lms_agents.tools.standards_match import STANDARDS_SUBJECTS, STATE_NAMES, standards_subject, state_is_loaded
 
 _PLACEHOLDER_CODE = re.compile(r"^\[\d+\]$")
@@ -25,6 +25,7 @@ _SUPPORT_HEADING = re.compile(r"^(complexity\s+[a-z]\b|learning progressions?\b|
 _LEARNING_PROGRESSION_CODE = re.compile(r"\.lp\.", re.I)
 _PRACTICE_CODE = re.compile(r"^(CCSS\.Math\.Practice|MP\.)", re.I)
 _COMMON_CORE_CLUSTER = re.compile(r"^CCSS\.Math\.Content\..*\.[A-Z]$")
+_STATE_MATH_CLUSTER = re.compile(r"(?:M\.)?(K|[1-8])\.(?:CC|OA|NBT|NF|MD|G|RP|NS|EE|SP|F)\.[A-Z]")
 # Common Core's reading and writing standards for science, history and technical subjects. They are filed
 # under Science and Social Studies, and they are not what those classes teach.
 _COMMON_CORE_LITERACY = re.compile(r"^CCSS\.ELA-Literacy\.(RST|RH|WHST)\.", re.I)
@@ -49,6 +50,29 @@ _STRAND_FILLER = {"and", "for", "in", "of", "the", "standard", "standards"}
 # Above this a grade band spans several courses, as high school does, and one year of
 # units from all of them would mean nothing.
 MAX_FULL_YEAR_STANDARDS = 120
+
+# These high school catalogs can mix courses even below the size limit,
+# especially when only part of a state list has been imported. The first
+# group identifies the course, not a strand within that course.
+_COURSE_CODE = {
+    ("GA", "Science"): re.compile(r"(S[A-Z]+)\d+"),
+    ("GA", "Math"): re.compile(r"([A-Z]+)\.[A-Z]+\.\d+"),
+    ("GA", "Social Studies"): re.compile(r"(SSPFL|SSSOC|SSP|SSE|SSCG|SSUSH|SSWG|SSWH|SSSUSS|SSINSS)[A-Z]*(?:\d+|L)"),
+    ("WV", "Science"): re.compile(r"S\.([A-Z]+)\.\d+"),
+    ("WV", "Math"): re.compile(r"M\.(A1HS|GHS|A2HS|4HSTP|ASHS|TMS|AMM|C|FAM|QR|PS|IMA)\.\d+"),
+    ("WV", "Social Studies"): re.compile(r"SS\.([A-Z]+)\.\d+"),
+}
+
+
+def _spans_courses(state, grade, subject, standards):
+    pattern = _COURSE_CODE.get((state, subject))
+    span = grade_span(grade_label(grade))
+    if not pattern or not span or span[0] < 9:
+        return False
+    courses = {match[1] for row in standards
+               if row.get("tier") == "state" and row.get("state_code") == state
+               and (match := pattern.fullmatch(row["code"].upper()))}
+    return len(courses) > 1
 
 
 def is_real_code(code: Optional[str]) -> bool:
@@ -96,8 +120,12 @@ def _slug(text: str) -> str:
 
 def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool = False, preferred_ids: set[str] | None = None) -> list[dict]:
     """One row per real standard, each with its strand and, where the state names one, its topic."""
+    from src.lms_agents.tools.new_jersey_math_scope import is_projected_data_literacy
+
     rows = [dict(r) for r in rows]
     by_id = {str(r["standard_id"]): r for r in rows}
+    from src.lms_agents.tools.standards_coverage import prefer_catalog_punctuation
+
     children: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         if row.get("parent_id"):
@@ -116,20 +144,58 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
     def is_support(row: dict) -> bool:
         return bool(_SUPPORT_HEADING.match(_one_line(row.get("description"))))
 
+    # Some state imports omit the CCSS prefix on a math cluster. Use the
+    # actual parent-child links, never a code pattern alone, to distinguish
+    # an organizing heading from a standard with lettered subparts.
+    clusters = set()
+    if subject == "Math":
+        from src.lms_agents.tools.minnesota_math_scope import benchmark_parents
+        from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code
+
+        if not include_parts and any(r.get("state_code") == "MN" for r in rows):
+            clusters.update(benchmark_parents(rows))
+
+        for parent_id, members in children.items():
+            parent = by_id.get(parent_id)
+            if (not parent or parent.get("tier") != "state" or parent.get("uploaded_by")
+                    or not parent.get("framework_id") or not parent.get("state_code")
+                    or parent.get("subject") != "Math" or is_support(parent)):
+                continue
+            code = (parent.get("code") or "").strip()
+            match = _STATE_MATH_CLUSTER.fullmatch(code)
+            if not match or grade_label(parent.get("grade_level")) != match.group(1):
+                continue
+            # States also use domain letters for assessable requirements.
+            # Change hierarchy only where the state publication identifies the
+            # children as standards and does not list their parent.
+            grade = match.group(1)
+            source = PUBLICATIONS.get(REFERENCE.get((parent["state_code"], grade, subject)))
+            codes = source.codes.get(grade, ()) if source else ()
+            if not codes or canonical_code(code) in codes:
+                continue
+            scope = ("framework_id", "grade_level", "subject", "tier", "state_code", "uploaded_by")
+            if all(not is_support(c) and _one_line(c.get("description"))
+                   and canonical_code(c.get("code")) in codes
+                   and re.fullmatch(re.escape(code) + r"\.\d+", (c.get("code") or "").strip())
+                   and all(c.get(k) == parent.get(k) for k in scope) for c in members):
+                clusters.add(parent_id)
+
     best: dict[str, tuple[tuple, dict]] = {}
     for row in rows:
         code = (row.get("code") or "").strip()
         if (
-            not is_real_code(code)
+            not _one_line(row.get("description"))
+            or not is_real_code(code)
             or _LEARNING_PROGRESSION_CODE.search(code)
             or _COMMON_CORE_CLUSTER.match(code)
+            or str(row["standard_id"]) in clusters
         ):
             continue
         chain = lineage(row)
         if is_support(row) or any(is_support(a) for a in chain):
             continue
         strand = _one_line(row.get("domain")) or _one_line(chain[-1].get("description") if chain else "")
-        if _off_subject(strand, code, subject):
+        if _off_subject(strand, code, subject) and not (subject == "Math" and is_projected_data_literacy(row)):
             continue
 
         kept_children = [c for c in children.get(str(row["standard_id"]), []) if not is_support(c)]
@@ -141,9 +207,14 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
         if not include_parts and is_real_code(parent_code) and _extends(code, parent_code):
             # Common Core codes a standard after its cluster (…4.NF.A.1 under …4.NF.A). The cluster is a
             # heading and is dropped above, so what sits under it is a standard, never a part of one.
-            if not _COMMON_CORE_CLUSTER.match(parent_code):
+            common_core_spelling = bool(_COMMON_CORE_CLUSTER.match(parent_code))
+            standalone = False
+            if (subject == "Science" and row.get("state_code") == "TN" and not children.get(str(row["standard_id"]))
+                    and preferred_ids and str(row["standard_id"]) in preferred_ids):
+                from src.lms_agents.tools.standards_scope import published_science_leaf
+                standalone = published_science_leaf(parent, row, children[str(parent["standard_id"])])
+            if not standalone and not common_core_spelling and str(parent["standard_id"]) not in clusters:
                 continue  # a lettered part, taught with its standard
-            common_core_spelling = True
 
         topic = ""
         if subject in _SUBJECTS_WITH_NAMED_TOPICS:
@@ -154,7 +225,8 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
                     break
 
         has_ladder = any(is_support(c) for c in children.get(str(row["standard_id"]), []))
-        rank = (str(row["standard_id"]) in (preferred_ids or ()), bool(topic), not has_ladder)
+        rank = (str(row["standard_id"]) in (preferred_ids or ()), bool(topic), not has_ladder,
+                prefer_catalog_punctuation(row))
         if code not in best or rank > best[code][0]:
             best[code] = (rank, {
                 "code": code,
@@ -221,67 +293,62 @@ def group_units(standards: list[dict]) -> list[dict]:
 
 
 def _fetch_rows(cur: Any, grade_level: str, subject: str, where: str, params: tuple, *, high_school: bool = False) -> list[dict]:
-    grade_col = "translate(trim(s.grade_level), '–—', '--')" if high_school else "s.grade_level"
-    grade_sql, grade_params = grade_overlap_sql(grade_col, grade_level)
+    from src.lms_agents.tools.standards_recovery import has_early_import, has_social_import, public_grade, social_copy
+
+    from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_sql
+
+    grade_col = "translate(trim(s.grade_level), '–—', '--')"
+    grade_sql, grade_params = grade_overlap_sql(grade_col, grade_label(grade_level) or grade_level)
     if high_school:
         # Any section of a course sees the whole secondary band, including explicitly named HS bands.
-        grade_sql = (f"({grade_sql} OR {grade_col} ~ '^(10|11|12)($|-)' "
-                     f"OR upper({grade_col}) IN ('HS', 'HIGH SCHOOL', 'HIGH SCHOOL (9-12)'))")
+        grade_sql = f"({grade_sql} OR {secondary_sql(grade_col)})"
     canonical = standards_subject(subject) or subject
+    recover = not high_school and len(params) == 1 and has_early_import(params[0], grade_level, canonical)
+    if recover:
+        grade_sql = f"({grade_sql} OR s.grade_level = '1-K')"
     if high_school or canonical in STANDARDS_SUBJECTS.values():
         subject_sql, subject_param = "s.subject = %s", canonical
     else:
         subject_sql, subject_param = "s.subject ILIKE %s", f"%{subject}%"
+    from_science = not high_school and len(params) == 1 and has_social_import(params[0], grade_level, canonical)
+    if from_science:
+        subject_sql = f"({subject_sql} OR s.subject = 'Science')"
+    visible = visible_sql(grade_level, high_school=high_school)
+    # Studio retains specific prior selections. Do not offer the other retired
+    # entries, or issue a new suggestion for a retired ID.
+    history = " OR f.superseded_by IS NOT NULL" if high_school else ""
     cur.execute(
         f"""SELECT s.standard_id, s.parent_id, s.code, s.description, s.grade_level, s.subject,
-                   s.domain, s.framework_id, f.state_code, f.name AS framework_name, f.tier
+                   s.domain, s.framework_id, f.state_code, f.name AS framework_name, f.tier,
+                   NOT {visible} AS previous_edition
               FROM standards s
               JOIN standards_frameworks f ON f.framework_id = s.framework_id
-             WHERE f.is_active = true AND {where} AND {grade_sql} AND {subject_sql}
+             WHERE {CURRENT_SQL} AND (f.tier = 'custom' OR f.uploaded_by IS NULL)
+               AND {where} AND {grade_sql} AND {subject_sql} AND ({visible}{history})
              ORDER BY s.code, s.standard_id""",
         (*params, *grade_params, subject_param),
     )
-    return [dict(r) for r in cur.fetchall()]
+    rows = [dict(r) if isinstance(r, dict) else dict(zip((field[0] for field in cur.description), r))
+            for r in cur.fetchall()]
+    if from_science:
+        projected = (row if row["subject"] == canonical else social_copy(row) for row in rows)
+        return [row for row in projected if row is not None]
+    if not recover:
+        return rows
+    return [item for item in map(public_grade, rows) if grade_fits(item["grade_level"], grade_label(grade_level))]
 
 
 def grade_fits(label: Optional[str], grade: Optional[str]) -> bool:
     """Whether a standard's grade label ("6", "6-8", "K-2") includes the class's grade."""
     if not label or not grade:
         return True
-    label, grade = str(label).strip().replace("–", "-").replace("—", "-"), str(grade).strip()
-    if label.upper() in ("HS", "HIGH SCHOOL", "HIGH SCHOOL (9-12)"):
-        label = "9-12"
-    if label.upper() == grade.upper():
-        return True
+    span = grade_span(label)
+    if span is None:
+        return str(label).strip().upper() == str(grade).strip().upper()
     wanted = grade_to_int(grade)
-    span = re.fullmatch(r"(K|\d{1,2})-(\d{1,2}|[A-Za-z].*)", label, re.IGNORECASE)
-    if wanted is None or not span:
-        return False
-    low = 0 if span.group(1).upper() == "K" else int(span.group(1))
-    high = int(span.group(2)) if span.group(2).isdigit() else 12
-    return low <= wanted <= high
-
-
-def _rows_for_codes(
-    codes: set[str], grade_level: Optional[str], state_code: Optional[str], teacher_id: Optional[str],
-) -> list[dict]:
-    grade_sql, grade_params = grade_overlap_sql("s.grade_level", grade_level) if grade_level else ("true", [])
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    try:
-        cur.execute(
-            f"""SELECT DISTINCT ON (s.code) s.code, s.description, s.grade_level, f.tier
-                  FROM standards s
-                  JOIN standards_frameworks f ON f.framework_id = s.framework_id
-                 WHERE f.is_active = true AND s.code = ANY(%s) AND {grade_sql}
-                   AND (f.tier IN ('state', 'national') OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
-                 ORDER BY s.code, (f.state_code IS NOT DISTINCT FROM %s) DESC, f.priority NULLS LAST, s.standard_id""",
-            (sorted(codes), *grade_params, teacher_id, state_code),
-        )
-        return [dict(r) for r in cur.fetchall()]
-    finally:
-        cur.close()
-        conn.close()
+    if wanted is None:
+        return grade_span(grade) == span
+    return span[0] <= wanted <= span[1]
 
 
 def standard_details(
@@ -290,33 +357,36 @@ def standard_details(
     grade_level: Optional[str],
     subject: Optional[str],
     teacher_id: Optional[str] = None,
+    *,
+    course: Optional[dict] = None,
 ) -> dict[str, dict]:
-    """Resolve wording and grade from published frameworks or the class owner's uploads.
-    A unit can borrow from another grade, so a code outside the class's grade is still found."""
+    """Resolve calendar spellings against the course selection before searching the teacher's lists."""
+    from contextlib import closing
+    from src.lms_agents.tools.standards_match import code_key, resolve_standard_rows
+
     wanted = {code for code in codes if is_real_code(code)}
     if not wanted:
         return {}
-    found: dict[str, dict] = {}
-
-    def from_state(grade: str) -> None:
-        for standard in load_state_units(state_code, grade, subject)["standards"]:
-            if standard["code"] in wanted:
-                found[standard["code"]] = {"description": standard["description"], "grade_level": standard.get("grade_level"), "tier": standard.get("tier")}
-
-    if state_code and grade_level and subject:
-        from_state(grade_level)
-    if wanted - found.keys() and grade_level:
-        for row in _rows_for_codes(wanted - found.keys(), grade_level, state_code, teacher_id):
-            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"], "tier": row["tier"]}
-    missing = wanted - found.keys()
-    if missing:
-        rows = _rows_for_codes(missing, None, state_code, teacher_id)
-        for row in rows:
-            found[row["code"]] = {"description": _one_line(row["description"]), "grade_level": row["grade_level"], "tier": row["tier"]}
-        if state_code and subject:
-            for grade in {row["grade_level"] for row in rows if row.get("grade_level")}:
-                from_state(grade)
-    return found
+    chosen = defaultdict(list)
+    for row in (course or {}).get("standards", []):
+        chosen[code_key(row["code"])].append(row)
+    found = {}
+    for code in list(wanted):
+        if matches := chosen.get(code_key(code)):
+            # Never replace an ambiguous course choice with a different state's or tier's row.
+            wanted.remove(code)
+            candidates = [r for r in matches if r["code"] == code] or matches
+            if len(candidates) == 1:
+                found[code] = candidates[0]
+    if wanted:
+        with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            found.update(resolve_standard_rows(
+                cur, wanted, teacher_id=teacher_id, state_code=state_code, grade=grade_level,
+                subject=subject, allow_other_grade=True,
+            ))
+    return {code: {**row, "code": code, "description": _one_line(row["description"]),
+                   **({"catalog_code": row["code"]} if row["code"] != code else {})}
+            for code, row in found.items()}
 
 
 def standard_wordings(
@@ -331,18 +401,32 @@ def standard_wordings(
     return {code: detail["description"] for code, detail in details.items()}
 
 
-def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
+def load_state_units(state_code: str, grade_level: str, subject: str, *, for_review: bool = False) -> dict:
     """The units a teacher can choose from. A state that is not loaded falls back to Common Core and says so."""
     canonical = standards_subject(subject) or subject
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        standards = clean_standards(
-            _fetch_rows(cur, grade_level, subject, "f.tier = 'state' AND f.state_code = %s", (state_code,)), canonical
-        )
+        from src.lms_agents.tools.standards_coverage import state_selection
+        from src.lms_agents.tools.standards_match import code_key
+        from src.lms_agents.tools.standards_sources import source_disagreement
+        raw = _fetch_rows(cur, grade_level, subject, "f.tier = 'state' AND f.state_code = %s", (state_code,))
+        counts = {}
+        standards, conflicts, matches = state_selection(state_code, grade_level, canonical, raw, counts=counts)
         note = None
         is_fallback = False
-        if not standards:
+        # Keep agency differences separate from local duplicates on the review shelf.
+        # Planning must also block a single disputed entry and any borrowed copy.
+        if not for_review:
+            held = {code_key(s["code"]) for s in standards if source_disagreement(s)}
+            conflicts = sorted(set(conflicts) | held)
+        if conflicts and not for_review:
+            blocked = set(conflicts)
+            standards = [s for s in standards if code_key(s["code"]) not in blocked]
+            note = "Some state codes have conflicting wording or editions. Review them in Curriculum before using them."
+        elif not standards and counts:
+            note = "No usable state codes remain for this class. Review the source before planning."
+        elif not standards:
             # Two different things: Lulia has none of this state's standards, or it has the state and
             # found nothing for this grade and subject. Only the first is said about the whole state.
             missing = state_is_loaded(cur, state_code) is False
@@ -362,14 +446,32 @@ def load_state_units(state_code: str, grade_level: str, subject: str) -> dict:
         cur.close()
         conn.close()
 
+    notices = [note] if note else []
+    if counts.get("other_subject_rows"):
+        notices.append("Entries labeled for another subject are excluded.")
+    if counts.get("uncoded_markers"):
+        notices.append("Bullets without a standard code are excluded.")
+    if counts.get("legacy_labels"):
+        notices.append("Repeated list labels absent from the published grade standards are excluded.")
+    if counts.get("wisconsin_math_placeholders"):
+        notices.append("The math list skips numbered entries marked “Not applicable.”")
+    if counts.get("wisconsin_math_parent_links"):
+        notices.append("M.6.NS.A.1 and M.6.NS.B.2 appear under their published groups.")
+    if counts.get("alternate_ladders"):
+        notices.append("Alternate assessment levels that share a code are separate from this core science list.")
+    if counts.get("attached_parts"):
+        notices.append("Numbered or lettered details appear under their parent codes.")
     return {
         "state_code": state_code,
         "grade_level": grade_level,
         "subject": canonical,
         "framework_name": standards[0]["framework_name"] if standards else None,
         "is_fallback": is_fallback,
-        "note": note,
-        "full_year_available": 0 < len(standards) <= MAX_FULL_YEAR_STANDARDS,
+        "conflicting_codes": conflicts,
+        "source_matches": matches,
+        "note": " ".join(notices) or None,
+        "full_year_available": (0 < len(standards) <= MAX_FULL_YEAR_STANDARDS
+                                and not _spans_courses(state_code, grade_level, canonical, standards)),
         "standards": standards,
         "units": group_units(standards),
     }

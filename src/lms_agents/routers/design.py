@@ -1,4 +1,5 @@
 """Design Studio routes — custom templates CRUD + AI Fill + Content Generation."""
+from src.lms_agents.tools.model_roles import model_for
 from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
 import json
 import logging
@@ -9,7 +10,6 @@ from pathlib import Path
 from typing import Optional
 from uuid import UUID, uuid4
 
-import anthropic
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 import psycopg2
@@ -19,8 +19,8 @@ from pydantic import BaseModel
 
 from src.lms_agents.tools.ai_fill_engine import ai_fill_template, render_custom_template
 from src.lms_agents.tools.rag_search import search_kb
-from src.lms_agents.tools.grade_levels import grade_overlap_sql
-from src.lms_agents.tools.standards_match import OWN_STANDARDS_SQL
+from src.lms_agents.tools.design_standards import design_standards
+from src.lms_agents.tools.standards_match import code_key
 from src.lms_agents.tools.auth import require_teacher, assert_owner_or_403
 
 log = logging.getLogger(__name__)
@@ -308,11 +308,6 @@ async def list_components():
 # Content Generation + Export endpoints (Design Studio v2)
 # ---------------------------------------------------------------------------
 
-SONNET = os.environ.get("ANTHROPIC_DESIGN_MODEL") or os.environ.get(
-    "ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5"
-)
-
-
 class GenerateContentRequest(BaseModel):
     topic: str
     grade: str = "4"
@@ -337,151 +332,6 @@ class ExportGoogleRequest(BaseModel):
     teacher_id: str = "00000000-0000-0000-0000-000000000001"
 
 
-def _suggest_standards_for_topic(
-    topic: str, grade: str, subject: str, conn, teacher_id: str,
-) -> tuple[list[str], list[dict]]:
-    """
-    Use Claude Haiku to suggest standard codes for a topic, then match in DB.
-    Returns (code_list, matched_standard_rows).
-    """
-    api_key = llm_api_key()
-    if not api_key:
-        return [], []
-
-    client = get_client(api_key=api_key)
-    prompt = (
-        f"You are an expert curriculum standards specialist. "
-        f"Suggest 3-6 standard codes for the following:\n"
-        f"Subject: {subject}\nGrade: {grade}\nTopic: {topic}\n\n"
-        f"Return a JSON object: {{\"codes\": [\"4.NF.1\", ...], "
-        f"\"search_terms\": [\"equivalent fractions\", ...]}}\n"
-        f"Return ONLY the JSON object."
-    )
-    try:
-        resp = client.messages.create(
-            model="claude-haiku-5-5",
-            max_tokens=512,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = response_text(resp).strip()
-        text = re.sub(r"^```(?:json)?\s*\n?", "", text)
-        text = re.sub(r"\n?```\s*$", "", text)
-        ai_result = json.loads(text)
-    except Exception as e:
-        log.warning(f"[Design] Standards suggestion failed: {e}")
-        return [], []
-
-    codes = ai_result.get("codes", [])
-    search_terms = ai_result.get("search_terms", [])
-
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    matched = []
-
-    for code in codes:
-        cur.execute(
-            f"""SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
-                      s.domain, f.name AS framework_name, f.tier, f.priority
-               FROM standards s
-               JOIN standards_frameworks f ON s.framework_id = f.framework_id
-               WHERE f.is_active = true AND s.code ILIKE %s AND {OWN_STANDARDS_SQL}
-               ORDER BY f.priority ASC LIMIT 3""",
-            (f"%{code}%", teacher_id),
-        )
-        matched.extend([dict(r) for r in cur.fetchall()])
-
-    if len(matched) < 3:
-        _gsql, _gparams = grade_overlap_sql("s.grade_level", grade)
-        for term in search_terms:
-            cur.execute(
-                f"""SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
-                          s.domain, f.name AS framework_name, f.tier, f.priority
-                   FROM standards s
-                   JOIN standards_frameworks f ON s.framework_id = f.framework_id
-                   WHERE f.is_active = true
-                     AND s.description ILIKE %s
-                     AND {_gsql}
-                     AND {OWN_STANDARDS_SQL}
-                   ORDER BY f.priority ASC LIMIT 5""",
-                (f"%{term}%", *_gparams, teacher_id),
-            )
-            matched.extend([dict(r) for r in cur.fetchall()])
-
-    cur.close()
-
-    # Deduplicate
-    seen: set = set()
-    unique = []
-    for s in matched:
-        sid = s["standard_id"]
-        if sid not in seen:
-            seen.add(sid)
-            unique.append(s)
-
-    code_list = codes if codes else [s["code"] for s in unique[:6]]
-    return code_list, unique[:10]
-
-
-def _resolve_codes_for_teacher(codes: list[str], teacher_id: str, conn) -> list[dict]:
-    """Resolve standard codes to full (code, description, ...) rows scoped to
-    THIS teacher's framework set: custom (their uploads) > their state > national.
-
-    The same code (e.g. "6.RP.1") exists in ~20 state frameworks with DIFFERENT
-    descriptions, so resolving a bare code cross-framework can align content to
-    the wrong state's standard. Returning the resolved DESCRIPTION (not just the
-    code) also lets the generator align to the standard's actual text instead of
-    guessing what the code means.
-    """
-    if not codes:
-        return []
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    teacher_state = None
-    if teacher_id:
-        try:
-            cur.execute("SELECT state_code FROM teachers WHERE teacher_id = %s::uuid", (teacher_id,))
-            trow = cur.fetchone()
-            teacher_state = ((trow or {}).get("state_code") or "").strip().upper() or None
-        except Exception:
-            teacher_state = None
-    cols = ("s.code, s.description, s.grade_level, s.subject, s.domain, "
-            "f.name AS framework_name, f.tier, f.state_code")
-    scope = ("((f.tier='custom' AND f.uploaded_by=%(tid)s::uuid) "
-             "OR (f.tier='state' AND f.state_code=%(state)s) OR f.tier='national')")
-    order = ("(CASE WHEN f.tier='custom' THEN 0 WHEN f.tier='state' THEN 1 "
-             "ELSE 2 END), f.priority ASC")
-    out, seen = [], set()
-    for code in codes:
-        row = None
-        if teacher_id:
-            cur.execute(
-                f"SELECT {cols} FROM standards s JOIN standards_frameworks f "
-                f"ON s.framework_id=f.framework_id WHERE s.code=%(code)s AND "
-                f"f.is_active=true AND {scope} ORDER BY {order} LIMIT 1",
-                {"code": code, "tid": teacher_id, "state": teacher_state},
-            )
-            row = cur.fetchone()
-            if not row:
-                cur.execute(
-                    f"SELECT {cols} FROM standards s JOIN standards_frameworks f "
-                    f"ON s.framework_id=f.framework_id WHERE s.code ILIKE %(like)s AND "
-                    f"f.is_active=true AND {scope} ORDER BY {order}, length(s.code) LIMIT 1",
-                    {"like": f"%{code}%", "tid": teacher_id, "state": teacher_state},
-                )
-                row = cur.fetchone()
-        if not row:
-            cur.execute(
-                f"SELECT {cols} FROM standards s JOIN standards_frameworks f "
-                f"ON s.framework_id=f.framework_id WHERE s.code ILIKE %s AND "
-                f"f.is_active=true ORDER BY f.priority ASC LIMIT 1",
-                (f"%{code}%",),
-            )
-            row = cur.fetchone()
-        if row and row["code"] not in seen:
-            seen.add(row["code"])
-            out.append(dict(row))
-    cur.close()
-    return out
-
-
 @router.post("/generate-content")
 async def generate_content(
     req: GenerateContentRequest,
@@ -489,36 +339,27 @@ async def generate_content(
     conn=Depends(get_db),
 ):
     """
-    Generate structured worksheet / activity content using RAG + Claude Sonnet.
+    Generate structured worksheet / activity content using RAG and the design model.
 
     1. Auto-suggest standards if none provided
     2. Search RAG knowledge base for relevant chunks
-    3. Call Claude Sonnet for structured content generation
+    3. Call the design model for structured content generation
     4. Return content + metadata
     """
     req.teacher_id = teacher_id
     _assert_class_owner(req.class_id, teacher_id, conn)
-    api_key = llm_api_key()
+    api_key = llm_api_key("openai")
     if not api_key:
         return JSONResponse(
-            {"error": "ANTHROPIC_API_KEY not configured"},
+            {"error": "OPENAI_API_KEY not configured"},
             status_code=503,
         )
 
-    # Step 1: auto-suggest standards if empty
-    standards_used = list(req.standards)
-    matched_standards: list[dict] = []
-    if not standards_used:
-        standards_used, matched_standards = _suggest_standards_for_topic(
-            req.topic, req.grade, req.subject, conn, teacher_id,
-        )
-    # Resolve the codes to their full descriptions, scoped to THIS teacher's
-    # framework (custom > their state > national), so the prompt aligns to the
-    # teacher's actual standard text rather than a same-coded standard from a
-    # different state or a bare code Claude has to guess at.
-    resolved_standards = _resolve_codes_for_teacher(standards_used, teacher_id, conn)
-    if resolved_standards:
-        matched_standards = matched_standards or resolved_standards
+    matched_standards = design_standards(req, teacher_id, conn)
+    standards_used = [r["code"] for r in matched_standards]
+    if req.standards and {code_key(c) for c in req.standards} != {code_key(c) for c in standards_used}:
+        return JSONResponse({"error": "A selected standard is unavailable or ambiguous. Review the standards and try again."},
+                            status_code=422)
 
     # Step 2: RAG search for relevant content
     rag_query = f"{req.subject} Grade {req.grade}: {req.topic}"
@@ -549,16 +390,10 @@ async def generate_content(
         for r in rag_results
     ]
 
-    # Prefer the resolved code: description text (accurate alignment); fall back
-    # to bare codes only if resolution found nothing.
-    if resolved_standards:
-        standards_text = "\n" + "\n".join(
-            f"- {r['code']}: {r['description']}" for r in resolved_standards[:8]
-        )
-    else:
-        standards_text = ", ".join(standards_used[:8]) if standards_used else "grade-appropriate"
+    standards_text = "\n".join(
+        f"- {r['code']}: {r['description']}" for r in matched_standards
+    ) or "No matched standards. Leave standard_code empty."
 
-    # Step 3: Call Claude Sonnet
     prompt = f"""You are an expert K-12 curriculum designer. Generate a {req.output_type} for Grade {req.grade} {req.subject}.
 
 Topic: {req.topic}
@@ -581,7 +416,7 @@ Generate a JSON object:
       "options": ["A", "B", "C", "D"],
       "correct_answer": "the answer",
       "points": 1,
-      "standard_code": "4.NF.1",
+      "standard_code": "",
       "difficulty": "easy|medium|hard"
     }}
   ],
@@ -592,7 +427,7 @@ Generate a JSON object:
 
 Requirements:
 - All content must be grade-appropriate for Grade {req.grade}
-- Questions must align to the given standards
+- Use only the exact standard codes listed above. Leave standard_code empty when none applies.
 - Include a mix of question types
 - Word bank should contain key terms from the topic
 - Vocabulary definitions should be grade-appropriate
@@ -601,9 +436,9 @@ Requirements:
 Return ONLY the JSON object, no markdown fences."""
 
     try:
-        client = get_client(api_key=api_key)
+        client = get_client(provider="openai", api_key=api_key)
         resp = client.messages.create(
-            model=SONNET,
+            model=model_for("design"),
             max_tokens=4096,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -613,17 +448,23 @@ Return ONLY the JSON object, no markdown fences."""
         text = re.sub(r"\n?```\s*$", "", text)
         content = json.loads(text)
     except json.JSONDecodeError as e:
-        log.error(f"[Design] Failed to parse Claude response: {e}")
+        log.error(f"[Design] Failed to parse OpenAI response: {type(e).__name__}")
         return JSONResponse(
             {"error": "AI returned invalid JSON — please retry"},
             status_code=502,
         )
     except Exception as e:
-        log.error(f"[Design] Claude content generation failed: {e}")
+        log.error(f"[Design] OpenAI content generation failed: {type(e).__name__}")
         return JSONResponse(
-            {"error": f"Content generation failed: {e}"},
+            {"error": "Content generation failed. Please try again."},
             status_code=502,
         )
+
+    allowed = {code_key(code): code for code in standards_used}
+    questions = content.get("questions") if isinstance(content, dict) else None
+    for question in questions if isinstance(questions, list) else []:
+        if isinstance(question, dict) and "standard_code" in question:
+            question["standard_code"] = allowed.get(code_key(question["standard_code"]), "")
 
     return {
         "content": content,

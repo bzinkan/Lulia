@@ -18,6 +18,7 @@ What is sent is HMH's unit names and lesson titles and the state's wording: no l
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import logging
 import os
 import re
@@ -196,8 +197,8 @@ def _ask(lessons: list[dict], listed: list[dict], grade: str, subject: str, teac
 
     numbered = list(enumerate(lessons))
     try:
-        model = client or get_client(api_key=llm_api_key())
-        model_id = os.environ.get("ANTHROPIC_LESSON_STANDARDS_MODEL") or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")
+        model = client or get_client(provider="openai", api_key=llm_api_key("openai"))
+        model_id = os.getenv("OPENAI_LESSON_STANDARDS_MODEL") or model_for("routine")
         with usage_context(agent="textbook_standards", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=4096,
@@ -249,7 +250,7 @@ def match(class_id: str, teacher_id: str, client=None) -> dict:
     listed = catalog(info["state_code"], info["subject"], info["grade_level"], _programs(found))
     if not listed:
         return {"matched": 0, "left": len(waiting), "note": NO_LIST}
-    if client is None and not llm_api_key():
+    if client is None and not llm_api_key("openai"):
         return {"matched": 0, "left": len(waiting), "note": COULD_NOT}
     names = {s["code"]: s["grade"] for s in listed}
     done, failed = 0, False

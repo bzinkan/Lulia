@@ -1,0 +1,50 @@
+[
+  {
+    "state": "SC",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://ed.sc.gov/instruction/standards/mathematics/standards/2025-south-carolina-college-and-career-ready-mathematics-standards/#page=10",
+    "reason": "South Carolina's 2025 mathematics standards use high school course abbreviations, including GS for Geometry with Statistics and A1 for Algebra 1. A teacher must identify the course to select the standards for grades 9 through 12."
+  },
+  {
+    "state": "SC",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://ed.sc.gov/instruction/standards/science/standards/south-carolina-college-and-career-ready-science-standards-2021-approved/#page=2",
+    "reason": "South Carolina's 2021 contents run from kindergarten to grade 8 and then give separate standards for biology, chemistry, physics, and earth and space science. There is no single state list for a numbered high school year."
+  },
+  {
+    "state": "SC",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.ed.sc.gov/instruction/standards/social-studies/standards/2019-south-carolina-social-studies-college-and-career-ready-standards/#page=3",
+    "reason": "South Carolina's 2019 standards distinguish grade levels from high school core areas. Separate courses include Modern World History, United States Government, and Economics and Personal Finance. Their objectives are indexed by course rather than by high school grade."
+  },
+  {
+    "state": "SC",
+    "subject": "ELA",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://ed.sc.gov/instruction/standards/english-language-arts/standards/2023-sc-ccr-ela-standards-approved/#page=2",
+    "reason": "South Carolina's 2023 ELA standards, amended in 2025, list grades through 8 and then English 1 through English 4 by course. The contents on PDF page 2 identify each course section. Confirm the local course before applying these standards to an individual grade."
+  }
+]

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>State spot checks · Lulia</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f8f4eb;color:#143f35;font:16px/1.55 system-ui,sans-serif}
+header{background:#113e34;color:#fffaf1;border-top:6px solid #e4b04f}
+header div,main{width:min(94%,940px);margin:auto;padding:24px 0}
+h1,h2{font:500 clamp(29px,4vw,40px)/1.1 Georgia,serif;margin:12px 0}
+h2{font-size:26px}
+p{margin:.6em 0;max-width:74ch}
+header b{color:#ffda91;font-size:13px;letter-spacing:.08em}
+.controls,.entry,#notice,details{background:#fffef9;border:1px solid #ccd9d1;border-radius:16px;padding:clamp(13px,2vw,24px)}
+.controls{box-shadow:0 5px 18px #12372a09}
+.line,.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+label{display:grid;font-weight:650;flex:auto;min-width:0}
+select,button,.load{max-width:100%;min-width:0;color:inherit;font:600 15px system-ui;border:1px solid #9bb2a9;
+background:white;padding:11px 16px;border-radius:12px;min-height:44px;cursor:pointer}
+select{width:100%;padding-inline:10px}
+button:disabled{opacity:.5;cursor:default}
+#save,button.pass[aria-pressed=true]{color:white;background:#145541;border-color:#145541}
+button.fail[aria-pressed=true]{color:white;background:#993c27;border-color:#993c27}
+button:hover:enabled,.load:hover{border-color:#124b3a;box-shadow:0 1px 4px #0001}
+:focus-visible,.load:focus-within{outline:3px solid #b24a23;outline-offset:3px}
+a{font-weight:650;text-underline-offset:.21em;color:#165644}
+.load{position:relative;overflow:hidden}
+input{position:absolute;opacity:0;width:1px;height:1px}
+progress{accent-color:#205942;width:100%;height:12px;margin-top:14px}
+#status,#result{font-size:15px}#status{font-weight:700}
+.blocked,#result.error{color:#922e19}
+.group{padding:18px 0 0}
+.entry{margin:12px 0;overflow-wrap:anywhere;border-left:5px solid #b6c2ba}
+.entry[data-result=pass]{border-left-color:#14704e}
+.entry[data-result=fail]{border-left-color:#ab412c}
+.entry h3{font-size:17px;margin:0;flex:1}
+.entry p{color:#20382f;font-size:17px;margin:14px 0 18px;white-space:pre-line}
+small,#notice{display:block;color:#4d645c}
+#notice{margin-top:18px}
+#notice[hidden]{display:none}
+small{margin-top:8px;font-size:14px}
+.source{display:inline-block;padding:7px 10px;background:#ecf3e9;border-radius:8px;max-width:100%}
+.end{flex:auto}
+details{margin:24px 0;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:bold}
+footer{padding:0 0 40px}
+@media(max-width:620px){.line label{flex-basis:100%}.actions button{flex:1;padding:9px}.end{flex-basis:100%}.entry .line h3{flex-basis:100%}.line{gap:8px}.source{font-size:15px}}
+</style></head>
+<body>
+<header><div><b>LULIA &nbsp; / &nbsp; BRIAN’S REVIEW DESK</b>
+<h1>Check a state’s standards</h1>
+<p>Open the publication beside each code. Check its grade, subject and wording. Leave an uncertain item pending. One failure blocks the entire batch.</p>
+</div></header>
+<main>
+<div class="controls">
+<div class="line"><label>State or district<select id="state"></select></label>
+<button id="save" disabled>Save record</button>
+<label class="load">Open saved record<input type="file" id="load" accept=".json"></label></div>
+<progress id="bar" max="15" value="0" aria-label="Sample checks finished"></progress>
+<div id="status" role="status"></div><div id="result" role="status"></div>
+<small>Progress stays in this browser when local storage is available. Save a file before closing. The file records Brian’s decisions and the date. It cannot switch a state or change a class.</small>
+</div>
+<div id="notice" hidden></div>
+<div id="work"></div>
+<details id="audit"><summary>Review identity</summary><p id="identity"></p></details>
+<footer class="line"><button id="top">Back to states ↑</button><button id="bottom" disabled>Save record</button>
+<small>Spot checks are optional for launch. Disputed wording and held lists need separate review.</small></footer>
+</main>
+<script id="data" type="application/json"><!--DATA--></script>
+<script>
+'use strict';
+const [names,indexed,items,templates]=JSON.parse(document.getElementById('data').textContent);
+const by=id=>document.getElementById(id), state=by('state'), drafts=new Map();
+const localDay=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
+function message(text,error=false){by('result').textContent=text;by('result').classList.toggle('error',error)}
+const storageKey=s=>'lulia-standards-v1-'+s+'-'+templates[s].digest;
+const sameKeys=(a,b)=>a && typeof a==='object'&&!Array.isArray(a)&&Object.keys(a).sort().join('|')===Object.keys(b).sort().join('|');
+function check(s,rec){
+  const t=templates[s];
+  if(!t||!sameKeys(rec,t)||rec.reviewer!=='Brian'||!/^\d{4}-\d\d-\d\d$/.test(rec.reviewed_at)||
+     rec.reviewed_at>localDay()||new Date(rec.reviewed_at).toISOString().slice(0,10)!==rec.reviewed_at)return false;
+  for(const k of ['title','framework_id','digest','rows_digest'])if(rec[k]!==t[k])return false;
+  if(!sameKeys(rec.lists,t.lists)||Object.keys(t.lists).some(k=>rec.lists[k]!==t.lists[k])||!sameKeys(rec.samples,t.samples))return false;
+  for(const [k,v] of Object.entries(t.samples)){
+    const a=rec.samples[k];
+    if(!sameKeys(a,v)||a.digest!==v.digest||!sameKeys(a.codes,v.codes)||
+       Object.values(a.codes).some(x=>x!==null&&typeof x!=='boolean'))return false;
+  }
+  return true;
+}
+function node(tag,t,cls){const e=document.createElement(tag);e.textContent=t;if(cls)e.className=cls;return e}
+function link(text,url){const a=node('a',text,'source');a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}
+function remember(){
+  const s=state.value;
+  try{localStorage.setItem(storageKey(s),JSON.stringify(drafts.get(s)));message('Progress saved in this browser.')}
+  catch{message('Local storage is unavailable. Use Save record before leaving.',true)}
+}
+function refresh(){
+  const rec=drafts.get(state.value),vals=rec?Object.values(rec.samples).flatMap(v=>Object.values(v.codes)):[];
+  const done=vals.filter(x=>x!==null).length,fail=vals.filter(x=>x===false).length;
+  by('bar').value=done;by('bar').hidden=!rec;
+  by('status').textContent=rec?(fail?'Blocked · '+fail+' failed · ':done===15?'Passed · ':'')+done+' of 15 checked':'No eligible sample';
+  by('status').classList.toggle('blocked',fail>0);
+  for(const id of ['save','bottom']){
+    by(id).disabled=!done;
+    by(id).textContent=fail?'Save blocked record':done===15?'Save passing record':'Save progress';
+  }
+}
+function card(rec,item,n){
+  const box=node('article','','entry'),top=node('div','','line'),actions=node('div','','actions');
+  const choices=rec.samples[item.key].codes, badge=node('b','');
+  const code=item.printed;
+  top.append(node('h3',n+' · '+code),link(item.label+' ↗',item.href),link('Agency file ↗',item.source));
+  const buttons=[];
+  function paint(){
+    const v=choices[item.code],status=v===null?'Pending':v?'Pass':'Fail';
+    badge.textContent=status;box.dataset.result=status.toLowerCase();
+    for(const [b,val] of buttons)b.setAttribute('aria-pressed',String(val===v));
+  }
+  actions.append(badge,node('span','','end'));
+  for(const [name,value] of [['Pass',true],['Fail',false],['Clear',null]]){
+    const b=node('button',name,name.toLowerCase());b.setAttribute('aria-label',name+' '+code);
+    b.onclick=()=>{choices[item.code]=value;rec.reviewed_at=localDay();paint();refresh();remember()};
+    buttons.push([b,value]);actions.append(b);
+  }
+  box.append(top,node('p',item.statement),actions);paint();return box;
+}
+function render(){
+  const s=state.value,t=templates[s],work=by('work');
+  work.replaceChildren();message('');by('notice').hidden=!!t;by('audit').hidden=!t;
+  by('identity').textContent='';
+  if(!t){
+    by('notice').textContent=names[s]+(indexed.includes(s)?' needs individual list review or more subjects before three eligible lists can be sampled.':' has no published batch on file yet.')+' The imported copy keeps its current status.';
+    refresh();return;
+  }
+  if(!drafts.has(s)){
+    const fresh=JSON.parse(JSON.stringify(t));fresh.reviewer='Brian';fresh.reviewed_at=localDay();
+    drafts.set(s,fresh);
+    try{const v=localStorage.getItem(storageKey(s));if(v){const data=JSON.parse(v);if(!check(s,data))throw Error();drafts.set(s,data)}}
+    catch{message('Could not restore this draft. Open a saved record or start with blank checks.',true)}
+  }
+  const rec=drafts.get(s);by('identity').textContent=rec.title+' · '+rec.framework_id+' · '+rec.digest;
+  let n=0;
+  for(const key of Object.keys(t.samples).sort((a,b)=>Number(a.split('/')[1].replace('K','0'))-Number(b.split('/')[1].replace('K','0')))){
+    const group=items[s].filter(v=>v.key===key),first=group[0];
+    const section=node('section','','group');
+    section.append(node('h2',names[s]+' · Grade '+first.grade+' · '+first.subject),node('small',first.edition));
+    for(const item of group)section.append(card(rec,item,++n));
+    work.append(section);
+  }
+  refresh();
+}
+function save(){
+  const s=state.value,rec=drafts.get(s);
+  if(by('save').disabled||!check(s,rec))return;
+  const blob=new Blob([JSON.stringify({state_batches:{[s]:rec}},null,2)+'\n'],{type:'application/json'});
+  const a=node('a','Download');a.href=URL.createObjectURL(blob);a.download=s+'-Brian-'+rec.digest.slice(0,12)+'.json';
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  message('Download requested. Keep this record with the review files.');
+}
+by('load').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  try{
+    if(file.size>1000000)throw Error();
+    const data=JSON.parse(await file.text()),pairs=Object.entries(data.state_batches);
+    if(pairs.length!==1||!check(...pairs[0]))throw Error();
+    const [s,rec]=pairs[0];
+    let previous=drafts.has(s);
+    try{previous=previous||!!localStorage.getItem(storageKey(s))}catch{}
+    if(previous&&!confirm('Replace this browser’s '+names[s]+' draft with the saved record?'))return;
+    drafts.set(s,rec);state.value=s;render();remember();
+  }catch{message('Could not open this record. Check the state, sample version and date. No draft changed.',true)}
+};
+for(const s of Object.keys(names).sort((a,b)=>names[a].localeCompare(names[b])))state.add(new Option(names[s]+(templates[s]?'':' · unavailable'),s));
+state.onchange=render;
+state.value=Object.hasOwn(names,location.hash.slice(1))?location.hash.slice(1):'VT';
+by('save').onclick=by('bottom').onclick=save;
+by('top').onclick=()=>{window.scrollTo(0,0);state.focus()};
+render();
+</script></body></html>

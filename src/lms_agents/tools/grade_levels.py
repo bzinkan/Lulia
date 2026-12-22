@@ -11,9 +11,8 @@ catalog. That made HS standards invisible in the picker and caused HS generation
 to fall through to the wrong standards.
 
 `grade_overlap_sql` builds a SQL condition that matches a requested grade against
-the exact label PLUS any range whose span includes it. Non-numeric-led labels
-(Pre-K, K-2, HigherEducation, AdultEducation) only match via the exact label or
-the K special-case — they are intentionally not pulled in for a numeric grade.
+the exact label PLUS any range whose span includes it. K-led bands include the numbered grades they name.
+Named high-school bands include grades 9–12.
 """
 import re
 
@@ -46,49 +45,66 @@ def grade_label(value) -> str | None:
     return str(int(one.group(1))) if one else text
 
 
-def grade_overlap_sql(col: str, grade) -> tuple[str, list]:
-    """Return (sql_condition, params) matching ``col`` (a grade_level column) to a
-    requested grade, band-aware.
+# Only documented post-secondary endpoints extend through grade 12. Historical
+# imports also contain reversed labels like 1-K and 1-Pre-K. Their true grade
+# span cannot be inferred from the two endpoints.
+_POSTSECONDARY = r"(?:VocationalTraining|HigherEducation|Undergraduate-LowerDivision)"
+_NUMBER = r"(?:[1-9]|1[0-2])"
+_HIGH = r"(?:9|1[0-2])"
+_RANGE = rf"(?:{_NUMBER}-{_NUMBER}|{_HIGH}-{_POSTSECONDARY})"
+_HS_NAMES = ("HS", "HIGH SCHOOL", "HIGH SCHOOL (9-12)")
 
-    Matches: the exact label; numeric ranges ``A-B`` where ``A <= grade <= B``;
-    and word-capped ranges ``A-Word`` (e.g. '9-VocationalTraining'), treated as
-    ``A..12``. ``col`` is inlined as a trusted identifier — never pass user input.
+
+def grade_span(label):
+    """The supported K–12 span of a catalog label, or None for a label needing review."""
+    text = str(label or "").strip().replace("–", "-").replace("—", "-")
+    if text.upper() in _HS_NAMES:
+        return 9, 12
+    if text == "K":
+        return 0, 0
+    if re.fullmatch(_NUMBER, text):
+        return int(text), int(text)
+    if re.fullmatch(rf"(?:[Kk]-{_NUMBER}|{_RANGE})", text, re.I):
+        start, end = text.split("-", 1)
+        low = 0 if start.upper() == "K" else int(start)
+        high = int(end) if end.isdigit() else 12
+        if low <= high:
+            return low, high
+    return None
+
+
+def grade_overlap_sql(col: str, grade) -> tuple[str, list]:
+    """Match exact grades, numeric bands and recognized high-school bands.
+
+    Only pass trusted column expressions. Anchor and bound each extraction
+    before casting so malformed imports cannot break an entire picker query.
     """
     gi = grade_to_int(grade)
-    if gi is None:
-        # Non-numeric / unknown request grade — fall back to exact match.
+    if gi is None or not 0 <= gi <= 12:
         return (f"{col} = %s", [str(grade)])
-    parts = [f"{col} = %s"]
-    params: list = [str(grade)]
-    # Numeric range overlap: low <= grade <= (numeric high, or 12 for word-high).
-    parts.append(
-        f"(position('-' in {col}) > 0 "
-        f"AND substring({col} from '^[0-9]+') IS NOT NULL "
-        f"AND substring({col} from '^([0-9]+)')::int <= %s "
-        f"AND COALESCE(substring({col} from '^[0-9]+-([0-9]+)')::int, 12) >= %s)"
-    )
-    params += [gi, gi]
-    if gi <= 0:
-        # K / Pre-K also live in K-led bands like 'K-2', 'K-12'.
-        parts.append(f"{col} ILIKE 'K-%%'")
-    return ("(" + " OR ".join(parts) + ")", params)
+    parts = [
+        f"{col} = %s",
+        f"({col} ~* '^{_RANGE}$' "
+        f"AND substring({col} from '^([0-9]{{1,2}})-')::int <= %s "
+        f"AND COALESCE(substring({col} from '^[0-9]+-([0-9]{{1,2}})$')::int, 12) >= %s)",
+        f"substring(upper({col}) from '^K-({_NUMBER})$')::int >= %s",
+    ]
+    if gi >= 9:
+        parts.append(f"upper({col}) IN ('HS', 'HIGH SCHOOL', 'HIGH SCHOOL (9-12)')")
+    return ("(" + " OR ".join(parts) + ")", [str(grade), gi, gi, gi])
 
 
 def grade_overlap_named(col: str, grade, key: str = "gl") -> tuple[str, dict]:
-    """Named-parameter variant of :func:`grade_overlap_sql`, for queries that use
-    psycopg2 named params (``%(name)s``). Returns (sql_condition, params_dict)
-    using keys ``<key>`` (text) and ``<key>i`` (int)."""
-    gi = grade_to_int(grade)
-    if gi is None:
-        return (f"{col} = %({key})s", {key: str(grade)})
-    sql = (
-        f"({col} = %({key})s OR (position('-' in {col}) > 0 "
-        f"AND substring({col} from '^[0-9]+') IS NOT NULL "
-        f"AND substring({col} from '^([0-9]+)')::int <= %({key}i)s "
-        f"AND COALESCE(substring({col} from '^[0-9]+-([0-9]+)')::int, 12) >= %({key}i)s)"
-    )
-    params = {key: str(grade), f"{key}i": gi}
-    if gi <= 0:
-        sql += f" OR {col} ILIKE 'K-%%'"
-    sql += ")"
-    return (sql, params)
+    """Use the same predicate in named queries as in the teacher's grade picker."""
+    sql, values = grade_overlap_sql(col, grade)
+    first, rest = sql.split("%s", 1)
+    params = {key: values[0]}
+    if len(values) > 1:
+        params[key + "i"] = values[1]
+    return first + f"%({key})s" + rest.replace("%s", f"%({key}i)s"), params
+
+
+def secondary_sql(col: str) -> str:
+    """Upper grade labels outside a grade 9 query when browsing a whole course."""
+    return (f"({col} ~* '^1[0-2](-{_POSTSECONDARY})?$' "
+            f"OR {col} IN ('10-10','10-11','10-12','11-11','11-12','12-12'))")

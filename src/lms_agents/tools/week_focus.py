@@ -74,9 +74,7 @@ def focus_options(class_id: str) -> dict:
     grade, subject, state = info.get("grade_level"), info.get("subject"), info.get("state_code")
     if rows:
         all_codes = [c for r in rows for c in _extract_standard_codes(r["standards_scheduled"]) if c]
-        course_rows = {s["code"]: reference(s) for s in (catalog or {}).get("standards", [])}
-        details = standard_details(set(all_codes) - course_rows.keys(), state, grade, subject, info.get("teacher_id"))
-        details.update(course_rows)
+        details = standard_details(all_codes, state, grade, subject, info.get("teacher_id"), course=catalog)
         context = get_current_curriculum_context(class_id) or {}
         units = []
         for row in rows:
@@ -88,7 +86,7 @@ def focus_options(class_id: str) -> dict:
                 "status": row["unit_status"],
                 "standards": [
                     {
-                        **course_rows.get(c, {}),
+                        **(details.get(c) or {}),
                         "code": c,
                         "tier": (details.get(c) or {}).get("tier"),
                         "description": (details.get(c) or {}).get("description"),
@@ -111,7 +109,7 @@ def focus_options(class_id: str) -> dict:
         available = catalog if catalog is not None else load_state_units(state, grade, subject)
         if available["units"]:
             return {
-                "source": "national" if catalog and catalog["is_fallback"] else "state",
+                "source": "national" if available["is_fallback"] else "state",
                 "framework_name": available.get("framework_name"),
                 "state_code": state,
                 "note": available["note"],
@@ -123,7 +121,7 @@ def focus_options(class_id: str) -> dict:
                         "summary": unit["strand"],
                         "status": None,
                         "standards": [
-                            {**(reference(s) if catalog else {"code": s["code"], "description": s["description"]}),
+                            {**(reference(s) if s.get("framework_id") and s.get("standard_id") else {"code": s["code"], "description": s["description"]}),
                              "taught": False}
                             for s in unit["standards"]
                         ],

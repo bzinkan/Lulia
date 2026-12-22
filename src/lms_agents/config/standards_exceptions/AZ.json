@@ -1,0 +1,38 @@
+[
+  {
+    "state": "AZ",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://cms.azed.gov/standards-practices/k-12standards/mathematics-standards",
+    "reason": "Arizona groups grades 9–12 by course, including Algebra 1, Geometry, Algebra 2 and fourth-credit options. Course enrollment determines the applicable standards. The state does not provide a separate list for each high school grade."
+  },
+  {
+    "state": "AZ",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.azed.gov/sites/default/files/2022/03/HS%20Updated%203_29_22.pdf#page=10",
+    "reason": "Arizona sets essential standards across high school and adds course-specific expectations such as physics. There is no statewide course sequence. Check the class subject and whether it includes the additional HS+ expectations."
+  },
+  {
+    "state": "AZ",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.azed.gov/sites/default/files/2018/10/History%20and%20Social%20Science%20Standards%20for%20publication.pdf?id=5bd773421dcb250b94e9170a#page=11",
+    "reason": "Arizona assigns high school standards to local courses. Confirm which history, geography, government or economics course the class takes before choosing objectives."
+  }
+]

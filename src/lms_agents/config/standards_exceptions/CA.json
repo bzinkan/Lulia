@@ -1,0 +1,23 @@
+[
+  {
+    "state": "CA",
+    "subject": "Social Studies",
+    "grades": [
+      "9"
+    ],
+    "agency_url": "https://www.cde.ca.gov/be/st/ss/documents/histsocscistnd.pdf#page=6",
+    "reason": "California designates grade 9 as the history and social science elective year. The state explicitly publishes no grade 9 standards. Check the selected local elective."
+  },
+  {
+    "state": "CA",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.cde.ca.gov/ci/ma/cf/documents/mathframeworkch13.pdf#page=8",
+    "reason": "California organizes mathematics by individual grade through grade 8. Higher mathematics uses conceptual categories and overlapping pathways. A grade alone does not identify the applicable course standards."
+  }
+]

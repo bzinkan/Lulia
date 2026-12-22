@@ -1,0 +1,14 @@
+[
+  {
+    "state": "NJ",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.nj.gov/education/standards/math/hscontent.shtml",
+    "reason": "New Jersey's 2023 high school mathematics frameworks recommend standards for Algebra 1, Geometry and Algebra 2. Some standards span more than one course. The recommendations do not assign them to individual grade years. Confirm the course and local sequence."
+  }
+]

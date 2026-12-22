@@ -76,6 +76,46 @@ def _starter_ids(name, subject, available):
             if _course_name(row["strand"]) == name or (pattern and re.fullmatch(pattern, code_key(row["code"])))]
 
 
+def _state_course_rows(cur, state, subject, saved_ids):
+    """Course sections share every high-school grade. Preserve each selected row's ID."""
+    from src.lms_agents.tools.standards_coverage import conflicting_codes
+    from src.lms_agents.tools.standards_recovery import has_social_import, social_copy
+    from src.lms_agents.tools.standards_scope import excluded_reason
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    if not state:
+        return [], set()
+    where = "f.tier = 'state' AND f.state_code = %s"
+    rows = _fetch_rows(cur, "9", subject, where, (state,), high_school=True)
+    conflicts = set()
+    if subject == "Social Studies" and any(
+            has_social_import(state, grade, subject) for grade in ("9", "10", "11", "12")):
+        science = _fetch_rows(cur, "9", "Science", where, (state,), high_school=True)
+        copies = [copy for row in science if (copy := social_copy(row))]
+        # Do not let a recovered ID displace a competing native meaning.
+        rows = rows + copies
+        conflicts = set(conflicting_codes(copies, rows))
+    elif subject != "Science" or state not in {"IL", "OR", "CA", "MA"}:
+        # MA has a documented mixed import even though only the kindergarten
+        # guide supports moving those entries into Social Studies.
+        return [r for r in rows if not r.get("previous_edition") or str(r["standard_id"]) in saved_ids], {
+            str(r["standard_id"]) for r in rows if r.get("previous_edition") and str(r["standard_id"]) in saved_ids
+        }
+
+    kept, prior_only = [], set()
+    for row in rows:
+        if (row.get("previous_edition") or excluded_reason(row) or source_disagreement(row)
+                or code_key(row["code"]) in conflicts):
+            # Keep the old checkbox until its owner removes it. Never include
+            # these IDs in suggestions, or admit them again after a removal.
+            key = str(row["standard_id"])
+            if key not in saved_ids:
+                continue
+            prior_only.add(key)
+        kept.append(row)
+    return kept, prior_only
+
+
 def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_available=False):
     """Return None for an ordinary class. An unmapped Studio course has an empty scope."""
     cur.execute("""
@@ -94,14 +134,30 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     saved = cur.fetchone()
     ids = set(saved["ids"]) if saved else set()
 
-    def options(where, params):
-        rows = _fetch_rows(cur, "9", subject, where, params, high_school=True)
-        return clean_standards(rows, subject, include_parts=True, preferred_ids=ids)
-
-    state_rows = options("f.tier = 'state' AND f.state_code = %s", (state,)) if state else []
+    rows, prior_only = _state_course_rows(cur, state, subject, ids)
+    # If the new edition reuses a code, retain both identities in the
+    # checkbox list. Never use the new wording for an old saved ID.
+    historical = [r for r in rows if r.get("previous_edition")]
+    rows = [r for r in rows if not r.get("previous_edition")]
+    evidence = None
+    indiana_course = state == "IN" and subject in ("Science", "Social Studies")
+    idaho_course = state == "ID" and subject == "Social Studies"
+    if include_available and idaho_course and rows:
+        from src.lms_agents.tools.idaho_course_evidence import review as review_idaho
+        evidence = review_idaho(course["name"], rows, ids, subject=subject, grade=course["grade_level"])
+    if include_available and indiana_course and rows:
+        from src.lms_agents.tools.indiana_course_evidence import review
+        evidence = review(course["name"], rows, ids, subject=subject)
+    preferred = ids | set(evidence["pages"]) if evidence else ids
+    state_rows = clean_standards(rows, subject, include_parts=True, preferred_ids=preferred)
+    if historical:
+        old = clean_standards(historical, subject, include_parts=True, preferred_ids=ids)
+        state_rows.extend(r for r in old if r["standard_id"] in ids)
     national_rows = []
     if state and (not state_rows or ids.difference(s["standard_id"] for s in state_rows)):
-        national_rows = options("f.tier = 'national'", ())
+        national_rows = clean_standards(
+            _fetch_rows(cur, "9", subject, "f.tier = 'national'", (), high_school=True),
+            subject, include_parts=True, preferred_ids=ids)
     available = state_rows or national_rows
     available_tier = available[0]["tier"] if available else None
     recommendation = {}
@@ -153,7 +209,30 @@ def course_catalog(cur, teacher_id, class_id, state_code=None, *, include_availa
     }
     if include_available:
         result["available_standards"] = available
-        result["suggested_standard_ids"] = _suggested_ids(course["name"], subject, state, state_rows, available)
+        if evidence and state_rows:
+            pages = evidence["pages"]
+            visible = {r["standard_id"]: pages[r["standard_id"]] for r in state_rows if r["standard_id"] in pages}
+            updates = {}
+            if evidence["updates"]:
+                # Evaluate alternatives separately. Keep the saved version in
+                # the picker and never include replacements in the bulk action.
+                replacement_ids = {item["standard_id"] for item in evidence["updates"].values()}
+                choices = clean_standards(rows, subject, include_parts=True, preferred_ids=replacement_ids)
+                alternatives = {s["standard_id"]: s for s in choices}
+                for old in selected:
+                    change = evidence["updates"].get(old["standard_id"])
+                    new = alternatives.get(change["standard_id"]) if change else None
+                    if new and old["code"] == new["code"] and old["framework_id"] == new["framework_id"]:
+                        updates[old["standard_id"]] = {**change, "description": new["description"]}
+            result["course_evidence"] = {**evidence, "pages": visible, "updates": updates}
+            result["suggested_standard_ids"] = list(visible)
+        elif state_rows and (indiana_course or idaho_course):
+            # A strand named Economics can belong to Indiana Studies. An
+            # unrecognized course name requires a manual choice.
+            result["suggested_standard_ids"] = []
+        else:
+            suggestions = _suggested_ids(course["name"], subject, state, state_rows, available)
+            result["suggested_standard_ids"] = [key for key in suggestions if key not in prior_only]
     return result
 
 
@@ -164,7 +243,11 @@ def _suggested_ids(name, subject, state, state_rows, available):
     if preset and subject in HUMANITIES and \
             preset_review(name, subject, preset)["recommendation_review_status"] != "reviewed":
         return []
-    return [s["standard_id"] for s in preset] if preset else _starter_ids(name, subject, available)
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    # Keep the complete manual picker, but never suggest a disputed public entry.
+    eligible = [s for s in preset or available if not source_disagreement(s)]
+    return [s["standard_id"] for s in eligible] if preset else _starter_ids(name, subject, eligible)
 
 
 def load_course_catalog(class_id, state_code=None):

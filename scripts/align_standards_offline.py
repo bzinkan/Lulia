@@ -4,9 +4,9 @@ Offline chunk-to-standards alignment via provider-agnostic dispatch.
 Why offline?
 ------------
 The built-in synchronous alignment path (`scripts/align_standards.py align-all`)
-calls Anthropic Haiku one chunk at a time. At 52K chunks that's ~$180 and ~5
-hours. This offline script writes all the judgment prompts to a JSONL file and
-submits them via OpenAI's Batch API (50% off, 24-hour SLA, atomic) for ~$20.
+uses the shared OpenAI client one chunk at a time. This offline script writes
+judgment prompts to JSONL for a separate OpenAI Batch submission. Only the
+prepare step is local. Review what will be submitted and its cost before sending.
 
 The merge-safe writeback is the key feature: `grade_bands` is UNIONed with
 any existing folder-based values instead of overwritten, so the manual
@@ -31,10 +31,8 @@ Writeback results to DB (merge-safe):
     python scripts/align_standards_offline.py writeback <batch_id>
 
 Direct synchronous run (bypass batch, use any provider):
-    ALIGN_PROVIDER=groq python scripts/align_standards_offline.py run-sync --limit 100
     ALIGN_PROVIDER=openai-sync python scripts/align_standards_offline.py run-sync --full-kb
-    ALIGN_PROVIDER=anthropic-sync python scripts/align_standards_offline.py run-sync --teacher-only
-    ALIGN_PROVIDER=ollama python scripts/align_standards_offline.py run-sync --limit 20
+    ALIGN_PROVIDER=openai-sync python scripts/align_standards_offline.py run-sync --teacher-only
 
 Output artifacts
 ----------------

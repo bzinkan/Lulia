@@ -1,0 +1,38 @@
+[
+  {
+    "state": "NE",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf#page=54",
+    "reason": "Nebraska’s 2024 science progression ends with one high school column. Appendix B gives two possible course sequences beginning on PDF page 55. Confirm the assigned course and district sequence."
+  },
+  {
+    "state": "NE",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.education.ne.gov/wp-content/uploads/2023/05/Nebraskas-College-and-Career-Ready-Standards-for-Mathematics-Final-062723.pdf#page=2",
+    "reason": "Nebraska’s 2022 math publication gives grade lists through grade 8. High School and Advanced Topics have separate sections on pages 55 and 65. Check the class level and the local sequence."
+  },
+  {
+    "state": "NE",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.education.ne.gov/wp-content/uploads/2019/11/Nebraska-Social-Studies-Standards-Final-11-2019.pdf#page=3",
+    "reason": "Nebraska’s 2019 social studies standards use one high school band for grades 9–12, organized by discipline. Confirm the course and local curriculum before assigning a standard to this year."
+  }
+]

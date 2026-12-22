@@ -1,0 +1,36 @@
+[
+  {
+    "state": "VA",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.doe.virginia.gov/teaching-learning-assessment/instruction/mathematics/standards-of-learning-for-mathematics",
+    "reason": "Virginia's 2023 mathematics table ends its grade lists at grade 8. High school expectations follow individual courses, including Algebra 1, Geometry and Data Science. The course sequence cannot be inferred from grade alone."
+  },
+  {
+    "state": "VA",
+    "subject": "Science",
+    "grades": [
+      "7",
+      "8"
+    ],
+    "agency_url": "https://www.doe.virginia.gov/teaching-learning-assessment/k-12-standards-instruction/science/standards-of-learning",
+    "reason": "Virginia ends numbered science standards at grade 6. The agency publishes Life Science and Physical Science as courses without assigning one to grade 7 and the other to grade 8."
+  },
+  {
+    "state": "VA",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.doe.virginia.gov/teaching-learning-assessment/k-12-standards-instruction/science/standards-of-learning",
+    "reason": "Virginia's 2018 science standards and 2025 high school additions cover named courses such as Biology I and Chemistry II. Each course has its own standards independent of a student's high school grade."
+  }
+]

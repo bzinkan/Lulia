@@ -1,0 +1,183 @@
+{
+  "K.RL.8": {
+    "page": 3,
+    "grades": [
+      "K"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/Kindergarten%202016%20ELA%20Standards.pdf",
+    "kind": "not_applicable"
+  },
+  "K.W.9": {
+    "page": 6,
+    "grades": [
+      "K"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/Kindergarten%202016%20ELA%20Standards.pdf",
+    "kind": "deferred",
+    "starts_in": "4"
+  },
+  "K.W.10": {
+    "page": 6,
+    "grades": [
+      "K"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/Kindergarten%202016%20ELA%20Standards.pdf",
+    "kind": "deferred",
+    "starts_in": "3"
+  },
+  "K.L.3": {
+    "page": 9,
+    "grades": [
+      "K"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/Kindergarten%202016%20ELA%20Standards.pdf",
+    "kind": "deferred",
+    "starts_in": "2"
+  },
+  "K.L.4": {
+    "page": 9,
+    "grades": [
+      "K"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/Kindergarten%202016%20ELA%20Standards.pdf",
+    "kind": "deferred",
+    "starts_in": "1"
+  },
+  "1.RL.8": {
+    "page": 3,
+    "grades": [
+      "1"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/1st%20Grade%20ELA%202016%20Standards.pdf",
+    "kind": "not_applicable"
+  },
+  "1.W.9": {
+    "page": 6,
+    "grades": [
+      "1"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/1st%20Grade%20ELA%202016%20Standards.pdf",
+    "kind": "deferred",
+    "starts_in": "4"
+  },
+  "1.W.10": {
+    "page": 6,
+    "grades": [
+      "1"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/1st%20Grade%20ELA%202016%20Standards.pdf",
+    "kind": "deferred",
+    "starts_in": "3"
+  },
+  "1.L.3": {
+    "page": 9,
+    "grades": [
+      "1"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/1st%20Grade%20ELA%202016%20Standards.pdf",
+    "kind": "deferred",
+    "starts_in": "2"
+  },
+  "2.RL.8": {
+    "page": 3,
+    "grades": [
+      "2"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/ELA%202016%20Final%202nd%20Grade.pdf",
+    "kind": "not_applicable"
+  },
+  "2.W.9": {
+    "page": 6,
+    "grades": [
+      "2"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/ELA%202016%20Final%202nd%20Grade.pdf",
+    "kind": "deferred",
+    "starts_in": "4"
+  },
+  "2.W.10": {
+    "page": 6,
+    "grades": [
+      "2"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/ELA%202016%20Final%202nd%20Grade.pdf",
+    "kind": "deferred",
+    "starts_in": "3"
+  },
+  "3.RL.8": {
+    "page": 5,
+    "grades": [
+      "3"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2025/03/ELA%20Grade%203%20Final%202025.pdf",
+    "kind": "not_applicable"
+  },
+  "3.W.9": {
+    "page": 9,
+    "grades": [
+      "3"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2025/03/ELA%20Grade%203%20Final%202025.pdf",
+    "kind": "deferred",
+    "starts_in": "4",
+    "related": "https://www.azed.gov/sites/default/files/2026-10/3rd%20Grade%20ELA%20Essential%20and%20Related%20Standards.pdf#page=4"
+  },
+  "4.RL.8": {
+    "page": 5,
+    "grades": [
+      "4"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2025/03/4th%20Grade%20ELA%20CE.pdf",
+    "kind": "not_applicable"
+  },
+  "5.RL.8": {
+    "page": 5,
+    "grades": [
+      "5"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2025/03/5th%20Grade%20ELA%20CE.pdf",
+    "kind": "not_applicable"
+  },
+  "6.RL.8": {
+    "page": 5,
+    "grades": [
+      "6"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2025/03/6th%20Grade%20ELA%20CE.pdf",
+    "kind": "not_applicable"
+  },
+  "7.RL.8": {
+    "page": 5,
+    "grades": [
+      "7"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2025/03/7th%20Grade%20ELA%20CE.pdf",
+    "kind": "not_applicable"
+  },
+  "8.RL.8": {
+    "page": 5,
+    "grades": [
+      "8"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2025/03/8th%20Grade%20ELA%20CE.pdf",
+    "kind": "not_applicable"
+  },
+  "9-10.RL.8": {
+    "page": 3,
+    "grades": [
+      "9",
+      "10"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/9-10th%20Grades%20ELA%202016%20Final.pdf",
+    "kind": "not_applicable"
+  },
+  "11-12.RL.8": {
+    "page": 3,
+    "grades": [
+      "11",
+      "12"
+    ],
+    "url": "https://www.azed.gov/sites/default/files/2016/12/11-12th%20Grades%20ELA%202016%20Final.pdf",
+    "kind": "not_applicable"
+  }
+}

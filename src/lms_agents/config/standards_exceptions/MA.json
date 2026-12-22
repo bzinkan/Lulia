@@ -1,0 +1,38 @@
+[
+  {
+    "state": "MA",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.doe.mass.edu/frameworks/hss/2018-12.pdf#page=20",
+    "reason": "Massachusetts assigns history and social science content by grade through grade 8. Its 2018 framework then specifies full-year high school courses rather than a separate list of objectives for each high school grade."
+  },
+  {
+    "state": "MA",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.doe.mass.edu/frameworks/scitech/2016-04.pdf#page=27",
+    "reason": "Massachusetts organizes science by grade through grade 8. Its 2016 framework then gives standards for five introductory courses, including Biology and Chemistry. Schools choose the course sequence. No separate lists are assigned to grades 9, 10, 11 and 12."
+  },
+  {
+    "state": "MA",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf#page=168",
+    "reason": "Massachusetts provides model high school mathematics courses after grade 8. The 2017 framework, printed pages 165–167, describes how districts set sequences, including options for Algebra I in grade 8. Select the local course and pathway to identify the applicable standards."
+  }
+]

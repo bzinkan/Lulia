@@ -18,6 +18,7 @@ with a fraction one, because it searches every imported row, the alternate-asses
 """
 from __future__ import annotations
 
+from src.lms_agents.tools.model_roles import model_for
 import logging
 import math
 import os
@@ -160,7 +161,7 @@ def _ask(units: list[dict], numbers: dict[str, int], catalog: dict, teacher_id: 
     """One call for every lesson numbered here. The codes per number, or None when the model could not answer."""
     from src.lms_agents.tools.curriculum_generator import _extract_json
 
-    if client is None and not llm_api_key():
+    if client is None and not llm_api_key("openai"):
         return None
     lines = []
     for unit in units:
@@ -192,10 +193,10 @@ RULES:
 Return a JSON object: {{"lessons": [{{"index": 0, "codes": ["CODE"]}}]}} with one entry for every numbered lesson.
 Respond with ONLY the JSON object."""
     try:
-        model = client or get_client(api_key=llm_api_key())
+        model = client or get_client(provider="openai", api_key=llm_api_key("openai"))
         # The main tier, not the fast one: one call a unit ($0.004), kept. On 32 lessons of Brian's two calendars asked
         # three times, 93 of 96 answers were right and the three others were blank; the fast tier's 94 had a wrong code.
-        model_id = os.environ.get("ANTHROPIC_LESSON_STANDARDS_MODEL") or os.environ.get("ANTHROPIC_SONNET_MODEL", "claude-sonnet-5-5")
+        model_id = os.getenv("OPENAI_LESSON_STANDARDS_MODEL") or model_for("routine")
         with usage_context(agent="lesson_standards", teacher_id=teacher_id):
             response = model.messages.create(
                 model=model_id, max_tokens=4096,
@@ -220,35 +221,55 @@ Respond with ONLY the JSON object."""
 
 
 def _with_parts(cur, catalog: dict) -> dict:
-    """The catalog with each standard's whole wording. The clean list keeps one short row a standard and leaves out its
-    lettered parts, which is where the skill often is: "like denominators" is in the parts of 4.NF.3, whose own line
-    reads "Understand a fraction a/b with a > 1 as a sum of fractions 1/b". The state's longer copy of the same code
-    has them; where it has none, the parts filed under the code are added."""
-    codes = [s["code"] for s in catalog["standards"]]
+    """Expand only the selected public record. Reused codes alone cannot identify a parent."""
+    from uuid import UUID
+
+    from src.lms_agents.tools.standards_match import standards_subject
+
+    subject = standards_subject(catalog.get("subject"))
+    standards = [{**s, "full": s["description"]} for s in catalog["standards"]]
+    chosen = {}
+    for s in standards:
+        if (s.get("tier") not in {"state", "national"} or not subject or s.get("subject") != subject
+                or not s.get("framework_id") or not s.get("grade") or not s.get("code") or not s["description"]):
+            continue
+        try:
+            identity = str(UUID(str(s.get("standard_id"))))
+        except ValueError:
+            continue
+        chosen[identity] = s
+    if not chosen:
+        return {**catalog, "standards": standards}
+
+    from src.lms_agents.tools.standards_switch import CURRENT_SQL
     cur.execute(
-        """SELECT s.code, s.description FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
-            WHERE f.is_active = true AND (f.state_code = %s OR f.tier = 'national')
-              AND (s.code = ANY(%s) OR s.code ~ '[.][a-z]$' AND regexp_replace(s.code, '[.][a-z]$', '') = ANY(%s))
-            ORDER BY s.code, s.standard_id""",
-        (catalog.get("state_code"), codes, codes),
+        f"""SELECT p.standard_id::text AS parent_id, p.framework_id::text AS framework_id, f.tier,
+                  p.code, p.grade_level, p.description, c.code AS part, c.description AS detail
+             FROM standards p JOIN standards_frameworks f ON f.framework_id = p.framework_id
+             JOIN standards c ON c.parent_id = p.standard_id AND c.framework_id = p.framework_id
+                             AND c.subject = p.subject AND c.grade_level = p.grade_level
+            WHERE p.standard_id = ANY(%s::uuid[]) AND p.subject = %s
+              AND {CURRENT_SQL} AND f.uploaded_by IS NULL
+              AND ((f.tier = 'state' AND f.state_code = %s) OR f.tier = 'national')
+              AND c.code ~ '[.][a-z]$' AND left(c.code, -2) = p.code
+            ORDER BY p.standard_id, c.code""",
+        (list(chosen), subject, catalog.get("state_code")),
     )
-    whole: dict[str, str] = {}
-    parts: dict[str, list[str]] = {}
-    known = set(codes)
+    parts = {}
     for row in cur.fetchall():
-        text = re.sub(r"\s+", " ", row["description"] or "").strip()
-        if row["code"] in known:
-            whole[row["code"]] = max(whole.get(row["code"], ""), text, key=len)
-        elif text:
-            kept = parts.setdefault(row["code"].rsplit(".", 1)[0], [])
-            if text[:160] not in kept:
-                kept.append(text[:160])
-    standards = []
-    for standard in catalog["standards"]:
-        text = whole.get(standard["code"]) or standard["description"]
-        if len(text) <= len(standard["description"]) and (own := parts.get(standard["code"])):
-            text = f"{text} {' '.join(own)}"
-        standards.append({**standard, "full": text})
+        parent = chosen[row["parent_id"]]
+        if (str(parent["framework_id"]) != row["framework_id"] or parent["tier"] != row["tier"]
+                or parent["code"] != row["code"] or parent["grade"] != row["grade_level"]
+                or parent["description"] != " ".join((row["description"] or "").split())):
+            continue
+        text = " ".join((row["detail"] or "").split())
+        if text:
+            parts.setdefault((row["parent_id"], row["part"]), set()).add(text)
+    for (identity, _), variants in parts.items():
+        if len(variants) == 1:
+            text = next(iter(variants))
+            if text not in chosen[identity]["full"]:
+                chosen[identity]["full"] += " " + text
     return {**catalog, "standards": standards}
 
 

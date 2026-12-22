@@ -1,0 +1,38 @@
+[
+  {
+    "state": "AR",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://dese.ade.arkansas.gov/Offices/learning-services/curriculum-support/mathematics-standards-and-courses",
+    "reason": "Arkansas organizes mathematics by grade through grade 8 and then by subject. Algebra I and Geometry have separate standards, followed by courses including Algebra II, Technical Math and Statistics. Course enrollment determines which list applies."
+  },
+  {
+    "state": "AR",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://dese.ade.arkansas.gov/Offices/learning-services/curriculum-support/science-standards-and-courses",
+    "reason": "Arkansas lists individual grades through grade 8. Its grades 9–12 section publishes separate standards for courses including Biology Integrated, Chemistry Integrated and Physical Science Integrated, without assigning those courses to individual grades."
+  },
+  {
+    "state": "AR",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://dese.ade.arkansas.gov/Offices/learning-services/curriculum-support/social-studies-standards-and-courses",
+    "reason": "Arkansas's 2022 grade tables end at grade 8. High school standards are published by course, including Arkansas History, Civics and World History. The separate reading and writing bands are literacy guidance, not annual social studies lists."
+  }
+]

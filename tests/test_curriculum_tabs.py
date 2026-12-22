@@ -358,3 +358,123 @@ def test_two_lessons_with_one_title_are_told_apart():
     lesson = lambda key: {"key": key, "lesson_label": "Lesson 1", "title": "Introduction"}                     # noqa: E731
     titles = tp._titles([(lesson("a"), home("Life")), (lesson("b"), home("Earth")), ({**lesson("c"), "title": "Rocks"}, home("Earth"))])
     assert titles == {"a": "Lesson 1: Introduction (Life)", "b": "Lesson 1: Introduction (Earth)", "c": "Lesson 1: Rocks"}
+
+
+def test_picker_compares_the_whole_grade_before_filtering_and_matches_curriculum(lists):
+    teacher, class_id, client, _ = _room("publicationcheck", grade="7", state="FL")
+    unique = f"Search{uuid4().hex[:8]}"
+    lists("state", [("MA.7.AR.1.1", unique, "6–8", "Math", "Algebra"),
+                    ("MA.7.AR.1.2", "A second example.", "7", "Math", "Algebra"),
+                    ("MA.6.AR.1.1", unique, "6", "Math", "Algebra")], state="FL")
+    lists("custom", [("MA.7.AR.1.1", unique, "7", "Math", "Algebra")], owner=teacher["teacher_id"])
+    # A user-owned import with an incorrectly assigned tier cannot affect the public list or its review.
+    lists("state", [("MA.7.AR.1.1", "Uploaded text", "7", "Math", "Algebra")],
+          owner=teacher["teacher_id"], state="FL")
+    params = dict(state_code="FL", grade="Grade 7", subject="Mathematics", search=unique,
+                  limit=1, tier="state", curriculum_view="true")
+    response = client.get("/api/v1/standards", params=params)
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert view["total"] == 1 and view["standards"][0]["code"] == "MA.7.AR.1.1"
+    assert view["coverage"]["count"] >= 2 and view["coverage"]["publication"]["matched"] >= 2
+    assert view["coverage"]["publication"]["expected"] == 34
+    assert view["coverage"]["code_checks"]["MA.7.AR.1.1"] == "wording"
+    assert view["coverage"]["code_checks"]["MA.7.AR.1.2"] == "wording"
+    shelf = client.get(_url(class_id, "/state-standards")).json()
+    assert view["coverage"] == shelf["coverage"]
+    assert client.get("/api/v1/standards", params={**params, "state_code": ""}).status_code == 422
+    lists("state", [("MA.7.AR.1.1", "An incompatible edition.", "7", "Math", "Algebra")], state="FL")
+    ambiguous = client.get("/api/v1/standards", params=params).json()
+    assert ambiguous["coverage"]["status"] == "ambiguous" and not ambiguous["standards"]
+    assert "MA.7.AR.1.1" in ambiguous["coverage"]["conflicting_codes"]
+    assert ambiguous["coverage"]["code_checks"]["MA.7.AR.1.1"] == "conflict"
+    assert ambiguous["coverage"]["code_checks"]["MA.7.AR.1.2"] == "wording"
+    assert client.get(_url(class_id, "/state-standards")).json()["coverage"] == ambiguous["coverage"]
+
+
+def test_publication_choice_agrees_across_planning_search_typed_codes_and_review(lists, monkeypatch):
+    from contextlib import closing
+    from dataclasses import replace
+    from psycopg2.extras import RealDictCursor
+    from src.lms_agents.tools import standards_sources as sources
+    from src.lms_agents.tools.curriculum_units import load_state_units
+    from src.lms_agents.tools.db import get_connection
+    from src.lms_agents.tools.standards_match import rank_topic_candidates
+    from src.lms_agents.tools.topic_standards import find_typed
+
+    teacher, cid, client, _ = _room("standardsmatch", grade="4", state="OH")
+    name = sources.REFERENCE["OH", "4", "Math"]
+    source = sources.PUBLICATIONS[name]
+    code, other = "4.OA.1", "4.OA.2"
+    text = "Demonstrate equivalent groups."
+    digests = {**source.wording, "4": {**source.wording["4"], code: sources.wording_digest(text)}}
+    monkeypatch.setitem(sources.PUBLICATIONS, name, replace(source, wording=digests))
+    lists("state", [(c, t, "4", "Math", "Operations") for c, t in [
+        (code, "Discarded example."), (code, text), (other, "Cartwheels"), (other, "Diving")]], state="OH")
+    shelf = client.get(_url(cid, "/state-standards")).json()
+    review = shelf["coverage"]
+    assert review["status"] == "ambiguous" and code in review["source_matches"]
+    assert other in review["conflicting_codes"] and code not in review["conflicting_codes"]
+    assert any(s["code"] == other for unit in shelf["units"] for s in unit["standards"])
+    planned = load_state_units("OH", "4", "Math")
+    choices = {s["code"]: s["description"] for s in planned["standards"]}
+    assert choices[code] == text and other not in choices and not planned["is_fallback"]
+    params = dict(grade="4", subject="Math", state_code="OH", teacher_id=teacher["teacher_id"])
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        found = find_typed(cur, [code, other], **params)
+        assert found[code]["description"] == text and other not in found
+        _, candidates = rank_topic_candidates(cur, "Cartwheels", **params)
+        assert not any(row["code"] == other for row in candidates)
+    results = client.get("/api/v1/standards", params=dict(state_code="OH", grade="4", subject="Math",
+                         tier="state", curriculum_view="true", search="4.OA.")).json()
+    assert results["coverage"] == review
+    assert [r["description"] for r in results["standards"] if r["code"] in (code, other)] == [text]
+    # A different framework is an edition decision and never resolved from text alone.
+    lists("state", [(code, "Same code elsewhere", "4", "Math", "Operations")], state="OH")
+    after = load_state_units("OH", "4", "Math")
+    assert code in after["conflicting_codes"] and not any(s["code"] == code for s in after["standards"])
+
+
+def test_topic_catalog_keeps_private_uploads_separate_and_only_adds_the_selected_child(lists):
+    from src.lms_agents.tools.topic_standards import catalog
+
+    teacher, _, _, sql = _room("privatechoices", grade="4", state="OH")
+    code = f"4.F{uuid4().hex[:6]}.1"
+    args = dict(state_code="OH", subject="Math", grade="4", teacher_id=teacher["teacher_id"])
+    parent = lists("state", [(code, "Public wording.", "4", "Math", "Fractions")], state="OH")
+    sql("""INSERT INTO standards (framework_id, parent_id, code, description, grade_level, subject)
+           SELECT framework_id, standard_id, code || '.a', 'Use a model.', grade_level, subject
+           FROM standards WHERE framework_id=%s::uuid AND code=%s""", parent, code)
+    def choices(**changes):
+        return [r["full"] for r in catalog(**{**args, **changes}) if r["code"] == code]
+    assert choices() == ["Public wording. Use a model."]
+    lists("state", [(code, "Conflicting edition.", "4", "Math", "Fractions")], state="OH")
+    assert choices() == []
+    lists("custom", [(code, "My wording.", "4", "Math", "Fractions")], owner=teacher["teacher_id"])
+    assert choices() == choices(state_code=None) == ["My wording."]
+    assert choices(teacher_id=str(uuid4())) == []
+    lists("custom", [(code, "Different wording.", "4", "Math", "Fractions")], owner=teacher["teacher_id"])
+    assert choices() == []
+
+
+def test_disputed_keys_cannot_return_via_cluster_alias_or_grade_and_national_search(lists):
+    from contextlib import closing
+    from psycopg2.extras import RealDictCursor
+    from src.lms_agents.tools.db import get_connection
+    from src.lms_agents.tools.standards_match import match_topic
+    from src.lms_agents.tools.topic_standards import find_typed
+
+    teacher, _, _, _ = _room("aliasconflict", grade="4", state="OH")
+    clue = "magnetodynamics"
+    code = "4-PS3-1"
+    lists("state", [(code, clue, "4", "Science", "Physical Science"),
+                    (code, "An unrelated statement.", "4", "Science", "Physical Science"),
+                    (code, clue, "5", "Science", "Physical Science"),
+                    ("4.NF.2", "First meaning.", "4", "Math", "Number"),
+                    ("4.NF.2", "Second meaning.", "4", "Math", "Number")], state="OH")
+    lists("national", [("CCSS.Math.Content.4.NF.A.2", "A tempting alternative.", "4", "Math", "Number")])
+    params = dict(state_code="OH", grade="4", teacher_id=teacher["teacher_id"])
+    with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        assert not find_typed(cur, ["4.NF.2"], subject="Math", **params)
+        result = match_topic(cur, clue, subject="Science", use_haiku=False, **params)
+        assert not result["matches"] and result["fallback"]["used"] is None

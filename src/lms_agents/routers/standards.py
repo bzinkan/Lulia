@@ -3,10 +3,8 @@ Standards routes — three-tier query with priority ordering.
 
 Tier 1 (Custom) > Tier 2 (State) > Tier 3 (National).
 """
-from src.lms_agents.tools.claude_client import get_client, llm_api_key, response_text
-import json
 import logging
-import re
+from types import SimpleNamespace
 from uuid import UUID
 from typing import Literal, Optional
 
@@ -15,9 +13,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 import psycopg2
 import psycopg2.extras
-import os
 
 from src.lms_agents.tools.create_catalog import grade_filter
+from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_sql
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 
 from src.lms_agents.tools.auth import require_teacher
@@ -82,6 +80,7 @@ async def query_standards(
     state_code: Optional[str] = Query(None, description="Filter by state code (OH, CA, etc.)"),
     code: Optional[str] = Query(None, description="Search by standard code (partial match)"),
     tier: Optional[Literal["state", "custom", "national"]] = None,
+    curriculum_view: bool = False,
     search: Optional[str] = Query(None, max_length=160),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -95,18 +94,54 @@ async def query_standards(
     so that the highest-priority standards appear first. Custom standards are the
     signed-in teacher's own.
     """
+    if curriculum_view:
+        from src.lms_agents.tools.create_catalog import browse_rows
+        from src.lms_agents.tools.grade_levels import grade_label
+        from src.lms_agents.tools.standards_coverage import classroom_coverage
+        from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS
+
+        state = (state_code or "").strip().upper()
+        grade = grade_label(grade)
+        discipline = standards_subject(subject)
+        if tier != "state" or state not in STATE_NAMES or not grade or not discipline or framework_id or code:
+            return JSONResponse({"error": "Choose one state, grade and subject."}, status_code=422)
+        if discipline in STANDARDS_SUBJECTS.values():
+            # Evaluate the complete list shown in Curriculum before applying the
+            # teacher's search. A page of eight results cannot certify an edition.
+            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                items, conflicts, matches, choices = browse_rows(cur, state, grade, discipline)
+                review = classroom_coverage(state, grade, discipline, items, conflicts=conflicts,
+                                            source_matches=matches, cursor=cur)
+            term = (search or "").strip().casefold()
+            hits = [r for r in choices if term in r["code"].casefold() or term in r["description"].casefold()]
+            return {"standards": [{**r, "domain": r["strand"]} for r in hits[offset:offset + limit]],
+                    "total": len(hits), "offset": offset, "limit": limit, "coverage": review}
+
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-    conditions = ["f.is_active = true", OWN_STANDARDS_SQL]
+    conditions = [CURRENT_SQL, OWN_STANDARDS_SQL, visible_sql(grade)]
     params: list = [teacher_id]
 
+    subject_sql = "s.subject ILIKE %s"
     if subject:
-        conditions.append("s.subject ILIKE %s")
         params.append(standards_subject(subject) if tier == "state" else f"%{subject}%")
+    recovered = {}
     if grade:
         gsql, gparams = grade_filter(grade) if tier == "state" else grade_overlap_sql("s.grade_level", grade)
+        if tier == "state" and state_code and subject:
+            from src.lms_agents.tools.standards_recovery import additional_rows
+            recovered = additional_rows(cur, state_code.upper(), grade, standards_subject(subject))
+        if recovered:
+            # Recovered IDs carry both predicates. Keep ownership, framework,
+            # state, visibility, and text filters outside this disjunction.
+            gsql = f"(({subject_sql} AND {gsql}) OR s.standard_id = ANY(%s::uuid[]))"
+            gparams = [*gparams, list(recovered)]
+        elif subject:
+            conditions.append(subject_sql)
         conditions.append(gsql)
         params.extend(gparams)
+    elif subject:
+        conditions.append(subject_sql)
     if tier:
         conditions.append("f.tier = %s")
         params.append(tier)
@@ -140,6 +175,10 @@ async def query_standards(
         params,
     )
     rows = cur.fetchall()
+    if recovered:
+        for row in rows:
+            if corrected := recovered.get(str(row["standard_id"])):
+                row["grade_level"], row["subject"] = corrected
 
     # Get total count for pagination
     cur.execute(
@@ -248,8 +287,10 @@ async def list_states(conn=Depends(get_db)):
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute(
         """SELECT DISTINCT state_code, name, framework_id
-           FROM standards_frameworks
-           WHERE tier = 'state' AND is_active = true AND state_code IS NOT NULL
+           FROM standards_frameworks f
+           WHERE tier = 'state' AND is_active = true AND state_code IS NOT NULL AND f.uploaded_by IS NULL
+             AND f.superseded_by IS NULL
+             AND EXISTS (SELECT 1 FROM standards s WHERE s.framework_id = f.framework_id)
            ORDER BY state_code ASC""",
     )
     rows = cur.fetchall()
@@ -303,13 +344,11 @@ class SuggestStandardsRequest(BaseModel):
     description: str = ""
     subject: str = "Mathematics"
     grade: str = "4"
-    worksheet_content: list[dict] = []
+    worksheet_content: list[dict] = Field(default_factory=list)
+    class_id: UUID | None = None
 
 
 @router.post("/standards/suggest")
-# Always hits Haiku — no local fallback — so cap more aggressively than
-# /match. 30/min is a comfortable headroom for interactive use. Requires a
-# signed-in teacher for the same reason: every call costs money.
 @limiter.limit("30/minute")
 async def suggest_standards(
     request: Request,
@@ -317,118 +356,25 @@ async def suggest_standards(
     teacher_id: str = Depends(require_teacher),
     conn=Depends(get_db),
 ):
-    """
-    AI-powered standards suggestion. Accepts either:
-    - A text description of what the teacher is teaching
-    - The worksheet components (we extract question/instruction text)
-    Uses Claude Haiku to identify likely standard codes, then matches against the DB.
-    """
-    # Build context from worksheet content and/or description
-    content_texts = []
-    if req.description:
-        content_texts.append(f"Teacher description: {req.description}")
-    for comp in req.worksheet_content:
-        for key in ("question", "text", "html", "sentence", "statement", "problem"):
-            val = comp.get("config", comp).get(key, "")
-            if val and len(val) > 3:
-                content_texts.append(val)
+    """Suggest from the same scoped catalog that Design Studio uses at generation time."""
+    from src.lms_agents.tools.design_standards import design_standards
 
-    if not content_texts:
-        return {"standards": [], "reasoning": "No content provided to analyze."}
+    texts = [req.description.strip()] if req.description.strip() else []
+    for component in req.worksheet_content:
+        if len(texts) >= 20:
+            break
+        config = component.get("config", component)
+        if isinstance(config, dict):
+            for key in ("question", "text", "html", "sentence", "statement", "problem"):
+                value = config.get(key)
+                if isinstance(value, str) and len(value.strip()) > 3:
+                    texts.append(value.strip())
+    if not texts:
+        return {"standards": [], "reasoning": "No content provided to analyze.", "ai_codes": []}
 
-    combined = "\n".join(content_texts[:20])  # Cap to avoid huge prompts
-
-    # Ask Claude to identify standards
-    api_key = llm_api_key()
-    if not api_key:
-        return {"standards": [], "reasoning": "AI unavailable — no API key configured."}
-
-    import anthropic
-    client = get_client(api_key=api_key)
-
-    prompt = f"""You are an expert curriculum standards specialist. Analyze the following worksheet content and identify the most relevant educational standards.
-
-Subject: {req.subject}
-Grade Level: {req.grade}
-
-Worksheet content:
-{combined}
-
-Return a JSON object with:
-- "codes": array of 3-8 standard codes that best match (e.g. ["4.NF.1", "4.NF.2", "CCSS.MATH.CONTENT.4.NF.A.1"])
-- "search_terms": array of 2-4 keyword phrases to search a standards database (e.g. ["equivalent fractions", "number line fractions"])
-- "reasoning": one sentence explaining why these standards apply
-
-Return ONLY the JSON object."""
-
-    try:
-        resp = client.messages.create(
-            model="claude-haiku-5-5",
-            max_tokens=512,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = response_text(resp).strip()
-        # Parse JSON from response
-        import re
-        text = re.sub(r"^```(?:json)?\s*\n?", "", text)
-        text = re.sub(r"\n?```\s*$", "", text)
-        ai_result = json.loads(text)
-    except Exception as e:
-        log.warning(f"[Standards] AI suggestion failed: {e}")
-        return {"standards": [], "reasoning": f"AI analysis failed: {e}"}
-
-    codes = ai_result.get("codes", [])
-    search_terms = ai_result.get("search_terms", [])
-    reasoning = ai_result.get("reasoning", "")
-
-    # Search DB for matching standards
-    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-    matched = []
-
-    # First: try exact code matches
-    for code in codes:
-        cur.execute(
-            f"""SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
-                      s.domain, f.name AS framework_name, f.tier, f.priority
-               FROM standards s
-               JOIN standards_frameworks f ON s.framework_id = f.framework_id
-               WHERE f.is_active = true AND s.code ILIKE %s AND {OWN_STANDARDS_SQL}
-               ORDER BY f.priority ASC LIMIT 3""",
-            (f"%{code}%", teacher_id),
-        )
-        matched.extend([dict(r) for r in cur.fetchall()])
-
-    # Then: keyword search if we need more results
-    if len(matched) < 3:
-        _gsql, _gparams = grade_overlap_sql("s.grade_level", req.grade)
-        for term in search_terms:
-            cur.execute(
-                f"""SELECT s.standard_id, s.code, s.description, s.grade_level, s.subject,
-                          s.domain, f.name AS framework_name, f.tier, f.priority
-                   FROM standards s
-                   JOIN standards_frameworks f ON s.framework_id = f.framework_id
-                   WHERE f.is_active = true
-                     AND s.description ILIKE %s
-                     AND {_gsql}
-                     AND {OWN_STANDARDS_SQL}
-                   ORDER BY f.priority ASC LIMIT 5""",
-                (f"%{term}%", *_gparams, teacher_id),
-            )
-            matched.extend([dict(r) for r in cur.fetchall()])
-
-    cur.close()
-
-    # Deduplicate by standard_id
-    seen = set()
-    unique = []
-    for s in matched:
-        sid = s["standard_id"]
-        if sid not in seen:
-            seen.add(sid)
-            unique.append(s)
-
-    return {
-        "standards": unique[:10],
-        "reasoning": reasoning,
-        "ai_codes": codes,
-    }
+    query = SimpleNamespace(topic="\n".join(texts[:20])[:4000], grade=req.grade, subject=req.subject,
+                            class_id=str(req.class_id) if req.class_id else None, standards=[])
+    matched = design_standards(query, teacher_id, conn)
+    reason = ("These standards match the topic and teaching context. Check each description before adding it."
+              if matched else "No clear match. Check the grade, subject and topic.")
+    return {"standards": matched, "reasoning": reason, "ai_codes": [r["code"] for r in matched]}

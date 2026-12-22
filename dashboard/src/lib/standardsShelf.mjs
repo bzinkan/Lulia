@@ -1,4 +1,5 @@
 // What the standards tabs of Curriculum show (Phase 124): a state's list, and the teacher's uploads.
+import { standardCheck } from './stateStandards.mjs';
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -10,6 +11,21 @@ export function totalsLine(totals) {
     totals.with_sheets && `${totals.with_sheets} with sheets`].filter(Boolean).join(' · ');
 }
 
+// The local-list shortcut belongs to the teacher’s home state. A different state
+// is for browsing only. Only a complete row-by-row conflict check can say that
+// every code is on hold. Wording differences alone do not block a whole list.
+export function localListReason({ home_state, state_code, class_grade, subject, coverage, units, is_fallback }) {
+  if (!home_state || state_code !== home_state || is_fallback || !class_grade || !subject
+      || !Array.isArray(units) || !coverage?.key) return '';
+  const [state, grade, discipline, course] = coverage.key.split('/');
+  if (state !== state_code || !grade || !discipline || course !== undefined) return '';
+  if (coverage.status === 'unavailable' && coverage.count === 0 && units.length === 0) return 'empty';
+  if (coverage.status !== 'ambiguous') return '';
+  const rows = units.flatMap(unit => unit.standards);
+  return rows.length && rows.length === coverage.count && rows.every(row =>
+    row?.tier === 'state' && row.code && coverage.code_checks?.[row.code] === 'conflict') ? 'conflicts' : '';
+}
+
 /** What the class has on one standard: "2 HMH lessons · 1 sheet · In My Plan: Module 6". */
 export function coverLine(standard) {
   return [standard.hmh?.length && count(standard.hmh.length, 'HMH lesson'),
@@ -18,13 +34,14 @@ export function coverLine(standard) {
     .filter(Boolean).join(' · ');
 }
 
-/** The units and standards that hold every word typed, and only the ones not taught when asked. */
-export function searchStandards(units, query, { onlyOpen = false } = {}) {
+/** Search topics and codes, optionally filtering by teaching status or edition checks. */
+export function searchStandards(units, query, { onlyOpen = false, checkReview = null } = {}) {
   const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length && !onlyOpen) return units || [];
+  if (!words.length && !onlyOpen && !checkReview) return units || [];
   return (units || []).map((unit) => ({
     ...unit,
-    standards: unit.standards.filter((s) => (!onlyOpen || !s.taught) && words.every((word) =>
+    standards: unit.standards.filter((s) => (!checkReview || standardCheck(checkReview, s.code)) &&
+      (!onlyOpen || !s.taught) && words.every((word) =>
       [unit.name, unit.strand, s.code, s.description, ...(s.hmh || []).map((h) => h.title)].filter(Boolean).join(' ').toLowerCase().includes(word))),
   })).filter((unit) => unit.standards.length);
 }

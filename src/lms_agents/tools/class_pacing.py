@@ -9,8 +9,7 @@ from datetime import date
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from src.lms_agents.tools.grade_levels import grade_overlap_sql
-from src.lms_agents.tools.standards_match import CODE_KEY_SQL, code_key, standards_subject
+from src.lms_agents.tools.standards_match import code_key, resolve_standard_rows, standards_subject
 
 FEATURE_KEY = "class_pacing"
 MAX_CSV_CHARS = 250_000
@@ -404,22 +403,12 @@ def _standards(cur, info: dict, codes: list[str], *, target: bool) -> dict:
         return {}
     subject = standards_subject(info["subject"])
     state = info["state_code"]
-    keys = dict.fromkeys(_standard_key(code, state, subject) for code in codes)
-    grade_sql, grade_values = grade_overlap_sql("s.grade_level", info["grade_level"]) if target else ("TRUE", [])
-    cur.execute(
-        f"""SELECT DISTINCT ON (code_key) {CODE_KEY_SQL} AS code_key, s.code, s.description, s.grade_level
-              FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
-             WHERE f.is_active = true AND s.subject ILIKE %s AND {grade_sql}
-               AND ((f.tier = 'custom' AND f.uploaded_by = %s::uuid)
-                    OR (f.tier = 'state' AND f.state_code = %s)
-                    OR f.tier = 'national')
-               AND {CODE_KEY_SQL} = ANY(%s)
-             ORDER BY code_key, CASE f.tier WHEN 'custom' THEN 1 WHEN 'state' THEN 2 ELSE 3 END,
-                      f.priority, f.framework_id, s.standard_id""",
-        (subject, *grade_values, str(info["teacher_id"]), state, list(keys)),
+    keys = {code: _standard_key(code, state, subject) for code in codes}
+    indexed = resolve_standard_rows(
+        cur, keys.values(), teacher_id=str(info["teacher_id"]), state_code=state,
+        grade=info["grade_level"], subject=subject, allow_other_grade=not target,
     )
-    indexed = {row["code_key"]: row for row in cur.fetchall()}
-    return {code: indexed[key] for code in codes if (key := _standard_key(code, state, subject)) in indexed}
+    return {code: indexed[key] for code, key in keys.items() if key in indexed}
 
 
 def known_codes(class_id: str, teacher_id: str, target: list[str], review: list[str]) -> tuple[set[str], set[str]]:
