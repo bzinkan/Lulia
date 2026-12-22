@@ -12,6 +12,8 @@ Use private test classes and fictional papers for new work. Leave real students,
 - [ ] **K–5** — in a grade 2 math test class, open Curriculum → Ohio Standards and select Louisiana from **State**. Search for `2.OA.B.2`. Its description and the Louisiana source status appear.
 - [ ] **Grades 6–8** — in a grade 6 science test class, select Tennessee in the Standards tab. Search for `6.LS4.1`. The science objective and Tennessee source status appear.
 - [ ] **High school** — in a grade 10 ELA test class, select New York in the Standards tab. The ELA list shows readable codes and descriptions for the class, including any applicable grade band.
+- [ ] **Reference pages** — in a grade 10 science test class, switch to Connecticut, pin two references across searches and copy them. The page links stay together and no code becomes selected or taught.
+- [ ] **National fallback** — switch the grade 10 ELA test class to Kentucky. The national label stays visible and state guidance points to the grades 9–10 section on PDF page 291.
 - [ ] **Return to Ohio** — choose **Back to Ohio** in each test class and refresh. The lists return to Ohio and your original selections and taught marks remain intact.
 - [ ] **Create** — make a short practice sheet in a test class and reopen it from Library. The student copy has writing space and the private key matches the questions.
 - [ ] **Next Week** — open **Week Plan**, choose an unused week and preview a plan. The dates and class are correct and nothing replaces an existing plan without your approval.
@@ -25,7 +27,7 @@ Use the State selector in Curriculum to compare lists without changing your acco
 
 - [ ] **Homepage** — open a sample lesson while signed out, enlarge a page and switch between student and teacher copies. The preview opens without creating work in your account.
 - [ ] **Appearance** — open the test worksheet on a narrow screen, try full screen, zoom, grayscale and print preview. Text, figures and writing space remain readable.
-- [ ] **Visual edit** — change one visual on a test worksheet. In Compare, try **Actual size**, **Find question** and **Grayscale**. Both panes show the same question. Save a copy and check that colors, other questions and the key stay intact.
+- [ ] **Visual edit** — on a sheet with multiple visuals, step through editable questions with the arrow buttons. The preview follows the number and the outline disappears in print. Change one visual. In Compare, try **Actual size**, **Find question** and **Grayscale**. Both panes show the same question. Save a copy and check that colors, other questions and the key stay intact.
 - [ ] **Preferences** — remember a setting in a test class, override it once and reopen Create. The remembered value returns for that class alone.
 - [ ] **Complete lesson** — in grade 2 math, ask Create for “A complete one-day lesson on making ten with a ten-frame worksheet, teaching slides and an exit ticket.” Choose **Preview lesson**. The editable outline fits grade 2 and generation waits for approval.
 - [ ] **Build** — check the dates and selected materials, choose a support copy and click **Approve & build** once. The lesson finishes with the requested materials, consistent quantities and no classroom post.

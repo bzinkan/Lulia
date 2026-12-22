@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canEditVisuals, editorLabel, reviewedChange, visualChange, visualPreview } from '../src/lib/worksheetVisuals.mjs';
+import { canEditVisuals, editorLabel, reviewedChange, visualChange, visualPreview, visualQuestionKey } from '../src/lib/worksheetVisuals.mjs';
 
 const worksheet = {
   assignment_id: 'sheet', class_id: 'class', answer_key: 'secret', student_html: 'student',
@@ -42,6 +42,23 @@ test('teacher can tell which controls are available before opening the editor', 
   assert.equal(editorLabel(spaces), 'Edit answer space');
   assert.equal(editorLabel(worksheet.editor.visual_items), 'Edit visuals');
   assert.equal(editorLabel([...spaces, ...worksheet.editor.visual_items]), 'Edit visuals & answer space');
+});
+
+test('question navigation follows the offered order and stops at each end', () => {
+  const items = [2, 5, 10].map(number => ({ number }));
+  const jump = (index, key, options = {}) => visualQuestionKey(items, index, { key, ...options });
+  assert.equal(jump(0, 'ArrowRight'), 5);
+  assert.equal(jump(2, 'ArrowLeft'), 5);
+  assert.equal(jump(1, 'Home'), 2);
+  assert.equal(jump(1, 'End'), 10);
+  assert.equal(jump(0, 'ArrowLeft'), null);
+  assert.equal(jump(2, 'ArrowRight'), null);
+  assert.equal(jump(0, 'Home'), null);
+  assert.equal(jump(2, 'End'), null);
+  for (const key of ['Tab', 'Enter', ' ', 'ArrowDown', 'Escape']) assert.equal(jump(1, key), null);
+  for (const flag of ['ctrlKey', 'shiftKey', 'altKey', 'metaKey', 'defaultPrevented', 'isComposing']) {
+    assert.equal(jump(1, 'ArrowRight', { [flag]: true }), null);
+  }
 });
 
 const linked = { ...worksheet, plan_id: 'plan', status: 'complete', output_template_id: 'worksheet',

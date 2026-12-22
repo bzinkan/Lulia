@@ -15,6 +15,21 @@ export function editorLabel(items) {
   return actions.some(space) ? 'Edit visuals & answer space' : 'Edit visuals';
 }
 
+// Only the arrow buttons call this. Keep the question menu and change choices native.
+export function visualQuestionKey(items, index, event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented
+      || event.isComposing) return null;
+  let next;
+  switch (event.key) {
+    case 'ArrowLeft': next = index - 1; break;
+    case 'ArrowRight': next = index + 1; break;
+    case 'Home': next = 0; break;
+    case 'End': next = items.length - 1; break;
+    default: return null;
+  }
+  return next === index ? null : items[next]?.number ?? null;
+}
+
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const itemNumber = n => Number.isSafeInteger(n) && n > 0;
 

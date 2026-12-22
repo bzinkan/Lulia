@@ -69,6 +69,19 @@
   background: white; border: 1px solid #819990; border-radius: 8px;
   color: var(--text-dark); font-size: 15px;
 }
+.questionHeading, .navigator { display: flex; align-items: center; gap: 7px; }
+.questionHeading { justify-content: space-between; }
+.questionHeading > span { font-size: 13px; font-weight: 700; color: #194637; }
+.navigator { margin-top: 6px; }
+.navigator select { margin-top: 0; min-height: 44px; }
+.navigator button {
+  flex: none; width: 44px; min-height: 44px; padding: 0; color: #194637;
+  border: 1px solid #819990; border-radius: 8px; background: #edf7ed;
+}
+.navigator button[aria-disabled="true"] {
+  background: transparent; border-color: var(--border); color: var(--text-mid); cursor: default;
+}
+.dialog .navigator button[aria-disabled="true"]:hover { box-shadow: none; }
 .option, .list button {
   display: flex; align-items: center; gap: 10px;
   margin-top: 7px; padding: 11px;

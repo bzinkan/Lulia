@@ -64,14 +64,17 @@ export function previewPage(starts, scrollTop, maxScroll, selected = 1) {
 // position, especially when an adaptation drops or rearranges a question.
 export function focusPreviewQuestion(frame, number, { align = false } = {}) {
   const doc = frame.contentDocument;
-  if (!doc || !number) return false;
+  if (!doc) return false;
+  // The same sheet stays loaded as teachers step among editable questions.
+  const previous = doc.querySelector('[data-lulia-question-focus]');
+  if (previous) delete previous.dataset.luliaQuestionFocus;
+  if (!number) return false;
   // Earlier saved worksheets print "4." in a question-number span.
   const markers = Array.from(doc.querySelectorAll('.question .qnum, .question .question-number'))
     .filter(el => el.textContent.trim().replace(/\.$/, '') === String(number));
   const question = markers.length === 1 && markers[0].closest('.question');
   if (!question) return false;
-  question.style.outline = '2px solid #24827b';
-  question.style.outlineOffset = '3px';
+  question.dataset.luliaQuestionFocus = '';
 
   const { left, top, width, height } = question.getBoundingClientRect();
   const win = frame.contentWindow;
@@ -81,7 +84,10 @@ export function focusPreviewQuestion(frame, number, { align = false } = {}) {
   // An actual-size sheet can put the entire second column off screen. If
   // the question is wider than the pane, keep its number in view.
   const horizontal = x + width <= viewport ? 0 : x - Math.max(12, (viewport - width) / 2);
-  const keepHeading = !align && y + height + 16 <= frame.clientHeight;
+  // In a stacked mobile editor the top of the frame may be all that's
+  // visible. Bring a newly chosen item up even when it fits inside the frame.
+  const changed = previous && previous !== question;
+  const keepHeading = !align && !changed && y + height + 16 <= frame.clientHeight;
   win.scrollTo(Math.max(0, horizontal), keepHeading ? 0 : Math.max(0, y - 24));
   return true;
 }

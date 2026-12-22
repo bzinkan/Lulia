@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
-  Apple, AlignLeft, ArrowLeft, Check, CheckCircle2, Circle, Clock3, Contrast, Grid, Hash, Image as ImageIcon,
+  Apple, AlignLeft, ArrowLeft, Check, CheckCircle2, ChevronLeft, ChevronRight, Circle, Clock3, Contrast, Grid, Hash, Image as ImageIcon,
   Layers, Loader2, LocateFixed, Minus, Pencil, Shapes, Square, Star, Type, Undo2, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
-import { editorLabel, reviewedChange, visualChange, visualPreview } from '@/lib/worksheetVisuals.mjs';
+import { editorLabel, reviewedChange, visualChange, visualPreview, visualQuestionKey } from '@/lib/worksheetVisuals.mjs';
 import { focusPreviewQuestion } from '@/lib/sheetPreview.mjs';
 import SheetFrame from './SheetFrame';
 import styles from './VisualEditor.module.css';
@@ -46,16 +46,39 @@ export default function VisualEditor({ assignment, threadId, disabled, onSave, c
 }
 
 function ChangeOptions({ items, item, action, choose, pending }) {
+  const menu = useId();
+  const index = items.indexOf(item);
+  const multiple = items.length > 1;
+  function navigate(event) {
+    const number = visualQuestionKey(items, index, event);
+    if (!number) return;
+    event.preventDefault();
+    choose(number, '');
+  }
+
   return <fieldset className={styles.choices} disabled={pending}>
-    <label>Question to edit
-      <select value={item.number} onChange={e => choose(Number(e.target.value), '')}>
-        {items.map(q => <option key={q.number} value={q.number}>
-          Question {q.number} · {q.actions.length} {q.actions.length === 1 ? 'option' : 'options'}
-        </option>)}
+    <div className={styles.questionHeading}>
+      <label htmlFor={menu}>Question to edit</label>
+      {multiple && <span role="status" aria-atomic="true">
+        <span className="sr-only">Question {item.number}, </span>{index + 1} of {items.length}
+      </span>}
+    </div>
+    <div className={styles.navigator}>
+      {multiple && <button type="button" aria-label="Previous editable question" title="Previous editable question (←)"
+        aria-disabled={index === 0} onKeyDown={navigate} onClick={() => index > 0 && choose(items[index - 1].number, '')}>
+        <ChevronLeft size={19} aria-hidden />
+      </button>}
+      <select id={menu} value={item.number} onChange={e => choose(Number(e.target.value), '')}>
+        {items.map(q => <option key={q.number} value={q.number}>Question {q.number}</option>)}
       </select>
-    </label>
+      {multiple && <button type="button" aria-label="Next editable question" title="Next editable question (→)"
+        aria-disabled={index === items.length - 1} onKeyDown={navigate}
+        onClick={() => index < items.length - 1 && choose(items[index + 1].number, '')}>
+        <ChevronRight size={19} aria-hidden />
+      </button>}
+    </div>
     <fieldset>
-      <legend>Choose a change</legend>
+      <legend>Choose a change ({item.actions.length})</legend>
       {item.actions.map(a => {
         const Icon = actionIcon(a.id);
         return <label key={a.id} className={styles.option}>
@@ -104,6 +127,7 @@ function CopyList({ preview, index, checked, select }) {
 function StudentPreview({ copy, comparing, view, setView, actualSize, setActualSize, gray, setGray, titleRef, onReady }) {
   const sheets = useRef(null);
   const [missing, setMissing] = useState(false);
+  useEffect(() => { setMissing(false); }, [copy.number]);
   function findQuestion() {
     const frames = Array.from(sheets.current.querySelectorAll('iframe'));
     const found = frames.map(frame => focusPreviewQuestion(frame, copy.number, { align: true }));

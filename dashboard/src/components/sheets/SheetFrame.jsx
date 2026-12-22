@@ -115,7 +115,6 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
       if (!available || !doc.head) return;
       const pages = Array.from(doc.querySelectorAll('.page'));
       const paper = Math.max(0, ...pages.map(page => page.offsetWidth));
-      if (!paper && !controls) return;
       const percent = fitPercent(available, paper);
       if (controls) {
         setFit(percent);
@@ -128,9 +127,11 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
       if (!doc.querySelector('style[data-lulia-preview]')) {
         const style = doc.createElement('style');
         style.dataset.luliaPreview = '';
-        style.textContent = '@media screen {body {zoom: var(--lulia-preview-scale, 1)}}';
+        style.textContent = '@media screen {body {zoom: var(--lulia-preview-scale, 1)} '
+          + '[data-lulia-question-focus] {outline: 3px solid #19614f; outline-offset: 3px}}';
         doc.head.appendChild(style);
       }
+      if (!paper && !controls) return;
       const scale = controls ? Math.max(percent, zoom ?? percent) / 100
         : actualSize ? 1 : Math.min(1, available / paper);
       const before = Number(root.style.getPropertyValue('--lulia-preview-scale'));
@@ -171,7 +172,7 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
     };
   }, [html, focusNumber, actualSize, controls, zoom, onKey]);
 
-  const frame = <iframe key={String(focusNumber) + '-' + actualSize} ref={ref} title={title} srcDoc={html} sandbox="allow-same-origin"
+  const frame = <iframe key={String(actualSize)} ref={ref} title={title} srcDoc={html} sandbox="allow-same-origin"
     className="cw-print-preview block w-full bg-white border-0" />;
   if (!controls) return frame;
 

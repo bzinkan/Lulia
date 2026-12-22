@@ -107,18 +107,25 @@ test('only an expanded sheet gets keyboard page turns, leaving inputs and native
 
 test('visual comparison returns both columns to the chosen item at actual size', () => {
   const positions = [];
-  const question = { style: {}, getBoundingClientRect: () => ({ left: 440, top: 200, width: 250, height: 100 }) };
+  const question = { dataset: {}, getBoundingClientRect: () => ({ left: 440, top: 200, width: 250, height: 100 }) };
   const frame = {
     clientHeight: 400,
     contentDocument: {
       documentElement: { clientWidth: 320 },
+      querySelector: () => question,
       querySelectorAll: () => [{ textContent: ' 4 ', closest: () => question }],
     },
     contentWindow: { scrollX: 0, scrollY: 0, scrollTo: (...args) => positions.push(args) },
   };
   assert.ok(focusPreviewQuestion(frame, 4));
   assert.deepEqual(positions.pop(), [405, 0]); // Center right column, keep masthead visible.
-  assert.ok(question.style.outline);
+  assert.equal(question.dataset.luliaQuestionFocus, '');
+  const previous = { dataset: { luliaQuestionFocus: '' } };
+  frame.contentDocument.querySelector = () => previous;
+  assert.ok(focusPreviewQuestion(frame, 4));
+  assert.deepEqual(positions.pop(), [405, 176]); // After a jump, show the question above the mobile footer.
+  assert.equal(previous.dataset.luliaQuestionFocus, undefined);
+  frame.contentDocument.querySelector = () => question;
   Object.assign(frame.contentWindow, { scrollX: 185, scrollY: 620 });
   question.getBoundingClientRect = () => ({ left: 255, top: -420, width: 250, height: 100 });
   assert.ok(focusPreviewQuestion(frame, 4, { align: true }));
@@ -133,12 +140,14 @@ test('visual comparison returns both columns to the chosen item at actual size',
   assert.ok(focusPreviewQuestion(frame, 4));
   assert.deepEqual(positions.pop(), [0, 636]);
   assert.equal(focusPreviewQuestion(frame, 14), false);
+  assert.equal(question.dataset.luliaQuestionFocus, undefined);
   const legacy = { textContent: '4.', closest: () => question };
   frame.contentDocument.querySelectorAll = selector => selector.includes('.question-number') ? [legacy] : [];
   assert.ok(focusPreviewQuestion(frame, 4));
   assert.deepEqual(positions.pop(), [0, 636]);
   frame.contentDocument.querySelectorAll = () => [legacy, legacy];
   assert.equal(focusPreviewQuestion(frame, 4), false);
+  assert.equal(question.dataset.luliaQuestionFocus, undefined);
   assert.equal(focusPreviewQuestion({ contentDocument: null }, 4), false);
   assert.equal(positions.length, 0);
 });
