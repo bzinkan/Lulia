@@ -25,7 +25,7 @@ Use the State selector in Curriculum to compare lists without changing your acco
 
 - [ ] **Homepage** — open a sample lesson while signed out, enlarge a page and switch between student and teacher copies. The preview opens without creating work in your account.
 - [ ] **Appearance** — open the test worksheet on a narrow screen, try full screen, zoom, grayscale and print preview. Text, figures and writing space remain readable.
-- [ ] **Visual edit** — on an unused illustrated worksheet, change one visual or its answer space and save a copy. Other questions and the key stay intact.
+- [ ] **Visual edit** — change one visual on a test worksheet. In Compare, try **Actual size**, **Find question** and **Grayscale**. Both panes show the same question. Save a copy and check that colors, other questions and the key stay intact.
 - [ ] **Preferences** — remember a setting in a test class, override it once and reopen Create. The remembered value returns for that class alone.
 - [ ] **Complete lesson** — in grade 2 math, ask Create for “A complete one-day lesson on making ten with a ten-frame worksheet, teaching slides and an exit ticket.” Choose **Preview lesson**. The editable outline fits grade 2 and generation waits for approval.
 - [ ] **Build** — check the dates and selected materials, choose a support copy and click **Approve & build** once. The lesson finishes with the requested materials, consistent quantities and no classroom post.

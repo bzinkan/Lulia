@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  changeZoom, fitPercent, maxZoom, previewKey, previewPage, previewPageTop, zoomOptions,
+  changeZoom, fitPercent, focusPreviewQuestion, maxZoom, previewKey, previewPage, previewPageTop, zoomOptions,
 } from '../src/lib/sheetPreview.mjs';
 
 test('Fit never crops the right edge or enlarges a page beyond its original size', () => {
@@ -103,4 +103,42 @@ test('only an expanded sheet gets keyboard page turns, leaving inputs and native
     assert.equal(previewKey({ key }, packet), null);
   }
   assert.equal(previewKey({ key: '+', shiftKey: true }, packet), 'in');
+});
+
+test('visual comparison returns both columns to the chosen item at actual size', () => {
+  const positions = [];
+  const question = { style: {}, getBoundingClientRect: () => ({ left: 440, top: 200, width: 250, height: 100 }) };
+  const frame = {
+    clientHeight: 400,
+    contentDocument: {
+      documentElement: { clientWidth: 320 },
+      querySelectorAll: () => [{ textContent: ' 4 ', closest: () => question }],
+    },
+    contentWindow: { scrollX: 0, scrollY: 0, scrollTo: (...args) => positions.push(args) },
+  };
+  assert.ok(focusPreviewQuestion(frame, 4));
+  assert.deepEqual(positions.pop(), [405, 0]); // Center right column, keep masthead visible.
+  assert.ok(question.style.outline);
+  Object.assign(frame.contentWindow, { scrollX: 185, scrollY: 620 });
+  question.getBoundingClientRect = () => ({ left: 255, top: -420, width: 250, height: 100 });
+  assert.ok(focusPreviewQuestion(frame, 4, { align: true }));
+  assert.deepEqual(positions.pop(), [405, 176]); // Realign both panes after independent scrolling.
+  frame.contentDocument.documentElement.clientWidth = 816;
+  assert.ok(focusPreviewQuestion(frame, 4));
+  assert.deepEqual(positions.pop(), [0, 0]); // Wide Fit keeps the left edge of the page.
+  frame.contentDocument.documentElement.clientWidth = 215;
+  assert.ok(focusPreviewQuestion(frame, 4));
+  assert.deepEqual(positions.pop(), [428, 0]); // Oversized item starts at its question number.
+  question.getBoundingClientRect = () => ({ left: -179, top: 40, width: 185, height: 100 });
+  assert.ok(focusPreviewQuestion(frame, 4));
+  assert.deepEqual(positions.pop(), [0, 636]);
+  assert.equal(focusPreviewQuestion(frame, 14), false);
+  const legacy = { textContent: '4.', closest: () => question };
+  frame.contentDocument.querySelectorAll = selector => selector.includes('.question-number') ? [legacy] : [];
+  assert.ok(focusPreviewQuestion(frame, 4));
+  assert.deepEqual(positions.pop(), [0, 636]);
+  frame.contentDocument.querySelectorAll = () => [legacy, legacy];
+  assert.equal(focusPreviewQuestion(frame, 4), false);
+  assert.equal(focusPreviewQuestion({ contentDocument: null }, 4), false);
+  assert.equal(positions.length, 0);
 });

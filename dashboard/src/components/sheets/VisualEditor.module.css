@@ -100,12 +100,17 @@
 .previewBar { flex-wrap: wrap; padding: 12px 0; }
 .previewBar h3 { font-size: 16px; }
 .previewBar h3:focus { outline-offset: 3px; }
-.controls { gap: 6px; font-size: 13px; }
+.controls { flex-wrap: wrap; justify-content: flex-start; gap: 6px; font-size: 13px; }
 .switcher { display: flex; gap: 2px; padding: 3px; background: white; border-radius: 11px; }
 .controls button { min-height: 36px; border-radius: 8px; padding: 7px 10px; }
 .switcher button[aria-pressed="true"] { color: white; background: var(--action-terracotta); }
 .zoom { background: white; border: 1px solid #819990; }
-.paper .notice { margin-bottom: 10px; }
+.zoom[aria-pressed="true"] { color: white; background: #194637; border-color: #194637; }
+.paper .notice, .paper .proof { margin-bottom: 10px; }
+.paper .proof { color: #243c34; font-size: 13px; }
+@media screen {
+  .paper [data-grayscale] iframe { filter: grayscale(100%); }
+}
 .descriptions {
   margin-bottom: 10px; padding: 0 12px; border-radius: 10px;
   color: var(--text-dark); background: var(--warm-card); border: 1px solid #819990;
@@ -157,17 +162,17 @@
   .mobileCopies { display: block; margin-top: 10px; }
   .paper { border-left: 0; border-top: 1px solid var(--border); padding: 0 9px 9px; }
   .previewBar { gap: 7px; padding: 10px 0; }
-  .controls { width: 100%; }
-  .controls button { padding: 6px; font-size: 12px; }
+  .controls { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .switcher { grid-column: 1 / -1; }
+  .switcher button { flex: 1; }
+  .controls button { padding: 6px; font-size: 12px; min-height: 40px; }
+  .controls .zoom { flex-direction: column; gap: 3px; padding-inline: 2px; min-height: 54px; }
   .paper iframe { height: 55dvh; }
   .split iframe { height: 42dvh; }
   .actions, .reviewRow { width: 100%; font-size: 13px; gap: 5px; }
   .footer button { padding: 8px 12px; min-height: 40px; }
   .actions { justify-content: flex-end; }
   .actions button:last-child { flex: 1; }
-}
-@media (max-width: 360px) {
-  .controls { flex-wrap: wrap; }
 }
 @media (max-height: 490px) {
   .dialog[open] { display: block; overflow-y: auto; }

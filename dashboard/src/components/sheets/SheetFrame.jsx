@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Contrast, Maximize2, Minimize2, Minus, Plus } from 'lucide-react';
 import {
-  changeZoom, fitPercent, maxZoom, previewKey, previewPage, previewPageTop, zoomOptions,
+  changeZoom, fitPercent, focusPreviewQuestion, maxZoom, previewKey, previewPage, previewPageTop, zoomOptions,
 } from '@/lib/sheetPreview.mjs';
 import styles from './SheetFrame.module.css';
 
@@ -158,19 +158,7 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
         doc.addEventListener('scroll', trackPage, { passive: true });
         if (doc.body) observer.observe(doc.body);
       }
-      if (!focusNumber) return;
-      const marker = Array.from(doc?.querySelectorAll('.question .qnum') || [])
-        .find(el => el.textContent.trim() === String(focusNumber));
-      const question = marker?.closest('.question');
-      if (question) {
-        question.style.outline = '2px solid #24827b';
-        question.style.outlineOffset = '3px';
-        // Keep the masthead visible when the whole question already fits near the top.
-        const bounds = question.getBoundingClientRect();
-        const top = bounds.top + frame.contentWindow.scrollY;
-        const fits = top + bounds.height + 16 <= frame.clientHeight;
-        frame.contentWindow.scrollTo(0, fits ? 0 : top - 24);
-      }
+      focusPreviewQuestion(frame, focusNumber);
     }
     frame.addEventListener('load', focusItem);
     const observer = new ResizeObserver(resize);

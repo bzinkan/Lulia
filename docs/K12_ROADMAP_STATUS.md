@@ -1,6 +1,6 @@
 # Lulia K–12 implementation status
 
-December 21, 2026 · Brian’s solo launch
+December 22, 2026 · Brian’s solo launch
 
 **A phase is done when CI passes for the released code and Brian has tried the phase successfully on his own account on the live site.** Brian is the only tester and reviewer. The [solo launch checklist](SOLO_LAUNCH_CHECKLIST.md) records what to try after each release. No live checks are recorded here yet.
 
@@ -16,6 +16,12 @@ For each PR, mark it ready only after CI passes on its current head. After merge
 - **Canvas, Schoology, Moodle and Teams exports stay off.** Leave `LULIA_QTI_PILOT_TEACHERS`, `LULIA_SCHOOLOGY_PILOT_TEACHERS`, `LULIA_MOODLE_PILOT_TEACHERS` and `LULIA_TEAMS_PILOT_TEACHERS` unset or empty. This hides the four choices and disables their direct downloads. Google exports retain their own connection and consent checks.
 - **The shared example library stays off.** Leave `LULIA_TEACHING_EXAMPLES_ENABLED` unset or `0`. Even an approved item cannot enter a generation request while the switch is off. Brian can still inspect the offline examples. His saved Library, teaching materials and public lesson previews remain available.
 - **Standards spot checks can follow launch.** Keep the imported state copy visibly labeled until a reviewed edition is eligible for a separate switch. Never present a national fallback as state coverage. Use the [staging scoreboard](STANDARDS_LAUNCH.md) for current source gaps and held codes. A state batch decision changes no live data on its own.
+
+## December 22 checks
+
+- The [nationwide comparison](STANDARDS_LAUNCH.md) found 13 single-conflict lists, 355 open source positions and 18 positions without selectable standards. The staging replay matched all 2,652 positions, including Ohio. Searchable topic labels cover the read-only references in Vermont and Connecticut. California grade 9 social studies directs teachers to the local elective.
+- The worksheet editor’s **Find question** control brings the same item into view in both comparison panes. **Grayscale** lets Brian check the contrast of each preview without changing the saved colors. Local checks used fictional worksheets, simulated saves and five screen widths from 320 to 1,280 pixels.
+- The previous estimate of $95.99 including reservations plus less than $0.05 for the 53,711 staged public embeddings puts the estimated total near $96.04 against the $100 limit. Five unsuccessful embedding calls keep the full allowance for each attempt. No additional paid calls were made in this comparison. These values are local estimates.
 
 ## Phase checks
 

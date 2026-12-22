@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  Apple, AlignLeft, ArrowLeft, Check, CheckCircle2, Circle, Clock3, Grid, Hash, Image as ImageIcon,
-  Layers, Loader2, Minus, Pencil, Shapes, Square, Star, Type, Undo2, X, ZoomIn, ZoomOut,
+  Apple, AlignLeft, ArrowLeft, Check, CheckCircle2, Circle, Clock3, Contrast, Grid, Hash, Image as ImageIcon,
+  Layers, Loader2, LocateFixed, Minus, Pencil, Shapes, Square, Star, Type, Undo2, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
 import { editorLabel, reviewedChange, visualChange, visualPreview } from '@/lib/worksheetVisuals.mjs';
+import { focusPreviewQuestion } from '@/lib/sheetPreview.mjs';
 import SheetFrame from './SheetFrame';
 import styles from './VisualEditor.module.css';
 
@@ -100,7 +101,16 @@ function CopyList({ preview, index, checked, select }) {
   </>;
 }
 
-function StudentPreview({ copy, comparing, view, setView, actualSize, setActualSize, titleRef, onReady }) {
+function StudentPreview({ copy, comparing, view, setView, actualSize, setActualSize, gray, setGray, titleRef, onReady }) {
+  const sheets = useRef(null);
+  const [missing, setMissing] = useState(false);
+  function findQuestion() {
+    const frames = Array.from(sheets.current.querySelectorAll('iframe'));
+    const found = frames.map(frame => focusPreviewQuestion(frame, copy.number, { align: true }));
+    setMissing(!found.length || found.includes(false));
+    // The copy selector and notices can put the paper below the fold on phones.
+    sheets.current.closest('section').scrollIntoView({ block: 'start', inline: 'nearest' });
+  }
   const compare = comparing && copy.changed;
   const split = compare && view === 'both';
   const title = copy.label + (copy.number ? ' · Question ' + copy.number : '');
@@ -114,6 +124,14 @@ function StudentPreview({ copy, comparing, view, setView, actualSize, setActualS
             {mode === 'before' ? 'Before' : mode === 'after' ? 'After' : 'Compare'}
           </button>)}
         </div>}
+        {copy.number && <button type="button" className={styles.zoom} onClick={findQuestion}
+          title="Return to this question in every visible preview">
+          <LocateFixed size={16} aria-hidden /> Find question {copy.number}
+        </button>}
+        <button type="button" className={styles.zoom} aria-pressed={gray}
+          title="Check contrast in grayscale for this preview only" onClick={() => setGray(value => !value)}>
+          <Contrast size={16} aria-hidden /> Grayscale
+        </button>
         <button type="button" className={styles.zoom} aria-pressed={actualSize}
           onClick={() => setActualSize(!actualSize)}>
           {actualSize ? <ZoomOut size={16} aria-hidden /> : <ZoomIn size={16} aria-hidden />}
@@ -121,6 +139,8 @@ function StudentPreview({ copy, comparing, view, setView, actualSize, setActualS
         </button>
       </div>
     </div>
+    {gray && <p className={styles.proof} role="status">Grayscale preview only. Saved copies keep their original colors.</p>}
+    {missing && <p className={styles.notice} role="status">Couldn’t locate this question. Scroll the worksheet to review it.</p>}
     {comparing && !copy.changed && <p className={styles.notice}>{copy.reason}</p>}
     {compare && (copy.beforeDescription || copy.afterDescription) &&
       <details className={styles.descriptions}>
@@ -132,7 +152,7 @@ function StudentPreview({ copy, comparing, view, setView, actualSize, setActualS
           <dd>{copy.afterDescription || 'No text description available.'}</dd>
         </dl>
       </details>}
-    <div className={split ? styles.split : styles.single}>
+    <div className={split ? styles.split : styles.single} ref={sheets} data-grayscale={gray || undefined}>
       {(split || !comparing || (compare && view === 'before')) &&
         <div><p>Before · Current worksheet</p>
           <SheetFrame title={'Before · ' + title} html={copy.before} focusNumber={copy.number} actualSize={actualSize} />
@@ -163,6 +183,7 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
   const [problem, setProblem] = useState('');
   const [view, setView] = useState('after');
   const [actualSize, setActualSize] = useState(false);
+  const [gray, setGray] = useState(false);
   const [index, setIndex] = useState(0);
   const [checked, setChecked] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -279,7 +300,8 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
           {!pack && preview && <p>Saving creates a new version. Your earlier worksheet stays available.</p>}
         </section>
         <StudentPreview key={copy.id} copy={copy} comparing={!!preview} view={view} setView={setView}
-          actualSize={actualSize} setActualSize={setActualSize} titleRef={titleRef} onReady={() => setLoaded(true)} />
+          gray={gray} setGray={setGray} actualSize={actualSize} setActualSize={setActualSize}
+          titleRef={titleRef} onReady={() => setLoaded(true)} />
       </div>
       <div className={styles.footer}>
         {problem && <p role="alert">{problem}</p>}

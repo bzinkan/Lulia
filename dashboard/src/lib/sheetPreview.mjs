@@ -59,3 +59,29 @@ export function previewPage(starts, scrollTop, maxScroll, selected = 1) {
   }
   return Math.max(1, starts.findLastIndex(top => top <= scrollTop + 1) + 1);
 }
+
+// Scroll only the sandboxed sheet. Each pane has its own layout and scroll
+// position, especially when an adaptation drops or rearranges a question.
+export function focusPreviewQuestion(frame, number, { align = false } = {}) {
+  const doc = frame.contentDocument;
+  if (!doc || !number) return false;
+  // Earlier saved worksheets print "4." in a question-number span.
+  const markers = Array.from(doc.querySelectorAll('.question .qnum, .question .question-number'))
+    .filter(el => el.textContent.trim().replace(/\.$/, '') === String(number));
+  const question = markers.length === 1 && markers[0].closest('.question');
+  if (!question) return false;
+  question.style.outline = '2px solid #24827b';
+  question.style.outlineOffset = '3px';
+
+  const { left, top, width, height } = question.getBoundingClientRect();
+  const win = frame.contentWindow;
+  const x = left + win.scrollX;
+  const y = top + win.scrollY;
+  const viewport = doc.documentElement.clientWidth;
+  // An actual-size sheet can put the entire second column off screen. If
+  // the question is wider than the pane, keep its number in view.
+  const horizontal = x + width <= viewport ? 0 : x - Math.max(12, (viewport - width) / 2);
+  const keepHeading = !align && y + height + 16 <= frame.clientHeight;
+  win.scrollTo(Math.max(0, horizontal), keepHeading ? 0 : Math.max(0, y - 24));
+  return true;
+}
