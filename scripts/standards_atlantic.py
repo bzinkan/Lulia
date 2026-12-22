@@ -49,7 +49,7 @@ def _oregon_row(code, parts):
 
 
 def _or_social(body):
-    # Kindergarten reuses K.G.GR.2 for two expectations. Use grades 1–12 only.
+    # Grades 1–12. Kindergarten needs a second file and a separate duplicate check.
     # Exclude the recurring practice overviews and the separate examples column.
     for lines in _pages(body, ((16, 19), (21, 26), (28, 33), (35, 41),
                                (43, 50), (53, 66), (68, 78), (81, 102))):

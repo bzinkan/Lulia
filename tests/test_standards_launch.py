@@ -120,7 +120,7 @@ def test_previous_grade_filter_and_csv_safety(tmp_path):
 def test_reference_only_guidance_stays_out_of_custom_and_course_lists():
     from src.lms_agents.tools.standards_coverage import classroom_coverage
     assert "elective" in classroom_coverage("CA", "9", "Social Studies", [])["agency_note"]["note"]
-    assert "K.G.GR.2" in classroom_coverage("OR", "K", "Social Studies", [])["agency_note"]["note"]
+    assert "K.G.GR.2" in classroom_coverage("OR", "K", "Social Studies", [])["publication"]["source_review"]
     assert "agency_note" not in classroom_coverage("CA", "9", "Social Studies", [], course="World History")
     assert "agency_note" not in classroom_coverage("CA", "9", "Social Studies", [dict(tier="custom", code="A")])
     assert "agency_note" not in classroom_coverage("IL", "1", "Social Studies", [])
@@ -144,3 +144,24 @@ def test_standards_alignment_uses_shared_openai_client(monkeypatch):
     monkeypatch.setattr(providers, "response_text", lambda response: '{"alignments":[]}')
     assert providers.get_provider("openai-sync")("sample") == {"alignments": []}
     assert calls == [{"provider": "openai"}]
+
+
+@pytest.mark.parametrize("state,subject,start", [
+    ("CO", "Math", 9), ("CT", "Math", 9), ("ME", "Math", 9), ("NV", "Math", 9),
+    ("NE", "Science", 9), ("OK", "Science", 9), ("OK", "Math", 8),
+])
+def test_secondary_course_notes_end_at_the_grade_table(state, subject, start):
+    from src.lms_agents.tools.standards_coverage import classroom_coverage
+    from src.lms_agents.tools.standards_sources import REFERENCE
+
+    notes = launch.exceptions()
+    assert (state, str(start - 1), subject) in REFERENCE
+    assert (state, str(start - 1), subject) not in notes
+    for n in range(start, 13):
+        grade = str(n)
+        key = state, grade, subject
+        assert key not in REFERENCE
+        view = classroom_coverage(state, grade, subject, [])
+        assert view["agency_note"]["url"] == notes[key]["agency_url"]
+        assert view["status"] == "unavailable"
+        assert "agency_note" not in classroom_coverage(state, grade, subject, [], course="local")

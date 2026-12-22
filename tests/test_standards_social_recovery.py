@@ -131,3 +131,20 @@ def test_teacher_selection_and_crew_revalidate_published_subject(state, topic, m
         cur.execute("UPDATE standards SET description = 'Changed.'")
         with pytest.raises(ValueError, match="no longer available"):
             crew.run_curriculum_agent(None, order)
+
+
+def test_oregon_kindergarten_uses_only_matching_non_disputed_public_rows():
+    from src.lms_agents.tools.standards_coverage import classroom_coverage
+
+    row = social(grade_level="K", code="K.C.PI.1", description="Explain the goals and purpose of public school.")
+    recovered = social_copy(row)
+    assert recovered == dict(row, subject="Social Studies")
+    for change in ({"grade_level": "1"}, {"description": "Other."}, {"tier": "custom"}):
+        assert social_copy(dict(row, **change)) is None
+    for task in ("Create a representation of where you live, work, and play.",
+                 "Use terms related to location, direction, and distance."):
+        assert social_copy(dict(row, domain="Geography", code="K.G.GR.2", description=task)) is None
+    review = classroom_coverage("OR", "K", "Social Studies", [recovered])
+    assert review["count"] == 1 and review["status"] == "unverified"
+    assert review["publication"]["source_review"] == ["K.G.GR.2"]
+    assert review["publication"]["guidance_url"].endswith("#page=12")

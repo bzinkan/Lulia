@@ -24,3 +24,18 @@ test('PDF pages open only from a read-only list and only for a displayed code', 
     assert.equal(referencePage({ publication, status }, code), null);
   }
 });
+
+test('read-only state references support topic searches without guessing unknown codes', () => {
+  for (const [id, sample, term] of [
+    ['ct-ngss-2015', 'HS-ESS3-2', 'earth'], ['ct-ngss-2015', 'HS-ETS1-1', 'engineering'],
+    ['vt-social-2017', 'D2.HIS.4.K-2', 'history'], ['or-social-2024', 'K.G.GR.2', 'Geography'],
+  ]) {
+    const source = { ...publication, id, expected: 2, missing: [sample, 'Other'], reference_pages: { [sample]: 12 } };
+    const review = { publication: source, status: 'unavailable' };
+    assert.deepEqual(comparisonGroups(review, term)[0].codes, [sample]);
+    assert.equal(comparisonGroups(review, term)[0].note.includes('reference only'), true);
+    assert.deepEqual(comparisonGroups(review).flatMap(x => x.codes), [sample, 'Other']);
+    assert.deepEqual(comparisonGroups({ ...review, publication: { ...source, id: 'unsupported' } }, term), []);
+    assert.deepEqual(comparisonGroups({ ...review, status: 'custom' }, term), []);
+  }
+});

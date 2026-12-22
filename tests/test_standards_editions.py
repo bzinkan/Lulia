@@ -57,6 +57,7 @@ def test_pinned_scope_and_exclusions():
         "de-ccss-math-2010": 385,
         "nh-ccss-math-2010": 385,
         "vt-ccss-math-2010": 385,
+        "hi-ccss-math-2010": 385,
         "nm-ccss-math-2010": 385,
         "ar-social-2022": 360,
         "or-ela-2019": 557,
@@ -83,10 +84,15 @@ def test_pinned_scope_and_exclusions():
         "nv-math-7": 24,
         "nv-math-8": 28,
         "nv-ela-v1-3": 455,
+        "ar-science-2015": 157,
+        "ut-math-elementary-2016": 149,
+        "ut-math-middle-2016": 82,
+        "ok-social-2026": 361,
+        "nm-ela-2010": 570,
         "oh-math-2017": 227, "oh-ela-2017": 455, "ne-science-2024": 39, "ky-science-2022": 208,
         "ia-science-2025": 228, "ia-social-2026": 277, "mi-science-2015": 215,
         "dc-social-2023": 460, "mn-ela-2020": 490, "oh-science-2018": 74, "oh-social-2018": 166,
-        "nd-ela": 334, "nd-social": 89, "nj-social-2020": 527, "or-social-2024": 311,
+        "nd-ela": 334, "nd-social": 89, "nj-social-2020": 527, "or-social-2024": 331,
         "ct-social-2024": 342, "ma-science-2016": 152, "ri-social-2023": 160,
         "tn-social-2017": 1024, "tn-math-2021": 231, "tn-ela-2019": 168, "tn-science-2022": 176,
         "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151,
@@ -511,9 +517,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1877
+    assert len(REFERENCE) == 1931
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 81571
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 83977
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "9", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

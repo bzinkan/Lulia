@@ -10,5 +10,17 @@
     ],
     "agency_url": "https://portal.ct.gov/-/media/sde/social-studies/socialstudiesstandards.pdf?rev=43eccfe02a944b3f82c438713245b89d#page=11",
     "reason": "Connecticut leaves the high school course sequence to each district. Its framework groups Modern World History, United States History III and Civics and Government by course, without assigning separate grade levels."
+  },
+  {
+    "state": "CT",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://portal.ct.gov/-/media/SDE/CT-Core-Standards/2014/04/CT_Mathematics_6-12_Module_2_Facilitator_Guide.pdf#page=28",
+    "reason": "Connecticut’s mathematics guide, page 28, organizes high school standards into conceptual categories with modeling across them. The grade table ends at grade 8. Select the student’s course and district pathway."
   }
 ]

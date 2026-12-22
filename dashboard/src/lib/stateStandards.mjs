@@ -182,7 +182,7 @@ export function publicationLine(review) {
     lines.push(`State publications disagree on ${disputed.join(', ')}. Confirm the wording with your curriculum lead.`);
   }
   const held = source.source_review;
-  if (Array.isArray(held) && held.length) {
+  if (Array.isArray(held) && held.length && !(source.id === 'or-social-2024' && source.transition)) {
     if (source.id === 'mn-math-2007' && held.length === 1 && held[0] === '8.2.4.7') {
       lines.push('Check benchmark 8.2.4.7 against your district copy. Some copies run the last two numbers together.');
     } else {
@@ -213,6 +213,26 @@ export function referencePage(review, code) {
   return { href: href.split('#')[0] + '#page=' + page, page };
 }
 
+// Only the indexed PDF families have a controlled mapping from code to topic.
+// A topic helps navigation. It never supplies a course or an alignment.
+function referenceTopic(source, code) {
+  if (!Number.isSafeInteger(source.reference_pages?.[code])) return '';
+  if (source.id === 'ct-ngss-2015') {
+    const strand = /^HS-(ESS|ETS|LS|PS)\d+-\d+$/.exec(code)?.[1];
+    return { ESS: 'Earth and space science', ETS: 'Engineering design', LS: 'Life science', PS: 'Physical science' }[strand];
+  }
+  if (source.id === 'vt-social-2017') {
+    const strand = /^(D[134]|D2\.(?:CIV|ECO|GEO|HIS))\./.exec(code)?.[1];
+    return { D1: 'Questions and inquiry', D3: 'Sources and evidence', D4: 'Conclusions and action',
+      'D2.CIV': 'Civics', 'D2.ECO': 'Economics', 'D2.GEO': 'Geography', 'D2.HIS': 'History' }[strand];
+  }
+  if (source.id === 'or-social-2024') {
+    const strand = /^K\.([CEGH])\./.exec(code)?.[1];
+    return { C: 'Civics', E: 'Economics', G: 'Geography', H: 'History' }[strand];
+  }
+  return '';
+}
+
 // A code can have more than one issue. Keep each reason visible and preserve printed punctuation.
 export function comparisonGroups(review, query = '') {
   if (['national_fallback', 'unavailable'].includes(review?.status)) {
@@ -220,9 +240,18 @@ export function comparisonGroups(review, query = '') {
     if (!source?.id || !sourceLink(source.source_url) || !Array.isArray(source.missing)
         || source.matched !== 0 || source.expected !== source.missing.length) return [];
     const term = query.trim().toLowerCase();
-    const codes = source.missing.filter(code => typeof code === 'string' && code.trim() && code.toLowerCase().includes(term));
-    return codes.length ? [{ label: 'Published state codes', codes,
-      note: 'For reference only. These codes are not selected or available for automatic planning.' }] : [];
+    const topics = new Map();
+    for (const code of source.missing) {
+      if (typeof code !== 'string' || !code.trim()) continue;
+      const topic = referenceTopic(source, code);
+      if (!code.toLowerCase().includes(term) && !topic?.toLowerCase().includes(term)) continue;
+      const label = topic || 'Published state codes';
+      if (!topics.has(label)) topics.set(label, []);
+      topics.get(label).push(code);
+    }
+    return Array.from(topics, ([label, codes], i) => ({ label, codes,
+      ...(i === 0 ? { note: 'For reference only. These codes are not selected or available for automatic planning.' } : {}),
+    }));
   }
   if (!['ambiguous', 'unverified'].includes(review?.status)) return [];
   const groups = [['Conflicting entries', review.conflicting_codes]];

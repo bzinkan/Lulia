@@ -1,0 +1,14 @@
+[
+  {
+    "state": "CO",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://ed.cde.state.co.us/comath/pathways",
+    "reason": "Colorado’s current workbook groups high school mathematics together. The May 2026 revision groups grades 9 and 10 as foundations, followed by a choice of advanced pathways. Schools should implement by 2028–29. Confirm the local edition and pathway."
+  }
+]

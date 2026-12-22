@@ -1,10 +1,17 @@
-"""PDF pages in the adopted C3 and NGSS tables, keyed by exact document digest.
+"""PDF pages in the adopted C3, NGSS and Oregon tables, keyed by exact document digest.
 
 Recheck against the public files with python -m scripts.check_reference_pages DIRECTORY.
 These links offer no evidence of local adoption, course fit or approval on their own.
 """
 
 _TABLES = {
+    "c0184384dc84a701c278aae8397b28a3ea02c1f920b5a542fc49c247fb0fa06f": {
+        10: ("K.C.PI.1", "K.C.IR.2", "K.C.IR.3", "K.C.DP.4"),
+        11: ("K.C.DP.5", "K.C.CE.6"),
+        12: ("K.G.GR.1", "K.G.GR.2", "K.G.MM.4", "K.G.MM.5", "K.G.HI.6"),
+        13: ("K.G.HI.7", "K.G.HI.8", "K.E.ES.1", "K.E.ES.2", "K.E.IC.3"),
+        14: ("K.H.CH.1", "K.H.CC.2", "K.H.CE.3", "K.H.CP.4"),
+    },
     "8239d89be5326998f3ad2a8592a76ce9fc3ee6a37654c7fa09a4da341c712c38": {
         24: (
             "D1.1.K-2", "D1.1.3-5", "D1.1.6-8", "D1.1.9-12", "D1.2.K-2", "D1.2.3-5",

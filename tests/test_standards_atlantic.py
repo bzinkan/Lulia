@@ -45,3 +45,35 @@ def test_oregon_rejects_incomplete_rows(monkeypatch, lines):
     monkeypatch.setattr(reader, "_pages", lambda *_: [lines])
     with pytest.raises(ValueError, match="Unrecognized Oregon"):
         list(reader.READERS["OR", "Social Studies"](b""))
+
+
+def test_oregon_k_requires_two_sources_and_retains_both_readings(monkeypatch):
+    from scripts import standards_or_kindergarten as k
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS
+
+    rows = [(12, "K.G.GR.2", "First"), (12, "K.G.GR.2", "Second")]
+    rows.extend((10, f"K.C.PI.{n}", "Test") for n in range(1, 20))
+    monkeypatch.setattr(k, "_READINGS", tuple(k.wording_digest(v) for v in ("First", "Second")))
+    k._check(rows)
+    for change in (rows[1:], [rows[0], *rows[2:], rows[0]], [*rows, rows[0]],
+                   [(10, "K.G.GR.2", "First"), *rows[1:]]):
+        with pytest.raises(ValueError, match="hold"):
+            k._check(change)
+    with pytest.raises(ValueError, match="both Oregon"):
+        k.evidence(b"untrusted", None)
+    monkeypatch.setattr(k, "SOURCE_REVIEW", {})
+    with pytest.raises(ValueError, match="hold"):
+        k._check(rows)
+    assert PUBLICATIONS["or-social-2024"].companion_sha256
+
+
+def test_oregon_k_page_columns_and_duplicate_readings(monkeypatch):
+    from scripts import standards_or_kindergarten as k
+
+    lines = [(190, "Code"), (344, "Standard"), (180, "K.G.GR.2"),
+             (236, "First"), (236, "entry."), (516, "Ignore"), (180, "K.G.GR.2"), (236, "Second.")]
+    monkeypatch.setattr(k, "_pages", lambda *_: [lines])
+    assert list(k._entries(b"", 12)) == [(12, "K.G.GR.2", "First entry."), (12, "K.G.GR.2", "Second.")]
+    lines[2] = (180, "1.G.GR.2")
+    with pytest.raises(ValueError, match="Unexpected"):
+        list(k._entries(b"", 12))

@@ -22,5 +22,26 @@
     ],
     "agency_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/social-studies/OAS%20Social%20Studies%207.10.26.pdf#page=2",
     "reason": "The 2026 Oklahoma social studies table of contents ends the numbered grades at grade 8. High school sections identify courses such as Oklahoma History and Government, Modern World History, United States History and United States Government. Use the selected course and confirm the district's edition during transition."
+  },
+  {
+    "state": "OK",
+    "subject": "Science",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/science-engineering/Final%202026%20OAS-S%201-26.pdf#page=2",
+    "reason": "Oklahoma’s 2026 science contents list individual grades through grade 8. High school standards are organized by seven courses, from Physical Science through Aeronautics, with engineering by grade band. Check the course and edition in use."
+  },
+  {
+    "state": "OK",
+    "subject": "Math",
+    "grades": [
+      "8"
+    ],
+    "agency_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/mathematics/2022%20OAS%20Math.pdf#page=2",
+    "reason": "The Oklahoma mathematics contents and introduction on PDF pages 2–3 end the yearly lists at grade 7. Confirm whether this grade 8 class takes Pre-Algebra or another secondary course."
   }
 ]

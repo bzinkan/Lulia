@@ -54,6 +54,9 @@ from scripts.standards_mt_ela import montana_ela
 from scripts.standards_maine_social import maine_social
 from scripts.standards_nv_math import nevada_math
 from scripts.standards_nv_ela import nevada_ela
+from scripts.standards_ar_science import arkansas_science
+from scripts.standards_ut_math import utah_math
+from scripts.standards_ok_social import oklahoma_social
 from scripts.standards_illinois import ILLINOIS_READERS
 from scripts.standards_minnesota import MINNESOTA_READERS
 from scripts.standards_gulf import GULF_READERS
@@ -828,6 +831,9 @@ def _minnesota_ela(body):
 
 
 _SUBJECT_READERS = {
+    ("OK", "Social Studies"): oklahoma_social,
+    ("UT", "Math"): utah_math,
+    ("AR", "Science"): arkansas_science,
     ("NV", "ELA"): nevada_ela,
     ("NV", "Math"): nevada_math,
     ("ME", "Social Studies"): maine_social,
@@ -911,10 +917,19 @@ _SUBJECT_READERS = {
 }
 
 
-def statements(state, subject, url, body, *, topics=None, corrections=None, grade_band=None):
+def statements(state, subject, url, body, *, topics=None, corrections=None, grade_band=None, kindergarten_file=None, publisher=None):
     """Return the explicitly covered grades, preserving band membership and source wording."""
     if (state, subject) == ("NM", "Science"):
         rows = new_mexico(body, topics)
+    elif (state, subject) == ("NM", "ELA"):
+        from scripts.standards_nm_ela import new_mexico_ela
+
+        rows = new_mexico_ela(body, publisher)
+    elif (state, subject) == ("OR", "Social Studies"):
+        from itertools import chain
+        from scripts.standards_or_kindergarten import kindergarten
+
+        rows = chain(_SUBJECT_READERS[state, subject](body), kindergarten(body, kindergarten_file))
     elif (state, subject) == ("NJ", "Social Studies"):
         from itertools import chain
         from scripts.standards_nj_high_social import high_school

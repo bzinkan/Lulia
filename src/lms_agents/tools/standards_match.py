@@ -121,7 +121,9 @@ def resolve_standard_rows(
         rank = (not fit, {"custom": 0, "state": 1, "national": 2}[row["tier"]])
         buckets.setdefault(code_key(row["code"]), {}).setdefault(rank, []).append(row)
 
-    from src.lms_agents.tools.standards_coverage import publication_choice, same_public_prose, state_selection
+    from src.lms_agents.tools.standards_coverage import (
+        prefer_catalog_punctuation, publication_choice, same_public_prose, state_selection,
+    )
     from src.lms_agents.tools.new_jersey_math_scope import cluster_lookup
     from src.lms_agents.tools.standards_scope import needs_grade_context
     from src.lms_agents.tools.standards_scope import excluded_reason, is_outline_label, outline_patterns, projected_objectives
@@ -165,7 +167,9 @@ def resolve_standard_rows(
             identities = {(r.get("framework_id"), r.get("grade_level") if not grade or min(ranks)[0] else None, r.get("subject"),
                            " ".join(r["description"].split())) for r in candidates}
             if len(identities) == 1 or same_public_prose(candidates):
-                resolved[spelled] = min(candidates, key=lambda r: str(r.get("standard_id")))
+                resolved[spelled] = min(candidates, key=lambda r: (
+                    not prefer_catalog_punctuation(r), str(r.get("standard_id")),
+                ))
                 continue
             from src.lms_agents.tools.standards_leaf_copies import printed_copies
             choice = publication_choice(scope, grade, discipline, candidates)
