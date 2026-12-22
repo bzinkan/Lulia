@@ -74,14 +74,7 @@ chrome.action.onClicked.addListener(async (tab) => {
   await discardExpiredTransfers().catch(() => {});
   if (!Number.isInteger(tab.id)) return;
   const url = sourcePage(tab.url);
-  if (!url) {
-    if (/^file:.*\.pdf(?:[?#]|$)/i.test(tab.url || '') || tab.url?.startsWith('file:')) {
-      await openManual();
-      return;
-    }
-    await feedback(tab.id, '?', instructions);
-    return;
-  }
+  if (!url) return openManual(tab, tab.url?.startsWith('file:') ? 'pdf' : '');
   try {
     const target = { tabId: tab.id };
     const [picker] = await chrome.scripting.executeScript({ target, files: ['video-picker.js'], world: 'ISOLATED' });
@@ -92,17 +85,24 @@ chrome.action.onClicked.addListener(async (tab) => {
       await feedback(tab.id, '', 'Choose a classroom activity');
       return;
     }
-    // No page match is never permission to read another table or run a vendor script.
-    if (/\.pdf$/i.test(url.pathname)) return await openManual();
-    await feedback(tab.id, '?', instructions);
-  } catch {
-    if (!vendorPage(url)) await openManual().catch(() => {});
-    await feedback(tab.id, '!', 'Chrome could not open Reader here. Try the original page or import a file in Lulia.');
-  }
+  } catch { /* A viewer, a school rule or a page of Chrome's own can keep the panel out. */ }
+  // No panel on the page is never permission to read another table or run a vendor script.
+  await openManual(tab, /\.pdf$/i.test(url.pathname) ? 'pdf' : 'blocked');
 });
 
-async function openManual() {
-  await chrome.tabs.create({ url: chrome.runtime.getURL('manual.html'), active: true });
+const manualPage = () => chrome.runtime.getURL('manual.html');
+// The address can carry which choice was opened first. The page is the same one.
+const isManual = address => typeof address === 'string' && address.split('#')[0] === manualPage();
+
+// Reader's own page, for a tab where the panel can't appear. It holds the same choices and nothing from that tab.
+async function openManual(tab, first) {
+  try {
+    if (isManual(tab.url)) await chrome.tabs.reload(tab.id);
+    else await chrome.tabs.create({ url: manualPage() + (first ? '#' + first : ''), active: true });
+    await feedback(tab.id, '', 'Choose a classroom activity');
+  } catch {
+    await feedback(tab.id, '!', 'Chrome could not open Reader here. Try the original page or import a file in Lulia.');
+  }
 }
 
 async function vendorAction(action, sender) {
@@ -136,7 +136,7 @@ async function videoMessage(message, sender) {
   try {
     const session = chrome.storage.session;
     const source = (await session.get(key))[key];
-    const manual = message.type === 'reader-source-select' && typeof sender.url === 'string' && sender.url === chrome.runtime.getURL('manual.html');
+    const manual = message.type === 'reader-source-select' && isManual(sender.url);
     if (!manual && (!source || source.documentId !== sender.documentId || source.origin !== sender.origin
         || source.expires <= Date.now())) return error;
     if (message.type === 'reader-vendor') {

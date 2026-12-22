@@ -236,5 +236,11 @@ export function videoDiscovery() {
     return entries;
   }
 
-  return { discover, sensitive, restricted: restricted || complexly };
+  // The page is the video, whatever else is written on it.
+  function videoPage() {
+    return Boolean(youtube(address(originalUrl)) || knownVideoPage() || [...document.querySelectorAll('meta')].some(node =>
+      node.getAttribute('property') === 'og:type' && /^video(?:\.|$)/i.test(node.getAttribute('content') || '')));
+  }
+
+  return { discover, videoPage, sensitive, restricted: restricted || complexly };
 }

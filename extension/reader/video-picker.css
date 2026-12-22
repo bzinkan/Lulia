@@ -34,9 +34,9 @@ button, select {
 }
 button:disabled, select:disabled { cursor: default; opacity: .58 }
 button:focus-visible, select:focus-visible { outline: 3px solid #ffcf75; outline-offset: 2px }
-.actions button:focus-visible, .options button:focus-visible { outline-color: #12655b }
+.actions .card:focus-visible, .options button:focus-visible { outline-color: #12655b }
 /* Chrome initially focuses the first card on a toolbar click. Neither format is chosen yet. */
-section.resting .actions button:focus-visible, section.resting select:focus-visible { outline: none }
+section.resting .actions .card:focus-visible, section.resting select:focus-visible { outline: none }
 header {
   background: #103e3c;
   color: #fff9ec;
@@ -144,7 +144,8 @@ small svg { color: #f8cc79 }
   gap: 12px;
   padding: 15px;
 }
-.actions button {
+.actions .card {
+  text-decoration: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -157,7 +158,7 @@ small svg { color: #f8cc79 }
   box-shadow: 0 2px 0 #e2c994;
   color: #423824;
 }
-.actions button + button {
+.actions .card + .card {
   background: #e4f0e6;
   border-color: #c3d9c8;
   box-shadow: 0 2px 0 #afcbb7;
@@ -166,12 +167,12 @@ small svg { color: #f8cc79 }
 .actions svg { width: 49px; height: 49px; margin: 0 auto 7px }
 .actions strong { font-size: 16px; letter-spacing: -.25px; line-height: 1.25; font-weight: 700 }
 .actions span { font-size: 13px; color: #514a3b }
-.actions button + button span { color: #365b50 }
-.actions button:hover:not(:disabled) { filter: brightness(.97) }
+.actions .card + .card span { color: #365b50 }
+.actions .card:hover:not(:disabled) { filter: brightness(.97) }
 [role="alert"] { margin: 0; padding: 0 18px 15px; color: #86261d }
 @media (prefers-reduced-motion: no-preference) {
-  .actions button:hover:not(:disabled) { transform: translateY(-2px) }
-  .actions button:active:not(:disabled) { transform: translateY(1px) }
+  .actions .card:hover:not(:disabled) { transform: translateY(-2px) }
+  .actions .card:active:not(:disabled) { transform: translateY(1px) }
 }
 @media (max-width: 355px) {
   h2 { font-size: 25px }
@@ -186,13 +187,13 @@ small svg { color: #f8cc79 }
 }
 
 .actions img { width:49px; height:49px; object-fit:contain; margin:0 auto 7px }
-.actions button:only-child { grid-column:1/-1 }
-.actions button:nth-child(3) { background:#fbe5d7; border-color:#ebc7b0; color:#583628; box-shadow:0 2px 0 #dfb79e }
-.actions button:nth-child(3) span { color:#6c4833 }
-.actions button:nth-child(4) { background:#e2eef4; border-color:#c0d4e0; color:#234659; box-shadow:0 2px 0 #adc9d6 }
-.actions button:nth-child(4) span { color:#385663 }
-.actions button:nth-child(3):last-child { grid-column:1/-1; display:grid; grid-template-columns:47px auto; justify-content:center; column-gap:13px; row-gap:0; text-align:left; padding:12px 4px }
-.actions button:nth-child(3):last-child img,.actions button:nth-child(3):last-child svg { grid-row:1/3; width:42px; height:42px; margin:0 }
+.actions .card:only-child { grid-column:1/-1 }
+.actions .card:nth-child(3) { background:#fbe5d7; border-color:#ebc7b0; color:#583628; box-shadow:0 2px 0 #dfb79e }
+.actions .card:nth-child(3) span { color:#6c4833 }
+.actions .card:nth-child(4) { background:#e2eef4; border-color:#c0d4e0; color:#234659; box-shadow:0 2px 0 #adc9d6 }
+.actions .card:nth-child(4) span { color:#385663 }
+.actions .card:nth-child(3):last-child { grid-column:1/-1; display:grid; grid-template-columns:47px auto; justify-content:center; column-gap:13px; row-gap:0; text-align:left; padding:12px 4px }
+.actions .card:nth-child(3):last-child img,.actions .card:nth-child(3):last-child svg { grid-row:1/3; width:42px; height:42px; margin:0 }
 .options { max-height:min(220px, 48vh); overflow:auto; max-width:90% }
 .options button { width:100%; padding:7px 10px; text-align:left }
 section:has(.options:not([hidden])) header { overflow:visible; z-index:2 }
@@ -204,7 +205,7 @@ header { border-radius:18px 18px 0 0 }
 .review button { padding:10px 14px; border-radius:12px; font-weight:700 }
 .review .send { color:white; background:#103e3c }
 .review :focus-visible { outline:2px solid #12655b }
-section.resting .actions button:focus-visible { outline:3px solid #12655b }
+section.resting .actions .card:focus-visible { outline:3px solid #12655b }
 
 .change {
   width: auto;
@@ -239,7 +240,7 @@ section.resting .actions button:focus-visible { outline:3px solid #12655b }
 .primary div { margin:15px 0 -18px; font-size:14px; font-weight:650 }
 .footer { font-size:13px; line-height:1.45; padding:0 19px 16px; color:#4e615d }
 .footer a { color:#15584f; text-underline-offset:3px }
-.actions.gradebook button, .actions.report button:first-child {
+.actions.gradebook .card, .actions.report .card:first-child {
   grid-column:1/-1;
   display:grid;
   grid-template-columns:46px 1fr;
@@ -247,6 +248,15 @@ section.resting .actions button:focus-visible { outline:3px solid #12655b }
   text-align:left;
   padding:14px 16px;
 }
-.actions.gradebook button img, .actions.report button:first-child img { grid-row:1/3; width:44px; height:44px; margin:0 }
-.actions.report button:nth-child(3):last-child { grid-column:auto; display:flex; text-align:center; justify-content:flex-start; padding:14px 3px 13px }
-.actions.report button:nth-child(3):last-child svg { width:49px; height:49px; margin:0 auto 7px }
+.actions.gradebook .card img, .actions.report .card:first-child img { grid-row:1/3; width:44px; height:44px; margin:0 }
+.actions.report .card:nth-child(3):last-child { grid-column:auto; display:flex; text-align:center; justify-content:flex-start; padding:14px 3px 13px }
+.actions.report .card:nth-child(3):last-child svg { width:49px; height:49px; margin:0 auto 7px }
+small.why { max-width:222px }
+.tabs { display:flex; gap:6px; padding:0 18px 8px }
+.tabs button { padding:5px 13px; border-radius:999px; font-size:13px; font-weight:650; color:#fdf5dc; background:#ffffff16 }
+.tabs button[aria-pressed=true] { color:#143f3a; background:#fffaf0 }
+.passages .section { font-weight:700; background:#eef5ea; padding:9px 8px; border-top:0; margin-top:6px; border-radius:8px }
+.passages details { padding:4px 8px 0 }
+.passages summary { cursor:pointer; font-size:13px; color:#12655b }
+.review .total { font-size:13px; color:#4e615d }
+.review .total:empty { display:none }

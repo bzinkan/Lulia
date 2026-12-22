@@ -1,6 +1,6 @@
 # Lulia Reader pilot
 
-For Reader 1.5 use the [classroom cards release checks](READER_CLASSROOM_CARDS.md). The installation and pilot records below describe earlier versions.
+For Reader 1.6 use the [classroom cards release checks](READER_CLASSROOM_CARDS.md). The installation and pilot records below describe earlier versions.
 
 Lulia Reader imports one teacher-selected score table and keeps the existing IXL, HMH, and OptionC workflows. Update the existing unlisted Store item for the pilot. Hold public distribution and dashboard promotion until the release checks pass. [Teacher setup](LULIA_READER_TEACHERS.md) · [School IT setup](LULIA_READER_IT.md)
 

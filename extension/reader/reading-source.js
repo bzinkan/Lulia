@@ -9,7 +9,8 @@ export function readingSource() {
   const privateText = text => /[\w.+-]+@[\w.-]+\.\w+|https?:\/\/|\b(?:password|token|student[_ -]?id)\s*[:=]/i.test(text);
   const result = {};
   const chosen = document.getSelection?.();
-  const attribution = new URL(location.href).hostname.slice(0, 200);
+  // Lulia turns down a source name that looks like a web address, so a site is named without its www.
+  const attribution = new URL(location.href).hostname.replace(/\bwww\./g, '').slice(0, 200);
   function collect(root, range) {
     let value = '', count = 0;
     let previousBlock;
@@ -46,28 +47,81 @@ export function readingSource() {
       result.selection.unchanged = () => root.isConnected && collect(root, range) === text;
     } else result.selection = { kind: 'selection', title: 'Choose a shorter passage', attribution: '', blocks: [], hint: 'Paste permitted text in Lulia' };
   }
+  // Lulia turns down a whole reading over one of these. Leave out that paragraph and keep the rest.
+  const refused = text => privateText(text) || /[\x00-\x1f]|(?:file|blob):\/\/|<(?:script|input|textarea|iframe|form)\b/i.test(text)
+    || /\bstudent\s*#|\b(?:student\s*(?:id|number|email)|student\s+name[\s|,:-]+(?:score|grade)|gradebook|access_token|password)\b/i.test(text);
+
+  // A page with no single article or main area. Take the smallest part of the page that holds
+  // most of its full sentences. Short teasers and link lists never add up to one.
+  function densest() {
+    const weights = new Map();
+    let all = 0;
+    for (const p of Array.from(document.querySelectorAll('p')).slice(0, 1500)) {
+      const length = visible(p) ? clean(p.textContent).length : 0;
+      if (length < 80) continue;
+      all += length;
+      for (let el = p.parentElement, up = 0; el && el.tagName !== 'HTML' && up < 4; el = el.parentElement, up++) {
+        weights.set(el, (weights.get(el) || 0) + length);
+      }
+    }
+    for (const share of [.85, .6]) {
+      let best = null;
+      for (const [el, weight] of weights) {
+        if (weight >= 1500 && weight >= all * share && (!best || best.contains(el))) best = el;
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function read(root) {
+    const heads = ['h2', 'h3'].find(tag => Array.from(root.querySelectorAll(tag)).filter(visible).length > 1);
+    const blocks = [];
+    let section = '', id = 0, total = 0, left = 0, cut = false;
+    for (const el of root.querySelectorAll(heads ? heads + ',p' : 'p')) {
+      if (el.tagName !== 'P') {
+        if (visible(el)) section = (collect(el) || '').slice(0, 120);
+        continue;
+      }
+      // Far more than one handoff carries, and still quick to read on a very long page.
+      if (++id > 1000 || total > 150000) { cut = true; break; }
+      if (!visible(el)) continue;
+      const text = collect(el);
+      if (text === '') continue;
+      if (text === null || refused(text)) { left++; continue; }
+      blocks.push({ id, text, ...(section ? { section } : {}) });
+      total += text.length;
+    }
+    return { root, blocks, total, left, cut };
+  }
+
+  // The page's own heading, wherever it sits. A browser title often ends with the site's name.
+  function pageTitle(root) {
+    const inside = Array.from(root.querySelectorAll('h1')).find(visible);
+    const whole = clean((document.title || '').replace(/\p{Cf}/gu, '').replace(/\p{Cc}/gu, ' '));
+    if (inside) return clean((collect(inside) || '').replace(/\p{Cf}/gu, '')) || whole;
+    const outside = Array.from(document.querySelectorAll('h1'))
+      .filter(el => !el.closest('nav,footer,aside,dialog,[hidden],[aria-hidden="true"]') && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+      .map(el => clean(el.textContent)).find(text => text && whole.toLowerCase().includes(text.toLowerCase()));
+    if (outside) return outside;
+    const [, start, last] = whole.match(/^(.+)\s+[|·–—-]\s+([^|·–—]+)$/) || [];
+    const words = last?.toLowerCase().match(/[a-z0-9]+/g);
+    return words?.every(word => attribution.includes(word)) ? start : whole;
+  }
+
   const roots = Array.from(document.querySelectorAll('article,main,[role="main"]')).filter(visible);
   const articles = roots.filter(el => el.tagName === 'ARTICLE');
   const root = articles.length === 1 ? articles[0] : !articles.length && roots.length === 1 ? roots[0] : null;
-  if (!root) return result;
-  const paragraphs = root.querySelectorAll('p');
-  const blocks = [];
-  let total = 0;
-  for (let i = 0; i < paragraphs.length && i < 500; i++) {
-    if (!visible(paragraphs[i])) continue;
-    const text = collect(paragraphs[i]);
-    if (text === '') continue;
-    if (text === null || privateText(text) || (total += text.length) > 20000 || blocks.length >= 200 || paragraphs.length > 500) {
-      result.article = { kind: 'article', title: 'Choose an excerpt', attribution: '', blocks: [],
-        hint: 'Highlight a shorter reading or paste it in Lulia' };
-      return result;
-    }
-    blocks.push({ id: i + 1, text });
+  let found = root && read(root);
+  if (!found || found.total < 1500) {
+    const other = densest();
+    const longer = other && other !== root && read(other);
+    if (longer && longer.total >= 1500) found = longer;
   }
-  if (total >= 80) {
-    const heading = Array.from(root.querySelectorAll('h1')).find(visible);
-    const title = clean(heading ? collect(heading) || '' : document.title || '').slice(0, 180);
-    result.article = { kind: 'article', title: title && !privateText(title) && !/[<>@]/.test(title) ? title : 'Article', attribution, blocks };
-  }
+  // One short line on a page is a slogan or a notice, not a reading.
+  if (!found || found.total < (found.blocks.length > 1 ? 80 : 300)) return result;
+  const title = pageTitle(found.root).slice(0, 180);
+  result.article = { kind: 'article', title: title && !privateText(title) && !/[<>@]|:\/\/|\bwww\.|\b(?:auth|signature)\s*[:=]/i.test(title) ? title : 'Article',
+    attribution, blocks: found.blocks, ...(found.left ? { left: found.left } : {}), ...(found.cut ? { cut: true } : {}) };
   return result;
 }
