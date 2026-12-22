@@ -336,6 +336,11 @@ def test_spot_check_locators_pinned_to_each_published_code():
             assert not tail or tail[0] >= start
             assert ".." not in part and not part.startswith("/")
     assert sum(len(g["codes"]) for g in index.values()) == 615
+    # The language strand prints the same lead sentence in two grade tables.
+    # Grade 3 starts on PDF page 28 of the companion, after K–2.
+    assert index["nm-ela-2010"]["codes"]["3/L.3.1"] == ["", 28]
+    # This combined objective includes listening, following the reading paragraph.
+    assert index["hi-ela-2025"]["codes"]["10/9/10.RI.6"] == ["Paragraph", 2393, 2398]
 
 
 def test_source_excerpts_escape_original_content_and_reject_missing_row(tmp_path):
