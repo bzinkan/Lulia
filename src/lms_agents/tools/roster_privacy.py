@@ -8,6 +8,7 @@ tokens, so the model can ask which one. Nothing here touches the network.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Optional
 
 TOKEN_RE = re.compile(r"\bSTUDENT_(\d+)_(\d+)\b")
@@ -28,6 +29,53 @@ def _pattern(names: list[str], flags: int = 0) -> Optional[re.Pattern]:
     alternatives = [r"\s+".join(re.escape(word) for word in name.split()) for name in
                     sorted(set(names), key=lambda n: (-len(n), n))]
     return re.compile(r"(?<!\w)(?:" + "|".join(alternatives) + r")(?!\w)", flags)
+
+
+# Words that are names and also ordinary English. In running text they are a name only with a capital letter...
+_ORDINARY = _EVERYDAY | {
+    "ace", "amber", "angel", "archer", "ash", "baker", "banks", "basil", "bell", "best", "bird", "black", "blaze", "brown",
+    "brooks", "buddy", "bush", "butler", "carter", "chance", "christian", "clay", "cliff", "cook", "cooper", "coral", "cross",
+    "crystal", "daisy", "dale", "day", "dean", "duke", "early", "field", "fields", "fisher", "ford", "forest", "fox", "frost",
+    "gene", "genesis", "ginger", "glen", "gold", "good", "gray", "green", "harmony", "heath", "heather", "heaven", "hill", "holly",
+    "honor", "jade", "jewel", "journey", "justice", "king", "knight", "lane", "liberty", "little", "love", "major", "man",
+    "melody", "moon", "noble", "ocean", "olive", "page", "park", "parker", "pearl", "piper", "porter", "power", "powers", "price",
+    "prince", "rain", "ray", "rice", "robin", "rocky", "royal", "rush", "sandy", "sharp", "shepherd", "short", "silver", "small",
+    "snow", "song", "star", "stone", "storm", "strong", "sun", "sunny", "swift", "trinity", "tucker", "turner", "walker",
+    "wall", "waters", "west", "white", "wise", "wolf", "wood", "woods",
+}
+# ...and these start sentences, so there they are a name only inside one.
+_SMALL = {
+    "a", "all", "am", "an", "and", "any", "as", "at", "be", "but", "by", "can", "do", "for", "go", "he", "her", "his", "how", "i",
+    "in", "is", "it", "its", "let", "long", "me", "my", "no", "not", "now", "of", "on", "one", "or", "our", "out", "say", "see",
+    "she", "so", "the", "to", "too", "up", "us", "was", "we", "who", "why", "yes", "you",
+}
+
+
+def name_spans(text: str, names: list[str], *, starts: bool = True) -> list[tuple[int, int]]:
+    """Where these people's names stand in running text, whole or in part, for a caller that has to keep every other
+    word in its place (a comment goes on the student's own words). A child writes a friend's name without a capital,
+    so any spelling of capitals counts, except for names that are ordinary words. ``starts=False`` lets an ordinary
+    word open a sentence: "Will this help?" is not about Will."""
+    if not text:
+        return []
+    text = text.replace("\u2019", "'")                 # one mark for another: places hold
+    whole = {" ".join(str(name or "").replace("\u2019", "'").split()) for name in names}
+    whole |= {"".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c)) for name in whole}
+    parts = {part for name in whole for part in (p.strip(".,'") for p in re.split(r"[\s\-]+", name)) if len(part) > 1}
+    loose = [name for name in whole if re.search(r"[\s\-]", name)]
+    loose += [part for part in parts if part.casefold() not in _ORDINARY | _SMALL]
+    spans = [m.span() for m in _pattern(loose, re.IGNORECASE).finditer(text)] if loose else []
+    common = {part.casefold() for part in parts} & (_ORDINARY | _SMALL)
+    for m in re.finditer(r"(?<!\w)[^\W\d_]+(?!\w)", text) if common else ():
+        word = m.group()
+        if word.casefold() not in common or not word[0].isupper():
+            continue
+        opens = not re.split(r"[.!?:\n]", text[:m.start()])[-1].strip(" \t\"'\u201c\u201d\u2018([")
+        if opens and (word.casefold() in _SMALL or not starts):
+            continue
+        if not any(a <= m.start() < b for a, b in spans):
+            spans.append(m.span())
+    return sorted(spans)
 
 
 class Roster:

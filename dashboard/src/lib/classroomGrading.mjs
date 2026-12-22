@@ -151,10 +151,12 @@ export function notTurnedInToGrade(papers) {
 // The next one would be refused for the same reason: every assignment's (the connection, the class)...
 const STOPS_ALL = new Set([
   'disabled', 'disconnected', 'reconnect', 'stale', 'drive_required', 'class_not_found', 'classroom_roster_required',
+  'docs_off',
 ]);
 // ...or only this assignment's.
 const STOPS = new Set([
   ...STOPS_ALL, 'unlinked_course', 'not_ours', 'no_questions', 'assignment_not_found', 'setup_needed', 'not_set_up',
+  'waiting', 'notice', 'choose', 'daily_limit', 'off',                       // feedback on writing
 ]);
 
 export function stopsTheRest(error, code) {
@@ -230,6 +232,7 @@ const ownWords = (item) => (isForm(item) ? 'Your own Form' : 'Your own slides');
 
 /** A line under an assignment in the list: what it waits for, or how far grading has got. */
 export function workLine(item) {
+  if (item.kind === 'doc') return 'Writing · draft feedback';
   if (item.setup === 'needed') return `${ownWords(item)} · set up grading first`;
   if (item.setup === 'key') return 'Check the key to start grading';
   if (!item.graded) return 'None graded yet';
@@ -338,7 +341,7 @@ export function splitKey(key) {
 
 /** What Select all ticks: every assignment with student work, turned in or only started. */
 export function choosable(work) {
-  return (work || []).filter((item) => item.turned_in > 0 || item.started > 0 || item.responses > 0).slice(0, MAX_SEVERAL);
+  return (work || []).filter((item) => item.kind !== 'doc' && (item.turned_in > 0 || item.started > 0 || item.responses > 0)).slice(0, MAX_SEVERAL);
 }
 
 function oncePer(items, by) {

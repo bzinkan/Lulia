@@ -146,11 +146,12 @@ def test_release_applies_report_switches_and_preserves_other_live_configuration(
     assert set(config) == {"LULIA_REPORT_SHARE_PROVIDERS", "LULIA_REPORT_SHARE_MODES",
                            "LULIA_REPORT_SHARE_EXTENSION_IDS", "LULIA_BROWSER_ASSISTANT_ENABLED",
                            "LULIA_OPTIONC_PILOT_ACCOUNT_SHA256", "LULIA_READER_SCORE_TABLE_MODE", "LULIA_CREATE_VIDEO",
-                           "LULIA_READER_SOURCES", "LULIA_READER_GRADE_SUPPORT", "LULIA_READER_GRADE_FILL"}
+                           "LULIA_READER_SOURCES", "LULIA_READER_GRADE_SUPPORT", "LULIA_READER_GRADE_FILL", "LULIA_WRITING_FEEDBACK"}
     assert config["LULIA_CREATE_VIDEO"] == "public"
     assert config["LULIA_BROWSER_ASSISTANT_ENABLED"] == "pilot"
     assert config["LULIA_READER_SCORE_TABLE_MODE"] == "public"
     assert config["LULIA_READER_SOURCES"] == "public"
+    assert config["LULIA_WRITING_FEEDBACK"] == "pilot"
     assert config["LULIA_READER_GRADE_SUPPORT"] == "on"
     assert config["LULIA_READER_GRADE_FILL"] == "on"
     assert config["LULIA_OPTIONC_PILOT_ACCOUNT_SHA256"] == "b1c9f41698db1086916d87cf6a33306f773bd3b990277786851cc93716dc756d"

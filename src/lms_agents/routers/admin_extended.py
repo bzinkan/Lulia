@@ -281,6 +281,8 @@ async def override_feature(key: str, req: FeatureOverrideRequest, session=Depend
         (req.teacher_id, key, req.enabled, req.enabled),
     )
     conn.commit(); cur.close(); conn.close()
+    log_admin_action(session["email"], "feature_override", "teacher", req.teacher_id,
+                     metadata={"feature": key, "enabled": req.enabled})
     return {"status": "overridden"}
 
 

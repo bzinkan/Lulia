@@ -6,7 +6,7 @@ Apply the repository's Alembic migrations, then run the API and dashboard as usu
 
 ## Google connections
 
-Use a Drive Google Cloud project and a separate Classroom Google Cloud project. Register a web OAuth client in each and keep both separate from Lulia sign-in. Enable the Drive, Picker and Forms APIs in the Drive project and the Classroom API in the Classroom project. Two web clients in one project also work: the code needs two different clients, not two projects. Register these callbacks with the respective clients:
+Use a Drive Google Cloud project and a separate Classroom Google Cloud project. Register a web OAuth client in each and keep both separate from Lulia sign-in. Enable the Drive, Picker, Forms and Docs APIs in the Drive project and the Classroom API in the Classroom project. Two web clients in one project also work: the code needs two different clients, not two projects. Register these callbacks with the respective clients:
 
 - Drive uses `/api/v1/integrations/google/drive/callback` on the API origin.
 - Classroom uses `/api/v1/integrations/google/classroom/callback` on the API origin.
@@ -53,6 +53,10 @@ Select **Turn on quiz alerts** for the class to check Classroom hourly for 30 da
 
 Select **Check Google Forms directly for this class** to detect new or edited responses even if students skip **Mark as done**. Scheduled Forms checks read only response IDs and submission times. A shared quiz may have responses from several classes. Open the quiz to match names and review responses that Lulia cannot place. Turning off direct Forms checks restores Classroom turn-in alerts for the quiz.
 
+### Feedback on student writing in Google Docs
+
+While `LULIA_WRITING_FEEDBACK` is `pilot`, a Super Admin turns this on for one teacher at a time on the teacher's page in the console. An assignment that gives each student a copy of a Google Doc then shows **Writing** in the list. The Drive project needs the Docs API. `drive.file` covers the Docs a teacher chooses, so nobody is asked for a new permission. Lulia adds comments to a student's Doc and deletes only its own. Nothing is checked on a schedule. Grades K to 8 stay closed until `OPENAI_STUDENT_WORK_KEY` and `OPENAI_STUDENT_WORK_ZDR` are set. See [the plan](WRITING_FEEDBACK_PLAN.md).
+
 ### Review and verification
 
 Scheduled checks use no AI and never grade work or send scores. The Slides check keeps one-way comparison keys and status, without storing the copies or answer text. When you choose to grade, Lulia creates drafts for review. You can send approved scores back as draft grades (`courseWork.studentSubmissions.patch`, `draftGrade` only) for assignments created by the same Google project.
@@ -62,6 +66,8 @@ For a pilot, use synthetic student work. Verify that a chosen copy opens, the Cl
 ## On the live site
 
 Both clients live in the Google Cloud project `lulia-connections-515800` (school-pilot.net account), next to the sign-in project `lulia-lesson-lab`. Terraform switches on both connections and creates the token encryption key. Provision the OAuth clients in Parameter Store with `python infra/scripts/set_google_connections.py --drive <file> --classroom <file>`.
+
+Feedback on student writing also needs `docs.googleapis.com` in the same project: `gcloud services enable docs.googleapis.com --project lulia-connections-515800`.
 
 Drive Picker uses a dedicated browser key in the Drive OAuth project. Enable `picker.googleapis.com` and create the key with ID `lulia-drive-picker-web`. Limit its API access to Google Picker and its website referrers to `https://lulialessonlab.com/*`, `https://preview.lulialessonlab.com/*` and `https://docs.google.com/*`. Google renders the chooser in that last origin. [Google Picker setup](https://developers.google.com/workspace/drive/picker/guides/web-picker)
 

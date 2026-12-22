@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="December 17, 2026"
+      updated="December 22, 2026"
       intro="Lulia Lesson Lab helps teachers plan, make, print, scan and grade classwork. This page explains what we collect to do that, who helps us run it, and what you can do about it. We do not sell personal information, and we do not show ads."
     >
       <LegalSection title="What we collect">
@@ -48,6 +48,7 @@ export default function PrivacyPage() {
         <p>Scheduled checks track submission status, including when work was turned in and whether it was late, to show alerts on Today and Grades. They do not use AI, grade work or send scores.</p>
         <p>For slides or a Form you made yourself, Lulia also opens the file you choose and drafts the answers it needs from the file&apos;s own words, with the names on your class lists replaced by tokens; you check that key before anything is graded.</p>
         <p>The name and email address on a response are used to find the student it is from. They do not go to an AI service, and Lulia keeps only a one-way code of them, so it knows the same student on your next quiz. On slides, Lulia reads the answers students typed and does not read the cover, or any box for a name. Most answers are checked by code. An answer that needs judgment is sent to an AI service with the names on your class lists replaced by tokens. Lulia keeps the answers and the grade with the paper you review, and a link to the copy or response. It does not keep the copy or the student&apos;s Google account ID.</p>
+        <p><strong>Student writing.</strong> When you press Draft feedback, Lulia reads the Google Docs you chose and sends the writing to OpenAI to draft comments. It leaves out the Doc&apos;s title and Name lines and hides the names on your class lists. It cannot catch every name or private detail a student writes. Nothing reaches a student until you press Send, which adds your comments to the student&apos;s Doc; Lulia never changes the student&apos;s words. Lulia deletes its copy of the writing within 15 days after you send, or after the draft if you never send it, and keeps the comments.</p>
         <p>Scores go to Google Classroom only when you send them, as draft grades that students see after you return the work.</p>
       </LegalSection>
 
@@ -85,7 +86,7 @@ export default function PrivacyPage() {
         <p>We share information with these providers only as needed to run the service:</p>
         <LegalList items={[
           'Amazon Web Services: hosting, databases, file storage, search and speech features, and reading the name written on a paper that has no Lulia code.',
-          'OpenAI and Anthropic: writing and checking materials, reading scanned answers, answering questions, and suggesting report comments and comments on marked papers.',
+          'OpenAI and Anthropic: writing and checking materials, reading scanned answers, answering questions, suggesting report comments and comments on marked papers, and drafting feedback on student writing.',
           'Google: sign-in, web fonts and some AI features.',
           'Stripe: payments, if paid plans begin.',
         ]} />
@@ -97,7 +98,7 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="How long we keep it and how it is protected">
-        <p>We keep your information while your account is open. A picture of a scanned page whose code Lulia could not read is deleted from our active systems after two weeks. If you ask us to delete your account, we will delete your information from our active systems, and remaining copies will be removed as our backups expire, unless we must keep something by law.</p>
+        <p>We keep your information while your account is open. A picture of a scanned page whose code Lulia could not read is deleted from our active systems after two weeks, and so is student writing Lulia read to draft feedback. If you ask us to delete your account, we will delete your information from our active systems, and remaining copies will be removed as our backups expire, unless we must keep something by law.</p>
         <p>Information is encrypted in transit and when stored, and access is limited. No system is perfectly secure, so please tell us right away if you think your account has been misused.</p>
       </LegalSection>
 

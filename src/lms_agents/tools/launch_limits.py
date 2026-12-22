@@ -18,6 +18,7 @@ import os
 
 DEFAULT_CAP = 30
 DEFAULT_PACK_CAP = 10
+DEFAULT_WRITING_CAP = 200         # pieces of student writing a day: a high school teacher's five or six classes
 
 FRESH_DRAFTS_TODAY_SQL = (
     "SELECT COUNT(*) FROM assignments "
@@ -63,6 +64,11 @@ def fresh_cap() -> int:
 
 def pack_cap() -> int:
     return _cap_from("NEXT_WEEK_DAILY_PACK_CAP", DEFAULT_PACK_CAP)
+
+
+def writing_cap() -> int:
+    """It holds with billing on too: it guards against a runaway page, not the free launch."""
+    return _cap_from("WRITING_FEEDBACK_DAILY", DEFAULT_WRITING_CAP)
 
 
 def friendly_message(cap: int) -> str:

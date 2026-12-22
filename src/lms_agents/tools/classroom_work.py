@@ -16,6 +16,9 @@ A Google Forms quiz is graded the same way. It is ours when it is a Form Lulia m
 own questions and key. There is no copy to open: every student's answers are in the Form's
 responses, which ``form_answers`` reads and gives to the student whose name is on them. A response
 whose student code cannot tell is shown to the teacher, who says whose it is.
+
+An assignment that gives every student a copy of a Google Doc is writing: it is listed here and gets comments, not a
+grade (``classroom_writing``).
 """
 from __future__ import annotations
 
@@ -79,6 +82,7 @@ _TEMPLATE_SECONDS = 600
 # ---------------------------------------------------------------------------
 def _context(teacher_id: str, class_id: str) -> dict:
     """The class, its linked courses, and every student-slides file and Google Form Lulia made for the teacher."""
+    from src.lms_agents.config.feature_flags import writing_feedback_enabled
     from src.lms_agents.tools.google_connections import provider_enabled
 
     if not provider_enabled("classroom") or not provider_enabled("drive"):
@@ -149,7 +153,8 @@ def _context(teacher_id: str, class_id: str) -> dict:
         reuses: dict[str, set] = {}
         for row in cur.fetchall():
             reuses.setdefault(row["assignment_id"], set()).add(row["class_id"])
-    return {"class_name": cls["name"], "watch_enabled": cls["classroom_watch_enabled"],
+        writing = writing_feedback_enabled(teacher_id, cur=cur)
+    return {"class_name": cls["name"], "writing": writing, "watch_enabled": cls["classroom_watch_enabled"],
             "slides_consent_required": not (same_drive and consented),
             "forms_watch_enabled": cls["forms_watch_enabled"],
             "revision": classroom["revision"], "same_drive": same_drive,
@@ -181,13 +186,13 @@ def _ours(ctx: dict, class_id: str, course_id: str, work: dict) -> Optional[dict
     return None
 
 
-def _theirs(work: dict) -> Optional[dict]:
+def _theirs(work: dict, link_has: str = "/presentation/") -> Optional[dict]:
     """The Slides file a teacher's own assignment gives every student a copy of: ``{id, title, url}``."""
     for material in work.get("materials") or []:
         drive = material.get("driveFile") or {}
         file = drive.get("driveFile") or {}
         link = str(file.get("alternateLink") or "")
-        if drive.get("shareMode") == "STUDENT_COPY" and "/presentation/" in link \
+        if drive.get("shareMode") == "STUDENT_COPY" and link_has in link \
                 and re.fullmatch(r"[A-Za-z0-9_-]{5,256}", str(file.get("id") or "")):
             return {"id": str(file["id"]), "title": " ".join(str(file.get("title") or "").split())[:200] or None,
                     "url": link if link.startswith("https://docs.google.com/") else None}
@@ -202,11 +207,20 @@ def _their_form(work: dict) -> Optional[dict]:
 
 def _is_form(sheet: Optional[dict], work: dict) -> bool:
     """Whether what this assignment is graded from is a Form. Slides come first where an assignment has both."""
-    return sheet.get("kind") == FORM if sheet else not _theirs(work)
+    return sheet.get("kind") == FORM if sheet else not _theirs(work) and bool(_their_form(work))
 
 
 def _available_to_set_up(ctx, course_id, work):
     return (_theirs(work) or _their_form(work)) and not any(_ours(ctx, linked, course_id, work) for linked in ctx["linked"].get(course_id, ()))
+
+
+def _writing_doc(ctx: dict, course_id: str, work: dict) -> Optional[dict]:
+    """The Google Doc every student was given a copy of, for feedback on writing (``classroom_writing``), when the
+    teacher has that and the assignment holds nothing Lulia grades."""
+    if not ctx["writing"] or _theirs(work) or _their_form(work) \
+            or any(_ours(ctx, linked, course_id, work) for linked in ctx["linked"].get(course_id, ())):
+        return None
+    return _theirs(work, "/document/")
 
 
 def _setup_state(sheet: Optional[dict]) -> Optional[str]:
@@ -290,7 +304,7 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
     out = {"class_name": ctx["class_name"], "drive_ready": ctx["same_drive"], "linked": bool(ctx["courses"]),
            "slides_made": bool(ctx["files"] or ctx["forms"]), "work": [], "watch_enabled": ctx["watch_enabled"],
            "forms_watch_enabled": ctx["forms_watch_enabled"], "slides_watch_enabled": True,
-           "slides_consent_required": ctx["slides_consent_required"]}
+           "slides_consent_required": ctx["slides_consent_required"], "writing": ctx["writing"]}
     if not ctx["courses"]:
         return out
     api = await _classroom(teacher_id, ctx)
@@ -306,7 +320,7 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
     for course_id, row in posted:
         if sheet := _ours(ctx, class_id, course_id, row):
             found.append((course_id, row, sheet))
-        elif _available_to_set_up(ctx, course_id, row):
+        elif _available_to_set_up(ctx, course_id, row) or _writing_doc(ctx, course_id, row):
             found.append((course_id, row, None))
     found.sort(key=lambda item: str(item[1].get("creationTime") or ""), reverse=True)
     found = found[:MAX_LISTED]
@@ -343,6 +357,7 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
     sent = await _responses_sent(teacher_id, ctx, [sheet for _, _, sheet in found])
     for (course_id, row, sheet), submissions in zip(found, counted):
         form = _is_form(sheet, row)
+        doc = None if sheet else _writing_doc(ctx, course_id, row)
         done = graded.get((course_id, str(row["id"])), {})
         shared = bool(sheet and _shared_roster(ctx, sheet, course_id))
         roster = rosters.get(course_id)
@@ -356,14 +371,14 @@ async def list_work(teacher_id: str, class_id: str) -> dict:
                 for s in submissions], shared)
         out["work"].append({
             "course_id": course_id, "course": ctx["courses"][course_id], "coursework_id": str(row["id"]),
-            "title": str(row.get("title") or (sheet or {}).get("title") or ("Google Forms quiz" if form else "Student slides"))[:300],
-            "url": _classroom_url(row.get("alternateLink"), course_id), "due": _due(row), "kind": FORM if form else "slides",
+            "title": str(row.get("title") or (sheet or {}).get("title") or ("Google Forms quiz" if form else "Writing" if doc else "Student slides"))[:300],
+            "url": _classroom_url(row.get("alternateLink"), course_id), "due": _due(row), "kind": FORM if form else "doc" if doc else "slides",
             # How many times the Form was sent, from every class it was given to; None when Lulia cannot open it yet.
             "responses": sent.get(sheet["google_file_id"]) if form and sheet else None,
             "assignment_id": (sheet or {}).get("assignment_id"), "own": sheet is None or bool(sheet.get("own")),
-            "setup": _setup_state(sheet), "total": len(submissions) if submissions is not None else None,
+            "setup": None if doc else _setup_state(sheet), "total": len(submissions) if submissions is not None else None,
             # The file a setup opens first, so one chooser can hold the slides of several (Phase 146).
-            "file_id": ((_their_form(row) if form else _theirs(row)) or {}).get("id") if sheet is None else None,
+            "file_id": ((_their_form(row) if form else doc or _theirs(row)) or {}).get("id") if sheet is None else None,
             "turned_in": sum(s.get("state") in TURNED_IN for s in submissions) if submissions is not None else None,
             "started": None if submissions is None else 0 if form else sum(s.get("state") in STARTED for s in submissions),
             "graded": int(done.get("graded") or 0), "approved": int(done.get("approved") or 0),
@@ -415,10 +430,9 @@ def _submission_fields(ctx):
     return SUBMISSION_FIELDS + ",submissionHistory(stateHistory(state,stateTimestamp))"
 
 
-async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id: str, *, setup: bool = False,
-                  **needs) -> tuple:
-    """(context, Classroom api, the assignment, our sheet), or why it cannot be graded. With ``setup``
-    the teacher's own slides are let through before they are set up, and the sheet may be None."""
+async def _work_of(teacher_id: str, class_id: str, course_id: str, coursework_id: str, *, fields: str = WORK_FIELDS,
+                   **needs) -> tuple:
+    """(context, Classroom api, the assignment) of a course linked to the class."""
     ctx = await asyncio.to_thread(_context, teacher_id, class_id)
     if course_id not in ctx["courses"]:
         raise SyncError("unlinked_course", "Link this Classroom course to the class first.", 409)
@@ -426,9 +440,19 @@ async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id:
         raise SyncError("drive_required", "Connect Google Drive with the same Google account first.", 409)
     api = await _classroom(teacher_id, ctx, **needs)
     work = await api.json("GET", f"{CLASSROOM}/courses/{_q(course_id)}/courseWork/{_q(coursework_id)}",
-                          params={"fields": WORK_FIELDS})
+                          params={"fields": fields})
     await _learn_links(teacher_id, ctx, [work])
+    return ctx, api, work
+
+
+async def _target(teacher_id: str, class_id: str, course_id: str, coursework_id: str, *, setup: bool = False,
+                  **needs) -> tuple:
+    """(context, Classroom api, the assignment, our sheet), or why it cannot be graded. With ``setup``
+    the teacher's own slides are let through before they are set up, and the sheet may be None."""
+    ctx, api, work = await _work_of(teacher_id, class_id, course_id, coursework_id, **needs)
     sheet = _ours(ctx, class_id, course_id, work)
+    if not sheet and _writing_doc(ctx, course_id, work):
+        raise SyncError("writing", "This assignment is writing in a Google Doc. It gets feedback, not a grade.", 409)
     if not sheet and not _available_to_set_up(ctx, course_id, work):
         raise SyncError("not_ours", "This Classroom assignment has no student slides or Google Form Lulia can grade "
                                     "for this class.", 409)
@@ -487,7 +511,7 @@ def _match(teacher_id: str, class_id: str, people: dict[str, str]) -> dict[str, 
     return out
 
 
-def _copies(submission: dict) -> list[dict]:
+def _copies(submission: dict, link_has: str = "/presentation/") -> list[dict]:
     """The Drive files a student turned in that can be the slides: the Slides files, else every file."""
     files = []
     for attachment in (submission.get("assignmentSubmission") or {}).get("attachments") or []:
@@ -495,7 +519,7 @@ def _copies(submission: dict) -> list[dict]:
         if re.fullmatch(r"[A-Za-z0-9_-]{5,256}", str(drive.get("id") or "")):
             link = str(drive.get("alternateLink") or "")
             files.append({"id": str(drive["id"]), "url": link if link.startswith("https://") and ".google.com/" in link else None,
-                          "slides": "/presentation/" in link})
+                          "slides": link_has in link})
     return [f for f in files if f["slides"]] or files
 
 

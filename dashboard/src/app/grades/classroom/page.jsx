@@ -3,7 +3,7 @@
 // assignment, let Lulia open each student's copy, turned in or not (Google asks the teacher to choose them), and each
 // copy becomes a draft grade to review and approve. A Forms quiz (Phase 205) is graded from the Form's responses: there
 // is nothing to choose, and the teacher says whose a response is when its name does not. Approved scores can go back to
-// Classroom as draft grades.
+// Classroom as draft grades. Writing in a Google Doc gets comments, not a grade (WritingFeedback).
 import GoogleIcon from '@/components/GoogleIcon';
 import { googleProductForUrl } from '@/lib/googleProducts.mjs';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,6 +13,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle, ExternalLink, KeyRound, ListChec
 import GradeSeveral from '@/components/grading/GradeSeveral';
 import FormResponses from '@/components/grading/FormResponses';
 import OwnSlidesSetup from '@/components/grading/OwnSlidesSetup';
+import WritingFeedback from '@/components/grading/WritingFeedback';
 import { apiFetch } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { useLulia } from '@/components/lulia/LuliaContext';
@@ -23,6 +24,7 @@ import {
   newSubmissions, openedNote, readKeys, rowState, scoresSummary, unsent,
   workKey, workLine, workSummary,
 } from '@/lib/classroomGrading.mjs';
+import { isDoc } from '@/lib/writingFeedback.mjs';
 import { QuizWatch, SlidesChecks, WatchStatus, submissionCount } from './WorkWatch';
 
 const card = { background: 'var(--warm-card)', border: '1px solid var(--border)', borderRadius: 14 };
@@ -148,6 +150,7 @@ function WorkList({ classId, onOpen, onGradeSeveral }) {
       <Note>
         No assignment in this class&apos;s Classroom courses has work Lulia can grade yet. Lulia grades Google Forms quizzes,
         and Google Slides assigned with &ldquo;Make a copy for each student&rdquo;: its own and yours.
+        {data.writing && ' It drafts feedback on writing in Google Docs assigned the same way.'}
       </Note>
     </>
   );
@@ -187,11 +190,11 @@ function WorkList({ classId, onOpen, onGradeSeveral }) {
           const key = workKey(item);
           const inside = (
             <>
-              {picking && (
+              {picking && !isDoc(item) && (
                 <input type="checkbox" checked={chosen.has(key)} onChange={() => toggle(key)} className="w-4 h-4"
                   aria-label={`Grade ${item.title}`} />
               )}
-              <GoogleIcon product={isForm(item) ? 'forms' : 'slides'} size={22} />
+              <GoogleIcon product={isForm(item) ? 'forms' : isDoc(item) ? 'docs' : 'slides'} size={22} />
               <span className="flex-1 min-w-[200px]">
                 <span className="block text-[15px] font-bold" style={heading}>{item.title}</span>
                 <span className="block text-[12.5px]" style={{ color: 'var(--text-light)' }}>{item.course}{item.due ? ` · due ${day(item.due)}` : ''}</span>
@@ -207,7 +210,7 @@ function WorkList({ classId, onOpen, onGradeSeveral }) {
           );
           return (
             <li key={key}>
-              {picking ? (
+              {picking && !isDoc(item) ? (
                 <label className="w-full p-4 flex flex-wrap items-center gap-3 cursor-pointer"
                   style={{ ...card, ...(chosen.has(key) ? { borderColor: 'var(--coral)' } : {}) }}>
                   {inside}
@@ -400,6 +403,17 @@ function Work({ classId, courseId, workId, onBack, onAllow, backLabel = 'Classro
           load().catch((e) => { if (live.current) setError(integrationError(e)); });
         }} />
       </>
+    );
+  }
+
+  // Writing in a Google Doc: feedback in place of a grade.
+  if (!detail && error?.code === 'writing') {
+    return (
+      <WritingFeedback path={path} classId={classId} back={back} onProblem={(known) => {
+        const needs = ['classroom_roster_required', 'drive_required'].includes(known.code);
+        if (needs) setError(known);
+        return needs;
+      }} />
     );
   }
 
@@ -678,7 +692,7 @@ function ClassroomGradingInner() {
       </Link>
       <h1 className="flex items-center gap-2 font-serif text-[26px]" style={heading}><GoogleIcon product="classroom" size={32} /> Grade from Classroom</h1>
       <p className="text-[14px] mb-4" style={{ color: 'var(--text-mid)' }}>
-        You can grade Slides and Google Forms quizzes even before students turn them in. You review and approve the grades.
+        You can grade Slides and Google Forms quizzes even before students turn them in. You review and approve everything.
       </p>
       {body}
     </div>
