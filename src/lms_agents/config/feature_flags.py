@@ -101,6 +101,15 @@ def create_video_enabled(teacher_id, *, cur=None) -> bool:
     return mode == "public"
 
 
+def writing_feedback_enabled(teacher_id, *, cur=None) -> bool:
+    """Feedback on student writing in Google Docs. Which grades may use it is ``writing_feedback.access``."""
+    mode = os.environ.get("LULIA_WRITING_FEEDBACK", "off").strip().lower()
+    if mode == "pilot" and teacher_id:
+        from src.lms_agents.tools.feature_flags import teacher_override_enabled
+        return teacher_override_enabled(str(teacher_id), "writing_feedback", cur=cur)
+    return mode == "public"
+
+
 def reader_sources_mode() -> str:
     return "public" if os.getenv("LULIA_READER_SOURCES", "").strip().lower() == "public" else "off"
 

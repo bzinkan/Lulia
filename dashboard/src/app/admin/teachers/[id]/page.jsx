@@ -5,6 +5,36 @@ import Link from 'next/link';
 import { adminFetch } from '@/lib/admin';
 import { Button, Card, Empty, ErrorNote, Loading, Row, StatusPill, money, timeAgo } from '@/components/admin/AdminUI';
 
+// Turned on for one teacher at a time while it is a pilot (LULIA_WRITING_FEEDBACK).
+function WritingPilot({ teacherId, onError }) {
+  const [on, setOn] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const flag = await adminFetch('/api/v1/admin/features/writing_feedback');
+      setOn((flag.overrides || []).some((o) => o.teacher_id === teacherId && o.enabled));
+    } catch { setOn(null); }
+  }, [teacherId]);
+  useEffect(() => { load(); }, [load]);
+
+  async function change() {
+    try {
+      await adminFetch('/api/v1/admin/features/writing_feedback/override', { method: 'POST', body: JSON.stringify({ teacher_id: teacherId, enabled: !on }) });
+      await load();
+    } catch (e) { onError(e.message); }
+  }
+
+  if (on === null) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+      <p className="text-sm" style={{ color: 'var(--text-dark)' }}>
+        Feedback on student writing (pilot): <strong>{on ? 'on' : 'off'}</strong>
+      </p>
+      <Button tone={on ? 'danger' : 'good'} onClick={change}>{on ? 'Turn off' : 'Turn on'}</Button>
+    </div>
+  );
+}
+
 export default function AdminTeacherDetail() {
   const params = useParams();
   const [teacher, setTeacher] = useState(null);
@@ -77,6 +107,7 @@ export default function AdminTeacherDetail() {
             <Row label="Plan" value={teacher.tier || 'free'} />
             <Row label="Finished onboarding" value={teacher.onboarding_complete ? 'Yes' : 'No'} />
           </div>
+          <WritingPilot teacherId={teacher.teacher_id} onError={setError} />
         </Card>
 
         <Card title="Usage">

@@ -1,5 +1,6 @@
 {
   "LULIA_CREATE_VIDEO": "public",
+  "LULIA_WRITING_FEEDBACK": "pilot",
   "LULIA_BROWSER_ASSISTANT_ENABLED": "pilot",
   "LULIA_READER_SCORE_TABLE_MODE": "public",
   "LULIA_READER_SOURCES": "public",

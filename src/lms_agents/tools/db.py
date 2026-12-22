@@ -81,7 +81,7 @@ def set_device_context(token_hash: str) -> None:
 
 
 def set_maintenance_context(task: str) -> None:
-    if task not in {"scan_cleanup", "google_refresh", "analytics", "games", "planning"}:
+    if task not in {"scan_cleanup", "google_refresh", "analytics", "games", "planning", "writing_cleanup"}:
         raise ValueError("Unknown scheduled task")
     _principal.set((task, ""))
 
@@ -91,6 +91,13 @@ def bind_google_scheduler(cur) -> None:
     if _principal.get() != ("google_refresh", ""):
         raise RuntimeError("Google schedules require the refresh worker")
     cur.execute("SELECT set_config('lulia.actor', 'google_refresh', true)")
+
+
+def bind_writing_cleanup(cur) -> None:
+    """As above, for the job that empties old student writing."""
+    if _principal.get() != ("writing_cleanup", ""):
+        raise RuntimeError("Student writing is emptied by its nightly job")
+    cur.execute("SELECT set_config('lulia.actor', 'writing_cleanup', true)")
 
 
 @lru_cache(maxsize=16)

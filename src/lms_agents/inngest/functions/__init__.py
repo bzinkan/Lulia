@@ -14,6 +14,7 @@ from src.lms_agents.inngest.functions.cron_analytics_rollup import analytics_rol
 from src.lms_agents.inngest.functions.cron_google_integration_sync import google_integration_sync_cron
 from src.lms_agents.inngest.functions.cron_classroom_watch import classroom_watch_cron
 from src.lms_agents.inngest.functions.cron_scan_cleanup import scan_cleanup
+from src.lms_agents.inngest.functions.cron_writing_cleanup import writing_cleanup
 
 all_functions = [
     smoke_test,
@@ -31,4 +32,5 @@ all_functions = [
     google_integration_sync_cron,
     classroom_watch_cron,
     scan_cleanup,
+    writing_cleanup,
 ]
