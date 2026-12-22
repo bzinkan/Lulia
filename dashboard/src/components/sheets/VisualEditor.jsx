@@ -5,9 +5,11 @@ import {
   Apple, AlignLeft, ArrowLeft, Check, CheckCircle2, ChevronLeft, ChevronRight, Circle, Clock3, Contrast, Grid, Hash, Image as ImageIcon,
   Layers, Loader2, LocateFixed, Minus, Pencil, Shapes, Square, Star, Type, Undo2, X, ZoomIn, ZoomOut,
 } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, sessionEpoch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
-import { editorLabel, reviewedChange, visualChange, visualPreview, visualQuestionKey } from '@/lib/worksheetVisuals.mjs';
+import {
+  canResumeVisual, editorLabel, reviewedChange, visualChange, visualEditorScope, visualPreview, visualQuestionKey,
+} from '@/lib/worksheetVisuals.mjs';
 import { focusPreviewQuestion } from '@/lib/sheetPreview.mjs';
 import SheetFrame from './SheetFrame';
 import styles from './VisualEditor.module.css';
@@ -29,23 +31,26 @@ function actionIcon(id) {
 }
 
 export default function VisualEditor({ assignment, threadId, disabled, onSave, className }) {
-  const [open, setOpen] = useState(false);
+  const [openFor, setOpenFor] = useState(null);
+  const scope = assignment && visualEditorScope(assignment, threadId, sessionEpoch());
+  // A redraw can replace the page even when the worksheet ID stays the same.
+  useEffect(() => { setOpenFor(null); }, [scope, assignment?.student_html]);
   if (!assignment?.editor?.visual_items?.length) return null;
   const supports = assignment.editor.visual_support_count || 0;
   const label = editorLabel(assignment.editor.visual_items);
   const Icon = label === 'Edit answer space' ? AlignLeft : ImageIcon;
   return <>
     <button type="button" aria-haspopup="dialog" className={className || styles.trigger}
-      disabled={disabled} onClick={() => setOpen(true)}>
+      disabled={disabled} onClick={() => setOpenFor(scope)}>
       <Icon size={16} aria-hidden="true" /> {label}
       {supports > 0 && <span className={styles.badge}>+{supports} linked</span>}
     </button>
-    {open && <VisualReview label={label} assignment={assignment} threadId={threadId} onSave={onSave}
-      disabled={disabled} onClose={() => setOpen(false)} />}
+    {openFor === scope && <VisualReview label={label} assignment={assignment} threadId={threadId} onSave={onSave}
+      scope={scope} disabled={disabled} onClose={() => setOpenFor(null)} />}
   </>;
 }
 
-function ChangeOptions({ items, item, action, choose, pending }) {
+function ChangeOptions({ items, item, action, choose, pending, menuRef }) {
   const menu = useId();
   const index = items.indexOf(item);
   const multiple = items.length > 1;
@@ -68,7 +73,7 @@ function ChangeOptions({ items, item, action, choose, pending }) {
         aria-disabled={index === 0} onKeyDown={navigate} onClick={() => index > 0 && choose(items[index - 1].number, '')}>
         <ChevronLeft size={19} aria-hidden />
       </button>}
-      <select id={menu} value={item.number} onChange={e => choose(Number(e.target.value), '')}>
+      <select ref={menuRef} id={menu} value={item.number} onChange={e => choose(Number(e.target.value), '')}>
         {items.map(q => <option key={q.number} value={q.number}>Question {q.number}</option>)}
       </select>
       {multiple && <button type="button" aria-label="Next editable question" title="Next editable question (→)"
@@ -194,7 +199,7 @@ function StudentPreview({ copy, comparing, view, setView, actualSize, setActualS
   </section>;
 }
 
-function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }) {
+function VisualReview({ label, assignment, threadId, scope, disabled, onSave, onClose }) {
   const dialog = useRef(null);
   const controller = useRef(null);
   const titleRef = useRef(null);
@@ -202,7 +207,11 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
   const pack = !!assignment.plan_id && assignment.editor.visual_scope === 'pack';
   const [number, setNumber] = useState(items[0].number);
   const [actionId, setActionId] = useState('');
-  const [preview, setPreview] = useState(null);
+  const menuRef = useRef(null);
+  const [draft, setDraft] = useState(null);
+  const [adjusting, setAdjusting] = useState(false);
+  const preview = adjusting ? null : draft?.preview;
+  const paused = adjusting ? draft?.preview : null;
   const [pending, setPending] = useState('');
   const [problem, setProblem] = useState('');
   const [view, setView] = useState('after');
@@ -214,6 +223,7 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
   const item = items.find(q => q.number === number) || items[0];
   const action = item.actions.find(x => x.id === actionId) || item.actions[0];
   const saving = pending === 'save';
+  const resumeHere = paused && paused.number === item.number && paused.action === action.id;
   const linked = preview?.copies.length > 1;
   const copy = preview?.copies[index] || {
     id: 'source', label: pack ? 'Class worksheet' : 'Student worksheet',
@@ -235,17 +245,28 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
 
   useEffect(() => {
     if (preview) titleRef.current?.focus();
-  }, [preview, index]);
+    else if (adjusting) menuRef.current?.focus();
+  }, [preview, index, adjusting]);
 
   function choose(nextNumber, id) {
     setNumber(nextNumber);
     setActionId(id);
-    setPreview(null);
-    setChecked([]);
-    setLoaded(false);
-    setIndex(0);
-    setView('after');
     setProblem('');
+  }
+
+  function resume() {
+    if (pending || disabled) return;
+    // No request here, even when the previous image is no longer available.
+    if (!canResumeVisual(draft, assignment, threadId, sessionEpoch())) {
+      setDraft(null);
+      setAdjusting(false);
+      setProblem('This preview expired or the worksheet changed. Create a new preview to continue.');
+      return;
+    }
+    choose(paused.number, paused.action);
+    setLoaded(false);
+    if (view === 'before') setView('after');
+    setAdjusting(false);
   }
 
   function select(next) {
@@ -263,8 +284,13 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
     if (next !== -1) select(next);
   }
 
-  async function review() {
-    if (pending || disabled) return;
+  async function review(event) {
+    // The footer changes from Return to Save. A double-click must never save.
+    if (event.detail > 1 || pending || disabled) return;
+    if (scope !== visualEditorScope(assignment, threadId, sessionEpoch())) {
+      onClose();
+      return;
+    }
     const body = preview ? saveBody : visualChange(assignment, threadId, item.number, action.id);
     if (!body) return;
     setPending(preview ? 'save' : 'preview');
@@ -278,15 +304,22 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
         const data = await apiFetch(endpoint, {
           method: 'POST', body: JSON.stringify(body), signal: controller.current.signal,
         });
+        if (controller.current.signal.aborted || scope !== visualEditorScope(assignment, threadId, sessionEpoch())) return;
         const result = visualPreview(assignment, item.number, action.id, data);
         if (!result) {
           setProblem('Couldn’t verify every student copy. Reload the worksheet and preview again.');
           return;
         }
-        setPreview(result);
+        // Replace the previous preview only after every linked copy validated.
+        setDraft({ preview: result, scope, receivedAt: Date.now(), title: action.title, usesAI: action.uses_ai });
+        setChecked([]);
+        setIndex(0);
+        setLoaded(false);
+        setView('after');
+        setAdjusting(false);
       }
     } catch (error) {
-      choose(item.number, action.id);
+      if (preview) setDraft(null);
       setProblem(plainError(error, 'Couldn’t apply the change. Reopen the worksheet and try again.'));
     } finally { setPending(''); }
   }
@@ -302,17 +335,29 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
         <section className={styles.tools} aria-label="Visual settings">
           {preview ? <>
             <button type="button" className={styles.back} disabled={saving}
-              onClick={() => choose(item.number, action.id)}>
+              onClick={() => { setLoaded(false); setAdjusting(true); }}>
               <ArrowLeft size={16} aria-hidden /> Change selection
             </button>
             <p className={styles.selection}>Question {item.number} · {action.title}</p>
             {linked && <CopyList preview={preview} index={index} checked={checked} select={select} />}
           </> : <>
-            <ChangeOptions items={items} item={item} action={action} choose={choose} pending={!!pending} />
-            {supports > 0 ? <p className={styles.summary}><Layers size={18} aria-hidden />
+            <ChangeOptions items={items} item={item} action={action} choose={choose} pending={!!pending} menuRef={menuRef} />
+            {paused && <div className={styles.resume}>
+              <strong>Unsaved preview · Question {paused.number}</strong>
+              <span>{draft.title}</span>
+              {draft.usesAI && <span>Returning uses no extra AI credits.</span>}
+              {paused.copies.length > 1 && <span>{checked.length} of {paused.copies.length} copies reviewed</span>}
+              <span>Available for up to 30 minutes while this editor stays open. A new preview replaces this one.</span>
+              {!resumeHere && <button type="button" className="action-secondary" disabled={!!pending || disabled} onClick={resume}>
+                Return to preview
+              </button>}
+              {resumeHere && action.uses_ai && <button type="button" className="action-secondary"
+                disabled={!!pending || disabled} onClick={review}>Create another with AI</button>}
+            </div>}
+            {!paused && (supports > 0 ? <p className={styles.summary}><Layers size={18} aria-hidden />
               Review the class worksheet and {supports === 1 ? 'one linked copy' : supports + ' linked copies'}.
               The preview shows which copies will change.</p>
-              : <p>Only questions with available changes appear. Check that the change still fits the question.</p>}
+              : <p>Only questions with available changes appear. Check that the change still fits the question.</p>)}
           </>}
           {['space_box', 'space_lines'].includes(action.id) && <p role="status" className={styles.notice}>
             <strong>Check page breaks.</strong> Extra writing space can add a page
@@ -341,11 +386,11 @@ function VisualReview({ label, assignment, threadId, disabled, onSave, onClose }
         <div className={styles.actions}>
           <button type="button" className="action-secondary" onClick={onClose} disabled={saving}>Cancel</button>
           <button type="button" className="action-primary" disabled={!!pending || disabled || (!!preview && !saveBody)}
-            onClick={review}>
+            onClick={resumeHere ? resume : review}>
             {pending && <Loader2 size={17} aria-hidden className="animate-spin" />}
             {saving ? 'Saving…' : pending ? (action.uses_ai ? 'Checking image…' : 'Preparing preview…')
               : preview ? pack ? 'Save to pack' : 'Save new version'
-                : action.uses_ai ? 'Create preview with AI' : 'Preview change'}
+                : resumeHere ? 'Return to preview' : action.uses_ai ? 'Create preview with AI' : 'Preview change'}
           </button>
         </div>
       </div>

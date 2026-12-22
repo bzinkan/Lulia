@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canEditVisuals, editorLabel, reviewedChange, visualChange, visualPreview, visualQuestionKey } from '../src/lib/worksheetVisuals.mjs';
+import { canEditVisuals, canResumeVisual, visualEditorScope, editorLabel, reviewedChange, visualChange, visualPreview, visualQuestionKey } from '../src/lib/worksheetVisuals.mjs';
 
 const worksheet = {
   assignment_id: 'sheet', class_id: 'class', answer_key: 'secret', student_html: 'student',
@@ -91,6 +91,47 @@ test('the signed preview gives each copy its own student pages, focus number and
     [undefined, undefined],
   ]);
   assert.doesNotMatch(JSON.stringify(preview), /never show|secret/);
+});
+
+test('a paused preview belongs only to its original worksheet revision, class, session and thread', () => {
+  const scope = visualEditorScope(linked, null, 2);
+  const preview = visualPreview(linked, 4, 'photo', response);
+  const draft = { preview, scope, receivedAt: 500 };
+  const valid = (a, thread = null, epoch = 2) => canResumeVisual(draft, a, thread, epoch, 510);
+  assert.equal(valid(linked), true);
+  assert.equal(valid(linked, null, 3), false);
+  assert.equal(valid(linked, 'other'), false);
+  for (const override of [
+    { assignment_id: 'other' }, { class_id: 'other' }, { plan_id: 'other' }, { updated_at: 'later' },
+    { editor: { ...linked.editor, visual_support_count: 1 } },
+    { editor: { ...linked.editor, visual_scope: 'single' } },
+    { editor: { ...linked.editor, visual_items: [] } },
+  ]) assert.equal(valid({ ...linked, ...override }), false);
+  assert.equal(canResumeVisual(null, linked, null, 2, 510), false);
+  for (const receivedAt of [NaN, null, '500']) {
+    assert.equal(canResumeVisual({ ...draft, receivedAt }, linked, null, 2, 510), false);
+  }
+  const solo = {
+    scope: visualEditorScope(worksheet, 'thread', 2), receivedAt: 500,
+    preview: visualPreview(worksheet, 4, 'photo', { ...response, support_previews: [] }),
+  };
+  assert.equal(canResumeVisual(solo, worksheet, 'thread', 2, 510), true);
+  assert.equal(canResumeVisual(solo, worksheet, 'another', 2, 510), false);
+});
+
+test('returning to an unsaved preview respects the server’s 30 minute window and keeps review gates', () => {
+  const preview = visualPreview(linked, 4, 'photo', response);
+  const draft = { preview, scope: visualEditorScope(linked, null, 1), receivedAt: 1000 };
+  for (const age of [0, 5 * 60_000, 30 * 60_000 - 1]) {
+    assert.equal(canResumeVisual(draft, linked, null, 1, 1000 + age), true);
+  }
+  for (const age of [-1, 30 * 60_000, Infinity]) {
+    assert.equal(canResumeVisual(draft, linked, null, 1, 1000 + age), false);
+  }
+  assert.equal(reviewedChange(linked, null, draft.preview, ['class', 'ell_beginner']), null);
+  const body = reviewedChange(linked, null, draft.preview, preview.copies.map(c => c.id));
+  assert.equal(body.review, preview.review);
+  assert.equal(body.confirm_ai, undefined);
 });
 
 test('an omitted question still requires review, with one atomic save containing only identifiers', () => {

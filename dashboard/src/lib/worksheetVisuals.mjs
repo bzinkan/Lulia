@@ -98,6 +98,25 @@ export function visualChange(assignment, threadId, number, action, review, revie
   };
 }
 
+// Only one proposal lives in the editor, never in local storage or the URL.
+// A replacement worksheet, changed class or sign-in ends that editor session.
+export function visualEditorScope(assignment, threadId, epoch) {
+  return JSON.stringify([epoch, assignment.assignment_id, assignment.class_id, assignment.plan_id,
+    threadId, assignment.updated_at, assignment.editor?.visual_scope, assignment.editor?.visual_support_count]);
+}
+
+// Mirror worksheet_visuals.proposed's 30-minute limit for returning to a
+// preview. The server still checks the exact source, all copies and expiry at save.
+export function canResumeVisual(draft, assignment, threadId, epoch, now = Date.now()) {
+  const preview = draft?.preview;
+  if (!preview || !Number.isFinite(draft.receivedAt)
+      || preview.assignment !== assignment.assignment_id || !text(preview.review)
+      || draft.scope !== visualEditorScope(assignment, threadId, epoch)) return false;
+  const age = now - draft.receivedAt;
+  return age >= 0 && age < 30 * 60_000 &&
+    !!visualChange(assignment, threadId, preview.number, preview.action);
+}
+
 // The class worksheet and every adapted version, including omissions, are one reviewed change.
 export function reviewedChange(assignment, threadId, preview, checked) {
   if (!preview?.copies?.length || !text(preview.review) || preview.assignment !== assignment.assignment_id) return null;

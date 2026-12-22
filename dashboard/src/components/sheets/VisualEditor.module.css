@@ -97,6 +97,13 @@
 .option:hover { border-color: var(--teal); }
 .option:has(input:focus-visible) { outline: 3px solid var(--action-focus); outline-offset: 2px; }
 .option small { padding: 2px 6px; border-radius: 6px; margin-left: 5px; background: #ffe7a7; color: #5e3c00; white-space: nowrap; }
+.resume {
+  display: grid; gap: 5px; margin-top: 12px; padding: 12px; border-radius: 14px;
+  border: 1px solid #91b09c; background: #edf7ed; color: #194637; font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.resume strong { font-size: 14px; }
+.resume button { margin-top: 4px; min-height: 44px; }
 .list { margin-top: 13px; }
 .list button { width: 100%; text-align: left; justify-content: flex-start; }
 .list small { display: block; font-weight: 600; color: #37554b; font-size: 12px; }
