@@ -5,6 +5,8 @@ from collections import Counter
 from hashlib import sha256
 import re
 
+from scripts.standards_mt_math import MONTANA_SHA, grade_tables
+
 
 def _pages(body, digest, first, last):
     if sha256(body).hexdigest() != digest:
@@ -118,13 +120,17 @@ def _nv_social(body):
             yield grades, code, text
 
 
+def montana_math(body):
+    yield from _mt_math(body)
+    yield from grade_tables(_pages(body, MONTANA_SHA, 41, 58))
+
+
 _MT_COUNTS = {"K": (7, 6, 1, 5, 6), "1": (0, 9, 6, 5, 4), "2": (0, 4, 9, 11, 3)}
 
 
 def _mt_math(body):
-    # Pages 35–40 cover K–2. Later grades require separate review of stacked
-    # fractions and embedded equations before comparing their wording.
-    pages = _pages(body, "1c374744288fd799a0074a416b2b0c13a46ecb99a393e704ba50893f802ab0f8", 35, 40)
+    # Pages 35–40 cover K–2. The later grades use a separate table and expression reader.
+    pages = _pages(body, MONTANA_SHA, 35, 40)
     rows = {}
     for page, lines in pages:
         grade = "K12"[(page - 35) // 2]
@@ -234,5 +240,5 @@ def _wa_social(body):
 WESTERN_READERS = {
     ("WA", "Social Studies"): _wa_social,
     ("NV", "Science"): _nv_science,
-    ("NV", "Social Studies"): _nv_social, ("MT", "Math"): _mt_math,
+    ("NV", "Social Studies"): _nv_social, ("MT", "Math"): montana_math,
 }

@@ -1,7 +1,7 @@
 """Montana grade books keep their own identifiers and pending manual review."""
 import pytest
 
-from scripts.standards_mt_ela import _rows
+from scripts.standards_mt_ela import _column_rows, _paired_book, _paired_lines, _rows
 from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, SOURCE_REVIEW, comparison
 
 
@@ -39,3 +39,74 @@ def test_2011_grade_books_review_scope_and_literal_disputes():
     assert "RW.7.1" in SOURCE_REVIEW["mt-ela-7-2011"]
     assert "W..4.1" in SOURCE_REVIEW["mt-ela-4-2011"]
     assert {"L.11-12.4", "L.11-12.5"} <= SOURCE_REVIEW["mt-ela-11-12-2011"]
+
+
+def test_pair_duplicate_and_missing_identifiers_with_combined_guide():
+    rows = [("RI.K.2", "Retell."), ("RI.K.2", "Connect.")]
+    guide = "2 Retell. (RI.K.2) First grade. (RI.1.2) 3 Connect. (RI.K.3)"
+    assert list(_paired_lines(rows, "K", guide)) == ["RI.K.2 Retell.", "RI.K.3 Connect."]
+    writing = [("W.9-10.9", "Draw."), ("W.9-10.9.b", "Apply. Write routinely in class.")]
+    combined = "10 Write routinely in class. (W.9-10.10)"
+    assert list(_rows(_paired_lines(writing, "9-10", combined), "9-10")) == [
+        (("9", "10"), "W.9-10.9", "Draw. W.9-10.9.b Apply."),
+        (("9", "10"), "W.9-10.10", "Write routinely in class."),
+    ]
+
+
+@pytest.mark.parametrize("guide", [
+    "2 Retell. (RI.K.2) 3 Connect. (RI.K.2)",
+    "2 Retell. (RI.K.2) 3 Make a link. (RI.K.3)",
+    "2 Retell. (RI.K.2) 3 Try to Connect. (RI.K.3)",
+    "2 Retell. (RI.K.2) 3 Connect. (RI.K.3) 3 Connect. (RI.K.3)",
+])
+def test_reject_misnumbered_changed_or_repeated_guide_rows(guide):
+    with pytest.raises(ValueError, match="combined guide"):
+        list(_paired_lines([("RI.K.2", "Retell."), ("RI.K.2", "Connect.")], "K", guide))
+
+
+@pytest.mark.parametrize("text, guide", [
+    ("Apply.", "10 Write routinely daily. (W.9-10.10)"),
+    ("Apply. Write routinely daily.", "10 Write routinely daily. (W.11-12.10)"),
+    ("Apply. Write routinely weekly.", "10 Write routinely daily. (W.9-10.10)"),
+])
+def test_reject_wrong_or_missing_writing_clause(text, guide):
+    with pytest.raises(ValueError, match="Range of Writing"):
+        list(_paired_lines([("W.9-10.9.b", text)], "9-10", guide))
+
+
+def test_two_column_order_and_uncertain_rows():
+    class Page:
+        rows = [(72, 134, "RL.9-10.10"), (72, 90, "RL.9-10.9"),
+                (140, 90, "Compare."), (140, 121, "By the end of grade 9,"),
+                (140, 134, "read and comprehend.")]
+
+        def get_text(self, mode):
+            assert mode == "dict"
+            return {"blocks": [{"lines": [
+                {"bbox": [x, y], "spans": [{"text": value}]} for x, y, value in self.rows
+            ]}]}
+
+    page = Page()
+    assert list(_column_rows(page)) == [
+        ("RL.9-10.9", "Compare."),
+        ("RL.9-10.10", "By the end of grade 9, read and comprehend."),
+    ]
+    page.rows.append((72, 180, "RL.9-10.11"))
+    with pytest.raises(ValueError, match="uncertain row"):
+        list(_column_rows(page))
+
+
+def test_all_new_montana_comparisons_require_review():
+    for band, required in [("K", {"RI.K.2", "RI.K.3", "RW.K.5"}), ("9-10", {"W.9-10.9", "W.9-10.10"})]:
+        name = f"mt-ela-{band.lower()}-2011"
+        source = PUBLICATIONS[name]
+        assert source.edition == "2011" and len(source.companion_sha256) == 64
+        assert set(source.codes) == set(band.split("-"))
+        for grade, codes in source.codes.items():
+            assert REFERENCE["MT", grade, "ELA"] == name
+            assert len(codes) == 41 and required <= codes
+            held = set(comparison("MT", grade, "ELA", codes)["source_review"])
+            assert required <= held < codes
+            assert len(held) == (15 if band == "K" else 26)
+        with pytest.raises(ValueError, match="both publications"):
+            _paired_book(None, b"unrecognized", b"", band)

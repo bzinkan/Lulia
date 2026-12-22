@@ -64,7 +64,7 @@ def test_pinned_scope_and_exclusions():
         "or-hs-math-2021": 55,
         "wa-ela-2026": 275,
         "wy-math-2023": 141,
-        "mt-ela-1-2011": 41,
+        "mt-ela-k-2011": 41, "mt-ela-1-2011": 41,
         "mt-ela-2-2011": 40,
         "mt-ela-3-2011": 45,
         "mt-ela-4-2011": 43,
@@ -72,7 +72,7 @@ def test_pinned_scope_and_exclusions():
         "mt-ela-6-2011": 41,
         "mt-ela-7-2011": 41,
         "mt-ela-8-2011": 41,
-        "mt-ela-11-12-2011": 41,
+        "mt-ela-9-10-2011": 41, "mt-ela-11-12-2011": 41,
         "me-social-2019": 95,
         "nv-math-k": 22,
         "nv-math-1": 21,
@@ -95,7 +95,7 @@ def test_pinned_scope_and_exclusions():
         "nd-ela": 334, "nd-social": 89, "nj-social-2020": 527, "or-social-2024": 331,
         "ct-social-2024": 342, "ma-science-2016": 152, "ri-social-2023": 160,
         "tn-social-2017": 1024, "tn-math-2021": 231, "tn-ela-2019": 168, "tn-science-2022": 176,
-        "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151,
+        "ut-ela-2023": 185, "ut-science-2023": 131, "ut-social-2022": 151, "ut-social-7-12": 55,
         "id-science-2022": 197, "id-social-2025": 137,
         "nc-ela-2017": 415, "ok-ela-2021": 732,
         "al-science-2023": 122, "la-science-2017": 126, "la-ela-2016": 455, "la-social-2022": 186,
@@ -127,7 +127,7 @@ def test_pinned_scope_and_exclusions():
         "nj-math-2023-6": 29, "nj-math-2023-7": 24, "nj-math-2023-8": 29,
         "ia-ela-2024": 461, "ia-math-2024": 239, "id-ela-2022": 298,
         "wv-ela-2020": 564, "wv-math-2024": 724, "wv-science-2022": 384, "wv-social-2025": 482,
-        "nv-social-2018": 438, "nv-science-2014": 208, "mt-math-2026": 76, "wa-social-2019": 544, "wa-math-2026": 264,
+        "nv-social-2018": 438, "nv-science-2014": 208, "mt-math-2026": 234, "wa-social-2019": 544, "wa-math-2026": 264,
         "nm-science-2018": 214, "mn-social-2021": 398, "nh-ngss-2016": 208, "pa-science-2022": 289,
         "me-science-2019": 208, "me-math-2020": 318, "ok-math-2022": 276, "tx-ela-2017-a": 435, "tx-ela-2017-b": 220,
         "tx-math-2012-a": 342, "tx-math-2012-b": 196, "tx-science-2021-a": 329, "tx-science-2021-b": 190,
@@ -517,9 +517,9 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1949
+    assert len(REFERENCE) == 1960
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 84441
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 84777
     for state, grade, subject in [("KS", "6", "ELA"), ("KS", "9", "Math"), ("RI", "2", "ELA"),
                                   ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
                                   ("MS", "K", "ELA")]:

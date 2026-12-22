@@ -59,6 +59,7 @@ _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
     ("MA", "Science"): r"\d{1,2}\.",
     ("GA", "Social Studies"): r"\d{1,2}\.",
     ("MS", "Social Studies"): r"[A-Z]\.",
+    ("MN", "Math"): r"[23]",
     ("TN", "ELA"): r"[a-z]\)",
 }.items()}
 # These old science outlines number items locally under each heading.
@@ -105,11 +106,17 @@ _GROUPS = {
 }
 
 
+# code_key normalizes typed science references to the hyphenated spelling.
+_TN_BIODIVERSITY = re.compile(r"6[.-]LS4(?:[.-]\d+)?")
+
+
 def is_outline_label(state, subject, code):
     """Identify possible label lookups that need the full grade context."""
     if (state, subject) == ("AR", "ELA"):
         from src.lms_agents.tools.arkansas_ela_scope import is_course_code
         return is_course_code(code.strip().upper())
+    if (state, subject) == ("TN", "Science") and _TN_BIODIVERSITY.fullmatch(code.strip().upper()):
+        return True
     if (state, subject) == ("OR", "Science") and re.fullmatch(r"[K1-8]\.\d+", code.strip()):
         return True
     return any(pattern and pattern.fullmatch(code.strip()) for pattern in (
@@ -126,7 +133,9 @@ def needs_grade_context(row):
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import requires_context
         return requires_context(row)
-    if (state, subject) in {("OR", "Science"), ("ME", "Science"), ("AR", "ELA")}:
+    if (state, subject) == ("TN", "Science"):
+        return bool(_TN_BIODIVERSITY.fullmatch((row.get("code") or "").strip().upper()))
+    if (state, subject) in {("OR", "Science"), ("ME", "Science"), ("AR", "ELA"), ("MN", "Math")}:
         return is_outline_label(state, subject, row.get("code") or "")
     return False
 
@@ -151,6 +160,11 @@ def repeated_labels(state, grade, subject, rows, cleaned):
     if (len({r.get("framework_id") for r in rows}) != 1
             or any(not r.get("framework_id") or r.get("tier") != "state" or r.get("uploaded_by") is not None
                    or r.get("state_code") != state or r.get("subject") != subject for r in rows)):
+        return set()
+    if (state, subject) == ("MN", "Math"):
+        if (grade in {"2", "3"} and grade not in expected and _minnesota_label(grade, rows)
+                and not any(code_key(r.get("code")) == grade and r.get("code") != grade for r in rows)):
+            return {grade}
         return set()
     by_id = {str(r["standard_id"]): r for r in rows}
     labels = defaultdict(list)
@@ -388,6 +402,94 @@ _HISTORY_TITLES = {
 }
 
 
+# The 2019 North Dakota computing strands were also imported under Science.
+# Both the grade-specific identifier and the corresponding domain must agree.
+_ND_DIGITAL = {
+    "A": "access", "C": "create", "DCA": "data creation & analysis", "DD": "development & design",
+    "DI": "digital identity", "E": "evaluate", "HS": "hardware & software", "IC": "impacts of computing",
+    "IP": "intellectual property", "NI": "networks & internet", "PSA": "problem solving & algorithms",
+    "RU": "responsible use", "SE": "safety & ethics", "SI": "social interactions", "T": "troubleshooting",
+}
+
+
+def _nd_computing(grade, code, domain):
+    match = re.fullmatch(r"(K|[1-9]|1[0-2])\.([A-Z]{1,3})(?:\.\d+)?", code)
+    if not match or match[1] != grade or match[2] not in _ND_DIGITAL:
+        return False
+    strand = match[2]
+    # A few grade headings have a displaced colon or omit the label entirely.
+    return (domain.startswith(_ND_DIGITAL[strand] + ":")
+            or (strand == "E" and domain.startswith("information sources can be evaluated for accuracy, currency,"))
+            or (strand == "NI" and domain.startswith("networks & internet networks: link "))
+            or (strand == "RU" and domain.startswith("responsible: use respect and dignity ")))
+
+
+def _minnesota_label(grade, rows):
+    """One bare number labels both a strand and a subsection, never a benchmark."""
+    headings = {"1": "Data Analysis", "2": "Spatial Reasoning", "3": "Patterns and Relationships"}
+    roots = [r for r in rows if r.get("code") == grade and not r.get("parent_id")]
+    sections = [r for r in rows if r.get("code") == grade and r.get("parent_id")]
+    if len(roots) != 1 or len(sections) != 1:
+        return False
+    root, section = roots[0], sections[0]
+    by_id = {r.get("standard_id"): r for r in rows}
+    parent = by_id.get(section.get("parent_id"))
+    if (not parent or not root.get("standard_id") or not section.get("standard_id")
+            or len(by_id) != len(rows) or parent.get("parent_id")
+            or any(r.get("grade_level") != grade or r.get("course_id") or r.get("teacher_id")
+                   or r.get("is_active", True) is not True for r in (root, parent, section))
+            or any(r.get("description") != headings[k] or r.get("domain") != headings[k]
+                   or r.get("code") != k for r, k in ((root, grade), (parent, str(int(grade) - 1))))
+            or section.get("domain") != parent.get("domain")):
+        return False
+    # Require the entire subsection and its separately coded child objectives.
+    children = [r for r in rows if r.get("parent_id") == section["standard_id"]]
+    prefix = f"{grade}.{parent['code']}.{grade}."
+    return (sorted(r.get("code") or "" for r in children) == [prefix + str(i) for i in range(1, 2 if grade == "2" else 5)]
+            and all(r.get("grade_level") == grade and r.get("description") and not r.get("course_id")
+                    and r.get("domain") == section["domain"] for r in children)
+            and sorted(r.get("code") or "" for r in rows if r.get("parent_id") == root["standard_id"])
+            == (["3", "4"] if grade == "2" else ["5", "6", "7"]))
+
+
+def _tennessee_biodiversity(rows):
+    """Expose the sole published 6.LS4 child only for the complete three-outline import."""
+    from src.lms_agents.tools.standards_sources import source_disagreement
+
+    group = [r for r in rows if _TN_BIODIVERSITY.fullmatch((r.get("code") or "").strip().upper())]
+    if (len(group) != 13 or len({r.get("standard_id") for r in group}) != 13
+            or len({r.get("framework_id") for r in rows}) != 1
+            or any(r.get("tier") != "state" or r.get("state_code") != "TN" or r.get("grade_level") != "6"
+                   or r.get("subject") != "Science" or not r.get("standard_id") or not r.get("framework_id")
+                   or r.get("uploaded_by") is not None or r.get("teacher_id") is not None
+                   or r.get("course_id") or r.get("is_active", True) is not True or source_disagreement(r)
+                   for r in group)):
+        return rows
+    parents = {r["standard_id"]: r for r in group if r.get("code") == "6.LS4" and not r.get("parent_id")}
+    strands = {}
+    bio = "Biological Change: Unity and Diversity"
+    for identity, parent in parents.items():
+        children = [r for r in rows if r.get("parent_id") == identity]
+        if (not children or parent.get("description") != parent.get("domain")
+                or sorted(c.get("code") or "" for c in children) != [f"6.LS4.{i+1}" for i in range(len(children))]
+                or any(c not in group or c.get("domain") != parent.get("domain") for c in children)):
+            return rows
+        strands[len(children)] = (parent, children)
+    if (len(parents) != 3 or strands.keys() != {1, 2, 7} or strands[7][0]["domain"] != "Earth’s Systems"
+            or any(strands[i][0]["domain"] != bio for i in (1, 2))):
+        return rows
+    parent, children = strands[1]
+    if not published_science_leaf(parent, children[0], children):
+        return rows
+    leaves = {r["standard_id"] for r in group} - parents.keys()
+    if any(r.get("parent_id") in leaves for r in rows):
+        return rows
+    # Keep the correct strand as context, with no selectable heading. The
+    # competing documents are left untouched in storage and saved references.
+    return [({**r, "code": ""} if r is parent else r) for r in rows
+            if r not in group or r is parent or r is children[0]]
+
+
 def excluded_reason(row, grade=None):
     if row.get("tier") != "state" or row.get("uploaded_by") is not None or not row.get("state_code"):
         return None
@@ -415,6 +517,9 @@ def excluded_reason(row, grade=None):
         return "other_subject_rows"
     if (state == "VT" and code.startswith("H&SS") and domain in {
             "civics, government and society", "physical and cultural geography", "history", "inquiry", "economics"}):
+        return "other_subject_rows"
+    if (state == "ND" and not row.get("course_id") and not row.get("teacher_id")
+            and _nd_computing(grade_key, code, domain)):
         return "other_subject_rows"
     if (state == "MO" and (_COMPUTING.fullmatch(domain) or domain == "networks & the internet")
             and re.fullmatch(r"(?:[K1-8]|3-5|6-8|9-12)\.(?:AP|CS|DA|IC|NI)\.[A-Z]+\.\d{2}", code)):
@@ -678,6 +783,8 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
     if (state, subject) == ("VA", "Math") and not patterns:
         from src.lms_agents.tools.virginia_math_scope import secondary_rows
         kept = secondary_rows(grade, kept, counts)
+    if (state, grade_label(grade), subject) == ("TN", "6", "Science"):
+        kept = _tennessee_biodiversity(kept)
     if (state, subject) == ("IA", "Science"):
         from src.lms_agents.tools.iowa_science_scope import core_rows as iowa_core_rows
         kept = iowa_core_rows(grade, kept, counts)

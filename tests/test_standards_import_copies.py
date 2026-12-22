@@ -15,6 +15,26 @@ def _group(scope):
             for i, (domain, literal, body) in enumerate(copies._COPIES[scope])]
     if state in {"IA", "SC", "MI"}:
         rows[0]["parent_id"] = "1"
+    if state == "LA":
+        for child in rows[:]:
+            cluster = child["code"].rsplit(".", 1)[0]
+            child["parent_id"] = cluster
+            rows.append(dict(child, parent_id=None, code=cluster, standard_id=cluster, description="A heading."))
+    if state == "WY":
+        for i, row in enumerate(rows[:]):
+            root = f"root{i}"
+            row["parent_id"] = root
+            rows.append(dict(row, code="[0]", description=row["domain"], standard_id=root, parent_id=None))
+            child = row["code"] + ".4"
+            rows.append(dict(row, code=child, standard_id=f"c{i}", parent_id=str(i), description="Factors."))
+            if i < 2:
+                for marker in "ABCD":
+                    rows.append(dict(row, code=child + "." + marker, standard_id=str(i) + marker,
+                                     parent_id=f"c{i}", description="Task " + marker))
+            if i == 1:
+                for marker in ("Ad", "Ba", "BeB", "P"):
+                    rows.append(dict(row, code=child + "." + marker, standard_id="rank" + marker,
+                                     parent_id=str(i), description="Level " + marker))
     if state == "DC":
         counts = {"9": (8, 4), "10": (8, 5), "11": (10, 6), "12": (6, 3)}
         for parent, size in enumerate(counts[band]):
@@ -61,7 +81,8 @@ def test_unexpected_copies_and_private_content_never_qualify(scope, monkeypatch)
     for changed in ({"description": rows[1]["description"] + " Changed."}, {"tier": "custom"},
                     {"state_code": "XX"}, {"framework_id": "other"}, {"domain": "unrelated"},
                     {"subject": "Science"}, {"grade_level": "K-12"}, {"course_id": "class"},
-                    {"uploaded_by": "teacher"}, {"standard_id": "0"}):
+                    {"uploaded_by": "teacher"}, {"teacher_id": "teacher"}, {"is_active": False},
+                    {"standard_id": "0"}):
         assert not eligible([rows[0], dict(rows[1], **changed), *rows[2:]])
     monkeypatch.setattr(copies, "source_disagreement", lambda row: row["standard_id"] == "1")
     assert not eligible(rows)
@@ -109,6 +130,50 @@ def test_alternate_spelling_cannot_borrow_the_selected_import(monkeypatch):
     result = resolve_standard_rows(cursor, ["CCSS.Math.Content.1.MD.A"], teacher_id="example",
                                    state_code="ID", grade="1", subject="Math")
     assert result == {}
+
+
+@pytest.mark.parametrize("grade,key", [("2", "2.OA.B.2"), ("6", "6.NS.B.4"), ("8", "8.F.A.3")])
+def test_louisiana_import_excerpts_are_bound_to_the_complete_grade_list(grade, key, monkeypatch):
+    from dataclasses import replace
+    from src.lms_agents.tools.standards_sources import SOURCE_HOLDS
+
+    scope = "LA", grade, "Math", key
+    rows = _group(scope)
+    state, alternate, parent, other_parent = rows
+    pub = copies.PUBLICATIONS["la-math-2017"]
+    assert copies.wording_digest(state["description"]) != pub.wording[grade][key]
+    monkeypatch.setattr(curriculum_units, "_fetch_rows", lambda *a, **kw: rows)
+    cur = Mock()
+    cur.fetchall.return_value = [state, alternate]
+
+    def lookup():
+        return resolve_standard_rows(cur, [key, alternate["code"]], teacher_id="test",
+                                     state_code="LA", grade=grade, subject="Math")
+
+    found = lookup()
+    assert set(found) == {key} and found[key]["description"] == state["description"]
+    for change in ({"course_id": "other"}, {"grade_level": "K-8"}, {"framework_id": "two"},
+                   {"domain": "other"}, {"description": ""}, {"code": other_parent["code"]}):
+        _assert_unusable(scope, [state, alternate, dict(parent, **change), other_parent])
+    _assert_unusable(scope, [state, alternate, parent])
+    _assert_unusable(scope, [dict(state, description=state["description"][:-2] + "."), *rows[1:]])
+    _assert_unusable(scope, rows + [dict(state, code=key + ".a", standard_id="child", parent_id="0")])
+
+    # Even a recognizable prefix cannot win if the edition, note/example,
+    # adoption, grade mapping or source hold changes.
+    revised_text = copies.wording_digest(state["description"] + " Example.")
+    revised = {**pub.wording, grade: {**pub.wording[grade], key: revised_text}}
+    for changes in ({"wording": revised}, {"sha256": "0" * 64}, {"edition": "future"},
+                    {"codes": {**pub.codes, "11": frozenset([key])}}):
+        with monkeypatch.context() as patch:
+            patch.setitem(copies.PUBLICATIONS, "la-math-2017", replace(pub, **changes))
+            assert not copies.import_choices(*scope[:3], rows, [key])
+    with monkeypatch.context() as patch:
+        patch.delitem(copies.REFERENCE, scope[:3])
+        _assert_unusable(scope, rows)
+    monkeypatch.setitem(SOURCE_HOLDS, "la-math-2017", {key})
+    _assert_unusable(scope, rows)
+    assert lookup() == {}
 
 
 def test_louisiana_only_projects_complete_lettered_statement(monkeypatch):
@@ -187,3 +252,12 @@ def test_louisiana_print_forms_preserve_values_and_exact_spelling(code, statemen
     assert match(dict(row, description=statement + " 7")) is None
     assert match(dict(row, description=statement.replace("35", "36") + "!")) is None
     assert match(dict(row, course_id="different")) is None
+
+
+def test_wyoming_matching_objectives_require_identical_parts_and_complete_assessment_ladder():
+    scope = ("WY", "4", "Math", "4.OA.B")
+    rows = _group(scope)
+    for ident, change in [("rankP", {"code": "4.OA.B.4.Other"}), ("1B", {"description": "Changed"}),
+                          ("1C", {"course_id": "local"}), ("root0", {"framework_id": "other"})]:
+        modified = [dict(row, **change) if row["standard_id"] == ident else row for row in rows]
+        assert not copies.import_choices(*scope[:3], modified, [scope[3]])

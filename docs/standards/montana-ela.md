@@ -18,4 +18,4 @@ The reader includes the ELA sections. The separate history, science and technica
 
 No list here passes on a state spot check. The 75 held codes cover 86 of 417 grade placements. Confirm the text and identifiers with OPI before releasing disputed positions. Compare the complete list before any per-list approval.
 
-Two source files remain outside the index. The [kindergarten book](https://opifiles.mt.gov/Portals/182/Page%20Files/K-12%20Content%20Standards%20&%20Revision/ELA/MCS-ELA-Kindergarten.pdf#page=5) prints two different statements as RI.K.2. The [grades 9–10 book](https://opifiles.mt.gov/Portals/182/Page%20Files/K-12%20Content%20Standards%20&%20Revision/ELA/MCS-ELA-9-10th.pdf#page=7) leaves the Range of Writing statement without a printed identifier. Do not synthesize codes or merge those statements.
+See [kindergarten and grades 9–10](montana-ela-comparison.md) for the three additional lists. Their comparisons require both the grade book and the combined guide. Each has separate holds.
