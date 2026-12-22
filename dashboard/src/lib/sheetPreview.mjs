@@ -24,9 +24,14 @@ export function changeZoom(current, fit, action) {
 
 // These shortcuts only apply while focus is in this preview. Leave browser zoom
 // and any editable response field inside the document to their normal handlers.
-export function previewKey(event) {
+export function previewKey(event, { expanded = false, pageCount = 0 } = {}) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || event.isComposing
       || event.target?.isContentEditable || event.target?.closest?.('input, select, textarea')) return null;
+  if (expanded && event.key === 'Escape') return 'exit';
+  if (expanded && pageCount > 1 && !event.shiftKey) {
+    if (event.key === 'ArrowLeft') return 'previous';
+    if (event.key === 'ArrowRight') return 'next';
+  }
   switch (event.key) {
     case '+':
     case '=': return 'in';

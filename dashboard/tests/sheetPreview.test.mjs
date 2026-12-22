@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changeZoom, fitPercent, maxZoom, previewKey, previewPage, previewPageTop, zoomOptions } from '../src/lib/sheetPreview.mjs';
+import {
+  changeZoom, fitPercent, maxZoom, previewKey, previewPage, previewPageTop, zoomOptions,
+} from '../src/lib/sheetPreview.mjs';
 
 test('Fit never crops the right edge or enlarges a page beyond its original size', () => {
   for (const width of [244, 320, 375, 420, 768, 836, 1024]) {
@@ -81,4 +83,24 @@ test('a page jump uses measured starts, keeps the first margin and ignores stale
   assert.equal(previewPageTop(starts, 2), 620.5);
   assert.equal(previewPageTop(starts, 1), 0);
   for (const invalid of [0, 5, 1.5, NaN]) assert.equal(previewPageTop(starts, invalid), null);
+});
+
+test('only an expanded sheet gets keyboard page turns, leaving inputs and native shortcuts alone', () => {
+  const packet = { expanded: true, pageCount: 4 };
+  assert.equal(previewKey({ key: 'Escape' }, packet), 'exit');
+  assert.equal(previewKey({ key: 'Escape' }, { expanded: true }), 'exit');
+  assert.equal(previewKey({ key: 'Escape', defaultPrevented: true }, packet), null);
+  for (const [key, action] of [['ArrowLeft', 'previous'], ['ArrowRight', 'next']]) {
+    assert.equal(previewKey({ key }, packet), action);
+    assert.equal(previewKey({ key }, { expanded: true, pageCount: 1 }), null);
+    for (const flag of ['shiftKey', 'altKey', 'ctrlKey', 'metaKey', 'defaultPrevented', 'isComposing']) {
+      assert.equal(previewKey({ key, [flag]: true }, packet), null);
+    }
+    assert.equal(previewKey({ key, target: { isContentEditable: true } }, packet), null);
+    assert.equal(previewKey({ key, target: { closest: () => ({}) } }, packet), null);
+  }
+  for (const key of ['Tab', 'PageUp', 'PageDown', 'ArrowDown', 'ArrowUp']) {
+    assert.equal(previewKey({ key }, packet), null);
+  }
+  assert.equal(previewKey({ key: '+', shiftKey: true }, packet), 'in');
 });
