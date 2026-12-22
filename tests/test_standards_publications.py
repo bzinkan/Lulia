@@ -93,8 +93,8 @@ def test_audit_compares_all_indexed_cells_without_counting_national_rows_as_stat
     monkeypatch.setattr(audit, "catalog", lambda candidate: iter(rows))
     assert audit.main(["--database", "--summary", "--publications"]) == 0
     assert json.loads(capsys.readouterr().out) == {
-        "indexed_grade_subjects": 1961, "unindexed_grade_subjects": 691,
-        "indexed_wording_lists": 1961, "matching_wording_lists": 0,
+        "indexed_grade_subjects": 1965, "unindexed_grade_subjects": 687,
+        "indexed_wording_lists": 1965, "matching_wording_lists": 0,
         "matching_code_lists": 1, "verified_catalogs": 0, "spot_checked_catalogs": 0}
 
 
@@ -121,14 +121,14 @@ def test_source_gaps_cover_only_the_unindexed_matrix_without_reading_a_catalog(m
     monkeypatch.setattr(audit, "reviews", lambda: pytest.fail("No catalog receipts for the source index"))
     assert audit.main(["--source-gaps"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["indexed_grade_subjects"] == 1961
-    assert report["unindexed_grade_subjects"] == 691
-    assert report["by_subject"] == {"ELA": 128, "Math": 240, "Science": 121, "Social Studies": 202}
+    assert report["indexed_grade_subjects"] == 1965
+    assert report["unindexed_grade_subjects"] == 687
+    assert report["by_subject"] == {"ELA": 124, "Math": 240, "Science": 121, "Social Studies": 202}
     assert report["catalog_inspected"] is False and "by_catalog" not in report
     groups = report["gaps"]
     assert all(set(group) == {"state", "subject", "grades"} for group in groups)
     gaps = [(g["state"], grade, g["subject"]) for g in groups for grade in g["grades"]]
-    assert len(gaps) == len(set(gaps)) == 691 and set(gaps).isdisjoint(REFERENCE)
+    assert len(gaps) == len(set(gaps)) == 687 and set(gaps).isdisjoint(REFERENCE)
     assert sum(state == "DC" for state, _, _ in gaps) == 4
     assert [g for g in groups if g["state"] == "OH" and g["subject"] == "Math"] == [
         {"state": "OH", "subject": "Math", "grades": ["9", "10", "11", "12"]}]
@@ -151,7 +151,7 @@ def test_source_gap_fixture_separates_local_rows_fallback_conflicts_and_unavaila
     assert audit.main(["--source-gaps", "--fixture", str(path), "--require-verified"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["catalog_inspected"] is True and report["excluded_state_rows"] == 1
-    assert report["by_catalog"]["state"] == 2 and sum(report["by_catalog"].values()) == 691
+    assert report["by_catalog"]["state"] == 2 and sum(report["by_catalog"].values()) == 687
     grouped = {(g["catalog"], g["status"]): g["grades"] for g in report["gaps"]
                if g["state"] == "VA" and g["subject"] == "ELA"}
     assert grouped == {("state", "unverified"): ["3"], ("state", "ambiguous"): ["4"],
@@ -170,3 +170,34 @@ def test_grade_labels_are_not_iterated_as_individual_digits():
     assert normalize_grade("9-HigherEducation") == "9-HigherEducation"
     assert normalize_grade("1-Adult").startswith("Level ")
     assert normalize_grade("7-3").startswith("Levels ")
+
+
+def test_washington_draft_is_disclosed_only_for_the_imported_science_item():
+    from src.lms_agents.tools.standards_sources import comparison
+
+    code = "3.ESE.1-1"
+    review = comparison("WA", "3", "Science", [code])
+    assert "2024 draft" in review["transition"] and "2028" in review["transition"]
+    assert review["matched"] == 0 and review["unexpected"] == [code]
+    assert "draft" not in comparison("WA", "3", "Science", [])["transition"]
+    assert "draft" not in comparison("WA", "4", "Science", [code])["transition"]
+
+
+def test_mississippi_repeated_printed_codes_require_review_on_both_tables():
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, comparison, source_disagreement
+
+    printed = PUBLICATIONS["ms-ela-2025"]
+    result = comparison("MS", "K", "ELA", printed.codes["K"])
+    assert result["expected"] == result["matched"] == 39
+    assert result["source_review"] == ["RL.K.7", "RL.K.8", "RL.K.9"]
+    assert result["guidance_url"] == printed.url + "#page=29"
+    assert "source_review" not in comparison("MS", "1", "ELA", [])
+    row = dict(tier="state", state_code="MS", subject="ELA", grade_level="K")
+    for n in (7, 8, 9):
+        assert f"RI.K.{n}" not in printed.codes["K"]
+        for name in (f"RL.K.{n}", f"CCSS.ELA-Literacy.RL.K.{n}", f"rl.k.{n}.a"):
+            assert source_disagreement(dict(row, code=name))
+            assert not source_disagreement(dict(row, code=name, tier="national"))
+            assert not source_disagreement(dict(row, code=name, uploaded_by="teacher"))
+    for name in ("RL.K.10", "RL.K.70", "RL.1.7", "RI.K.7"):
+        assert not source_disagreement(dict(row, code=name))

@@ -60,7 +60,7 @@ def test_pinned_scope_and_exclusions():
         "hi-ccss-math-2010": 385,
         "nm-ccss-math-2010": 385,
         "ar-social-2022": 360,
-        "or-ela-2019": 557,
+        "or-ela-2019": 557, "or-ela-high-2019": 74,
         "or-hs-math-2021": 55,
         "wa-ela-2026": 275,
         "wy-math-2023": 141,
@@ -100,7 +100,7 @@ def test_pinned_scope_and_exclusions():
         "nc-ela-2017": 415, "ok-ela-2021": 732,
         "al-science-2023": 122, "la-science-2017": 126, "la-ela-2016": 455, "la-social-2022": 186,
         "ks-ela-vertical-2025": 497, "ks-math-2025": 227, "nd-math-2023": 359,
-        "ma-ela-2017": 460, "ma-math-2017": 230, "ri-ela-2021": 418, "ri-math-2021": 230, "ms-ela-2025": 496,
+        "ma-ela-2017": 460, "ma-math-2017": 230, "ri-ela-2021": 461, "ri-math-2021": 230, "ms-ela-2025": 535,
         "in-math-2023-k": 15, "in-math-2023-1": 15, "in-math-2023-2": 20,
         "in-math-2023-3": 24, "in-math-2023-4": 25, "in-math-2023-5": 23,
         "in-math-2023-6": 25, "in-math-2023-7": 24, "in-math-2023-8": 20,
@@ -517,12 +517,11 @@ def test_michigan_keeps_wrapped_local_identifier_and_detects_conflicting_repeate
 
 
 def test_explicit_grade_placements_and_publication_gaps():
-    assert len(REFERENCE) == 1961
+    assert len(REFERENCE) == 1965
     assert len({s for s, _, _ in REFERENCE}) == 48
-    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 84822
-    for state, grade, subject in [("KS", "9", "Math"), ("RI", "2", "ELA"),
-                                  ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math"),
-                                  ("MS", "K", "ELA")]:
+    assert sum(len(hashes) for p in PUBLICATIONS.values() for hashes in (p.wording or {}).values()) == 85052
+    for state, grade, subject in [("KS", "9", "Math"),
+                                  ("AL", "9", "Science"), ("LA", "9", "Social Studies"), ("MA", "9", "Math")]:
         assert (state, grade, subject) not in REFERENCE
     for state in ("NC", "OK"):
         assert comparison(state, "8", "ELA", [])["wording_available"]

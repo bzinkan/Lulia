@@ -108,8 +108,9 @@ export default function OwnStandards({ classId, className, version, onOpen, onMa
         <FileUp className="w-9 h-9 mx-auto mb-3" style={{ color: 'var(--coral)' }} aria-hidden="true" />
         <h2 className="font-serif text-[22px] mb-2" style={{ color: 'var(--text-dark)' }}>Your own standards</h2>
         <p className="text-[14px] mb-5 max-w-md mx-auto" style={{ color: 'var(--text-mid)' }}>
-          Upload your school’s or diocese’s list (PDF, Word, text or JSON) and Lulia keeps every standard in it, with its code and wording.
-          Only you can see them.
+          For {className || 'this class'}, use your school’s or district’s list with codes, wording, grade and subject.
+          Leave out student information. Your uploads are private to you and can appear in other matching classes.
+          Choose a PDF, DOCX, text or JSON file.
         </p>
         {uploader}
       </div>

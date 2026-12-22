@@ -290,6 +290,54 @@ def _geometry_copy(grade, key, group, rows, expected):
     return str(copies["9-12" if specific.startswith(":") else grade]["standard_id"])
 
 
+# The Washington import gave the parent its first child's code. This
+# describes an imported hierarchy, never a match to the current edition.
+# See docs/standards/washington-grade-3-science.md for the draft crosswalk.
+_WA_ESE = ("WA", "3", "Science", "3.ESE.1-1")
+# Exact wording fingerprints identify the nodes without relying on row
+# order, persisted IDs, or a shared phrase in the priority and its leaves.
+_WA_OUTLINE = (
+    # code, index of parent, wording_digest in the unverified state import
+    ("[0]", None, "39c22bf5239532fdcc6797c7258290bcf27a92fe48e11de2d0d1b17aabbee258"),
+    ("[1]", 0, "1abb45486078e01b8ed0c3ee7fa77ad1c0fae35ffa5c2461eb8998fbcd53c712"),
+    ("3.ESE.1-1", 1, "633445df040ee96d78962260b3970af7b71ec333386ab368d100448e31bd2397"),
+    ("3.ESE.1-1", 2, "88fcb8125f4ad66e0bb52d541e21dad640f3d0ff52e5e9eb988b478431acfaef"),
+    ("3.ESE.1-2", 2, "a64be324586d024332a7a91cdb7196c372fbd8ff5cd232781d9343cf312a5963"),
+    ("3.ESE.1-3", 2, "5f91ef6af44fe403a384081340fe02eb5ca3761ca8bb9c8f0ad5b1cc186cd47c"),
+)
+
+
+def _washington_science_leaf(rows):
+    from src.lms_agents.tools.standards_match import code_key
+
+    edition = REFERENCE.get(_WA_ESE[:3])
+    source = PUBLICATIONS.get(edition)
+    if (edition != "wa-ngss-2013" or not source or source.state != "WA" or source.subject != "Science"
+            or not source.codes.get("3") or "WA.3.ESE.1" in source.codes["3"]):
+        return None
+    domain = "Environmental and Sustainability Education"
+    outline = [r for r in rows if r.get("domain") == domain]
+    if len(outline) != len(_WA_OUTLINE) or not (framework := outline[0].get("framework_id")):
+        return None
+    by_text = {wording_digest(r.get("description")): r for r in outline}
+    ids = [by_text.get(digest, {}).get("standard_id") for _, _, digest in _WA_OUTLINE]
+    if not all(ids) or len(set(ids)) != len(ids):
+        return None
+    for code, parent, digest in _WA_OUTLINE:
+        node = by_text[digest]
+        if (not _public(node, framework, "WA", "3", "Science") or node.get("code") != code
+                or node.get("parent_id") != (None if parent is None else ids[parent])
+                or code in source.codes["3"]):
+            return None
+    # A different domain must not mask another copy, a new child, or a
+    # corrected priority. Rerun normal reconciliation if the tree changes.
+    for row in rows:
+        if row.get("domain") != domain and (row.get("standard_id") in ids or row.get("parent_id") in ids
+                                            or code_key(row.get("code")).startswith(("3.ESE.", "WA.3.ESE."))):
+            return None
+    return str(ids[3])
+
+
 def _legacy_group(state, grade, subject, key):
     if subject != "Social Studies":
         return False
@@ -298,7 +346,8 @@ def _legacy_group(state, grade, subject, key):
 
 
 def import_context(state, grade, subject, key):
-    return ((state, grade, subject, key) in _MI_GEOMETRY
+    return ((state, grade, subject, key) == _WA_ESE
+            or (state, grade, subject, key) in _MI_GEOMETRY
             or _legacy_group(state, grade, subject, key)
             or (state, _band(state, grade), subject, key) in _COPIES)
 
@@ -608,6 +657,10 @@ def import_choices(state, grade, subject, rows, conflicts):
     band = _band(state, grade)
     choices = {}
     for key in conflicts:
+        if (state, grade, subject, key) == _WA_ESE:
+            if choice := _washington_science_leaf(rows):
+                choices[key] = choice
+            continue
         if geometry := _MI_GEOMETRY.get((state, grade, subject, key)):
             group = [r for r in rows if code_key(r.get("code")) == key]
             if choice := _geometry_copy(grade, key, group, rows, geometry):

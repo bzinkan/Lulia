@@ -71,6 +71,11 @@ function Curriculum() {
     window.history.replaceState(null, '', url);      // null so the router knows this address too
   }
 
+  function openMyStandards() {
+    setTab('own');
+    document.getElementById('curriculum-tab-own')?.focus();
+  }
+
   // What the bookmark saved for this class, for the HMH tab and its count.
   const [hmhKept, setHmh] = useState({ classId: null, shelf: null, error: '' });
   const hmh = hmhKept.classId === activeClassId ? hmhKept : { shelf: null, error: '' };
@@ -417,7 +422,7 @@ function Curriculum() {
             state={shownState} onSaved={() => { setMarks(n => n + 1); setPlanVersion(n => n + 1); }} />
         )}
         {tab === 'state' && (
-          <StateStandards key={activeClassId} classId={activeClassId} className={activeClass?.name} courseName={studioCourse ? activeClass.course_name : null} state={shownState} onState={pickState}
+          <StateStandards key={activeClassId} classId={activeClassId} className={activeClass?.name} courseName={studioCourse ? activeClass.course_name : null} state={shownState} onState={pickState} onOwn={openMyStandards}
             version={marks} onOpen={openPanel} onMark={setStandardTaught} marking={markingCode} />
         )}
       </div>

@@ -931,6 +931,10 @@ def statements(state, subject, url, body, *, topics=None, corrections=None, grad
         from scripts.standards_nm_ela import new_mexico_ela
 
         rows = new_mexico_ela(body, publisher)
+    elif (state, subject) == ("OR", "ELA") and url.endswith("/ODE_2019_ELA_Standards%20-%20Grade%20%28K12%29.pdf"):
+        from scripts.standards_oregon_courses import high_school_ela
+
+        rows = high_school_ela(body)
     elif (state, subject) == ("OR", "Social Studies"):
         from itertools import chain
         from scripts.standards_or_kindergarten import kindergarten

@@ -10,7 +10,7 @@ Spot checks can follow launch. The imported copy stays labeled until a separate 
 4. Click **Save progress** to pause, **Save blocked record** to report a problem or **Save passing record** after all 15 match. Keep the download. **Open saved record** resumes a review on another browser. Browser storage alone can be cleared.
 5. Give the saved file to the release maintainer for validation. There is no need to edit JSON or run SQL. A saved review never publishes content, bypasses an individual hold or changes a class.
 
-**Use the updated Kansas form.** The December 22 batch includes grade 6 ELA. The form now samples grade 3 social studies, grade 6 science and grade 12 ELA. The earlier Kansas digest fails validation. All other forms retain their identities. Keep W.6.10 on hold regardless of the sample result.
+**Use the latest Oregon and Rhode Island forms.** The updated Oregon form covers grade 3 ELA, grade 8 science and grade 11 mathematics. The Rhode Island form covers grade 1 ELA, grade 6 mathematics and grade 9 science. Earlier records for those two states have stale digests. The [comparison report](standards/december-reader-check.md) lists the individual holds. The latest Kansas form remains current and W.6.10 remains on hold.
 
 All 51 jurisdictions appear in the picker. The current snapshot has 41 eligible samples. Florida, Kentucky, Maryland, Michigan, Mississippi, Nebraska and South Dakota need broader coverage or individual review. Alaska, Arizona and Virginia have no staged batch. See [the download list](STANDARDS_DOWNLOADS.md). Do not substitute another state or repeat a subject to make up 15 checks.
 

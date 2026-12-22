@@ -336,6 +336,14 @@ def test_spot_check_locators_pinned_to_each_published_code():
             assert not tail or tail[0] >= start
             assert ".." not in part and not part.startswith("/")
     assert sum(len(g["codes"]) for g in index.values()) == 615
+    assert index["or-ela-2019"]["codes"]["3/3.L.2"] == ["", 43]
+    assert index["or-hs-math-2021"]["codes"]["11/HS.AFN.D.8"] == ["", 5]
+    assert index["or-science"]["codes"]["8/MS.LS1.3"] == ["Middle School", 28]
+    # Match the start of each sampled statement, even when its full
+    # identifier does not appear on the page.
+    assert index["ri-ela-2021"]["codes"]["1/W.1.2"] == ["", 15]
+    assert index["ri-math-2021"]["codes"]["6/6.EE.B.7"] == ["", 39]
+    assert index["ri-ngss-2013"]["codes"]["9/HS-LS1-6"] == ["", 81]
     # Page 40 mentions MS-PS1-5 in a note. The actual expectation starts on 42.
     assert index["ks-science"]["codes"]["6/MS-PS1-5"] == ["", 42]
     assert index["ks-ela-vertical-2025"]["codes"]["12/SL.11-12.1"] == ["", 45]

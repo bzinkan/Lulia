@@ -15,11 +15,11 @@ function SourceLink({ href, children }) {
   );
 }
 
-export function PublicationLinks({ review }) {
+export function PublicationLinks({ review, inCurriculum }) {
   const pages = reviewPages(review);
   return (
     <>
-      <StatePublication review={review} />
+      <StatePublication review={review} inCurriculum={inCurriculum} />
       {pages.length > 0 && (
         <details className="my-2 rounded-lg border border-amber-800/25 bg-[#fffaed] px-3 py-2 text-[#603910]">
           <summary className="cursor-pointer font-bold">Check grade and wording ({pages.length})</summary>
@@ -40,7 +40,7 @@ export function PublicationLinks({ review }) {
   );
 }
 
-function StatePublication({ review }) {
+function StatePublication({ review, inCurriculum }) {
   const details = publicationDetails(review);
   if (!details) {
     const guide = stateGuidance(review);
@@ -55,7 +55,7 @@ function StatePublication({ review }) {
           <p className="mt-2 rounded-lg bg-white/70 p-3">{guide.localRequest}</p>
           <p className="my-1.5">Fill in the course and year after copying. Lulia won’t send anything.</p>
           <CopyReferences text={guide.localRequest} label="Copy request for my school" success="Request copied." />
-          <SourceLink href={guide.localList}>View or upload the local list in My Standards</SourceLink>
+          {!inCurriculum && <SourceLink href={guide.localList}>View or upload the local list in My Standards</SourceLink>}
         </div>}
       </div>
     );
@@ -165,7 +165,7 @@ function CompareCodes({ review }) {
         <div className="mb-2 rounded-lg bg-[#edf2ec] p-2.5 text-emerald-950">
           {guide.preview ? (
             <p><strong>Read only · Awaiting review.</strong> Open a topic for the original wording.
-              Pin topics across searches to copy PDF links. Pins are temporary and don’t add codes to plans or mark anything taught.</p>
+              Pin topics across searches and copy their links before leaving. Pins don’t add codes to plans or mark anything taught.</p>
           ) : <p><strong>Read only.</strong> Open a code to see its PDF page. These codes can’t be added to a plan here.</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             <label className="min-w-0 flex-[2_1_12rem] font-bold">
@@ -285,14 +285,14 @@ function CompareCodes({ review }) {
   );
 }
 
-export default function StandardsCoverage({ review }) {
+export default function StandardsCoverage({ review, inCurriculum = false }) {
   const coverage = coverageLine(review);
   if (!coverage) return null;
   const summary = publicationLine(review);
   return (
     <div className="text-[13px] mt-1 space-y-1 leading-relaxed" style={{ color: 'var(--text-mid)' }}>
       <p>{coverage}</p>
-      <PublicationLinks review={review} />
+      <PublicationLinks review={review} inCurriculum={inCurriculum} />
       {summary && <p>{summary}</p>}
       <CompareCodes key={[review.key, review.publication?.id, review.status].join('/')} review={review} />
     </div>

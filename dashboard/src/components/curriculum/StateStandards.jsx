@@ -5,12 +5,12 @@ import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { latestFor } from '@/lib/latestFor.mjs';
 import StandardsCoverage from '@/components/StandardsCoverage';
-import { totalsLine } from '@/lib/standardsShelf.mjs';
+import { localListReason, totalsLine } from '@/lib/standardsShelf.mjs';
 import { stateName } from '@/lib/usStates';
 import StandardsList, { LoadState } from './StandardsList';
 
 /** `state` is the one to show; `onState` picks another, `version` changes after a taught mark anywhere. */
-export default function StateStandards({ classId, className, courseName, state, onState, version, onOpen, onMark, marking }) {
+export default function StateStandards({ classId, className, courseName, state, onState, onOwn, version, onOpen, onMark, marking }) {
   const key = `${classId}:${state || 'home'}`;
   const [kept, setKept] = useState({ key: undefined, data: null, error: false });
   const latest = useRef(null);
@@ -35,17 +35,33 @@ export default function StateStandards({ classId, className, courseName, state, 
   const data = kept.key === key ? kept.data : null;
   if (!data) return <LoadState error={kept.key === key && kept.error} onRetry={() => load()} what={`${state ? stateName(state) : 'your state'}’s standards`} />;
 
+  const reason = onOwn && !courseName && !kept.error ? localListReason(data) : '';
   const states = [...new Set([...data.states, data.home_state, data.state_code].filter(Boolean))].sort();
   return (
     <div className="space-y-4">
       <div className="rounded-card p-5 flex flex-wrap items-start justify-between gap-4" style={{ background: 'var(--warm-card)', border: '1px solid var(--border)' }}>
         <div className="min-w-0 flex-[1_1_18rem]">
-          <p className="text-[15px] font-bold" style={{ color: 'var(--text-dark)' }}>{totalsLine(data.totals) || `No standards for ${courseName || className || 'this class'}`}</p>
+          <p className="text-[15px] font-bold" style={{ color: 'var(--text-dark)' }}>{totalsLine(data.totals) || (reason === 'empty'
+            ? `No selectable state standards for ${className || 'this class'}`
+            : `No standards for ${courseName || className || 'this class'}`)}</p>
           <p className="text-[13px] mt-0.5" style={{ color: 'var(--text-mid)' }}>
             {[data.framework_name, data.subject && `${data.subject} ${data.class_grade}`].filter(Boolean).join(' · ')}
           </p>
-          <StandardsCoverage review={data.coverage} />
+          <StandardsCoverage review={data.coverage} inCurriculum />
           {data.note && <p className="text-[13px] mt-2 rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: 'var(--text-dark)' }}>{data.note}</p>}
+          {reason && (
+            <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-950/15 bg-[#edf2ec] p-3 text-[13px] leading-relaxed text-emerald-950">
+              <div className="min-w-0 flex-[1_1_16rem] break-words">
+                <strong>{reason === 'conflicts' ? 'All codes are on hold for automatic planning' : 'Have a list from your school?'}</strong>
+                <p>{reason === 'conflicts' && 'Compare the conflicting entries below. '}
+                  Check your uploads for {className || 'this class'} or add your school’s standards. Opening My Standards leaves your plan and taught marks unchanged.</p>
+              </div>
+              <button type="button" onClick={onOwn} aria-controls="curriculum-panel-own"
+                className="min-h-11 rounded-lg bg-emerald-900 px-3 py-2 font-bold text-white hover:bg-emerald-950 focus-visible:outline-offset-2">
+                Open My Standards
+              </button>
+            </div>
+          )}
           {data.home_state && data.state_code !== data.home_state && (
             <p className="text-[13px] mt-2" style={{ color: 'var(--text-mid)' }}>
               Looking at {stateName(data.state_code)}. Planning and sheets still follow {stateName(data.home_state)}.{' '}
