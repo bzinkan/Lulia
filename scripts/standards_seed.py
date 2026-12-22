@@ -96,6 +96,17 @@ def _check_set(cur, frameworks, states, candidates):
         raise SeedError("Every requested state needs an active public copy and all candidates must be inactive.")
 
 
+def require_pre_switch(cur, states):
+    # Version 2 carries exact public rows but no per-grade routing or teacher
+    # history. Never flatten a switched state into a new seed or restore the
+    # baseline on top of its successor.
+    cur.execute("""SELECT state_code FROM standards_frameworks
+                    WHERE tier='state' AND uploaded_by IS NULL AND state_code=ANY(%s)
+                      AND superseded_by IS NOT NULL ORDER BY state_code LIMIT 1""", (states,))
+    if row := cur.fetchone():
+        raise SeedError(f"{row[0]} already switched editions. Use the pre-switch staging copy for seeding.")
+
+
 def export_catalog(conn, directory: Path, states, candidates, sha256_of):
     """Use PostgreSQL binary COPY so real embeddings survive a round trip without text conversion."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -108,6 +119,7 @@ def export_catalog(conn, directory: Path, states, candidates, sha256_of):
         with conn.cursor() as cur:
             cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             manifest["format"] = _format(cur)
+            require_pre_switch(cur, states)
             predicate = cur.mogrify("""uploaded_by IS NULL AND (
                 (tier = 'national' AND is_active)
                 OR (tier = 'state' AND state_code = ANY(%s)
@@ -236,6 +248,7 @@ def _preserve_ohio(cur):
 def _install(cur, manifest):
     cur.execute("SET LOCAL lock_timeout = '5s'")
     cur.execute("LOCK TABLE standards_frameworks, standards IN SHARE ROW EXCLUSIVE MODE")
+    require_pre_switch(cur, manifest["states"])
     _check_set(cur, "_incoming_frameworks", manifest["states"], manifest["candidates"])
     cur.execute("""SELECT 1 FROM _incoming_frameworks f
                     WHERE NOT EXISTS (SELECT 1 FROM _incoming_rows s WHERE f.framework_id=s.framework_id)

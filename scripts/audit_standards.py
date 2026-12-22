@@ -12,6 +12,7 @@ import sys
 from src.lms_agents.tools.curriculum_units import clean_standards
 from src.lms_agents.tools.standards_recovery import has_misfiled_social, public_grade, social_copy
 from src.lms_agents.tools.grade_levels import grade_span
+from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_at
 from src.lms_agents.tools.standards_batches import matches_readback
 from src.lms_agents.tools.standards_coverage import conflicting_codes, coverage_for, read_reviews, reviews, state_selection
 from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, comparison, source_disagreement
@@ -32,19 +33,20 @@ def catalog(candidate=None):
         yield from catalog_rows(conn, candidate)
 
 
-def catalog_rows(conn, candidate):
+def catalog_rows(conn, candidate, *, current=None):
     from psycopg2.extras import RealDictCursor
 
     with conn.cursor(name="public_standards_audit", cursor_factory=RealDictCursor) as cur:
         cur.itersize = 2000
-        cur.execute("""
+        cur.execute(f"""
             SELECT s.standard_id::text, s.parent_id::text, s.code, s.description, s.grade_level,
-                   s.subject, s.domain, s.framework_id::text, f.state_code, f.name AS framework_name,
+                   s.subject, s.domain, s.catalog_grades, s.framework_id::text, f.state_code, f.name AS framework_name,
                    f.tier, s.embedding IS NOT NULL AS embedded
               FROM standards s JOIN standards_frameworks f ON f.framework_id=s.framework_id
-             WHERE f.uploaded_by IS NULL AND ((%s::uuid IS NULL AND f.is_active AND f.tier IN ('state','national'))
-                    OR (f.framework_id = %s::uuid AND f.tier = 'state' AND NOT f.is_active))
-             ORDER BY f.tier, f.state_code, s.subject, s.code, s.standard_id""", (candidate, candidate))
+             WHERE f.uploaded_by IS NULL AND ((%s::uuid IS NULL AND {CURRENT_SQL} AND f.tier IN ('state','national'))
+                    OR (f.framework_id = %s::uuid AND f.tier = 'state' AND NOT f.is_active AND f.superseded_by IS NULL))
+               AND (%s::uuid IS NULL OR f.framework_id = %s::uuid)
+             ORDER BY f.tier, f.state_code, s.subject, s.code, s.standard_id""", (candidate, candidate, current, current))
         yield from cur
 
 
@@ -136,7 +138,8 @@ def inventory(rows, receipts=None, *, include_codes=False):
             if not grades:
                 unassigned[label or "unspecified"] += 1
             for grade in grades:
-                by_grade[grade].append(row)
+                if visible_at(row, grade):
+                    by_grade[grade].append(row)
         if unassigned:
             other.append({"state": state, "subject": subject, "grade_labels": dict(unassigned)})
         for grade, group_rows in by_grade.items():

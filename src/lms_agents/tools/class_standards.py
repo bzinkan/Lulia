@@ -164,10 +164,13 @@ def _known(cur, class_id: str, info: dict, code: str) -> bool:
         )
         if cur.fetchone():
             return True
+    from src.lms_agents.tools.standards_switch import CURRENT_SQL
     subject = standards_subject(info.get("subject")) or ""
     cur.execute(
         f"""SELECT 1 FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
-             WHERE f.is_active = true AND {OWN_STANDARDS_SQL} AND s.subject ILIKE %s AND s.code = %s LIMIT 1""",
+             WHERE {CURRENT_SQL} AND {OWN_STANDARDS_SQL}
+               AND (s.catalog_grades IS NULL OR s.catalog_grades > 0 OR f.superseded_by IS NOT NULL)
+               AND s.subject ILIKE %s AND s.code = %s LIMIT 1""",
         (str(info["teacher_id"]), subject, code),
     )
     if cur.fetchone() is not None:

@@ -241,14 +241,15 @@ def _with_parts(cur, catalog: dict) -> dict:
     if not chosen:
         return {**catalog, "standards": standards}
 
+    from src.lms_agents.tools.standards_switch import CURRENT_SQL
     cur.execute(
-        """SELECT p.standard_id::text AS parent_id, p.framework_id::text AS framework_id, f.tier,
+        f"""SELECT p.standard_id::text AS parent_id, p.framework_id::text AS framework_id, f.tier,
                   p.code, p.grade_level, p.description, c.code AS part, c.description AS detail
              FROM standards p JOIN standards_frameworks f ON f.framework_id = p.framework_id
              JOIN standards c ON c.parent_id = p.standard_id AND c.framework_id = p.framework_id
                              AND c.subject = p.subject AND c.grade_level = p.grade_level
             WHERE p.standard_id = ANY(%s::uuid[]) AND p.subject = %s
-              AND f.is_active AND f.uploaded_by IS NULL
+              AND {CURRENT_SQL} AND f.uploaded_by IS NULL
               AND ((f.tier = 'state' AND f.state_code = %s) OR f.tier = 'national')
               AND c.code ~ '[.][a-z]$' AND left(c.code, -2) = p.code
             ORDER BY p.standard_id, c.code""",

@@ -282,3 +282,68 @@ def test_duplicate_code_results_do_not_hide_failed_sample(tmp_path):
                     encoding="utf-8")
     with pytest.raises(ValueError, match="Duplicate key"):
         coverage.read_reviews(path)
+
+
+@pytest.mark.parametrize("change", ["pass", "fail", "incomplete", "stale", "other", "integer"])
+def test_offline_review_import_preserves_other_receipts(staged, tmp_path, change):
+    from scripts.standards_spot_checks import import_record
+    from src.lms_agents.tools.standards_batches import valid_sample
+
+    assert valid_sample("AK", spot.pending_record(*staged), pending=True)
+    data = _receipts(staged)
+    record = data["state_batches"]["AK"]
+    record["reviewer"] = "Brian"
+    assert not valid_sample("AK", record, pending=True)
+    choices = next(iter(record["samples"].values()))["codes"]
+    if change in {"integer", "fail", "incomplete"}:
+        choices[next(iter(choices))] = {"integer": 1, "fail": False, "incomplete": None}[change]
+    elif change == "stale":
+        record["digest"] = "0" * 64
+    elif change == "other":
+        record["reviewer"] = "Someone else"
+    current = tmp_path / "config.json"
+    prior = {"state_batches": {"UT": {"unrelated": True}}, "XX/1/Math": {"untouched": 1}}
+    current.write_text(json.dumps(prior))
+    saved = tmp_path / "record.json"
+    saved.write_text(json.dumps(data))
+    if change in {"pass", "fail"}:
+        assert import_record(saved, current) == ("AK", "passed" if change == "pass" else "blocked")
+        assert json.loads(current.read_text()) == prior
+        import_record(saved, current, apply=True)
+        prior["state_batches"]["AK"] = record
+        report = _audit(staged[2], json.loads(current.read_text()))
+        assert bool(report.get("blocked_batches")) == (change == "fail")
+    else:
+        with pytest.raises(ValueError):
+            import_record(saved, current, apply=True)
+    assert json.loads(current.read_text()) == prior
+
+
+def test_spot_check_locators_pinned_to_each_published_code():
+    from scripts import standards_spot_checks as desk
+
+    index = json.loads((desk.HERE / "standards_sample_pages.json").read_text("utf8"))
+    for name, group in index.items():
+        pub = sources.PUBLICATIONS[name]
+        assert group["sha256"] == pub.sha256
+        if "companion" in group:
+            assert group["companion"] == pub.companion_sha256
+        for key, (part, start, *tail) in group["codes"].items():
+            grade, code = key.split("/", 1)
+            assert code in pub.codes[grade]
+            assert isinstance(part, str) and isinstance(start, int)
+            assert start > 0 or part == "Connecticut core"
+            assert not tail or tail[0] >= start
+            assert ".." not in part and not part.startswith("/")
+    assert sum(len(g["codes"]) for g in index.values()) == 615
+
+
+def test_source_excerpts_escape_original_content_and_reject_missing_row(tmp_path):
+    from scripts import standards_spot_checks as desk
+
+    spec = [("Line", [2], "anchor", {"printed_code": "x"})]
+    desk._passages(tmp_path, "source.txt", b"first\n<script>tag</script>", spec)
+    page = next(tmp_path.glob("*.html")).read_text()
+    assert "&lt;script&gt;" in page and "<script>" not in page and 'id="anchor"' in page
+    with pytest.raises(ValueError, match="Missing"):
+        desk._passages(tmp_path, "source.txt", b"first", spec)

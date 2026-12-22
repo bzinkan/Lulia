@@ -1129,6 +1129,7 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
         except Exception:
             teacher_state = None
 
+    from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_sql
     _COLS = ("s.code, s.description, s.grade_level, s.subject, "
              "s.domain, f.name AS framework_name, f.tier, f.state_code")
     # The teacher's three-tier scope + an ordering that prefers custom, then
@@ -1150,7 +1151,8 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
             for ref in work_order["catalog_standards"]:
                 cur.execute(
                     f"SELECT {_COLS}, s.standard_id::text, f.framework_id::text FROM standards s "
-                    f"JOIN standards_frameworks f USING (framework_id) WHERE f.is_active AND {_SCOPE} "
+                    f"JOIN standards_frameworks f USING (framework_id) WHERE {CURRENT_SQL} AND {_SCOPE} "
+                    "AND (s.catalog_grades IS NULL OR s.catalog_grades > 0 OR f.superseded_by IS NOT NULL) "
                     "AND s.standard_id = %(sid)s::uuid AND f.framework_id = %(fid)s::uuid",
                     {"tid": teacher_id, "state": teacher_state, "sid": ref["standard_id"], "fid": ref["framework_id"]},
                 )
@@ -1248,8 +1250,8 @@ def run_curriculum_agent(client: OpenAIMessagesClient, work_order: dict) -> dict
             cur.execute(
                 f"SELECT {_COLS} FROM standards s "
                 f"JOIN standards_frameworks f ON s.framework_id=f.framework_id "
-                f"WHERE {_gns} "
-                f"AND f.is_active = true AND {_SCOPE} "
+                f"WHERE {_gns} AND {visible_sql(grade)} "
+                f"AND {CURRENT_SQL} AND {_SCOPE} "
                 f"ORDER BY {_ORDER} LIMIT 20",
                 {"subj": standards_subject(subject), **_gnd, "tid": teacher_id, "state": teacher_state},
             )

@@ -34,6 +34,7 @@ from typing import Any, Optional
 
 from src.lms_agents.tools.standards_recovery import has_social_import, public_grade, social_copy
 from src.lms_agents.tools.grade_levels import grade_overlap_sql, grade_to_int
+from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_at, visible_sql
 
 log = logging.getLogger(__name__)
 
@@ -88,9 +89,9 @@ def resolve_standard_rows(
     extra = "OR (f.tier = 'state' AND s.subject = 'Science')" if recover_social else ""
     cur.execute(
         f"""SELECT s.standard_id::text, s.framework_id::text, s.code, s.description, s.grade_level,
-                   s.subject, s.domain, f.name AS framework_name, f.tier, f.state_code
+                   s.subject, s.domain, s.catalog_grades, f.name AS framework_name, f.tier, f.state_code
               FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
-             WHERE {CODE_KEY_SQL} = ANY(%s) AND f.is_active
+             WHERE {CODE_KEY_SQL} = ANY(%s) AND {CURRENT_SQL}
                AND ((f.uploaded_by IS NULL AND (f.tier = 'national' OR (f.tier = 'state' AND f.state_code = %s)))
                     OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
                AND btrim(s.description) <> ''
@@ -116,6 +117,9 @@ def resolve_standard_rows(
             continue
         fit = (not grade or (not label and row["tier"] == "custom")
                or (label and grade_fits(label, grade_label(grade))))
+        if row.get("catalog_grades") == 0 or (fit and grade and not visible_at(row, grade)):
+            continue
+        row.pop("catalog_grades", None)
         if not fit and not allow_other_grade:
             continue
         rank = (not fit, {"custom": 0, "state": 1, "national": 2}[row["tier"]])
@@ -341,7 +345,7 @@ def rank_topic_candidates(
     stems = match_stems(topic)
     patterns = [like_param(s) for s in stems]
 
-    conditions = ["f.is_active = true", "(f.tier = 'custom' OR f.uploaded_by IS NULL)"]
+    conditions = [CURRENT_SQL, "(f.tier = 'custom' OR f.uploaded_by IS NULL)", visible_sql(grade)]
     where_params: list = []
     subject = standards_subject(subject)
     if subject:
@@ -419,7 +423,7 @@ def rank_topic_candidates(
                        ({hits_sql}) AS hits
                 FROM (
                     SELECT st.standard_id, st.framework_id, st.code, st.description,
-                           st.domain, st.subject, st.grade_level,
+                           st.domain, st.subject, st.grade_level, st.catalog_grades,
                            lower(coalesce(st.description, '') || ' ' || coalesce(st.code, '')
                              || ' ' || coalesce(st.domain, '')) AS hay
                     FROM standards st

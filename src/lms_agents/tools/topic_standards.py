@@ -106,13 +106,14 @@ def find_typed(cur: Any, codes: list[str], *, state_code: Optional[str], subject
     """{code as typed: its row} for the codes the teacher's state, the national lists or the teacher's own uploads have."""
     if not codes:
         return {}
+    from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_sql
     by_code = {c: _keys(c, state_code, subject) for c in codes}
     every = sorted({k for keys in by_code.values() for k in keys})
     cur.execute(
         f"""SELECT {CODE_KEY_SQL} AS code_key, {_SHORT_KEY_SQL} AS short_key, s.standard_id, s.code, s.description,
                    s.grade_level, s.subject, f.tier, f.state_code
               FROM standards s JOIN standards_frameworks f ON f.framework_id = s.framework_id
-             WHERE f.is_active = true
+             WHERE {CURRENT_SQL} AND {visible_sql(grade)}
                AND (((f.tier = 'state' AND f.state_code = %s OR f.tier = 'national') AND f.uploaded_by IS NULL)
                     OR (f.tier = 'custom' AND f.uploaded_by = %s::uuid))
                AND ({CODE_KEY_SQL} = ANY(%s) OR {_SHORT_KEY_SQL} = ANY(%s))

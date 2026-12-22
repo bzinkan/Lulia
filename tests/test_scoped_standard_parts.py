@@ -15,7 +15,7 @@ def scoped_catalog():
     with closing(get_connection()) as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
         # Temporary tables allow malformed historical imports without changing any catalog.
         cur.execute("""CREATE TEMP TABLE standards_frameworks ON COMMIT DROP AS
-                       SELECT framework_id, tier, state_code, uploaded_by, is_active
+                       SELECT framework_id, tier, state_code, uploaded_by, is_active, superseded_by
                        FROM public.standards_frameworks WITH NO DATA""")
         cur.execute("""CREATE TEMP TABLE standards ON COMMIT DROP AS
                        SELECT standard_id, parent_id, framework_id, code, subject, grade_level, description

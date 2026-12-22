@@ -122,6 +122,7 @@ def export_bundle(conn, out_dir: Path, states: list[str], *, standards_only=Fals
     params = {"states": states, "lanes": list(SHARED_LANES), "system": SYSTEM_TEACHER}
     cur = conn.cursor()
     cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")  # one view of every table
+    standards_seed.require_pre_switch(cur, states)
     entries = []
     for table, where in TABLES.items():
         cur.execute(
@@ -265,6 +266,8 @@ def load_bundle(conn, bundle: Path) -> dict:
     if manifest.get("profile") == standards_seed.PROFILE:
         return standards_seed.load_catalog(conn, bundle, manifest)
     ensure_schema(conn)
+    with conn.cursor() as cur:
+        standards_seed.require_pre_switch(cur, manifest["states"])
     ensure_system_teacher(conn)
     added = {}
     for entry in manifest["tables"]:

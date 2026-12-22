@@ -1,6 +1,7 @@
 """Catalog identity carried by High School Studio materials."""
 from src.lms_agents.tools.grade_levels import grade_overlap_sql
 from src.lms_agents.tools.standards_match import STATE_NAMES, STANDARDS_SUBJECTS, code_key, standards_subject
+from src.lms_agents.tools.standards_switch import CURRENT_SQL, visible_sql
 from src.lms_agents.tools.worksheet_library import normalize_standard_code
 
 
@@ -54,7 +55,8 @@ def selected_row(cur, teacher_id, ctx, standard_id, browse_grade):
                    f.name AS framework_name, f.tier, f.state_code
             FROM standards s JOIN standards_frameworks f USING (framework_id)
             JOIN teachers t ON t.state_code = f.state_code
-            WHERE t.teacher_id = %s::uuid AND f.tier = 'state' AND f.is_active AND f.uploaded_by IS NULL
+            WHERE t.teacher_id = %s::uuid AND f.tier = 'state' AND {CURRENT_SQL}
+              AND f.uploaded_by IS NULL AND {visible_sql(browse_grade)}
               AND s.standard_id = %s::uuid AND lower(s.subject) = lower(%s) AND {grade_sql}""",
         (teacher_id, standard_id, subject, *grade_params),
     )

@@ -701,7 +701,7 @@ python -m scripts.stage_standards_editions /path/to/publications --state NJ --st
 python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID
 ```
 
-One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. A candidate cannot replace an existing active state through the first-activation command.
+One transaction creates a new inactive framework. It preserves the existing records and checks the stored grade lists, codes and wording against the publications before committing. A duplicate batch title or failed comparison stops the import. The same files and edition labels produce the same title. The import never generates embeddings, approves a review, updates an active list or changes an existing teacher selection. Complete the separate review below. For an existing state import, use the separate [replacement procedure](STANDARDS_SWITCH.md).
 
 The rollback rehearsal used the isolated test database. All 48 jurisdictions produced 1,342 candidate lists covering 36,112 records from 169 publication references. All 54,608 grade placements matched the expected code and wording in the picker. Candidate names now include the grade coverage, statement content and companion digest so that an expanded extraction of the same file can be reviewed separately. Earlier names and stored versions are unchanged. The active count stayed unchanged. Repeating a batch failed as expected. Rolling back restored the original counts.
 
@@ -721,17 +721,11 @@ Use the framework UUID emitted by the importer. A repeated title, missing source
 
 ### State spot check for a batch built from the agency files
 
-Use the same local agency files and the inactive framework ID from staging. This read-only command checks the files, compares the full stored data with the freshly parsed statements and emits a pending record. It never recreates database rows.
+Brian can [check the sample and save the record](STANDARDS_SPOT_CHECKS.md) without editing a file or running a query. The imported copy stays available before this optional review.
 
-~~~sh
-python -m scripts.spot_check_standards /path/to/publications --state NJ --candidate FRAMEWORK_UUID
-~~~
+The batch digest binds the title, framework ID, source editions, database row identities and a digest for every list. The sample covers five codes in each of three different subjects and all available grade bands. Compare the wording, grade and scope against the publication. An incomplete or failed sample blocks the state. Never redraw a failed sample or reuse a decision for different rows.
 
-1. Merge the single state entry under **state_batches** in a draft copy of the review file. Keep the other states and individual list records intact. The batch digest includes the title, framework ID, source versions, original database row identities and a digest for every list. Changing a file, selection, row ID or description invalidates the corresponding evidence.
-2. Review the three lists in **samples**. The batch digest determines the selections, including five codes per list. They cover three different subjects and each available band from K–5, 6–8 and 9–12. If a draw cannot meet these requirements, use the per-list path or stage a broader set of agency files. An abbreviated sample cannot pass.
-3. Compare each sampled code, grade, wording and scope with the linked publication. The candidate inventory identifies the edition and source URL. Read the exact candidate rows on staging using the framework ID and subject. Check any course or grade-band restrictions in the publication. Record each decision as a JSON boolean in the sampled list’s **codes** object. Use **false** for any failure and leave an unexamined entry **null**. Either blocks that batch for the entire state. Fill in **reviewer** and **reviewed_at** (YYYY-MM-DD). Never redraw a failed sample or copy an earlier decision to different rows.
-4. Run the audit with **--database --candidate FRAMEWORK_UUID --reviews draft.json**. Spot-checked lists are reported separately from individually verified lists. A source hold, a dispute, an unexpected identifier or a wording difference cannot be overridden by the spot check. Leave the affected list inactive unless it independently passes all existing per-list checks. An incomplete or failed batch cannot activate. The optional **--require-verified** report remains strictly per-list.
-5. Review the resulting change to **src/lms_agents/config/standards_reviews.json**. Carry the exact stored rows, including IDs, forward in the release bundle. **Do not run the file importer in production.** Restart the app when the installed review file changes. The release runbook governs any production load. Ohio already has an active edition and requires a migration preserving prior selections and taught marks.
+For operators, audit the resulting records against the same inactive UUID. Use the repository review file for activation. Keep unrelated records, restart the app after updating the file and transport the exact rows through the release bundle. A source hold, discrepancy or disputed code cannot pass on a spot check. The optional **--require-verified** report remains strictly per-list.
 
 ### Individual lists
 
@@ -739,8 +733,8 @@ python -m scripts.spot_check_standards /path/to/publications --state NJ --candid
 2. Run `python -m scripts.audit_standards --database --candidate FRAMEWORK_UUID --reviews draft.json`. After the reviewer confirms the exact catalog, copy its cell digest into the corresponding record as `digest`. Rerun the audit. The digest binds the edition, URL, catalog IDs, grade, subject, codes and descriptions. A matching digest cannot establish the authority or completeness of the source on its own.
 3. Review the resulting additions to `src/lms_agents/config/standards_reviews.json` through the normal code review process. Keep records for unrelated jurisdictions intact. The digest includes database identities, so independently reimported UUIDs require separate verification. Restart the app when the installed review file changes.
 
-## First activation only
+## First activation and existing states
 
 Run `python -m scripts.activate_reviewed_standards --candidate FRAMEWORK_UUID` for a read-only eligibility check. It requires at least one loaded core cell, verified or spot-checked evidence on every loaded cell and embeddings on its cleaned standards. It rejects unreviewed course labels and any existing active edition in that state. Review empty cells against the intended scope separately. The operator may add `--apply` for an authorized first activation. That operation locks both tables, rechecks eligibility and activates one framework in a single transaction.
 
-Courses, electives and replacements need a separate reviewed migration that preserves prior selections. After an approved activation, rerun the inventory and check the teacher picker against the reviewed state, grade and subject. Check that prior work, unrelated states and teacher uploads remain unchanged.
+For an imported state, including Ohio, use [the switch with both framework IDs](STANDARDS_SWITCH.md). Courses and electives retain their separate review path. After an approved activation, rerun the inventory and check the teacher picker against the reviewed state, grade and subject. Check that prior work, unrelated states and teacher uploads remain unchanged.
