@@ -58,7 +58,9 @@ test('Store build packages only the action, icons and canonical production reade
   assert.throws(() => execFileSync(process.execPath, [build, output], {stdio: 'pipe'}), /empty/i);
 });
 
-function toolbar(result) {
+const own = 'chrome-extension://reader/';
+// A click that can't use the page opens Reader's own page. It never ends in a small question mark.
+function toolbar(result, closed = false) {
   const calls = [];
   let click;
   const action = { onClicked: { addListener: (listener) => { click = listener; } } };
@@ -71,21 +73,37 @@ function toolbar(result) {
   const chrome = {
     action, scripting: { executeScript },
     storage: { local: { setAccessLevel: async () => {} }, session: { set: async () => {} } },
-    runtime: { onMessage: { addListener() {} }, onMessageExternal: { addListener() {} } },
-    tabs: { onRemoved: { addListener() {} } },
+    runtime: { onMessage: { addListener() {} }, onMessageExternal: { addListener() {} }, getURL: file => own + file },
+    tabs: {
+      onRemoved: { addListener() {} },
+      create: async details => { calls.push(['open', details]); if (closed) throw new Error('No window'); },
+      reload: async id => { calls.push(['reload', id]); },
+    },
   };
   vm.runInNewContext(readFileSync(worker, 'utf8').replace(/^import .*;$/gm, ''),
     { ...scoreData, chrome, URL });
   return { click, calls };
 }
 
-test('insecure, Lulia and browser-internal tabs get toolbar guidance without injection', async () => {
-  for (const url of ['http://www.ixl.com/analytics/score-grid', 'https://lulialessonlab.com/grades', 'chrome://settings']) {
+test('insecure, Lulia, file and browser-internal tabs open Reader’s own page without injection', async () => {
+  for (const [url, address] of [['http://www.ixl.com/analytics/score-grid', 'manual.html'], ['https://lulialessonlab.com/grades', 'manual.html'],
+    ['chrome://settings', 'manual.html'], ['chrome://newtab/', 'manual.html'], [undefined, 'manual.html'],
+    ['file:///C:/Lessons/rocks.pdf', 'manual.html#pdf']]) {
     const { click, calls } = toolbar();
     await click({ id: 7, url });
     assert.equal(calls.some(([name]) => name === 'inject'), false);
-    assert.ok(calls.some(([name, details]) => name === 'setTitle' && /IXL.*HMH.*OptionC/.test(details.title)));
+    assert.deepEqual(calls.filter(([name]) => name === 'open').map(([, details]) => ({ ...details })), [{ url: own + address, active: true }]);
+    assert.equal(calls.filter(([name]) => name === 'setBadgeText').at(-1)[1].text, '');
   }
+});
+
+test('a click on Reader’s own page starts it again, and a mark appears only when nothing can open', async () => {
+  const again = toolbar();
+  await again.click({ id: 7, url: own + 'manual.html#blocked' });
+  assert.deepEqual(again.calls.filter(([name]) => ['open', 'reload', 'inject'].includes(name)), [['reload', 7]]);
+  const stuck = toolbar(undefined, true);
+  await stuck.click({ id: 7, url: 'chrome://settings' });
+  assert.equal(stuck.calls.filter(([name]) => name === 'setBadgeText').at(-1)[1].text, '!');
 });
 
 test('an unfamiliar HTTPS site never silently opens a score tool', async () => {
@@ -104,8 +122,10 @@ test('an unrecognized vendor page never falls through to a generic score tool or
     const injections = calls.filter(([name]) => name === 'inject');
     assert.equal(injections.length, 1);
     assert.deepEqual(JSON.parse(JSON.stringify(injections[0][1])), {target: {tabId: 8}, files: ['video-picker.js'], world: 'ISOLATED'});
+    // The page that opens instead carries nothing from the tab, not even its address.
+    assert.deepEqual(calls.filter(([name]) => name === 'open').map(([, details]) => details.url), [own + 'manual.html#blocked']);
     const badge = calls.filter(([name]) => name === 'setBadgeText').at(-1)[1];
     assert.equal(badge.tabId, 8);
-    assert.equal(badge.text, result instanceof Error ? '!' : '?');
+    assert.equal(badge.text, '');
   }
 });
