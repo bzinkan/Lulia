@@ -1,10 +1,10 @@
 # Course placement decisions
 
-These course decisions cover 69 positions in 17 jurisdictions. They include 65 high school positions, grades 6–8 in Missouri and grade 8 mathematics in Oklahoma. An imported classroom copy retains its prior label. A course explanation does not resolve a wording dispute or approve an edition.
+The first set of course decisions covers 69 positions in 17 jurisdictions. They include 65 high school positions, grades 6–8 in Missouri and grade 8 mathematics in Oklahoma. An imported classroom copy retains its prior label. A course explanation does not resolve a wording dispute or approve an edition.
 
 | Jurisdiction | Agency evidence | What the teacher needs to confirm |
 |---|---|---|
-| Iowa social studies | [January 2026 framework](https://educate.iowa.gov/media/5527/download?inline=#page=123), pp. 10–11, 123–126 and 136–140 | The sequence is illustrative. Select a course. The economics section uses SS.9-12.Econ.1 through SS.9-12.Econ.12. Neither conflicting legacy SS-Econ.9-12.22. statement can be chosen by matching a number. |
+| Iowa social studies | [January 2026 framework](https://educate.iowa.gov/media/5527/download?inline=#page=123), pp. 10–11, 123–126 and 136–140 | The sequence is illustrative. Select a course. The economics section uses SS.9-12.Econ.1 through SS.9-12.Econ.12. Use [the legacy comparison](grade-placement.md#reader-comparison) for the duplicated older economics label. Never map it to the 2026 list by number. |
 | New Jersey mathematics | [Recommended high school course frameworks](https://www.nj.gov/education/standards/math/hscontent.shtml) | Identify the local course and check the limits for standards spanning more than one course. |
 | Ohio mathematics | [High School Standards By Course](https://education.ohio.gov/Topics/Learning-in-Ohio/Mathematics/Ohio-s-Learning-Standards-in-Mathematics) and p. 89 of the 2017 standards | The school selects a pathway. Retain the existing Ohio records, saved selections and taught marks. |
 | Rhode Island mathematics | [April 2025 model](https://ride.ri.gov/media/39096/download#page=2), PDF pages 2, 4, 11 and 17 | A school can place a standard differently from the model Algebra 1, Geometry and Algebra 2 sequence. |

@@ -1,0 +1,26 @@
+[
+  {
+    "state": "KY",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.education.ky.gov/districts/legal/Documents/KAS-Math-Standards-508.pdf#page=11",
+    "reason": "Kentucky groups high school math by conceptual category. The credit pathways include Algebra I and Geometry or equivalents. Check the course and pathway for this class."
+  },
+  {
+    "state": "KY",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.education.ky.gov/districts/legal/Documents/CLEAN%20KAS%20for%20Social%20Studies%202026.pdf#page=20",
+    "reason": "Kentucky organizes high school social studies by discipline. Select civics, economics, geography or the relevant history course and confirm the edition for this school year."
+  }
+]

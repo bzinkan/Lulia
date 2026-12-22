@@ -58,6 +58,9 @@ _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
     ("LA", "Science"): r"\d{1,2}\.",
     ("MA", "Science"): r"\d{1,2}\.",
     ("MA", "Math"): r"MA\.4\.a",
+    ("AZ", "Math"): r"S\.MD\.3",
+    ("FL", "Science"): r"SC\.8\.E\.5\.In\.1",
+    ("AL", "ELA"): r"a\.",
     ("GA", "Social Studies"): r"\d{1,2}\.",
     ("MS", "Social Studies"): r"[A-Z]\.",
     ("MN", "Math"): r"[23]",
@@ -136,6 +139,8 @@ def needs_grade_context(row):
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import requires_context
         return requires_context(row)
+    if (state, subject) in {("AZ", "Math"), ("FL", "Science"), ("AL", "ELA")}:
+        return is_outline_label(state, subject, row.get("code") or "")
     if (state, subject) == ("CA", "Science"):
         return (row.get("code") or "").strip().upper() == "7.IE.0"
     if (state, subject) == ("TN", "Science"):
@@ -146,12 +151,15 @@ def needs_grade_context(row):
 
 
 def repeated_labels(state, grade, subject, rows, cleaned):
-    """Separate repeated legacy list labels only with complete printed code coverage."""
+    """Retire repeated labels only with a complete publication or intact equivalent outlines."""
     from src.lms_agents.tools.standards_match import code_key
     from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, canonical_code
 
     pattern = _LABELS.get((state, subject))
     grade = grade_label(grade)
+    if (state, subject) in {("AZ", "Math"), ("FL", "Science"), ("AL", "ELA")}:
+        from src.lms_agents.tools.standards_import_copies import redundant_label
+        return redundant_label(state, grade, subject, rows, cleaned)
     if (state, subject) == ("NM", "Science") and grade not in {"K", "2", "3", "4"}:
         from src.lms_agents.tools.new_mexico_science_scope import repeated_numbers
 

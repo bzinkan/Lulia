@@ -59,6 +59,48 @@ def test_every_grade_once_and_ohio_is_included():
         launch.compare({"cells": cells[:-1]}, before, sources)
 
 
+@pytest.mark.parametrize(("state", "subject", "first", "host", "detail"), [
+    ("AK", "Science", 6, "education.alaska.gov", "physical"),
+    ("AK", "Social Studies", 9, "education.alaska.gov", "Alaska history"),
+    ("AZ", "Science", 9, "www.azed.gov", "HS+"),
+    ("AZ", "Social Studies", 9, "www.azed.gov", "government"),
+    ("ID", "Math", 9, "www.sde.idaho.gov", "district"),
+    ("KY", "Math", 9, "www.education.ky.gov", "Algebra I"),
+    ("KY", "Social Studies", 9, "www.education.ky.gov", "civics"),
+    ("MS", "Math", 9, "mdek12.org", "compacted"),
+    ("NE", "Math", 9, "www.education.ne.gov", "Advanced Topics"),
+    ("NE", "Social Studies", 9, "www.education.ne.gov", "discipline"),
+    ("SD", "Math", 9, "doe.sd.gov", "Geometry"),
+    ("SD", "Social Studies", 9, "doe.sd.gov", "world history"),
+])
+def test_course_guidance_does_not_certify_a_list_or_hide_an_unresolved_grade(state, subject, first, host, detail):
+    from urllib.parse import urlsplit
+
+    from src.lms_agents.tools.standards_guidance import agency_note
+
+    cells = {s["grade"]: s for s in launch.source_rows(launch.exceptions())
+             if s["state"] == state and s["subject"] == subject}
+    for grade in ["K", *map(str, range(1, first))]:
+        assert cells[grade]["source"] == "unresolved"
+    for n in range(first, 13):
+        row = cells[str(n)]
+        assert row["source"] == "no_grade_list" and not row["document"]
+        assert urlsplit(row["agency_url"]).hostname == host and detail in row["reason"]
+        for status in ("unavailable", "ambiguous", "unverified"):
+            assert agency_note(state, str(n), subject, status) == {"url": row["agency_url"], "note": row["reason"]}
+        for status in ("custom", "spot_checked", "verified"):
+            assert agency_note(state, str(n), subject, status) is None
+
+
+def test_pennsylvania_social_studies_benchmarks_are_not_individual_course_lists():
+    cells = {s["grade"]: s for s in launch.source_rows(launch.exceptions())
+             if s["state"] == "PA" and s["subject"] == "Social Studies"}
+    assert all(cells[g]["document"] == "pa-social-2026" for g in ("3", "6", "9", "12"))
+    for g in ("10", "11"):
+        assert cells[g]["source"] == "no_grade_list" and "Economics" in cells[g]["reason"]
+    assert cells["8"]["source"] == "unresolved"
+
+
 @pytest.mark.parametrize(("state", "subject", "url", "detail"), [
     ("IA", "Social Studies", "educate.iowa.gov", "examples"),
     ("OH", "Math", "education.ohio.gov", "integrated"),

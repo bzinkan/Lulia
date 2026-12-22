@@ -13,5 +13,17 @@
     ],
     "agency_url": "https://www.sde.idaho.gov/wp-content/uploads/2026/05/K-12-Social-Studies-Standards.pdf#page=28",
     "reason": "Idaho's seven secondary course tables start on PDF page 28. World Geography spans grades 6–9, U.S. History I spans grades 6–12 and later courses include Economics and American Government. Select a course to identify the standards for this class."
+  },
+  {
+    "state": "ID",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://www.sde.idaho.gov/wp-content/uploads/2025/09/9-12-Math-Standards-by-Grade.pdf#page=3",
+    "reason": "Idaho groups high school math into five conceptual categories. The department’s suggested grade bands are planning guidance. Each district assigns standards to courses, so check the local course outline."
   }
 ]

@@ -10,5 +10,32 @@
     ],
     "agency_url": "https://education.alaska.gov/akstandards/math/adopted_math_edited7.25.22.pdf#page=19",
     "reason": "Alaska publishes six high school math categories across grades 9-12. Districts decide which courses address each standard, so the state does not assign these standards to individual high school grades."
+  },
+  {
+    "state": "AK",
+    "subject": "Science",
+    "grades": [
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://education.alaska.gov/standards/science",
+    "reason": "Alaska’s science index ends individual grade lists at grade 5. Choose middle school physical, life or Earth and space science for grades 6–8. Check the class sequence for the corresponding high school discipline in grades 9–12."
+  },
+  {
+    "state": "AK",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://education.alaska.gov/akstandards/social/Webinar_%20Overview%20of%20New%20AK%20Social%20Studies%20Standards%20%28Mar%202025%29.pptx.pdf#page=21",
+    "reason": "Alaska’s 2024 framework groups the high school themes together for grades 9–12. The department illustrates the band with Alaska history. Confirm the local course and the themes taught this year."
   }
 ]

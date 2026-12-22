@@ -22,5 +22,17 @@
     ],
     "agency_url": "https://mdek12.org/wp-content/uploads/sites/38/2026/02/2026-MSCCRS-for-Science-Final.pdf#page=4",
     "reason": "Mississippi's 2026 science table of contents ends the numbered grade lists at grade 8. A grades 9–12 overview precedes separate course standards for biology, botany, chemistry, physics and other courses. The course determines which standards apply."
+  },
+  {
+    "state": "MS",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://mdek12.org/wp-content/uploads/sites/41/2026/12/Correct-Math-Standards.pdf#page=160",
+    "reason": "Mississippi gives several secondary math sequences. The grade columns show course options, including compacted pathways. Choose the enrolled course before selecting standards."
   }
 ]

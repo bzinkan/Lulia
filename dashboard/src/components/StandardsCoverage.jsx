@@ -49,9 +49,10 @@ function StatePublication({ review }) {
       <p className="mt-1 break-words rounded-lg px-3 py-2" style={{ background: 'var(--amber-bg, #FEF3C7)', color: '#713d18' }}>
         <strong>State guidance only</strong> · {guide.note}{' '}
         <SourceLink href={guide.url}>{guide.label}</SourceLink>
-        {guide.localList && <span className="mt-1 block">
-          Have your school’s elective standards?{' '}
-          <SourceLink href={guide.localList}>View or upload your own list in Curriculum</SourceLink>
+        {guide.localList && <span className="mt-2 block border-t border-amber-900/20 pt-2">
+          <strong>For your grade 9 elective</strong>
+          <span className="block">Match the course title and school year to your school’s syllabus. Ask for the local standards if the syllabus lists only topics.</span>
+          <SourceLink href={guide.localList}>View or upload the local list in My Standards</SourceLink>
         </span>}
       </p>
     );
@@ -149,12 +150,16 @@ function CompareCodes({ review }) {
   return (
     <details className="mt-2 rounded-xl border border-emerald-950/15 bg-white/60 px-3">
       <summary className="cursor-pointer py-2.5 text-sm font-bold text-emerald-950 focus-visible:outline-offset-2">
-        {review.status === 'national_fallback' || review.status === 'unavailable'
-          ? 'Browse published state codes' : 'Compare standard codes'}
+        {guide?.preview ? `Explore ${guide.total} lesson topics · ${guide.preview.scope}`
+          : review.status === 'national_fallback' || review.status === 'unavailable'
+            ? 'Browse published state codes' : 'Compare standard codes'}
       </summary>
       {guide && (
         <div className="mb-2 rounded-lg bg-[#edf2ec] p-2.5 text-emerald-950">
-          <p><strong>Read only.</strong> Open a code to see its PDF page. These codes can’t be added to a plan here.</p>
+          {guide.preview ? (
+            <p><strong>Read only · Awaiting review.</strong> Lulia’s topic labels help you search this grade band.
+              Open a topic for the original wording. You can’t add these codes to plans or mark them taught here.</p>
+          ) : <p><strong>Read only.</strong> Open a code to see its PDF page. These codes can’t be added to a plan here.</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             <label className="min-w-0 flex-[2_1_12rem] font-bold">
               Topic
@@ -180,7 +185,8 @@ function CompareCodes({ review }) {
       <label className="flex items-center gap-2 rounded-lg border border-emerald-950/30 bg-white px-3 focus-within:ring-2 focus-within:ring-emerald-700">
         <Search aria-hidden="true" className="h-4 w-4 shrink-0" />
         <input
-          ref={search} type="search" aria-label="Find a standard code" placeholder={review.publication?.reference_pages ? 'Try a topic or part of a code' : 'Enter part of a code'}
+          ref={search} type="search" aria-label="Find a standard code" placeholder={guide?.preview
+            ? `Try ${guide.preview.example} or a code` : review.publication?.reference_pages ? 'Try a topic or part of a code' : 'Enter part of a code'}
           className="min-w-0 flex-1 bg-transparent py-2 text-base text-emerald-950 placeholder:text-slate-600 focus-visible:!outline-none"
           value={query} maxLength={120}
           onChange={event => setQuery(event.target.value)}
@@ -209,9 +215,23 @@ function CompareCodes({ review }) {
             <div key={label} className="py-2">
               <p className="font-bold text-emerald-950">{label} ({codes.length})</p>
               {note && <p>{note}</p>}
-              <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              <ul className={guide?.preview ? 'mt-1.5 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]' : 'mt-1.5 flex flex-wrap gap-1.5'}>
                 {codes.map(code => {
                   const target = referencePage(review, code);
+                  const title = guide?.preview?.titles[code];
+                  if (title && target) return (
+                    <li key={code} className="min-w-0">
+                      <a href={target.href} target="_blank" rel="noopener noreferrer"
+                        className="flex h-full items-center justify-between gap-2 rounded-lg border border-emerald-950/15 bg-white px-3 py-2 text-emerald-950 hover:bg-emerald-50 focus-visible:outline-offset-2">
+                        <span className="min-w-0 break-words">
+                          <strong className="block text-sm">{title}</strong>
+                          <span className="font-mono text-xs">{code}</span> · PDF p. {target.page}
+                          <span className="sr-only"> (opens in a new tab)</span>
+                        </span>
+                        <ExternalLink className="h-4 w-4 shrink-0" aria-hidden />
+                      </a>
+                    </li>
+                  );
                   return (
                     <li key={code} className="max-w-full break-words rounded-md bg-[#edf2ec] px-2 py-0.5 font-mono text-xs text-emerald-950">
                       {target ? (

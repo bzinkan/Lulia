@@ -1,0 +1,26 @@
+[
+  {
+    "state": "SD",
+    "subject": "Math",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://doe.sd.gov/ContentStandards/documents/0526-MathStandards.pdf#page=4",
+    "reason": "South Dakota’s May 2026 math standards follow grade 8 with Algebra 1, Geometry, Algebra 2 and Pre-Calculus. Check the course and the edition in use locally."
+  },
+  {
+    "state": "SD",
+    "subject": "Social Studies",
+    "grades": [
+      "9",
+      "10",
+      "11",
+      "12"
+    ],
+    "agency_url": "https://doe.sd.gov/ContentStandards/documents/SS-Standards-2023.pdf#page=8",
+    "reason": "South Dakota’s 2023 sequence groups grades 9–12 by subject, including world history, geography and economics. Check the local course sequence before assigning an objective to a particular grade."
+  }
+]
