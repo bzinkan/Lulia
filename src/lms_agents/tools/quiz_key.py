@@ -45,6 +45,27 @@ def teacher_scored(question: dict) -> bool:
                for field in ("question_type", "response_mode"))
 
 
+def printed_choice_letter(option: str, count: int) -> str | None:
+    """Recognize a leading option label without treating a standalone letter as a label."""
+    match = re.match(r"^\s*\(?([A-Ja-j])[.):]\s+", option)
+    if match:
+        letter = match[1].upper()
+        # Out-of-range initials (e.g. C. S. Lewis vs J. R. R. Tolkien) cannot
+        # refer to positions in this list. Keep them as part of the text.
+        if ord(letter) - 65 < count:
+            return letter
+    return None
+
+
+def misordered_choice_letters(options: list[str]) -> bool:
+    """A positional key must not refer to a different printed choice."""
+    for i, option in enumerate(options):
+        letter = printed_choice_letter(option, len(options))
+        if letter and letter != chr(65 + i):
+            return True
+    return False
+
+
 def ambiguous_labels(options: list[str]) -> set[str]:
     """A single letter can denote the printed option or a different option's position."""
     return {text.upper() for i, text in enumerate(options)

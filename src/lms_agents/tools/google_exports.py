@@ -26,7 +26,7 @@ from anyio import CancelScope
 from psycopg2.extras import RealDictCursor
 
 from src.lms_agents.tools.math_notation import has_math, plain_math
-from src.lms_agents.tools.quiz_key import scoring_rules, teacher_scored
+from src.lms_agents.tools.quiz_key import misordered_choice_letters, scoring_rules, teacher_scored
 from src.lms_agents.tools.google_integration_sync import DRIVE, SyncError, api_for, transaction
 
 log = logging.getLogger(__name__)
@@ -645,6 +645,8 @@ def form_plan(row: dict, *, preview=False) -> dict:
         stem = plain_math(stem)
         if options:
             options = [_one_line(plain_math(option)) for option in options]
+            if misordered_choice_letters(options):
+                raise DocxUnavailable(f"Check the order of the answer letters for question {in_key} before exporting.")
         duplicate_labels = bool(options) and (
             len(set(options)) < len(options) or (math_options and len({_math_choice(o) for o in options}) < len(options)))
         if duplicate_labels:

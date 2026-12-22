@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 
 from src.lms_agents.tools.answer_rules import grading_key
 from src.lms_agents.tools.google_exports import _named_choice, quiz_reference_lines, valid_export_points
-from src.lms_agents.tools.quiz_key import _positive, ambiguous_labels, teacher_scored
+from src.lms_agents.tools.quiz_key import _positive, ambiguous_labels, misordered_choice_letters, teacher_scored
 from src.lms_agents.tools.sheet_text import lettered_choices, question_lines
 
 _MEDIA = ("visual", "visuals", "image", "images", "image_url", "picture", "pictures", "table", "diagram",
@@ -66,6 +66,8 @@ def _choice(entry, index) -> Choice:
         raise QuizUnavailable(f"Question {index} needs a format outside this pilot. Use Word or PDF to keep the complete quiz.")
     labels = [text.strip() for text in options]
     answer = entry["correct_answer"].strip()
+    if misordered_choice_letters(labels):
+        raise QuizUnavailable(f"Check the order of the answer letters for question {index} before exporting.")
     right = _named_choice(labels, answer, str.strip)
     # Older worksheets can repeat choices in the stem. Remove only an exact, ordered repetition.
     stem = question_lines(stem, labels, form=True)

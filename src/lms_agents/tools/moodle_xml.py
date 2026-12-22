@@ -6,9 +6,9 @@ https://docs.moodle.org/en/Description_question_type
 from __future__ import annotations
 
 import os
-import re
 import xml.etree.ElementTree as ET
 
+from src.lms_agents.tools.quiz_key import printed_choice_letter
 from src.lms_agents.tools.quiz_transfer import Quiz, QuizUnavailable, checked_quiz
 
 
@@ -49,7 +49,7 @@ def package(row: dict) -> bytes:
         ET.SubElement(question, "single").text = "true"
         ET.SubElement(question, "shuffleanswers").text = "0"
         # Keep existing labels exactly once. Unlabelled choices receive Moodle's positional A, B, C.
-        labelled = any(re.match(r"^\s*\(?[A-Ja-j][.)] +", option) for option in item.options)
+        labelled = any(printed_choice_letter(option, len(item.options)) for option in item.options)
         ET.SubElement(question, "answernumbering").text = "none" if labelled else "ABCD"
         for position, text in enumerate(item.options):
             credit = "100" if position == item.correct_index else "0"

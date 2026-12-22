@@ -6,11 +6,11 @@ import os
 import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from src.lms_agents.tools.quiz_key import printed_choice_letter
 from src.lms_agents.tools.quiz_transfer import QuizUnavailable, checked_quiz
 
 IMPORT_FILE = "Import into Forms.docx"
 KEY_FILE = "Private - scoring checklist.txt"
-_LABEL = re.compile(r"^\(?([A-Ja-j])[.)]\s+")
 
 
 def enabled(teacher_id):
@@ -19,14 +19,9 @@ def enabled(teacher_id):
     }
 
 
-def _label(option, index):
-    expected = chr(65 + index)
-    text = option.strip()
-    if label := _LABEL.match(text):
-        if label[1].upper() != expected:
-            raise QuizUnavailable("Check the order of the answer letters before importing into Microsoft Forms.")
-        return text
-    return f"{expected}. {text}"
+def _label(options, index):
+    text = options[index].strip()
+    return text if printed_choice_letter(text, len(options)) else f"{chr(65 + index)}. {text}"
 
 
 def _plan(row):
@@ -39,8 +34,6 @@ def _plan(row):
         if (len(item.stem) > 1000 or any(len(option) > 300 for option in item.options)
                 or any(re.search(r"[\t\r\n]|[∫∑∏∇√∂∞]", s) for s in (item.stem, *item.options))):
             raise QuizUnavailable("Use short, single-line questions and choices without complex equations for Forms.")
-        for i, option in enumerate(item.options):
-            _label(option, i)
     return quiz
 
 
@@ -64,8 +57,8 @@ def _word(quiz):
         prompt = doc.add_paragraph(f"{n}. {item.stem}")
         prompt.paragraph_format.keep_with_next = True
         prompt.paragraph_format.space_before = Pt(12)
-        for i, option in enumerate(item.options):
-            line = doc.add_paragraph(_label(option, i))
+        for i in range(len(item.options)):
+            line = doc.add_paragraph(_label(item.options, i))
             line.paragraph_format.keep_with_next = i < len(item.options) - 1
             line.paragraph_format.space_after = Pt(3)
     data = BytesIO()
@@ -84,7 +77,7 @@ def _key(quiz):
              "   Check the class and settings. Leave the assignment in draft until you are ready.", "",
              f"Questions  {len(quiz.items)}     Total points  {sum(item.points for item in quiz.items)}", ""]
     for n, item in enumerate(quiz.items, 1):
-        label = _label(item.options[item.correct_index], item.correct_index)
+        label = _label(item.options, item.correct_index)
         lines.extend([f"{n}. {item.stem}", f"    Correct choice  {label}", f"    Points  {item.points}", ""])
     return "\r\n".join(lines).encode("utf-8-sig")
 

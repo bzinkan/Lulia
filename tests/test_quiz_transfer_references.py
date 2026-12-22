@@ -93,6 +93,38 @@ def test_missing_or_lossy_reference_stops_preview_and_download(table_quiz, probl
         assert "North & West" not in str(exc.value)
 
 
+@pytest.mark.parametrize("options", [["B. 4", "A. 2"], ["(a) 4", "(a) 2"], ["B) 4", "2"], ["B: 4", "A: 2"]])
+def test_out_of_order_answer_letters_block_preview_and_download(options):
+    row = one_point()
+    row["content_json"]["questions"][0]["options"] = options
+    preview = google_exports.destination_review(row, **{name + "_pilot": True for name in PILOTS})
+    for name, module in PILOTS.items():
+        with pytest.raises(QuizUnavailable, match="answer letters") as exc:
+            module.package(row)
+        assert preview[name] == {"blocked": str(exc.value)}
+    assert "blocked" in preview["form"]
+
+
+@pytest.mark.parametrize(("options", "shown"), [
+    (["A. 4", "(B) 2"], "(B) 2"),
+    (["C. S. Lewis", "J. R. R. Tolkien"], "B. J. R. R. Tolkien"),
+])
+def test_valid_letters_and_initials_keep_correct_option(options, shown):
+    row = one_point()
+    row["content_json"]["questions"][0]["options"] = options
+    form = google_exports.checked_form_plan(row)
+    first = form["items"][next(index for index, (number, _) in form["asks"].items() if number == 1)]
+    first = first["questionItem"]["question"]
+    assert first["grading"]["correctAnswers"]["answers"] == [{"value": options[1]}]
+    quiz = ET.fromstring(moodle_xml.package(row))
+    assert quiz.findtext("question/answer[@fraction='100']/text") == options[1]
+    with ZipFile(BytesIO(teams_quiz.package(row))) as bundle:
+        checklist = bundle.read(teams_quiz.KEY_FILE).decode("utf-8-sig")
+        assert f"Correct choice  {shown}" in checklist
+        doc = Document(BytesIO(bundle.read(teams_quiz.IMPORT_FILE)))
+        assert doc.paragraphs[4].text == shown
+
+
 def test_private_supplement_never_becomes_a_public_reference(table_quiz):
     table_quiz["work_order"].pop("package_mode")
     content = table_quiz["content_json"]
