@@ -442,9 +442,68 @@ _OUTLINES = {
 _SCOPE = ("grade_level", "subject", "state_code", "framework_id", "tier", "uploaded_by")
 
 
+_LA_SPLIT = frozenset({
+    "K.CC.B.4", "K.CC.B.5", "K.NBT.A.1", "1.NBT.B.2", "1.NBT.C.4",
+    "3.MD.A.1", "3.MD.C.7", "3.NF.A.2", "4.MD.C.5", "5.NBT.A.3",
+    "6.NS.C.6", "6.SP.B.5", "7.NS.A.2", "8.EE.C.7", "8.G.A.1",
+})
+
+
+def _louisiana_parts(grade, rows, children, counts):
+    """Restore lettered parts only if the entire objective matches the state document."""
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, source_disagreement, wording_digest
+
+    name = REFERENCE.get(("LA", grade, "Math"))
+    if name != "la-math-2017":
+        return rows
+    expected = PUBLICATIONS[name].wording.get(grade, {})
+    keys = Counter(r.get("code") for r in rows)
+    ids = Counter(str(r.get("standard_id")) for r in rows)
+
+    def eligible(r):
+        return (r.get("state_code") == "LA" and r.get("subject") == "Math" and r.get("grade_level") == grade
+                and r.get("tier") == "state" and r.get("uploaded_by") is None and not r.get("course_id")
+                and r.get("framework_id") and r.get("standard_id") and ids[str(r["standard_id"])] == 1
+                and keys[r.get("code")] == 1 and (r.get("description") or "").strip()
+                and not source_disagreement(r))
+
+    def project(parent):
+        key = parent.get("code")
+        parts = children.get(str(parent.get("standard_id")))
+        if key not in _LA_SPLIT or not parts or not eligible(parent):
+            return parent
+        if any(not eligible(p) or p.get("framework_id") != parent["framework_id"]
+               or str(p.get("standard_id")) in children
+               or not re.fullmatch(re.escape(key) + r"\.[a-z]", p.get("code") or "") for p in parts):
+            return parent
+        pieces = [parent["description"]]
+        for part in sorted(parts, key=lambda r: r["code"]):
+            pieces.extend((part["code"][-1] + ".", part["description"]))
+        full = " ".join(" ".join(pieces).split())
+        if key == "K.CC.B.5":
+            full = full.replace('"How many?"', '“How many?”')
+        elif key == "1.NBT.B.2":
+            full = full.replace('"ten."', '“ten.”')
+        elif key == "3.NF.A.2":
+            full = full.replace("fraction 1/b on a", "fraction 1/ b on a")
+        if wording_digest(full) != expected.get(key):
+            return parent
+        if counts is not None:
+            counts["attached_parts"] = counts.get("attached_parts", 0) + len(parts)
+            counts["outlined_objectives"] = counts.get("outlined_objectives", 0) + 1
+        return {**parent, "description": full}
+
+    return [project(r) for r in rows]
+
+
 def outline_patterns(state, grade, subject):
     patterns = _OUTLINES.get((state, subject))
     grade = grade_label(grade)
+    if state == "LA" and subject == "Math" and grade:
+        parents = [re.escape(k) for k in sorted(_LA_SPLIT) if k.startswith(grade + ".")]
+        if parents:
+            pattern = "(?:" + "|".join(parents) + ")"
+            return re.compile(pattern), re.compile(pattern + r"\.[a-z]")
     if patterns and grade and re.fullmatch(r"K|[1-8]", grade):
         return re.compile(patterns[0].format(grade)), re.compile(patterns[1])
     return None
@@ -631,6 +690,8 @@ def prepare_state_rows(state, grade, subject, rows, counts=None):
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import project_clusters
         return project_clusters(grade_label(grade), kept, counts)
+    if (state, subject) == ("LA", "Math") and patterns:
+        return _louisiana_parts(grade_label(grade), kept, children, counts)
     if not patterns or not children:
         return _published_children(state, grade, subject, kept)
 

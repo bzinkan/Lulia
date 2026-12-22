@@ -125,6 +125,7 @@ def resolve_standard_rows(
         prefer_catalog_punctuation, publication_choice, same_public_prose, state_selection,
     )
     from src.lms_agents.tools.new_jersey_math_scope import cluster_lookup
+    from src.lms_agents.tools.standards_import_copies import import_context
     from src.lms_agents.tools.standards_scope import needs_grade_context
     from src.lms_agents.tools.standards_scope import excluded_reason, is_outline_label, outline_patterns, projected_objectives
     from src.lms_agents.tools.standards_sources import canonical_code, source_disagreement
@@ -142,8 +143,11 @@ def resolve_standard_rows(
             if ((best != (False, 1) or not grade or not discipline or not scope)
                     and any(needs_grade_context(r) for r in candidates)):
                 candidates = []
+            imported = len(candidates) > 1 and import_context(scope, grade_label(grade), discipline, key)
+            literal = imported or (scope == "LA" and discipline == "Math" and patterns)
             if (candidates and best == (False, 1) and grade
                     and (is_outline_label(scope, discipline, key)
+                         or imported
                          or (scope == "VA" and discipline == "Math" and grade_label(grade) in {"9", "10", "11", "12"}
                              and key in {"A)", "B)", "C)", "D)"})
                          or (scope == "NJ" and discipline == "Math" and cluster_lookup(grade_label(grade), key))
@@ -151,7 +155,8 @@ def resolve_standard_rows(
                 if outline is None:
                     outline = projected_objectives(cur, scope, grade, discipline)
                 candidates = [{**r, "description": outline[r["standard_id"]]["description"]} for r in candidates
-                              if r["standard_id"] in outline]
+                              if r["standard_id"] in outline
+                              and (not literal or r["code"].strip().upper() == spelled.upper())]
             # Agreement among local copies cannot resolve disagreeing agency publications.
             # A typed state code on hold must not resolve through a prefixed
             # search alias. A literal import, national or custom choice retains

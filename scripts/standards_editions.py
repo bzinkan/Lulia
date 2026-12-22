@@ -56,6 +56,8 @@ from scripts.standards_nv_math import nevada_math
 from scripts.standards_nv_ela import nevada_ela
 from scripts.standards_ar_science import arkansas_science
 from scripts.standards_ut_math import utah_math
+from scripts.standards_al_math import alabama_math
+from scripts.standards_la_math import louisiana_math
 from scripts.standards_ok_social import oklahoma_social
 from scripts.standards_illinois import ILLINOIS_READERS
 from scripts.standards_minnesota import MINNESOTA_READERS
@@ -833,6 +835,8 @@ def _minnesota_ela(body):
 _SUBJECT_READERS = {
     ("OK", "Social Studies"): oklahoma_social,
     ("UT", "Math"): utah_math,
+    ("AL", "Math"): alabama_math,
+    ("LA", "Math"): louisiana_math,
     ("AR", "Science"): arkansas_science,
     ("NV", "ELA"): nevada_ela,
     ("NV", "Math"): nevada_math,

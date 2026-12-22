@@ -109,7 +109,11 @@ export function stateGuidance(review) {
   const hint = review.agency_note;
   const url = sourceLink(hint?.url);
   if (url && typeof hint.note === 'string' && hint.note.trim() && review.key?.split('/').length === 3) {
-    return { url, label: 'Open state guidance', note: hint.note };
+    const guide = { url, label: 'Open state guidance', note: hint.note };
+    if (review.key === 'CA/9/Social Studies' && review.status === 'unavailable') {
+      guide.localList = '/curriculum?tab=own';
+    }
+    return guide;
   }
   const match = /^VA\/(K|[1-9]|1[0-2])\/(Math|Science)$/.exec(review.key || '');
   if (!match) return null;
@@ -231,6 +235,33 @@ function referenceTopic(source, code) {
     return { C: 'Civics', E: 'Economics', G: 'Geography', H: 'History' }[strand];
   }
   return '';
+}
+
+// Only expose the guide for a complete read-only page map. Search narrows
+// results, while changing topic still offers every page for that topic.
+export function referenceGuide(review, { topic = '', page = 0, query = '' } = {}) {
+  const source = review?.publication;
+  if (!source?.reference_pages || !['unavailable', 'national_fallback'].includes(review.status)) return null;
+  const all = comparisonGroups(review);
+  const distinct = new Set(all.flatMap(group => group.codes));
+  if (!distinct.size || distinct.size !== source.expected
+      || !all.some(group => group.label !== 'Published state codes')
+      || [...distinct].some(code => !referencePage(review, code))) return null;
+
+  const topics = all.map(({ label, codes }) => ({ label, count: codes.length }));
+  const selected = topic ? all.filter(group => group.label === topic) : all;
+  const pages = new Set(selected.flatMap(group => group.codes.map(code => source.reference_pages[code])));
+  const term = query.trim().toLowerCase();
+  const codeOrder = new Intl.Collator('en', { numeric: true });
+  const groups = selected.flatMap(({ label, codes }) => {
+    const matchesTopic = label !== 'Published state codes' && label.toLowerCase().includes(term);
+    const matches = codes.filter(code => (!page || source.reference_pages[code] === page)
+      && (matchesTopic || code.toLowerCase().includes(term)));
+    // Follow the PDF within a topic, including item 2 before item 10.
+    matches.sort((a, b) => source.reference_pages[a] - source.reference_pages[b] || codeOrder.compare(a, b));
+    return matches.length ? [{ label, codes: matches }] : [];
+  });
+  return { total: distinct.size, topics, pages: [...pages].sort((a, b) => a - b), groups };
 }
 
 // A code can have more than one issue. Keep each reason visible and preserve printed punctuation.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { referencePage, comparisonGroups } from '../src/lib/stateStandards.mjs';
+import { referencePage, comparisonGroups, referenceGuide, stateGuidance } from '../src/lib/stateStandards.mjs';
 
 const url = 'https://www.nextgenscience.org/sites/default/files/AllTopic.pdf';
 const code = 'HS-LS1-1';
@@ -38,4 +38,53 @@ test('read-only state references support topic searches without guessing unknown
     assert.deepEqual(comparisonGroups({ ...review, publication: { ...source, id: 'unsupported' } }, term), []);
     assert.deepEqual(comparisonGroups({ ...review, status: 'custom' }, term), []);
   }
+});
+
+test('topic and page filters narrow read-only codes without removing other ways to find them', () => {
+  const source = { ...publication, expected: 4, missing: [code, 'HS-LS1-2', 'HS-PS1-1', 'HS-LS2-1'],
+    reference_pages: { [code]: 77, 'HS-LS1-2': 77, 'HS-PS1-1': 6, 'HS-LS2-1': 102, extra: 1 } };
+  for (const status of ['unavailable', 'national_fallback']) {
+    const review = { status, publication: source };
+    const all = referenceGuide(review);
+    assert.equal(all.total, 4);
+    assert.deepEqual(all.topics, [{ label: 'Life science', count: 3 }, { label: 'Physical science', count: 1 }]);
+    assert.deepEqual(all.pages, [6, 77, 102]);
+    const guide = referenceGuide(review, { topic: 'Life science', page: 77, query: 's1-2' });
+    assert.deepEqual(guide.pages, [77, 102]);
+    assert.deepEqual(guide.groups, [{ label: 'Life science', codes: ['HS-LS1-2'] }]);
+    assert.deepEqual(guide.topics, all.topics);
+    assert.deepEqual(referenceGuide(review, { topic: 'Life science', query: 'physical' }).groups, []);
+    assert.deepEqual(referenceGuide(review, { page: 6 }).groups[0].codes, ['HS-PS1-1']);
+    assert.deepEqual(referenceGuide(review, { page: 1 }).groups, []);
+    assert.equal(referenceGuide(review).total, 4);
+  }
+});
+
+test('page navigation stays off unsupported, partial, duplicate and selectable lists', () => {
+  for (const status of ['ambiguous', 'unverified', 'verified', 'spot_checked', 'custom', 'mixed']) {
+    assert.equal(referenceGuide({ status, publication }), null);
+  }
+  for (const patch of [{ reference_pages: {} }, { matched: 1 }, { expected: 2, missing: [code, code] },
+    { source_url: 'https://agency.example/standards.xlsx' }, { id: 'unknown' }]) {
+    assert.equal(referenceGuide({ status: 'unavailable', publication: { ...publication, ...patch } }), null);
+  }
+});
+
+test('the local elective route is specific to the missing California ninth grade list', () => {
+  const review = { status: 'unavailable', key: 'CA/9/Social Studies',
+    agency_note: { url: 'https://www.cde.ca.gov/example.pdf', note: 'Check the selected local elective.' } };
+  assert.equal(stateGuidance(review).localList, '/curriculum?tab=own');
+  for (const patch of [{ status: 'unverified' }, { key: 'CA/9/ELA' }, { key: 'CA/10/Social Studies' },
+    { key: 'CA/9/Social Studies/History' }, { key: 'VT/9/Social Studies' }, { publication }]) {
+    assert.equal(stateGuidance({ ...review, ...patch })?.localList, undefined);
+  }
+});
+
+test('read-only topics follow the PDF, then numeric order within each page', () => {
+  const missing = ['D2.HIS.10.K-2', 'D2.HIS.2.K-2', 'D2.HIS.1.K-2'];
+  const source = { ...publication, id: 'vt-social-2017', missing, expected: 3,
+    reference_pages: { [missing[0]]: 46, [missing[1]]: 46, [missing[2]]: 47 } };
+  const guide = referenceGuide({ status: 'unavailable', publication: source });
+  assert.deepEqual(guide.groups[0].codes, [missing[1], missing[0], missing[2]]);
+  assert.equal(missing[0], 'D2.HIS.10.K-2');
 });

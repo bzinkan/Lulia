@@ -222,7 +222,18 @@ def conflicting_codes(standards, raw_rows):
 
 def _edition_print_forms(name, code, text):
     """Only restore attested typography before comparing the entire printed objective."""
-    if name == "ky-science-2022":
+    if name == "la-math-2017":
+        # Only the literal Louisiana row can win. Compare the complete printed
+        # sentence after the specific glyph change, including every number.
+        if code == "K.MD.A.2":
+            yield text.replace('"more of"/"less of"', '“more of”/“less of”')
+        elif code == "1.OA.C.6":
+            yield text.replace(" - ", " – ")
+        elif code == "4.NF.A.2":
+            yield text.replace("such as ½.", "such as 1/2.")
+        elif code == "4.OA.A.1":
+            yield text.replace("35 = 5 × 7", "35 = 5 x 7")
+    elif name == "ky-science-2022":
         if code == "HS-LS2-8":
             yield text.replace("species' chances", "species’ chances")
         if code == "7-PS1-6" and text.endswith("energy.*"):
@@ -365,11 +376,11 @@ def publication_choice(state, grade, subject, candidates):
     matches = [r for r in candidates if canonical_code(r["code"]) == printed
                and wording_digest(r.get("description")) == index.get(printed)]
     if (not matches and printed in index and len(scopes) == 1
-            and (name == "or-math-2021" or len({r["code"] for r in candidates}) == 1)
+            and (name in {"or-math-2021", "la-math-2017"} or len({r["code"] for r in candidates}) == 1)
             and {g for g, group in source.codes.items() if printed in group}
             == {str(i) if i else "K" for i in range(span[0], span[1] + 1)}
             and not any(r.get("course_id") for r in candidates)):
-        # Oregon also imports a Common Core spelling. Only the original state
+        # These states also import Common Core spellings. Only the original state
         # identifier can match, even if the alias has the expected statement.
         matches = [r for r in candidates if r["code"] == printed
                    and any(wording_digest(form) == index[printed]
@@ -405,6 +416,18 @@ def state_selection(state, grade, subject, rows, *, counts=None):
             counts["legacy_label_keys"] = removed
         cleaned = [r for r in cleaned if code_key(r["code"]) not in labels]
     conflicts = conflicting_codes(cleaned, rows)
+    # Reconcile identical skills and structurally duplicated headings in the
+    # imported copy. These decisions are never agency publication matches.
+    accepted = {}
+    if conflicts:
+        from src.lms_agents.tools.standards_import_copies import import_choices
+        choices = import_choices(state, grade_label(grade), subject, rows, conflicts)
+        if choices:
+            eligible = clean_standards(rows, subject, preferred_ids=set(choices.values()))
+            accepted = {code_key(r["code"]): r for r in eligible
+                        if choices.get(code_key(r["code"])) == r["standard_id"]}
+            cleaned = [accepted.get(code_key(r["code"]), r) for r in cleaned]
+            conflicts = [k for k in conflicts if k not in accepted]
     if not conflicts or (state, grade_label(grade), subject) not in REFERENCE:
         return cleaned, conflicts, []
     variants = {key: [] for key in conflicts}
@@ -425,6 +448,8 @@ def state_selection(state, grade, subject, rows, *, counts=None):
         return cleaned, conflicts, []
     # Never reintroduce a heading, practice, support or excluded lettered part.
     selected = clean_standards(rows, subject, preferred_ids=set(preferred))
+    if accepted:
+        selected = [accepted.get(code_key(r["code"]), r) for r in selected]
     resolved = {preferred[r["standard_id"]] for r in selected if r["standard_id"] in preferred}
     selected = [r for r in selected if code_key(r["code"]) not in labels
                 and (code_key(r["code"]) not in resolved or r["standard_id"] in preferred)]
