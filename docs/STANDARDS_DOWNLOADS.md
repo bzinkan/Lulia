@@ -1,8 +1,8 @@
 # State standards downloads for Brian
 
-December 21, 2026 · [Nationwide status](STANDARDS_LAUNCH.md)
+December 22, 2026 · [Nationwide status](STANDARDS_LAUNCH.md)
 
-**Start with English language arts in Alaska, Kentucky and Virginia.** Those 39 grade lists currently use national fallbacks in the staging report. A K–12 file can supply multiple lists. The 408 open positions also include edition, wording and course questions that a download alone cannot settle.
+**Start with English language arts in Alaska, Kentucky and Virginia.** Those 39 grade lists currently use national fallbacks in the staging report. A K–12 file can supply multiple lists. The 355 open positions also include edition, wording and course questions that a download alone cannot settle.
 
 1. Open the file link in a regular browser. If the agency denies access again, keep the address and error for follow-up.
 2. Save the original file, with its original extension, under `D:\Codex\Outputs\Lulia\k12-upgrade-20261217\nationwide\incoming\` in a folder named with the two-letter state code, such as `AK`. Keep different editions in separate subfolders. Avoid printing to PDF or re-saving a workbook.

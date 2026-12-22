@@ -1,4 +1,5 @@
 import { STATE_NAME } from './usStates.js';
+import { C3_PDF, NGSS_PDF, referencePreview } from './referenceTopics.mjs';
 
 // What a teacher is told about standards when they pick their state: at sign-up, in onboarding and in Settings.
 //
@@ -249,10 +250,10 @@ function referenceText(review, groups) {
   let credit, pdf;
   if (vt && source.id === 'vt-social-2017') {
     credit = 'Vermont social studies · C3 Framework (adopted 2017) · Grades ' + band;
-    pdf = 'https://www.socialstudies.org/sites/default/files/c3/c3-framework-for-social-studies-rev0617.pdf';
+    pdf = C3_PDF;
   } else if (ct && source.id === 'ct-ngss-2015') {
     credit = 'Connecticut science · Next Generation Science Standards (adopted 2015) · Grades 9-12';
-    pdf = 'https://www.nextgenscience.org/sites/default/files/AllTopic.pdf';
+    pdf = NGSS_PDF;
   } else return '';
 
   const lines = [credit, 'Reference only. These codes are not approved or selected for planning.'];
@@ -286,6 +287,7 @@ export function referenceGuide(review, { topic = '', page = 0, query = '' } = {}
       || !all.some(group => group.label !== 'Published state codes')
       || [...distinct].some(code => !referencePage(review, code))) return null;
 
+  const preview = referencePreview(review);
   const topics = all.map(({ label, codes }) => ({ label, count: codes.length }));
   const selected = topic ? all.filter(group => group.label === topic) : all;
   const pages = new Set(selected.flatMap(group => group.codes.map(code => source.reference_pages[code])));
@@ -294,13 +296,13 @@ export function referenceGuide(review, { topic = '', page = 0, query = '' } = {}
   const groups = selected.flatMap(({ label, codes }) => {
     const matchesTopic = label !== 'Published state codes' && label.toLowerCase().includes(term);
     const matches = codes.filter(code => (!page || source.reference_pages[code] === page)
-      && (matchesTopic || code.toLowerCase().includes(term)));
+      && (matchesTopic || code.toLowerCase().includes(term) || preview?.titles[code].toLowerCase().includes(term)));
     // Follow the PDF within a topic, including item 2 before item 10.
     matches.sort((a, b) => source.reference_pages[a] - source.reference_pages[b] || codeOrder.compare(a, b));
     return matches.length ? [{ label, codes: matches }] : [];
   });
   return { total: distinct.size, topics, pages: [...pages].sort((a, b) => a - b), groups,
-    copyText: referenceText(review, groups) };
+    preview, copyText: referenceText(review, groups) };
 }
 
 // A code can have more than one issue. Keep each reason visible and preserve printed punctuation.

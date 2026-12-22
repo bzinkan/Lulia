@@ -127,12 +127,23 @@ _COPIES = {
 _DISTRICT = {"9": (8, 4), "10": (8, 5), "11": (10, 6), "12": (6, 3)}
 
 
+_HIGH_SCHOOL = frozenset({"9", "10", "11", "12"})
+
+
 def _band(state, grade):
-    return "9-12" if state == "MO" and grade in _DISTRICT else grade
+    return "9-12" if state == "MO" and grade in _HIGH_SCHOOL else grade
+
+
+def _legacy_group(state, grade, subject, key):
+    if subject != "Social Studies":
+        return False
+    return ((state == "IA" and grade in _HIGH_SCHOOL and key == _ECON_CODE.upper())
+            or (state, grade, key) == ("TX", "7", "SS.7.7"))
 
 
 def import_context(state, grade, subject, key):
-    return (state, _band(state, grade), subject, key) in _COPIES
+    return (_legacy_group(state, grade, subject, key)
+            or (state, _band(state, grade), subject, key) in _COPIES)
 
 
 def _public(row, framework, state, grade, subject):
@@ -141,6 +152,175 @@ def _public(row, framework, state, grade, subject):
             and row.get("subject") == subject and row.get("uploaded_by") is None
             and row.get("teacher_id") is None and row.get("is_active", True) is True
             and not row.get("course_id") and row.get("standard_id") and not source_disagreement(row))
+
+
+# Some public imports repeat a short label on two existing objectives. Never
+# resolve the label to either of them. Omit it from the selectable outline
+# only while both complete copies still survive in that same outline.
+# Each pair gives the local label's parent, the full code's parent, the
+# full code and the exact statement. Alabama teaches the parts under the
+# full parent, so that parent must be selectable.
+_ALIASES = {
+    # https://www.alabamaachieves.org/wp-content/uploads/2021/02/ELA-Textbook-Review-Form-ELA-Grade-9.pdf#page=30
+    ("AL", "9", "ELA"): ("a.", "Language Standards", "Language Standards", (
+        ("L.9-10.1", "L.9.36", "L.9.36.a", "Apply rules of subject-verb agreement when the subject has compound "
+         "parts joined by or with the second element as singular or plural."),
+        ("L.9-10.2", "L.9.37", "L.9.37.a", "Use commas correctly with non-essential appositives."),
+    )),
+    # The two imported Common Core clusters have distinct .3 and .4 leaves
+    # https://www.thecorestandards.org/Math/Content/HSS/MD/
+    ("AZ", "9-12", "Math"): ("S.MD.3", "Using Probability to Make Decisions", "Using Probability to Make Decisions", (
+        ("CCSS.Math.Content.HSS-MD.A", "CCSS.Math.Content.HSS-MD.A", "S.MD.A.3",
+         "(+) Develop a probability distribution for a random variable defined for a sample space in which "
+         "theoretical probabilities can be calculated; find the expected value."),
+        ("CCSS.Math.Content.HSS-MD.A", "CCSS.Math.Content.HSS-MD.A", "S.MD.A.4",
+         "(+) Develop a probability distribution for a random variable defined for a sample space in which "
+         "probabilities are assigned empirically; find the expected value."),
+    )),
+    # Two Independent access-point outlines in the imported copy. Do not
+    # attribute either spelling to a checked Florida publication.
+    ("FL", "8", "Science"): ("SC.8.E.5.In.1", "Earth and Space Science", "Earth in Space and Time", (
+        ("[2]", "[2]", "SC.8.E.5.In.a", "Compare the distances of the Moon, the Sun, and other stars from the Earth."),
+        ("[2]", "[2]", "SC.8.E.5.In.m", "Identify effects of space research and exploration on Florida's economy."),
+    )),
+}
+
+
+def redundant_label(state, grade, subject, rows, cleaned):
+    from src.lms_agents.tools.standards_match import code_key
+
+    band = "9-12" if state == "AZ" and grade in _HIGH_SCHOOL else grade
+    spec = _ALIASES.get((state, band, subject))
+    if not spec:
+        return set()
+    alias, old_domain, domain, pairs = spec
+    key = code_key(alias)
+    variants = [r for r in rows if code_key(r.get("code")) == key]
+    if len(variants) != 2 or not (framework := variants[0].get("framework_id")):
+        return set()
+    source = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
+    if source and any(code_key(c) == key for c in source.codes[grade]):
+        return set()
+    visible = {r["standard_id"] for r in cleaned}
+    branches = [set(), set()]
+    leaves = set()
+    for local, parent, full, wording in pairs:
+        old_text = wording.replace("Florida's", "Florida’s")
+        copies = [r for r in variants if r.get("description") == old_text and r.get("code") == alias]
+        complete = [r for r in rows if code_key(r.get("code")) == code_key(full)]
+        if (len(copies) != 1 or len(complete) != 1 or complete[0].get("code") != full
+                or complete[0].get("description") != wording):
+            return set()
+        titles = []
+        for branch, leaf, label, strand in ((branches[0], copies[0], local, old_domain),
+                                            (branches[1], complete[0], parent, domain)):
+            linked = [r for r in rows if r.get("standard_id") == leaf.get("parent_id")]
+            if (len(linked) != 1 or linked[0].get("code") != label
+                    or any(not _public(r, framework, state, band, subject) or r.get("domain") != strand
+                           for r in (linked[0], leaf))):
+                return set()
+            branch.add(leaf["parent_id"])
+            titles.append(linked[0].get("description"))
+            leaves.add(leaf["standard_id"])
+        title, full_title = titles
+        if (not title or title.replace("standard English", "Standard English") != full_title
+                or (state == "FL" and title != "Independent")
+                or (state == "AZ" and title != "Calculate expected values and use them to solve problems")
+                or (complete[0]["parent_id"] if state == "AL" else complete[0]["standard_id"]) not in visible):
+            return set()
+    # The Arizona and Florida copies must each form a pair of siblings,
+    # while Alabama's two letters restart under different parents.
+    parent_count = 2 if state == "AL" else 1
+    ids = leaves | branches[0] | branches[1]
+    if (any(len(branch) != parent_count for branch in branches) or len(ids) != 4 + 2 * parent_count
+            or sum(r.get("standard_id") in ids for r in rows) != len(ids)
+            or any(r.get("parent_id") in leaves for r in rows)):
+        return set()
+    return {key}
+
+
+# Historical import only. The agency assigns the two outcomes to .22
+# and .23 in both card sets. Never create .23 or move a saved ID.
+# https://educate.iowa.gov/media/5838/download?inline=#page=6
+# https://educate.iowa.gov/media/5824/download?inline=#page=4
+_ECON_CODE = "SS-Econ.9-12.22."
+
+
+def _iowa_economics(rows, group):
+    from src.lms_agents.tools.standards_match import code_key
+
+    if len(group) != 2 or not (framework := group[0].get("framework_id")):
+        return None
+    by_text = {" ".join((r.get("description") or "").split()): r for r in group}
+    task = "Explain the role of specialization in trade."
+    if set(by_text) != {task, "Explain how globalization has impacted various aspects of economic growth, labor "
+                        "markets, and rights of citizens, the environment, and resource and income distribution "
+                        "in different nations."}:
+        return None
+    parents = [r for r in rows if r.get("standard_id") == group[0].get("parent_id")]
+    if len(parents) != 1:
+        return None
+    parent = parents[0]
+    if (parent.get("code") != "E" or " ".join((parent.get("description") or "").split()) != "Assess the Global Economy"
+            or any(not _public(r, framework, "IA", "9-12", "Social Studies")
+                   or r.get("domain") != "9-12 Economics" for r in [parent, *group])
+            or any(r.get("code") != _ECON_CODE or r.get("parent_id") != parent["standard_id"] for r in group)):
+        return None
+    ids = {r["standard_id"] for r in group}
+    if (len(ids) != 2 or parent["standard_id"] in ids
+            or sum(r.get("standard_id") in ids for r in rows) != 2):
+        return None
+    for row in rows:
+        if row.get("parent_id") in ids or (row.get("parent_id") == parent["standard_id"]
+                                           and row.get("standard_id") not in ids):
+            return None
+        if row.get("standard_id") not in ids and code_key(row.get("code")).rstrip(".") in {
+                "SS-ECON.9-12.22", "SS-ECON.9-12.23"}:
+            return None
+    return str(by_text[task]["standard_id"])
+
+
+# Texas' legacy grade 7 culture group was also duplicated in its
+# entirety on the history heading. Check the two complete subtrees.
+# See 2018 revision table, pp. 10 and 13, including prior numbering.
+# https://tea.texas.gov/curriculum-and-instruction/curriculum-standards/teks-review/113b-11-16-2018.pdf
+def _texas_history(rows):
+    from src.lms_agents.tools.standards_match import code_key
+
+    parts = [r for r in rows if code_key(r.get("code")).startswith(("SS.7.7", "SS.7.19"))]
+    if len(parts) != 17 or not (framework := parts[0].get("framework_id")):
+        return None
+    ids = {r.get("standard_id") for r in parts}
+    if (len(ids) != len(parts) or sum(r.get("standard_id") in ids for r in rows) != len(ids)
+            or any(not _public(r, framework, "TX", "7", "Social Studies")
+                   or r.get("domain") is not None for r in parts)):
+        return None
+    leaf_ids = {r["standard_id"] for r in parts if r.get("parent_id")}
+    if any(r.get("parent_id") in leaf_ids for r in rows):
+        return None
+    history = "History. The student understands how individuals, events, and issues shaped the history of Texas "
+    history += "during the 20th and early 21st centuries. The student is expected to:"
+    culture = "Culture. The student understands the concept of diversity within unity in Texas. The student is expected to:"
+    groups = {}
+    for root in parts:
+        if root.get("parent_id"):
+            continue
+        k = root["code"], root.get("description")
+        if k in groups:
+            return None
+        children = [r for r in rows if r.get("parent_id") == root["standard_id"]]
+        expected = "abcdef" if k == ("SS.7.7", history) else "abcd"
+        if sorted(r.get("code") or "" for r in children) != [root["code"] + letter for letter in expected]:
+            return None
+        groups[k] = root, {r["code"][-1]: r.get("description") for r in children}
+    if set(groups) != {("SS.7.7", history), ("SS.7.7", culture), ("SS.7.19", culture)}:
+        return None
+    copy = groups["SS.7.7", culture][1]
+    root, items = groups["SS.7.7", history]
+    if (copy != groups["SS.7.19", culture][1] or not all(copy.values()) or not all(items.values())
+            or set(copy.values()) & set(items.values())):
+        return None
+    return str(root["standard_id"])
 
 
 def _district_children(rows, grade, pair, framework):
@@ -271,6 +451,12 @@ def import_choices(state, grade, subject, rows, conflicts):
     band = _band(state, grade)
     choices = {}
     for key in conflicts:
+        if _legacy_group(state, grade, subject, key):
+            group = [r for r in rows if code_key(r.get("code")) == key]
+            choice = _iowa_economics(rows, group) if state == "IA" else _texas_history(rows)
+            if choice:
+                choices[key] = choice
+            continue
         expected = _COPIES.get((state, band, subject, key))
         if not expected:
             continue
