@@ -436,9 +436,12 @@ def source_disagreement(row):
     code = canonical_code(row.get("code"))
     # A typed subpart must not bypass its parent's hold. The chart
     # combines the clauses under W.6.10 but older imports split them.
-    if (row.get("state_code") == "KS" and (row.get("subject") or "").casefold() == "ela"
-            and code.startswith("W.6.10.") and "W.6.10" in SOURCE_HOLDS.get("ks-ela-vertical-2025", ())):
-        return True
+    if row.get("state_code") == "KS" and (row.get("subject") or "").casefold() == "ela":
+        from src.lms_agents.tools.standards_match import code_key
+
+        key = code_key(code)
+        if (key == "W.6.10" or key.startswith("W.6.10.")) and "W.6.10" in SOURCE_HOLDS["ks-ela-vertical-2025"]:
+            return True
     for name, codes in SOURCE_HOLDS.items():
         pub = PUBLICATIONS[name]
         if (pub.state == row.get("state_code") and pub.subject.casefold() == (row.get("subject") or "").casefold()
