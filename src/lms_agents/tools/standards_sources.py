@@ -227,6 +227,8 @@ REFERENCE = _references(PUBLICATIONS)
 # Keep their printed identifiers in comparisons, but do not use them to decide
 # between descriptions or to certify a list. See docs/STANDARDS_REVIEW.md.
 SOURCE_DISAGREEMENTS = {
+    # Oregon's assessment copy repeats RL.9, alters RI.2 and misprints L.4c.
+    "or-ela-high-2019": frozenset({"9-10.RI.2", "9-10.RL.9", "9-10.RI.9", "9-10.L.4C"}),
     # KSDE's horizontal p.55 has W.6.10.g, missing in the vertical chart.
     "ks-ela-vertical-2025": frozenset({"W.6.10"}),
     # Both NJ documents assign two different expectations to each of these codes.
@@ -244,6 +246,10 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    # MS, PDF pp. 29–30. The informational table repeats the literature labels.
+    "ms-ela-2025": frozenset({"RL.K.7", "RL.K.8", "RL.K.9"}),
+    # RI PDF p.22 cites W.2.7 under item 8 and appends later-grade notes to 5 and 9.
+    "ri-ela-2021": frozenset({"W.2.5", "W.2.6", "W.2.7", "W.2.8", "W.2.9"}),
     # Montana p. 48 prints q/b = (n × a)/(n × b), with different numerator letters.
     "mt-math-2026": frozenset({"MT.5.NF.5"}),
     # The printed identifier on page 52 has an extra terminal period.
@@ -427,6 +433,12 @@ def page_hold(row):
     return None
 
 
+# State imports can carry a Common Core prefix and separate clause rows.
+_ELA_CLAUSE_HOLDS = {
+    "RI": "ri-ela-2021", "KS": "ks-ela-vertical-2025", "MS": "ms-ela-2025", "OR": "or-ela-high-2019",
+}
+
+
 def source_disagreement(row):
     """Keep held state codes out of automatic planning, even in an adjacent grade search."""
     if row.get("tier") != "state" or row.get("uploaded_by") is not None:
@@ -434,13 +446,12 @@ def source_disagreement(row):
     if page_hold(row):
         return True
     code = canonical_code(row.get("code"))
-    # A typed subpart must not bypass its parent's hold. The chart
-    # combines the clauses under W.6.10 but older imports split them.
-    if row.get("state_code") == "KS" and (row.get("subject") or "").casefold() == "ela":
+    publication = _ELA_CLAUSE_HOLDS.get(row.get("state_code"))
+    if publication and (row.get("subject") or "").casefold() == "ela":
         from src.lms_agents.tools.standards_match import code_key
 
         key = code_key(code)
-        if (key == "W.6.10" or key.startswith("W.6.10.")) and "W.6.10" in SOURCE_HOLDS["ks-ela-vertical-2025"]:
+        if any(key == parent or key.startswith(parent + ".") for parent in SOURCE_HOLDS[publication]):
             return True
     for name, codes in SOURCE_HOLDS.items():
         pub = PUBLICATIONS[name]
@@ -473,6 +484,14 @@ def comparison(state, grade, subject, codes, *, rows=None):
             result["guidance_url"] = "https://www.ksde.gov/docs/default-source/csas/ela-standards-horizontal-document.pdf#page=55"
     if held := expected.intersection(SOURCE_REVIEW.get(name, ())):
         result["source_review"] = sorted(held)
+        if name == "ms-ela-2025":
+            result.update(transition="The literature and informational text tables both use RL.K.7, RL.K.8 "
+                                     "and RL.K.9. These three codes are on hold. Compare PDF pages 29 and 30.",
+                          guidance_url=source.url + "#page=29")
+        if name == "ri-ela-2021":
+            result.update(transition="W.2.5 through W.2.9 are on hold. The example under item 8 cites W.2.7, "
+                                     "and items 5 and 9 include notes about later grades. Check PDF page 22.",
+                          guidance_url=source.url + "#page=22")
         if name == "or-social-2024" and "K.G.GR.2" in held:
             result.update(transition="K.G.GR.2 is on hold. Oregon uses this code for both drawing a place "
                                      "and describing locations. Confirm which task your class needs.",
@@ -489,4 +508,7 @@ def comparison(state, grade, subject, codes, *, rows=None):
             result["matching_wording"] = result["matched"] - len(changed)
     if source.transition and (state != "OH" or grade in _OH_MATH):
         result.update(transition=source.transition, guidance_url=source.guidance)
+    if name == "wa-ngss-2013" and grade == "3" and "3.ESE.1-1" in actual:
+        result["transition"] = ("The imported 3.ESE.1-1 outline appears in a 2024 draft. "
+                                "Confirm the local science edition before using it. " + source.transition)
     return result

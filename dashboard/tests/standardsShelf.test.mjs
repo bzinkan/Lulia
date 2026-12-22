@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { coverLine, searchStandards, stateFor, totalsLine, unitProgress, uploadText } from '../src/lib/standardsShelf.mjs';
+import { coverLine, localListReason, searchStandards, stateFor, totalsLine, unitProgress, uploadText } from '../src/lib/standardsShelf.mjs';
 import { standardCheck } from '../src/lib/stateStandards.mjs';
 
 const standard = (code, extra = {}) => ({ code, description: `About ${code}`, taught: false, sheets: 0, hmh: [], plan: [], ...extra });
@@ -60,4 +60,40 @@ test('the tab shows the state picked, while Lulia has it, else the teacher’s o
   assert.equal(stateFor('TX', 'OH', ['OH']), 'OH');
   assert.equal(stateFor('TX', 'OH'), 'TX', 'before the list is known');
   assert.deepEqual([stateFor(null, 'OH', ['OH']), stateFor(null, null, [])], ['OH', null]);
+});
+
+test('Curriculum offers an in-class path for empty state lists only in the active school context', () => {
+  for (const [state, grades, subject] of [
+    ['CA', ['9'], 'Social Studies'], ['VT', ['K', ...Array.from({ length: 12 }, (_, i) => String(i + 1))], 'Social Studies'],
+    ['CT', ['9', '10', '11', '12'], 'Science'],
+  ]) {
+    for (const grade of grades) {
+      const coverage = { status: 'unavailable', count: 0, key: [state, grade, subject].join('/') };
+      const data = { home_state: state, state_code: state, class_grade: grade, subject, coverage, units: [] };
+      assert.equal(localListReason(data), 'empty');
+      for (const patch of [{ home_state: 'OH' }, { home_state: null }, { is_fallback: true },
+        { units }, { coverage: { ...coverage, count: 1 } }, { coverage: { ...coverage, key: coverage.key + '/course' } },
+        { coverage: { ...coverage, key: 'OH/8/ELA' } }, { coverage: undefined }]) {
+        assert.equal(localListReason({ ...data, ...patch }), '');
+      }
+      for (const status of ['national_fallback', 'unverified', 'custom', 'spot_checked', 'verified', 'ambiguous']) {
+        assert.equal(localListReason({ ...data, coverage: { ...coverage, status } }), '');
+      }
+    }
+  }
+});
+
+test('a conflict-only list is different from a partly usable list and preserves prior taught marks', () => {
+  const standards = [standard('A', { tier: 'state', taught: true }), standard('B', { tier: 'state' })];
+  const coverage = { key: 'UT/2/Science', status: 'ambiguous', count: 2, code_checks: { A: 'conflict', B: 'conflict' } };
+  const data = { state_code: 'UT', home_state: 'UT', class_grade: '2', subject: 'Science', coverage, units: [{ standards }] };
+  assert.equal(localListReason(data), 'conflicts');
+  assert.equal(standards[0].taught, true);
+  for (const code_checks of [{ A: 'conflict' }, { A: 'conflict', B: 'wording' }, { A: 'other', B: 'review' }, null]) {
+    assert.equal(localListReason({ ...data, coverage: { ...coverage, code_checks } }), '');
+  }
+  for (const patch of [{ coverage: { ...coverage, count: 3 } }, { coverage: { ...coverage, status: 'verified' } },
+    { units: [{ standards: [standards[0], { ...standards[1], tier: 'custom' }] }] }, { units: [] }]) {
+    assert.equal(localListReason({ ...data, ...patch }), '');
+  }
 });

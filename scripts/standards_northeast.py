@@ -100,12 +100,11 @@ def _ela(body, state):
         raise ValueError(f"{state} ELA: unexpected grade or strand inventory")
     for code, parts in rows.items():
         strand, band, number = code.split(".")
-        # RI page 22 numbers W.2.5–9 inconsistently with its own example.
-        # Do not renumber or represent this grade as a complete list.
-        if state == "RI" and band == "2":
-            continue
+        # RI PDF page 22 has a numbered W.2.9 sentence followed by a
+        # later-grade note. Keep both verbatim and hold W.2.5–9 for review.
         text = _join(parts)
-        if code in _LATER or (strand == "RL" and number == "8"):
+        placeholder = code in _LATER and (state, code) != ("RI", "W.2.9")
+        if placeholder or (strand == "RL" and number == "8"):
             if not text.startswith(("(Begins in grade ", "(Not applicable.")):
                 raise ValueError(f"{code}: expected an explicit placeholder")
             continue

@@ -1,7 +1,9 @@
 """Offline readers for agency editions from Alabama, Louisiana and Mississippi. See STANDARDS_REVIEW.md."""
 from __future__ import annotations
 
+from hashlib import sha256
 from io import BytesIO
+import json
 import re
 from zipfile import ZipFile
 
@@ -209,8 +211,7 @@ def _la_social(body):
 
 
 # 7 Miss. Admin. Code, part 134 (2025), grade/course introductions included.
-# Page 30 repeats RL.K.7–9 under informational text. Withhold kindergarten
-# pending an authoritative correction. Do not infer replacement RI identifiers.
+# Kindergarten has its own evidence checks for repeated identifiers.
 _MS_SECTIONS = (
     (37, 45, 41), (46, 53, 40), (54, 64, 42), (65, 75, 43), (76, 86, 43),
     (88, 97, 41), (98, 107, 41), (108, 118, 41), (126, 136, 41),
@@ -218,9 +219,9 @@ _MS_SECTIONS = (
 )
 
 
-def _ms_tables(pages):
+def _ms_entries(pages):
     """Read two-column tables in document order, including rows spanning page breaks."""
-    rows, notes = {}, {}
+    rows, notes, starts = {}, {}, {}
     code = None
     for page, lines in pages:
         marker = None
@@ -232,6 +233,7 @@ def _ms_tables(pages):
                     raise ValueError(f"Repeated Mississippi ELA code {text} on page {page}")
                 code = text
                 rows[code] = []
+                starts[code] = page
             elif 137 <= x <= 177 and text != "Standard":
                 if code is None:
                     raise ValueError(f"Unscoped Mississippi ELA wording on page {page}")
@@ -248,8 +250,8 @@ def _ms_tables(pages):
                 notes[marker].append(text)
     for code, parts in rows.items():
         statement = _join(parts)
-        if re.fullmatch(r"Not applicable to literature|Begins in Grade [234]|Not applicable in Grade [2-5]\.", statement):
-            yield code, None
+        if _MS_PLACEHOLDER.fullmatch(statement):
+            yield starts[code], code, statement
             continue
         if not re.search(r"[.)]\s*[*^ǂ]?$", statement) or not statement[0].isupper():
             raise ValueError(f"Check Mississippi ELA wording for {code}")
@@ -259,7 +261,76 @@ def _ms_tables(pages):
                 if not note.endswith("."):
                     raise ValueError(f"Missing Mississippi footnote for {code}")
                 statement += " " + (note[1:].strip() if statement.endswith(symbol) else note)
-        yield code, statement
+        yield starts[code], code, statement
+
+
+_MS_PLACEHOLDER = re.compile(r"Not applicable to literature|Begins in Grade [234]|Not applicable in Grade [2-5]\.")
+_MS_K_TITLES = {
+    28: "Kindergarten", 29: "Reading Literature (RL)", 30: "Reading Informational Text (RI)",
+    31: "Reading Foundational Skills (RF)", 32: "\uf084 Fluency", 33: "Writing (W)",
+    34: "Speaking and Listening (SL)", 35: "Language (L)", 36: "Identifier",
+}
+# Each pair binds the literal statements on PDF pages 29 and 30, including
+# the literature placeholder for RL.K.8. Never assign RI codes to these rows.
+_MS_K_READINGS = {
+    "RL.K.7": ("89b13a3e3f6a894723449930b744464f3b354d7d8255c5cb65d0432796367bc7",
+               "9dfd9fe2781c633256833574900c6d3e757bcac0a9b7e5fc3abc37d2eae54d2d"),
+    "RL.K.8": ("fbed0d615d6bdcae68d2483062fe83502daffdc0f3c066db34fafe321f14c0c2",
+               "085c6d882d6aa5ef7e32162fddd642a820db0e35f0c6819843f6cab9ef4b036b"),
+    "RL.K.9": ("e5aa0ad5d1f2c32b31b1ece20879c46368b98f6e7b6e57d328ee1c1dd830ab10",
+               "cbe2786052524afac6969a6655af4ad540f369b642f41f5d7b3f9534bf7b3810"),
+}
+# The ordered (first page, identifier, text) list also protects the page
+# break within L.K.5 and every column and placeholder outside reading.
+_MS_K_DIGEST = "ff1033228ddb96b1f0df2b4af63b203d1be6fa8524bc3926b88fc488b624048d"
+
+
+def _ms_tables(pages):
+    for _, code, statement in _ms_entries(pages):
+        yield code, None if _MS_PLACEHOLDER.fullmatch(statement) else statement
+
+
+def ms_kindergarten_evidence(body):
+    """Read all 46 printed rows in order, including five placeholder notices."""
+    from src.lms_agents.tools.standards_sources import PUBLICATIONS, SOURCE_REVIEW, wording_digest
+
+    name = "ms-ela-2025"
+    if sha256(body).hexdigest() != PUBLICATIONS[name].sha256:
+        raise ValueError("Check the Mississippi ELA publication")
+    if not _MS_K_READINGS.keys() <= SOURCE_REVIEW.get(name, frozenset()):
+        raise ValueError("Restore all three Mississippi kindergarten reading holds")
+    pages = list(_pages(body, 28, 36))
+    if [p for p, _ in pages] != list(_MS_K_TITLES):
+        raise ValueError("Check Mississippi kindergarten page order")
+    for page, lines in pages:
+        if (not any(70 <= x <= 74 and 55 < y < 104 and text == _MS_K_TITLES[page] for x, y, _, text in lines)
+                or (page != 28 and not any(x > 450 and y < 45 and text == "K I N D E R G A R T E N"
+                                           for x, y, _, text in lines))):
+            raise ValueError(f"Check Mississippi kindergarten heading on page {page}")
+    # Do not weaken the normal duplicate guard. Read the two separate
+    # tables independently and check both against their own page.
+    rows = [row for section in (pages[1:2], pages[2:3], pages[3:]) for row in _ms_entries(section)]
+    for code, (first, second) in _MS_K_READINGS.items():
+        pair = [(p, wording_digest(text)) for p, printed, text in rows if printed == code]
+        if pair != [(29, first), (30, second)]:
+            raise ValueError(f"Check both Mississippi readings for {code} on pages 29 and 30")
+    encoded = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(rows) != 46 or len({code for _, code, _ in rows}) != 43 or sha256(encoded).hexdigest() != _MS_K_DIGEST:
+        raise ValueError("Check Mississippi kindergarten identifiers, pages and wording")
+    return rows
+
+
+def _ms_kindergarten(body):
+    # One comparison slot per literal identifier. For RL.K.8 the only
+    # substantive statement is on page 30. Both readings remain on hold.
+    unique = {}
+    for _, code, text in ms_kindergarten_evidence(body):
+        if not _MS_PLACEHOLDER.fullmatch(text):
+            unique.setdefault(code, text)
+    if len(unique) != 39:
+        raise ValueError("Check Mississippi kindergarten availability")
+    for code, text in unique.items():
+        yield ("K",), code, text
 
 
 def _ms_ela(body):
@@ -279,6 +350,7 @@ def _ms_ela(body):
         for code, text in rows:
             if text is not None:
                 yield (str(grade),), code, text
+    yield from _ms_kindergarten(body)
 
 
 GULF_READERS = {

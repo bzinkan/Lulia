@@ -11,6 +11,21 @@ export function totalsLine(totals) {
     totals.with_sheets && `${totals.with_sheets} with sheets`].filter(Boolean).join(' · ');
 }
 
+// The local-list shortcut belongs to the teacher’s home state. A different state
+// is for browsing only. Only a complete row-by-row conflict check can say that
+// every code is on hold. Wording differences alone do not block a whole list.
+export function localListReason({ home_state, state_code, class_grade, subject, coverage, units, is_fallback }) {
+  if (!home_state || state_code !== home_state || is_fallback || !class_grade || !subject
+      || !Array.isArray(units) || !coverage?.key) return '';
+  const [state, grade, discipline, course] = coverage.key.split('/');
+  if (state !== state_code || !grade || !discipline || course !== undefined) return '';
+  if (coverage.status === 'unavailable' && coverage.count === 0 && units.length === 0) return 'empty';
+  if (coverage.status !== 'ambiguous') return '';
+  const rows = units.flatMap(unit => unit.standards);
+  return rows.length && rows.length === coverage.count && rows.every(row =>
+    row?.tier === 'state' && row.code && coverage.code_checks?.[row.code] === 'conflict') ? 'conflicts' : '';
+}
+
 /** What the class has on one standard: "2 HMH lessons · 1 sheet · In My Plan: Module 6". */
 export function coverLine(standard) {
   return [standard.hmh?.length && count(standard.hmh.length, 'HMH lesson'),

@@ -2,7 +2,7 @@
 
 December 22, 2026 · [Nationwide status](STANDARDS_LAUNCH.md)
 
-**Start with English language arts in Alaska, Kentucky and Virginia.** Those 39 grade lists currently use national fallbacks in the staging report. A K–12 file can supply multiple lists. The 347 open positions also include edition, wording and course questions that a download alone cannot settle.
+**Start with English language arts in Alaska, Kentucky and Virginia.** Those 39 grade lists currently use national fallbacks in the staging report. A K–12 file can supply multiple lists. The 343 open positions also include edition, wording and course questions that a download alone cannot settle.
 
 1. Open the file link in a regular browser. If the agency denies access again, keep the address and error for follow-up.
 2. Save the original file, with its original extension, under `D:\Codex\Outputs\Lulia\k12-upgrade-20261217\nationwide\incoming\` in a folder named with the two-letter state code, such as `AK`. Keep different editions in separate subfolders. Avoid printing to PDF or re-saving a workbook.
@@ -75,6 +75,8 @@ The [math index](https://cms.azed.gov/standards-practices/k-12standards/mathemat
 [K](https://www.azed.gov/sites/default/files/2016/12/Math%20Final%2000Kindergarten%20Standards%204_2_2018.pdf) · [1](https://www.azed.gov/sites/default/files/2026-07/Math%20Final%2001First%20Grade%20Standards%204_2_2018.pdf) · [2](https://www.azed.gov/sites/default/files/2016/12/Math%20Final%2002Second%20%20Standards%204_2_2017.pdf) · [3](https://www.azed.gov/sites/default/files/2025/03/Math%20Grade%203%20Final%202025.pdf) · [4](https://www.azed.gov/sites/default/files/2025/03/Math%20Grade%204%20Final%202025.pdf) · [5](https://www.azed.gov/sites/default/files/2025/04/Math%20Grade%205%20Final%202025.pdf) · [6](https://www.azed.gov/sites/default/files/2025/03/Math%20Grade%206%20Final%202025.pdf) · [7](https://www.azed.gov/sites/default/files/2025/03/Math%20Grade%207%20Final%202025.pdf) · [8](https://www.azed.gov/sites/default/files/2025/03/Math%20Grade%208%20Final%202025.pdf)
 
 ## Other blocked requests
+
+On December 22 both the [Maine ELA common format](https://www.maine.gov/doe/sites/maine.gov.doe/files/inline-files/2020%20Maine%20ELA%20Standards_3.docx) and the [Mississippi science publication](https://mdek12.org/wp-content/uploads/sites/38/2026/02/2026-MSCCRS-for-Science-Final.pdf) returned HTTP 403. Save the original Word and PDF files under ME and MS respectively if the agency permits browser access. The Mississippi ELA register copy is a different subject and is already indexed.
 
 | State | Documents | What to check |
 |---|---|---|
