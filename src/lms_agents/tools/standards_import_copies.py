@@ -134,6 +134,162 @@ def _band(state, grade):
     return "9-12" if state == "MO" and grade in _HIGH_SCHOOL else grade
 
 
+# Arizona's old import contains Cambridge Biology section headings.
+# https://www.cambridgeinternational.org/Images/557028-2022-syllabus-.pdf#page=27
+# These strings (including "evergy") are the exact catalog text.
+_RESPIRATION = {
+    "State that respiration involves the action of enzymes in cells": ("12.1", "Respiration"),
+    "State the uses of evergy in the body of humans: muscle contraction, protein synthesis, cell division, "
+    "active transport, growth, the passage of nerve impulses, and the maintenance of a constant body temperature":
+        ("12.1", "Respiration"),
+    "Define aerobic respiration as the chemical reactions in cells that use oxygen to break down nutrient molecules "
+    "to release energy": ("12.2:", "Aerobic respiration"),
+    "State the word equation for aerobic respiration as glucose + oxygen = carbon dioxide + water":
+        ("12.2:", "Aerobic respiration"),
+}
+
+# https://www.hawaiipublicschools.org/DOE%20Forms/Social%20Studies/SocStudiesStandards.pdf#page=43
+_CIVICS = {
+    "Participation and Citizenship — Understand roles, rights (personal, economic, political), and responsibilities of "
+    "the Ali'i, Kahuna, Maka'ainana and Kaua classes and how they participated in civic life",
+    "Participation and Citizenship — Understand roles, rights (personal, economic, political), and responsibilities of "
+    "American citizens and exercise them in civic action",
+}
+
+# The DLM family has three separately numbered elements. Michigan places
+# them in grade 9. The bare dotted label is none of those three codes.
+# https://www.michigan.gov/mde/-/media/Project/Websites/mde/Year/2015/10/29/DLM_Essential_Elements_Math_v4_5_2014_version.pdf#page=92
+# https://www.michigan.gov/mde/-/media/Project/Websites/mde/Year/2017/05/16/Essential_Elements_MATH_document_1-15_draft_Grade_9.pdf#page=1
+_MI_PARTS = {
+    "EE.N-CN.2.a": "Use the commutative, associative, and distributive properties to add, subtract, and multiply whole numbers.",
+    "EE.N-CN.2.b": "Solve real-world problems involving addition and subtraction of decimals, using models when needed.",
+    "EE.N-CN.2.c": "Solve real-world problems involving multiplication of decimals and whole numbers, using models when needed.",
+}
+
+
+def _prose(row):
+    return " ".join((row.get("description") or "").split())
+
+
+def _parent(row, rows):
+    identity = row.get("parent_id")
+    parents = [r for r in rows if identity and r.get("standard_id") == identity]
+    return parents[0] if len(parents) == 1 else {}
+
+
+def _leaves(rows, group):
+    ids = {r.get("standard_id") for r in group}
+    return (len(ids) == len(group) and sum(r.get("standard_id") in ids for r in rows) == len(ids)
+            and not any(r.get("parent_id") in ids for r in rows))
+
+
+def section_labels(state, grade, subject, rows, cleaned):
+    """Discard a known non-code only with the complete, unmodified import shape."""
+    from src.lms_agents.tools.standards_match import code_key
+
+    if (state, grade, subject) == ("AZ", "9", "Science"):
+        label, domain, texts = "Core", "Respiration", _RESPIRATION
+    elif (state, grade, subject) == ("HI", "4", "Social Studies"):
+        label, domain, texts = "5:", "Political Science/Civics", _CIVICS
+    elif state == "MI" and subject == "Math" and grade in _HIGH_SCHOOL:
+        label, domain, texts = "EE.N.CN.2", None, _MI_PARTS.values()
+    else:
+        return set()
+    key = code_key(label)
+    source = PUBLICATIONS.get(REFERENCE.get((state, grade, subject)))
+    if source and any(code_key(c) == key for c in source.codes[grade]):
+        return set()
+    group = [r for r in rows if code_key(r.get("code")) == key]
+    if len(group) != len(texts) or not (framework := group[0].get("framework_id")):
+        return set()
+
+    def scoped(row, band=grade, strand=domain):
+        return _public(row, framework, state, band, subject) and row.get("domain") == strand
+
+    if (not _leaves(rows, group) or {_prose(r) for r in group} != set(texts)
+            or any(r.get("code") != label or not scoped(r, "9-12" if state == "MI" else grade) for r in group)):
+        return set()
+    if state == "AZ":
+        parents = [_parent(row, rows) for row in group]
+        roots = [_parent(p, rows) for p in parents]
+        if (len({p.get("standard_id") for p in parents}) != 2 or len({r.get("standard_id") for r in roots}) != 1
+                or any(not scoped(p) or (p.get("code"), _prose(p)) != _RESPIRATION[_prose(row)]
+                       for row, p in zip(group, parents))
+                or any(not scoped(r) or r.get("parent_id") or r.get("code") != "12" or _prose(r) != domain for r in roots)):
+            return set()
+    elif state == "HI":
+        # The two legacy headings share a strand. Require the surviving
+        # benchmark in that very strand, even though its topic is under 4:.
+        targets = [r for r in rows if code_key(r.get("code")) == "SS.4.5.1"]
+        if len(targets) != 1:
+            return set()
+        target = targets[0]
+        topic = _parent(target, rows)
+        section = _parent(topic, rows)
+        root = _parent(section, rows)
+        if (not all(scoped(r) for r in (target, topic, section, root)) or root.get("parent_id")
+                or root["code"] != "[0]" or _prose(root) != domain or section["code"] != "4:"
+                or topic["code"] != "[2]" or _prose(topic) != "Civic Participation"
+                or target["code"] != "SS.4.5.1" or target["standard_id"] not in {r["standard_id"] for r in cleaned}
+                or _prose(target) != "Describe the roles, rights, and responsibilities of each class in pre-contact Hawaii"
+                or any(r.get("parent_id") != root["standard_id"] for r in group)):
+            return set()
+    else:
+        # Do not propagate the grade 9 elements to grades 10–12. None of
+        # the three unsuffixed rows can identify an individual standard.
+        if any(r.get("parent_id") for r in group):
+            return set()
+        if grade == "9":
+            strand = "Students demonstrate increasingly complex understanding of number sense."
+            parts = [r for r in rows if r.get("code") in _MI_PARTS]
+            if (len(parts) != 3 or {r["code"]: _prose(r) for r in parts} != _MI_PARTS
+                    or not _leaves(rows, parts) or not all(scoped(r, grade, strand) for r in parts)
+                    or len({r.get("parent_id") for r in parts}) != 1
+                    or not {r["standard_id"] for r in parts} <= {r["standard_id"] for r in cleaned}):
+                return set()
+            parent = _parent(parts[0], rows)
+            if not scoped(parent, grade, strand) or parent["code"] != "[1]" or _prose(parent) != "Number and Quantity":
+                return set()
+    return {key}
+
+
+# Only the two Michigan geometry pairs below differ by import punctuation.
+# See page 2 of the grade 9 publication above and page 2 of grade 10.
+# https://www.michigan.gov/mde/-/media/Project/Websites/mde/Year/2017/05/16/Essential_Elements_MATH_document_1-15_draft_Grade_10.pdf#page=2
+_MI_GEOMETRY = {
+    ("MI", "9", "Math", "EE.G-GPE.7"): (
+        "Geometry - Expressing Geometric Properties with Equations",
+        "Find perimeters and areas of squares and rectangles to solve real-world problems.",
+        "Find perimeters and areas of squares and rectangles to solve real world problems.",
+    ),
+    ("MI", "10", "Math", "EE.G-GMD.4"): (
+        "Geometry - Geometric Measurement and Dimension",
+        ": Identify the shapes of two-dimensional cross-sections of three-dimensional objects.",
+        "Identify the shapes of two dimensional cross-sections of three dimensional objects.",
+    ),
+}
+
+
+def _geometry_copy(grade, key, group, rows, expected):
+    if len(group) != 2 or not _leaves(rows, group) or not (framework := group[0].get("framework_id")):
+        return None
+    band_domain, specific, general = expected
+    grade_domain = "Students demonstrate increasingly complex spatial reasoning and understanding of geometric principles."
+    copies = {r.get("grade_level"): r for r in group}
+    if copies.keys() != {grade, "9-12"}:
+        return None
+    for band, domain, text, label, title in ((grade, grade_domain, specific, "[1]", "Geometry"),
+                                             ("9-12", band_domain, general, "[0]", band_domain)):
+        row = copies[band]
+        parent = _parent(row, rows)
+        if (not all(_public(r, framework, "MI", band, "Math") and " ".join((r.get("domain") or "").split()) == domain
+                    for r in (row, parent))
+                or row["code"] != key or _prose(row) != text or parent["code"] != label or _prose(parent) != title):
+            return None
+    # Use the grade-specific copy except where the separator became part of the text.
+    return str(copies["9-12" if specific.startswith(":") else grade]["standard_id"])
+
+
 def _legacy_group(state, grade, subject, key):
     if subject != "Social Studies":
         return False
@@ -142,7 +298,8 @@ def _legacy_group(state, grade, subject, key):
 
 
 def import_context(state, grade, subject, key):
-    return (_legacy_group(state, grade, subject, key)
+    return ((state, grade, subject, key) in _MI_GEOMETRY
+            or _legacy_group(state, grade, subject, key)
             or (state, _band(state, grade), subject, key) in _COPIES)
 
 
@@ -451,6 +608,11 @@ def import_choices(state, grade, subject, rows, conflicts):
     band = _band(state, grade)
     choices = {}
     for key in conflicts:
+        if geometry := _MI_GEOMETRY.get((state, grade, subject, key)):
+            group = [r for r in rows if code_key(r.get("code")) == key]
+            if choice := _geometry_copy(grade, key, group, rows, geometry):
+                choices[key] = choice
+            continue
         if _legacy_group(state, grade, subject, key):
             group = [r for r in rows if code_key(r.get("code")) == key]
             choice = _iowa_economics(rows, group) if state == "IA" else _texas_history(rows)

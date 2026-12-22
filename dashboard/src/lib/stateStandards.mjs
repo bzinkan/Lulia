@@ -113,6 +113,7 @@ export function stateGuidance(review) {
     const guide = { url, label: 'Open state guidance', note: hint.note };
     if (review.key === 'CA/9/Social Studies' && review.status === 'unavailable') {
       guide.localList = '/curriculum?tab=own';
+      guide.localRequest = 'Could you share the approved local standards for [course name], our grade 9 social studies elective, for [school year]? Please include the codes, descriptions and edition or link.';
     }
     return guide;
   }
@@ -278,7 +279,7 @@ function referenceText(review, groups) {
 
 // Only expose the guide for a complete read-only page map. Search narrows
 // results, while changing topic still offers every page for that topic.
-export function referenceGuide(review, { topic = '', page = 0, query = '' } = {}) {
+export function referenceGuide(review, { topic = '', page = 0, query = '', pinned = [] } = {}) {
   const source = review?.publication;
   if (!source?.reference_pages || !['unavailable', 'national_fallback'].includes(review.status)) return null;
   const all = comparisonGroups(review);
@@ -301,7 +302,13 @@ export function referenceGuide(review, { topic = '', page = 0, query = '' } = {}
     matches.sort((a, b) => source.reference_pages[a] - source.reference_pages[b] || codeOrder.compare(a, b));
     return matches.length ? [{ label, codes: matches }] : [];
   });
-  return { total: distinct.size, topics, pages: [...pages].sort((a, b) => a - b), groups,
+  // A temporary clipboard list can span multiple searches. Only the pinned PDF
+  // edition for this class can contribute codes, even if an old pin is passed in.
+  const wanted = new Set(preview ? pinned : []);
+  const pinGroups = all.map(({ label, codes }) => ({ label, codes: codes.filter(code => wanted.has(code)) }))
+    .filter(group => group.codes.length);
+  return { pins: pinGroups.flatMap(group => group.codes), pinText: referenceText(review, pinGroups),
+    total: distinct.size, topics, pages: [...pages].sort((a, b) => a - b), groups,
     preview, copyText: referenceText(review, groups) };
 }
 

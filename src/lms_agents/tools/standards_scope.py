@@ -58,6 +58,9 @@ _LABELS = {pair: re.compile(pattern, re.I) for pair, pattern in {
     ("LA", "Science"): r"\d{1,2}\.",
     ("MA", "Science"): r"\d{1,2}\.",
     ("MA", "Math"): r"MA\.4\.a",
+    ("AZ", "Science"): r"Core",
+    ("MI", "Math"): r"EE\.N\.CN\.2",
+    ("HI", "Social Studies"): r"5:",
     ("AZ", "Math"): r"S\.MD\.3",
     ("FL", "Science"): r"SC\.8\.E\.5\.In\.1",
     ("AL", "ELA"): r"a\.",
@@ -114,6 +117,9 @@ _GROUPS = {
 _TN_BIODIVERSITY = re.compile(r"6[.-]LS4(?:[.-]\d+)?")
 
 
+_SECTION_SCOPES = {("AZ", "Science"), ("MI", "Math"), ("HI", "Social Studies")}
+
+
 def is_outline_label(state, subject, code):
     """Identify possible label lookups that need the full grade context."""
     if (state, subject) == ("AR", "ELA"):
@@ -139,7 +145,7 @@ def needs_grade_context(row):
     if (state, subject) == ("NJ", "Math"):
         from src.lms_agents.tools.new_jersey_math_scope import requires_context
         return requires_context(row)
-    if (state, subject) in {("AZ", "Math"), ("FL", "Science"), ("AL", "ELA")}:
+    if (state, subject) in _SECTION_SCOPES or (state, subject) in {("AZ", "Math"), ("FL", "Science"), ("AL", "ELA")}:
         return is_outline_label(state, subject, row.get("code") or "")
     if (state, subject) == ("CA", "Science"):
         return (row.get("code") or "").strip().upper() == "7.IE.0"
@@ -160,6 +166,9 @@ def repeated_labels(state, grade, subject, rows, cleaned):
     if (state, subject) in {("AZ", "Math"), ("FL", "Science"), ("AL", "ELA")}:
         from src.lms_agents.tools.standards_import_copies import redundant_label
         return redundant_label(state, grade, subject, rows, cleaned)
+    if (state, subject) in _SECTION_SCOPES:
+        from src.lms_agents.tools.standards_import_copies import section_labels
+        return section_labels(state, grade, subject, rows, cleaned)
     if (state, subject) == ("NM", "Science") and grade not in {"K", "2", "3", "4"}:
         from src.lms_agents.tools.new_mexico_science_scope import repeated_numbers
 

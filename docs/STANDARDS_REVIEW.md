@@ -203,11 +203,11 @@ The 524 printed rows for these sections include 28 entries marked unavailable fo
 
 | File | Agency publication | Grades | Distinct codes |
 | --- | --- | --- | ---: |
-| `ks-ela-vertical-2025.pdf` | [KS ELA, 2023 (September 2025 vertical alignment)](https://ksde.gov/docs/default-source/csas/ela-vertical-standards-alginment-document.pdf?sfvrsn=cb5e3a2b_9) | K, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12 | 452 |
+| `ks-ela-vertical-2025.pdf` | [KS ELA, 2023 (September 2025 vertical alignment)](https://ksde.gov/docs/default-source/csas/ela-vertical-standards-alginment-document.pdf?sfvrsn=cb5e3a2b_9) | K–12 | 497 |
 | `nd-math-2023.pdf` | [ND Math, July 2023 (June 2024 revision 2)](https://www.nd.gov/dpi/sites/default/files/documents/Academic%20Support/Math%20Content%20Standards%20REV2-6.27.24-ada.pdf) | K, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 | 359 |
 | `ks-math-2025.pdf` | [KS Math, 2017 (reviewed 2024, 2025 file)](https://ksde.gov/docs/default-source/csas/kansasmathematicsstandardsgradesk-12-2025-(5).pdf?sfvrsn=2b2cf96b_3) | K, 1, 2, 3, 4, 5, 6, 7, 8 | 227 |
 
-Kansas ELA uses KSDE's September 2025 vertical chart, PDF pp. 4–53. Each parent carries its own printed subparts in order. Omit 33 not-applicable and future-grade entries. Hold grade 6 pending reconciliation of W.6.10.g in the [horizontal version](https://ksde.gov/docs/default-source/csas/ela-standards-horizontal-document.pdf?sfvrsn=8ae00a73_11) p. 55 with its absence from the vertical version. No activation or approval.
+Kansas ELA uses KSDE's September 2025 vertical chart, PDF pp. 4–53. Each parent carries its own printed subparts in order. Omit the not-applicable and future-grade entries. Compare all 45 grade 6 objectives. Hold W.6.10 and its subparts pending reconciliation of W.6.10.g in the [horizontal version](https://ksde.gov/docs/default-source/csas/ela-standards-horizontal-document.pdf?sfvrsn=8ae00a73_11) p. 55 with its absence from the vertical version. No activation or approval.
 
 [NDDPI](https://www.nd.gov/dpi/districtsschools/north-dakota-education-content-standards/mathematics) mathematics uses the July 2023 standards in the agency's June 2024 REV2 file, PDF pp. 11–75, left column only. Preserve regular K–8 standards and 9–10 / 11–12 band membership. Omit repeated Math Attributes, separate examples, the modeling asterisk and 41 (+) advanced standards awaiting course review. The period between 11-12.NO.1 and its first word on p. 60 is the delimiter. Join hyphenated line wraps and normalize spaces inside printed codes.
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { referenceGuide } from '../src/lib/stateStandards.mjs';
+import { referenceGuide, stateGuidance } from '../src/lib/stateStandards.mjs';
 
 const ct = {
   key: 'CT/10/Science', status: 'unavailable', publication: {
@@ -36,11 +36,15 @@ test('each Vermont class sees only the navigation titles for its grade band', ()
         publication: { id: 'vt-social-2017', edition: 'C3 Framework (adopted 2017)',
           source_url: 'https://www.socialstudies.org/sites/default/files/c3/c3-framework-for-social-studies-rev0617.pdf',
           expected: 1, matched: 0, missing: [code], reference_pages: { [code]: 36 } } };
-      const guide = referenceGuide(review, { query: word });
+      const guide = referenceGuide(review, { query: word, pinned: [code, 'HS-LS1-5'] });
+      assert.deepEqual(guide.pins, [code]);
+      assert.match(guide.pinText, /PDF page 36/);
+      assert.doesNotMatch(guide.pinText, /HS-LS1-5/);
       assert.equal(guide.preview.scope, 'Grades ' + band.replace('-', '–'));
       assert.deepEqual(guide.groups[0].codes, [code]);
       const mismatch = { ...review, key: grade === 'K' || grade < 3 ? 'VT/8/Social Studies' : 'VT/K/Social Studies' };
       assert.equal(referenceGuide(mismatch).preview, null);
+      assert.equal(referenceGuide(mismatch, { pinned: [code] }).pinText, '');
     }
   }
 });
@@ -57,4 +61,39 @@ test('only unavailable lists with a matching class, edition, code and PDF page g
     assert.equal(referenceGuide(review).preview, null);
     assert.deepEqual(referenceGuide(review, { query: 'photosynthesis' }).groups, []);
   }
+});
+
+test('pins survive unrelated filters and copy only exact public references', () => {
+  const pinned = ['HS-PS1-1', 'HS-LS1-5', 'HS-PS1-1', 'private', 'unknown'];
+  const guide = referenceGuide(ct, { pinned, query: 'private search', topic: 'Life science', page: 81 });
+  assert.equal(guide.copyText, '');
+  assert.deepEqual(new Set(guide.pins), new Set(['HS-LS1-5', 'HS-PS1-1']));
+  assert.equal(guide.pins.length, 2);
+  assert.match(guide.pinText, /Reference only/);
+  assert.match(guide.pinText, /HS-LS1-5 · PDF page 81/);
+  assert.match(guide.pinText, /HS-PS1-1 · PDF page 68/);
+  assert.doesNotMatch(guide.pinText, /HS-LS2-5|photosynthesis|private|unknown/i);
+  assert.equal(referenceGuide(ct).pinText, '');
+  const pair = referenceGuide(ct, { pinned: ['HS-LS1-5', 'HS-LS2-5'] });
+  assert.equal(pair.pinText.split('#page=81').length, 2);
+  assert.doesNotMatch(pair.pinText, /HS-PS1/);
+});
+
+test('an unrecognized edition, grade, status or page cannot reuse pins', () => {
+  for (const patch of [{ key: 'CT/2/Science' }, { status: 'national_fallback' },
+    { publication: { ...ct.publication, edition: 'changed' } },
+    { publication: { ...ct.publication, reference_pages: { ...ct.publication.reference_pages, 'HS-LS1-5': 90 } } }]) {
+    const guide = referenceGuide({ ...ct, ...patch }, { pinned: ['HS-LS1-5'] });
+    assert.deepEqual(guide.pins, []);
+    assert.equal(guide.pinText, '');
+  }
+});
+
+test('the California request includes placeholders and never injects class or published text', () => {
+  const ca = { status: 'unavailable', key: 'CA/9/Social Studies', class_name: 'secret',
+    agency_note: { url: 'https://www.cde.ca.gov/example.pdf', note: 'private' } };
+  const text = stateGuidance(ca).localRequest;
+  assert.match(text, /\[course name\].*\[school year\]/);
+  assert.doesNotMatch(text, /private|secret|https/);
+  assert.equal(stateGuidance({ ...ca, key: 'CA/8/Social Studies' }).localRequest, undefined);
 });

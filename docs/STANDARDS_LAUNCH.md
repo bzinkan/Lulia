@@ -6,9 +6,9 @@ December 22, 2026 · 50 states and DC · staging only
 
 ## Collection
 
-Of 2,652 grade and subject lists, **1,960** have agency files and reproducible readers. **337** have an [agency link and specific explanation](../src/lms_agents/config/standards_exceptions/) for why there is no separate list for that grade. **355** need research, including 52 in high school. The 242 references cover 53,672 identifiers counted per reference and 84,777 grade placements.
+Of 2,652 grade and subject lists, **1,961** have agency files and reproducible readers. **344** have an [agency link and specific explanation](../src/lms_agents/config/standards_exceptions/) for why there is no separate list for that grade. **347** need research, including 52 in high school. The 242 references cover 53,717 identifiers counted per reference and 84,822 grade placements.
 
-The [course notes](standards/high-school-courses.md) explain the initial 69 positions across 17 jurisdictions. [Additional course and benchmark notes](standards/grade-placement.md) explain 53 more positions in eight states. They leave the selectable imports and their review status unchanged. Preserve the ID-bound rows for any future transfer. Never rebuild a reviewed batch from source files on the destination.
+The [course notes](standards/high-school-courses.md) explain the initial 69 positions across 17 jurisdictions. [Additional course and benchmark notes](standards/grade-placement.md) explain 53 more positions in eight states. They leave the selectable imports and their review status unchanged. The [latest source comparison](standards/classroom-comparison.md) covers Pennsylvania’s remaining seven benchmark years and the Kansas grade 6 ELA chart. Preserve the ID-bound rows for any future transfer. Never rebuild a reviewed batch from source files on the destination.
 
 | New agency reader | Lists added | Indexed to date |
 |---|---:|---:|
@@ -65,6 +65,7 @@ The [course notes](standards/high-school-courses.md) explain the initial 69 posi
 | [Montana mathematics, grades 3–8](standards/montana-math.md) | 6 | 1,955 |
 | [Utah middle school social studies](standards/utah-secondary.md) | 2 | 1,957 |
 | [Montana ELA, K and 9–10](standards/montana-ela-comparison.md) | 3 | 1,960 |
+| [Kansas grade 6 ELA, with a writing hold](standards/classroom-comparison.md) | 1 | 1,961 |
 
 The latest retrieval attempts for additional publications in Maine, Mississippi and South Dakota returned HTTP 403. Keep the missing positions open until the agency files are available. Five prior exceptions cover North Carolina high school social studies and Minnesota grade 12 mathematics under the indexed edition. The [Florida social studies rule attachment](https://flrules.org/gateway/reference.asp?No=Ref-19653) returned HTTP 403. Recheck adoption and applicability when the publication is accessible.
 
@@ -72,7 +73,7 @@ Alaska returned rejection pages. Arizona and Virginia denied file retrieval. Sto
 
 ## What teachers can use
 
-The [staging load](STANDARDS_LOAD.md) kept public IDs, embeddings and Ohio's already active catalog. It did not activate replacement editions. Teachers can open 2,568 unchecked state lists, including 1,059 with ambiguities. Of the other 84 positions, 66 have a national fallback and 18 have no selectable list. There are 43 read-only state code references and 41 links to agency guidance across those positions.
+The [staging load](STANDARDS_LOAD.md) kept public IDs, embeddings and Ohio's already active catalog. It did not activate replacement editions. Teachers can open 2,568 unchecked state lists, including 1,053 with ambiguities. Of the other 84 positions, 66 have a national fallback and 18 have no selectable list. There are 43 read-only state code references and 41 links to agency guidance across those positions.
 
 An exact match to published wording and grade placement recovers malformed early grades in New Jersey, Wisconsin and Wyoming. A reversed label by itself still provides no grade evidence. In a single public strand, otherwise identical prose that differs only by a final period after a lowercase word can agree. The original text and review digests stay exact. Wyoming grade 6–8 social studies requires a unique match to the printed grade band and wording when the legacy 5–8 band overlaps.
 
@@ -82,13 +83,13 @@ Compared with the 1,949-list rehearsal, [public import comparisons](standards/gr
 
 Two further [grade 6 comparisons](standards/grade-copies.md#grade-6-legacy-parts) left 24 lists with a single conflict. California science regained one usable legacy objective. Massachusetts math retains all 57 usable choices after excluding a repeated local label. Both lists remain unchecked. Agency coverage and review records are unchanged.
 
-The [December 22 comparison](standards/grade-placement.md#reader-comparison) leaves **13 lists with a single conflict**. It restores five selectable placements and suppresses six redundant shorthand labels from the outline. No previously selectable code was lost. The comparison with the original baseline below covers all earlier changes as well.
+The [December 22 comparison](standards/grade-placement.md#reader-comparison) left 13 lists with a single conflict. The [next comparison](standards/classroom-comparison.md) leaves **9 lists with a single conflict**. It restores 20 usable placements and removes six misleading labels from planning. No previously selectable code was lost. The comparison with the original baseline below covers all earlier changes as well.
 
-Of the 18 empty positions, 13 in Vermont and four in Connecticut have state sample candidates. Teachers can search 354 topic labels written by Lulia. The read-only view links their 1,208 grade placements to the relevant pages of the two pinned PDFs. California grade 9 social studies is a local elective year. Oregon kindergarten now has 19 choices. Its published duplicate K.G.GR.2 stays on hold. Check all three PDFs with `python -m scripts.check_reference_pages /path/to/publications` when updating a file. Teachers can copy the filtered reference with its source and PDF pages. This action saves no selection or approval. Utah grade 2 science is a separate list with all options on hold.
+Of the 18 empty positions, 13 in Vermont and four in Connecticut have state sample candidates. Teachers can search 354 topic labels written by Lulia. The read-only view links their 1,208 grade placements to the relevant pages of the two pinned PDFs. California grade 9 social studies is a local elective year. Oregon kindergarten now has 19 choices. Its published duplicate K.G.GR.2 stays on hold. Check all three PDFs with `python -m scripts.check_reference_pages /path/to/publications` when updating a file. Teachers can pin references across searches and copy their sources and PDF pages. For California’s elective they can copy a request for the local course list. This action saves no selection or approval. Utah grade 2 science is a separate list with all options on hold.
 
-The inactive file rehearsal replayed 53,711 row IDs for 48 jurisdictions. Each state sample covers three lists of five codes each. Of 1,960 positions, 1,686 are candidates for 41 state samples, 120 require individual review and 154 have source holds. All 53,711 candidate IDs now have 1,024-dimensional search embeddings. [The private review page](STANDARDS_SPOT_CHECKS.md) retains all 41 samples and their list digests. A sample cannot clear separate holds. No reviewer decision was inferred.
+The inactive file rehearsal replayed 53,711 row IDs for 48 jurisdictions. Each state sample covers three lists of five codes each. Of the 1,960 positions in that rehearsal, 1,686 are candidates for 41 state samples, 120 require individual review and 154 have source holds. All 53,711 candidate IDs now have 1,024-dimensional search embeddings. [The private review page](STANDARDS_SPOT_CHECKS.md) retains all 41 samples and their list digests. The additional Kansas grade 6 list is indexed for comparison only. Its 45 statements were not added to that archived candidate set. A sample cannot clear separate holds. No reviewer decision was inferred.
 
-The rollback-only PostgreSQL rehearsal matched the current comparison for all 2,652 groups and **257,006** selectable placements. A separate authenticated Create test checked selection and preservation of an exact national ID. A search with zero hits and a fully disputed state list must never substitute a national selection.
+The rollback-only PostgreSQL rehearsal matched the current comparison for all 2,652 groups and **257,026** selectable placements. A separate authenticated Create test checked selection and preservation of an exact national ID. A search with zero hits and a fully disputed state list must never substitute a national selection.
 
 The table counts grade placements, so a code available for three grades counts three times. A list is thin here if it has fewer than five usable state codes. This reporting threshold does not change eligibility. Thirty-four state lists qualify, including one with no usable codes in grade 2 science in Utah. In addition to conflicts, 76 code placements have other source holds. No spot checks or per-list approvals have been recorded. Review [the evidence rules](STANDARDS_REVIEW.md#record-the-evidence) on durable candidate rows before activating anything.
 
@@ -97,7 +98,7 @@ The table counts grade placements, so a code available for three grades counts t
 | Alaska | 0 | 39 | 13 | 0 | 3,138 | 537 | 37 | 0 | 0 | 15 | 37 | 2,312 | 32 |
 | Alabama | 0 | 52 | 0 | 0 | 8,218 | 0 | 554 | 0 | 43 | 8 | 1 | 784 | 0 |
 | Arkansas | 0 | 52 | 0 | 0 | 15,549 | 0 | 685 | 0 | 40 | 12 | 0 | 1,946 | 0 |
-| Arizona | 0 | 52 | 0 | 0 | 4,300 | 0 | 242 | 1 | 0 | 12 | 40 | 527 | 0 |
+| Arizona | 0 | 52 | 0 | 0 | 4,300 | 0 | 241 | 1 | 0 | 12 | 40 | 527 | 0 |
 | California | 0 | 51 | 0 | 1 | 2,680 | 0 | 193 | 1 | 47 | 5 | 0 | 890 | 89 |
 | Colorado | 0 | 39 | 13 | 0 | 899 | 537 | 445 | 2 | 48 | 4 | 0 | 445 | 0 |
 | Connecticut | 0 | 48 | 0 | 4 | 2,936 | 0 | 117 | 8 | 44 | 8 | 0 | 182 | 35 |
@@ -105,18 +106,18 @@ The table counts grade placements, so a code available for three grades counts t
 | Delaware | 0 | 52 | 0 | 0 | 2,179 | 0 | 18 | 0 | 52 | 0 | 0 | 195 | 68 |
 | Florida | 0 | 52 | 0 | 0 | 19,003 | 0 | 70 | 0 | 26 | 0 | 26 | 219 | 0 |
 | Georgia | 0 | 52 | 0 | 0 | 5,887 | 0 | 488 | 0 | 52 | 0 | 0 | 1,466 | 377 |
-| Hawaii | 0 | 52 | 0 | 0 | 3,816 | 0 | 12 | 0 | 52 | 0 | 0 | 24 | 0 |
+| Hawaii | 0 | 52 | 0 | 0 | 3,816 | 0 | 11 | 0 | 52 | 0 | 0 | 24 | 0 |
 | Iowa | 0 | 52 | 0 | 0 | 4,076 | 0 | 162 | 0 | 44 | 8 | 0 | 938 | 148 |
 | Idaho | 0 | 52 | 0 | 0 | 4,740 | 0 | 735 | 0 | 32 | 11 | 9 | 735 | 0 |
 | Illinois | 0 | 52 | 0 | 0 | 2,802 | 0 | 0 | 0 | 52 | 0 | 0 | 3,493 | 442 |
 | Indiana | 0 | 52 | 0 | 0 | 8,892 | 0 | 3,118 | 0 | 40 | 12 | 0 | 4,174 | 0 |
-| Kansas | 0 | 52 | 0 | 0 | 2,852 | 0 | 272 | 5 | 47 | 1 | 4 | 527 | 0 |
+| Kansas | 0 | 52 | 0 | 0 | 2,870 | 0 | 254 | 5 | 48 | 1 | 3 | 509 | 0 |
 | Kentucky | 0 | 39 | 13 | 0 | 3,629 | 537 | 60 | 0 | 13 | 8 | 31 | 72 | 0 |
 | Louisiana | 0 | 52 | 0 | 0 | 6,015 | 0 | 404 | 0 | 40 | 12 | 0 | 4,218 | 208 |
 | Massachusetts | 0 | 52 | 0 | 0 | 4,708 | 0 | 424 | 0 | 40 | 12 | 0 | 1,987 | 231 |
 | Maryland | 0 | 52 | 0 | 0 | 3,084 | 0 | 229 | 0 | 13 | 8 | 31 | 536 | 0 |
 | Maine | 0 | 52 | 0 | 0 | 2,343 | 0 | 96 | 0 | 35 | 4 | 13 | 184 | 0 |
-| Michigan | 0 | 52 | 0 | 0 | 5,889 | 0 | 320 | 0 | 13 | 8 | 31 | 500 | 0 |
+| Michigan | 0 | 52 | 0 | 0 | 5,891 | 0 | 314 | 0 | 13 | 8 | 31 | 498 | 0 |
 | Minnesota | 0 | 51 | 1 | 0 | 3,960 | 156 | 270 | 0 | 51 | 1 | 0 | 345 | 172 |
 | Missouri | 0 | 52 | 0 | 0 | 4,421 | 0 | 458 | 0 | 41 | 11 | 0 | 1,099 | 68 |
 | Mississippi | 0 | 52 | 0 | 0 | 3,292 | 0 | 614 | 1 | 21 | 12 | 19 | 887 | 0 |
@@ -132,7 +133,7 @@ The table counts grade placements, so a code available for three grades counts t
 | Ohio | 0 | 52 | 0 | 0 | 3,335 | 0 | 1,055 | 0 | 40 | 12 | 0 | 1,257 | 0 |
 | Oklahoma | 0 | 52 | 0 | 0 | 3,517 | 0 | 596 | 3 | 39 | 13 | 0 | 1,229 | 0 |
 | Oregon | 0 | 52 | 0 | 0 | 4,286 | 0 | 85 | 0 | 46 | 0 | 6 | 1,044 | 910 |
-| Pennsylvania | 0 | 52 | 0 | 0 | 6,198 | 0 | 77 | 0 | 39 | 6 | 7 | 302 | 0 |
+| Pennsylvania | 0 | 52 | 0 | 0 | 6,198 | 0 | 77 | 0 | 39 | 13 | 0 | 302 | 0 |
 | Rhode Island | 0 | 52 | 0 | 0 | 4,150 | 0 | 333 | 0 | 43 | 8 | 1 | 1,416 | 231 |
 | South Carolina | 0 | 52 | 0 | 0 | 6,719 | 0 | 85 | 0 | 36 | 16 | 0 | 99 | 84 |
 | South Dakota | 0 | 52 | 0 | 0 | 4,111 | 0 | 146 | 0 | 25 | 8 | 19 | 146 | 0 |
@@ -145,11 +146,11 @@ The table counts grade placements, so a code available for three grades counts t
 | Wisconsin | 0 | 52 | 0 | 0 | 4,200 | 0 | 511 | 0 | 48 | 4 | 0 | 7,718 | 286 |
 | West Virginia | 0 | 52 | 0 | 0 | 10,849 | 0 | 710 | 0 | 52 | 0 | 0 | 1,226 | 0 |
 | Wyoming | 0 | 39 | 13 | 0 | 1,918 | 537 | 59 | 0 | 52 | 0 | 0 | 565 | 10 |
-| Total | 0 | 2,568 | 66 | 18 | 254,165 | 2,841 | 20,261 | 34 | 1,960 | 337 | 355 | 59,063 | 4,215 |
+| Total | 0 | 2,568 | 66 | 18 | 254,185 | 2,841 | 20,235 | 34 | 1,961 | 344 | 347 | 59,043 | 4,215 |
 
 ## Code changes and Ohio
 
-The old and new readers saw identical public rows. **59,063** literal grade, subject and code combinations leave planning. Of those, 19,973 remain visible with a conflict and 73 with a source hold. Another 903 have alternate spellings and 38,114 changed under the reader's grade or content filters. The 4,215 additions are counted independently. Investigate these differences before release. This comparison does not delete any rows.
+The old and new readers saw identical public rows. **59,043** literal grade, subject and code combinations leave planning. Of those, 19,947 remain visible with a conflict and 73 with a source hold. Another 903 have alternate spellings and 38,120 changed under the reader's grade or content filters. The 4,215 additions are counted independently. Investigate these differences before release. This comparison does not delete any rows.
 
 **Ohio** has 1,257 removals from planning. Of those, 1,055 still display with conflicts and 175 have alternate spellings. The other 27 comprise 25 ELA placeholders and two bullet characters from science. None of the 58,514 Ohio row identities changed during the import. Verify the saved selections and taught marks against the destination. Ohio uses the [existing-state migration](STANDARDS_LOAD.md#staging-and-ohio), never first activation.
 

@@ -50,8 +50,9 @@ def _ela_rows(blocks):
             code, *words = line.split()
             cells.append((code, " ".join(words)))
     for grades, code, text in _ks_rows(cells, _KS_ELA):
-        # Hold grade 6 until KSDE reconciles W.6.10.g between the two charts.
-        if grades != ("6",) and not _KS_PLACEHOLDER.fullmatch(text):
+        # Preserve the vertical chart as printed. The W.6.10 discrepancy
+        # is held at the publication gate, not repaired from another chart.
+        if not _KS_PLACEHOLDER.fullmatch(text):
             yield grades, code, text
 
 
@@ -60,7 +61,7 @@ def _kansas_ela(body):
               for entry in page.get_text("blocks"))
     rows = list(_ela_rows(blocks))
     expected = {"K": 44, "1": 44, "2": 44, "3": 46, "4": 47, "5": 47,
-                "7": 45, "8": 45, "9": 45, "11": 45}
+                "6": 45, "7": 45, "8": 45, "9": 45, "11": 45}
     if Counter(grades[0] for grades, _, _ in rows) != expected:
         raise ValueError("Check Kansas ELA grade and band totals")
     yield from rows

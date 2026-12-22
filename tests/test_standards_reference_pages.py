@@ -47,3 +47,29 @@ def test_california_elective_year_keeps_its_course_guidance():
     result = classroom_coverage("CA", "9", "Social Studies", [])
     assert result["status"] == "unavailable" and "publication" not in result
     assert result["agency_note"]["url"].endswith("#page=6")
+
+
+def test_ela_fallback_guides_preserve_the_national_list_and_point_to_the_grade_section():
+    from urllib.parse import urlsplit
+
+    from src.lms_agents.tools.standards_guidance import GRADES, agency_note
+
+    for state, host, pages in (
+        ("AK", "education.alaska.gov", [20] * 3 + [22] * 3 + [49] * 3 + [51] * 4),
+        ("KY", "www.education.ky.gov", [n + 2 for n in (21, 49, 78, 107, 137, 167, 200, 228, 257, 289, 289, 318, 318)]),
+        ("VA", "www.doe.virginia.gov", [12, 19, 26, 32, 39, 46, 53, 60, 67, 75, 82, 90, 98]),
+    ):
+        for grade, page in zip(GRADES, pages, strict=True):
+            args = state, grade, "ELA"
+            rows = [dict(tier="national", code="national")]
+            view = classroom_coverage(*args, rows)
+            assert view["status"] == "national_fallback" and view["count"] == 1
+            assert "publication" not in view
+            guide = view["agency_note"]
+            url = urlsplit(guide["url"])
+            assert (url.scheme, url.hostname, url.fragment) == ("https", host, f"page={page}")
+            assert f"PDF page {page}" in guide["note"]
+            assert "agency_note" not in classroom_coverage(*args, rows, course="local")
+            assert "agency_note" not in classroom_coverage(*args, [dict(tier="custom", code="own")])
+            assert agency_note(*args, "unverified") is None
+        assert agency_note(state, "13", "ELA", "national_fallback") is None
