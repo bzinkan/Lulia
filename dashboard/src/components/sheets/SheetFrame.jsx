@@ -1,9 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Contrast, Minus, Plus } from 'lucide-react';
-import { changeZoom, fitPercent, maxZoom, previewKey } from '@/lib/sheetPreview.mjs';
+import { ChevronLeft, ChevronRight, Contrast, Minus, Plus } from 'lucide-react';
+import { changeZoom, fitPercent, maxZoom, previewKey, previewPage } from '@/lib/sheetPreview.mjs';
 import styles from './SheetFrame.module.css';
+
+function pageStarts(doc) {
+  const y = doc.defaultView.scrollY;
+  return Array.from(doc.querySelectorAll('.page'), node => node.getBoundingClientRect())
+    .filter(rect => rect.height && rect.width)
+    .map(rect => rect.top + y);
+}
 
 // The stored sheet is a fixed-width print document. Fit its printed pages only
 // in this screen preview, keeping the document used for printing and scans intact.
@@ -12,6 +19,18 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
   const [fit, setFit] = useState(100);
   const [zoom, setZoom] = useState(null);
   const [gray, setGray] = useState(false);
+  const activePage = useRef(0);
+  const [page, setPage] = useState({ number: 0, count: 0 });
+  function turnPage(delta) {
+    const doc = ref.current?.contentDocument;
+    if (!doc) return;
+    const starts = pageStarts(doc);
+    const target = page.number + delta;
+    if (target < 1 || target > starts.length) return;
+    activePage.current = target;
+    setPage({ number: target, count: starts.length });
+    doc.defaultView.scrollTo(0, target === 1 ? 0 : starts[target - 1]);
+  }
   const shown = Math.max(fit, zoom ?? fit);
   const adjust = useCallback(action => setZoom(value => changeZoom(value, fit, action)), [fit]);
   const onKey = useCallback(event => {
@@ -24,6 +43,25 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
   useEffect(() => {
     const frame = ref.current;
     let activeDoc;
+    function trackPage() {
+      const doc = frame.contentDocument;
+      if (!controls || !doc) return;
+      const root = doc.documentElement;
+      const starts = pageStarts(doc);
+      const top = doc.defaultView.scrollY;
+      const limit = root.scrollHeight - root.clientHeight;
+      const number = previewPage(starts, top, limit, activePage.current);
+      activePage.current = number;
+      setPage(previous => {
+        return number === previous.number && starts.length === previous.count
+          ? previous : { number, count: starts.length };
+      });
+    }
+    function detach() {
+      activeDoc?.removeEventListener('keydown', onKey);
+      activeDoc?.removeEventListener('scroll', trackPage);
+      if (activeDoc?.body) observer.unobserve(activeDoc.body);
+    }
     function resize() {
       const doc = frame.contentDocument;
       const root = doc?.documentElement;
@@ -51,19 +89,25 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
         // Keep the same part of the lesson in sight when zooming a scrolled page.
         const { scrollX, scrollY } = frame.contentWindow;
         root.style.setProperty('--lulia-preview-scale', String(scale));
-        if (controls && before > 0 && (scrollX || scrollY)) {
-          frame.contentWindow.scrollTo(scrollX * scale / before, scrollY * scale / before);
+        if (controls && before > 0 && (scrollX || scrollY || activePage.current > 1)) {
+          // A short final page can start below the viewport top in Fit.
+          // Keep its heading in view when zoom makes the page taller.
+          const anchor = activePage.current > 1 ? pageStarts(doc)[activePage.current - 1] : 0;
+          frame.contentWindow.scrollTo(scrollX * scale / before, Math.max(anchor ?? 0, scrollY * scale / before));
         }
       }
       if (actualSize) root.style.overflow = 'auto';
+      trackPage();
     }
     function focusItem() {
       resize();
       const doc = frame.contentDocument;
       if (controls && doc && doc !== activeDoc) {
-        activeDoc?.removeEventListener('keydown', onKey);
+        detach();
         activeDoc = doc;
         doc.addEventListener('keydown', onKey);
+        doc.addEventListener('scroll', trackPage, { passive: true });
+        if (doc.body) observer.observe(doc.body);
       }
       if (!focusNumber) return;
       const marker = Array.from(doc?.querySelectorAll('.question .qnum') || [])
@@ -84,8 +128,8 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
     observer.observe(frame);
     focusItem();
     return () => {
+      detach();
       observer.disconnect();
-      activeDoc?.removeEventListener('keydown', onKey);
       frame.removeEventListener('load', focusItem);
     };
   }, [html, focusNumber, actualSize, controls, zoom, onKey]);
@@ -96,7 +140,15 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
 
   return <div className={styles.preview} data-grayscale={gray || undefined}>
     <div role="group" aria-label="Sheet preview controls" className={styles.tools} onKeyDown={onKey}>
-      <span className={styles.label}>Preview</span>
+      {page.count > 1 ? (
+        <div className={styles.pages}>
+          <button type="button" aria-label="Previous page" title="Previous page"
+            aria-disabled={page.number === 1} onClick={() => turnPage(-1)}><ChevronLeft size={17} aria-hidden /></button>
+          <span role="status" aria-atomic="true">Page {page.number} of {page.count}</span>
+          <button type="button" aria-label="Next page" title="Next page"
+            aria-disabled={page.number === page.count} onClick={() => turnPage(1)}><ChevronRight size={17} aria-hidden /></button>
+        </div>
+      ) : <span className={styles.label}>Preview</span>}
       <div className={styles.zoom}>
         <button type="button" aria-label="Zoom out" title="Zoom out (−)" aria-keyshortcuts="-"
           aria-disabled={shown <= fit} onClick={() => adjust('out')}><Minus size={16} aria-hidden /></button>

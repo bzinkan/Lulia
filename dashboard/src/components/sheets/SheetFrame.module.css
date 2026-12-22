@@ -3,7 +3,7 @@
   color: var(--text-dark);
   background: var(--cream);
 }
-.tools, .zoom, .tools button { display: flex; align-items: center; }
+.tools, .zoom, .pages, .tools button { display: flex; align-items: center; }
 .tools {
   flex-wrap: wrap;
   justify-content: space-between;
@@ -14,7 +14,7 @@
   font-weight: 700;
 }
 .label { margin-right: auto; color: var(--text-mid); }
-.zoom, .tools > button {
+.zoom, .pages, .tools > button {
   background: var(--warm-card);
   border: 1px solid var(--control-border, var(--border));
   border-radius: 12px;
@@ -27,6 +27,8 @@
   justify-content: center;
 }
 .tools > button { min-height: 44px; padding: 0 12px; }
+.pages { margin-right: auto; font-variant-numeric: tabular-nums; }
+.pages span { text-align: center; min-width: 84px; }
 .tools output { min-width: 44px; font-variant-numeric: tabular-nums; text-align: center; }
 .tools button:hover { background: var(--selection-bg, var(--warm-bg)); }
 .tools button[aria-pressed=true] { color: #fff; background: var(--action-terracotta); }
@@ -34,6 +36,11 @@
 .tools button:focus-visible, .preview iframe:focus-visible { outline: 3px solid var(--action-focus); outline-offset: -3px; }
 .tools button[aria-pressed=true]:focus-visible { outline: 3px solid currentColor; outline-offset: -5px; }
 .note { padding: 6px 12px; color: var(--text-mid); background: var(--warm-card); font-size: 13px; }
+@container preview (max-width: 510px) {
+  .pages { flex-basis: 100%; justify-content: space-between; }
+  .pages + .zoom { margin-left: auto; }
+  .pages ~ button { margin-right: auto; }
+}
 @container preview (max-width: 410px) {
   .label { display: none; }
   .tools { padding-inline: 5px; justify-content: center; }

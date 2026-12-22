@@ -29,3 +29,16 @@ export function previewKey(event) {
     default: return null;
   }
 }
+
+// Preview pages are the explicit sheet wrappers. A long flowing sheet may
+// paginate differently on paper, so never infer page numbers from its height.
+export function previewPage(starts, scrollTop, maxScroll, selected = 1) {
+  if (!starts.length) return 0;
+  // A short last sheet may fit alongside the preceding one at the scroll
+  // limit. Preserve a deliberate jump to either of those visible sheets.
+  if (scrollTop >= maxScroll - 1) {
+    if (starts[selected - 1] >= maxScroll - 1) return selected;
+    return maxScroll > 1 ? starts.length : 1;
+  }
+  return Math.max(1, starts.findLastIndex(top => top <= scrollTop + 1) + 1);
+}

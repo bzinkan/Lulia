@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changeZoom, fitPercent, maxZoom, previewKey } from '../src/lib/sheetPreview.mjs';
+import { changeZoom, fitPercent, maxZoom, previewKey, previewPage } from '../src/lib/sheetPreview.mjs';
 
 test('Fit never crops the right edge or enlarges a page beyond its original size', () => {
   for (const width of [244, 320, 375, 420, 768, 836, 1024]) {
@@ -43,4 +43,23 @@ test('sheet shortcuts leave system zoom, typing and other page controls alone', 
     assert.equal(previewKey({ key, target: { closest: () => ({}) } }), null);
   }
   for (const key of ['ArrowRight', 'Tab', 'Escape', 'Enter', 'g']) assert.equal(previewKey({ key }), null);
+});
+
+test('the reading position follows measured page starts at different scales', () => {
+  assert.equal(previewPage([], 0, 0), 0);
+  assert.equal(previewPage([10], 60, 1600), 1);
+  assert.equal(previewPage([12, 870, 1880], 500, 2320), 1);
+  assert.equal(previewPage([12, 870, 1880], 869.5, 2320), 2);
+  assert.equal(previewPage([12, 870, 1880], 1600, 2320), 2);
+  assert.equal(previewPage([24, 1740, 3760], 3200, 4800), 2);
+  assert.equal(previewPage([12, 870, 1880], 2000, 2320), 3);
+});
+
+test('short closing pages remain reachable when the end of the preview limits scrolling', () => {
+  const pages = [0, 610, 1120, 1290];
+  assert.equal(previewPage(pages, 1050, 1050, 1), 4);
+  assert.equal(previewPage(pages, 1050, 1050, 3), 3);
+  assert.equal(previewPage(pages, 610, 1050, 4), 2);
+  assert.equal(previewPage(pages, 0, 0, 3), 3);
+  assert.equal(previewPage(pages, 0, 0, 7), 1);
 });
