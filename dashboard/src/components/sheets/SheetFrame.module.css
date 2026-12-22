@@ -28,15 +28,29 @@
 }
 .tools > button { min-height: 44px; padding: 0 12px; }
 .pages { margin-right: auto; font-variant-numeric: tabular-nums; }
-.pages span { text-align: center; min-width: 84px; }
-.tools output { min-width: 44px; font-variant-numeric: tabular-nums; text-align: center; }
-.tools button:hover { background: var(--selection-bg, var(--warm-bg)); }
+.picker { position: relative; }
+.picker select {
+  display: block;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  min-height: 42px;
+  padding: 0 22px 0 6px;
+  border: 0;
+  border-radius: 10px;
+  text-align: center;
+}
+.picker svg { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); pointer-events: none; }
+.tools button:hover, .picker select:hover { background: var(--selection-bg, var(--warm-bg)); }
 .tools button[aria-pressed=true] { color: #fff; background: var(--action-terracotta); }
 .tools button[aria-disabled=true] { cursor: default; background: transparent; color: var(--text-light); }
-.tools button:focus-visible, .preview iframe:focus-visible { outline: 3px solid var(--action-focus); outline-offset: -3px; }
+.tools button:focus-visible, .picker select:focus-visible, .preview iframe:focus-visible { outline: 3px solid var(--action-focus); outline-offset: -3px; }
 .tools button[aria-pressed=true]:focus-visible { outline: 3px solid currentColor; outline-offset: -5px; }
 .note { padding: 6px 12px; color: var(--text-mid); background: var(--warm-card); font-size: 13px; }
-@container preview (max-width: 510px) {
+@container preview (max-width: 550px) {
   .pages { flex-basis: 100%; justify-content: space-between; }
   .pages + .zoom { margin-left: auto; }
   .pages ~ button { margin-right: auto; }

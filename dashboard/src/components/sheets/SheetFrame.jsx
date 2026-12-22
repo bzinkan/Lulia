@@ -1,8 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Contrast, Minus, Plus } from 'lucide-react';
-import { changeZoom, fitPercent, maxZoom, previewKey, previewPage } from '@/lib/sheetPreview.mjs';
+import { ChevronDown, ChevronLeft, ChevronRight, Contrast, Minus, Plus } from 'lucide-react';
+import {
+  changeZoom, fitPercent, maxZoom, previewKey, previewPage, previewPageTop, zoomOptions,
+} from '@/lib/sheetPreview.mjs';
 import styles from './SheetFrame.module.css';
 
 function pageStarts(doc) {
@@ -21,15 +23,15 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
   const [gray, setGray] = useState(false);
   const activePage = useRef(0);
   const [page, setPage] = useState({ number: 0, count: 0 });
-  function turnPage(delta) {
+  function showPage(target) {
     const doc = ref.current?.contentDocument;
     if (!doc) return;
     const starts = pageStarts(doc);
-    const target = page.number + delta;
-    if (target < 1 || target > starts.length) return;
+    const top = previewPageTop(starts, target);
+    if (top === null) return;
     activePage.current = target;
     setPage({ number: target, count: starts.length });
-    doc.defaultView.scrollTo(0, target === 1 ? 0 : starts[target - 1]);
+    doc.defaultView.scrollTo(0, top);
   }
   const shown = Math.max(fit, zoom ?? fit);
   const adjust = useCallback(action => setZoom(value => changeZoom(value, fit, action)), [fit]);
@@ -143,16 +145,30 @@ export default function SheetFrame({ title, html, focusNumber, actualSize = fals
       {page.count > 1 ? (
         <div className={styles.pages}>
           <button type="button" aria-label="Previous page" title="Previous page"
-            aria-disabled={page.number === 1} onClick={() => turnPage(-1)}><ChevronLeft size={17} aria-hidden /></button>
-          <span role="status" aria-atomic="true">Page {page.number} of {page.count}</span>
+            aria-disabled={page.number === 1} onClick={() => showPage(page.number - 1)}><ChevronLeft size={17} aria-hidden /></button>
+          <div className={styles.picker}>
+            <select aria-label="Go to page" value={page.number} onChange={e => showPage(Number(e.target.value))}>
+              {Array.from({ length: page.count }, (_, i) => (
+                <option key={i + 1} value={i + 1}>Page {i + 1} of {page.count}</option>
+              ))}
+            </select>
+            <ChevronDown size={14} aria-hidden />
+          </div>
+          <span className="sr-only" role="status" aria-atomic="true">Page {page.number} of {page.count}</span>
           <button type="button" aria-label="Next page" title="Next page"
-            aria-disabled={page.number === page.count} onClick={() => turnPage(1)}><ChevronRight size={17} aria-hidden /></button>
+            aria-disabled={page.number === page.count} onClick={() => showPage(page.number + 1)}><ChevronRight size={17} aria-hidden /></button>
         </div>
       ) : <span className={styles.label}>Preview</span>}
       <div className={styles.zoom}>
         <button type="button" aria-label="Zoom out" title="Zoom out (−)" aria-keyshortcuts="-"
           aria-disabled={shown <= fit} onClick={() => adjust('out')}><Minus size={16} aria-hidden /></button>
-        <output aria-label="Preview zoom" aria-live="polite">{shown}%</output>
+        <div className={styles.picker}>
+          <select aria-label="Zoom level" value={shown} onChange={e => adjust(Number(e.target.value))}>
+            {zoomOptions(fit).map(size => <option key={size} value={size}>{size}%</option>)}
+          </select>
+          <ChevronDown size={14} aria-hidden />
+        </div>
+        <output className="sr-only" aria-label="Preview zoom" aria-live="polite">{shown}%</output>
         <button type="button" aria-label="Zoom in" title="Zoom in (+)" aria-keyshortcuts="Plus"
           aria-disabled={shown >= maxZoom} onClick={() => adjust('in')}><Plus size={16} aria-hidden /></button>
         <button type="button" title="Fit width (0)" aria-keyshortcuts="0"

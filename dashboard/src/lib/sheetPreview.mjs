@@ -8,9 +8,15 @@ export function fitPercent(viewport, paper) {
 const sizes = [25, 50, 75, 100, 125, 150, 175, 200];
 export const maxZoom = sizes.at(-1);
 
+// Keep the measured width selectable even when it falls between presets.
+export function zoomOptions(fit) {
+  return [fit, ...sizes.filter(size => size > fit)];
+}
+
 export function changeZoom(current, fit, action) {
   const shown = Math.max(fit, current ?? fit);
-  if (action === 'fit') return null;
+  if (action === 'fit' || action === fit) return null;
+  if (typeof action === 'number') return action > fit && sizes.includes(action) ? action : current;
   if (action === 'in') return sizes.find(size => size > shown) ?? maxZoom;
   if (action === 'out') return sizes.findLast(size => size > fit && size < shown) ?? null;
   return current;
@@ -28,6 +34,12 @@ export function previewKey(event) {
     case '0': return 'fit';
     default: return null;
   }
+}
+
+// Use the latest measured positions for both arrows and direct page jumps.
+export function previewPageTop(starts, page) {
+  if (!Number.isInteger(page) || page < 1 || page > starts.length) return null;
+  return page === 1 ? 0 : starts[page - 1];
 }
 
 // Preview pages are the explicit sheet wrappers. A long flowing sheet may

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changeZoom, fitPercent, maxZoom, previewKey, previewPage } from '../src/lib/sheetPreview.mjs';
+import { changeZoom, fitPercent, maxZoom, previewKey, previewPage, previewPageTop, zoomOptions } from '../src/lib/sheetPreview.mjs';
 
 test('Fit never crops the right edge or enlarges a page beyond its original size', () => {
   for (const width of [244, 320, 375, 420, 768, 836, 1024]) {
@@ -62,4 +62,23 @@ test('short closing pages remain reachable when the end of the preview limits sc
   assert.equal(previewPage(pages, 610, 1050, 4), 2);
   assert.equal(previewPage(pages, 0, 0, 3), 3);
   assert.equal(previewPage(pages, 0, 0, 7), 1);
+});
+
+test('direct zoom choices include Fit and every larger step without duplicates', () => {
+  assert.deepEqual(zoomOptions(36), [36, 50, 75, 100, 125, 150, 175, 200]);
+  assert.deepEqual(zoomOptions(75), [75, 100, 125, 150, 175, 200]);
+  assert.deepEqual(zoomOptions(100), [100, 125, 150, 175, 200]);
+  assert.equal(changeZoom(null, 36, 200), 200);
+  assert.equal(changeZoom(200, 36, 100), 100);
+  assert.equal(changeZoom(100, 36, 36), null);
+  for (const invalid of [25, 66, 225, NaN]) assert.equal(changeZoom(125, 36, invalid), 125);
+});
+
+test('a page jump uses measured starts, keeps the first margin and ignores stale destinations', () => {
+  assert.equal(previewPageTop([], 1), null);
+  const starts = [12, 620.5, 1450, 2160];
+  assert.equal(previewPageTop(starts, 4), 2160);
+  assert.equal(previewPageTop(starts, 2), 620.5);
+  assert.equal(previewPageTop(starts, 1), 0);
+  for (const invalid of [0, 5, 1.5, NaN]) assert.equal(previewPageTop(starts, invalid), null);
 });
