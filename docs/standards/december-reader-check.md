@@ -31,3 +31,17 @@ The reader compared the same public rows across 2,652 grade and subject position
 When a home-state list is empty or all of its choices conflict, **Open My Standards** takes the teacher to their uploads for the same class. It makes no automatic upload, selection or change to the plan. Compare the 18 positions with no list separately from Utah grade 2 science, where every option conflicts. A search with no hits, a different state being browsed or a failed load does not establish an empty list.
 
 Use the refreshed forms for Rhode Island and Oregon. The other 39 samples keep their earlier identities. All 41 remain undecided. The 159 grade lists with source holds cannot be cleared by a state sample. Keep their exact candidate IDs for individual review. See [Brian’s review steps](../STANDARDS_SPOT_CHECKS.md).
+
+## Page links for unresolved lists
+
+Sixteen unchecked lists now show where a teacher can compare a printed label, an incomplete line or a course boundary. These are physical PDF pages. None of these links changes a standard, its eligibility for planning or the source counts above.
+
+| Class | What to inspect |
+|---|---|
+| Oregon ELA 2, 5, 11 and 12 | [Compare both editions](oregon-grade-bands.md). The app opens two pages in the assessment copy for each grade. |
+| South Dakota ELA 6 | Page 37 prints 5.RI.5 in the grade 6 table. Compare the grade 5 entry on page 31. |
+| Tennessee ELA K, 1, 3, 4, 5, 6 and 7 | The matching pages are 7, 35, 36, 36, 61, 34 and 36. Grades 4 and 5 also link to page 9 for a repeated phonics identifier. Grade 6 links to page 38 for a second reading item. |
+| Alabama social studies 12 | Compare the separate United States Government and Economics sequences starting on pages 116 and 122. Both begin at 1. |
+| Kansas math 9, 10 and 11 | Use the classification key on page 63 and the course pathways on page 62. A grade alone does not identify the course. |
+
+Open Oregon grade 5 ELA in Curriculum. Use **Open PDF page 58**, then **Compare page 57**. The two tabs should show different reading tables with the same printed code. The original list stays unchecked. A school upload or an explicitly chosen course keeps its own source.

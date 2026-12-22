@@ -73,3 +73,44 @@ def test_ela_fallback_guides_preserve_the_national_list_and_point_to_the_grade_s
             assert "agency_note" not in classroom_coverage(*args, [dict(tier="custom", code="own")])
             assert agency_note(*args, "unverified") is None
         assert agency_note(state, "13", "ELA", "national_fallback") is None
+
+
+def test_unchecked_lists_link_to_the_correct_pages_without_authorizing_any_choices():
+    from src.lms_agents.tools.standards_coverage import coverage_for
+    from src.lms_agents.tools.standards_guidance import agency_note
+    from src.lms_agents.tools.standards_sources import REFERENCE
+
+    cases = {
+        ("OR", "ELA", "or-ela-2019"): {
+            "2": (34, 29, "K.L.2"), "5": (58, 57, "5.RL.9"),
+            "11": (107, 106, "11-12.RL.9"), "12": (107, 106, "11-12.RL.9"),
+        },
+        ("SD", "ELA", "sd-ela"): {"6": (37, 31, "5.RI.5")},
+        ("TN", "ELA", "tn-ela-2019"): {
+            "K": (7, None, "2.F.L.PC.1"), "1": (35, None, "1.RI.CS.6"),
+            "3": (36, None, "3.RI.IKI.7"), "4": (36, 9, "4.RI.IKI.7"),
+            "5": (61, 9, "5.W.TTP.3"), "6": (34, 38, "6.RL.CS.5"), "7": (36, None, "7.RL.IKI.7"),
+        },
+        ("AL", "Social Studies", "al-social-2024"): {"12": (116, 122, "Economics")},
+        ("KS", "Math", "ks-math-2025"): {g: (63, 62, "course") for g in ("9", "10", "11")},
+    }
+    for (state, subject, name), grades in cases.items():
+        for grade, (page, other, hint) in grades.items():
+            key = state, grade, subject
+            assert key not in REFERENCE
+            rows = [dict(code="LOCAL", grade_level=grade, tier="state", state_code=state,
+                         subject=subject, standard_id="existing", description="Existing wording.")]
+            base = coverage_for(*key, rows)
+            view = classroom_coverage(*key, rows)
+            note = view.pop("agency_note")
+            assert view == base and base["status"] == "unverified" and "publication" not in view
+            assert note["url"] == f"{PUBLICATIONS[name].url}#page={page}"
+            assert hint in note["note"] and note.get("compare_page") == other
+            assert classroom_coverage(*key, rows, conflicts=["LOCAL"])["agency_note"] == note
+            assert "agency_note" not in classroom_coverage(*key, rows, course="school")
+            assert "agency_note" not in classroom_coverage(*key, [dict(tier="custom", code="own")])
+            for status in ("verified", "spot_checked", "custom", "national_fallback", "unavailable"):
+                assert agency_note(*key, status) is None
+
+    for args in (("OR", "9", "ELA"), ("TN", "2", "ELA"), ("SD", "6", "Math"), ("AL", "12", "ELA")):
+        assert agency_note(*args, "unverified") is None
