@@ -5,12 +5,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCloseGuard } from '@/components/CloseGuard';
 import ReaderAssignments from './ReaderAssignments';
+import SendHeadings from './SendHeadings';
 import Link from 'next/link';
 import { FileSpreadsheet, FileUp, Loader2, X } from 'lucide-react';
 import { apiFetch, apiRequest } from '@/lib/api';
 import { CATEGORY_LABELS, CATEGORY_ORDER } from '@/lib/gradebook.mjs';
 import {
-  SITES, columnPreview, importBody, importProblems, optioncDestination, percent, pointsFor, readerScoreSummary, startingColumns, startingPairs, takenBy,
+  SITES, columnPreview, importBody, importProblems, ireadyLines, optioncDestination, percent, pointsFor, readerScoreSummary, startingColumns,
+  startingPairs, takenBy, weeklyGoal, withGoal,
 } from '@/lib/scoreFile.mjs';
 
 const input = 'w-full px-2.5 py-1.5 rounded-lg text-[13px] outline-none';
@@ -117,6 +119,7 @@ function Columns({ reading, choices, setChoice, pairs, optionc }) {
                       className={input} style={{ ...inputStyle, ...(unsure ? { borderColor: '#D97706', background: '#FFFBEB' } : {}) }}
                       aria-label="What the scores are out of" />
                     {unsure && <p className="text-[11px] mt-1 font-bold" style={{ color: '#B45309' }}>Check this</p>}
+                    {column.cap && <p className="text-[11px] mt-1" style={{ color: 'var(--text-light)' }}>the goal</p>}
                   </>
                 ) : (
                   <span className="text-[12.5px]" style={{ color: 'var(--text-mid)' }}>{column.kind === 'percent' ? 'Percent' : 'In the file'}</span>
@@ -231,7 +234,7 @@ function ScoreReview({ reading, choices, pairs }) {
                   </th>
                   {columns.map(({ choice, column, destination }) => {
                     const raw = column.values[person.key];
-                    const score = pointsFor(raw, choice.outOf, choice.worth);
+                    const score = pointsFor(raw, choice.outOf, choice.worth, column.cap);
                     const missing = reading.reader_table ? (raw === 'Excused' ? 'Excused' : raw ? 'Unrecognized' : 'Blank') : '—';
                     const before = destination?.marks?.[pairs[person.key]];
                     const old = before?.status === 'score' ? before.points : before?.status;
@@ -268,6 +271,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
   const [category, setCategory] = useState('classwork');
   const [day, setDay] = useState(() => initialFile ? '' : today());
   const [markMissing, setMarkMissing] = useState(false);
+  const [goal, setGoal] = useState('');
   const [busy, setBusy] = useState(Boolean(initialFile));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -278,6 +282,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
     setChoices(startingColumns(next));
     setPairs(startingPairs(next));
     setSite(next.site || '');
+    setGoal(next.iready ? String(next.iready.goal) : '');
   }, [optioncClass]);
 
   useEffect(() => {
@@ -327,7 +332,16 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
   const summary = useMemo(() => inline && reading ? readerScoreSummary(reading, choices, pairs) : null,
     [inline, reading, choices, pairs]);
   const needsDate = optionc && choices.some((choice) => choice.on && !choice.fill && !reading?.columns.find((column) => column.id === choice.id)?.date);
-  const blocked = problems[0] || (needsDate && !day ? 'Choose a date for assignments that have no date in OptionC.' : '');
+  const iready = reading?.layout === 'iready';
+  const blocked = problems[0] || (needsDate && !day ? 'Choose a date for assignments that have no date in OptionC.' : '')
+    || (iready && weeklyGoal(goal) === null ? 'Say how many lessons a student should pass each week (1 to 20).' : '');
+
+  // One goal for every week of an i-Ready file; a single week can still be changed in its own row.
+  function changeGoal(text) {
+    setGoal(text);
+    const next = weeklyGoal(text);
+    if (next !== null) setChoices((list) => withGoal(reading, list, next));
+  }
 
   async function save() {
     if (!reading || busy) return;
@@ -352,7 +366,9 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
   const setPair = (key, sid) => setPairs((all) => ({ ...all, [key]: sid }));
   const sample = reading?.columns?.find((c) => choices.find((x) => x.id === c.id && x.on));
   const sampleChoice = sample && choices.find((x) => x.id === sample.id);
-  const sampleRaw = sample && Object.values(sample.values || {}).find((raw) => pointsFor(raw, sampleChoice.outOf, sampleChoice.worth) !== null);
+  const sampleValues = sample ? Object.values(sample.values || {}).filter((raw) => pointsFor(raw, sampleChoice.outOf, sampleChoice.worth, sample.cap) !== null) : [];
+  // A week counted against a goal is explained better by a student who passed something than by a 0.
+  const sampleRaw = (sample?.cap && sampleValues.find((raw) => Number(raw) > 0)) || sampleValues[0];
 
   return (
     <div className={inline ? '' : 'fixed inset-0 bg-black/40 flex items-center justify-center z-50'}
@@ -379,7 +395,10 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
           </div>
         )}
 
-        <fieldset disabled={saving} className={inline ? 'min-w-0 pb-4' : 'min-w-0 flex-1 overflow-y-auto px-5 pb-4'}>
+        {/* The part that scrolls is a div: Chrome does not scroll a fieldset whose height comes from the window around it,
+            so a long file's last lines sat under the buttons where nobody could reach them. */}
+        <div className={inline ? 'min-w-0' : 'min-w-0 min-h-0 flex-1 overflow-y-auto px-5 pb-4'}>
+        <fieldset disabled={saving} className={inline ? 'min-w-0 pb-4' : 'min-w-0'}>
           <input ref={picker} type="file" accept=".csv,.txt,.tsv,.xlsx" className="hidden" onChange={(e) => choose(e.target.files?.[0])} />
           {!reading && initialFile ? (
             busy && <p role="status">Matching scores to your class list…</p>
@@ -435,6 +454,21 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
                 </label>
               </div>}
 
+              {iready && (
+                <div className="mb-3 rounded-xl p-3" style={{ background: 'var(--cream)', border: '1px solid var(--border)' }}>
+                  <p className="text-[13px] font-extrabold" style={{ color: 'var(--text-dark)' }}>i-Ready lessons, a week at a time</p>
+                  <label className="flex flex-wrap items-center gap-2 text-[12.5px] mt-1" style={{ color: 'var(--text-dark)' }}>
+                    Each week is one column. Full marks for passing
+                    <input inputMode="numeric" value={goal} onChange={(e) => changeGoal(e.target.value)} aria-label="Lessons to pass each week"
+                      className="w-14 px-2 py-1 rounded-lg text-[12.5px] text-center bg-white" style={inputStyle} />
+                    {weeklyGoal(goal) === 1 ? 'lesson' : 'lessons'} that week. Passing more is still full marks.
+                  </label>
+                  {ireadyLines(reading).map((line) => (
+                    <p key={line} className="text-[12px] mt-1" style={{ color: 'var(--text-mid)' }}>{line}</p>
+                  ))}
+                </div>
+              )}
+
               {reading.layout === 'long' && reading.score_columns.length > 1 && (
                 <label className="flex items-center gap-2 text-[12.5px] mb-2" style={{ color: 'var(--text-mid)' }}>
                   The file has a row for each try. Scores from
@@ -447,7 +481,8 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
 
               <div className="flex items-center gap-3 mb-1">
                 <p className="text-[13px] font-extrabold" style={{ color: 'var(--text-dark)' }}>
-                  {inline ? 'Assignments' : optionc ? 'OptionC assignments' : reading.layout === 'long' ? `Each ${(reading.activity_heading || 'activity').toLowerCase()} in the file` : 'Columns of scores in the file'}
+                  {inline ? 'Assignments' : optionc ? 'OptionC assignments' : iready ? 'Weeks and assigned lessons in the file'
+                    : reading.layout === 'long' ? `Each ${(reading.activity_heading || 'activity').toLowerCase()} in the file` : 'Columns of scores in the file'}
                 </p>
                 {choices.length > 3 && (
                   <>
@@ -468,9 +503,14 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
                   The file has {reading.more_columns} more. Lulia shows the first {reading.columns.length}: download fewer at a time to import the rest.
                 </p>
               )}
+              {reading.left_out?.length > 0 && (
+                <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
+                  Left out: {reading.left_out.join(', ')}. These are test levels, which say where a student stands. They are not grades.
+                </p>
+              )}
               {!inline && sampleRaw && (
                 <p className="text-[12px] mb-3" style={{ color: 'var(--text-mid)' }}>
-                  For example, {sampleRaw} in {sampleChoice.title} becomes {pointsFor(sampleRaw, sampleChoice.outOf, sampleChoice.worth)} of {sampleChoice.worth} points.
+                  For example, {sampleRaw}{sample.cap ? (Number(sampleRaw) === 1 ? ' lesson passed' : ' lessons passed') : ''} in {sampleChoice.title} becomes {pointsFor(sampleRaw, sampleChoice.outOf, sampleChoice.worth, sample.cap)} of {sampleChoice.worth} points.
                 </p>
               )}
 
@@ -486,6 +526,7 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
                 <legend className="font-extrabold mb-1">Students on your class list with no score in a column</legend>
                 <label className="flex items-center gap-2"><input type="radio" checked={!markMissing} onChange={() => setMarkMissing(false)} /> Leave their cells as they are</label>
                 <label className="flex items-center gap-2"><input type="radio" checked={markMissing} onChange={() => setMarkMissing(true)} /> Mark them missing</label>
+                {iready && <p className="mt-1" style={{ color: 'var(--text-mid)' }}>In a week, a student who finished no lesson has no score. A student who finished lessons and passed none has a 0.</p>}
               </fieldset>}
               <p className="text-[11.5px] mt-2" style={{ color: 'var(--text-light)' }}>
                 {review ? 'Blank, hidden, missing, and excused scores are left alone. Scores you typed in Lulia are kept.'
@@ -494,7 +535,13 @@ export default function ScoreFileImport({ classId, initialFile, optioncClass, sc
             </>
           )}
           <Problem text={error} classId={classId} />
+          {/* A file that read wrong, or would not read: its headings can go to Lulia so it learns the layout. */}
+          {!inline && !optionc && file && !busy && (reading || error) && (
+            <SendHeadings key={`${file.name}:${file.size}:${file.lastModified}`} classId={classId} file={file} site={site}
+              refused={!reading} problem={problem} />
+          )}
         </fieldset>
+        </div>
 
         <div className={inline ? 'sticky bottom-0 z-10 flex flex-wrap items-center gap-2 bg-[var(--warm-card)] py-4' : 'px-5 py-4 flex items-center gap-2'} style={{ borderTop: '1px solid var(--border)' }}>
           {summary && !blocked && <p className="text-sm" role="status">

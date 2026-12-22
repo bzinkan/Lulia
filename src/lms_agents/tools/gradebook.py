@@ -160,6 +160,8 @@ def cell_for(column: dict, paper: Optional[dict], mark: Optional[dict], turned_i
     # A score imported from a site's report file (Phase 139): what the file said, for the cell's note.
     file = {k: mark["detail"].get(k) for k in ("site", "raw", "out_of", "read")} \
         if mark and isinstance(mark.get("detail"), dict) and mark["detail"].get("source") == "file" else None
+    if file and mark["detail"].get("cap"):
+        file["cap"] = True                              # counted against a goal (an i-Ready week, Phase 206)
     note = {"ixl": ixl} if ixl else {"file": file} if file else {}
     if mark and mark.get("status") == "score":
         return {"state": "typed", "earned": _num(mark.get("points")), "possible": column.get("possible"), **note}
@@ -548,7 +550,8 @@ def _source_shown(source) -> Optional[dict]:
     """Where an added column's scores came from: IXL, or a site's report file (Phase 139: the site, the file's
     heading, what its scores were out of and the day it was imported)."""
     if isinstance(source, dict) and source.get("provider") == "file":
-        return {k: source.get(k) for k in ("provider", "site", "heading", "out_of", "read")}
+        return {**{k: source.get(k) for k in ("provider", "site", "heading", "out_of", "read")},
+                **({"cap": True} if source.get("cap") else {})}
     return _ixl_source(source)
 
 

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  columnPreview, fileNote, importBody, importProblems, optioncDestination, pointsFor, shareOf, startingColumns, startingPairs, takenBy,
+  WRONG, columnPreview, fileNote, headingPreview, importBody, importProblems, ireadyLines, optioncDestination, pointsFor, shareOf,
+  startingColumns, startingPairs, takenBy, weeklyGoal, withGoal,
 } from '../src/lib/scoreFile.mjs';
 
 // The same cases as tests/test_score_file.py: the page and the server read a score the same way.
@@ -146,4 +147,85 @@ test('OptionC requires a matched numeric score in each selected assignment, incl
   assert.ok(importProblems(optionc, choices, { ...pairs, p1: '' }).some(message => message.includes('My Area Quiz')));
   choices[0].on = false;
   assert.deepEqual(importProblems(optionc, choices, { ...pairs, p1: '', p2: 's2' }), []);
+});
+
+// i-Ready's lesson file (Phase 206): a column a week counted against a goal, and one for each assigned lesson.
+// The same cases as tests/test_iready_import.py.
+test('a week counted against a goal is full marks at the goal and no more', () => {
+  assert.equal(shareOf('3', 2, true), 1);
+  assert.equal(pointsFor('3', 2, 10, true), 10);
+  assert.equal(pointsFor('1', 2, 10, true), 5);
+  assert.equal(pointsFor('0', 2, 10, true), 0);
+  assert.equal(pointsFor('1', 3, 10, true), 3.3);
+  assert.equal(pointsFor('3', 2, 10), 15);                 // any other column keeps extra credit
+  assert.equal(shareOf('150%', null, true), 1);
+});
+
+const ready = {
+  layout: 'iready', site: 'i-Ready',
+  iready: { goal: 2, weeks: 2, lessons: 7, listed: 1, undated: 0, subjects: ['Math'], other_subjects: [], class_subject: null },
+  columns: [
+    { id: 'w1', part: 'week', heading: 'Math lessons passed, week of 2026-12-14', title: 'Math lessons passed, week of Dec 14',
+      kind: 'number', out_of: 2, sure: true, plain: true, cap: true, worth: 10, default: true,
+      values: { p1: '1', p2: '3', p3: '0' }, date: '2026-12-18', match: null },
+    { id: 'w2', part: 'week', heading: 'Math lessons passed, week of 2026-12-07', title: 'Math lessons passed, week of Dec 7',
+      kind: 'number', out_of: 2, sure: true, plain: true, cap: true, worth: 10, default: true,
+      values: { p1: '2', p2: '1' }, date: '2026-12-11', match: 'c:wk' },
+    { id: 'l1', part: 'lesson', heading: 'Ratio Tables', title: 'Ratio Tables', kind: 'number', out_of: 100, sure: true,
+      plain: true, default: false, values: { p1: '90', p2: '75' }, date: '2026-12-16', match: 'c:old' },
+    { id: 'l2', part: 'lesson', heading: 'Small Group Lesson', title: 'Small Group Lesson', kind: 'number', out_of: 100,
+      sure: true, plain: true, default: false, values: { p1: '80' }, date: '2026-12-09', match: null },
+  ],
+  people: [{ key: 'p1', name: 'Reed, Jordan', student_id: 's1' }, { key: 'p2', name: 'Flint, Maya', student_id: 's2' },
+    { key: 'p3', name: 'Low, Noah', student_id: 's4' }],
+  fillable: [{ key: 'c:old', title: 'i-Ready Ratio Tables', points_possible: 100, imported: true },
+    { key: 'c:wk', title: 'i-Ready Math lessons passed, week of Dec 7', points_possible: 20, imported: true }],
+};
+
+test('an i-Ready week starts from its goal, and a column already in the gradebook starts ticked', () => {
+  const choices = startingColumns(ready);
+  assert.deepEqual(choices[0], { id: 'w1', on: true, title: 'i-Ready Math lessons passed, week of Dec 14', outOf: '2', worth: '10', fill: '' });
+  assert.deepEqual([choices[1].fill, choices[1].worth], ['c:wk', '20']);   // the points the week had before
+  assert.equal(choices[2].on, true);                       // not assigned to most, but the teacher imported it before
+  assert.equal(choices[3].on, false);                      // a small group's lesson: the teacher ticks it
+  const pairs = startingPairs(ready);
+  assert.deepEqual(columnPreview(ready.columns[0], choices[0], pairs), { scores: 3, words: 0, over: 0, low: 0, high: 1 });
+
+  const three = withGoal(ready, choices, 3);
+  assert.deepEqual(three.map((c) => c.outOf), ['3', '3', '100', '100']);   // every week, and no lesson
+  assert.equal(pointsFor(ready.columns[0].values.p2, three[0].outOf, three[0].worth, true), 10);
+
+  const body = importBody({ reading: ready, choices, pairs, site: 'i-Ready', category: 'classwork', day: '2026-12-22', markMissing: false });
+  assert.deepEqual([body.columns[0].cap, body.columns[0].out_of, body.columns[0].points_possible, body.columns[0].due_date], [true, 2, 10, '2026-12-18']);
+  assert.equal('cap' in body.columns[2], false);
+  assert.deepEqual(importProblems(ready, choices, pairs), []);
+});
+
+test('the weekly goal is a whole number of lessons', () => {
+  assert.equal(weeklyGoal('2'), 2);
+  assert.equal(weeklyGoal(' 5 '), 5);
+  for (const bad of ['', '0', '2.5', 'two', '21', '-1']) assert.equal(weeklyGoal(bad), null);
+});
+
+test('an i-Ready file says what is in it, and any other file says nothing', () => {
+  assert.deepEqual(ireadyLines(ready), [
+    "6 of the 7 lessons in this file are on students' own paths. They count in the weeks and are not listed one by one.",
+    "The 1 lesson you assigned is listed under the weeks, with each student's best score. One assigned to fewer than half the class starts unticked.",
+  ]);
+  const mixed = { ...ready, iready: { ...ready.iready, undated: 2, other_subjects: ['Reading'], class_subject: 'Mathematics' } };
+  assert.equal(ireadyLines(mixed)[2], 'The Reading lessons start unticked, because this class is Mathematics.');
+  assert.equal(ireadyLines(mixed)[3], '2 rows have no completion date and are left out.');
+  assert.deepEqual(ireadyLines(reading), []);
+  assert.equal(fileNote({ site: 'i-Ready', raw: '3', out_of: 2, cap: true, read: '2026-12-22' }), 'From i-Ready: 3 of a goal of 2 (imported 2026-12-22)');
+  assert.equal(fileNote({ site: 'i-Ready', raw: '90', out_of: 100, read: '2026-12-22' }), 'From i-Ready: 90 (imported 2026-12-22)');
+});
+
+test('the headings a teacher is shown are the ones that are sent', () => {
+  const report = { tables: [
+    { sure: true, headings: [{ text: 'Last Name', role: 'last name' }, { text: '(name)' }, { text: '' }, { text: '(words)' }] },
+    { sure: false, headings: [] },
+  ] };
+  assert.deepEqual(headingPreview(report), [{ cells: ['Last Name', '(name)', '(blank)', '(words)'], sure: true, hidden: 2 }]);
+  assert.deepEqual(headingPreview(null), []);
+  assert.deepEqual(WRONG.map(([key]) => key), ['column', 'left_out', 'names', 'refused', 'other']);   // score_file.WRONG
 });
