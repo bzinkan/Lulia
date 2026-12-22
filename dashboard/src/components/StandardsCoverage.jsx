@@ -66,6 +66,8 @@ function StatePublication({ review }) {
         <strong>Source notes</strong> · {transition}{' '}
         {guidance && guidance !== agency && guidance !== source &&
           <SourceLink href={guidance}>{review.publication.id === 'nm-science-2018' ? 'NGSS source (PDF)'
+            : review.publication.id === 'nm-ela-2010' ? 'Common Core ELA (PDF)'
+            : review.publication.id === 'or-social-2024' ? 'Compare both on PDF page 12'
             : review.publication.id === 'sc-social-2019' ? 'Correction notice (PDF)' : 'State guidance'}</SourceLink>}
       </p>}
     </div>
@@ -97,7 +99,7 @@ function CompareCodes({ review }) {
       <label className="flex items-center gap-2 rounded-lg border border-emerald-950/30 bg-white px-3 focus-within:ring-2 focus-within:ring-emerald-700">
         <Search aria-hidden="true" className="h-4 w-4 shrink-0" />
         <input
-          type="search" aria-label="Find a standard code" placeholder="Enter part of a code"
+          type="search" aria-label="Find a standard code" placeholder={review.publication?.reference_pages ? 'Try a topic or part of a code' : 'Enter part of a code'}
           className="min-w-0 flex-1 bg-transparent py-2 text-base text-emerald-950 placeholder:text-slate-600 focus-visible:!outline-none"
           value={query} maxLength={120}
           onChange={event => setQuery(event.target.value)}
@@ -106,7 +108,7 @@ function CompareCodes({ review }) {
       </label>
       <div className="flex flex-wrap items-center justify-between gap-x-2 py-1 text-emerald-950">
         <p role="status" className="py-1.5">
-          {count ? count + (count === 1 ? ' code' : ' codes') + (groups.length > 1 ? ' · Codes can appear in several groups.' : '')
+          {count ? count + (count === 1 ? ' code' : ' codes') + (groups.length > 1 && !review.publication?.reference_pages ? ' · Codes can appear in several groups.' : '')
             : 'No codes found. Try a shorter search.'}
         </p>
         {query && <button type="button" className="min-h-9 font-bold text-emerald-900 underline underline-offset-2" onClick={() => setQuery('')}>Clear search</button>}

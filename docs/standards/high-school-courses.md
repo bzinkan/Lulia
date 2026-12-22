@@ -1,6 +1,6 @@
 # Course placement decisions
 
-The entries below account for 35 positions in the collection report. Eight jurisdictions group material across grades 9–12. Missouri groups grades 6–8. An imported classroom copy retains its prior label. A course explanation does not resolve a wording dispute or approve an edition.
+These course decisions cover 60 positions in 15 jurisdictions. They include 56 high school positions, grades 6–8 in Missouri and grade 8 mathematics in Oklahoma. An imported classroom copy retains its prior label. A course explanation does not resolve a wording dispute or approve an edition.
 
 | Jurisdiction | Agency evidence | What the teacher needs to confirm |
 |---|---|---|
@@ -13,6 +13,13 @@ The entries below account for 35 positions in the collection report. Eight juris
 | Massachusetts mathematics | [2017 framework, pp. 165–167](https://www.doe.mass.edu/frameworks/math/2017-06.pdf#page=168) | Select a pathway before using a model high school sequence. |
 | Missouri social studies | [Courses sheet, columns C–E](https://dese.mo.gov/sites/g/files/zuston521/files/media/file/2021/04/curr-mls-standards-ss-k-12-sboe-2016.xlsx) | Check which of the three middle school courses applies in the class. The 176 entries cover a band. |
 | South Carolina ELA | [2023 standards as amended, p. 2](https://ed.sc.gov/instruction/standards/english-language-arts/standards/2023-sc-ccr-ela-standards-approved/#page=2) | Confirm English 1 through 4 by enrollment. |
+| Colorado math | [Grade 9–12 evidence](https://ed.cde.state.co.us/comath/pathways) | Colorado’s current workbook groups high school mathematics together. The May 2026 revision groups grades 9 and 10 as foundations, followed by a choice of advanced pathways. Schools should implement by 2028–29. Confirm the local edition and pathway. |
+| Connecticut math | [Grade 9–12 evidence](https://portal.ct.gov/-/media/SDE/CT-Core-Standards/2014/04/CT_Mathematics_6-12_Module_2_Facilitator_Guide.pdf#page=28) | Connecticut’s mathematics guide, page 28, organizes high school standards into conceptual categories with modeling across them. The grade table ends at grade 8. Select the student’s course and district pathway. |
+| Maine math | [Grade 9–12 evidence](https://www3.maine.gov/doe/sites/maine.gov.doe/files/inline-files/Standards%20%26%20Instruction%20-%20Math%20Standards%20Overview%20-%202.18.2020.pdf#page=1) | Maine’s 2020 mathematics overview places high school performance expectations in a single grade 9 through diploma span. Check the local course and whether an item is a modeling task or optional extension before using it. |
+| Nevada math | [Grade 9–12 evidence](https://doe.nv.gov/nevada-academic-standards/math/standards/) | Nevada’s mathematics index gives a separate file for each grade through grade 8, followed by one high school file. Check the district’s course and sequence to place those high school standards. |
+| Nebraska science | [Grade 9–12 evidence](https://www.education.ne.gov/wp-content/uploads/2025/09/Nebraska-Science-Standards_12-17-24-Update-003.pdf#page=54) | Nebraska’s 2024 science progression ends with one high school column. Appendix B gives two possible course sequences beginning on PDF page 55. Confirm the assigned course and district sequence. |
+| Oklahoma science | [Grade 9–12 evidence](https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/science-engineering/Final%202026%20OAS-S%201-26.pdf#page=2) | Oklahoma’s 2026 science contents list individual grades through grade 8. High school standards are organized by seven courses, from Physical Science through Aeronautics, with engineering by grade band. Check the course and edition in use. |
+| Oklahoma math | [Grade 8 evidence](https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/mathematics/2022%20OAS%20Math.pdf#page=2) | The Oklahoma mathematics contents and introduction on PDF pages 2–3 end the yearly lists at grade 7. Confirm whether this grade 8 class takes Pre-Algebra or another secondary course. |
 
 ## New Jersey social studies
 

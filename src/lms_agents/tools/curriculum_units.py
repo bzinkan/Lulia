@@ -124,6 +124,8 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
 
     rows = [dict(r) for r in rows]
     by_id = {str(r["standard_id"]): r for r in rows}
+    from src.lms_agents.tools.standards_coverage import prefer_catalog_punctuation
+
     children: dict[str, list[dict]] = defaultdict(list)
     for row in rows:
         if row.get("parent_id"):
@@ -223,7 +225,8 @@ def clean_standards(rows: Iterable[dict], subject: str, *, include_parts: bool =
                     break
 
         has_ladder = any(is_support(c) for c in children.get(str(row["standard_id"]), []))
-        rank = (str(row["standard_id"]) in (preferred_ids or ()), bool(topic), not has_ladder)
+        rank = (str(row["standard_id"]) in (preferred_ids or ()), bool(topic), not has_ladder,
+                prefer_catalog_punctuation(row))
         if code not in best or rank > best[code][0]:
             best[code] = (rank, {
                 "code": code,

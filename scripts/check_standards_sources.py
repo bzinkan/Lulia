@@ -25,8 +25,12 @@ def checked_statements(name, path):
         raise ValueError(f"{name}: no structured reference for wording comparison")
     body = _read_pinned(name, path)
     extra = {}
+    if name == "nm-ela-2010":
+        extra["publisher"] = path.with_name("nm-ela-2010-ccss.pdf").read_bytes()
     if name == "nm-science-2018":
         extra["topics"] = path.with_name("nm-science-2018-ngss.pdf").read_bytes()
+    if name == "or-social-2024":
+        extra["kindergarten_file"] = path.with_name("or-kindergarten.pdf").read_bytes()
     if name == "nj-social-2020":
         extra["grade_band"] = path.with_name("nj-social-2020-by-band.pdf").read_bytes()
     if name == "sc-social-2019":

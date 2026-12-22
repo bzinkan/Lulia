@@ -242,6 +242,10 @@ SOURCE_DISAGREEMENTS = {
 # Keep the agency transcription intact. The review hold covers the parent
 # statement, including any problematic subpart (docs/STANDARDS_REVIEW.md).
 SOURCE_REVIEW = {
+    # The printed identifier on page 52 has an extra terminal period.
+    "ok-social-2026": frozenset({"6.C.2.2"}),
+    # Two distinct geography tasks share this identifier in both Oregon tables.
+    "or-social-2024": frozenset({"K.G.GR.2"}),
     # Page 54 prints 8.TTP.1 without W. Page 51 prints a final period on 8.SL.PKI.6.
     "tn-ela-2019": frozenset({"8.TTP.1", "8.SL.PKI.6"}),
     # Differences from the April 2025 individual-code PDF. See docs/standards/nevada-ela.md.
@@ -440,6 +444,10 @@ def comparison(state, grade, subject, codes, *, rows=None):
         result["source_disagreements"] = sorted(disputed)
     if held := expected.intersection(SOURCE_REVIEW.get(name, ())):
         result["source_review"] = sorted(held)
+        if name == "or-social-2024" and "K.G.GR.2" in held:
+            result.update(transition="K.G.GR.2 is on hold. Oregon uses this code for both drawing a place "
+                                     "and describing locations. Confirm which task your class needs.",
+                          guidance_url=source.url + "#page=12")
     if source.info_url:
         result["info_url"] = source.info_url
     if source.wording is not None:

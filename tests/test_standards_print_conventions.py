@@ -8,6 +8,18 @@ from src.lms_agents.tools.standards_sources import PUBLICATIONS, REFERENCE, SOUR
 
 
 @pytest.mark.parametrize(("state", "grade", "subject", "code", "label", "text"), [
+    ("GA", "3", "Social Studies", "SS3E1", "3",
+     "Define and give examples of the four types of productive resources.<ul><li>Natural "
+     "(land)</li><li>Human (labor)</li><li>Capital (capital goods)</li><li>Entrepreneurship (risk-taking "
+     "and combining natural, human, and capital resources in an attempt to make a profit)</li></ul>"),
+    ("TX", "4", "Math", "4.1", "4",
+     "The student uses mathematical processes to acquire and demonstrate mathematical understanding"),
+    ("WA", "6", "Science", "MS-ESS2-5", "6-8",
+     "Collect data to provide evidence for how the motions and complex interactions of air masses result "
+     "in changes in weather conditions. [Climate] [ESE]"),
+    ("WA", "4", "Science", "4-ESS3-1", "4",
+     "Obtain and combine information to describe that energy and fuels are derived from natural resources "
+     "and that their uses affect the environment. [ESE]"),
     ("IA", "1", "Science", "1-PS4-2", "1",
      "Make observations to construct an evidencebased account that objects in darkness can be seen only when illuminated."),
     ("OH", "8", "Science", "8.ESS.2", "8",
@@ -50,6 +62,12 @@ def test_only_the_unique_complete_print_form_can_guide_planning(state, grade, su
     assert choose(other, original) == choose(original, other) == original
     assert choose(other, original, dict(original, standard_id="s3")) is None
     assert choose(other, dict(original, description=text + "!")) is None
+    if code == "SS3E1":
+        assert choose(other, dict(original, description=text.replace("(labor)", "(goods)"))) is None
+        assert choose(other, dict(original, description=text.replace("<li>Natural (land)</li>", ""))) is None
+    if code == "MS-ESS2-5":
+        assert choose(other, dict(original, description=text.replace(" [Climate]", ""))) is None
+        assert choose(other, dict(original, description=text.replace("result in", "results in"))) is None
     assert choose(other, dict(original, description="Do not " + text)) is None
     assert choose(other, dict(original, framework_id="another")) is None
     assert choose(other, dict(original, course_id="unrelated")) is None
