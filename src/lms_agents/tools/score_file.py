@@ -11,6 +11,11 @@ teacher download a report as CSV or Excel. Lulia reads it with plain code:
 * names are paired with the class list by ``school_gradebook.pair`` (the same words in any order, or the same first
   and last name with a middle name between). A pairing is never guessed: the teacher pairs the rest or leaves them out.
 
+Two kinds of file are known by their headings. i-Ready's lesson file becomes a column a week (the lessons each
+student passed against the class's goal) and a column for each lesson the teacher assigned, because a column a lesson
+would be a hundred columns of a student or two. A test's levels (a scale score, a percentile, a Lexile) are never
+offered: they say where a student stands, and are not grades. An i-Ready Diagnostic file is refused for that reason.
+
 Nothing is stored until the teacher imports. Then each chosen column becomes a gradebook column, or fills the one an
 earlier import of the same heading made: points are the score's share of what it is out of, times what the column is
 worth, to a tenth. A score the teacher typed is never replaced. The names stay between the file, the teacher's browser
@@ -26,7 +31,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
 from psycopg2.extras import Json, RealDictCursor
@@ -48,6 +53,19 @@ IXL_FILE = ("This looks like IXL's Score Grid, with a column for each student. U
             "file and grades it with your SmartScore goal.")
 NO_SCORES = ("Lulia found the students but no column of scores in that file. Scores need to be numbers, percents "
              "(85%) or fractions (8/10).")
+LEVELS_ONLY = ("Lulia found the students, but the numbers in that file are test levels (scale scores, percentiles and "
+               "the like). They say what level a student is working at. They are not grades, so Lulia does not put "
+               "them in the gradebook.")
+IREADY_DIAGNOSTIC = ("This is an i-Ready Diagnostic file. Its numbers are scale scores and placement levels: they say "
+                     "what level a student is working at. They are not grades, so Lulia does not put them in the "
+                     "gradebook. For gradebook scores, download Personalized Instruction by Lesson from i-Ready and "
+                     "choose that file.")
+NO_HEADINGS = "Lulia found no headings in that file to send."
+IREADY = "i-Ready"
+IREADY_GOAL = 2             # lessons passed in a week, until the teacher says otherwise
+IREADY_WORTH = 10.0         # what a week is worth to start with, as an IXL skill is
+HEADINGS_A_DAY = 10         # files a teacher can send the headings of in a day
+MAX_HEADINGS = 250
 
 # ---------------------------------------------------------------------------
 # What a heading says a column is
@@ -76,9 +94,22 @@ DATE_WORDS = {"date", "timestamp", "completed", "submitted", "practiced", "finis
 # Words that make a column never a score: who, where, when and how long.
 NEVER_WORDS = {"id", "email", "username", "login", "date", "time", "timestamp", "minutes", "mins", "minute", "seconds",
                "secs", "hours", "hrs", "duration", "phone", "zip", "period", "section", "teacher", "school", "year",
-               "birthday", "birthdate", "dob", "age", "lexile", "quantile", "rank", "ranking", "place", "position"}
+               "birthday", "birthdate", "dob", "age", "rank", "ranking", "place", "position"}
+# A test's level: where a student stands on a scale or against other students. A measure, never a grade, so a column
+# of them is never offered for the gradebook (a 516 scale score is not 516 points).
+LEVEL_WORDS = {"percentile", "percentiles", "stanine", "stanines", "lexile", "quantile", "rit", "nce", "grouping"}
+LEVEL_PARTS = ("scalescore", "scaledscore", "percentile", "stanine", "lexile", "quantile", "gradeequivalent",
+               "growthmeasure", "typicalgrowth", "stretchgrowth", "standarderror")
+LEVEL_HEADS = {"ritscore", "testritscore", "ge"}
+# The grade a lesson or a student is at, which a heading with "grade" in it can mean instead of a score.
+GRADE_LEVEL_HEADS = {"grade level", "grade lvl", "student grade", "lesson grade", "lesson grade level", "lesson level",
+                     "enrolled grade", "current grade"}
+GRADE_LETTERS = {"k", "pk", "tk", "kg", "prek", "pre k", "kindergarten"}
 SCORE_WORDS = {"score", "scores", "percent", "percentage", "pct", "points", "pts", "result", "results", "accuracy",
                "mark", "marks", "smartscore", "overall", "final", "grade", "mastery", "proficiency", "total"}
+# In a file with a row a try and more than one column of numbers, a heading with one of these is the score.
+PLAIN_SCORE_WORDS = {"score", "scores", "percent", "percentage", "pct", "points", "pts", "result", "results",
+                     "accuracy", "smartscore"}
 # Headings that say nothing about what was done: the column is named for the file instead.
 GENERIC = {"score", "scores", "percent", "percentage", "points", "total", "total score", "total points", "grade",
            "result", "results", "accuracy", "overall", "overall score", "final score", "mark", "percent correct",
@@ -164,17 +195,22 @@ def parse(raw) -> Optional[tuple[str, float, Optional[float]]]:
     return None
 
 
-def share(raw, out_of: Optional[float]) -> Optional[float]:
-    """The part of full marks a score is: "85%" is 0.85, "8/10" is 0.8, and 17 out of 20 is 0.85."""
+def share(raw, out_of: Optional[float], cap: bool = False) -> Optional[float]:
+    """The part of full marks a score is: "85%" is 0.85, "8/10" is 0.8, and 17 out of 20 is 0.85. With ``cap`` what
+    it is out of is a goal, and passing the goal is full marks and no more (3 lessons against a goal of 2)."""
     got = parse(raw)
     if got is None:
         return None
     kind, value, whole = got
     if kind == "percent":
-        return value / 100
-    if kind == "fraction":
-        return value / whole
-    return value / out_of if out_of and out_of > 0 else None
+        part = value / 100
+    elif kind == "fraction":
+        part = value / whole
+    elif out_of and out_of > 0:
+        part = value / out_of
+    else:
+        return None
+    return min(part, 1.0) if cap else part
 
 
 def tenths(value: float) -> float:
@@ -182,9 +218,9 @@ def tenths(value: float) -> float:
     return math.floor(value * 10 + 0.5 + 1e-9) / 10
 
 
-def points_for(raw, out_of: Optional[float], worth: float) -> Optional[float]:
+def points_for(raw, out_of: Optional[float], worth: float, cap: bool = False) -> Optional[float]:
     """The points a score earns in a column worth ``worth``; None when it is not a score."""
-    part = share(raw, out_of)
+    part = share(raw, out_of, cap)
     if part is None:
         return None
     return min(tenths(part * float(worth)), MAX_POINTS)
@@ -198,11 +234,19 @@ def _out_of_from_head(head: str) -> Optional[float]:
     return value if 0 < value <= 100000 else None
 
 
+def is_level_head(head: str) -> bool:
+    """A folded heading that names a test's level: a scale score, a percentile, a Lexile, a growth measure."""
+    squashed = head.replace(" ", "")
+    return bool(set(head.split()) & LEVEL_WORDS) or squashed in LEVEL_HEADS or any(p in squashed for p in LEVEL_PARTS)
+
+
 def _never_score(head: str, filled: list[str]) -> bool:
     words = set(head.split())
-    if words & NEVER_WORDS or head in {"student number", "student no", "number", "no", "grade level", "grade lvl",
-                                        "student grade", "perm", "local id", "permanent id"}:
+    if words & NEVER_WORDS or head in GRADE_LEVEL_HEADS or is_level_head(head) or head in {
+            "student number", "student no", "number", "no", "perm", "local id", "permanent id"}:
         return True
+    if "grade" in words and any(fold(v) in GRADE_LETTERS for v in filled):
+        return True                                     # K beside 1 to 5: the grade a lesson is at, not a score
     if sum(bool(_DATEISH.match(v) or _TIMEISH.match(v)) for v in filled) >= 0.6 * len(filled):
         return True
     numbers = [p[1] for p in (parse(v) for v in filled) if p and p[0] == "number"]
@@ -462,10 +506,118 @@ def _optionc_export(rows: list[list[str]]) -> Optional[dict]:
     return reading
 
 
-def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optional[int]) -> dict:
+def iready_kind(heads: list[str]) -> Optional[str]:
+    """"lessons" for i-Ready's Personalized Instruction by Lesson export and "diagnostic" for either Diagnostic
+    export, told from the folded headings alone: the file's name can be anything."""
+    if {"lesson name", "passed or not passed", "completion date", "score"} <= set(heads):
+        return "lessons"
+    if any("overall scale score" in h for h in heads) and any("overall placement" in h for h in heads):
+        return "diagnostic"
+    return None
+
+
+def _subject_family(text: Optional[str]) -> Optional[str]:
+    """"math" or "reading" for a class's subject or i-Ready's Subject column; None for anything else."""
+    folded = fold(text or "")
+    words = set(folded.split())
+    if words & {"math", "maths", "mathematics", "algebra", "geometry"}:
+        return "math"
+    if words & {"reading", "ela", "english", "literacy"} or "language arts" in folded:
+        return "reading"
+    return None
+
+
+def _iready_lessons(heads: list[str], lines: list[tuple[str, list[str]]], people: list[dict], where: dict,
+                    subject: Optional[str], roles: dict) -> dict:
+    """i-Ready's lesson file as gradebook columns. Most of its lessons are each student's own path, so a column a
+    lesson would be a hundred columns with a student or two in each. Instead there is one column a week, holding the
+    lessons each student passed that week against a goal, and one for each lesson the teacher assigned, holding the
+    best score. A student who finished no lesson in a week has nothing in that week: that is missing work, which the
+    teacher decides about, where a student who finished lessons and passed none has a 0."""
+    at: dict[str, int] = {}
+    for i, head in enumerate(heads):
+        at.setdefault(head, i)
+    get = lambda row, head: row[at[head]].strip() if head in at and at[head] < len(row) else ""   # noqa: E731
+    weeks: dict[tuple[date, str], dict[str, set]] = {}
+    lessons: dict[tuple[str, str], dict] = {}
+    undated = 0
+    for person, row in lines:
+        name = " ".join(get(row, "lesson name").split())[:200]
+        if not name:
+            continue
+        day = day_of(get(row, "completion date"))
+        if day is None:
+            undated += 1
+            continue
+        topic = " ".join(get(row, "subject").split())[:40]
+        key = (topic, fold(get(row, "lesson id")) or fold(name))
+        passed = weeks.setdefault((day - timedelta(days=day.weekday()), topic), {}).setdefault(person, set())
+        if fold(get(row, "passed or not passed")) == "passed":
+            passed.add(key[1])                          # a lesson passed twice in a week is one lesson
+        lesson = lessons.setdefault(key, {"name": name, "lines": [], "assigned": set(), "last": day})
+        lesson["lines"].append((person, row))
+        lesson["last"] = max(lesson["last"], day)
+        if get(row, "teacher assigned lesson").upper() in {"Y", "YES", "TRUE"}:
+            lesson["assigned"].add(person)
+
+    family = _subject_family(subject)
+    fits = lambda topic: family is None or _subject_family(topic) in (None, family)                # noqa: E731
+    columns: list[dict] = []
+    more = 0
+    for (monday, topic), passed in sorted(weeks.items(), key=lambda kv: (-kv[0][0].toordinal(), kv[0][1])):
+        if len(columns) >= MAX_COLUMNS:
+            more += 1
+            continue
+        label = f"{topic} lessons passed" if topic else "Lessons passed"
+        columns.append({
+            "id": f"w{len(columns) + 1}", "part": "week", "subject": topic,
+            # The heading is how a later file finds this week's column again, so it carries the whole date.
+            "heading": f"{label}, week of {monday.isoformat()}", "title": f"{label}, week of {monday:%b} {monday.day}",
+            "kind": "number", "out_of": float(IREADY_GOAL), "sure": True, "plain": True, "cap": True,
+            "worth": IREADY_WORTH, "scores": len(passed), "not_scores": 0, "default": fits(topic),
+            "values": {person: str(len(done)) for person, done in passed.items()}, "tries": {},
+            "date": (monday + timedelta(days=4)).isoformat(),
+        })
+    students = len({person for person, _ in lines})
+    listed = 0
+    for (topic, _), lesson in sorted(lessons.items(), key=lambda kv: (-kv[1]["last"].toordinal(), kv[1]["name"])):
+        if not lesson["assigned"]:
+            continue
+        values, tries = _best(lesson["lines"], lambda row: get(row, "score"), 100.0)
+        scores = sum(1 for raw in values.values() if parse(raw))
+        if not scores:
+            continue
+        listed += 1
+        if len(columns) >= MAX_COLUMNS:
+            more += 1
+            continue
+        columns.append({
+            "id": f"l{listed}", "part": "lesson", "subject": topic, "heading": lesson["name"],
+            "title": lesson["name"][:120], "kind": "number", "out_of": 100.0, "sure": True, "plain": True,
+            "scores": scores, "not_scores": len(values) - scores, "values": values, "tries": tries,
+            # Assigned to a few students is a small group's work: offered, and ticked only by the teacher.
+            "default": fits(topic) and 2 * len(lesson["assigned"]) >= students, "assigned": len(lesson["assigned"]),
+            "date": lesson["last"].isoformat(),
+        })
+    topics = sorted({topic for _, topic in weeks if topic})
+    roles = {**roles, **{at[h]: label for h, label in (("lesson name", "activity"), ("score", "scores"),
+                                                       ("completion date", "date")) if h in at}}
+    return {"layout": "iready", "score_columns": [], "score_column": None, "columns": columns, "more_columns": more,
+            "people": people, "header_row": where["header"] + 1, "left_out": [], "_roles": roles,
+            "iready": {"goal": IREADY_GOAL, "weeks": len(weeks), "lessons": len(lessons), "listed": listed,
+                       "undated": undated, "subjects": topics,
+                       "other_subjects": [topic for topic in topics if not fits(topic)],
+                       "class_subject": " ".join(str(subject or "").split())[:60] if family else None}}
+
+
+def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optional[int],
+          subject: Optional[str] = None) -> dict:
     optionc = filename.casefold() == OPTIONC_BOOKMARK
     header = rows[where["header"]]
     heads = [fold(c) for c in header]
+    iready = None if optionc else iready_kind(heads)
+    if iready == "diagnostic":
+        raise FileProblem(IREADY_DIAGNOSTIC)
     width = max((len(r) for r in rows[where["header"]:]), default=0)
     named = {c for c in (where["name"], where["last"], where["first"]) if c is not None}
     body = rows[where["header"] + 1:]
@@ -499,14 +651,22 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
         lines.append((people[key]["key"], row))
     if not lines:
         raise FileProblem(NO_NAMES)
+    roles = {c: label for c, label in ((where["name"], "name"), (where["last"], "last name"),
+                                       (where["first"], "first name"), (id_col, "id"), (date_col, "date"),
+                                       (activity_col, "activity")) if c is not None}
+    if iready == "lessons":
+        return _iready_lessons(heads, lines, list(people.values()), where, subject, roles)
 
     head_of = lambda i: (header[i].strip() if i < len(header) else "") or f"Column {i + 1}"   # noqa: E731
     cell = lambda i: (lambda row: row[i] if i < len(row) else "")                              # noqa: E731
     candidates = []
+    levels = []
     for i in range(width):
         if i in skip:
             continue
         values = [cell(i)(row) for _, row in lines]
+        if not optionc and i < len(heads) and is_level_head(heads[i]) and any(str(v or "").strip() for v in values):
+            levels.append(i)                            # a test's level ("214", "820L"): said to the teacher, never offered
         found = profile("Score" if optionc else head_of(i), values)
         if found and optionc:
             try:
@@ -535,15 +695,20 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
         if found:
             candidates.append((i, found))
 
+    roles.update({i: "scores" for i, _ in candidates})
+    roles.update({i: "a test level, left out" for i in levels})
     out = {"layout": "wide", "score_columns": [], "score_column": None, "columns": [], "more_columns": 0,
-           "people": list(people.values()), "header_row": where["header"] + 1}
+           "people": list(people.values()), "header_row": where["header"] + 1,
+           "left_out": [head_of(i)[:80] for i in levels[:12]], "_roles": roles}
     if optionc:
         keys = {(unicodedata.normalize("NFKC", c["title"]).casefold(), c["date"]) for _, c in candidates}
         if len(keys) != len(candidates):
             raise FileProblem("Two OptionC assignments have the same title and due date. Check them and try again.")
         out["optionc_export"] = True
     if activity_col is not None and candidates:
-        by_default = [i for i, p in candidates if p["default"]]
+        # "Score" beats "Final grade" or "Total" wherever it sits in the row.
+        by_default = sorted((i for i, p in candidates if p["default"]),
+                            key=lambda i: (i >= len(heads) or not set(heads[i].split()) & PLAIN_SCORE_WORDS, i))
         chosen = score_column if any(i == score_column for i, _ in candidates) else (by_default or [candidates[0][0]])[0]
         out.update(layout="long", score_column=chosen, activity_heading=head_of(activity_col),
                    score_columns=[{"index": i, "heading": head_of(i)} for i, _ in candidates])
@@ -584,9 +749,11 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
     return out
 
 
-def read_scores(content: bytes, filename: str, roster: list[dict], score_column: Optional[int] = None) -> dict:
+def read_scores(content: bytes, filename: str, roster: list[dict], score_column: Optional[int] = None,
+                subject: Optional[str] = None) -> dict:
     """What the file holds, ready for the teacher to check: the students paired with the class list where code can
-    tell, and the columns of scores. ``roster`` rows carry ``student_id`` and ``display_name``."""
+    tell, and the columns of scores. ``roster`` rows carry ``student_id`` and ``display_name``. ``subject`` is the
+    class's, so a file with two subjects in it starts with only the class's own ticked."""
     hint = "ixl" if any(w.startswith("ixl") for w in _name_words(filename)) else None
     found, problem = None, None
     for sheet, rows in tables(content, filename):
@@ -600,7 +767,7 @@ def read_scores(content: bytes, filename: str, roster: list[dict], score_column:
         if where is None:
             continue
         try:
-            reading = _read(rows, where, filename, score_column)
+            reading = _read(rows, where, filename, score_column, subject)
         except FileProblem as error:
             problem = problem or error
             continue
@@ -614,12 +781,151 @@ def read_scores(content: bytes, filename: str, roster: list[dict], score_column:
             raise problem
         raise FileProblem(IXL_FILE if hint == "ixl" else NO_NAMES)
     if not found["columns"]:
-        raise FileProblem(NO_SCORES)
+        raise FileProblem(LEVELS_ONLY if found.get("left_out") else NO_SCORES)
+    found.pop("_roles", None)
     optionc = bool(found.get("optionc_export"))
     found["people"] = _match_people(found["people"], roster, exact=optionc)
     found["hint"] = None if optionc else hint
-    found["site"] = "OptionC" if optionc else site_from(filename)
+    found["site"] = "OptionC" if optionc else IREADY if found["layout"] == "iready" else site_from(filename)
     return found
+
+
+def keep_goal(reading: dict, earlier: list[dict]) -> None:
+    """A class keeps its goal: the weeks of an i-Ready file start from the goal, and the points, that the class's
+    newest i-Ready week was imported with. ``earlier`` is ``imported_columns``, newest first."""
+    if reading.get("layout") != "iready":
+        return
+    last = next((e for e in earlier if e.get("cap") and e.get("out_of") and fold(e.get("site") or "") == fold(IREADY)),
+                None)
+    if last is None:
+        return
+    goal = float(last["out_of"])
+    reading["iready"]["goal"] = int(goal) if goal == int(goal) else goal
+    for column in reading["columns"]:
+        if column.get("part") == "week":
+            column["out_of"] = goal
+            column["worth"] = last.get("points_possible") or column["worth"]
+
+
+# ---------------------------------------------------------------------------
+# A file's headings, for Lulia to learn a layout from
+# ---------------------------------------------------------------------------
+WRONG = {"column": "It read the wrong column", "left_out": "It left out my scores", "names": "It did not find my students",
+         "refused": "It would not read the file", "other": "Something else"}
+# Words a heading is built from. A heading leaves only when it has one of them: one with none cannot be told from a
+# person's name by code. Words that are also given names (Mark, Max, Norm) are left out on purpose.
+_FILLER = frozenset("a an and are as at by for from in is it its my no not of on or out per that the this to up with your".split())
+HEADING_WORDS = (frozenset(
+    word for group in (NAME_HEADS, LAST_HEADS, FIRST_HEADS, ID_HEADS, ACTIVITY_HEADS, DATE_WORDS, NEVER_WORDS,
+                       LEVEL_WORDS, SCORE_WORDS, GENERIC, NOT_A_PERSON, GRADE_LEVEL_HEADS)
+    for head in group for word in head.split()) | frozenset("""
+    academic accuracy activities aloud annual answered arts assessments assigned assignments attempt attempted attempts
+    average avg baseline best class classes code complete completed completion correct count current data day days
+    diagnostic domains due duration earned economically ela end ended english enrolled equivalent error fail failed
+    final finish flag gain gender goal grades growth highest hispanic incorrect instruction instructional items kind
+    language latest latino learner lessons level levels literacy lowest mastered math mathematics maximum mean measure
+    median migrant minimum missed modules most name names number numbers objective objectives operations overall
+    pass passed percentage personalized placement possible practice proficient progress quarter question questions
+    quizzes race range rate raw reading recent relative remaining response responses right rush scale scaled science
+    semester sex skills social special standards start state status stretch studies subjects submission task tasks
+    term tests tier time title topic topics total totals tries try type typical units usage week weeks window writing
+    wrong""".split())) - _FILLER - {"mark", "marks", "max", "min", "norm", "read", "may", "will", "art", "grant"}
+
+
+def _said_words(text: str) -> set[str]:
+    """A text's words for finding a name in it: "Reed's" is both "reeds" and "reed"."""
+    return set(fold(text).split()) | set(fold(re.sub(r"['’]", " ", text)).split())
+
+
+def _safe_heading(raw, class_names: list[frozenset], strict: bool) -> str:
+    """One heading as it may leave: itself, or what kind of thing stood there. An email, a number, a date and a
+    name on the class list never leave, and neither do words code cannot tell from a name. ``strict`` is for a row
+    Lulia is not sure is the heading row (it may be a row of students): then every word must be a known one."""
+    text = " ".join(str(raw or "").split())[:80]
+    if not text:
+        return ""
+    if "@" in text:
+        return "(email)"
+    if _DATEISH.match(text) or _TIMEISH.match(text):
+        return "(date)"
+    lettered = {w for w in fold(text).split() if re.search(r"[a-z]", w)}
+    if parse(text) is not None or not lettered:
+        return "(number)"
+    if any(name <= _said_words(text) for name in class_names):
+        return "(name)"
+    known = lettered & HEADING_WORDS
+    if not known or (strict and known | (lettered & _FILLER) != lettered):
+        return "(words)"
+    return text
+
+
+def heading_report(content: bytes, filename: str, roster: list[dict], subject: Optional[str] = None) -> dict:
+    """What Send Lulia this file's headings sends, worked out here from the file itself so the page cannot add to it:
+    the heading row of each table, what Lulia took each column for, and counts. Nothing under the heading row is
+    copied, so no score and no row of students leaves; the file's name and its sheets' names do not leave either.
+    ``roster`` may hold students no longer on the list (``active`` false): their names are hidden like any other."""
+    class_names = [name for name in (frozenset(sg.name_words(s.get("display_name") or "")) for s in roster) if name]
+    sheets = tables(content, filename)
+    found = []
+    for _, rows in sheets[:4]:
+        where = find_heading(rows)
+        index = where["header"] if where else next(
+            (i for i, row in enumerate(rows[:25]) if sum(bool(c.strip()) for c in row) >= 2), None)
+        if index is None:
+            continue
+        roles, layout = {}, None
+        if where:
+            try:
+                reading = _read(rows, where, filename, None, subject)
+                roles, layout = reading.get("_roles") or {}, reading["layout"]
+            except FileProblem:
+                pass                                    # what Lulia said about the file is in "read" below
+        cells = [_safe_heading(c, class_names, strict=not where) for c in rows[index][:MAX_HEADINGS]]
+        while cells and not cells[-1]:
+            cells.pop()
+        found.append({"rows_under": max(len(rows) - index - 1, 0), "sure": bool(where), "layout": layout,
+                      "headings": [{"text": text, "role": roles.get(i)} for i, text in enumerate(cells)]})
+    if not any(table["headings"] for table in found):
+        raise FileProblem(NO_HEADINGS)
+    try:
+        reading = read_scores(content, filename, [s for s in roster if s.get("active", True)], None, subject)
+        read = {"layout": reading["layout"], "site": reading["site"], "students": len(reading["people"]),
+                "paired": sum(1 for p in reading["people"] if p.get("student_id")),
+                "columns": len(reading["columns"]), "more_columns": reading["more_columns"]}
+    except FileProblem as problem:
+        read = {"problem": str(problem)}
+    kind = "Excel" if (filename or "").lower().endswith(".xlsx") or content[:2] == b"PK" else "CSV"
+    return {"kind": kind, "sheets": len(sheets), "tables": found, "read": read}
+
+
+def safe_site(site: Optional[str], roster: list[dict]) -> Optional[str]:
+    """The site the teacher typed, unless it holds a name on the class list."""
+    text = " ".join(str(site or "").split())[:60]
+    words = _said_words(text)
+    names = (frozenset(sg.name_words(s.get("display_name") or "")) for s in roster)
+    return None if not text or "@" in text or any(name and name <= words for name in names) else text
+
+
+def heading_ticket(report: dict, wrong: Optional[str], site: Optional[str]) -> tuple[str, str]:
+    """(subject, message) of the note a sent file's headings are filed as. Built from ``heading_report`` alone."""
+    read = report["read"]
+    site = site or read.get("site")
+    count = sum(len(table["headings"]) for table in report["tables"])
+    lines = [f"What the teacher said: {WRONG.get(wrong or '', 'Nothing chosen')}",
+             f"File: {report['kind']}, {report['sheets']} sheet(s). Site: {site or 'not said'}."]
+    if read.get("problem"):
+        lines.append(f"Lulia refused it: {read['problem']}")
+    else:
+        lines.append(f"Lulia read it as: {read['layout']} layout, {read['students']} students ({read['paired']} paired), "
+                     f"{read['columns']} columns offered, {read['more_columns']} more not shown.")
+    for number, table in enumerate(report["tables"], start=1):
+        sure = "heading row found" if table["sure"] else "no heading row found, first row shown with unknown words hidden"
+        lines.append("")
+        lines.append(f"Table {number}: {sure}; {table['rows_under']} rows under it; layout {table['layout'] or 'none'}.")
+        for position, heading in enumerate(table["headings"], start=1):
+            role = f"   <- {heading['role']}" if heading.get("role") else ""
+            lines.append(f"{position}. {heading['text'] or '(blank)'}{role}")
+    return f"File layout: {site or 'a report file'} ({report['kind']}, {count} headings)"[:200], "\n".join(lines)
 
 
 def _match_people(people: list[dict], roster: list[dict], *, exact: bool) -> list[dict]:
@@ -707,8 +1013,10 @@ def read_score_table(content: bytes, title: str, roster: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 # Importing what the teacher chose
 # ---------------------------------------------------------------------------
-def source_for(site: Optional[str], heading: str, out_of: float, today: date) -> dict:
-    return {"provider": "file", "site": site, "heading": heading[:200], "out_of": out_of, "read": today.isoformat()}
+def source_for(site: Optional[str], heading: str, out_of: float, today: date, cap: bool = False) -> dict:
+    """What a column remembers of the file it came from. ``cap`` marks one whose scores are counted against a goal."""
+    return {"provider": "file", "site": site, "heading": heading[:200], "out_of": out_of, "read": today.isoformat(),
+            **({"cap": True} if cap else {})}
 
 
 def matches(existing: list[dict], site: Optional[str], columns: list[dict], *, optionc_bookmark: bool = False) -> dict:
@@ -740,6 +1048,7 @@ def imported_columns(cur, class_id: str, teacher_id: str) -> list[dict]:
     )
     return [{"key": f"c:{r['column_id']}", "title": r["title"], "heading": (r["source"] or {}).get("heading"),
              "site": (r["source"] or {}).get("site"), "due_date": r["due_date"], "category": r["category"],
+             "out_of": (r["source"] or {}).get("out_of"), "cap": bool((r["source"] or {}).get("cap")),
              "points_possible": float(r["points_possible"]) if r["points_possible"] else None} for r in cur.fetchall()]
 
 
@@ -796,8 +1105,9 @@ def apply(conn, teacher_id: str, class_id: str, site: Optional[str], columns: li
           today: Optional[date] = None, *, reader_import_id: Optional[str] = None) -> dict:
     """Fill a gradebook column for each chosen column of the file, in one transaction. ``columns`` carry heading,
     title, category, points_possible, out_of, due_date, column_key (or None for a new column) and cells:
-    [{student_id, raw}]. A score the teacher typed or an excuse they gave stays. With ``mark_missing`` every student on
-    the class list with no score in a column is marked missing there."""
+    [{student_id, raw}], and ``cap`` when what it is out of is a goal. A score the teacher typed or an excuse they
+    gave stays. With ``mark_missing`` every student on the class list with no score in a column is marked missing
+    there."""
     today = today or date.today()
     site = " ".join(str(site or "").split())[:60] or None
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -814,9 +1124,9 @@ def apply(conn, teacher_id: str, class_id: str, site: Optional[str], columns: li
             raise ChangedReview("The destination changed. Reopen the report to review the latest grades.")
         out = []
         for column in columns:
-            worth, out_of = float(column["points_possible"]), float(column["out_of"])
+            worth, out_of, cap = float(column["points_possible"]), float(column["out_of"]), bool(column.get("cap"))
             title = " ".join(str(column["title"]).split())[:120]
-            source = source_for(site, " ".join(str(column["heading"]).split()), out_of, today)
+            source = source_for(site, " ".join(str(column["heading"]).split()), out_of, today, cap)
             due = column.get("due_date") or today
             if column.get("column_key"):
                 # A column the teacher chose to fill keeps its name, kind and date: only its points and source change.
@@ -854,7 +1164,7 @@ def apply(conn, teacher_id: str, class_id: str, site: Optional[str], columns: li
             scores, words = {}, {}
             for cell in column["cells"]:
                 sid, raw = str(cell["student_id"]), " ".join(str(cell.get("raw") or "").split())[:40]
-                points = points_for(raw, out_of, worth)
+                points = points_for(raw, out_of, worth, cap)
                 if points is None:
                     words[sid] = raw
                 else:
@@ -868,7 +1178,7 @@ def apply(conn, teacher_id: str, class_id: str, site: Optional[str], columns: li
                 if sid in scores:
                     status, points = "score", scores[sid][0]
                     detail = {"source": "file", "site": site, "raw": scores[sid][1], "out_of": out_of,
-                              "read": today.isoformat()}
+                              "read": today.isoformat(), **({"cap": True} if cap else {})}
                 else:
                     status, points = "missing", None
                     detail = {"source": "file", "site": site, "raw": words.get(sid, ""), "read": today.isoformat()}
