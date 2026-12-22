@@ -86,6 +86,12 @@ variable "inngest_image" {
   default     = "inngest/inngest:v1.51.0"
 }
 
+variable "keep_legacy_api_rollback_access" {
+  description = "Allow ECS to start older API revisions during the OpenAI transition. Set false only after all active and rollback revisions no longer reference the legacy provider parameter."
+  type        = bool
+  default     = true
+}
+
 variable "external_secret_names" {
   description = "Values copied from the local .env by infra/scripts/push_secrets.py. Terraform never sees them."
   type        = list(string)

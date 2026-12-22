@@ -9,7 +9,7 @@ December 22, 2026 · Brian’s solo launch
 1. **[PR 230 · Nationwide standards](https://github.com/bzinkan/Lulia/pull/230)** goes first. Preserve Ohio’s active lists, saved selections and taught marks. Follow the [load procedure](STANDARDS_LOAD.md) only with separate authorization. Brian runs the first checklist on the live site before the second release.
 2. **[PR 229 · Lesson Lab](https://github.com/bzinkan/Lulia/pull/229)** follows the standards release. Brian repeats the first checklist, then tries the new lesson and teaching workflows.
 
-For each PR, mark it ready only after CI passes on its current head. After merge, wait for push CI on the exact main commit and follow the [AWS runbook](AWS_DEPLOYMENT_PLAN.md) when Brian authorizes deployment. A ready PR gives no permission to merge, load production or deploy.
+The [manual release choices](AWS_DEPLOYMENT_PLAN.md#two-releases-for-the-nationwide-launch) preserve this order after both merges. Choose `standards-230` first and `main` only after the catalog load and Brian’s first live checks. Run the catalog load only with separate authorization. After merge, wait for push CI on the exact main commit and follow the [AWS runbook](AWS_DEPLOYMENT_PLAN.md) when Brian authorizes deployment. A ready PR gives no permission to merge, load production or deploy.
 
 ## Launch settings
 

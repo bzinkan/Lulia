@@ -33,6 +33,8 @@ data "aws_iam_policy_document" "execution_secrets" {
     actions = ["ssm:GetParameters"]
     resources = [for name in distinct(concat(local.api_secret_names, local.drive_picker_parameters,
       ["RUNTIME_DB_PASSWORD", "MIGRATION_DB_PASSWORD", "JOB_POSTGRES_URI"],
+      # Old API tasks resolve this parameter at startup, including during rollback.
+      var.keep_legacy_api_rollback_access ? ["ANTHROPIC_API_KEY"] : [],
       var.keep_legacy_db_access ? ["DB_PASSWORD", "INNGEST_POSTGRES_URI"] : []
     )) : "${local.secret_arn_prefix}/${name}"]
   }

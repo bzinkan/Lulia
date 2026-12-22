@@ -22,11 +22,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+if __name__ == "__main__" and not __package__:
+    from release_target import STANDARDS
+else:
+    from infra.scripts.release_target import STANDARDS
+
 NAME = "lulia-prod"
 REGION = "us-east-1"
 REPORT_SHARE_CONFIG = Path(__file__).resolve().parents[1] / "terraform" / "report_share.json"
 PICKER_PARAMETERS = ("GOOGLE_DRIVE_PICKER_DEVELOPER_KEY", "GOOGLE_DRIVE_PICKER_APP_ID")
 ROLLOUT = ("api", "dashboard")
+RETIRED_KEY = "ANTHROPIC_API_KEY"
+OPENAI_KEY = "OPENAI_API_KEY"
 SNAPSHOTS_KEPT = 5
 SERVICE_TIMEOUT = 25 * 60
 MIGRATION_TIMEOUT = 60 * 60
@@ -82,6 +89,56 @@ def check_purchase_flags(task: dict, *, outgoing: bool = False) -> None:
         raise ReleaseFailed("Cannot confirm that subscription and credit-pack purchases are disabled.")
 
 
+def check_model_overrides(api: dict) -> None:
+    """Require model credentials to use only the intended secret name."""
+    if any(e["name"] in (OPENAI_KEY, RETIRED_KEY) for e in api.get("environment", [])):
+        raise ReleaseFailed("Remove plaintext model credentials from the API template.")
+    for secret in api.get("secrets", []):
+        # ECS accepts parameter names as well as ARNs in the task's region.
+        parameter = (secret.get("valueFrom") or "").rsplit("/", 1)[-1].split(":", 1)[0]
+        if (secret["name"] == RETIRED_KEY or parameter == RETIRED_KEY
+                or (parameter == OPENAI_KEY and secret["name"] != OPENAI_KEY)):
+            raise ReleaseFailed("Remove retired or aliased model credentials from the API template.")
+
+
+# The pinned standards image predates model_roles.py. These historic variable
+# names select OpenAI IDs under LLM_PROVIDER=openai. Remove them on the next release.
+STANDARDS_ROUTES = {"ANTHROPIC_ASSIGNMENT_MODEL": "gpt-6.2-astra", "ANTHROPIC_QA_MODEL": "gpt-6.2-sol"}
+
+
+def is_provider_setting(name):
+    return name == "LLM_PROVIDER" or (name.startswith("ANTHROPIC_") and name.endswith("_MODEL"))
+
+
+def release_routes(sha):
+    return {"LLM_PROVIDER": "openai", **(STANDARDS_ROUTES if sha == STANDARDS else {})}
+
+
+def set_release_routes(task, sha):
+    api = next(c for c in task["containerDefinitions"] if c["name"] == "api")
+    api["environment"] = [
+        e for e in api.get("environment", []) if not is_provider_setting(e["name"])
+    ] + [{"name": name, "value": value} for name, value in release_routes(sha).items()]
+
+
+def check_incoming_api(task: dict, sha: str) -> None:
+    """Check both the final registration request and the definition ECS returns."""
+    check_purchase_flags(task)  # also requires one API container and no environment files
+    api = next(c for c in task["containerDefinitions"] if c["name"] == "api")
+    check_model_overrides(api)
+    routes = [(item["name"], item["value"]) for item in api["environment"] if is_provider_setting(item["name"])]
+    if (sorted(routes) != sorted(release_routes(sha).items())
+            or any(is_provider_setting(item["name"]) for item in api.get("secrets", []))):
+        raise ReleaseFailed("The API model routing does not match the selected release.")
+    role = re.fullmatch(r"arn:aws:iam::([0-9]{12}):role/.+", task.get("executionRoleArn") or "")
+    if not role:
+        raise ReleaseFailed("Cannot verify the API execution account.")
+    expected = f"arn:aws:ssm:{REGION}:{role[1]}:parameter/lulia/prod/{OPENAI_KEY}"
+    bindings = [s.get("valueFrom") for s in api.get("secrets", []) if s["name"] == OPENAI_KEY]
+    if bindings != [expected]:
+        raise ReleaseFailed("The API requires exactly one production OpenAI Parameter Store binding.")
+
+
 def check_database_bindings(ecs) -> None:
     """Before snapshot or migration, reject pre-isolation task templates."""
     for name, role, password in (
@@ -124,6 +181,12 @@ def with_image(task_definition: dict, container: str, image: str, *, picker_conf
                 definition["environment"] = [
                     item for item in definition.get("environment", []) if item["name"] not in switches
                 ] + [{"name": name, "value": value} for name, value in switches.items()]
+            if container == "api":
+                # A pre-transition family may still be the latest template. Only
+                # change the copy. ECS may have to restart the outgoing revision.
+                for field in ("environment", "secrets"):
+                    definition[field] = [e for e in definition.get(field, []) if e["name"] != RETIRED_KEY]
+                check_model_overrides(definition)
             if container == "api" and (address := job_address(definition.get("environment", []))):
                 definition["environment"] = [e for e in definition["environment"] if e["name"] != JOB_ADDRESS] + [
                     {"name": JOB_ADDRESS, "value": address}]
@@ -199,7 +262,8 @@ class Release:
         definition = with_image(current, container, self.images[container], picker_configured=self.picker_configured)
         if container == "api":
             # Check the exact merged template before registering anything.
-            check_purchase_flags(definition)
+            set_release_routes(definition, self.sha)
+            check_incoming_api(definition, self.sha)
         new = self.ecs.register_task_definition(**definition)
         arn = new["taskDefinition"]["taskDefinitionArn"]
         self.say(f"registered {arn.rsplit('/', 1)[-1]}")
@@ -218,7 +282,10 @@ class Release:
                        for d in deployments)):
             raise ReleaseFailed("Cannot verify one stable API revision for purchase checks.")
         task = self.ecs.describe_task_definition(taskDefinition=expected)["taskDefinition"]
-        check_purchase_flags(task, outgoing=outgoing)
+        if outgoing:
+            check_purchase_flags(task, outgoing=True)
+        else:
+            check_incoming_api(task, self.sha)
         self.say(f"purchases closed on API revision {expected.rsplit('/', 1)[-1]}")
 
     def _has_job_address(self, task_definition: str, *, incoming: bool = False) -> bool:
@@ -226,7 +293,7 @@ class Release:
         runner the public address, where a long job is cut off."""
         found = self.ecs.describe_task_definition(taskDefinition=task_definition)["taskDefinition"]
         if incoming:
-            check_purchase_flags(found)
+            check_incoming_api(found, self.sha)
         return bool(environment_of(found, "api").get(JOB_ADDRESS))
 
     # -- steps ---------------------------------------------------------------

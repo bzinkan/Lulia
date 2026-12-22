@@ -2,7 +2,7 @@
 
 ## Choose the model by role
 
-The shared Messages client uses OpenAI Responses with response storage disabled. Existing bare Claude model names in saved work map to the OpenAI fast or routine tier. The client rejects explicit cross-provider routes and Anthropic keys. Old provider variables do not select a different provider. A stored legacy parameter can remain in AWS Systems Manager without being passed to the task. The Terraform configuration also excludes its name from the list used for execution-role secret access.
+The shared Messages client uses OpenAI Responses with response storage disabled. Existing bare Claude model names in saved work map to the OpenAI fast or routine tier. The client rejects explicit cross-provider routes and Anthropic keys. Old provider variables do not select a different provider. A stored legacy parameter can remain in AWS Systems Manager without being passed to the task. New API tasks exclude the old credential. During the [two releases](AWS_DEPLOYMENT_PLAN.md#two-releases-for-the-nationwide-launch), the ECS execution role keeps startup access for the old rollback revision only. Retire that access when the old definition is no longer needed.
 
 The [role settings](../src/lms_agents/tools/model_roles.py) are server-side controls. A work order cannot select a more expensive role. These are provisional operating choices. No model here has passed an independent educator validation solely by being listed.
 

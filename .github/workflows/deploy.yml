@@ -4,6 +4,14 @@ name: Deploy
 on:
   workflow_dispatch:
     inputs:
+      release_target:
+        description: "Run standards-230 first. After live verification, choose main for Lesson Lab."
+        type: choice
+        required: true
+        default: main
+        options:
+          - main
+          - standards-230
       prepare_only:
         description: "First release only: build the images and stop, so the seed can be loaded"
         type: boolean
@@ -29,6 +37,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 120
+    env:
+      RELEASE_TARGET: ${{ inputs.release_target }}
+      PREPARE_ONLY: ${{ inputs.prepare_only }}
     steps:
       - name: Only main can be released
         if: github.ref != 'refs/heads/main'
@@ -36,16 +47,33 @@ jobs:
           echo "Releases come from main, not ${GITHUB_REF}."
           exit 1
 
-      - uses: actions/checkout@v4
+      - name: Check out the release controls from main
+        uses: actions/checkout@v4
+        with:
+          path: control
+          sparse-checkout: |
+            infra
+            scripts
+          persist-credentials: false
 
-      - name: Require passing tests for this exact commit
+      - name: Require passing main push CI for the workflow and selected source
+        id: target
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          result=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --status completed \
-            --limit 1 --json conclusion --jq '.[0].conclusion // "none"')
-          echo "CI for this commit: $result"
-          test "$result" = "success"
+          sha=$(python3 control/infra/scripts/release_target.py select)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_SHA=$sha" >> "$GITHUB_ENV"
+
+      - name: Check out the exact application and migrations
+        uses: actions/checkout@v4
+        with:
+          path: release
+          ref: ${{ steps.target.outputs.sha }}
+          persist-credentials: false
+
+      - name: Verify the selected checkout
+        run: test "$(git -C release rev-parse HEAD)" = "$RELEASE_SHA"
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -56,12 +84,26 @@ jobs:
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install release tools
+        run: python -m pip install --quiet "boto3==1.35.*" "httpx>=0.27,<1"
+
+      - name: Verify release order before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: python control/infra/scripts/release_target.py services
+
       - name: Build and push the API
+        working-directory: release
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
-          image="$REGISTRY/lulia-api:$GITHUB_SHA"
-          if aws ecr describe-images --repository-name lulia-api --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+          image="$REGISTRY/lulia-api:$RELEASE_SHA"
+          if aws ecr describe-images --repository-name lulia-api --image-ids imageTag="$RELEASE_SHA" >/dev/null 2>&1; then
             echo "Already built: $image"
           else
             docker build --pull -t "$image" .
@@ -69,12 +111,13 @@ jobs:
           fi
 
       - name: Build and push the website
+        working-directory: release
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
           SUPPORT_EMAIL: ${{ vars.SUPPORT_EMAIL }}
         run: |
-          image="$REGISTRY/lulia-dashboard:$GITHUB_SHA"
-          if aws ecr describe-images --repository-name lulia-dashboard --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+          image="$REGISTRY/lulia-dashboard:$RELEASE_SHA"
+          if aws ecr describe-images --repository-name lulia-dashboard --image-ids imageTag="$RELEASE_SHA" >/dev/null 2>&1; then
             echo "Already built: $image"
           else
             docker build --pull -t "$image" \
@@ -85,19 +128,22 @@ jobs:
             docker push "$image"
           fi
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Recheck main and the running versions before rollout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          test "$(python control/infra/scripts/release_target.py select)" = "$RELEASE_SHA"
+          test "$(git -C release rev-parse HEAD)" = "$RELEASE_SHA"
+          python control/infra/scripts/release_target.py services
 
-      - name: Install release tools
-        run: python -m pip install --quiet "boto3==1.35.*" "httpx>=0.27,<1"
-
+      # Use the tested release controls from main for both application versions.
       - name: Snapshot, migrate, roll out, smoke test
+        working-directory: control
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
-          PREPARE_ONLY: ${{ inputs.prepare_only }}
           DRIVE_PICKER_CONFIGURED: ${{ vars.DRIVE_PICKER_CONFIGURED }}
         run: |
           flags=()
           if [ "$PREPARE_ONLY" = "true" ]; then flags+=(--prepare-only); fi
-          python infra/scripts/deploy.py --sha "$GITHUB_SHA" --registry "$REGISTRY" "${flags[@]}"
+          python infra/scripts/deploy.py --sha "$RELEASE_SHA" --registry "$REGISTRY" "${flags[@]}"

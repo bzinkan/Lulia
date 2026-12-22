@@ -2,6 +2,8 @@
 
 Run these checks on **your own account on the live site** after each authorized release. Keep a separate copy for each release. Record the release, deployed commit, date and result. If a check fails, note the screen and expected result before continuing with the next release.
 
+For the first release, confirm the deployed API and dashboard are both on `64758d257a5208de3bfe7c964d1cec98205e5405` and that the nationwide load was checked. For the second, record the deployed main commit. See the [two release steps](AWS_DEPLOYMENT_PLAN.md#two-releases-for-the-nationwide-launch).
+
 Use private test classes and fictional papers for new work. Leave real students, grades, assignments and class posts untouched. Use an unused week for plan changes. Keep the example library and four deferred exports off.
 
 ## After PR 230 and again after PR 229
