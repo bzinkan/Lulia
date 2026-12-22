@@ -8,6 +8,15 @@ export function pageSelection(rows) {
   return included.map(({ id, text }) => ({ id, text: text.trim() }));
 }
 
+// One line for text the teacher already checked in Reader, so they don't check it twice.
+export function sourceSummary(rows, kind, attribution) {
+  const unit = kind === 'selection' ? 'passage' : 'paragraph';
+  const kept = rows.filter(row => !row.skip).length;
+  if (!kept) return 'No ' + unit + ' is checked';
+  return (kept < rows.length ? kept + ' of ' : '') + rows.length + ' ' + unit + (rows.length === 1 ? '' : 's')
+    + (attribution ? ' from ' + attribution : '');
+}
+
 export function matchingLesson(shelf, ref) {
   if (!ref) return null;
   const [program, lesson] = ref.split('/');

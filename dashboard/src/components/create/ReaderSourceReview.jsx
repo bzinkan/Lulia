@@ -5,7 +5,7 @@ import { apiFetch, apiUpload } from '@/lib/api';
 import { gradeLabel } from '@/lib/worksheetLibrary';
 import { plainError } from '@/lib/plainError.mjs';
 import { readerActions } from '@/lib/readerActions.mjs';
-import { readerTurn, matchingLesson, readerPlan } from '@/lib/readerReview.mjs';
+import { readerTurn, matchingLesson, readerPlan, sourceSummary } from '@/lib/readerReview.mjs';
 import { iso, planningDay } from '@/lib/schoolWeek.mjs';
 
 const field = 'mt-1 block w-full rounded-xl border border-[var(--control-border)] bg-[var(--warm-card)] px-3 py-2 text-sm font-normal';
@@ -112,11 +112,14 @@ function SourceForm({ source, activeClass, busy, error, Cost, onCreate, onDismis
   const [lookupFailed, setLookupFailed] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const [showText, setShowText] = useState(false);
   const controller = useRef(null);
   const isPlan = action === 'lesson_plan';
   const isLesson = kind === 'lesson';
   const isPdf = kind === 'pdf';
   const isDraft = action === 'explain' || action === 'simplify';
+  // The teacher has just checked this text in Reader's panel.
+  const checked = !isPdf && rows.length > 0;
   const locked = busy || planBusy;
   const lesson = !manual && matchingLesson(shelf, source.ref);
   const waiting = source.ref && classId && !manual && shelf === undefined;
@@ -164,7 +167,7 @@ function SourceForm({ source, activeClass, busy, error, Cost, onCreate, onDismis
   return <form onSubmit={submit} className="space-y-4">
     <h1><img src={'/icons/' + icon} alt="" width="32" height="32" />{label}</h1>
     <p>{classId ? activeClass.name + ' · ' + gradeLabel(activeClass.grade_level) : 'Select a class above to continue.'}
-      {source.attribution && !manual && <> · {source.attribution}</>}</p>
+      {source.attribution && !manual && !checked && <> · {source.attribution}</>}</p>
     {classId && !activeClass.grade_level && <p role="alert">Add a grade to your class first.</p>}
     <fieldset className="grid min-w-0 gap-4" disabled={locked}>
       {waiting && <p role="status">Checking your class textbook…</p>}
@@ -190,7 +193,12 @@ function SourceForm({ source, activeClass, busy, error, Cost, onCreate, onDismis
           onChange={e => setPageNumber(e.target.value)} /></label>}
       {needsText && <label className="font-bold">{optionalExcerpt ? 'Permitted excerpt (optional)' : 'Text to use'} · omit student details
         <textarea required={!optionalExcerpt} className={field} value={excerpt} rows={6} onChange={e => setExcerpt(e.target.value)} /></label>}
-      {rows.length > 0 && <div className="max-h-72 overflow-y-auto space-y-3 rounded-xl border p-3">
+      {checked && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[var(--cream)] px-4 py-3">
+        <p role="status"><strong>{sourceSummary(rows, kind, source.attribution)}</strong></p>
+        <button type="button" className="cw-link" aria-expanded={showText} onClick={() => setShowText(!showText)}>
+          {showText ? 'Hide' : 'Show'}</button>
+      </div>}
+      {rows.length > 0 && (isPdf || showText) && <div className="max-h-72 overflow-y-auto space-y-3 rounded-xl border p-3">
         {rows.map((row,i) => {
           const update = patch => setRows(old => old.map((item,j) => i === j ? { ...item, ...patch } : item));
           return <div key={row.id}>
@@ -205,7 +213,7 @@ function SourceForm({ source, activeClass, busy, error, Cost, onCreate, onDismis
           </div>;
         })}
       </div>}
-      {(!isLesson || optionalExcerpt) && <p role="status">{size.toLocaleString()} of 20,000 characters selected.
+      {(!isLesson || optionalExcerpt) && !checked && <p role="status">{size.toLocaleString()} of 20,000 characters selected.
         {size > 20000 ? ' Choose a shorter excerpt or uncheck some pages.' : ''}</p>}
       {(!lesson || isPlan) && <label className="font-bold">{isPlan ? 'Learning objective' : 'Focus or instructions (optional)'}
         <textarea rows={2} maxLength={400} className={field} value={focus}
