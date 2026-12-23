@@ -1,25 +1,25 @@
 'use client';
-// Add from HMH (Phase 106). The one 🟧 Lulia bookmark, clicked on an HMH Ed program's Discover page, hands this page
+// Add from HMH (Phase 106). Lulia Reader, clicked on an HMH Ed program's Discover page, hands this page
 // the module's lessons (number, title, HMH link); clicked on a lesson's page, that lesson's I Can line and the Ohio
 // standards HMH aligns it to. This page keeps them for the class the program is for, and Lulia gives each lesson in
 // the class's calendar its HMH link, standards and I Can (class_textbook.enrich_units). No model, nothing from HMH
-// beyond what the bookmark read, and no student data.
+// beyond what the teacher shared, and no student data.
 import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, BookOpen, Check, ExternalLink, Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { plainError } from '@/lib/plainError.mjs';
-import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
+import { ReaderHelp } from '@/components/bookmarks/ReaderSetup';
 import HmhMatches from '@/components/HmhMatches';
 import { useClassContext } from '@/components/ClassContext';
 import { useAuth } from '@/components/AuthContext';
 import { standardsOf } from '@/lib/usStates';
 import { misfit } from '@/lib/classFit.mjs';
 import { receiptText } from '@/lib/hmhShelf.mjs';
-import { NewestBookmarkLink, OldBookmark } from '@/components/bookmarks/LuliaBookmark';
-import { lastReaderMethod, recordReaderLaunch } from '@/lib/readerLaunch.mjs';
-import { LULIA_BOOKMARK_NAME, bookmarkHere, keepBookmark, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
+import { OldBookmark } from '@/components/bookmarks/LuliaBookmark';
+import { recordReaderLaunch } from '@/lib/readerLaunch.mjs';
+import { LULIA_BOOKMARK_NAME } from '@/lib/luliaBookmark.mjs';
 import {
   BOOK_MSG, DO, DONE, FINISHED, HELLO, HMH_ORIGIN, HMH_USE_LABELS, PING, PROGRAMS_KEY, READING, READY, STOPPED, chosenKey,
   classForProgram, classesForProgram, lessonPlace, noProgramNote, parseBookContents, programNameFor, readHmh, readTilesKey, tilesToRead,
@@ -32,71 +32,23 @@ function plain(error) {
   return plainError(error, "Lulia couldn't save that. Try again in a moment.");
 }
 
-function Setup({ extension, readerName }) {
-  const { teacher } = useAuth();
-  const link = useRef(null);
-  const [ready, setReady] = useState(true);
-  const [old, setOld] = useState(false);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    const here = bookmarkHere(window.localStorage);
-    setReady(here.onBar && !here.old);
-    setOld(here.old);
-  }, []);
-  useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); }, [ready]);
-  const keep = (value) => {
-    setReady(value); setOld(false);
-    keepBookmark(window.localStorage, value);
-  };
-  async function copy() {
-    try { await navigator.clipboard.writeText(luliaBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
-  }
+function Setup({ usingBookmark, readerName }) {
   return (
     <div className="rounded-2xl p-5 space-y-4" style={card}>
-      {!ready && !extension && <BookmarkDragHint name={LULIA_BOOKMARK_NAME} place="your HMH lesson" />}
       <ol className="list-decimal ml-5 space-y-3 text-[14px]" style={{ color: 'var(--text-mid)' }}>
-        {!ready && !extension && (
-          <li>
-            <b style={{ color: 'var(--text-dark)' }}>{old ? 'Once more:' : 'Once:'}</b>{' '}
-            {old ? 'your 🟧 Lulia bookmark is an older one. Right-click it on your bar, choose Delete, then drag this one up.'
-              : 'show your bookmarks bar (Ctrl+Shift+B), then drag this button up onto it.'}{' '}
-            <a ref={link} onClick={(e) => e.preventDefault()} draggable
-              className="inline-block px-2.5 py-1 rounded-lg text-[13px] font-extrabold cursor-grab align-middle"
-              style={{ background: 'var(--coral)', color: 'white' }}>{LULIA_BOOKMARK_NAME}</a>
-            <span className="block text-[12px] mt-1" style={{ color: 'var(--text-light)' }}>
-              The same bookmark adds IXL scores and fills OptionC. Dragging does not work?{' '}
-              <button type="button" onClick={copy} className="font-bold underline">Copy the bookmark</button>
-              {copied ? <>, then press Ctrl+Shift+O, choose ⋮ › Add new bookmark, name it {LULIA_BOOKMARK_NAME} and paste it as the URL.</> : '.'}
-            </span>
-            <button type="button" onClick={() => keep(true)}
-              className="mt-2.5 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[13px] font-extrabold"
-              style={{ background: 'white', border: '2px solid var(--sage)', color: 'var(--text-dark)' }}>
-              <Check className="w-4 h-4" style={{ color: 'var(--sage)' }} /> Done, it&apos;s on my bar
-            </button>
-          </li>
-        )}
+        <li>Open the class in Lulia. In HMH Ed, open the program’s contents or a lesson.</li>
         <li>
-          Open the class here in Lulia, then open HMH Ed the way you usually do (through Clever). On any HMH page, even its
-          home page, click <b>{readerName}</b>. Lulia opens that class&apos;s HMH program, right there in HMH, lists
-          its lessons and reads the <b>I Can</b> and <b>{standardsOf(teacher?.state_code)}</b> of the lessons your calendar uses, or of the unit
-          you choose. Leave the HMH tab open while it works; click its note to stop it.
+          Click <b>{readerName}</b>{!usingBookmark && <> in Chrome and choose <b>Import lessons</b> or <b>Save this lesson</b></>}.
+          Leave the HMH tab open while Lulia reads the lesson links, objectives and standards.
         </li>
         <li>
-          For <b>student book page numbers</b>, open your <b>Student eBook</b> in HMH and click <b>{readerName}</b> there,
-          once per book. Lulia turns through the book&apos;s contents pages only.
-        </li>
-        <li>
-          Lulia only opens Discover and lesson pages and only presses buttons that show things. It reads titles, numbers,
-          links, the I Can line and standard codes, never HMH&apos;s lessons, student pages, classes or Reports.
+          For page numbers, open the <b>Student eBook</b> and click <b>{readerName}</b>
+          {!usingBookmark && <> again, then choose <b>Import page references</b></>}. Lulia reads only the contents pages.
         </li>
       </ol>
-      {extension && <Link href="/settings#bookmark" className="text-[12px] font-bold underline">Bookmark setup</Link>}
-      {ready && !extension && (
-        <p className="text-[12px]" style={{ color: 'var(--text-light)' }}>
-          The bookmark is on your bar on this computer. <NewestBookmarkLink />{' '}
-          <button type="button" onClick={() => keep(false)} className="font-bold underline">Set it up again</button>
-        </p>
-      )}
+      <ReaderHelp>
+        <p>Open the program, lesson or Student eBook in HMH Ed and click <strong>{LULIA_BOOKMARK_NAME}</strong> on your bookmarks bar.</p>
+      </ReaderHelp>
     </div>
   );
 }
@@ -239,8 +191,8 @@ function AddFromHmh() {
   const [opened, setOpened] = useState('');
   const [launch, setLaunch] = useState(null);
   const [handoffExpired, setHandoffExpired] = useState(false);
-  const extension = launch?.via === 'extension';
-  const readerName = extension ? 'the Lulia toolbar icon' : LULIA_BOOKMARK_NAME;
+  const usingBookmark = launch?.via === 'bookmark';
+  const readerName = usingBookmark ? LULIA_BOOKMARK_NAME : 'Lulia Reader';
 
   // A link may name the class to open with; after that the tab decides.
   const askedClass = useRef(false);
@@ -258,7 +210,7 @@ function AddFromHmh() {
   const [programs, setPrograms] = useState([]);
   useEffect(() => { setPrograms(knownPrograms()); }, []);
 
-  // Phase 107: the bookmark does the clicking in HMH. Lulia asks it for one step at a time (open a program, a module, a
+  // Phase 107: the reader does the clicking in HMH. Lulia asks it for one step at a time (open a program, a module, a
   // lesson) and keeps what each step reads; what to read is what each class's calendar needs in the next four weeks.
   const [drive, setDrive] = useState(null);          // { running, lines, summary }
   const hmhOrigin = useRef(null);
@@ -324,19 +276,19 @@ function AddFromHmh() {
     const finish = (summary, refused = false) => { pick.current = null; if (classIdRef.current) loadMatches(classIdRef.current); setDrive({ ...whose, running: false, lines: [...lines], summary, refused, receipt: receipt() }); tellHmh(summary); driving.current = false; };
     show();
     try {
-      if (!cls) { finish('Open a class in Lulia, then click 🟧 Lulia in HMH again.'); return; }
+      if (!cls) { finish('Open a class in Lulia, then return to HMH and try again.'); return; }
       const onLesson = !!lessonPage && !misfit(lessonPage.name, cls, { chosen: chosenFor(lessonPage.id) === cls.class_id });
       const needs = (await apiFetch('/api/v1/textbook/needs')).classes || [];
       const need = needs.find((c) => c.class_id === cls.class_id);
       const others = needs.filter((c) => c.class_id !== cls.class_id && (c.modules.length || c.refs.length)).map((c) => c.name);
-      const tellOthers = () => { if (others.length) line(`${others.join(' and ')} also need${others.length === 1 ? 's' : ''} HMH for the calendar. Open that class here, then click 🟧 Lulia again.`); };
+      const tellOthers = () => { if (others.length) line(`${others.join(' and ')} also need${others.length === 1 ? 's' : ''} HMH for the calendar. Open that class here, then repeat these steps in HMH.`); };
       const now = await apiFetch(`/api/v1/textbook/classes/${cls.class_id}`);
       const kept = need?.program || (now.lessons[0] && { id: now.lessons[0].program_id, name: now.lessons[0].program_name }) || null;
       const readNow = () => { try { return now.lessons.length ? JSON.parse(window.localStorage.getItem(readTilesKey(cls.class_id, name)) || '[]') : []; } catch { return []; } };
-      if (onLesson && !(need && (need.modules.length || need.refs.length))) { finish('That was one lesson’s page. For the rest of the program, click 🟧 Lulia on HMH’s home page or Discover.'); return; }
+      if (onLesson && !(need && (need.modules.length || need.refs.length))) { finish('That was one lesson’s page. For the rest of the program, start again from HMH’s home page or Discover.'); return; }
 
       const listed = await ask('programs', {}, 'Lulia is looking at your HMH programs…');
-      if (listed.error) { finish('Lulia could not open HMH Discover. Wait for HMH to finish loading, then click 🟧 Lulia again.'); return; }
+      if (listed.error) { finish('Lulia could not open HMH Discover. Wait for HMH to finish loading, then try again.'); return; }
       const programs = listed.programs || [];
       setPrograms(programs);
       try { window.localStorage.setItem(PROGRAMS_KEY, JSON.stringify(programs)); } catch { /* private mode */ }
@@ -366,7 +318,7 @@ function AddFromHmh() {
         return true;
       };
       const needNow = async () => need && ((await apiFetch('/api/v1/textbook/needs')).classes || []).find((c) => c.class_id === cls.class_id);
-      const lostHmh = 'HMH stopped answering. Lulia kept what it had read; click 🟧 Lulia in HMH again.';
+      const lostHmh = 'HMH stopped answering. Lulia kept what it had read. Return to HMH and try again.';
       if (!await readTiles(tilesToRead(opened.tiles, need, { read, calendarOnly: onLesson }))) { finish(lostHmh); return; }
       // The calendar's modules are listed now: when its lessons still match none, the rest of the program is listed too.
       let fresh = await needNow();
@@ -466,7 +418,7 @@ function AddFromHmh() {
       .catch(() => { if (id === classIdRef.current) setMatchesFailed(true); });
   }
 
-  // Phase 108: the Student eBook's contents pages, read by the bookmark, give each lesson its student book pages. They go
+  // Phase 108: the Student eBook's contents give each lesson its student book page numbers. They go
   // to the class the book is for (the one class of its grade and subject, else the one it went to before).
   const [bookChoice, setBookChoice] = useState(null);     // { book, lessons, fits } when the class is not plain
   const bookKey = (id) => `lulia.hmh.book.chosen.${id}`;
@@ -537,17 +489,16 @@ function AddFromHmh() {
     }
   }
 
-  // The bookmark opened this window: say ready to HMH's page. A bookmark from before Phase 107 then hands over one
+  // The reader opened this window: say ready to HMH's page. A bookmark from before Phase 107 then hands over one
   // reading; a newer one says hello (with the page it was on, if Lulia can read it) and waits for Lulia's steps.
   useEffect(() => {
-    setLaunch({ via: lastReaderMethod(window.localStorage, 'hmh') });
     const timer = window.opener ? window.setTimeout(() => setHandoffExpired(true), 10000) : null;
     try { window.name = 'lulia-hmh'; } catch { /* ignore */ }
     hmhTab.current = window.opener || null;
     function hear(e) {
       if (!HMH_ORIGIN.test(e.origin) || !e.source || !e.data) return;
       if (e.data.type === PING) {
-        // A bookmark clicked in another HMH tab found this window already open: work with that tab from now on.
+        // A reader launched in another HMH tab found this window already open: work with that tab from now on.
         if (e.source !== hmhTab.current && driving.current) return;
         hmhTab.current = e.source;
         e.source.postMessage({ type: READY }, e.origin);
@@ -654,7 +605,7 @@ function AddFromHmh() {
         of your calendar. Every sheet Lulia makes for that day then carries those standards.
       </p>
 
-      {handoffExpired && <p role="status">Lulia is still waiting for HMH. Return to your HMH tab and click the same Lulia icon or bookmark again.</p>}
+      {handoffExpired && <p role="status">Lulia is still waiting for HMH. Return to your HMH tab and try again.</p>}
       {launch?.via === 'bookmark' && launch.old && <OldBookmark />}
 
       {/* A run is for one class: on another class's tab it is one line that leads back, and nothing once it is done. */}
@@ -713,7 +664,7 @@ function AddFromHmh() {
             {refused.goTo && refused.goTo.class_id !== classId && (
               <button type="button" onClick={() => { setRefused(null); setActiveClassId(refused.goTo.class_id); }}
                 className="px-3 py-1.5 rounded-xl text-[13px] font-extrabold" style={{ background: 'white', border: '2px solid var(--coral)', color: 'var(--text-dark)' }}>
-                Open {refused.goTo.name}, then click 🟧 Lulia again
+                Open {refused.goTo.name}, then click {readerName} again
               </button>
             )}
             {refused.canUse && (
@@ -787,11 +738,11 @@ function AddFromHmh() {
       {data && !data.lessons.length && classId && (
         <p className="text-[13.5px]" style={{ color: 'var(--text-mid)' }}>
           No HMH lessons saved for {className(classId) || 'this class'} yet.{' '}
-          {noProgramNote(openCls, programs) || 'Lulia saves an HMH page to the class its program is for, so open this class’s program in HMH and click 🟧 Lulia there.'}
+          {noProgramNote(openCls, programs)}
         </p>
       )}
 
-      {(classId ? data && !data.lessons.length : !classesLoading) && <Setup extension={extension} readerName={readerName} />}
+      {(classId ? data && !data.lessons.length : !classesLoading) && <Setup usingBookmark={usingBookmark} readerName={readerName} />}
 
       {data && matchesFailed && !matches && (data.lessons.length > 0 || data.book) && (
         <p role="alert" className="text-[13px]" style={{ color: '#8A2416' }}>

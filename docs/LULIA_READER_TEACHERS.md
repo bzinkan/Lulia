@@ -2,7 +2,7 @@
 
 ## Try Reader before installing it
 
-Sign in to Lulia and open [Chrome Extension](https://lulialessonlab.com/chrome-extension). During the pilot, use that direct link. Once the menu link is enabled, look below **Library** or in your account menu on pages without a sidebar.
+Sign in to Lulia and open [Chrome Extension](https://lulialessonlab.com/chrome-extension). Look below **Library** or in your account menu on pages without a sidebar. In **Settings**, choose **Check setup or install Reader**. The guide checks this Chrome profile and offers installation if needed.
 
 Try any of the six examples, even on your phone or before you set up a class. They use fictional data and prepared answers. You can start over without changing any grades, uploading a file or using AI.
 
@@ -70,7 +70,7 @@ Leave the focus blank for the full available video. Choose a length and optional
 3. Check the class and assignment count. Choose **Review in Lulia**. Check the suggested class or pick the right one, then click **Review scores**.
 4. Review the students and assignments together. Leave out any assignment you don’t want, resolve any warnings and confirm the import. These steps leave OptionC unchanged.
 
-**Using Excel.** Export the same OptionC view to Excel. In the matching Lulia gradebook, choose **Import scores from a file** and select the original workbook. Leave the headings and report rows in place.
+**Using Excel.** Export the same OptionC view to Excel. In the matching Lulia gradebook, choose **Import scores** and select the original workbook. Leave the headings and report rows in place.
 
 Check student matches, points, dates and categories before confirming. Lulia reads earned points, skips the cumulative grade and class averages, and leaves status codes such as M and H alone. A score of zero counts. Untick any assignments you want to leave out.
 
@@ -85,3 +85,7 @@ Check student matches, points, dates and categories before confirming. Lulia rea
 The bookmark and Reader versions before 1.4 fill only empty boxes. Older Reader versions can reject different titles. For other gradebooks use a supported export or manual entry.
 
 If you sign in after clicking Reader, or a handoff expires, return to the source tab and click Reader again. [School IT guidance](LULIA_READER_IT.md) · [Reader privacy](LULIA_READER_PRIVACY.md)
+
+## If your school blocks extensions
+
+Open **Settings** and expand **Can’t install extensions at your school?** You can ask IT to allow Reader. If school policy allows bookmarks that run code, the [optional Lulia bookmark](https://lulialessonlab.com/settings#bookmark) works with IXL, HMH Ed and OptionC. Existing bookmarks still work. File imports and manual entry are also available. You do not need both Reader and the bookmark.

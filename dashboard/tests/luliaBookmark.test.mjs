@@ -7,7 +7,7 @@ import { IXL_READER_SOURCE } from '../src/lib/ixlGrid.mjs';
 import { OPTIONC_READER_SOURCE } from '../src/lib/optioncImport.mjs';
 import {
   BOOKMARK_CHANGES, BOOKMARK_VERSION_KEY, LULIA_BOOKMARK_NAME, LULIA_BOOKMARK_READY, LULIA_BOOKMARK_VERSION, bookmarkHere, keepBookmark,
-  bookmarkCard, bookmarkPurpose, luliaBookmarkHref, newSince, sawBookmark,
+  bookmarkPurpose, luliaBookmarkHref, newSince, sawBookmark,
 } from '../src/lib/luliaBookmark.mjs';
 
 const LULIA = 'https://lulialessonlab.com';
@@ -109,20 +109,6 @@ test('the card names only the sites this teacher uses, and all of them when none
   const all = 'One bookmark for IXL scores, HMH lessons and student book pages, and OptionC grades.';
   assert.equal(bookmarkPurpose({ ixl: true, hmh: true, optionc: true }), all);
   for (const unknown of [null, false, undefined, { ixl: false, hmh: false, optionc: false }]) assert.equal(bookmarkPurpose(unknown), all);
-});
-
-test('a teacher who uses none of its sites gets one line; the card comes when it is wanted', () => {
-  const none = { ixl: false, hmh: false, optionc: false };
-  const notHere = { onBar: false, version: 0, old: false };
-  assert.equal(bookmarkCard({ sites: none, here: notHere }), 'line');
-  assert.equal(bookmarkCard({ sites: { ...none, optionc: true }, here: notHere }), 'card');
-  assert.equal(bookmarkCard({ sites: none, here: { onBar: true, version: 6, old: false } }), 'card');   // it is on this bar
-  assert.equal(bookmarkCard({ sites: none, here: notHere, opened: true }), 'card');                      // Get the bookmark
-  assert.equal(bookmarkCard({ sites: none, here: notHere, cameFor: true }), 'card');                     // an "update it" link
-  assert.equal(bookmarkCard({ sites: false, here: notHere }), 'card');                                   // sites unreadable
-  assert.equal(bookmarkCard({ sites: null, here: notHere }), 'wait');                                    // still reading
-  assert.equal(bookmarkCard({ sites: none, here: null }), 'wait');
-  assert.equal(bookmarkCard({ sites: null, here: null, cameFor: true }), 'card');
 });
 
 test('packaged code and bookmark use the same generator, with a validated way in', () => {

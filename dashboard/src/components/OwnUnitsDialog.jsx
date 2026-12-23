@@ -547,7 +547,7 @@ export default function OwnUnitsDialog({ classId, classLabel, startMode = 'one',
         {mode === 'hmh' && !picked && (
           <div className="mt-4">
             <p className="text-[12.5px] mb-2" style={{ color: 'var(--text-mid)' }}>
-              Every unit the bookmark saved from your HMH book, whatever grade. Choose one to see its lessons.
+              Choose a unit from your saved HMH books to see its lessons.
             </p>
             <div className="space-y-1.5 max-h-[360px] overflow-y-auto pr-1">
               {choices.map(choice => {

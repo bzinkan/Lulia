@@ -11,7 +11,7 @@ import { apiFetch } from '@/lib/api';
 import { IXL_ICON, ixlNote } from '@/lib/ixlGrid.mjs';
 import { fileNote } from '@/lib/scoreFile.mjs';
 import ClassFiles from '@/components/exports/ClassFiles';
-import ReaderInstallLink from '@/components/bookmarks/ReaderInstallLink';
+import { ReaderGuideLink } from '@/components/bookmarks/ReaderSetup';
 import PrintDialog from '@/components/PrintDialog';
 import {
   CATEGORY_LABELS, CATEGORY_ORDER, LEVELS, cellText, columnType, isLow, reconcileClassroomCopy, shortDate,
@@ -382,7 +382,7 @@ export default function Gradebook({ classId, className, onReview }) {
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--coral)' }}>
           <FileUp className="w-3.5 h-3.5" /> Import scores
         </button>
-        <ReaderInstallLink />
+        <ReaderGuideLink />
         <div className="relative">
           <button type="button" onClick={() => setExportOpen(!exportOpen)} aria-expanded={exportOpen}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-extrabold"
@@ -444,7 +444,7 @@ export default function Gradebook({ classId, className, onReview }) {
         <div className="mb-2.5 flex flex-wrap items-center gap-3 rounded-xl px-4 py-2.5 text-[13px]"
           style={{ background: 'var(--cream)', border: '1px solid var(--border)', color: 'var(--text-mid)' }}>
           <span className="flex-1 min-w-[240px]">
-            No graded work yet{data.term ? ` in ${data.term.name}` : ''}. Print a sheet for this class and scan the stack, and each paper lands here. For work you grade by hand, add a grade and type the scores. For a site's scores, import the report it downloads.
+            No graded work yet{data.term ? ` in ${data.term.name}` : ''}. Print a sheet for this class and scan the stack, and each paper lands here. For work you grade by hand, add a grade and type the scores. For online scores, use Lulia Reader on a supported report or import a file.
           </span>
           <button type="button" onClick={() => setModal({ type: 'add' })} className="action-primary px-3 py-1.5 rounded-xl text-[12px] font-extrabold">
             Add a grade

@@ -1,5 +1,5 @@
 'use client';
-// The HMH tab of Curriculum (Phase 124): everything the 🟧 Lulia bookmark saved for the class. Since Phase 132 it reads like
+// The HMH tab of Curriculum (Phase 124): everything imported for the class. Since Phase 132 it reads like
 // the state's tab: the lessons of the class's own grade first, each with the standard it teaches, and a click opens it to make
 // something. Lessons the state teaches in another grade are kept, folded, and say so.
 import { useEffect, useRef, useState } from 'react';
@@ -161,8 +161,7 @@ export default function HmhShelf({ classId, className, shelf, error, onRetry, on
         <BookOpen className="w-9 h-9 mx-auto mb-3" style={{ color: 'var(--coral)' }} aria-hidden="true" />
         <h2 className="font-serif text-[22px] mb-2" style={dark}>No HMH lessons for {className || 'this class'} yet</h2>
         <p className="text-[14px] mb-5 max-w-md mx-auto" style={mid}>
-          If you teach from HMH (Into Math, Into Science), the 🟧 Lulia bookmark saves your lessons here: each one’s link, I Can,
-          standards and student book pages.
+          Use Lulia Reader in HMH Ed to save lesson links, I Can statements, standards and student book page numbers here.
         </p>
         <Link href={addHref} className="action-primary inline-block px-6 py-3 rounded-xl font-semibold text-[14px]">Add from HMH</Link>
       </div>

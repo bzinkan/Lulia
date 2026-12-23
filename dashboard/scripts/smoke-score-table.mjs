@@ -49,6 +49,7 @@ try {
   const classPreviews = [];
   const column = { key: 'c:math', title: 'Unit quiz', possible: 10, category: 'quiz', counts: true, kind: 'added' };
   const school = '/api/v1/gradebook/classes/' + classId + '/school';
+  let readerFill = true;
   let viewed = 0;
   let stalePreview = true;
   const context = page.context();
@@ -88,7 +89,7 @@ try {
     if (decodeURIComponent(url.pathname) === school + '/columns/' + column.key) {
       const value = ++viewed === 1 ? '7' : '8';
       json = { system: 'optionc', class: classRow, column, short: 'OptionC', file: false,
-        bookmark: true, reader_grade_fill: true, list: 'lulia', sending: 2, without: 0,
+        bookmark: true, reader_grade_fill: readerFill, list: 'lulia', sending: 2, without: 0,
         rows: [{ name: 'Jordan Reed', value: '0' }, { name: 'Maya Flint', value }],
         copy: '0\n' + value, tips: ['Fastest: press Copy for Lulia Fill here.'] };
     }
@@ -193,6 +194,14 @@ try {
   await page.getByRole('button', { name: 'Send to school gradebook' }).click();
   const copyForReader = page.getByRole('button', { name: 'Copy for Reader', exact: true });
   await copyForReader.waitFor();
+  const send = page.getByRole('dialog', { name: /Send .*Unit quiz.* to OptionC/ });
+  const fallback = send.getByRole('button', { name: 'Copy for the bookmark' });
+  const schoolHelp = send.locator('summary').filter({ hasText: /school/i });
+  const bookmarkSetup = send.locator('a[href="/settings#bookmark"]');
+  assert.equal(await fallback.count(), 0);
+  assert.equal(await bookmarkSetup.isVisible(), false);
+  assert.equal(await send.locator('a[draggable="true"]').count(), 0);
+  await send.getByText('Preview grades', { exact: true }).waitFor();
   await page.getByText('Fill grades', { exact: true }).waitFor();
   await copyForReader.click();
   await page.getByText(/destination or grades changed/).waitFor();
@@ -204,7 +213,28 @@ try {
   await spreadsheet.click();
   await page.waitForFunction(() => window.copied === '0\n8');
   assert.equal(await page.getByText(/Copy for Lulia Fill/).count(), 0);
-  console.log('The two copy actions produced the right formats and Reader refused a stale preview.');
+  await schoolHelp.click();
+  await bookmarkSetup.waitFor();
+  await fallback.click();
+  await page.waitForFunction(() => window.copied.includes('reader-fill'));
+  assert.equal(await page.evaluate(() => localStorage.getItem('lulia.bookmark')), null, 'Copying does not imply setup');
+  await schoolHelp.click();
+  assert.equal(await fallback.count(), 0);
+
+  // A switch between preview and copy must not authorize Reader or write new clipboard content.
+  const beforePause = await page.evaluate(() => window.copied);
+  readerFill = false;
+  await copyForReader.click();
+  await send.getByText(/destination or grades changed/).waitFor();
+  assert.equal(await page.evaluate(() => window.copied), beforePause);
+  assert.equal(await copyForReader.count(), 0);
+  assert.equal(await fallback.count(), 0);
+  await schoolHelp.click();
+  await fallback.click();
+  await page.waitForFunction(() => window.copied.includes('reader-paused'));
+  assert.equal(await page.evaluate(() => window.copied), beforePause.replace('reader-fill', 'reader-paused'));
+  assert.equal(await page.evaluate(() => localStorage.getItem('lulia.bookmark')), null);
+  console.log('Reader is the default. The school fallback respects rollout changes and keeps the original grade protections.');
 
   await page.goto('https://fixture.optionc.com');
   const opened = context.waitForEvent('page');
