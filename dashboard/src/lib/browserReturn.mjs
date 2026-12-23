@@ -11,11 +11,19 @@ export function rememberBrowserReturn(search, store = window.sessionStorage) {
   }
 }
 
+// Keep only the fixed guide route. No query, hash or school context crosses sign-in.
+export function rememberReaderGuide(store) {
+  try {
+    (store ?? window.sessionStorage).setItem(KEY, JSON.stringify({mode:'reader-guide', at:Date.now()}));
+  } catch {}
+}
+
 export function dashboardReturn(fallback = '/dashboard', store = window.sessionStorage) {
   try {
     const item = JSON.parse(store.getItem(KEY));
     store.removeItem(KEY);
     if (item && Date.now() - item.at >= 0 && Date.now() - item.at < 600000) {
+      if (item.mode === 'reader-guide') return '/chrome-extension';
       if (item.mode === 'browser') {
         const query = new URLSearchParams({browser:'1'});
         if (uuid.test(item.classId) && uuid.test(item.coaching)) {

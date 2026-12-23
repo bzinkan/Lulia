@@ -1,10 +1,33 @@
 # Lulia Reader for teachers
 
+## Try Reader before installing it
+
+Sign in to Lulia and open [Chrome Extension](https://lulialessonlab.com/chrome-extension). During the pilot, use that direct link. Once the menu link is enabled, look below **Library** or in your account menu on pages without a sidebar.
+
+Try any of the six examples, even on your phone or before you set up a class. They use fictional data and prepared answers. You can start over without changing any grades, uploading a file or using AI.
+
+| To try | What to do in the example |
+| --- | --- |
+| Video | Choose a clip and check the quiz and answer key. |
+| Reading | Pick article paragraphs or PDF pages and see how the questions change. |
+| Textbook | Choose a lesson objective and preview an exit ticket. |
+| Scores | Bring one assignment into a sample class. Compare a zero with a blank. |
+| Reteaching | Change the cutoff, check who needs support and choose a skill for practice. |
+| OptionC | Bring assignments into Lulia or practice reviewing changes to an OptionC assignment. |
+
+## Set up Reader on your computer
+
+1. In the Chrome profile you use for school, sign in to Lulia. Open [Lulia Reader in the Chrome Web Store](https://chromewebstore.google.com/detail/lulia-reader/mbhfognbencdgpilbniopckpbkcjpfeb) and choose **Add to Chrome**, then **Add extension**.
+2. Return to **Chrome Extension** in Lulia. With Reader 1.7 or later the page checks for a reply automatically. **Reader is ready in this Chrome profile** means Reader answered here. Your school can still limit individual sites.
+3. Open Chrome’s **Extensions** menu (the puzzle piece) and pin **Lulia Reader**. Open the video, reading, lesson or report you want to use and click the **three books** in the toolbar. Check the source and class before continuing.
+
+**Already installed?** Check that Lulia and Reader are in the same Chrome profile and Reader is enabled in **Extensions → Manage extensions**. Choose **Check again** in Lulia or refresh the page. An older Reader can still work from the toolbar even if it can’t answer the check.
+
+**School blocks installation?** Share the Store link with [school IT](LULIA_READER_IT.md). You can still import a CSV or Excel report in Lulia or paste a permitted reading into Create.
+
 ## Choose a classroom activity
 
-These instructions cover Reader 1.6 when it’s available at your school. Install [Lulia Reader for Chrome](https://chromewebstore.google.com/detail/lulia-reader/mbhfognbencdgpilbniopckpbkcjpfeb), pin it, and sign in to Lulia in the same Chrome profile. Open the page you want to use and click the **three books** in Chrome’s toolbar. Reader shows the actions for that page. Check the source and class before continuing.
-
-**Reader always opens.** On a page it can’t use, such as a sign-in page, a new tab or a Google file, it reads nothing and offers four ways to start: **Type a topic**, **Paste a reading**, **Choose a PDF** or **Textbook lesson**. On an ordinary page where it finds no reading, highlight the text you want and click Reader again.
+**Reader can’t use this page?** Starting with Reader 1.6, a click on a sign-in page, a new tab or a Google file offers **Type a topic**, **Paste a reading**, **Choose a PDF** or **Textbook lesson**. On an ordinary page where it finds no reading, highlight the text you want and click Reader again.
 
 | What you open | What you can do |
 | --- | --- |

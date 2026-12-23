@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="December 22, 2026"
+      updated="December 23, 2026"
       intro="Lulia Lesson Lab helps teachers plan, make, print, scan and grade classwork. This page explains what we collect to do that, who helps us run it, and what you can do about it. We do not sell personal information, and we do not show ads."
     >
       <LegalSection title="What we collect">
@@ -54,6 +54,8 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="Lulia Reader and the Lulia bookmark">
+        <p><strong>Checking Reader.</strong> When you open or return to the Chrome Extension page in your signed-in Lulia account, or choose Check again, the page asks if Reader is ready in this Chrome profile. Reader 1.7 and later can reply yes. This check stays in your browser. It reads no teaching page, includes no account details, student information or grades, and collects no selections. Lulia does not save the result.</p>
+        <p><strong>Trying Reader.</strong> The six practice activities use fictional data and prepared answers. They do not access your clipboard or school sites, upload files, use AI or change grades.</p>
         <p><strong>Readings and lessons.</strong> On eligible pages, Reader can collect a passage you highlight or article paragraphs you check. You confirm the text and attribution before sending it to Create. Reader can also send a lesson title and identifier. These handoffs use session memory and expire after five minutes. For a PDF, choose the file in Lulia. The service extracts text for preview and uses the pages you confirm. Lulia can send reviewed instructional material to its AI providers and save it with your drafts and class materials. Share only material you are allowed to use and remove student details.</p>
         <p><strong>Score review.</strong> You can see matched scores below a cutoff you choose without importing grades. This review uses rules in Grades. To make reteaching practice, confirm the skill in your own words. Lulia sends that topic and class learning context for generation. Student names and individual scores stay out of this request.</p>
         <p><strong>Video materials.</strong> On a video page, clicking Reader checks for players and video metadata. Choosing a format sends the selected title, publisher, format and available public video ID to a single Lulia Create tab. The transfer uses browser session memory and can be collected once within five minutes. You can choose to search by public title and publisher, use a supported video or describe a topic yourself. Lulia can use search and AI providers to find public matches, analyze a selected public video or captions and generate materials. Lulia saves the material and supporting sources with your class.</p>

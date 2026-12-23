@@ -1,21 +1,19 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { fetchReaderMode } from '@/lib/readerMode';
+import { canPromoteReader, useReaderConfig } from '@/lib/readerMode';
 import { READER_STORE_URL } from '@/lib/scoreTableImport.mjs';
 
+export function ReaderStoreLink({ config, className, children }) {
+  if (!canPromoteReader(config)) return null;
+  return <a href={READER_STORE_URL} target="_blank" rel="noreferrer" className={className}>{children}</a>;
+}
+
 export default function ReaderInstallLink() {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    let active = true;
-    fetchReaderMode().then((mode) => { if (active) setVisible(mode === 'public'); });
-    return () => { active = false; };
-  }, []);
-  if (!visible) return null;
+  const config = useReaderConfig();
   return (
-    <a href={READER_STORE_URL} target="_blank" rel="noreferrer"
+    <ReaderStoreLink config={config}
       className="inline-block rounded-xl border border-[var(--border)] bg-[var(--cream)] px-3 py-2 text-[13px] font-bold text-[var(--coral)]">
       Install Lulia Reader
-    </a>
+    </ReaderStoreLink>
   );
 }

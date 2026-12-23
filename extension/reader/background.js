@@ -260,6 +260,15 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 
 chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
+  // A connection check is independent of all toolbar grants and transfers.
+  if (message?.type === 'reader-ready') {
+    if (Object.keys(message).length === 1 && sender.id == null && sender.frameId === 0
+        && Number.isInteger(sender.tab?.id) && sender.tab.id >= 0 && sender.origin === LULIA_ORIGIN
+        && typeof sender.url === 'string' && sender.url.split('#', 1)[0] === LULIA_ORIGIN + '/chrome-extension') {
+      reply(true);
+    }
+    return false;
+  }
   if (message?.type === READER_VIDEO_CLAIM || message?.type === READER_SOURCE_CLAIM) {
     claimReader(message.id, sender, message.type === READER_SOURCE_CLAIM).then(reply, () => reply(null));
     return true;
