@@ -624,6 +624,9 @@ def test_retiring_template_uses_only_openai_on_both_releases(monkeypatch, versio
         {"name": "LLM_PROVIDER", "value": "anthropic"},
         {"name": "ANTHROPIC_QA_MODEL", "value": "anthropic:claude-sonnet-5-5"},
         {"name": "ANTHROPIC_SONNET_MODEL", "value": "claude-sonnet-5-5"},
+        {"name": "ANTHROPIC_PLANNING_MODEL", "value": "gpt-6.1-terra"},
+        {"name": "OPENAI_PLANNING_MODEL", "value": "gpt-6.2-astra"},
+        {"name": "OPENAI_CURRICULUM_MODEL", "value": "gpt-6.1-terra"},
     ]
 
     def describe(taskDefinition):
@@ -641,16 +644,27 @@ def test_retiring_template_uses_only_openai_on_both_releases(monkeypatch, versio
     expected = {"LLM_PROVIDER": "openai"}
     if version == deploy.STANDARDS:
         expected.update(ANTHROPIC_ASSIGNMENT_MODEL="gpt-6.2-astra", ANTHROPIC_QA_MODEL="gpt-6.2-sol")
-    assert {k: v for k, v in values.items() if k == "LLM_PROVIDER" or k.startswith("ANTHROPIC_")} == expected
+    else:
+        expected["OPENAI_PLANNING_MODEL"] = "gpt-6.3-astra"
+    controlled = {"LLM_PROVIDER", "OPENAI_PLANNING_MODEL", "OPENAI_CURRICULUM_MODEL"}
+    assert {k: v for k, v in values.items() if k in controlled or k.startswith("ANTHROPIC_")} == expected
     assert api["containerDefinitions"][0]["secrets"] == [OPENAI]
     assert old[1]["value"].startswith("anthropic:")
     assert ecs.previous_api_secrets == [OPENAI, LEGACY]
     assert all(c["containerDefinitions"][0]["image"].endswith(":" + version) for c in ecs.registered)
 
 
-def test_secret_cannot_override_checked_model_route():
+def test_planning_release_matches_fresh_infrastructure():
+    planner = deploy.release_routes(SHA)["OPENAI_PLANNING_MODEL"]
+    assert planner == "gpt-6.3-astra"
+    ecs = (ROOT / "infra/terraform/ecs.tf").read_text(encoding="utf-8")
+    assert re.findall(r'^ *OPENAI_PLANNING_MODEL += "([^"]+)"', ecs, re.M) == [planner]
+
+
+@pytest.mark.parametrize("setting", ["ANTHROPIC_QA_MODEL", "OPENAI_PLANNING_MODEL", "OPENAI_CURRICULUM_MODEL"])
+def test_secret_cannot_override_checked_model_route(setting):
     ecs = FakeEcs()
-    ecs.api_secrets.append({"name": "ANTHROPIC_QA_MODEL", "valueFrom": PARAMETERS + "SOME_OTHER_KEY"})
+    ecs.api_secrets.append({"name": setting, "valueFrom": PARAMETERS + "SOME_OTHER_KEY"})
     run = release(ecs)
     with pytest.raises(deploy.ReleaseFailed, match="routing"):
         run.run()

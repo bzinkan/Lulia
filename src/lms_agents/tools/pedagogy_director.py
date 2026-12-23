@@ -678,6 +678,8 @@ def generate_brief(
     reference_exemplars: Optional[list] = None,
     curriculum_context: Optional[dict] = None,
     client: Optional[OpenAIMessagesClient] = None,
+    *,
+    for_planning: bool = False,
 ) -> Optional[dict]:
     """
     Generate a Pedagogy Brief for a work order.
@@ -694,7 +696,8 @@ def generate_brief(
             the teacher's actual curriculum position (current unit, covered/uncovered
             standards, year progress). When present, the brief targets uncovered
             standards in the current unit.
-        client: optional pre-initialized Anthropic client
+        client: optional shared OpenAI client
+        for_planning: use the lesson planner for its instructional brief.
 
     Returns:
         Pedagogy Brief dict, or None if no pack exists for this grade band.
@@ -749,10 +752,11 @@ def generate_brief(
                  "Write fresh tasks. Never reuse the given facts, answers or wording. The teacher's sources, "
                  "format and scope take precedence.\\n" + json.dumps(example, ensure_ascii=False))
 
+    model = model_for("planning") if for_planning else SONNET
     try:
         with usage_context(agent="pedagogy_brief"):
             resp = client.messages.create(
-                model=SONNET,
+                model=model,
                 # Leave room for long JSON briefs. At 4096 tokens some were truncated and
                 # the brief was silently dropped (no pedagogy constraints, no compliance check).
                 max_tokens=8192,

@@ -460,7 +460,8 @@ def run_planner(
     analytics_context = ""
     try:
         from src.lms_agents.crews.analytics_crew import get_planner_analytics
-        analytics = {} if focused_request else get_planner_analytics(class_id)
+        with usage_context(teacher_id=teacher_id, agent="planning_analytics"):
+            analytics = {} if focused_request else get_planner_analytics(class_id)
         if analytics.get("struggling_standards") or analytics.get("mastered_standards"):
             analytics_context = "\n\nANALYTICS FEEDBACK (adapt your plan based on this data):\n"
             analytics_context += f"Class Average: {analytics.get('class_average', 'N/A')}%\n"
@@ -509,20 +510,20 @@ def run_planner(
 
     # Generate Pedagogy Brief for grade-band-appropriate lesson structure
     client = _get_client()
-    pedagogy_brief = generate_brief(
-        work_order={
-            "grade_level": grade,
-            "subject": subject,
-            "output_template_id": "lesson_plan",
-            "question_count": 0,
-            "difficulty_distribution": {},
-            "topic": brief_topic,
-        },
-        curriculum_output={"standards": standards, "subject": subject, "grade_level": grade},
-        kb_chunks=None,
-        class_intel_prompt=None,
-        client=client,
-    )
+    with usage_context(teacher_id=teacher_id):
+        pedagogy_brief = generate_brief(
+            work_order={
+                "grade_level": grade,
+                "subject": subject,
+                "output_template_id": "lesson_plan",
+                "question_count": 0,
+                "difficulty_distribution": {},
+                "topic": brief_topic,
+            },
+            curriculum_output={"standards": standards, "subject": subject, "grade_level": grade},
+            client=client,
+            for_planning=True,
+        )
 
     # Narrow the template whitelist to brief-allowed templates if available
     # BUT: if the teacher explicitly selected material_types, those take priority

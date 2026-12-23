@@ -11,7 +11,7 @@ lesson_planner:
     Expert instructional designer who reads three-tier standards,
     curriculum calendar, analytics, RAG KB coverage, and Template Library.
     Knows labs for science, passages for ELA, manipulatives for math.
-  llm: gpt-6.2-astra
+  llm: gpt-6.3-astra
   memory: true
   max_rpm: 20
 

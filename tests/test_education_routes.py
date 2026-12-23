@@ -11,9 +11,10 @@ def test_educational_routes_ignore_legacy_main_pin(monkeypatch):
                  "curriculum", "interactive", "qa", "education", "advanced"):
         monkeypatch.delenv(f"OPENAI_{role.upper()}_MODEL", raising=False)
     monkeypatch.setenv("OPENAI_MAIN_MODEL", "gpt-6.1-terra")
-    for task in ("writer", "planning", "repair", "refine", "rubric", "pedagogy", "curriculum", "interactive"):
+    for task in ("writer", "repair", "refine", "rubric", "pedagogy", "interactive"):
         assert roles.model_for(task) == "gpt-6.2-astra", task
-    assert roles.model_for("visual_planning") == "gpt-6.3-astra"
+    for task in ("planning", "curriculum", "visual_planning"):
+        assert roles.model_for(task) == "gpt-6.3-astra", task
     assert roles.model_for("qa") == "gpt-6.2-sol"
     assert roles.model_for("intent") == "gpt-6-luna"
     assert roles.model_for("ocr") == "gpt-6.1-terra"
@@ -24,13 +25,31 @@ def test_educational_routes_ignore_legacy_main_pin(monkeypatch):
             roles.model_for(task)
 
 
+def test_planner_is_independent_of_writer_and_rejects_checker_aliases(monkeypatch):
+    for role in ("PLANNING", "CURRICULUM", "ADVANCED", "QA", "VISUAL_PLANNING"):
+        monkeypatch.delenv(f"OPENAI_{role}_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_WRITER_MODEL", roles.ROUTINE)
+    monkeypatch.setenv("OPENAI_PLANNING_MODEL", " ")
+    assert roles.model_for("planning") == roles.model_for("curriculum") == roles.ADVANCED
+    monkeypatch.setenv("OPENAI_PLANNING_MODEL", roles.EDUCATION)
+    assert roles.model_for("planning") == roles.model_for("curriculum") == roles.EDUCATION
+    assert roles.model_for("writer") == roles.ROUTINE
+    assert roles.model_for("visual_planning") == roles.ADVANCED
+    monkeypatch.setenv("OPENAI_PLANNING_MODEL", roles.ADVANCED)
+    monkeypatch.setenv("OPENAI_QA_MODEL", roles.ADVANCED + "-2026-12-01")
+    for role in ("planning", "curriculum"):
+        with pytest.raises(ValueError, match="QA"):
+            roles.model_for(role)
+
+
 def test_actual_adapters_select_distinct_writers_and_reviewers():
     from src.lms_agents.crews import assignment_crew, planning_crew
     from src.lms_agents.tools import (accommodation_engine, assignment_refiner, science_drawings,
                                       curriculum_generator, deck_generator, pedagogy_director, question_generator)
 
-    assert {assignment_crew.SONNET, planning_crew.SONNET, accommodation_engine.ADAPTATION_MODEL,
-            assignment_refiner.REFINE_MODEL, assignment_refiner.ESCALATION_MODEL, curriculum_generator.SONNET,
+    assert planning_crew.SONNET == curriculum_generator.SONNET == "gpt-6.3-astra"
+    assert {assignment_crew.SONNET, accommodation_engine.ADAPTATION_MODEL,
+            assignment_refiner.REFINE_MODEL, assignment_refiner.ESCALATION_MODEL,
             deck_generator.DECK_MODEL, pedagogy_director.SONNET, question_generator.QUESTION_MODEL} == {"gpt-6.2-astra"}
     assert assignment_crew.QA_MODEL == assignment_refiner.KEY_CHECK_MODEL == "gpt-6.2-sol"
     assert science_drawings._models() == ("gpt-6.3-astra", "gpt-6.2-sol")

@@ -1,5 +1,6 @@
 """A calendar or typed list cannot side-step the class's standards catalog."""
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,11 +18,15 @@ def planning(monkeypatch):
     monkeypatch.setattr(planner.plan_humanities, "permitted", lambda *_: False)
     monkeypatch.setattr(planner, "query_history", lambda *a, **kw: [])
     monkeypatch.setattr(analytics_crew, "get_planner_analytics", lambda *_: {})
-    monkeypatch.setattr(planner, "_get_client", lambda: None)
     monkeypatch.setattr(planner, "generate_brief", lambda **kw: None)
     monkeypatch.setattr(planner, "_store_plan", lambda **kw: "plan")
-    monkeypatch.setattr(planner, "_call_claude", lambda a, b, c, user, **kw:
-                        prompts.append(user) or json.dumps({"daily_plans": [{"day": "mon", "title": "Models"}]}))
+
+    def reply(**kwargs):
+        prompts.append(kwargs["messages"][0]["content"])
+        text = json.dumps({"daily_plans": [{"day": "mon", "title": "Models"}]})
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)])
+
+    monkeypatch.setattr(planner, "_get_client", lambda: SimpleNamespace(messages=SimpleNamespace(create=reply)))
 
     def lookup(cur, codes, *, teacher_id, class_id):
         assert (teacher_id, class_id) == ("owner", "class")
@@ -29,6 +34,36 @@ def planning(monkeypatch):
 
     monkeypatch.setattr(standards_match, "lookup_standard_descriptions", lookup)
     return prompts
+
+
+def test_planning_calls_use_astra_63_and_bill_only_the_current_teacher(planning, monkeypatch):
+    from src.lms_agents.tools import llm_usage, pedagogy_director
+
+    calls = []
+
+    def client_call(**kwargs):
+        context = llm_usage.current_context()
+        calls.append((context.get("teacher_id"), context.get("agent"), kwargs["model"]))
+        text = '{}' if context.get("agent") == "pedagogy_brief" else '{"daily_plans":[{"day":"mon","title":"Models"}]}'
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)])
+
+    def analytics(_):
+        context = llm_usage.current_context()
+        calls.append((context.get("teacher_id"), context.get("agent"), None))
+        return {}
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=client_call))
+    monkeypatch.setattr(planner, "_get_client", lambda: client)
+    monkeypatch.setattr(planner, "generate_brief", pedagogy_director.generate_brief)
+    monkeypatch.setattr(analytics_crew, "get_planner_analytics", analytics)
+    with llm_usage.usage_context(teacher_id="other"):
+        planner.run_planner("class", "owner", selected_days=["mon"])
+        assert llm_usage.current_context()["teacher_id"] == "other"
+    assert calls == [
+        ("owner", "planning_analytics", None),
+        ("owner", "pedagogy_brief", "gpt-6.3-astra"),
+        ("owner", "lesson_plan", "gpt-6.3-astra"),
+    ]
 
 
 def test_week_calendar_uses_only_usable_descriptions(planning):

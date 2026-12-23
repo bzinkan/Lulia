@@ -107,11 +107,15 @@ STANDARDS_ROUTES = {"ANTHROPIC_ASSIGNMENT_MODEL": "gpt-6.2-astra", "ANTHROPIC_QA
 
 
 def is_provider_setting(name):
-    return name == "LLM_PROVIDER" or (name.startswith("ANTHROPIC_") and name.endswith("_MODEL"))
+    return name in ("LLM_PROVIDER", "OPENAI_PLANNING_MODEL", "OPENAI_CURRICULUM_MODEL") or (
+        name.startswith("ANTHROPIC_") and name.endswith("_MODEL")
+    )
 
 
 def release_routes(sha):
-    return {"LLM_PROVIDER": "openai", **(STANDARDS_ROUTES if sha == STANDARDS else {})}
+    # Strip inherited planning overrides so curriculum sequencing follows the planner.
+    routes = STANDARDS_ROUTES if sha == STANDARDS else {"OPENAI_PLANNING_MODEL": "gpt-6.3-astra"}
+    return {"LLM_PROVIDER": "openai", **routes}
 
 
 def set_release_routes(task, sha):

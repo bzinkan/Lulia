@@ -14,10 +14,10 @@ IMAGE = "gpt-image-2.6-sunburst"
 _BASE = {"education": EDUCATION, "fast": FAST, "routine": ROUTINE, "complex": COMPLEX, "advanced": ADVANCED}
 # QA has its own pin. Changing the writer or planning tier never changes the checker.
 _DEFAULTS = {
-    "writer": "education", "planning": "writer", "pedagogy": "writer", "repair": "writer",
+    "writer": "education", "planning": "advanced", "pedagogy": "writer", "repair": "writer",
     "visual_planning": "advanced", "grading": "fast", "ocr": "routine", "refine": "writer",
     "rubric": "writer", "intent": "fast", "extraction": "fast", "qa": "complex",
-    "design": "writer", "curriculum": "writer", "interactive": "writer",
+    "design": "writer", "curriculum": "planning", "interactive": "writer",
     "ai_fill": "writer", "video": "writer", "lulia_ask": "writer",
 }
 
@@ -52,7 +52,8 @@ def _base_id(model: str) -> str:
 def model_for(role: str) -> str:
     """Keep production authors and checkers separate even for dated snapshots."""
     value = _configured(role)
-    if role in ("routine", "writer", "education", "advanced", "visual_planning") or _DEFAULTS.get(role) == "writer":
+    if (role in ("routine", "writer", "education", "advanced")
+            or _DEFAULTS.get(role) in ("writer", "advanced", "planning")):
         if _base_id(value) == _base_id(_configured("qa")):
             raise ValueError(f"OPENAI_QA_MODEL must differ from the {role} model")
     return value

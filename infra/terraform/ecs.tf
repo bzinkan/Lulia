@@ -47,6 +47,7 @@ locals {
     OPENAI_MAIN_MODEL            = "gpt-6.1-terra"
     OPENAI_FAST_MODEL            = "gpt-6-luna"
     OPENAI_WRITER_MODEL          = "gpt-6.2-astra"
+    OPENAI_PLANNING_MODEL        = "gpt-6.3-astra"
     OPENAI_VISUAL_PLANNING_MODEL = "gpt-6.3-astra"
     OPENAI_QA_MODEL              = "gpt-6.2-sol"
     OPENAI_COMPLEX_MODEL         = "gpt-6.2-sol"
