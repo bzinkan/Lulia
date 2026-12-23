@@ -15,7 +15,10 @@ const nextConfig = {
     return [{ source: '/:path*', headers }];
   },
   async redirects() {
-    return [{ source: '/reteach', destination: '/grades', permanent: false }];
+    return [
+      { source: '/reteach', destination: '/grades', permanent: false },
+      { source: '/tiktok', destination: '/?utm_source=tiktok', permanent: false },
+    ];
   },
 };
 

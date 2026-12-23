@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Anonymous TikTok referrals** (2026-12-23). The public address `/tiktok` leads to the home page. The dashboard counts TikTok arrivals and new teacher registrations completed in the same tab within 30 minutes. Only a confirmed new email or Google account qualifies. The existing aggregate log contains counts only. Browser privacy signals disable this measurement.
+
 - **Reader is the default in Settings, imports and grade entry.** Open Chrome Extension to check this profile, install Reader or try six demos. Schools that restrict extensions can open the optional bookmark instructions in Settings. Existing bookmark links, file imports and manual grade review still work.
 
 - **Lulia Reader 1.7.0 and the Chrome Extension page** (2026-12-23). Signed-in teachers can try six interactive examples before installing Reader or creating a class. The page links to the existing unlisted Store item when enabled. Reader can confirm it is ready in the current Chrome profile with a local status check. No new permissions. The examples use fictional data and leave grades unchanged. Teachers can open **Chrome Extension** below **Library** or from the account menu on pages without a sidebar.

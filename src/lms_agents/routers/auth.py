@@ -2,6 +2,7 @@
 import asyncio
 import re
 import time
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
@@ -11,13 +12,14 @@ from pydantic import BaseModel, EmailStr, Field
 from src.lms_agents.config.feature_flags import browser_assistant_enabled, create_video_enabled, report_share_extension_ids
 
 from src.lms_agents.tools import browser_sessions, password_reset
+from src.lms_agents.tools.admin_auth import is_super_admin
 from src.lms_agents.tools.auth import hash_password, make_token, require_teacher, verify_password
 from src.lms_agents.tools.db import get_connection, set_identity_context
 from src.lms_agents.tools.rate_limit import limiter
 from src.lms_agents.tools.runtime_config import (
     google_signin_configured, password_signin_enabled, signin_origins,
 )
-from src.lms_agents.tools.signup_access import can_administer, may_create_account
+from src.lms_agents.tools.signup_access import SYSTEM_TEACHER, can_administer, may_create_account
 from src.lms_agents.tools.standards_match import STATE_NAMES
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -49,6 +51,7 @@ class TokenResponse(BaseModel):
     teacher_id: str
     email: str
     name: str
+    new_teacher: Literal[True] | None = None
 
 
 class MeResponse(BaseModel):
@@ -113,12 +116,17 @@ def _choose_origin(requested: str) -> str:
 
 
 async def _session(request: Request, response: Response, teacher_id: str, email: str, name: str,
-                   *, issued_at: float | None = None, idp: str = "password") -> TokenResponse:
+                   *, issued_at: float | None = None, idp: str = "password", created: bool = False) -> TokenResponse:
+    # Creation belongs to this response only. Never persist it in the session or infer it from onboarding.
+    result = TokenResponse(teacher_id=teacher_id, email=email, name=name)
+    if created and teacher_id != SYSTEM_TEACHER and not is_super_admin(email):
+        result.new_teacher = True
     if browser_sessions.legacy_local_request(request):
-        token = make_token(teacher_id, email, idp=idp, issued_at=issued_at)
-        return TokenResponse(access_token=token, token_type="bearer", teacher_id=teacher_id, email=email, name=name)
-    await browser_sessions.issue(request, response, teacher_id, idp, issued_at or time.time())
-    return TokenResponse(teacher_id=teacher_id, email=email, name=name)
+        result.access_token = make_token(teacher_id, email, idp=idp, issued_at=issued_at)
+        result.token_type = "bearer"
+    else:
+        await browser_sessions.issue(request, response, teacher_id, idp, issued_at or time.time())
+    return result
 
 
 @router.post("/logout", status_code=204)
@@ -173,7 +181,7 @@ async def register(request: Request, req: RegisterRequest, response: Response):
         cur.close()
         conn.close()
 
-    return await _session(request, response, teacher_id, email, req.name.strip())
+    return await _session(request, response, teacher_id, email, req.name.strip(), created=True)
 
 
 @router.post("/login", response_model=TokenResponse, response_model_exclude_none=True)

@@ -17,7 +17,7 @@ export default function PrivacyPage() {
         <p><strong>What you make and upload.</strong> Classes, lesson plans, worksheets, slides, calendar notes and files you add to Lulia.</p>
         <p><strong>Student information you choose to add.</strong> This can include class lists with student names and class numbers, scanned papers, handwritten answers, grades, feedback and accommodation notes. If you share an online activity, it also stores the name a student types and their answers. Students do not need Lulia accounts.</p>
         <p><strong>Technical information.</strong> Sign-in and activity times, error reports, security logs that may include an IP address, and how much AI processing your account uses.</p>
-        <p><strong>Public examples.</strong> We count visits, example views, enlargements and steps from the sign-up link to onboarding. These counts contain no account or visitor IDs. A time saved in this browser tab connects the sign-up steps for up to 30 minutes.</p>
+        <p><strong>Public examples.</strong> We count visits, example views, enlargements and sign-up steps. When you arrive from a TikTok link or referral, we also count visits and completed registrations from that source. A time saved in this tab connects the steps for up to 30 minutes. These counts contain no account or visitor IDs. We do not send this information to TikTok. We skip these counts when your browser signals Do Not Track or Global Privacy Control.</p>
         <p><strong>Payments.</strong> Lulia is currently free. If paid plans begin, Stripe will process payments, and we will not store your full card number.</p>
       </LegalSection>
 

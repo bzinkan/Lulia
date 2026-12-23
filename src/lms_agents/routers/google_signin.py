@@ -98,7 +98,7 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
 
     login_code = await asyncio.to_thread(
         google_signin.issue_login_code, result.teacher_id, result.email, result.name, origin,
-        request.cookies[_cookie_name()],
+        request.cookies[_cookie_name()], created=result.created,
     )
     # Keep the initiating browser's proof until the dashboard exchanges the code.
     return RedirectResponse(f"{origin}/auth/done#code={login_code}", status_code=302)
@@ -128,4 +128,4 @@ async def exchange(request: Request, req: ExchangeRequest, response: Response):
     if state != "active":
         raise HTTPException(status_code=503, detail="account_status_unavailable")
     return await _session(request, response, login["teacher_id"], login["email"], login["name"],
-                          issued_at=login.get("iat"), idp="google")
+                          issued_at=login.get("iat"), idp="google", created=login.get("created") is True)

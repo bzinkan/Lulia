@@ -1,6 +1,6 @@
 import { formats, lessons } from './lessonSamples.mjs';
 
-const allowed = new Set(['visit', 'register_click', 'register_view', 'onboarding']);
+const allowed = new Set(['visit', 'register_click', 'register_view', 'onboarding', 'tiktok_visit', 'tiktok_signup']);
 for (const { id } of lessons) {
   for (const [format] of formats) {
     allowed.add(`preview.${id}.${format}`);
@@ -17,6 +17,7 @@ export function sampleCounter() {
     count(request) {
       const event = request.headers.get('x-lulia-sample');
       if (total >= 1200 || request.headers.get('sec-fetch-site') !== 'same-origin'
+          || request.headers.get('dnt') === '1' || request.headers.get('sec-gpc') === '1'
           || !allowed.has(event) || request.body) return false;
       counts[event] = (counts[event] || 0) + 1;
       total++;
