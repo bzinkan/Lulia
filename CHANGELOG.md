@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Reader is the default in Settings, imports and grade entry.** Open Chrome Extension to check this profile, install Reader or try six demos. Schools that restrict extensions can open the optional bookmark instructions in Settings. Existing bookmark links, file imports and manual grade review still work.
+- **Reader is the default in Settings, imports and grade entry.** Open Chrome Extension to check this profile, install Reader or try six demos. The guide now opens in its own document so Chrome can verify Reader from the menu, Settings and after sign-in. Schools that restrict extensions can open the optional bookmark instructions in Settings. Existing bookmark links, file imports and manual grade review still work.
 
 - **Lulia Reader 1.7.0 and the Chrome Extension page** (2026-12-23). Signed-in teachers can try six interactive examples before installing Reader or creating a class. The page links to the existing unlisted Store item when enabled. Reader can confirm it is ready in the current Chrome profile with a local status check. No new permissions. The examples use fictional data and leave grades unchanged. Teachers can open **Chrome Extension** below **Library** or from the account menu on pages without a sidebar.
 

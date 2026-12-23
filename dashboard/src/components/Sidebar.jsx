@@ -138,8 +138,10 @@ export default function Sidebar() {
               const isActive = matches.includes(activeHref);
               const mark = menuMark(item.href, today?.waiting, today?.classroom_alerts);
 
+              // Reader 1.7 validates the URL of the document that sent the check.
+              const MenuLink = item.reader ? 'a' : Link;
               return (
-                <Link
+                <MenuLink
                   key={item.href}
                   href={item.href}
                   onClick={() => setOpen(false)}
@@ -205,7 +207,7 @@ export default function Sidebar() {
                       <span className="sr-only">, {mark.label}</span>
                     </span>
                   )}
-                </Link>
+                </MenuLink>
               );
             })}
           </div>

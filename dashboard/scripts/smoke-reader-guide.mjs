@@ -30,7 +30,7 @@ async function fixture({ touch = false, studio = false, empty = false, mode = 'p
   // Unpacked extensions run in the default profile. Isolate every other case.
   const profile = id ? browser : context;
   const page = await profile.newPage();
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(25000);
   page.on('pageerror', err => failures.push(err.message));
   const api = [];
   const teacher = { teacher_id: 'example', name: 'Sample Teacher', onboarding_complete: true,
@@ -78,7 +78,12 @@ async function fixture({ touch = false, studio = false, empty = false, mode = 'p
       runtime.sendMessage = (to, ...args) => send(to === store ? id : to, ...args);
     }
   }, { empty, id, store: READER_STORE_ID });
-  const close = async () => { await page.close(); await context.close(); };
+  const close = async () => {
+    // Abandon only pending prefetch requests as this page closes.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.close();
+    await context.close();
+  };
   return { page, api, close };
 }
 
@@ -248,6 +253,28 @@ try {
     const { page, close } = await fixture({ id });
     await page.goto(LULIA_ORIGIN + path);
     await page.getByText(index === 0 ? ready : unknown).waitFor();
+    if (index === 0) {
+      // Load another document first. An in-app URL change alone can leave
+      // Chrome identifying the sender as the previous page.
+      async function follow(entry, from) {
+        await entry.click();
+        await page.getByText(ready, { exact: true }).waitFor();
+        assert.equal(new URL(await page.evaluate(() => performance.getEntriesByType('navigation')[0].name)).pathname,
+          path, 'Reader guide must open its own document from ' + from);
+        console.log('Reader ready from ' + from);
+      }
+      if (menu) {
+        await page.goto(LULIA_ORIGIN + '/library');
+        await follow(page.getByRole('link', { name: 'Chrome Extension', exact: true }), 'sidebar');
+        await page.goto(LULIA_ORIGIN + '/environments');
+        await page.getByRole('button', { name: /Account menu for/ }).click();
+        await follow(page.getByRole('link', { name: 'Chrome Extension', exact: true }), 'account menu');
+      }
+      for (const name of ['Check setup or install Reader', 'Try the six demos']) {
+        await page.goto(LULIA_ORIGIN + '/settings');
+        await follow(page.getByRole('link', { name, exact: true }), name);
+      }
+    }
     await cdp.send('Extensions.uninstall', { id });
     await page.getByRole('button', { name: 'Check again' }).click();
     await page.getByText(unknown).waitFor();

@@ -8,7 +8,7 @@ import { isAdminRoute, isFullOnlyRoute, isStandaloneRoute, launchReplacement } f
 import { fetchProductMode, isFullProduct } from '@/lib/productMode';
 import { workspaceHome } from '@/lib/studio.mjs';
 import { readerAccessQuery, readerSite } from '@/lib/readerLaunch.mjs';
-import { dashboardReturn, rememberBrowserReturn, rememberReaderGuide } from '@/lib/browserReturn.mjs';
+import { returnToDashboard, rememberBrowserReturn, rememberReaderGuide } from '@/lib/browserReturn.mjs';
 
 /**
  * Decides BOTH what chrome renders and whether the user is allowed on a route.
@@ -98,7 +98,7 @@ export default function ChromeGate({ children }) {
     // Onboarding route: must be authed; bounce out if already done.
     if (isOnboarding) {
       if (!authed) { router.replace('/login'); return; }
-      if (teacher?.onboarding_complete) { router.replace(dashboardReturn(workspaceHome(teacher))); return; }
+      if (teacher?.onboarding_complete) { returnToDashboard(router, workspaceHome(teacher), { replace: true }); return; }
       return;
     }
 
