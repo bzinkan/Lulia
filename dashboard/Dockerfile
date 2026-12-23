@@ -33,8 +33,8 @@ ENV NEXT_PUBLIC_S3_PUBLIC_URL=$NEXT_PUBLIC_S3_PUBLIC_URL
 ARG NEXT_PUBLIC_SUPPORT_EMAIL=""
 ENV NEXT_PUBLIC_SUPPORT_EMAIL=$NEXT_PUBLIC_SUPPORT_EMAIL
 
-# Keep the signed-in guide reachable by URL during Reader's Store review.
-ARG NEXT_PUBLIC_READER_MENU=off
+# Set to off and rebuild to hide the menu while keeping the guide reachable by URL.
+ARG NEXT_PUBLIC_READER_MENU=on
 ENV NEXT_PUBLIC_READER_MENU=$NEXT_PUBLIC_READER_MENU
 
 COPY . .
