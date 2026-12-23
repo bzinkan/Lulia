@@ -123,6 +123,25 @@ test('privacy signals and blocked storage suppress TikTok counts without breakin
   assert.deepEqual(names(), ['visit']);
 });
 
+test('Next.js passes a stream even on an empty POST with a zero content length', () => {
+  const counts = sampleCounter();
+  const request = new Request('https://example.test/sample-events', {
+    method: 'POST', body: new Uint8Array(0),
+    headers: { 'sec-fetch-site': 'same-origin', 'x-lulia-sample': 'tiktok_visit', 'content-length': '0' },
+  });
+  assert.ok(request.body);
+  assert.ok(counts.count(request));
+  request.headers.delete('content-length');
+  assert.equal(counts.count(request), false);
+  request.headers.set('content-length', '4');
+  assert.equal(counts.count(request), false);
+  request.headers.set('content-length', '0');
+  request.headers.set('transfer-encoding', 'chunked');
+  assert.equal(counts.count(request), false);
+  assert.equal(request.bodyUsed, false);
+  assert.deepEqual(counts.flush(), { tiktok_visit: 1 });
+});
+
 test('the aggregate accepts only fixed, same-origin, bodyless events', () => {
   const counts = sampleCounter();
   for (const name of ['tiktok_visit', 'tiktok_signup', 'tiktok_signup.person', 'tiktok_signup?token']) {
