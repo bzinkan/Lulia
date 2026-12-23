@@ -25,6 +25,10 @@
   letter-spacing: -.065em;
 }
 .cabinet-mobilebar, .cabinet-homebar { background: var(--cabinet-peacock) !important; }
+@media (max-width: 480px) {
+  .cabinet-homebar .font-serif, .cabinet-mobilebar .font-serif { font-size: 22px; line-height: 1; }
+  .cabinet-homebar .account-initials + span { display: none; }
+}
 .cabinet-rail-nav > a { color: #c8d9cc !important; }
 .cabinet-rail-nav > div > a { border-radius: 6px; min-height: 42px; }
 .cabinet-rail-nav > div > a:not([aria-current]):hover { background: #214d49; }

@@ -162,6 +162,18 @@ try {
     await page.goto(url);
     return page;
   };
+  // Use the isolated unpacked ID only inside these offline Lulia fixtures.
+  const discovery = await open(lulia + '/chrome-extension#try-reader');
+  const status = () => discovery.evaluate(extension => new Promise(resolve => {
+    chrome.runtime.sendMessage(extension, { type: 'reader-ready' }, reply => {
+      resolve(chrome.runtime.lastError ? null : reply ?? null);
+    });
+  }), id);
+  assert.equal(await status(), true);
+  await discovery.goto(lulia + '/create');
+  assert.equal(await status(), null);
+  await discovery.close();
+
   const click = async page => {
     await page.bringToFront();
     const {targetInfos} = await cdp.send('Target.getTargets', {filter:[{type:'tab'}]});

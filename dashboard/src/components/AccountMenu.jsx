@@ -4,6 +4,8 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { LogOut, ChevronDown } from 'lucide-react';
 import { useAuth } from './AuthContext';
+import BrandMark from './BrandMark';
+import { readerMenuItems } from '../lib/readerDiscovery.mjs';
 
 // Global items + logout. Reachable in BOTH chrome modes: the HomeTopBar (top-right)
 // and the Sidebar footer (inside an environment), so settings/billing are never
@@ -13,6 +15,7 @@ const LINKS = [
   { label: 'Manage classes', href: '/classes', icon: 'classes.png' },
   { label: 'Accommodations', href: '/accommodations', icon: 'accommodations.svg' },
   { label: 'Billing', href: '/billing', icon: 'calculator.png' },
+  ...readerMenuItems,
   { label: 'Settings', href: '/settings', icon: 'settings.png' },
 ];
 
@@ -101,10 +104,10 @@ export default function AccountMenu({ variant = 'topbar', onNavigate }) {
           border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(60,40,20,0.15)',
           zIndex: 60, overflowY: 'auto',
         }}>
-          {links.map(l => (
+          {links.filter(l => !l.reader || !fromSidebar).map(l => (
             <Link key={l.href} href={l.href} onClick={closeForNavigation}
               className={rowClasses} style={{ color: 'var(--text-dark)' }}>
-              <Image src={`/icons/${l.icon}`} width={24} height={24} alt="" />
+              {l.reader ? <BrandMark /> : <Image src={`/icons/${l.icon}`} width={24} height={24} alt="" />}
               {l.label}
             </Link>
           ))}

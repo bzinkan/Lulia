@@ -1,10 +1,16 @@
 # Lulia Reader privacy policy
 
-Updated December 17, 2026. This policy covers the Lulia Reader Chrome extension from Lulia Lesson Lab.
+Updated December 23, 2026. This policy covers the Lulia Reader Chrome extension from Lulia Lesson Lab.
 
 Click Reader on a teaching source, score report or supported IXL, HMH Ed or OptionC page to start. Chrome grants temporary access to the tab you click so the extension can run its packaged reader there. You choose whether to share a school record with your Lulia class or fill a grade in OptionC. Use school information you are authorized to handle.
 
-## What happens when you click
+## Checking Reader and trying examples
+
+When you open or return to the [Chrome Extension page](https://lulialessonlab.com/chrome-extension) in your signed-in Lulia account, or choose **Check again**, that page asks Reader if it is ready in this Chrome profile. Reader 1.7 and later can reply yes. The check stays in your browser and carries no page content, student data, grades or account details. Lulia does not save the result. The check cannot read another tab or collect a selection you made for a class.
+
+The six interactive examples use fictional data and prepared answers. Trying them does not access your clipboard or school sites, upload files, send anything to an AI service or change grades.
+
+## What happens when you click the Reader icon
 
 - **Readings, PDFs and textbook lessons.** On eligible pages, Reader can collect a passage you highlight or article paragraphs you check. You confirm the text and attribution before sending it to Create. Reader can also send a lesson title and identifier. These handoffs use session memory and expire after five minutes. For a PDF, choose the file in Lulia. The service extracts text for preview and uses the pages you confirm. Lulia can send reviewed instructional material to its AI providers and save it with your drafts and class materials. Share only material you are allowed to use and remove student details.
 - **Score support and reteaching.** You can see matched scores below a cutoff you choose without importing grades. This review uses rules in Grades. To make reteaching practice, confirm the skill in your own words. Lulia sends that topic and class learning context for generation. Student names and individual scores stay out of this request.

@@ -1,4 +1,4 @@
-import { rememberBrowserReturn } from './browserReturn.mjs';
+import { rememberBrowserReturn, rememberReaderGuide } from './browserReturn.mjs';
 import { activeSampleRegistration, sampleRegistration } from './sampleEvents.mjs';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -66,6 +66,7 @@ function requireSignIn(path, suspended) {
   if (typeof window === 'undefined') return;
   if (path.startsWith('/api/v1/lulia/browser-')) rememberBrowserReturn('?browser=1');
   if (window.location.pathname === '/dashboard') rememberBrowserReturn(window.location.search);
+  if (window.location.pathname === '/chrome-extension') rememberReaderGuide();
   document.body.hidden = true;
   window.location.replace('/login' + (suspended ? '?google=suspended' : ''));
 }

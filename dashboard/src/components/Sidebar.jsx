@@ -11,6 +11,7 @@ import { useProductMode, isFullProduct } from '../lib/productMode';
 import { useWorksheetLibraryEnabled } from '../lib/worksheetLibrary';
 import { useLulia } from './lulia/LuliaContext';
 import { menuMark } from '../lib/menuMarks.mjs';
+import { readerMenuItems } from '../lib/readerDiscovery.mjs';
 
 // `full: true` marks non-launch surfaces that only appear in "full" product
 // mode. In launch mode (default) they are hidden, not removed. Flip the backend
@@ -31,6 +32,7 @@ const navItems = [
   // Scan & Grade is a button on Grades and in each class folder, so its page lights up Grades.
   { label: 'Grades',      icon: 'check.png',      href: '/grades', match: ['/grades', '/grading'] },
   { label: 'Library',     icon: 'library.png',    href: '/library' },
+  ...readerMenuItems,
   // `flag` marks surfaces gated by a backend feature flag (worksheet_library).
   { label: 'Worksheets',  iconComponent: FileText, href: '/library/worksheets', flag: 'worksheet_library' },
   { label: 'Interactive', icon: 'interactive.png', href: '/interactive', full: true },
@@ -154,7 +156,7 @@ export default function Sidebar() {
                   }
                 >
                   {isActive && <span aria-hidden="true" className="absolute left-0 h-[18px] w-[3px] rounded-full bg-[#2B6158]" />}
-                  {item.icon ? (
+                  {item.reader ? <span className="w-8 flex justify-center"><BrandMark /></span> : item.icon ? (
                     <span
                       className={item.animate === 'printer' ? 'printer-anim' : ''}
                       style={{ width: 32, height: 32, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}

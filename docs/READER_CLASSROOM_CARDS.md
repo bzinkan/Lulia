@@ -1,6 +1,8 @@
 # Reader 1.6 release checks
 
-The seven classroom menus use the ordered registry in `dashboard/src/lib/readerActions.mjs`. The extension runs only on the toolbar click. A visible player is a discovery result. Source review and generation are separate operations. The production Store ID is `mbhfognbencdgpilbniopckpbkcjpfeb`. Keep the separate browser assistant unchanged.
+For Reader 1.7.0, follow the [unlisted rollout and connection checks](LULIA_READER_PILOT.md) and use the classroom checks below for regression testing.
+
+The seven classroom menus use the ordered registry in `dashboard/src/lib/readerActions.mjs`. Reader checks a teaching page when the teacher clicks the toolbar icon. A visible player is a discovery result. Source review and generation are separate operations. The production Store ID is `mbhfognbencdgpilbniopckpbkcjpfeb`. Keep the separate browser assistant unchanged.
 
 ## Page recognition checks
 
@@ -38,5 +40,5 @@ On permitted live pages record separately whether Reader detected the player, fo
 1. Use a draft PR and complete CI. Before any release verify the reviewed commit and passing push CI on the exact merged main commit. Follow [AWS deployment](AWS_DEPLOYMENT_PLAN.md) when authorized. Verify the snapshot, migration, service rollout and smoke results. Reader needs no schema migration.
 2. Verify the dashboard and API before releasing the extension. Keep the existing video switch `LULIA_CREATE_VIDEO` and existing score mode. New source access is off by default. In a test environment set `LULIA_READER_SOURCES=public`, `LULIA_READER_GRADE_SUPPORT=on` and `LULIA_READER_GRADE_FILL=on`. Verify `/api/v1/config` and actual signed-in flows. Check that a disabled switch offers recovery and ordinary class tools remain available. The offline picker only displays packaged actions. Access is checked in Lulia.
 3. Review [privacy disclosures](LULIA_READER_PRIVACY.md), school guidance and Store copy. Submit the tested ZIP to the existing item when authorized. Record source SHA, ZIP SHA-256 and installed version. Run the Store-installed and school checks before making public availability claims.
-4. After checks pass, use public distribution and enable all verified actions for teachers. Set `LULIA_READER_SCORE_TABLE_MODE=public` and the three switches above in `infra/terraform/report_share.json`. Follow normal release checks for the configuration change. Do not widen the separate humanities or browser-assistant pilots.
+4. Keep Store distribution **Unlisted** for the 1.7.0 pilot. The `public` values in `infra/terraform/report_share.json` control Lulia features independently of Chrome Web Store visibility. Do not widen the separate humanities or browser-assistant pilots.
 5. For recovery switch the affected capability off and redeploy the configuration. Disable school filling immediately for an unexpected write. A paused fill prevents new Reader copies. Discard previously copied text. Disable the affected package through managed Chrome if necessary and submit a corrected higher version. Keep file import and the prior workflows available. Monitor aggregate failures by route and action, without storing source text, private URLs or grades.

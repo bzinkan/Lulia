@@ -47,6 +47,27 @@ function setup() {
     expire: () => { now += 600001; } };
 }
 
+test('a status check only replies to the top-level Reader page without using a pending transfer', async () => {
+  const t = setup();
+  await t.click();
+  await t.select();
+  const before = [...t.memory];
+  const page = scoreData.LULIA_ORIGIN + '/chrome-extension';
+  const check = { type: 'reader-ready' };
+  for (const change of [{ id: 'another' }, { frameId: 1 }, { tab: undefined }, { tab: { id: -1 } },
+    { origin: 'https://other.example' }, { url: 'https://other.example/chrome-extension' },
+    { url: url }, { url: page + '/other' }, { url: page + '?query' }, { url: undefined }]) {
+    assert.equal(await t.claim({ url: page, ...change }, check), undefined);
+  }
+  assert.equal(await t.claim({ url: page }, { ...check, id }), undefined);
+  assert.equal(await t.claim({ url: page }, check), true);
+  assert.equal(await t.claim({ url: page + '#try-reader' }, check), true);
+  assert.deepEqual([...t.memory], before);
+  assert.equal(t.opened.length, 1);
+  assert.equal(t.scripts.length, 1);
+  assert.deepEqual(await t.claim(), video);
+});
+
 test('typed handoff discards incidental page data and rejects unsafe fields and malformed tokens', () => {
   assert.deepEqual(videoData.cleanReaderVideo(send.selection), video);
   assert.equal(videoData.readerVideoToken('#reader-video=' + id + '&site=bad'), null);
