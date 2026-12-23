@@ -52,6 +52,9 @@ async function fixture({ touch = false, studio = false, empty = false, mode = 'p
         '/api/v1/auth/me': teacher,
         '/api/v1/auth/providers': { password: true, google: false },
         '/api/v1/classes/': { classes },
+        '/api/v1/bookmark/sites': { sites: { hmh: true, ixl: true, optionc: true } },
+        '/api/v1/textbook/classes/second': { lessons: [], pacing: { lessons: 0, matched: 0 } },
+        '/api/v1/textbook/classes/second/matches': { hmh: [], lessons: [] },
         '/api/v1/config': { product_mode: 'launch', reader_score_table_mode: mode,
           reader_sources_mode: mode, reader_grade_support: true, reader_grade_fill: true },
       };
@@ -86,6 +89,67 @@ async function checkMenu(page) {
   assert.equal(await entry.count(), Number(menu));
   if (menu) assert.equal(await entry.getAttribute('href'), path);
   await page.keyboard.press('Escape');
+}
+
+async function checkReaderSetup() {
+  const { page, api, close } = await fixture();
+  // An existing bookmark, a previous handoff or a supported class must not
+  // replace the normal Reader instructions or start the optional setup.
+  await page.addInitScript(() => {
+    localStorage.setItem('lulia.bookmark', '1');
+    localStorage.setItem('lulia.bookmark.version', '6');
+    for (const job of ['ixl', 'hmh', 'optionc-import', 'optionc-fill']) {
+      localStorage.setItem('lulia.reader.lastMethod.' + job, 'bookmark');
+    }
+  });
+  await page.goto(LULIA_ORIGIN + '/settings');
+  const card = page.getByRole('region', { name: 'Lulia Reader', exact: true });
+  const fallback = card.getByRole('button', { name: /install extensions at your school/ });
+  await fallback.waitFor();
+  assert.equal(await fallback.getAttribute('aria-expanded'), 'false');
+  assert.equal(await card.getByRole('link', { name: /Check setup/ }).getAttribute('href'), path);
+  assert.equal(await card.getByRole('link', { name: /six demos/ }).getAttribute('href'), path + '#try-reader');
+  assert.doesNotMatch(await card.innerText(), /bookmark|not set up/i);
+  assert.equal(api.some(call => call.endsWith('/bookmark/sites')), false);
+  const drag = page.getByTitle('Drag me onto your bookmarks bar');
+  assert.equal(await drag.count(), 0);
+  if (process.env.READER_SCREENSHOTS) await card.screenshot({ path: resolve(process.env.READER_SCREENSHOTS, 'settings-reader.png') });
+  await fallback.press('Enter');
+  await drag.waitFor();
+  await card.getByText('A newer one is ready').waitFor();
+  await page.waitForFunction(() => document.querySelector('#bookmark a[draggable="true"]')?.getAttribute('href')?.startsWith('javascript:'));
+  assert.ok(api.some(call => call.endsWith('/bookmark/sites')));
+  await card.getByRole('button', { name: 'Copy it instead' }).click();
+  assert.ok(await page.evaluate(() => window.copies[0]?.startsWith('javascript:')));
+  await fallback.click();
+  assert.equal(await drag.count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem('lulia.bookmark.version')), '6');
+  await card.getByRole('link', { name: /Check setup/ }).click();
+  await page.getByText(unknown).waitFor();
+  const school = page.getByText('My school manages Chrome.', { exact: false });
+  await school.click();
+  await page.getByRole('link', { name: 'Lulia bookmark', exact: true }).click();
+  await page.waitForURL(LULIA_ORIGIN + '/settings#bookmark');
+  await drag.waitFor();
+  assert.equal(await fallback.getAttribute('aria-expanded'), 'true');
+  await page.reload();
+  await drag.waitFor();
+  await card.getByRole('button', { name: 'Done', exact: true }).click();
+  await card.getByText('Up to date on this computer').waitFor();
+  for (const route of ['/grades/ixl', '/grades/optionc', '/curriculum/hmh']) {
+    await page.goto(LULIA_ORIGIN + route);
+    const setup = page.getByRole('link', { name: /Lulia Reader setup/ });
+    await setup.waitFor();
+    assert.equal(await setup.getAttribute('href'), path);
+    assert.equal(await setup.getAttribute('target'), '_blank');
+    assert.doesNotMatch(await page.locator('body').innerText(), /bookmark|🟧/i, route);
+    await page.getByText('School blocks extensions?', { exact: true }).click();
+    const alternative = page.getByRole('link', { name: 'Lulia bookmark in Settings' });
+    assert.equal(await alternative.getAttribute('href'), '/settings#bookmark');
+    assert.equal(await alternative.getAttribute('target'), '_blank');
+  }
+  await close();
+  console.log('Reader-first Settings, imports, hidden bookmark, legacy links and copy passed');
 }
 
 async function guide(touch) {
@@ -158,6 +222,7 @@ async function guide(touch) {
 }
 
 try {
+  await checkReaderSetup();
   await guide(false);
   await guide(true);
   for (const mode of ['pilot', 'off']) {

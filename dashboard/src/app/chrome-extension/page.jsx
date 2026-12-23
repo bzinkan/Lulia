@@ -128,6 +128,8 @@ function SetupHelp({ config }) {
         <blockquote>{schoolNote}</blockquote>
         <CopyText text={schoolNote}>Copy request for IT</CopyText>
       </>}
+      <p>If your school allows bookmarks that run code, the{' '}
+        <Link href="/settings#bookmark">Lulia bookmark</Link> can help with IXL, HMH Ed and OptionC.</p>
       <p>You can also paste a permitted reading into <strong>Create</strong> or import a CSV or Excel file in <strong>Gradebook</strong>.</p>
     </details>
   </section>;

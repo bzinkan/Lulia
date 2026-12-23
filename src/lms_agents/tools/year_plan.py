@@ -1430,7 +1430,7 @@ def save_hmh_unit(class_id: str, teacher_id: str, unit_key: str, lesson_days: in
         lessons.append({"title": title, "days": days, "standards": own, "hmh_key": lesson["key"],
                         "objective": " ".join(str(lesson.get("i_can") or "").split())[:300] or title})
     if not lessons:
-        raise YearPlanProblem("That HMH unit has no lessons saved yet. Read it with the bookmark first.", 400)
+        raise YearPlanProblem("That HMH unit has no lessons saved yet. Import the lessons from HMH Ed with Lulia Reader first.", 400)
     name = (unit.get("name") or unit_title(unit))[:120]
     grades = sorted({g for lesson in unit.get("lessons") or [] for g in lesson.get("grades") or []
                      if g and str(g) != str(shelf.get("class_grade") or "")})

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import GoogleSettings from '@/components/integrations/GoogleSettings';
 import PasswordSettings from '@/components/PasswordSettings';
-import LuliaBookmark from '@/components/bookmarks/LuliaBookmark';
+import ReaderSetup from '@/components/bookmarks/ReaderSetup';
 import StateSetting from '@/components/settings/StateSetting';
 import ArchivedClasses from '@/components/settings/ArchivedClasses';
 import { useAuth } from '@/components/AuthContext';
@@ -18,7 +18,7 @@ import { integrationError } from '@/lib/integrationHandoff.mjs';
  * Settings: who is signed in, and the Google connections when the server has them
  * switched on. Connecting happens where it is used (Save to Google Drive, Make a
  * Google Form, Send to Classroom); this page lists what is connected and lets the
- * teacher disconnect it. The newest 🟧 Lulia bookmark is here to drag (Phase 116).
+ * teacher disconnect it. Reader setup includes an optional school fallback.
  * The teacher changes their state here and restores an archived class (Phase 141).
  */
 export default function SettingsPage() {
@@ -78,6 +78,7 @@ export default function SettingsPage() {
           </div>
         </dl>
       </section>
+      <ReaderSetup />
       {activeClass && (
         <section className="mb-6 rounded-card border border-gray-200 bg-white p-6" aria-labelledby="worksheet-heading">
           <h2 id="worksheet-heading" className="font-serif text-xl text-gray-900">Worksheets and slides for {activeClass.name}</h2>
@@ -92,7 +93,6 @@ export default function SettingsPage() {
         </section>
       )}
       <ArchivedClasses />
-      <LuliaBookmark />
       <PasswordSettings />
       <GoogleSettings />
       {(legacyConnected || legacyNotice) && (

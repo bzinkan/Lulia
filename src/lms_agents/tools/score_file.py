@@ -682,7 +682,7 @@ def _read(rows: list[list[str]], where: dict, filename: str, score_column: Optio
                     raise ValueError("assignment title")
                 due = day_of(written_date)
             except (TypeError, ValueError, AttributeError) as exc:
-                raise FileProblem("Lulia couldn't read the assignment details. Click the OptionC bookmark again.") from exc
+                raise FileProblem("Lulia couldn't read the assignment details. Reopen the gradebook in OptionC and try the import again.") from exc
             if type(points) in (int, float) and 0 < points <= MAX_POINTS:
                 found.update(out_of=points, sure=True, worth=points)
             elif found["plain"]:

@@ -5,11 +5,12 @@ import Link from 'next/link';
 import { useAuth } from '@/components/AuthContext';
 import OptionCNames from '@/components/gradebook/OptionCNames';
 import ReaderGradeReview from '@/components/gradebook/ReaderGradeReview';
+import { ReaderHelp } from '@/components/bookmarks/ReaderSetup';
 import { recordReaderLaunch } from '@/lib/readerLaunch.mjs';
 import { OPTIONC_NONCE, OPTIONC_READY, optioncCsv, optioncMessage } from '@/lib/optioncImport.mjs';
 import { optioncNames } from '@/lib/optioncNames.mjs';
 
-// What the 🟧 Lulia bookmark brings from OptionC: a class gradebook's scores to review, or, from an assignment's grades
+// What Lulia receives from OptionC: a class gradebook's scores to review, or, from an assignment's grades
 // page, the names it could not find there, for Lulia to check their spelling (components/gradebook/OptionCNames).
 export default function OptionCImportPage() {
   const { teacher } = useAuth();
@@ -58,6 +59,7 @@ function OptionCReview({ teacher }) {
     };
   }, [teacher?.onboarding_complete]);
 
+  // The score-file parser uses this filename to recognize the OptionC format for both launch methods.
   const file = useMemo(() => report
     ? new File([optioncCsv(report)], 'OptionC bookmark grades.csv', { type: 'text/csv' }) : null, [report]);
 
@@ -96,12 +98,15 @@ function OptionCReview({ teacher }) {
           {attempted && <p role="status">Lulia is still waiting for OptionC. Return to the same OptionC page and try again.</p>}
           <ol className="ml-5 list-decimal space-y-2">
             <li>Open the OptionC gradebook. Choose <strong>All Assignments</strong> and one class, then click <strong>Go</strong>.</li>
-            <li>When the scores appear, click <strong>Lulia Reader</strong> in Chrome to review them in Lulia.</li>
+            <li>When the scores appear, click <strong>Lulia Reader</strong> in Chrome and choose <strong>Review in Lulia</strong>.</li>
             <li>Check the class in Lulia and click <strong>Review scores</strong>. Check the assignments and names before importing.</li>
           </ol>
           <p>To use a file instead, export that view to Excel. In your <Link href="/grades?view=gradebook"
-            className="font-bold text-[var(--coral)] underline">Lulia gradebook</Link>, choose <strong>Import scores from a file</strong>.</p>
-          <Link href="/settings#bookmark" className="font-bold text-[var(--coral)] underline">Set up the bookmark for other OptionC views</Link>
+            className="font-bold text-[var(--coral)] underline">Lulia gradebook</Link>, choose <strong>Import scores</strong>.</p>
+          <ReaderHelp>
+            <p>If the student list scrolls separately from the assignments, use the Excel export above.
+              For a single class table, click the Lulia bookmark once the scores appear.</p>
+          </ReaderHelp>
         </div>
       )}
     </div>

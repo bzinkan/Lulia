@@ -11,9 +11,8 @@ import { Check, ClipboardCopy, Download, FileUp, Loader2, X } from 'lucide-react
 import { apiFetch, apiRequest } from '@/lib/api';
 import { useClassContext } from '@/components/ClassContext';
 import { BOOKMARK_NAME, scoresForBookmark } from '@/lib/schoolFill.mjs';
-import BookmarkDragHint from '@/components/bookmarks/BookmarkDragHint';
-import { NewestBookmarkLink } from '@/components/bookmarks/LuliaBookmark';
-import { LULIA_BOOKMARK_VERSION, bookmarkHere, keepBookmark, luliaBookmarkHref } from '@/lib/luliaBookmark.mjs';
+import { ReaderHelp } from '@/components/bookmarks/ReaderSetup';
+import { LULIA_BOOKMARK_VERSION } from '@/lib/luliaBookmark.mjs';
 
 const input = 'w-full px-3 py-2 rounded-xl text-[13px] outline-none';
 const inputStyle = { border: '1px solid var(--border)', background: 'white', color: 'var(--text-dark)' };
@@ -66,56 +65,6 @@ function Lines({ rows }) {
         ))}
       </tbody>
     </table>
-  );
-}
-
-// The 🟧 Lulia Fill bookmark, dragged to the bookmarks bar once. Its address is code, which React will not put in an
-// href itself, so it is set on the element after it is drawn. Once the teacher says it is on the bar, this browser
-// remembers it and the setup folds away to one line.
-
-function BookmarkSteps({ short, readerEnabled = false }) {
-  const copyLabel = readerEnabled ? 'Copy for Reader' : 'Copy for the bookmark';
-  const link = useRef(null);
-  const [ready, setReady] = useState(false);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => { setReady(bookmarkHere(window.localStorage).onBar); }, []);
-  useEffect(() => { link.current?.setAttribute('href', luliaBookmarkHref(window.location.origin)); }, [ready]);
-  const keep = (value) => { setReady(value); keepBookmark(window.localStorage, value); };
-  async function copyBookmark() {
-    try { await navigator.clipboard.writeText(luliaBookmarkHref(window.location.origin)); setCopied(true); } catch { setCopied(false); }
-  }
-  if (ready) {
-    return (
-      <p className="text-[12.5px] mb-3" style={{ color: 'var(--text-mid)' }}>
-        Press <b>{copyLabel}</b>, then click <b>{BOOKMARK_NAME}</b> on {short}&apos;s grades page. <NewestBookmarkLink />{' '}
-        <button type="button" onClick={() => keep(false)} className="font-bold underline" style={{ color: 'var(--text-light)' }}>Set it up again</button>
-      </p>
-    );
-  }
-  return (
-    <div className="rounded-xl p-3 mb-3 text-[12.5px]" style={{ background: 'white', border: '2px solid var(--coral)', color: 'var(--text-mid)' }}>
-      <p className="font-extrabold mb-1.5" style={{ color: 'var(--text-dark)' }}>One click in {short}</p>
-      <BookmarkDragHint name={BOOKMARK_NAME} />
-      <ol className="list-decimal ml-5 space-y-1">
-        <li>Once: show your bookmarks bar (Ctrl+Shift+B), then drag this button onto it.{' '}
-          <a ref={link} onClick={(e) => e.preventDefault()} draggable
-            className="inline-block px-2.5 py-1 rounded-lg text-[12px] font-extrabold cursor-grab align-middle"
-            style={{ background: 'var(--coral)', color: 'white' }}>{BOOKMARK_NAME}</a>
-          <span className="block text-[11.5px] mt-0.5" style={{ color: 'var(--text-light)' }}>
-            Already have 🟧 Lulia Fill? Right-click it on your bar and choose Delete: 🟧 Lulia fills grades and reads IXL.
-            No bookmarks bar? Press Ctrl+Shift+B. Dragging does not work?{' '}
-            <button type="button" onClick={copyBookmark} className="font-bold underline" style={{ color: 'var(--text-mid)' }}>Copy the bookmark</button>
-            {copied ? <>, then press Ctrl+Shift+O, choose ⋮ › Add new bookmark, name it {BOOKMARK_NAME} and paste it as the URL.</> : '.'}
-          </span></li>
-        <li>Press <b>{copyLabel}</b> below.</li>
-        <li>In {short}, open this assignment&apos;s grades page and click <b>{BOOKMARK_NAME}</b>. Check the yellow boxes, then press Save Grades.</li>
-      </ol>
-      <p className="text-[11.5px] mt-2" style={{ color: 'var(--text-light)' }}>
-        You only do this once: after your first copy, Lulia shows just a one-line reminder here on this computer.{' '}
-        If clicking it does nothing, your school&apos;s Chrome may block bookmarks like this one. Where your school allows it, use it
-        in a personal Chrome profile; otherwise type the scores from the list below.
-      </p>
-    </div>
   );
 }
 
@@ -244,8 +193,8 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
     setBusy(false);
   }
 
-  // For the 🟧 Lulia Fill bookmark: each student's name and score, which the bookmark matches on the gradebook page.
-  async function copyForBookmark() {
+  // Both routes use the same reviewed payload. The server controls Reader eligibility even when using the fallback.
+  async function copyScores(via) {
     setBusy(true); setError(null);
     try {
       const cls = (classes || []).find((c) => c.class_id === classId);
@@ -262,10 +211,8 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
         return;
       }
       await navigator.clipboard.writeText(copy);
-      // Copy for Reader does not mean the teacher installed the bookmark.
-      if (!readerEnabled && !bookmarkHere(window.localStorage).onBar) keepBookmark(window.localStorage, true);
       await apiFetch(`${columnPath}/sent`, { method: 'POST', body: JSON.stringify({ route: 'copy' }) });
-      onToast(readerEnabled ? `Copied ${preview.sending} ${preview.sending === 1 ? 'score' : 'scores'}. Open the assignment in OptionC, click Lulia Reader, choose Fill grades and paste to review.`
+      onToast(via === 'reader' ? `Copied ${preview.sending} ${preview.sending === 1 ? 'score' : 'scores'}. Open the assignment in OptionC, click Lulia Reader, choose Fill grades and paste to review.`
         : `Copied ${preview.sending} scores. In ${preview.short}, open the assignment's grades page and click ${BOOKMARK_NAME}.`);
       await loadPreview();
     } catch (e) { setError(e?.name === 'NotAllowedError' ? 'Your browser would not copy. Try again.' : problem(e)); }
@@ -418,21 +365,32 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
                   {preview.last_sent.changed ? ` ${preview.last_sent.changed} ${preview.last_sent.changed === 1 ? 'score has' : 'scores have'} changed since.` : ' Nothing has changed since.'}
                 </p>
               )}
-              {preview.bookmark && (readerEnabled ? (
+              {preview.bookmark && (
                 <div className="my-3 rounded-xl bg-[var(--cream)] p-3 text-sm">
                   <p className="font-bold">{preview.class?.name} · {preview.column.title}</p>
-                  <p className="mt-1">
-                    Choose <strong>Copy for Reader</strong>. Open this assignment in OptionC, click Lulia Reader,
-                    choose <strong>Fill grades</strong> and paste your scores with Ctrl+V or ⌘V. Review the class and assignment, then select any existing scores you want
-                    to replace. Only you press <strong>Save Grades</strong> in OptionC.
-                  </p>
-                  <details className="mt-2">
-                    <summary className="cursor-pointer font-bold underline">Use the Lulia bookmark instead</summary>
-                    <BookmarkSteps short={preview.short} readerEnabled />
-                  </details>
+                  {readerEnabled ? (
+                    <ol className="my-2 ml-5 list-decimal space-y-1">
+                      <li>Choose <strong>Copy for Reader</strong> below.</li>
+                      <li>Open this assignment in OptionC. Click <strong>Lulia Reader</strong> in Chrome and choose <strong>Fill grades</strong>.</li>
+                      <li>Paste the scores with Ctrl+V or ⌘V and choose <strong>Preview grades</strong>.</li>
+                      <li>Check the class, assignment and names. Select any existing grades to replace, then choose <strong>Apply selected scores</strong>.</li>
+                      <li>Review the filled scores before you press <strong>Save Grades</strong> in OptionC.</li>
+                    </ol>
+                  ) : (
+                    <p className="my-2">Reader grade filling is unavailable. Enter the scores below in {preview.short} and review them before saving.</p>
+                  )}
+                  <ReaderHelp>
+                    <p className="my-2">
+                      Once the bookmark is set up, copy the scores here. Open the assignment in {preview.short} and click <strong>{BOOKMARK_NAME}</strong> on your bookmarks bar.
+                      Paste if needed, then choose <strong>Fill the Points boxes</strong>. Check the highlighted scores before you press <strong>Save Grades</strong>.
+                    </p>
+                    <button type="button" disabled={busy || !preview.sending} onClick={() => copyScores('bookmark')} className={pill} style={quiet}>
+                      <ClipboardCopy className="w-4 h-4" /> Copy for the bookmark
+                    </button>
+                  </ReaderHelp>
                 </div>
-              ) : <BookmarkSteps short={preview.short} />)}
-              {!preview.file && <p className="text-[12.5px] mb-2 font-bold" style={{ color: 'var(--text-dark)' }}>
+              )}
+              {!preview.file && (!preview.bookmark || readerEnabled) && <p className="text-[12.5px] mb-2 font-bold" style={{ color: 'var(--text-dark)' }}>
                 {preview.bookmark ? 'Or type' : 'Type'} these down the column in {preview.short}, in this order.</p>}
               <Lines rows={preview.rows} />
               {!preview.bookmark && preview.tips?.length > 0 && (
@@ -470,8 +428,8 @@ export default function SchoolSendModal({ classId, column, onClose, onToast }) {
             {preview.file && preview.numbers && <button type="button" disabled={busy || !preview.sending} onClick={downloadMade}
               className={preview.own_file ? pill : primary} style={preview.own_file ? quiet : undefined}>
               <Download className="w-4 h-4" /> {preview.own_file ? 'Or download a file Lulia makes' : `Download the file for ${preview.short}`}</button>}
-            {preview.bookmark && <button type="button" disabled={busy || !preview.sending} onClick={copyForBookmark} className={primary}>
-              <ClipboardCopy className="w-4 h-4" /> {readerEnabled ? 'Copy for Reader' : 'Copy for the bookmark'}</button>}
+            {preview.bookmark && readerEnabled && <button type="button" disabled={busy || !preview.sending} onClick={() => copyScores('reader')} className={primary}>
+              <ClipboardCopy className="w-4 h-4" /> Copy for Reader</button>}
             <button type="button" disabled={busy || !preview.sending} onClick={copy} className={pill} style={quiet}
               title="For a spreadsheet. Most gradebook pages put a pasted column into one box.">
               <ClipboardCopy className="w-4 h-4" /> Copy for a spreadsheet</button>

@@ -60,7 +60,7 @@ export default function OptionCNames({ handed, nonce, reply }) {
       setDone(agreed);
       lulia?.refresh?.();
     } catch (e) {
-      setError(e?.message === 'changed' ? 'The class list changed while this was open. Click the bookmark in OptionC again.'
+      setError(e?.message === 'changed' ? 'The class list changed. Open the assignment in OptionC and check the names again.'
         : plainError(e, "Lulia couldn't save the class list. Nothing was changed."));
     }
     setSaving(false);
@@ -75,8 +75,7 @@ export default function OptionCNames({ handed, nonce, reply }) {
           Their papers and grades are still theirs.
         </p>
         <p>
-          Go back to your OptionC tab: {done.length === 1 ? 'that score is' : 'those scores are'} filled in, shaded yellow.
-          Check {done.length === 1 ? 'it' : 'them'}, then press <strong>Save Grades</strong>.
+          Return to the assignment in OptionC. Check the highlighted scores and enter any missing ones before you press <strong>Save Grades</strong>.
         </p>
         <Link href={`/classes/${classId}?tab=students`} className="inline-block font-bold text-[var(--coral)] underline">Open the class list</Link>
       </div>
