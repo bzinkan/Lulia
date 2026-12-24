@@ -52,6 +52,11 @@ async function fixture({ touch = false, studio = false, empty = false, mode = 'p
         '/api/v1/auth/me': teacher,
         '/api/v1/auth/providers': { password: true, google: false },
         '/api/v1/classes/': { classes },
+        '/api/v1/product-feedback': {
+          kinds: [{ id: 'question', label: 'A question' }],
+          areas: [{ id: 'grades', label: 'Grades and the gradebook' }],
+          max_message: 2000, left_today: 10, items: [],
+        },
         '/api/v1/bookmark/sites': { sites: { hmh: true, ixl: true, optionc: true } },
         '/api/v1/textbook/classes/second': { lessons: [], pacing: { lessons: 0, matched: 0 } },
         '/api/v1/textbook/classes/second/matches': { hmh: [], lessons: [] },
