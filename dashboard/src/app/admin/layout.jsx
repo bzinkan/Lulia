@@ -6,15 +6,17 @@ import { Shield } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { adminFetch, openAdminSession } from '@/lib/admin';
+import { FEEDBACK_CHANGED } from '@/lib/productFeedback.mjs';
 import GoogleButton from '@/components/GoogleButton';
 import { Card, Loading } from '@/components/admin/AdminUI';
 
 const adminNav = [
   { label: 'Today', href: '/admin' },
-  { label: 'Sign-ups', href: '/admin/signups', badge: true },
+  { label: 'Sign-ups', href: '/admin/signups', badge: 'signups' },
   { label: 'Teachers', href: '/admin/teachers' },
   { label: 'Costs', href: '/admin/costs' },
   { label: 'Errors', href: '/admin/errors' },
+  { label: 'Feedback', href: '/admin/feedback', badge: 'feedback' },
   { label: 'Reports', href: '/admin/support' },
   { label: 'Health', href: '/admin/health' },
   { label: 'Audit', href: '/admin/audit' },
@@ -44,7 +46,7 @@ export default function AdminLayout({ children }) {
   const pathname = usePathname();
   const { logout } = useAuth();
   const [door, setDoor] = useState({ checking: true });
-  const [waiting, setWaiting] = useState(0);
+  const [waiting, setWaiting] = useState({ signups: 0, feedback: 0 });     // what each badge counts
 
   useEffect(() => {
     let active = true;
@@ -66,8 +68,15 @@ export default function AdminLayout({ children }) {
   useEffect(() => {
     if (!door.open) return;
     adminFetch('/api/v1/admin/signups?status=pending&limit=1')
-      .then((d) => setWaiting(d.counts?.pending || 0))
+      .then((d) => setWaiting((w) => ({ ...w, signups: d.counts?.pending || 0 })))
       .catch(() => {});
+    // The Feedback page says when a message was answered or closed, so its count follows without a reload.
+    const countFeedback = () => adminFetch('/api/v1/admin/product-feedback/waiting')
+      .then((d) => setWaiting((w) => ({ ...w, feedback: d.waiting || 0 })))
+      .catch(() => {});
+    countFeedback();
+    window.addEventListener(FEEDBACK_CHANGED, countFeedback);
+    return () => window.removeEventListener(FEEDBACK_CHANGED, countFeedback);
   }, [door.open, pathname]);
 
   return (
@@ -92,9 +101,9 @@ export default function AdminLayout({ children }) {
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-bold whitespace-nowrap"
                   style={active ? { background: 'var(--coral)', color: '#fff' } : { color: 'rgba(255,255,255,0.72)' }}>
                   {item.label}
-                  {item.badge && waiting > 0 && (
+                  {item.badge && waiting[item.badge] > 0 && (
                     <span className="text-[11px] min-w-5 text-center px-1 rounded-full"
-                      style={{ background: 'var(--mustard)', color: 'var(--text-dark)' }}>{waiting}</span>
+                      style={{ background: 'var(--mustard)', color: 'var(--text-dark)' }}>{waiting[item.badge]}</span>
                   )}
                 </Link>
               );

@@ -8,6 +8,7 @@ import PasswordSettings from '@/components/PasswordSettings';
 import ReaderSetup from '@/components/bookmarks/ReaderSetup';
 import StateSetting from '@/components/settings/StateSetting';
 import ArchivedClasses from '@/components/settings/ArchivedClasses';
+import FeedbackCard from '@/components/settings/FeedbackCard';
 import { useAuth } from '@/components/AuthContext';
 import { ClassPrintSize, ClassWorksheetColumns, ClassSlideIntro, ClassSlideSpace } from '@/components/ClassAnswerSpace';
 import { useClassContext } from '@/components/ClassContext';
@@ -19,7 +20,8 @@ import { integrationError } from '@/lib/integrationHandoff.mjs';
  * switched on. Connecting happens where it is used (Save to Google Drive, Make a
  * Google Form, Send to Classroom); this page lists what is connected and lets the
  * teacher disconnect it. Reader setup includes an optional school fallback.
- * The teacher changes their state here and restores an archived class (Phase 141).
+ * The teacher changes their state here and restores an archived class (Phase 141),
+ * and tells Lulia what to fix or add on the Feedback card (Phase 209).
  */
 export default function SettingsPage() {
   const { teacher } = useAuth();
@@ -78,6 +80,7 @@ export default function SettingsPage() {
           </div>
         </dl>
       </section>
+      <FeedbackCard />
       <ReaderSetup />
       {activeClass && (
         <section className="mb-6 rounded-card border border-gray-200 bg-white p-6" aria-labelledby="worksheet-heading">

@@ -1076,6 +1076,7 @@ CREATE TABLE support_tickets (
     status VARCHAR DEFAULT 'open',
     priority VARCHAR DEFAULT 'medium',
     category VARCHAR DEFAULT 'other',
+    details JSONB NOT NULL DEFAULT '{}',  -- feedback: its kind, the part of Lulia, what the teacher teaches
     assigned_to VARCHAR,
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW(),

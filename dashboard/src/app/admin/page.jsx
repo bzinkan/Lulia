@@ -103,6 +103,10 @@ export default function AdminToday() {
           <Row label="Different kinds" value={errors.kinds_24h} />
           <Row label="Papers awaiting review" value={papers.waiting_review} />
           <Row label="Suspended teachers" value={teachers.suspended} />
+          <Row label="Feedback to read" value={data.feedback_waiting ?? 0} />
+          {data.feedback_waiting > 0 && (
+            <Link href="/admin/feedback" className="block mt-2 text-sm font-bold" style={{ color: 'var(--coral)' }}>Read feedback ›</Link>
+          )}
           {errors.errors_24h > 0 && (
             <Link href="/admin/errors" className="block mt-2 text-sm font-bold" style={{ color: 'var(--coral)' }}>Open errors ›</Link>
           )}

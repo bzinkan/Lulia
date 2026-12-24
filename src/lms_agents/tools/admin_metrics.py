@@ -97,6 +97,8 @@ def today_snapshot(conn) -> dict:
               FROM system_errors WHERE created_at > NOW() - INTERVAL '24 hours'"""
     )
     errors = dict(cur.fetchone())
+    cur.execute("SELECT COUNT(*) AS n FROM support_tickets WHERE category = 'feedback' AND status = 'open'")
+    feedback_waiting = cur.fetchone()["n"]
     signups_open = signups_are_open(cur)
     cur.close()
     return {
@@ -108,6 +110,7 @@ def today_snapshot(conn) -> dict:
         "ai_spend_24h": _money(spend["spend_24h"]),
         "ai_spend_month": _money(spend["spend_month"]),
         "errors": errors,
+        "feedback_waiting": feedback_waiting,
     }
 
 
