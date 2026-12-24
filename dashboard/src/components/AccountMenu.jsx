@@ -105,13 +105,16 @@ export default function AccountMenu({ variant = 'topbar', onNavigate }) {
           border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(60,40,20,0.15)',
           zIndex: 60, overflowY: 'auto',
         }}>
-          {links.filter(l => !l.reader || !fromSidebar).map(l => (
-            <Link key={l.href} href={l.href} onClick={closeForNavigation}
-              className={rowClasses} style={{ color: 'var(--text-dark)' }}>
-              {l.reader ? <BrandMark /> : <Image src={`/icons/${l.icon}`} width={24} height={24} alt="" />}
-              {l.label}
-            </Link>
-          ))}
+          {links.filter(l => !l.reader || !fromSidebar).map(l => {
+            const MenuLink = l.reader ? 'a' : Link;
+            return (
+              <MenuLink key={l.href} href={l.href} onClick={closeForNavigation}
+                className={rowClasses} style={{ color: 'var(--text-dark)' }}>
+                {l.reader ? <BrandMark /> : <Image src={`/icons/${l.icon}`} width={24} height={24} alt="" />}
+                {l.label}
+              </MenuLink>
+            );
+          })}
           <hr className="my-1 border-[var(--border)]" />
           <button type="button" onClick={handleLogout} className={rowClasses} style={{ color: 'var(--action-terracotta)' }}>
             <span className="w-6 h-6 flex items-center justify-center"><LogOut className="w-4 h-4" aria-hidden="true" /></span>

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
-import { dashboardReturn } from '@/lib/browserReturn.mjs';
+import { returnToDashboard } from '@/lib/browserReturn.mjs';
 import { workspaceHome } from '@/lib/studio.mjs';
 import AuthCard, { Field, FormError, Notice, SubmitButton, apiDetail, apiStatus, linkStyle } from '@/components/AuthCard';
 
@@ -56,7 +56,8 @@ export default function ResetPasswordPage() {
       });
 
       const me = await refresh();
-      router.replace(me?.onboarding_complete ? dashboardReturn(workspaceHome(me)) : '/onboarding');
+      if (me?.onboarding_complete) returnToDashboard(router, workspaceHome(me), { replace: true });
+      else router.replace('/onboarding');
     } catch (err) {
       if (apiStatus(err) === 410) { setState('expired'); return; }
       setError(apiDetail(err, "We couldn't save that password. Please try again."));
