@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthContext';
 import { workspaceHome } from '@/lib/studio.mjs';
-import { dashboardReturn } from '@/lib/browserReturn.mjs';
+import { returnToDashboard } from '@/lib/browserReturn.mjs';
 
 /** Google sent the browser here with a one-time code in the URL fragment. */
 export default function GoogleSignInDone() {
@@ -30,8 +30,9 @@ export default function GoogleSignInDone() {
         });
 
         const me = await refresh();
-        if (me?.is_super_admin) router.replace(dashboardReturn('/admin'));
-        else router.replace(me?.onboarding_complete ? dashboardReturn(workspaceHome(me)) : '/onboarding');
+        if (me?.is_super_admin) returnToDashboard(router, '/admin', { replace: true });
+        else if (me?.onboarding_complete) returnToDashboard(router, workspaceHome(me), { replace: true });
+        else router.replace('/onboarding');
       } catch (err) {
         const suspended = String(err?.message || '').includes('account_suspended');
         router.replace(`/login?google=${suspended ? 'suspended' : 'error'}`);

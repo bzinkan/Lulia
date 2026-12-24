@@ -35,3 +35,14 @@ export function dashboardReturn(fallback = '/dashboard', store = window.sessionS
   } catch {}
   return fallback;
 }
+
+// Reader checks the sending document, so a client-side route change from
+// sign-in or onboarding cannot establish the guide's identity in Chrome.
+export function returnToDashboard(router, fallback, { replace = false } = {}) {
+  const href = dashboardReturn(fallback);
+  if (href === '/chrome-extension') {
+    if (replace) window.location.replace(href);
+    else window.location.assign(href);
+  } else if (replace) router.replace(href);
+  else router.push(href);
+}
