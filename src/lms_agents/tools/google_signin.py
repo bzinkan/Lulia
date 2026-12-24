@@ -153,10 +153,13 @@ def _login_key(code: str, browser_secret: str) -> str:
     return _CODE_PREFIX + _digest(browser_secret + ":" + code)
 
 
-def issue_login_code(teacher_id: str, email: str, name: str, origin: str, browser_secret: str) -> str:
+def issue_login_code(teacher_id: str, email: str, name: str, origin: str, browser_secret: str,
+                     *, created: bool = False) -> str:
     code = secrets.token_urlsafe(32)
-    payload = json.dumps({"teacher_id": teacher_id, "email": email, "name": name, "origin": origin, "iat": time.time()})
-    get_redis().setex(_login_key(code, browser_secret), CODE_SECONDS, payload)
+    payload = {"teacher_id": teacher_id, "email": email, "name": name, "origin": origin, "iat": time.time()}
+    if created:
+        payload["created"] = True
+    get_redis().setex(_login_key(code, browser_secret), CODE_SECONDS, json.dumps(payload))
     return code
 
 

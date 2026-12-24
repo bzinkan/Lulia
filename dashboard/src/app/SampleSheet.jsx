@@ -5,7 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowRight, BookOpen, ChevronLeft, ChevronRight, FileText, ZoomIn, X } from 'lucide-react';
 import { formats, lessons, nextTab, sampleDescription } from '@/lib/lessonSamples.mjs';
-import { logSample, startRegistration } from '@/lib/sampleEvents.mjs';
+import { logSample, recordLanding, startRegistration } from '@/lib/sampleEvents.mjs';
 import SamplePage from './SamplePage';
 import styles from './Samples.module.css';
 
@@ -30,7 +30,7 @@ export default function SampleSheet() {
   const description = sampleDescription(lesson, format, slide);
 
   useEffect(() => {
-    logSample('visit');
+    recordLanding();
   }, []);
 
   function choose(nextBand, nextView) {

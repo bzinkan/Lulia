@@ -166,12 +166,31 @@ def test_full_sign_in_issues_a_session_without_a_token_in_the_url(client, google
     other.close()
     exchanged = client.post("/api/v1/auth/google/exchange", json={"code": code})
     assert exchanged.status_code == 200
+    assert exchanged.json()["new_teacher"] is True
     token = exchanged.json()["access_token"]
     from src.lms_agents.tools.auth import _jwt_secret, JWT_ALG
     assert jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALG])["idp"] == "google"
     me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200 and me.json()["email"] == email
     assert client.post("/api/v1/auth/google/exchange", json={"code": code}).status_code == 401, "codes work once"
+
+
+def test_dashboard_signup_signal_only_on_the_creating_exchange(client, google_on, people, monkeypatch):
+    client.headers.update({"Origin": SITE, "X-Lulia-Client": "dashboard"})
+    monkeypatch.setenv("SIGNUPS_OPEN", "true")
+
+    def exchange(claims):
+        back, _ = complete_round_trip(client, monkeypatch, claims)
+        code = back.headers["location"].split("#code=")[1]
+        response = client.post("/api/v1/auth/google/exchange", json={"code": code})
+        assert response.status_code == 200 and "access_token" not in response.json()
+        return response.json()
+
+    teacher = good_claims(email=people(), sub=uuid4().hex)
+    assert exchange(teacher)["new_teacher"] is True
+    assert "new_teacher" not in exchange(teacher)  # Still hasn't completed onboarding.
+    owner = good_claims(email=ADMIN, sub=uuid4().hex, hd="pilot-school.example")
+    assert "new_teacher" not in exchange(owner)
 
 
 def test_state_cannot_be_replayed_or_used_by_another_browser(client, google_on, people, monkeypatch):
@@ -282,7 +301,14 @@ def test_password_sign_up_follows_the_same_rules(client, google_on, people, monk
 
     monkeypatch.setenv("SIGNUPS_OPEN", "true")
     opened = people()
-    assert client.post("/api/v1/auth/register", json={**body, "email": opened}).status_code == 200
+    registered = client.post("/api/v1/auth/register", json={**body, "email": opened})
+    assert registered.status_code == 200 and registered.json()["new_teacher"] is True
+    login = client.post("/api/v1/auth/login", json={"email": opened, "password": body["password"]})
+    assert login.status_code == 200 and "new_teacher" not in login.json()
+    owner = people("owner")
+    monkeypatch.setenv("SUPER_ADMIN_EMAILS", owner)
+    registered_owner = client.post("/api/v1/auth/register", json={**body, "email": owner})
+    assert registered_owner.status_code == 200 and "new_teacher" not in registered_owner.json()
     declined = people()
     query_one("INSERT INTO signup_requests (email, status) VALUES (%s, 'declined') RETURNING 1", (declined,))
     assert client.post("/api/v1/auth/register", json={**body, "email": declined}).status_code == 403
@@ -300,8 +326,29 @@ def test_linking_a_password_account_removes_the_password(google_on, people):
     teacher_id = make_password_teacher(email)
     result = sign_in(identity(email))
     assert result.status == "ok" and result.teacher_id == teacher_id
+    assert not result.created
     row = query_one("SELECT password_hash, auth_provider, google_sub FROM teachers WHERE teacher_id = %s", (teacher_id,))
     assert row[0] is None and row[1] == "google" and row[2]
+
+
+def test_concurrent_google_insert_counts_only_the_winner(google_on, people, monkeypatch):
+    from src.lms_agents.tools import signup_access
+
+    monkeypatch.setenv("SIGNUPS_OPEN", "true")
+    create = signup_access._create_teacher
+
+    def insert_elsewhere_first(cur, person, email):
+        # A second transaction commits between the initial lookup and the conflict-safe insert.
+        query_one(
+            """INSERT INTO teachers (teacher_id, email, name, auth_provider, google_sub)
+               VALUES (%s, %s, 'Teacher', 'google', %s) RETURNING teacher_id""",
+            (str(uuid4()), email, person.sub),
+        )
+        return create(cur, person, email)
+
+    monkeypatch.setattr(signup_access, "_create_teacher", insert_elsewhere_first)
+    result = sign_in(identity(people()))
+    assert result.status == "ok" and not result.created
 
 
 def test_a_second_google_identity_cannot_take_an_account(google_on, people):

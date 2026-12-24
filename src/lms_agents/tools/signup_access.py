@@ -47,6 +47,7 @@ class SignInResult:
     teacher_id: str | None = None
     email: str | None = None
     name: str | None = None
+    created: bool = False
 
 
 def normalize_email(email: str | None) -> str:
@@ -107,10 +108,10 @@ def set_signups_open(conn, is_open: bool, admin_email: str) -> None:
     cur.close()
 
 
-def _finish(row: dict) -> SignInResult:
+def _finish(row: dict, *, created: bool = False) -> SignInResult:
     if row["account_status"] != "active":
         return SignInResult("suspended", email=row["email"])
-    return SignInResult("ok", str(row["teacher_id"]), row["email"], row["name"])
+    return SignInResult("ok", str(row["teacher_id"]), row["email"], row["name"], created=created)
 
 
 def _record_waiting(cur, identity: GoogleIdentity, email: str) -> None:
@@ -229,7 +230,7 @@ def sign_in_google(conn, identity: GoogleIdentity) -> SignInResult:
                 (row["teacher_id"], identity.sub, request["request_id"]),
             )
         conn.commit()
-        return _finish(row)
+        return _finish(row, created=True)
     except Exception:
         conn.rollback()
         raise

@@ -1,5 +1,5 @@
 import { rememberBrowserReturn, rememberReaderGuide } from './browserReturn.mjs';
-import { activeSampleRegistration, sampleRegistration } from './sampleEvents.mjs';
+import { activeSampleRegistration, recordNewTeacher, sampleRegistration } from './sampleEvents.mjs';
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -114,9 +114,9 @@ export async function apiFetch(path, options = {}) {
       epoch++;
       activeRequests.abort();
       activeRequests = new AbortController();
-      if (path !== '/api/v1/auth/password/change') clearAccountStorage({
-        preserveReturn: true, registering: path === '/api/v1/auth/register' || path === '/api/v1/auth/google/exchange',
-      });
+      const registering = path === '/api/v1/auth/register' || path === '/api/v1/auth/google/exchange';
+      if (registering && result?.new_teacher === true) recordNewTeacher();
+      if (path !== '/api/v1/auth/password/change') clearAccountStorage({ preserveReturn: true, registering });
       announceChange();
     } else if (binding && binding !== next) {
       requireSignIn(path, false);
