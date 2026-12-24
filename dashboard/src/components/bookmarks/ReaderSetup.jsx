@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { ChevronDown, ExternalLink } from 'lucide-react';
 import BrandMark from '@/components/BrandMark';
 import LuliaBookmark from './LuliaBookmark';
@@ -12,10 +11,10 @@ const guide = '/chrome-extension';
 // installed Reader, offer the Store link or show the mobile install steps.
 export function ReaderGuideLink({ children = 'Lulia Reader' }) {
   return (
-    <Link href={guide} target="_blank" rel="noopener"
+    <a href={guide} target="_blank" rel="noopener"
       className="inline-flex items-center gap-1.5 font-bold text-[var(--action-terracotta)] underline underline-offset-4">
       {children}<ExternalLink size={14} aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span>
-    </Link>
+    </a>
   );
 }
 
@@ -28,9 +27,9 @@ export function ReaderHelp({ children }) {
         <div className="mt-2 max-w-xl space-y-2">
           {children}
           <p>If your school allows it, use the{' '}
-            <Link className="font-bold underline underline-offset-2" href="/settings#bookmark" target="_blank" rel="noopener">
+            <a className="font-bold underline underline-offset-2" href="/settings#bookmark" target="_blank" rel="noopener">
               Lulia bookmark in Settings<span className="sr-only"> (opens in a new tab)</span>
-            </Link>.
+            </a>.
           </p>
         </div>
       </details>
@@ -70,10 +69,10 @@ export default function ReaderSetup() {
         and review grades before you save them in OptionC.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm font-bold">
-        <Link href={guide} className="action-primary rounded-xl px-4 py-3">Check setup or install Reader</Link>
-        <Link href={guide + '#try-reader'} className="text-[var(--action-terracotta)] underline underline-offset-4">
+        <a href={guide} className="action-primary rounded-xl px-4 py-3">Check setup or install Reader</a>
+        <a href={guide + '#try-reader'} className="text-[var(--action-terracotta)] underline underline-offset-4">
           Try the six demos
-        </Link>
+        </a>
       </div>
       <div id="bookmark" ref={fallback} className="mt-5 scroll-mt-20 border-t border-[var(--border)] pt-3">
         <button type="button" className="flex w-full items-center justify-between gap-2 py-1.5 text-left text-sm font-semibold text-[var(--text-mid)]"
@@ -84,7 +83,7 @@ export default function ReaderSetup() {
         <div id="school-access" hidden={!open}>
           {open && <>
             <p className="mt-2 text-sm text-[var(--text-mid)]">
-              <Link className="font-semibold underline" href={guide + '#setup-help'}>Get school setup help</Link>.
+              <a className="font-semibold underline" href={guide + '#setup-help'}>Get school setup help</a>.
               If your school permits bookmarks that run code, you can use the alternative below.
             </p>
             <LuliaBookmark />
