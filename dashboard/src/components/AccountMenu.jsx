@@ -17,6 +17,7 @@ const LINKS = [
   { label: 'Billing', href: '/billing', icon: 'calculator.png' },
   ...readerMenuItems,
   { label: 'Settings', href: '/settings', icon: 'settings.png' },
+  { label: 'Send feedback', href: '/settings#feedback', icon: 'postit.png' },
 ];
 
 const rowClasses = 'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold hover:bg-[var(--cream)] focus-visible:bg-[var(--cream)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--action-focus)]';

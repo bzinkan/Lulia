@@ -157,12 +157,12 @@ async def admin_tickets(
     cur = conn.cursor(cursor_factory=RealDictCursor)
     if status:
         cur.execute(
-            "SELECT st.*, t.name as teacher_name, t.email as teacher_email FROM support_tickets st LEFT JOIN teachers t ON st.teacher_id = t.teacher_id WHERE st.status = %s ORDER BY CASE st.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, st.created_at ASC LIMIT 50",
+            "SELECT st.*, t.name as teacher_name, t.email as teacher_email FROM support_tickets st LEFT JOIN teachers t ON st.teacher_id = t.teacher_id WHERE st.status = %s AND st.category IS DISTINCT FROM 'feedback' ORDER BY CASE st.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, st.created_at ASC LIMIT 50",
             (status,),
         )
     else:
         cur.execute(
-            "SELECT st.*, t.name as teacher_name, t.email as teacher_email FROM support_tickets st LEFT JOIN teachers t ON st.teacher_id = t.teacher_id ORDER BY CASE st.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, st.created_at ASC LIMIT 50",
+            "SELECT st.*, t.name as teacher_name, t.email as teacher_email FROM support_tickets st LEFT JOIN teachers t ON st.teacher_id = t.teacher_id WHERE st.category IS DISTINCT FROM 'feedback' ORDER BY CASE st.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, st.created_at ASC LIMIT 50",
         )
     tickets = [dict(r) for r in cur.fetchall()]
     cur.close(); conn.close()

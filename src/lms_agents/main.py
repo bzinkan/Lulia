@@ -233,7 +233,7 @@ from src.lms_agents.routers import (
     canva, clips, dashboard, prebuilt_activities, teacher_dna, next_week, lesson_downloads, quality, scan_batches,
     prebuilt_worksheets, create, teacher_calendar, class_folder, lulia, google_signin, admin_signups, class_pacing, browser_task, student_practice, class_growth_reports, site_work, teacher_site_tasks,
     gradebook, school_gradebook, own_sheets, textbook, classroom_work, paper_comments, class_summary, score_files, bookmark, chat_pictures,
-    class_games, library, year_plan, own_days, course_standards,
+    class_games, library, year_plan, own_days, course_standards, product_feedback, admin_feedback,
 )
 
 app.include_router(auth.router, prefix="/api/v1")
@@ -292,6 +292,8 @@ app.include_router(library.router, prefix="/api/v1")
 app.include_router(onboarding.router, prefix="/api/v1")
 app.include_router(admin_extended.router, prefix="/api/v1")
 app.include_router(support.router, prefix="/api/v1")
+app.include_router(product_feedback.router, prefix="/api/v1")  # Phase 209: feedback from teachers
+app.include_router(admin_feedback.router, prefix="/api/v1")    # Phase 209: the console reads and answers it
 app.include_router(billing.router, prefix="/api/v1")
 app.include_router(stripe_webhooks.router)  # No prefix — webhook path is hardcoded
 app.include_router(assistant.router, prefix="/api/v1")

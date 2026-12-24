@@ -42,7 +42,8 @@ TEACHER = {
     "lesson_downloads": "lesson_downloads", "library": "created_library", "lulia": "lulia_alongside", "next_week": "next_week_reopen",
     "onboarding": "onboarding_classes", "own_days": "own_days", "own_sheets": "own_sheets",
     "paper_comments": "paper_comments", "plans": "plan_ahead", "prebuilt_activities": "prebuilt_activities",
-    "prebuilt_worksheets": "worksheet_library", "quality": "quality_own_versions",
+    "prebuilt_worksheets": "worksheet_library", "product_feedback": "product_feedback",
+    "quality": "quality_own_versions",
     "scan_batches": "scan_batches", "school_gradebook": "school_gradebook", "score_files": "score_file",
     "settings": "account_dashboard", "site_work": "site_work", "standards": "class_standards",
     "student_practice": "student_practice", "support": "browser_sessions", "teacher_calendar": "teacher_calendar",
@@ -50,7 +51,8 @@ TEACHER = {
     "upload": "curriculum_saves", "upload_validate": "curriculum_saves", "videos": "private_files",
     "year_plan": "year_plan", "src.lms_agents.tools.private_files": "private_files",
 }
-ADMIN = {"admin": "browser_sessions", "admin_extended": "browser_sessions", "admin_signups": "browser_sessions"}
+ADMIN = {"admin": "browser_sessions", "admin_extended": "browser_sessions", "admin_signups": "browser_sessions",
+         "admin_feedback": "product_feedback"}
 
 
 # Only these methods may be mounted without the normal account dependencies.
